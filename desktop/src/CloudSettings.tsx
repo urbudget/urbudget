@@ -3,7 +3,6 @@ import { Cloud as CloudIcon, CloudOff, Copy, Lock, Plus, RefreshCw } from "lucid
 import { cloud, type BudgetSync, type Cloud, type Overview, type PairingCode, type SyncDevice, type SyncKeyInfo, type SyncUnlocked } from "./cloud";
 import { errorText, formatDate } from "./format";
 import { Modal } from "./forms";
-import { SyncConflicts } from "./SyncConflicts";
 import { BusyLabel, BusySpinner, Reveal, SlowSpinner, usePageData, useToast } from "./ui";
 import { localDate, localDateTime, msg, t, tc, tn } from "./i18n";
 import "./cloud.css";
@@ -71,7 +70,7 @@ function DeleteAccount({ cloud: state }: { cloud: Cloud }) {
   const [error, setError] = useState("");
   const email = state.status?.email ?? "";
   return <>
-    <button className="secondary danger-text" onClick={() => { setConfirm(""); setError(""); setOpen(true); }}>{t("Delete account")}</button>
+    <button className="secondary danger-text" data-search-anchor="settings.deleteAccount" onClick={() => { setConfirm(""); setError(""); setOpen(true); }}>{t("Delete account")}</button>
     {open && <Modal title={t("Delete your UrBudget account?")} close={() => { if (!busy) setOpen(false); }}>
       <p>{t("This deletes your account and cloud budgets and stops subscription renewals. Budgets saved on your devices stay there. Purchase records may be retained as described in the privacy policy.")}</p>
       <label>{t("Type {email} to confirm", { email })}<input type="email" value={confirm} onChange={e => setConfirm(e.target.value)} autoComplete="off" disabled={busy} /></label>
@@ -178,7 +177,6 @@ const BUDGET_STATES: Record<BudgetSync["state"], string> = {
   uploaded: msg("Synced"),
   downloaded: msg("Updated from the cloud"),
   merged: msg("Synced, changes from both combined"),
-  conflict: msg("Changed in two places"),
   cloud_only: msg("In the cloud"),
   local_only: msg("Only on this computer"),
   waiting: msg("Waiting to sync"),
@@ -186,7 +184,6 @@ const BUDGET_STATES: Record<BudgetSync["state"], string> = {
   error: msg("Couldn't sync"),
   recovery: msg("Recovered local changes"),
   trashed: msg("In Trash"),
-  deletion_conflict: msg("Newer changes need review before deletion"),
   purged: msg("Permanently deleted"),
   queued: msg("Waiting to sync"),
   signed_out: msg("Sign in to sync"),
@@ -557,7 +554,7 @@ function MoveToNewSync({ cloud: state }: { cloud: Cloud }) {
   const [error, setError] = useState("");
   const needsPassphrase = state.status?.sync.upgradeNeedsPassphrase === true;
   return (
-    <div className="plan-offer sync-move">
+    <div className="plan-offer sync-move" data-search-anchor="settings.moveSync">
       <div>
         <strong>{t("A new sync is ready for this account")}</strong>
         <small>
@@ -626,16 +623,13 @@ const SHELVED: readonly string[] = ["trashed", "purged", "evicted"];
  *  that sync, the budgets that need someone, and what few people need under More. */
 export function SyncSettings({
   cloud: state,
-  openBudget,
   budgetId,
-  isClean,
   manageBudgets,
 }: {
   cloud: Cloud;
   budgetId: string;
   /** The open budget has no unsaved edits. */
   isClean: () => boolean;
-  openBudget: (id: string) => Promise<void>;
   /** Opens the budget library, where every budget is listed. */
   manageBudgets?: () => void;
 }) {
@@ -645,7 +639,6 @@ export function SyncSettings({
   /** A recovery code this computer holds until the person says they've saved it. */
   const [recoveryCode, setRecoveryCode] = useState("");
   const [busyId, setBusyId] = useState("");
-  const [reviewing, setReviewing] = useState<BudgetSync | null>(null);
   const status = state.status;
   const email = status?.email;
   const fail = (e: unknown) => toast({ message: errorText(e), tone: "error" });
@@ -697,12 +690,11 @@ export function SyncSettings({
 
   if (!status)
     return (
-      <section className="panel">
+      <section className="panel" data-search-anchor="settings.account">
         <h2>{t("Account")}</h2>
         <SlowSpinner label={t("Account")} />
       </section>
     );
-  const older = status.sync.protocol !== 2;
   const plan = overview?.subscription ?? null;
   const manageAccount = () => void cloud.open("/account/").catch(fail);
   const act = async (id: string, work: () => Promise<unknown>) => {
@@ -728,19 +720,11 @@ export function SyncSettings({
       title: t("Reset sync?"),
       text: (
         <>
-          {state.status?.sync.protocol === 2 ? (
-            <>
-              <p>{t("Sync gets a new key and a new recovery code, and the cloud copies made with the old key are deleted.")}</p>
-              <p>{t("This computer uploads the budgets it was syncing again, and they keep syncing.")}</p>
-              <p>{t("Your other devices are unlocked with the new recovery code, or added from this computer.")}</p>
-              <p>{t("Each of them then receives those budgets and keeps its own copy in the budget library. Recover as a copy brings back anything only that device had.")}</p>
-            </>
-          ) : (
-            <>
-              <p>{t("Sync gets a new key and a new recovery code. The cloud copies made with the old key are deleted, and this computer's budgets upload again.")}</p>
-              <p>{t("Your other devices keep their budgets. To sync again, each one is unlocked with the new recovery code or added from this computer.")}</p>
-            </>
-          )}
+          {/* An account still on protocol 1 moves to the new sync with its new key (sync.rs `reset_and_move`). */}
+          <p>{t("Sync gets a new key and a new recovery code, and the cloud copies made with the old key are deleted.")}</p>
+          <p>{t("This computer uploads the budgets it was syncing again, and they keep syncing.")}</p>
+          <p>{t("Your other devices are unlocked with the new recovery code, or added from this computer.")}</p>
+          <p>{t("Each of them then receives those budgets and keeps its own copy in the budget library. Recover as a copy brings back anything only that device had.")}</p>
           {locked && <p>{t("If another device of yours still syncs, add this computer from it instead. Nothing is deleted that way.")}</p>}
         </>
       ),
@@ -771,13 +755,12 @@ export function SyncSettings({
       },
     });
 
-  /** A budget is listed when it needs someone, or has something to tell them. One that is
-   *  simply syncing is counted instead, and one in Trash or left online is the library's. */
+  /** A syncing budget is listed for its message or notes; one only in the cloud is the budget library's. */
   const listed = (b: BudgetSync) =>
-    SYNCING.includes(b.state) ? !!b.message || !!b.notes?.length : SHELVED.includes(b.state) ? false : b.state === "cloud_only" ? older : true;
+    SYNCING.includes(b.state) ? !!b.message || !!b.notes?.length : !SHELVED.includes(b.state) && b.state !== "cloud_only";
   const budgets = on ? (report?.budgets ?? []) : [];
   const needing = budgets.filter(listed);
-  const quiet = budgets.filter((b) => SYNCING.includes(b.state) && !listed(b));
+  const quiet = budgets.filter((b) => SYNCING.includes(b.state) && !b.message);
   const counted = tn(quiet.length, "{count} budget is syncing.", "{count} budgets are syncing.");
 
   const budgetRow = (b: BudgetSync) => (
@@ -791,9 +774,7 @@ export function SyncSettings({
           {t(BUDGET_STATES[b.state] ?? msg("Sync needs you"))}
           {b.message
             ? ` · ${b.message}`
-            : b.conflicts?.length
-              ? ` · ${tn(b.conflicts.length, "{count} change to choose", "{count} changes to choose")}`
-              : b.updatedAt && b.state !== "local_only"
+            : b.updatedAt && b.state !== "local_only"
                 ? ` · ${
                     b.device
                       ? t("last change {when} from {device}", { when: ago(b.updatedAt), device: b.device })
@@ -809,89 +790,18 @@ export function SyncSettings({
       </span>
       <span className="sync-actions">
         <BusySpinner busy={busyId === b.id} />
+        {b.noticeToken && (
+          <button className="secondary" disabled={!!busyId} onClick={() => void act(b.id, () => cloud.dismissNotes(b.id, b.noticeToken!))}>{t("Dismiss")}</button>
+        )}
         {b.state === "local_only" && (
-          <button className="secondary" disabled={!!busyId} onClick={() => void act(b.id, () => (status.sync.protocol === 2 ? cloud.syncAdd([b.id]) : cloud.syncTrack([b.id])))}>
+          <button className="secondary" disabled={!!busyId} onClick={() => void act(b.id, () => cloud.syncAdd([b.id]))}>
             {t("Sync this budget")}
           </button>
         )}
-        {older && b.state === "cloud_only" && (
-          <button
-            className="secondary"
-            disabled={!!busyId}
-            onClick={() =>
-              void act(b.id, async () => {
-                await cloud.syncDownload(b.id);
-                toast({ message: t("Downloaded “{name}”.", { name: b.name }), action: { label: t("Open it"), onClick: () => void openBudget(b.id).catch(fail) } });
-              })
-            }
-          >
-            {t("Download")}
-          </button>
-        )}
-        {b.state === "conflict" && !!b.conflicts?.length && (
-          <button className="secondary" disabled={!!busyId} onClick={() => setReviewing(b)}>
-            {t("Review")}
-          </button>
-        )}
-        {b.state === "conflict" && !b.conflicts?.length && (
-          <>
-            <button
-              className="secondary"
-              disabled={!!busyId}
-              onClick={() =>
-                setConfirm({
-                  title: t("Keep this computer's version?"),
-                  text: <p>{t("“{name}” as it is here replaces the cloud copy. Your other computers get this version on their next sync.", { name: b.name })}</p>,
-                  label: t("Keep this computer's"),
-                  action: () => act(b.id, () => cloud.syncResolve(b.id, "local", isClean(), undefined, b.review)),
-                })
-              }
-            >
-              {t("Keep this computer's")}
-            </button>
-            <button
-              className="secondary"
-              disabled={!!busyId}
-              onClick={() =>
-                setConfirm({
-                  title: t("Use the cloud copy?"),
-                  text: (
-                    <p>
-                      {b.device
-                        ? t("“{name}” here is replaced by the cloud copy from {device}. This computer's version is backed up first (Settings › Backup & export).", { name: b.name, device: b.device })
-                        : t("“{name}” here is replaced by the cloud copy. This computer's version is backed up first (Settings › Backup & export).", { name: b.name })}
-                    </p>
-                  ),
-                  label: t("Use the cloud copy"),
-                  action: () => act(b.id, () => cloud.syncResolve(b.id, "cloud", isClean(), undefined, b.review)),
-                })
-              }
-            >
-              {t("Use the cloud copy")}
-            </button>
-          </>
-        )}
-        {/* A kept copy is recovered, and a deletion reviewed, in the budget library. */}
-        {manageBudgets && (b.state === "recovery" || b.state === "deletion_conflict") && (
+        {/* A kept copy is recovered in the budget library. */}
+        {manageBudgets && b.state === "recovery" && (
           <button className="secondary" disabled={!!busyId} onClick={manageBudgets}>
             {t("Manage budgets…")}
-          </button>
-        )}
-        {older && ["synced", "uploaded", "downloaded", "merged", "waiting", "conflict", "cloud_only", "error"].includes(b.state) && (
-          <button
-            className="link-button"
-            disabled={!!busyId}
-            onClick={() =>
-              setConfirm({
-                title: t("Stop syncing “{name}”?", { name: b.name }),
-                text: <p>{t("Its cloud copy is deleted. The copies on your computers stay where they are.")}</p>,
-                label: t("Stop syncing"),
-                danger: true,
-                action: () => act(b.id, () => cloud.syncRemove(b.id)),
-              })
-            }
-          >
-            {t("Stop syncing")}
           </button>
         )}
       </span>
@@ -932,7 +842,7 @@ export function SyncSettings({
 
   return (
     <>
-      <section className="panel">
+      <section className="panel" data-search-anchor="settings.account">
         <h2>{t("Account")}</h2>
         {status.email ? (
           <div className="setting-row">
@@ -972,7 +882,7 @@ export function SyncSettings({
 
       {/* The plan takes room only when there's something to do or to know about it. */}
       {phase === "plan" ? (
-        <section className="panel">
+        <section className="panel" data-search-anchor="settings.billing">
           <h2>{tc("subscription", "Plan")}</h2>
           <div className="plan-offer">
             <div>
@@ -998,7 +908,7 @@ export function SyncSettings({
         <Reveal open={(phase === "locked" || on) && !!(plan?.endsAt || plan?.status === "past_due")}>
           {(phase === "locked" || on) &&
           (plan?.endsAt || plan?.status === "past_due") && (
-            <section className="panel">
+            <section className="panel" data-search-anchor="settings.billing">
               <h2>{tc("subscription", "Plan")}</h2>
               <div className="sync-line">
                 <span>
@@ -1017,8 +927,8 @@ export function SyncSettings({
         </Reveal>
       )}
 
-      <section className="panel sync-panel">
-        {status.email && older && status.sync.upgradeAvailable && <MoveToNewSync cloud={state} />}
+      <section className="panel sync-panel" data-search-anchor="settings.sync">
+        {status.email && status.sync.upgradeAvailable && <MoveToNewSync cloud={state} />}
         <div className="panel-title">
           <h2>
             <CloudIcon size={18} /> {t("Sync")}
@@ -1053,7 +963,7 @@ export function SyncSettings({
       </section>
 
       {on && (
-        <section className="panel">
+        <section className="panel" data-search-anchor="settings.devices">
           <h2>{t("Devices")}</h2>
           {/* Read as the page opens: the list opens when it's in, rather than the panel jumping taller. */}
           <Reveal open={!!devices?.length}>
@@ -1063,8 +973,7 @@ export function SyncSettings({
               </ul>
             )}
           </Reveal>
-          {/* An account on the older sync has no list to show: nothing is said about it. */}
-          {devicesError && !devices && !older && (
+          {devicesError && !devices && (
             <p className="muted sync-footer">
               <span>{devicesError}</span>
               <button className="link-button" onClick={loadDevices}>
@@ -1085,23 +994,16 @@ export function SyncSettings({
         <section className="panel">
           <h2>{t("Budgets")}</h2>
           {needing.length > 0 && <div className="setting-list">{needing.map(budgetRow)}</div>}
-          {quiet.length > 0 &&
-            (older ? (
-              // On the older sync each budget is taken out of sync by hand, so the count opens onto them.
-              <details className="sync-more">
-                <summary>{counted}</summary>
-                <div className="setting-list">{quiet.map(budgetRow)}</div>
-              </details>
-            ) : (
-              <p className="muted sync-footer">
-                <span>{counted}</span>
-                {manageBudgets && (
-                  <button className="link-button" onClick={manageBudgets}>
-                    {t("Manage budgets…")}
-                  </button>
-                )}
-              </p>
-            ))}
+          {quiet.length > 0 && (
+            <p className="muted sync-footer">
+              <span>{counted}</span>
+              {manageBudgets && (
+                <button className="link-button" onClick={manageBudgets}>
+                  {t("Manage budgets…")}
+                </button>
+              )}
+            </p>
+          )}
         </section>
       )}
 
@@ -1114,12 +1016,9 @@ export function SyncSettings({
               <>
                 <p className="help">{about}</p>
                 <p className="sync-footer">
-                  {/* Protocol 1 keeps no recovery copy: the account moves to the new sync first. */}
-                  {!older && (
-                    <button className="link-button" onClick={askNewCode}>
-                      {t("New recovery code…")}
-                    </button>
-                  )}
+                  <button className="link-button" data-search-anchor="settings.recovery" onClick={askNewCode}>
+                    {t("New recovery code…")}
+                  </button>
                   <button
                     className="link-button"
                     onClick={() =>
@@ -1182,21 +1081,6 @@ export function SyncSettings({
             await cloud.syncRecoverySaved();
             setRecoveryCode("");
             await state.refresh().catch(() => null);
-          }}
-        />
-      )}
-      {reviewing && (
-        <SyncConflicts
-          budget={reviewing}
-          close={() => setReviewing(null)}
-          resolve={async (choices) => {
-            setBusyId(reviewing.id);
-            try {
-              await cloud.syncResolve(reviewing.id, "merge", isClean(), choices, reviewing.review);
-              await state.refresh();
-            } finally {
-              setBusyId("");
-            }
           }}
         />
       )}

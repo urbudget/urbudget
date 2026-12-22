@@ -1,10 +1,11 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { TransactionEditor } from "./TransactionRow";
-import { demoBudget } from "./demo";
+import { demoBudget } from "./demo.fixture";
 import type { Transaction } from "./types";
 import { setPref } from "./prefs";
 import { editableAmount } from "./format";
+import { settled } from "./testEngine";
 
 afterEach(cleanup);
 
@@ -185,17 +186,19 @@ function habitBudget() {
   ];
   return budget;
 }
-function newRow(budget = habitBudget()) {
+/** A new row, once the engine's answers for the budget are in. */
+async function newRow(budget = habitBudget()) {
   const onSave = vi.fn(async (_transaction: Transaction) => {});
   const onCancel = vi.fn();
   render(<TransactionEditor budget={budget} accountId="checking" onSave={onSave} onCancel={onCancel} onMore={() => {}} />);
+  await settled();
   return { onSave, onCancel, payee: screen.getByRole("combobox", { name: "Payee" }) };
 }
 const focused = (el: Element) => waitFor(() => expect(document.activeElement).toBe(el));
 const tab = (el: Element) => fireEvent.keyDown(el, { key: "Tab" });
 
 it("tabs past the category the payee filled in and the memo, to its suggested amount and on", async () => {
-  const { payee, onSave } = newRow();
+  const { payee, onSave } = await newRow();
   fireEvent.change(payee, { target: { value: "Netf" } });
   tab(payee);
   const outflow = screen.getByLabelText("Outflow");
@@ -214,14 +217,14 @@ it("tabs past the category the payee filled in and the memo, to its suggested am
 });
 
 it("tabs to Inflow for a payee that pays in, and to Memo for one that usually has one", async () => {
-  const { payee } = newRow();
+  const { payee } = await newRow();
   fireEvent.change(payee, { target: { value: "Employer" } });
   tab(payee);
   const inflow = screen.getByLabelText("Inflow");
   await focused(inflow);
   expect(inflow).toHaveProperty("placeholder", editableAmount(250000));
   cleanup();
-  const row = newRow();
+  const row = await newRow();
   fireEvent.change(row.payee, { target: { value: "Hardware" } });
   tab(row.payee);
   await focused(screen.getByLabelText("Memo"));
@@ -239,7 +242,7 @@ it("fills in a payee's latest category but stops there when it has had others la
   // Groceries most of the time, gifts once lately; one imported and not yet categorized doesn't count.
   budget.transactions.push(shop(1, "groceries"), shop(2, "groceries"), shop(3, "gifts"), shop(4, "groceries"),
     shop(5, null, { hasImportSource: true }));
-  const { payee } = newRow(budget);
+  const { payee } = await newRow(budget);
   fireEvent.change(payee, { target: { value: "Amaz" } });
   tab(payee);
   const category = screen.getByRole("combobox", { name: "Category" });
@@ -248,9 +251,11 @@ it("fills in a payee's latest category but stops there when it has had others la
   tab(category);
   await focused(screen.getByLabelText("Outflow"));
   cleanup();
-  // With the gifts more than 10 of its categorized transactions ago, it's one category again.
-  for (let n = 6; n <= 15; n++) budget.transactions.push(shop(n, "groceries"));
-  const row = newRow(budget);
+  // With the gifts more than 10 of its categorized transactions ago, it's one category again (a
+  // new revision of the budget, as an edit makes).
+  const later = { ...budget, transactions: [...budget.transactions] };
+  for (let n = 6; n <= 15; n++) later.transactions.push(shop(n, "groceries"));
+  const row = await newRow(later);
   fireEvent.change(row.payee, { target: { value: "Amaz" } });
   tab(row.payee);
   await focused(screen.getByLabelText("Outflow"));
@@ -260,7 +265,7 @@ it("takes a payee's default category as read, whatever its transactions had", as
   const budget = habitBudget();
   budget.transactions.push({ ...budget.transactions[0], id: "odd", date: "2026-09-30", splits: [{ categoryId: "gifts", amount: -1599 }] });
   budget.payees = [{ id: "p", name: "Netflix", categoryId: "bills" }];
-  const { payee } = newRow(budget);
+  const { payee } = await newRow(budget);
   fireEvent.change(payee, { target: { value: "Netf" } });
   tab(payee);
   await focused(screen.getByLabelText("Outflow"));
@@ -268,7 +273,7 @@ it("takes a payee's default category as read, whatever its transactions had", as
 });
 
 it("stops at the category for a new payee, then goes past the memo", async () => {
-  const { payee } = newRow();
+  const { payee } = await newRow();
   fireEvent.change(payee, { target: { value: "A new shop" } });
   tab(payee);
   const category = screen.getByRole("combobox", { name: "Category" });
@@ -284,7 +289,7 @@ it("stops at the category for a new payee, then goes past the memo", async () =>
 });
 
 it("fills in the suggested amount with Enter, and saves it with the next", async () => {
-  const { payee, onSave } = newRow();
+  const { payee, onSave } = await newRow();
   fireEvent.change(payee, { target: { value: "Lidl" } });
   tab(payee);
   const outflow = screen.getByLabelText("Outflow");
@@ -297,7 +302,7 @@ it("fills in the suggested amount with Enter, and saves it with the next", async
 });
 
 it("drops the suggestion once an amount is typed, and → takes it", async () => {
-  const { payee } = newRow();
+  const { payee } = await newRow();
   fireEvent.change(payee, { target: { value: "Lidl" } });
   tab(payee);
   const outflow = screen.getByLabelText("Outflow");
@@ -308,8 +313,8 @@ it("drops the suggestion once an amount is typed, and → takes it", async () =>
   expect(outflow).toHaveProperty("placeholder", "Outflow");
 });
 
-it("leaves a longer expression with a sign where it adds up as typed", () => {
-  const { onSave } = newRow();
+it("leaves a longer expression with a sign where it adds up as typed", async () => {
+  const { onSave } = await newRow();
   const outflow = screen.getByLabelText("Outflow");
   const inflow = screen.getByLabelText("Inflow");
   // -5+10 is 5 in: moved to Outflow as 5+10 it would be 15 out.
@@ -321,7 +326,7 @@ it("leaves a longer expression with a sign where it adds up as typed", () => {
 });
 
 it("moves money typed with + into Inflow, and with - into Outflow", async () => {
-  newRow();
+  await newRow();
   const outflow = screen.getByLabelText("Outflow");
   const inflow = screen.getByLabelText("Inflow");
   fireEvent.change(outflow, { target: { value: "+25" } });
@@ -335,7 +340,7 @@ it("moves money typed with + into Inflow, and with - into Outflow", async () => 
 });
 
 it("clears with Alt+C from any field, and with C on the mark", async () => {
-  const { payee, onSave } = newRow();
+  const { payee, onSave } = await newRow();
   const mark = screen.getByLabelText("Cleared");
   fireEvent.keyDown(payee, { key: "c", code: "KeyC", altKey: true });
   expect(mark.getAttribute("aria-pressed")).toBe("true");
@@ -352,8 +357,8 @@ it("clears with Alt+C from any field, and with C on the mark", async () => {
   await waitFor(() => expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ status: "cleared" })));
 });
 
-it("leaves Enter on the row's buttons to the button", () => {
-  const { onSave } = newRow();
+it("leaves Enter on the row's buttons to the button", async () => {
+  const { onSave } = await newRow();
   fireEvent.change(screen.getByLabelText("Outflow"), { target: { value: "12" } });
   for (const name of ["Cancel", "Save & add another", "Split", "More options"])
     expect(fireEvent.keyDown(screen.getByRole("button", { name: new RegExp(name) }), { key: "Enter" })).toBe(true);
@@ -369,7 +374,7 @@ it("keeps Tab as it is when editing a transaction", () => {
 
 
 it("moves between fields with ← and → once the caret is at the end of the text", async () => {
-  const { payee } = newRow();
+  const { payee } = await newRow();
   const memo = screen.getByLabelText<HTMLInputElement>("Memo");
   fireEvent.change(memo, { target: { value: "Paint" } });
   memo.focus();
@@ -396,8 +401,8 @@ it("moves between fields with ← and → once the caret is at the end of the te
   expect(document.activeElement).toBe(payee);
 });
 
-it("leaves ← and → to an open list of payees", () => {
-  const { payee } = newRow();
+it("leaves ← and → to an open list of payees", async () => {
+  const { payee } = await newRow();
   fireEvent.change(payee, { target: { value: "Net" } });
   expect(payee.getAttribute("aria-expanded")).toBe("true");
   expect(fireEvent.keyDown(payee, { key: "ArrowRight" })).toBe(true);
@@ -406,7 +411,7 @@ it("leaves ← and → to an open list of payees", () => {
 it("fills in Unassigned for a payee whose pay is left to it, and goes past it", async () => {
   const budget = habitBudget();
   budget.transactions[2] = { ...budget.transactions[2], splits: [{ categoryId: null, amount: 250000, unassigned: true }] };
-  const { payee, onSave } = newRow(budget);
+  const { payee, onSave } = await newRow(budget);
   fireEvent.change(payee, { target: { value: "Employer" } });
   tab(payee);
   const inflow = screen.getByLabelText("Inflow");
@@ -452,7 +457,7 @@ it("moves the other way with ← and → right to left", () => {
 });
 
 it("goes by the fields themselves, not their labels, which another language translates", async () => {
-  const { payee } = newRow();
+  const { payee } = await newRow();
   // As the Arabic window labels them.
   for (const [label, arabic] of [["Payee", "المستفيد"], ["Category", "الفئة"], ["Memo", "ملاحظة"], ["Outflow", "مصروف"], ["Cleared", "مُسوّى"]])
     document.querySelector(`.reg-editor [aria-label="${label}"]`)!.setAttribute("aria-label", arabic);
@@ -464,8 +469,8 @@ it("goes by the fields themselves, not their labels, which another language tran
   await focused(document.querySelector(".clear-button")!);
 });
 
-it("leaves keys to an input method while it's composing", () => {
-  const { onSave } = newRow();
+it("leaves keys to an input method while it's composing", async () => {
+  const { onSave } = await newRow();
   const outflow = screen.getByLabelText("Outflow");
   fireEvent.change(outflow, { target: { value: "12" } });
   expect(fireEvent.keyDown(outflow, { key: "Enter", isComposing: true })).toBe(true);
@@ -473,8 +478,8 @@ it("leaves keys to an input method while it's composing", () => {
   expect(onSave).not.toHaveBeenCalled();
 });
 
-it("switches field as soon as a sign is typed first, key by key", () => {
-  newRow();
+it("switches field as soon as a sign is typed first, key by key", async () => {
+  await newRow();
   const outflow = screen.getByLabelText("Outflow");
   const inflow = screen.getByLabelText("Inflow");
   fireEvent.change(inflow, { target: { value: "-" } });
@@ -484,7 +489,7 @@ it("switches field as soon as a sign is typed first, key by key", () => {
 });
 
 it("starts the next one at the payee with the same date after Save & add another", async () => {
-  const { onSave } = newRow();
+  const { onSave } = await newRow();
   const date = screen.getByLabelText<HTMLInputElement>("Date");
   fireEvent.focus(date);
   fireEvent.change(date, { target: { value: "2026-09-15" } });
@@ -505,7 +510,7 @@ it("saves the next pay to Unassigned, not an older expense's category (Codex rev
   const pay = budget.transactions[2];
   budget.transactions.push({ ...pay, id: "gift", date: "2026-08-01", amount: -5000, splits: [{ categoryId: "gifts", amount: -5000 }] },
     { ...pay, id: "pay2", date: "2026-09-10" });
-  const { payee, onSave } = newRow(budget);
+  const { payee, onSave } = await newRow(budget);
   fireEvent.change(payee, { target: { value: "Employer" } });
   tab(payee);
   // Its pay, with a gift once among its categories: filled in, and checked.
@@ -522,7 +527,7 @@ it("saves the next pay to Unassigned, not an older expense's category (Codex rev
 });
 
 it("keeps adding with Enter once Save & add another has been used, until Escape", async () => {
-  const { onSave, onCancel } = newRow();
+  const { onSave, onCancel } = await newRow();
   const outflow = screen.getByLabelText("Outflow");
   fireEvent.change(outflow, { target: { value: "10" } });
   fireEvent.keyDown(outflow, { key: "Enter", shiftKey: true });

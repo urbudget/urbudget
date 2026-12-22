@@ -12,6 +12,8 @@ import {
 } from "../BankImport";
 import { errorText } from "../format";
 import type { Budget } from "../types";
+import { bankImportStep } from "../steps";
+import type { Transform } from "../useBudget";
 import { BusyLabel, SlowSpinner, Tabs, useToast } from "../ui";
 import { StatementGrid } from "./StatementGrid";
 import { applyToLatest, leftOut, needsEditor } from "./model";
@@ -58,7 +60,7 @@ export function ImportPage({
   budgetId: string;
   state: ImportState;
   onState: (next: ImportState | ((was: ImportState) => ImportState)) => void;
-  transform: (work: (b: Budget) => Promise<Budget>) => Promise<void>;
+  transform: Transform;
   /** After the import: how many lines were added or matched, and those left without a category. */
   onImported: (count: number, uncategorized: Uncategorized) => void;
   onCancel: () => void;
@@ -201,15 +203,14 @@ export function ImportPage({
     setSaving(true);
     setMessage("");
     try {
-      let uncategorized: Uncategorized = { ids: [], accounts: [] };
-      await transform(async (b) => {
+      let before = null as Budget | null;
+      const after = await transform((b) => {
         if (b !== reviewed.base) throw Error(t("Your budget changed. The review is up to date again: check it and import."));
+        before = b;
         // The account keeps how its own file read, not the assistant's.
-        const after = await api.importBank(b, account, choices, state.proposal ? null : reviewed.statement.remember);
-        uncategorized = uncategorizedImports(b, after);
-        return after;
+        return [bankImportStep(account, choices, state.proposal ? null : reviewed.statement.remember)];
       });
-      onImported(importing, uncategorized);
+      onImported(importing, before && after ? await uncategorizedImports(before, after) : { ids: [], accounts: [] });
     } catch (e) {
       setMessage(errorText(e));
     } finally {

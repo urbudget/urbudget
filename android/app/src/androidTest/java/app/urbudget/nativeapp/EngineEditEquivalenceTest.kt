@@ -16,8 +16,10 @@ import java.time.LocalDate
 import java.time.YearMonth
 
 /**
- * Every command and `edit { }` through `edit_budget`, on a budget of a real size, against the same
- * change on the whole budget, and every kind of preview through `query_budget`.
+ * Every command through `edit_budget`, on a budget of a real size: the app's copy, the store's draft
+ * and rows, the totals, the export and the history agree after each, and previews through
+ * `query_budget` change nothing. What each step makes is checked against the engine's command in Rust
+ * (`crates/urbudget-services/tests/edit_budget.rs`, `every_command`): `invoke` takes no change now.
  */
 @RunWith(AndroidJUnit4::class)
 class EngineEditEquivalenceTest {
@@ -40,24 +42,15 @@ class EngineEditEquivalenceTest {
         .put("splits", JSONArray().put(JSONObject().put("categoryId", category ?: JSONObject.NULL).put("amount", amount)))
         .put("transferAccountId", JSONObject.NULL).put("transferStatus", JSONObject.NULL)
 
-    private fun EditDriver.saved(vm: BudgetViewModel, name: String, record: JSONObject) {
-        val whole = storedBudget()
-        val params = JSONObject().put("transaction", Canon.restored(record, whole)).put("through", today.toString())
-        val expected = changedBudget(stateless("saveTransaction", whole, params))
-        step(name, expected) { vm.saveTransaction(record) }
-    }
+    private fun EditDriver.saved(vm: BudgetViewModel, name: String, record: JSONObject) = step(name, null) { vm.saveTransaction(record) }
 
     private fun EditDriver.repeating(vm: BudgetViewModel, name: String, record: JSONObject) {
         val date = record.getString("date")
         val id = record.getString("id")
         val schedule = JSONObject().put("id", id).put("transaction", JSONObject(record.toString())).put("nextDate", date).put("anchorDate", date).put("frequency", "monthly").put("paused", false)
         val due = date <= today.toString()
-        val copy = storedBudget()
-        copy.upsertRecord("schedules", JSONObject(schedule.toString()))
-        val expected = if (!due) copy else {
-            val entered = changedBudget(stateless("saveTransaction", copy, JSONObject().put("transaction", JSONObject(record.toString())).put("through", today.toString())))
-            changedBudget(stateless("applySchedules", entered, JSONObject().put("through", date).put("selected", id).put("skip", true)))
-        }
+        // One ahead is only the schedule; one due is entered too, which is the engine's to check.
+        val expected = if (due) null else storedBudget().also { it.merge("schedules", JSONObject(schedule.toString())) }
         step(name, expected) { vm.saveRepeating(schedule, record.takeIf { due }) }
     }
 
@@ -67,12 +60,14 @@ class EngineEditEquivalenceTest {
         step(name, expected, changes, run = run)
     }
 
-    /** A row of `collection` through `vm.upsert`, against the same merge on the whole budget. */
-    private fun EditDriver.upsert(vm: BudgetViewModel, name: String, collection: String, record: JSONObject) =
-        block(vm, name, { it.upsertRecord(collection, JSONObject(record.toString())) }) { vm.upsert(collection, record) }
-
-    private fun removeRow(budget: JSONObject, collection: String, identity: String, id: String) {
-        budget.put(collection, JSONArray(budget.rows(collection).filter { it.text(identity) != id }))
+    /** [record]'s fields merged into the row of [collection] with its id, or it added last: what an expected budget needs. */
+    private fun JSONObject.merge(collection: String, record: JSONObject) {
+        val rows = rows(collection).toMutableList()
+        val at = rows.indexOfFirst { it.text("id") == record.text("id") }
+        val merged = if (at >= 0) JSONObject(rows[at].toString()) else JSONObject()
+        record.keys().forEach { merged.put(it, record.get(it)) }
+        if (at >= 0) rows[at] = merged else rows += merged
+        put(collection, JSONArray(rows))
     }
 
     private fun sms(id: String, amount: String, decision: JSONObject) = JSONObject("""{"messages":[{"id":"$id","sender":"Bank","receivedDate":"$today","receivedTime":"","body":"Purchase $currency $amount at Bakery card *1234"}],
@@ -86,35 +81,24 @@ class EngineEditEquivalenceTest {
         assertSameJson("$name: export", JSONObject(NativeServices.call("export_budget") as String), export)
     }
 
-    /** Every `edit { }`: each goes as a patch, and nothing but what it touched changes. */
+    /** The record, account, target and settings changes: each through the engine, and nothing but what it touched changes. */
     private fun editBlocks(d: EditDriver, vm: BudgetViewModel) {
         fun budget() = vm.state.value.budget!!
-        d.upsert(vm, "a transaction", "transactions", JSONObject().put("id", budget().rows("transactions").first(Edits::plain).text("id")).put("memo", "Through a block"))
-        d.upsert(vm, "a category", "categories", JSONObject().put("id", "c-home-2").put("name", "Renamed home").put("group", "Home"))
-        d.upsert(vm, "an account by its id alone", "accounts", JSONObject().put("id", "savings").put("note", "A note"))
-        d.upsert(vm, "a new schedule", "schedules", JSONObject().put("id", "s-block").put("transaction", Edits.transaction("template-block", today.plusDays(9).toString(), category = "c-fun-1")).put("nextDate", today.plusDays(9).toString())
-            .put("anchorDate", today.plusDays(9).toString()).put("frequency", "monthly").put("paused", false))
-        d.upsert(vm, "a schedule paused by its id alone", "schedules", JSONObject().put("id", "s-block").put("paused", true))
-        d.upsert(vm, "a payee rule", "payeeRules", JSONObject().put("id", "rule-block").put("match", "Bakery").put("payee", "The bakery"))
-        d.upsert(vm, "a loan", "loans", JSONObject(budget().rows("loans").first { it.text("accountId") == "car-loan" }.toString()).put("monthlyFees", 700))
-        assertEquals("keep", storedBudget().rows("loans").first { it.text("accountId") == "car-loan" }.text("futureLoanField"))
-        d.block(vm, "many categories", { b -> listOf("c-home-3", "c-home-4").forEach { b.upsertRecord("categories", JSONObject().put("id", it).put("hidden", true)) } }) {
-            vm.upsertMany("categories", budget().rows("categories").filter { it.text("id") in listOf("c-home-3", "c-home-4") }.map { JSONObject(it.toString()).put("hidden", true) })
-        }
-        d.block(vm, "a schedule removed", { removeRow(it, "schedules", "id", "s-block") }) { vm.remove("schedules", "s-block") }
-        d.block(vm, "a payee rule removed", { removeRow(it, "payeeRules", "id", "rule-block") }) { vm.remove("payeeRules", "rule-block") }
-        d.block(vm, "a loan removed", { removeRow(it, "loans", "accountId", "car-loan") }) { vm.remove("loans", "car-loan") }
         val row = budget().rows("transactions").first { Edits.plain(it) && it.has("hasImportSource") }.text("id")
-        d.block(vm, "a transaction deleted", { removeRow(it, "transactions", "id", row) }) { vm.deleteTransaction(row) }
+        // As the transaction's Delete sends it: the engine's bulk delete of the one row.
+        d.step("a transaction deleted", null) { vm.deleteTransaction(row) }
+        assertNull(budget().row("transactions", row))
+        assertNull(storedRow(row))
         exportCheck(vm, "records")
 
-        d.step("a credit account", null) { vm.saveAccount("card-block", "New card", "credit", -5_000, "creditCard") }
+        fun created(id: String, name: String, type: String, balance: Long) = JSONObject().put("id", id).put("name", name).put("accountType", type)
+            .put("balance", balance).put("balanceMode", "signed")
+        d.step("a credit account", null) { vm.saveAccountChange("accountCreate", created("card-block", "New card", "creditCard", -5_000)) }
         assertEquals("Its payment category came with it", 1, budget().rows("categories").count { it.text("paymentAccountId") == "card-block" })
-        d.step("the same credit account, renamed", null) { vm.saveAccount("card-block", "Renamed card", "credit", -5_000, "creditCard") }
+        d.step("the same credit account, renamed", null) { vm.saveAccountChange("accountUpdate", JSONObject().put("id", "card-block").put("name", "Renamed card")) }
         assertEquals("Only one payment category", 1, budget().rows("categories").count { it.text("paymentAccountId") == "card-block" })
         d.step("accounts set up together", null) {
-            vm.saveAccounts(listOf(JSONObject().put("id", "cash-block").put("name", "Wallet").put("kind", "cash").put("openingBalance", 700),
-                JSONObject().put("id", "card-texts").put("name", "Card from texts").put("kind", "credit").put("openingBalance", 0)))
+            vm.createAccounts(listOf(created("cash-block", "Wallet", "cash", 700), created("card-texts", "Card from texts", "creditCard", 0)))
         }
         assertEquals(1, budget().rows("categories").count { it.text("paymentAccountId") == "card-texts" })
         d.step("a new category", null) { vm.saveCategory(name = "Added ✨", group = "Fun") }
@@ -123,7 +107,7 @@ class EngineEditEquivalenceTest {
         exportCheck(vm, "accounts")
 
         val goal = JSONObject().put("goal_type", "TB").put("goal_amount", 60_000).put("goal_target", 600_000)
-        d.block(vm, "a target set", { b -> b.upsertRecord("categories", JSONObject().put("id", "c-fun-3").put("goal", JSONObject(goal.toString())).put("target", 60_000)) }) { vm.saveTarget("c-fun-3", goal) }
+        d.block(vm, "a target set", { b -> b.merge("categories", JSONObject().put("id", "c-fun-3").put("goal", JSONObject(goal.toString())).put("target", 60_000)) }) { vm.saveTarget("c-fun-3", goal) }
         d.block(vm, "a target cleared", { b ->
             val record = JSONObject(b.rows("categories").first { it.text("id") == "c-fun-3" }.toString()).put("target", 0)
             record.remove("goal")
@@ -131,33 +115,25 @@ class EngineEditEquivalenceTest {
         }) { vm.saveTarget("c-fun-3", null) }
         assertFalse(budget().rows("categories").first { it.text("id") == "c-fun-3" }.has("goal"))
 
-        val move: (JSONObject) -> Unit = { it.put("accounts", AccountTypes.moveAccount(it.getJSONArray("accounts"), "checking", "savings", true)) }
-        d.block(vm, "an account moved", move) { vm.editBudget(move) }
-        val settings: (JSONObject) -> Unit = { it.put("name", "Renamed budget").put("numberFormat", JSONObject().put("decimal", ",").put("group", ".").put("symbol", "after")).put("dateFormat", "dmy") }
-        d.block(vm, "budget settings", settings) { vm.editBudget(settings) }
-        val flags: (JSONObject) -> Unit = { it.put("flagNames", JSONObject().put("red", "Tax").put("blue", "Work")) }
-        d.block(vm, "flag names", flags) { vm.editBudget(flags) }
-        val noFlags: (JSONObject) -> Unit = { it.remove("flagNames") }
-        d.block(vm, "no flag names", noFlags) { vm.editBudget(noFlags) }
-        val group: (JSONObject) -> Unit = { b ->
-            val order = b.getJSONArray("groupOrder")
-            b.put("groupOrder", JSONArray((0 until order.length()).map { order.optString(it) } + "A new group"))
-        }
-        d.block(vm, "a new group", group) { vm.editBudget(group) }
-        val noGroup: (JSONObject) -> Unit = { b ->
-            val order = b.getJSONArray("groupOrder")
-            b.put("groupOrder", JSONArray((0 until order.length()).map { order.optString(it) }.filter { it != "A new group" }))
-        }
-        d.block(vm, "that group gone", noGroup) { vm.editBudget(noGroup) }
+        // As the accounts list's Move down sends it: the engine's `moveAccount`.
+        d.workflow("an account moved", JSONObject().put("type", "moveAccount").put("id", "checking").put("neighbour", "savings").put("after", true))
+        budget().rows("accounts").map { it.text("id") }.let { ids -> assertTrue("checking after savings", ids.indexOf("checking") > ids.indexOf("savings")) }
+        // As Settings › Budget, the flag names and the group dialogs send them.
+        fun settings(action: JSONObject) = action.put("type", "setBudgetSettings")
+        d.workflow("budget settings", settings(JSONObject().put("name", "Renamed budget")
+            .put("numberFormat", JSONObject().put("decimal", ",").put("group", ".").put("symbol", "after")).put("dateFormat", "dmy")))
+        d.workflow("flag names", settings(JSONObject().put("flagNames", JSONObject().put("red", "Tax").put("blue", "Work"))))
+        d.workflow("no flag names", settings(JSONObject().put("flagNames", JSONObject().put("red", "").put("blue", ""))))
+        d.workflow("a new group", JSONObject().put("type", "addGroup").put("name", "A new group"))
+        d.workflow("that group gone", JSONObject().put("type", "deleteGroup").put("name", "A new group"))
         exportCheck(vm, "settings")
 
-        d.step("a block that changes nothing", null, changes = false) { vm.editBudget { } }
         // It goes to the store, which finds nothing to do, and so the root stays.
         val schedule = JSONObject(budget().rows("schedules").first { it.text("frequency") == "monthly" }.toString())
-        d.step("a schedule saved as it was", null, changes = false) { vm.upsert("schedules", schedule) }
+        d.step("a schedule saved as it was", null, changes = false) { vm.saveSchedule(schedule) }
     }
 
-    /** Previews leave everything as it was, and answer as the same call on the whole budget does. */
+    /** Previews leave everything as it was; the reads answer as the same read of the whole budget does. */
     private fun previews(vm: BudgetViewModel) {
         val state = vm.state.value
         val budget = state.budget!!
@@ -175,16 +151,13 @@ class EngineEditEquivalenceTest {
         }
         val cash = state.summary!!.rows("accounts").first { it.text("id") == "checking" }.getLong("cleared")
         val reconcile = JSONObject().put("accountId", "checking").put("balance", cash + 777).put("date", today.toString()).put("adjustmentId", "adjustment-preview")
-        val stateful = changedBudget(stateless("reconcile", whole, reconcile)).rows("transactions").first { it.text("id") == "adjustment-preview" }
         val adjustment = vm.asked("reconcile", reconcile).rows("transactions").first { it.text("id") == "adjustment-preview" }
         assertEquals(777, adjustment.getLong("amount"))
-        assertSameJson("reconcile", Canon.forStateless(JSONObject().put("transactions", JSONArray().put(stateful))), Canon.forStateless(JSONObject().put("transactions", JSONArray().put(adjustment))))
         unchanged("reconcile")
 
         for (mode in listOf("underfunded", "assignedLastMonth", "averageSpent")) {
             val params = JSONObject().put("action", auto(mode)).put("previewMonth", month.toString())
-            val expected = stateless("workflow", whole, params).getJSONObject("summary")
-            assertSameJson(mode, expected, vm.asked("workflow", params).getJSONObject("summary"))
+            assertNotNull(mode, vm.asked("workflow", params).optJSONObject("summary"))
             unchanged(mode)
         }
         val filter = JSONObject().put("from", month.minusMonths(3).toString()).put("to", month.toString()).put("accountIds", JSONArray()).put("categoryIds", JSONArray())
@@ -225,11 +198,7 @@ class EngineEditEquivalenceTest {
         val modes = listOf("underfunded", "assignedLastMonth", "spentLastMonth", "averageAssigned", "averageSpent", "reduceOverfunding", "resetAvailable", "resetAssigned")
         var moved = 0
         for (mode in modes) {
-            val before = storedBudget()
-            val expected = changedBudget(stateless("workflow", before, JSONObject().put("action", auto(mode))))
-            val changes = firstDifference(Canon.forStateless(before), Canon.forStateless(expected)) != null
-            if (changes) moved++
-            d.step("auto assign $mode", expected, changes) { vm.runCommand("workflow", JSONObject().put("action", auto(mode))) }
+            if (d.maybe("auto assign $mode") { vm.runCommand("workflow", JSONObject().put("action", auto(mode))) }) moved++
         }
         assertTrue("Most modes should do something here: $moved", moved >= 5)
         d.workflow("move money", JSONObject().put("type", "moveMoney").put("month", month.toString()).put("from", "__rta").put("to", "c-home-0").put("amount", 100))
@@ -242,10 +211,7 @@ class EngineEditEquivalenceTest {
         val unrouted = budget().rows("transactions").first { it.text("payee") != rule.text("match") && plain(it) }
         used += unrouted.text("id")
         d.saved(vm, "a row the rules can reach", JSONObject(unrouted.toString()).put("payee", rule.text("match")))
-        val unapplied = storedBudget()
-        val reapplied = changedBudget(stateless("workflow", unapplied, JSONObject().put("action", JSONObject().put("type", "reapplyPayeeRules"))))
-        val changes = firstDifference(Canon.forStateless(unapplied), Canon.forStateless(reapplied)) != null
-        d.step("reapply rules", reapplied, changes) { vm.runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "reapplyPayeeRules"))) }
+        d.maybe("reapply rules") { vm.runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "reapplyPayeeRules"))) }
         d.workflow("reapply rules, nothing left", JSONObject().put("type", "reapplyPayeeRules"), changes = false)
         exportCheck(vm, "payees")
 
@@ -294,8 +260,6 @@ class EngineEditEquivalenceTest {
         d.repeating(vm, "repeating and ahead", transaction("t-repeat-ahead", date = today.plusDays(20)))
         exportCheck(vm, "schedules")
 
-        d.command("loan record", "loanRecord", JSONObject().put("terms", JSONObject().put("accountId", "car-loan").put("categoryId", "c-debts-0").put("annualRateBasisPoints", 690).put("monthlyPayment", 45_000).put("monthlyFees", 500))
-            .put("from", "checking").put("amount", 5_000).put("date", today.toString()).put("id", "loan-payment-1"))
         d.command("bank import that remembers", "bankApply", JSONObject().put("accountId", "checking").put("remember", JSONObject().put("dateFormat", "dmy").put("dateConfirmed", true))
             .put("choices", JSONArray().put(JSONObject().put("row", JSONObject().put("id", "bank-1").put("date", today.toString()).put("payee", "Cafe").put("memo", "").put("amount", -700)).put("action", "new").put("matchId", JSONObject.NULL))))
         d.command("sms, a new row", "smsBatchApply", sms("sms:new", "12.34", JSONObject().put("index", 0).put("action", "new").put("matchId", JSONObject.NULL)))

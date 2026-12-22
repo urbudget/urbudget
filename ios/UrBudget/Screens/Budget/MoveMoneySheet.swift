@@ -154,9 +154,12 @@ struct MoveMoneySheet: View {
             .inlineTitle()
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
             .navigationDestination(for: MoveEnd.self) { end in
-                CategoryPicker(title: end == .from ? String(localized: "Move from") : String(localized: "Move to"), month: store.month,
+                // A card's payment category is a place money moves to and from, as its own sheet's
+                // Move money starts one (workflows.rs moveMoney). Unassigned is offered while the
+                // other end isn't it already (Android's sheet).
+                CategoryPicker(title: end == .from ? String(localized: "Move from") : String(localized: "Move to"),
                                selected: end == .from ? from : to,
-                               includeUnassigned: true, includePayment: false) { id in
+                               includeUnassigned: (end == .from ? to : from) != Unassigned) { id in
                     // A pick from the search reports a moment later; one that arrives after the
                     // picker has gone is nothing to act on (and there is no page left to close).
                     guard route.last == end else { return }
@@ -224,7 +227,7 @@ struct MoveMoneySheet: View {
                 try await store.committingWorkflow(["type": "moveMoney", "month": .string(store.month), "from": .string(from), "to": .string(to), "amount": .int(amount)])
             } catch {
                 // The move wasn't made: a tick this was the first to make is taken back. (Had it
-                // been saved after all, Budget ticks it again from the budget's own moves.)
+                // been saved after all, the engine counts it from the budget's own moves.)
                 if let ticked { Guide.unmark("moved", in: ticked) }
                 throw error
             }

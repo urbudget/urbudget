@@ -1,3 +1,5 @@
+import { isEffects } from "./protocol";
+import { committed, notify } from "./live";
 import type { Env } from "../env";
 import { reclaimObjects } from "./objects";
 import { SYNC_STATUSES } from "../billing/provider";
@@ -14,7 +16,9 @@ export function statement(db: D1Database, sql: string, values: Params = {}) {
   });
   return db.prepare(prepared).bind(...names.map(name => values[name]));
 }
-export const headJson = (h = "h") => `json_object('budgetId',${h}.budget_id,'incarnation',${h}.incarnation,'version',${h}.version,
+export const headJson = (h = "h") => `json_object('budgetId',${h}.budget_id,
+ 'budgetUid',(SELECT i.budget_uid FROM sync_budget_identities i WHERE i.user_id=${h}.user_id AND i.budget_id=${h}.budget_id),
+ 'incarnation',${h}.incarnation,'version',${h}.version,
  'keyGeneration',${h}.key_generation,'state',${h}.state,'payload',json(${h}.payload),'updatedSequence',${h}.updated_sequence,
  'updatedAt',${h}.updated_at,'deletedAt',${h}.deleted_at,'retainedUntil',${h}.retained_until,'device',${h}.device,
  'legacy',json(${h}.legacy))`;
@@ -25,6 +29,14 @@ export type MutationResult = { state: "terminal"; receipt: Receipt } | { state: 
 export function requirePublication(env: Env, kind: Manifest["kind"]) {
   if (env.SYNC_V2_PUBLICATION_PAUSED === "1" && (hasBlob(kind) || isControl(kind)))
     throw new ApiError(503, "publication_paused", "Cloud publication is temporarily paused. Saved local work and pending sync will resume when service returns.");
+}
+// Include the prepare window in bootstrap only. One indexed lookup lets
+// a new rate window or a server-side reset take effect across installations.
+export async function bootstrapAccount(db: D1Database, user: string) {
+  return statement(db, `SELECT a.*, r.window_start AS blocked_window FROM sync_accounts_v2 a
+    LEFT JOIN rate_limits r ON r.key=$key AND r.count>1200 AND r.window_start=$window
+    WHERE a.user_id=$user`, { user, key: "sync-v2:prepare:"+user,
+      window: new Date(Math.floor(Date.now()/3600000)*3600000).toISOString() }).first<Account & {blocked_window:string|null}>();
 }
 export async function account(db: D1Database, user: string) {
   return statement(db, "SELECT * FROM sync_accounts_v2 WHERE user_id=$user", { user }).first<Account>();
@@ -57,6 +69,21 @@ export async function register(env: Env, user: string, id: string) {
   if (row.status !== "active") throw new ApiError(409, "installation_retired", "This installation identity is retired. Reconcile local data before registering a new identity.");
   return row;
 }
+// The normal path reads only the installation slot. A delayed retry can
+// arrive after later operations, including after a checkpoint.
+export async function receiptFor(db: D1Database, user: string, id: string, seq: string, digest: string) {
+  const row = await installation(db, user, id);
+  if (row?.status === "active" && BigInt(seq) < BigInt(row.last_sequence)) {
+    const prior = await statement(db, `SELECT digest,receipt FROM sync_action_receipts
+      WHERE user_id=$user AND installation_id=$id AND sequence=$seq`, { user, id, seq })
+      .first<{digest: string; receipt: string}>();
+    if (prior) {
+      if (prior.digest !== digest) throw new ApiError(409, "sequence_reused", "This sequence was used for different content.");
+      return JSON.parse(prior.receipt) as Receipt;
+    }
+  }
+  return checkSequence(row, seq, digest);
+}
 export function checkSequence(row: Installation | null, sequence: string, digest: string): Receipt | null {
   if (!row) throw new ApiError(404, "installation_required", "Register this installation first.");
   if (sequence === row.last_sequence && row.receipt) {
@@ -78,16 +105,21 @@ const appliedAccount = `EXISTS(SELECT 1 FROM sync_accounts_v2 WHERE user_id=$use
 
 function parameters(env: Env, user: string, id: string, seq: string, digest: string, m: Manifest, claim: string): Params {
   return { user, id, seq, previous: (BigInt(seq) - 1n).toString(), digest, claim, marker: `${id}:${seq}`, at: now(),
-    generation: m.keyGeneration, epoch: m.catalogEpoch, budget: m.budgetId ?? "", incarnation: m.incarnation ?? "",
+    operationId: m.operationId, generation: m.keyGeneration, epoch: m.catalogEpoch, budget: m.budgetId ?? "", incarnation: m.incarnation ?? "",
     version: m.expectedVersion ?? "0", nextIncarnation: m.newIncarnation ?? m.incarnation ?? "", kind: m.kind,
     bytes: m.payload?.length ?? 0, payload: m.payload ? canonical(m.payload) : null, sha: m.payload?.sha256 ?? null,
     expectedProtocol: m.expectedProtocol ?? 2, salt: m.key?.salt ?? null, check: m.key?.check ?? null, secret: m.key?.secret ?? null,
-    sourceSha: m.source?.sha256 ?? null, enabled: env.SYNC_V2_ENABLED === "1" ? 1 : 0,
+    sourceSha: m.source?.sha256 ?? null, effectsEnabled: env.SYNC_EFFECTS_ENABLED === "1" ? 1 : 0, actionsEnabled: env.SYNC_ACTIONS_ENABLED === "1" ? 1 : 0, enabled: env.SYNC_V2_ENABLED === "1" ? 1 : 0,
     maxBudgets: MAX_BUDGETS, maxBytes: MAX_TOTAL_BYTES, maxStaging: MAX_STAGING_BYTES, maxCounter: MAX_COUNTER.toString(),
     retained: new Date(Date.now() + RETENTION_MS).toISOString(), nextEpoch: randomId("epoch"),
   };
 }
-/** Evaluated INSIDE the batch, against the same serialized state as the mutation. */
+// Deltas retain prior objects for reads and quota accounting. Every
+// mutation, including a delta, must still name the exact current parent.
+function append(m: Manifest) {
+  return m.kind === "update" && ["actions-1", "effects-1"].includes(String(m.payload?.context.writer));
+}
+/** Evaluated inside the batch, against the same serialized state as the mutation. */
 function decision(m: Manifest, commit: boolean) {
   const scope = `CASE WHEN a.protocol=1 THEN (SELECT CAST(generation AS TEXT) FROM sync_keys WHERE user_id=$user) ELSE a.key_generation END`;
   let checks = `WHEN EXISTS(SELECT 1 FROM account_deletions WHERE user_id=$user) THEN 'account_deleting'
@@ -97,21 +129,76 @@ function decision(m: Manifest, commit: boolean) {
     checks += ` WHEN a.protocol <> $expectedProtocol THEN 'protocol_changed'`;
     if (m.kind === "keySetup") checks += ` WHEN $enabled=0 THEN 'activation_disabled' WHEN a.protocol<>1 OR ${scope} IS NOT NULL THEN 'key_exists'`;
     if (m.kind === "migrateProtocol") checks += ` WHEN $enabled=0 THEN 'activation_disabled' WHEN a.protocol<>1 THEN 'protocol_changed' WHEN ${scope} IS NULL THEN 'no_key'`;
-    if (m.kind === "keyReset") checks += ` WHEN a.protocol<>2 THEN 'upgrade_required' WHEN a.key_generation IS NULL THEN 'no_key' WHEN a.catalog_epoch IS NOT $epoch THEN 'epoch_changed' WHEN CAST(a.key_generation AS INTEGER)>=CAST($maxCounter AS INTEGER) THEN 'counter_exhausted'`;
+    // The exact generation and protocol above also fence the one-time reset
+    // of an unmigrated account. No intermediate v1 key update can be lost.
+    if (m.kind === "keyReset") checks += `
+      WHEN a.protocol=1 AND $enabled=0 THEN 'activation_disabled'
+      WHEN a.protocol=1 AND NOT ${entitlement} THEN 'subscription_required'
+      WHEN ${scope} IS NULL THEN 'no_key'
+      WHEN a.catalog_epoch IS NOT $epoch THEN 'epoch_changed'
+      WHEN CAST($generation AS INTEGER)>=CAST($maxCounter AS INTEGER) THEN 'counter_exhausted'`;
   } else {
     checks += ` WHEN a.protocol<>2 THEN 'upgrade_required' WHEN a.catalog_epoch IS NOT $epoch THEN 'epoch_changed'
       WHEN CAST(a.catalog_sequence AS INTEGER)>=CAST($maxCounter AS INTEGER) THEN 'counter_exhausted'
       WHEN EXISTS(SELECT 1 FROM sync_heads_v2 WHERE user_id=$user AND budget_id=$budget AND CAST(version AS INTEGER)>=CAST($maxCounter AS INTEGER)) THEN 'counter_exhausted'`;
     if (m.kind === "create") checks += ` WHEN EXISTS(SELECT 1 FROM sync_heads_v2 WHERE user_id=$user AND budget_id=$budget) THEN 'identity_exists'`;
+    else if (m.kind === "convertLegacy") {
+      // Deleting, restoring, replacing or expiring the source invalidates even a staged conversion.
+      checks += ` WHEN NOT EXISTS(SELECT 1 FROM sync_heads_v2 h WHERE h.user_id=$user AND h.budget_id=$budget
+        AND h.key_generation=$generation AND h.incarnation=$incarnation AND h.version=$version
+        AND h.object_key IS NOT NULL AND json_extract(h.payload,'$.format')='legacy-v1'
+        AND (h.state='active' OR (h.state='trashed' AND h.retained_until>$at))) THEN 'conflict'`;
+    }
     else checks += ` WHEN NOT EXISTS(SELECT 1 FROM sync_heads_v2 h WHERE h.user_id=$user AND h.budget_id=$budget
       AND h.key_generation=$generation AND h.incarnation=$incarnation AND h.version=$version
       AND h.state='${m.kind === "restore" || m.kind === "purge" ? "trashed" : "active"}') THEN 'conflict'`;
+    // Evaluated both at prepare and commit, in the same transaction as
+    // the head CAS. A converted budget cannot be rewritten or deleted by
+    // a client that cannot open its ordered checkpoint.
+    const writer = m.payload?.context.writer ?? m.writer;
+    // Each budget moves on its own: a released app keeps uploading a budget until an
+    // updated device converts it, and `promoted` refuses that app's writes from then on.
+    // Check at prepare AND in the committing transaction. A conversion is
+    // always a full checkpoint. Disabling enrollment never downgrades a head.
+    const promoted = `EXISTS(SELECT 1 FROM sync_heads_v2 h WHERE h.user_id=$user AND h.budget_id=$budget
+        AND json_extract(h.payload,'$.context.writer') IN ('effects-1','effects-base-1'))`;
+    if (isEffects(writer)) {
+      if (writer === "effects-1" || !m.payload)
+        checks += ` WHEN NOT ${promoted} THEN 'upgrade_required'`;
+      else checks += ` WHEN $effectsEnabled=0 AND NOT ${promoted} THEN 'activation_disabled'`;
+    } else {
+      checks += ` WHEN ${promoted} THEN 'upgrade_required'`;
+    }
+    if (m.editIds || (m.payload && (isEffects(writer) || writer === "actions-1" || writer === "actions-base-1"))) {
+      checks += ` WHEN EXISTS(SELECT 1 FROM sync_action_receipts
+        WHERE user_id=$user AND budget_id=$budget AND incarnation=$nextIncarnation AND operation_id=$operationId)
+        THEN 'operation_reused'`;
+      if (m.editIds) checks += ` WHEN EXISTS(
+        SELECT 1 FROM json_each(s.manifest,'$.editIds') e JOIN sync_edit_receipts r
+        ON r.user_id=$user AND r.budget_id=$budget AND r.incarnation=$nextIncarnation AND r.edit_id=e.value)
+        THEN 'edit_reused'`;
+    }
+    if (m.payload && (writer === "actions-1" || writer === "actions-base-1")) {
+      // The first page must be based on the exact pre-conversion state.
+      // Pausing enrollment never disables clients already on the stream.
+      const converted = `EXISTS(SELECT 1 FROM sync_heads_v2 h WHERE h.user_id=$user AND h.budget_id=$budget
+        AND json_extract(h.payload,'$.context.writer') IN ('actions-1','actions-base-1'))`;
+      checks += ` WHEN $actionsEnabled=0 AND NOT ${converted} THEN 'activation_disabled'`;
+    }
+    if (!isEffects(writer) && m.kind !== "create" && writer !== "actions-1" && writer !== "actions-base-1") {
+      checks += ` WHEN EXISTS(SELECT 1 FROM sync_heads_v2 h WHERE h.user_id=$user AND h.budget_id=$budget
+        AND json_extract(h.payload,'$.context.writer') IN ('actions-1','actions-base-1')) THEN 'upgrade_required'`;
+    }
+    if (!isEffects(writer) && m.kind !== "create" && writer !== "ordered-1" && writer !== "actions-1" && writer !== "actions-base-1") {
+      checks += ` WHEN EXISTS(SELECT 1 FROM sync_heads_v2 h WHERE h.user_id=$user AND h.budget_id=$budget
+        AND json_extract(h.payload,'$.context.writer')='ordered-1') THEN 'upgrade_required'`;
+    }
     if (m.kind === "restore") checks += ` WHEN NOT EXISTS(SELECT 1 FROM sync_heads_v2 h WHERE h.user_id=$user AND h.budget_id=$budget AND h.object_key IS NOT NULL AND h.retained_until>$at AND json_extract(h.payload,'$.sha256') IS $sourceSha) THEN 'source_missing'`;
     if (hasBlob(m.kind)) {
       checks += ` WHEN NOT ${entitlement} THEN 'subscription_required'
         WHEN (SELECT COALESCE(SUM(size),0) FROM sync_heads_v2 WHERE user_id=$user)
-          - COALESCE((SELECT size FROM sync_heads_v2 WHERE user_id=$user AND budget_id=$budget),0)+$bytes>$maxBytes THEN 'quota'`;
-      if (m.kind !== "update") checks += ` WHEN (SELECT COUNT(*) FROM sync_heads_v2 WHERE user_id=$user AND state='active') >= $maxBudgets THEN 'too_many_budgets'`;
+          - ${append(m) ? "0" : "COALESCE((SELECT size FROM sync_heads_v2 WHERE user_id=$user AND budget_id=$budget),0)"}+$bytes>$maxBytes THEN 'quota'`;
+      if (m.kind === "create" || m.kind === "restore") checks += ` WHEN (SELECT COUNT(*) FROM sync_heads_v2 WHERE user_id=$user AND state='active') >= $maxBudgets THEN 'too_many_budgets'`;
       checks += ` WHEN (SELECT COALESCE(SUM(size),0) FROM sync_objects_v2 WHERE user_id=$user AND state IN ('uploading','ready'))${commit ? '' : '+$bytes'}>$maxStaging THEN 'staging_quota'`;
       if (commit) checks += ` WHEN NOT EXISTS(SELECT 1 FROM sync_objects_v2 o WHERE o.object_key=s.object_key AND o.state='ready' AND o.expires_at>$at AND o.size=$bytes AND o.sha256=$sha AND o.digest=$digest) THEN 'blob_required'`;
     }
@@ -127,6 +214,10 @@ function receiptSql(applied: string) {
         WHEN s.decision='cancelled' THEN 'cancelled' WHEN s.decision='expired' THEN 'expired' ELSE 'rejected' END,
       'code',CASE WHEN s.decision='ok' AND ${applied} THEN 'accepted' WHEN s.decision='ok' THEN 'conflict' ELSE s.decision END,
       'accountId',$user,'keyGeneration',a.key_generation,'catalogEpoch',a.catalog_epoch,'protocol',a.protocol,
+      'editProofs',json(CASE WHEN s.decision='ok' AND ${applied} THEN json_extract(s.manifest,'$.editProofs') END),
+      'edits',json(CASE WHEN s.decision='ok' AND ${applied} THEN
+        (SELECT json_group_array(json_object('id',e.value,'ordinal',e.key)) FROM json_each(s.manifest,'$.editIds') e)
+        ELSE '[]' END),
       'budget',json((SELECT ${headJson()} FROM sync_heads_v2 h WHERE h.user_id=$user AND h.budget_id=$budget)))
       FROM sync_staging_v2 s JOIN sync_accounts_v2 a ON a.user_id=s.user_id WHERE s.user_id=$user AND s.installation_id=$id)
     WHERE i.user_id=$user AND i.installation_id=$id AND i.last_sequence=$previous AND ${claimed}`;
@@ -141,7 +232,7 @@ function finalize(db: D1Database, p: Params, applied: string, prepare = false) {
 /** An unprepared slot can be cancelled even if its payload is too large or no
  * longer valid. No object, key, budget or catalog mutation is evaluated here. */
 export async function cancelUnprepared(env: Env, user: string, id: string, seq: string, digest: string, manifest: Record<string, unknown>) {
-  const old = checkSequence(await installation(env.DB, user, id), seq, digest);
+  const old = await receiptFor(env.DB, user, id, seq, digest);
   if (old) return { state: "terminal" as const, receipt: old };
   const p = { user, id, seq, previous: (BigInt(seq) - 1n).toString(), digest, manifest: canonical(manifest),
     claim: randomId("cancel"), expiry: now(), budget: validId(manifest.budgetId) ? manifest.budgetId : "" };
@@ -156,7 +247,7 @@ export async function cancelUnprepared(env: Env, user: string, id: string, seq: 
 }
 
 export async function prepare(env: Env, user: string, id: string, seq: string, digest: string, m: Manifest) {
-  const old = checkSequence(await installation(env.DB, user, id), seq, digest);
+  const old = await receiptFor(env.DB, user, id, seq, digest);
   if (old) return { state: "terminal" as const, receipt: old };
   const existing = await staged(env.DB, user, id);
   if (existing && (existing.digest !== digest || existing.sequence !== seq)) throw new ApiError(409, "pending_mutation", "Resolve the installation's existing pending manifest first.");
@@ -178,14 +269,27 @@ export async function prepare(env: Env, user: string, id: string, seq: string, d
   return mutationState(env, user, id, seq, digest);
 }
 
+function changedColumns(m: Manifest, object: string): string {
+  switch (m.kind) {
+    // Preserve incarnation, legacy origin, state, deleting device and retention.
+    case "convertLegacy": return `object_key=${object},payload=$payload,size=$bytes`;
+    case "update":
+    case "restore": return `device=$id,incarnation=$nextIncarnation,state='active',object_key=${object},payload=$payload,
+      size=${append(m) ? "size+" : ""}$bytes,deleted_at=NULL,retained_until=NULL`;
+    case "trash": return "device=$id,state='trashed',deleted_at=$at,retained_until=$retained";
+    case "purge": return "device=$id,state='purged',object_key=NULL,payload=NULL,size=0,retained_until=NULL";
+    default: throw new Error("Expected an existing budget mutation");
+  }
+}
+
 function budgetWrites(db: D1Database, m: Manifest, p: Params) {
   const object = `(SELECT object_key FROM sync_staging_v2 WHERE user_id=$user AND installation_id=$id)`;
   const statements: D1PreparedStatement[] = [];
   if (m.kind === "create") statements.push(statement(db, `INSERT INTO sync_heads_v2(user_id,budget_id,incarnation,version,key_generation,state,object_key,payload,size,updated_sequence,updated_at,device,applied_by)
     SELECT $user,$budget,$nextIncarnation,'1',$generation,'active',${object},$payload,$bytes,'0',$at,$id,$marker
     WHERE ${readyClaim} ON CONFLICT(user_id,budget_id) DO NOTHING`, p));
-  else statements.push(statement(db, `UPDATE sync_heads_v2 SET version=CAST(CAST(version AS INTEGER)+1 AS TEXT),applied_by=$marker,updated_at=$at,device=$id,
-    ${hasBlob(m.kind) ? `incarnation=$nextIncarnation,state='active',object_key=${object},payload=$payload,size=$bytes,deleted_at=NULL,retained_until=NULL` : m.kind === "trash" ? "state='trashed',deleted_at=$at,retained_until=$retained" : "state='purged',object_key=NULL,payload=NULL,size=0,retained_until=NULL"}
+  else statements.push(statement(db, `UPDATE sync_heads_v2 SET version=CAST(CAST(version AS INTEGER)+1 AS TEXT),applied_by=$marker,updated_at=$at,
+    ${changedColumns(m, object)}
     WHERE user_id=$user AND budget_id=$budget AND version=$version AND incarnation=$incarnation AND key_generation=$generation AND ${readyClaim}`, p));
   statements.push(
     statement(db, `UPDATE sync_accounts_v2 SET catalog_sequence=CAST(CAST(catalog_sequence AS INTEGER)+1 AS TEXT),updated_at=$at WHERE user_id=$user AND ${readyClaim} AND ${appliedHead}`, p),
@@ -194,7 +298,7 @@ function budgetWrites(db: D1Database, m: Manifest, p: Params) {
     statement(db, `INSERT INTO sync_events_v2(user_id,sequence,epoch,event,created_at)
       SELECT $user,a.catalog_sequence,a.catalog_epoch,json_object('type','budget','head',json(${headJson()})),$at
       FROM sync_accounts_v2 a JOIN sync_heads_v2 h ON h.user_id=a.user_id AND h.budget_id=$budget
-      WHERE a.user_id=$user AND h.applied_by=$marker AND ${readyClaim}`, p),
+      WHERE a.user_id=$user AND h.applied_by=$marker AND ${readyClaim} RETURNING epoch AS live_epoch, sequence AS live_sequence`, p),
     statement(db, `UPDATE sync_objects_v2 SET state='adopted',expires_at=NULL WHERE object_key=${object} AND ${readyClaim} AND ${appliedHead}`, p),
   );
   return statements;
@@ -220,7 +324,7 @@ function controlWrites(db: D1Database, m: Manifest, p: Params) {
       statement(db, `UPDATE sync_heads_v2 SET legacy=json_object('incarnation',incarnation,'revision',version)
         WHERE user_id=$user AND applied_by=$marker AND ${readyClaim} AND ${appliedAccount}`, p));
   } else {
-    statements.push(statement(db, `UPDATE sync_accounts_v2 SET protocol=2,key_generation=${m.kind === "keySetup" ? "'0'" : "CAST(CAST(key_generation AS INTEGER)+1 AS TEXT)"},
+    statements.push(statement(db, `UPDATE sync_accounts_v2 SET protocol=2,key_generation=${m.kind === "keySetup" ? "'0'" : "CAST(CAST($generation AS INTEGER)+1 AS TEXT)"},
       salt=$salt,key_check=$check,key_secret=$secret,recovery_salt=NULL,recovery_wrapped=NULL,
       catalog_epoch=$nextEpoch,catalog_sequence='1',min_cursor='0',updated_at=$at,applied_by=$marker,legacy_cleanup=1
       WHERE user_id=$user AND ${readyClaim}`, p));
@@ -247,7 +351,7 @@ function controlWrites(db: D1Database, m: Manifest, p: Params) {
   statements.push(statement(db, `DELETE FROM sync_events_v2 WHERE user_id=$user AND ${readyClaim} AND ${appliedAccount}`, p),
     statement(db, `INSERT INTO sync_events_v2(user_id,sequence,epoch,event,created_at)
       SELECT $user,catalog_sequence,catalog_epoch,json_object('type','bootstrap','keyGeneration',key_generation,'protocol',protocol),$at
-      FROM sync_accounts_v2 WHERE user_id=$user AND ${readyClaim} AND ${appliedAccount}`, p),
+      FROM sync_accounts_v2 WHERE user_id=$user AND ${readyClaim} AND ${appliedAccount} RETURNING epoch AS live_epoch, sequence AS live_sequence`, p),
     // Frozen v1 heads must not indefinitely pin every superseded v2 object. The
     // new references already exist in this transaction before these are removed.
     statement(db, `DELETE FROM sync_budgets WHERE user_id=$user AND ${readyClaim} AND ${appliedAccount}`, p),
@@ -255,8 +359,8 @@ function controlWrites(db: D1Database, m: Manifest, p: Params) {
   return statements;
 }
 
-export async function finish(env: Env, user: string, id: string, seq: string, digest: string, mode: "commit" | "cancel" | "expire" = "commit"): Promise<MutationResult> {
-  const old = checkSequence(await installation(env.DB, user, id), seq, digest);
+export async function finish(env: Env, user: string, id: string, seq: string, digest: string, mode: "commit" | "cancel" | "expire" = "commit", defer?: (job: Promise<void>) => void): Promise<MutationResult> {
+  const old = await receiptFor(env.DB, user, id, seq, digest);
   if (old) return { state: "terminal" as const, receipt: old };
   const s = await staged(env.DB, user, id);
   if (!s) throw new ApiError(409, "prepare_required", "Prepare this immutable mutation first.");
@@ -277,13 +381,20 @@ export async function finish(env: Env, user: string, id: string, seq: string, di
     UNION SELECT object_key FROM sync_staging_v2 WHERE user_id=$user AND object_key IS NOT NULL
     AND ($kind='keyReset' OR installation_id=$id)`, p));
   const results = await env.DB.batch(commands);
+  const event = committed(results);
+  if (event) {
+    const delivery = notify(env, user, event);
+    if (defer) {
+      // A host without an execution context must still return the committed receipt.
+      try { defer(delivery); } catch { await delivery; }
+    } else await delivery;
+  }
   await reclaimObjects(env, results[0].results.map(row => (row as { object_key: string }).object_key));
   return mutationState(env, user, id, seq, digest);
 }
 
 export async function mutationState(env: Env, user: string, id: string, seq: string, digest: string): Promise<MutationResult> {
-  const row = await installation(env.DB, user, id);
-  const receipt = checkSequence(row, seq, digest);
+  const receipt = await receiptFor(env.DB, user, id, seq, digest);
   if (receipt) return { state: "terminal" as const, receipt };
   const s = await staged(env.DB, user, id);
   if (!s || s.sequence !== seq || s.digest !== digest) throw new ApiError(409, "pending_mutation", "The pending mutation changed. Read the installation receipt.");

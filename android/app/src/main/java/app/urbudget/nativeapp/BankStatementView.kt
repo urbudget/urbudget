@@ -184,11 +184,14 @@ internal fun statementCounts(statement: BankStatement) = listOfNotNull(
 ).joinToString(" · ")
 
 /** What money in may be: a refund of a purchase, with its category when the purchases agree on one. */
-internal fun refundText(refund: JSONObject, categories: Map<String, String>, currency: String): String {
+internal fun refundText(refund: JSONObject, categories: Map<String, String>, currency: String,
+                        subcategories: Map<String, Pair<String, String>> = emptyMap()): String {
     val payee = refund.string("payee")
     val category = categories[refund.string("categoryId")]
     if (refund.optInt("purchases", 1) > 1 && refund.string("categoryId").isEmpty())
         return Words.count(R.plurals.bank_possible_refund, refund.optInt("purchases").toLong(), payee)
+    // The subcategory its purchases all have, under the same parent.
+    val child = subcategories[refund.string("subcategoryId")]?.takeIf { it.first == refund.string("categoryId") }?.second
     return Words[R.string.bank_refund_of, payee, Money.format(-refund.optLong("amount"), currency), Money.date(refund.string("date"))] +
-        category?.let { " · ${Money.own(it)}" }.orEmpty()
+        category?.let { " · ${Money.own(it)}" + child?.let { name -> " › ${Money.own(name)}" }.orEmpty() }.orEmpty()
 }

@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { CalendarRange, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import { monthName } from "../format";
-import { MonthPicker, Popover, Tabs } from "../ui";
+import { MonthInput, MonthPicker, Popover, Tabs } from "../ui";
 import { t } from "../i18n";
 import { fmt } from "./shared";
+import { useMasked } from "../ui/privacy";
 import {
   allDates,
   customPeriod,
@@ -174,14 +175,14 @@ function MorePeriods({
           }}
         >
           <strong>{t("Custom range")}</strong>
-          {/* Where the window has no month field (a Mac's), these are text: a month is typed as the example shows. */}
+          {/* Month fields that work on a Mac too, whose window has no month input (Request 58). */}
           <label>
             {t("From")}
-            <input type="month" value={from} placeholder={today} aria-invalid={!!from && !isMonth(from)} onChange={(e) => setFrom(e.target.value)} />
+            <MonthInput label={t("From")} value={from} onChange={setFrom} />
           </label>
           <label>
             {t("To")}
-            <input type="month" value={to} placeholder={today} aria-invalid={!!to && !isMonth(to)} onChange={(e) => setTo(e.target.value)} />
+            <MonthInput label={t("To")} value={to} onChange={setTo} />
           </label>
           <button className="primary" disabled={!isMonth(from) || !isMonth(to)}>
             {t("Apply")}
@@ -220,6 +221,9 @@ export function MonthStrip({
   onPick: (month: string) => void;
 }) {
   const top = Math.max(1, ...months.map((m) => m.spending));
+  // Hidden amounts: the months stay to pick, with no column's height to compare their spending (as
+  // the spending chart is concealed); the note's figure is masked and its words stay, as on the phones.
+  const masked = useMasked();
   const note = stripNote(months, from, to, today, fmt);
   return (
     <div className={`month-strip${stale && slow ? " stale" : ""}`} inert={stale || undefined}>
@@ -236,7 +240,7 @@ export function MonthStrip({
               title={`${monthName(m.month)} · ${fmt(m.spending)}`}
               onClick={() => onPick(m.month)}
             >
-              <i style={{ height: Math.max(2, Math.round((Math.max(0, m.spending) / top) * 44)) }} />
+              <i style={{ height: masked ? 6 : Math.max(2, Math.round((Math.max(0, m.spending) / top) * 44)) }} />
               <span>{stripLabel(m.month)}</span>
             </button>
           );

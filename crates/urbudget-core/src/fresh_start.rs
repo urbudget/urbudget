@@ -33,11 +33,8 @@ pub fn create(source: &Budget, name: &str, as_of: &str) -> Result<Budget, String
         else { for split in &t.splits { if let Some(peer) = split.extra.get("transferAccountId").and_then(Value::as_str) { add(peer, -(split.amount as i128))?; } } }
     }
     let mut next = Budget { name: name.trim().into(), currency: source.currency.clone(), ..Budget::default() };
-    for field in ["numberFormat", "dateFormat", "categoryOrder", "groupOrder", "payeeRules", "payees", "loans", "smsImportedMessageIds"] {
+    for field in ["numberFormat", "dateFormat", "categoryOrder", "groupOrder", "payeeRules", "payees", "loans"] {
         if let Some(v) = source.extra.get(field) { next.extra.insert(field.into(), v.clone()); }
-    }
-    if let Some(held) = source.extra.get(crate::investments::KEY) {
-        next.extra.insert(crate::investments::KEY.into(), crate::investments::after_fresh_start(held, as_of));
     }
     if let Some(schedules) = source.extra.get("schedules").and_then(Value::as_array) {
         next.extra.insert("schedules".into(), Value::Array(schedules.iter().filter(|s| s["nextDate"].is_string()).cloned().collect()));
@@ -50,7 +47,7 @@ pub fn create(source: &Budget, name: &str, as_of: &str) -> Result<Budget, String
         for split in &mut t.splits { split.extra.remove("source"); }
         t
     }).collect();
-    prepare(next, source)
+    prepare_at(next, source, as_of)
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -58,8 +55,30 @@ pub fn create(source: &Budget, name: &str, as_of: &str) -> Result<Budget, String
 struct History {
     #[serde(default)]
     bank_import_ids: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    bank_import_rows: BTreeMap<String, String>,
     #[serde(default)]
     loan_interest_months: BTreeMap<String, BTreeSet<String>>,
+    /// Planned loans' installment facts (`loan_records::Period`), folded by `loan_timeline`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    loan_periods: Vec<Value>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    posted_occurrences: BTreeMap<String, BTreeSet<String>>,
+    /// Keys a newer app wrote, kept as they are.
+    #[serde(flatten)]
+    extra: serde_json::Map<String, Value>,
+}
+
+pub(crate) fn posted_occurrences(b: &Budget) -> impl Iterator<Item = (&str, &str)> {
+    b.extra.get(KEY).and_then(|h| h["postedOccurrences"].as_object()).into_iter().flatten()
+        .flat_map(|(id, dates)| dates.as_array().into_iter().flatten()
+            .filter_map(move |date| Some((id.as_str(), date.as_str()?))))
+}
+
+/// The same opaque content keys used for live rows, without retaining descriptions.
+pub(crate) fn bank_import_rows(b: &Budget) -> impl Iterator<Item = (&str, &str)> {
+    b.extra.get(KEY).and_then(|h| h["bankImportRows"].as_object()).into_iter().flatten()
+        .filter_map(|(id, key)| Some((id.as_str(), key.as_str()?)))
 }
 
 /// Opaque bank IDs remain duplicates even after the corresponding transactions are capitalized.
@@ -70,31 +89,61 @@ pub fn bank_import_ids(b: &Budget) -> impl Iterator<Item = &str> {
         .into_iter().flatten().filter_map(Value::as_str)
 }
 
-pub fn interest_was_charged(b: &Budget, account: &str, month: &str) -> bool {
-    b.extra.get(KEY)
-        .and_then(|h| h.get("loanInterestMonths"))
-        .and_then(|h| h.get(account))
-        .and_then(Value::as_array)
-        .is_some_and(|months| months.iter().any(|m| m.as_str() == Some(month)))
-}
-
-pub fn is_interest(t: &Transaction) -> bool {
-    t.id == format!("loan-interest:{}:{}", t.account_id, &t.date[..7])
-        || t.extra.get("source").is_some_and(|s| s["debt_transaction_type"] == "interest")
-}
-
 /// Enriches the frontend's fresh-start snapshot using the verified source draft, including
 /// source metadata that is intentionally absent from the window. Retained transactions keep
 /// their ordinary import identity; only removed transactions become history markers.
-pub fn prepare(mut next: Budget, source: &Budget) -> Result<Budget, String> {
+pub fn prepare(next: Budget, source: &Budget) -> Result<Budget, String> {
+    prepare_at(next, source, &crate::calendar::local_today())
+}
+
+fn prepare_at(mut next: Budget, source: &Budget, as_of: &str) -> Result<Budget, String> {
     validate(source)?;
     validate(&next)?;
     if next.currency != source.currency {
         return Err(t!("A fresh start must keep the source budget's currency."));
     }
+    // The window can have a lightweight copy. Keep references and their definitions
+    // together and trim investment history from the complete, token-checked source.
+    for field in ["smsImportedMessageIds", "subcategories"] {
+        if let Some(v) = source.extra.get(field) { next.extra.insert(field.into(), v.clone()); }
+    }
+    if let Some(held) = source.extra.get(crate::investments::KEY) {
+        next.extra.insert(crate::investments::KEY.into(), crate::investments::after_fresh_start(held, as_of));
+    }
+    crate::accounts::preserve_imported_types(&mut next, source);
+    // A fresh start is a new budget: it starts at the new budgets' schema, never below the
+    // source's floor (see `format`), whatever the snapshot says.
+    next.schema_version = next.schema_version.max(source.schema_version).max(crate::domain::NEW_BUDGET_SCHEMA);
     let mut history: History = serde_json::from_value(
         source.extra.get(KEY).cloned().unwrap_or(json!({})),
     ).map_err(|_| t!("The fresh-start history could not be read."))?;
+    // Move only past known entries, never past an open bill. A later entry paid
+    // out of order must survive until the schedule catches up to it.
+    let mut schedules = crate::schedules::read(&next)?;
+    let active: std::collections::HashSet<_> = schedules.iter().map(|s| s.id.as_str()).collect();
+    let retained: std::collections::HashSet<_> = next.transactions.iter().map(|t| t.id.as_str()).collect();
+    for t in source.transactions.iter().filter(|t| !retained.contains(t.id.as_str())) {
+        if let Some((id, date)) = crate::schedules::posted_occurrence(t).filter(|(id, _)| active.contains(id)) {
+            history.posted_occurrences.entry(id.into()).or_default().insert(date.into());
+        }
+    }
+    let mut gaps = BTreeMap::new();
+    for s in &mut schedules {
+        let Some(mut dates) = history.posted_occurrences.remove(&s.id) else { continue };
+        while let Some(due) = s.next_date.as_deref().filter(|due| dates.remove(*due)) {
+            s.next_date = crate::schedules::next(due, &s.anchor_date, &s.frequency)?;
+        }
+        if let Some(first) = &s.next_date {
+            dates.retain(|date| date >= first);
+            if !dates.is_empty() { gaps.insert(s.id.clone(), dates); }
+        }
+    }
+    history.posted_occurrences = gaps;
+    next.extra.remove(KEY);
+    if next.extra.contains_key("schedules") {
+        schedules.retain(|s| s.next_date.is_some());
+        crate::stored::save_read(&mut next, &schedules);
+    }
     let mut kept: HashMap<_, _> = next.transactions.iter_mut().map(|t| (t.id.clone(), t)).collect();
     for t in &source.transactions {
         if let Some(retained) = kept.get_mut(&t.id) {
@@ -106,15 +155,27 @@ pub fn prepare(mut next: Budget, source: &Budget) -> Result<Budget, String> {
         if t.id.starts_with("bank:") {
             history.bank_import_ids.insert(t.id.clone());
         }
+        for (id, key) in t.extra.get("bankImportRows").and_then(Value::as_object).into_iter().flatten() {
+            if let Some(key) = key.as_str() {
+                history.bank_import_rows.insert(id.clone(), key.to_owned());
+            }
+        }
         history.bank_import_ids.extend(t.extra.get("bankImportIds")
             .and_then(Value::as_array).into_iter().flatten()
             .filter_map(Value::as_str).map(str::to_owned));
-        if is_interest(t) {
-            history.loan_interest_months.entry(t.account_id.clone())
-                .or_default().insert(t.date[..7].to_owned());
+        // A legacy charge counts for the month its ID names, not the day it was moved to.
+        for fact in crate::loan_charges::classify(t) {
+            if let (crate::loan_charges::Evidence::LegacyId | crate::loan_charges::Evidence::YnabMarker, Some(month)) =
+                (fact.evidence, fact.period.month())
+            {
+                history.loan_interest_months.entry(fact.loan_account_id).or_default().insert(month.to_owned());
+            }
         }
     }
-    if !history.bank_import_ids.is_empty() || !history.loan_interest_months.is_empty() {
+    history.loan_periods = crate::loan_timeline::fold_removed(source, &next, std::mem::take(&mut history.loan_periods));
+    if !history.bank_import_ids.is_empty() || !history.bank_import_rows.is_empty() || !history.loan_interest_months.is_empty()
+        || !history.posted_occurrences.is_empty() || !history.loan_periods.is_empty() || !history.extra.is_empty()
+    {
         next.extra.insert(KEY.into(), json!(history));
     }
     Ok(next)
@@ -247,7 +308,7 @@ mod tests {
             };
             pay(&mut next, "2026-10-20", "second");
             assert_eq!(next.transactions.len(), 1);
-            assert!(!next.transactions.iter().any(is_interest));
+            assert!(!next.transactions.iter().any(crate::loan_charges::is_charge));
             pay(&mut next, "2026-11-01", "third");
             assert_eq!(next.transactions.iter().find(|t| t.id == "loan-interest:loan:2026-11").unwrap().amount, -910);
         }
@@ -276,5 +337,52 @@ mod tests {
         assert!(next.transactions[0].extra.contains_key("source"));
         loans::record(&mut next, &terms, "cash", 5000, "2026-10-20", "payment").unwrap();
         assert_eq!(next.transactions.len(), 2, "Retained imported interest also prevents a duplicate charge");
+    }
+
+    /// Brief 01's preservation hooks: what the other owners keep through a Fresh Start stays,
+    /// beside each other, across two of them: unknown history keys and loan periods, subcategory
+    /// definitions and a kept line's label, F05 on an account, F11 on a category, a funded loan
+    /// goal and the format floor.
+    #[test]
+    fn two_fresh_starts_keep_every_new_feature_and_unknown_history_together() {
+        use crate::loan_records::tests::{plan, planned, transfer};
+        let mut b = planned(plan());
+        crate::reconciled::set(&mut b.accounts[0], true);
+        let auto = b.categories.iter_mut().find(|c| c.id == "auto").unwrap();
+        auto.extra.insert(crate::forecast_treatment::KEY.into(), json!("everyday"));
+        b.extra.insert(crate::subcategories::KEY.into(), json!([{"id":"sc-coffee","categoryId":"food","name":"Coffee"},{"id":"sc-old","categoryId":"food","name":"Old","archived":true}]));
+        let mut settled = transfer("jan", "2027-01-18", 45000);
+        settled.status = Cleared::Cleared;
+        settled.transfer_status = Some(Cleared::Cleared);
+        settled.extra.insert("loanAllocations".into(), json!([{"version":1,"loanAccountId":"car","kind":"installment","dueDate":"2027-01-20","amount":45000}]));
+        let mut pending = crate::domain::tests::purchase();
+        pending.id = "pending".into();
+        pending.account_id = b.accounts[0].id.clone();
+        pending.date = "2027-03-02".into();
+        pending.status = Cleared::Uncleared;
+        crate::subcategories::set_pair(&mut pending.splits[0], Some("food".into()), Some("sc-coffee".into()));
+        b.transactions.extend([settled, pending]);
+        b.extra.insert(KEY.into(), json!({"futureKey": {"kept": 1}}));
+        crate::format::raise_to_floor(&mut b, 2);
+        assert_eq!(b.schema_version, 3);
+        assert_eq!(crate::loan_records::inspect(&b), vec![]);
+        let once = create(&b, "Once", "2027-01-31").unwrap();
+        let twice = create(&once, "Twice", "2027-02-28").unwrap();
+        for next in [&once, &twice] {
+            assert_eq!(next.schema_version, 3);
+            assert!(crate::reconciled::protected(&next.accounts[0]));
+            let auto = next.categories.iter().find(|c| c.id == "auto").unwrap();
+            assert_eq!(auto.extra[crate::forecast_treatment::KEY], "everyday");
+            assert_eq!(auto.extra.get("goal"), b.categories.iter().find(|c| c.id == "auto").unwrap().extra.get("goal"));
+            assert_eq!(next.extra[crate::subcategories::KEY], b.extra[crate::subcategories::KEY]);
+            assert_eq!(next.extra["loans"], b.extra["loans"]);
+            let kept = next.transactions.iter().find(|t| t.id == "pending").unwrap();
+            assert_eq!(crate::subcategories::child_of(&kept.splits[0]), Some("sc-coffee"));
+            let history = &next.extra[KEY];
+            assert_eq!(history["futureKey"], json!({"kept": 1}));
+            assert_eq!(history["loanPeriods"].as_array().map(Vec::len), Some(1), "{history}");
+            assert_eq!(crate::loan_records::inspect(next), vec![]);
+        }
+        assert_eq!(once.extra[KEY], twice.extra[KEY]);
     }
 }

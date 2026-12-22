@@ -1,32 +1,45 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { produce } from "immer";
 import type { Budget } from "./types";
 import type { AccountReview, SimpleFinStatus, Synced } from "./simplefin";
 
-vi.mock("./simplefin", () => ({
+vi.mock("./simplefin", async (original) => ({
   simplefin: {
+    // The step an import saves is the real one.
+    importStep: (await original<typeof import("./simplefin")>()).simplefin.importStep,
     status: vi.fn(),
     connect: vi.fn(),
     refresh: vi.fn(),
     disconnect: vi.fn(),
     openBridge: vi.fn(async () => {}),
     sync: vi.fn(),
-    import: vi.fn(),
   },
 }));
 import { simplefin } from "./simplefin";
-import { BankSync, BankSyncDetails, BankSyncSettings, daysAgo, linkAccount, listedAccounts, staleSync, syncHelpText } from "./BankSync";
-import { demoBudget } from "./demo";
+import { api } from "./bridge";
+import { BankSync, BankSyncDetails, BankSyncSettings, daysAgo, linkStep, listedAccounts, staleSync, syncHelpText } from "./BankSync";
+import { workflow } from "./steps";
+import { demoBudget } from "./demo.fixture";
+import { byMethod, standInSaved, standInTransform } from "./engineSteps.fixture";
 import { configureFormat } from "./format";
 import { ToastProvider } from "./ui";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 beforeEach(() => {
   vi.clearAllMocks();
   configureFormat({ currency: "USD" });
 });
+
+// The engine's bankApply (a sync's import), stood in.
+const engine = { bankApply: vi.fn(async (b: Budget, _params: Record<string, unknown>) => b) };
+const standIn = byMethod({ bankApply: (b, p) => engine.bankApply(b, p) });
+/** The imports saved, as `[accountId, choices, through]`. */
+const imported = () => engine.bankApply.mock.calls.map(([, p]) => [p.accountId, p.choices, p.through]);
 
 const usd = (): Budget => ({ ...demoBudget(), currency: "USD" });
 const checking = { id: "ACT-1", name: "Everyday Checking", org: "First Bank", currency: "USD", balance: 152015, balanceDate: "2026-10-18" };
@@ -47,30 +60,32 @@ it("counts days back on the calendar", () => {
   expect(daysAgo(0, "2026-10-18")).toBe("2026-10-18");
 });
 
-it("links one budget account to each SimpleFIN account", () => {
-  let b = produce(usd(), (d) => linkAccount(d, checking, "checking", "2026-09-18"));
-  expect(b.accounts.find((a) => a.id === "checking")?.simplefin).toEqual({
-    id: "ACT-1",
-    name: "Everyday Checking",
-    org: "First Bank",
-    from: "2026-09-18",
+/** `b` with the budget account `id` linked to Everyday Checking. */
+const linkedTo = (b: Budget, id: string) =>
+  produce(b, (d) => {
+    d.accounts.find((a) => a.id === id)!.simplefin = { id: "ACT-1", name: "Everyday Checking", org: "First Bank", from: "2026-09-18" };
   });
-  // Choosing another account moves the link; choosing none removes it.
-  b = produce(b, (d) => linkAccount(d, checking, "savings", "2026-09-18"));
-  expect(b.accounts.filter((a) => a.simplefin).map((a) => a.id)).toEqual(["savings"]);
-  b = produce(b, (d) => linkAccount(d, checking, null));
-  expect(b.accounts.some((a) => a.simplefin)).toBe(false);
+
+it("links a SimpleFIN account through the engine, and lists the linked ones it hasn't listed", () => {
+  // The engine's setBankLink unlinks any other account it filled; choosing none unlinks it.
+  expect(linkStep(checking, "checking", "2026-09-18")).toEqual(
+    workflow({ type: "setBankLink", accountId: "checking", bankId: "ACT-1", from: "2026-09-18", name: "Everyday Checking", org: "First Bank" }),
+  );
+  expect(linkStep(checking, null)).toEqual(workflow({ type: "unlinkBank", bankId: "ACT-1" }));
   // A linked account SimpleFIN hasn't listed this session still shows, by its saved name.
-  b = produce(b, (d) => linkAccount(d, checking, "checking", "2026-09-18"));
+  const b = linkedTo(usd(), "checking");
   expect(listedAccounts(b, []).map((a) => [a.id, a.name, a.org])).toEqual([["ACT-1", "Everyday Checking", "First Bank"]]);
   expect(listedAccounts(b, [checking])).toHaveLength(1);
 });
 
 function Settings({ initial = usd() }: { initial?: Budget }) {
   const [budget, setBudget] = useState(initial);
+  const latest = useRef(budget);
+  latest.current = budget;
+  const [transform] = useState(() => standInTransform(() => latest.current, setBudget));
   return (
     <ToastProvider>
-      <BankSyncSettings budget={budget} edit={(update) => setBudget((b) => produce(b, update))} onSync={onSync} />
+      <BankSyncSettings budget={budget} edit={(update) => setBudget((b) => produce(b, update))} transform={transform} onSync={onSync} />
       <output data-testid="links">{JSON.stringify(budget.accounts.map((a) => a.simplefin ?? null))}</output>
     </ToastProvider>
   );
@@ -113,13 +128,13 @@ it("chooses the account each bank account syncs into, from a date", async () => 
   expect(screen.getByText("In EUR; this budget uses USD")).toBeTruthy();
   expect((screen.getByRole("button", { name: "Sync now" }) as HTMLButtonElement).disabled).toBe(true);
   fireEvent.change(screen.getByLabelText("Account for Everyday Checking"), { target: { value: "checking" } });
-  expect(links()[0]).toMatchObject({ id: "ACT-1", from: daysAgo(30) });
+  await waitFor(() => expect(links()[0]).toMatchObject({ id: "ACT-1", from: daysAgo(30) }));
   expect(screen.getByLabelText("First day to bring in for Everyday Checking")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Sync now" }));
   expect(onSync).toHaveBeenCalled();
   // A card can be told its bank sends purchases as money in.
   fireEvent.change(screen.getByLabelText("Account for Everyday Checking"), { target: { value: "credit" } });
-  fireEvent.click(screen.getByLabelText("Purchases arrive as money in"));
+  fireEvent.click(await screen.findByLabelText("Purchases arrive as money in"));
   expect(links()[2]).toMatchObject({ id: "ACT-1", flipSigns: true });
   expect(links()[0]).toBeNull();
 });
@@ -147,7 +162,7 @@ it("respects hidden currency for source bank balances", async () => {
 });
 
 it("removes the connection and unlinks the accounts", async () => {
-  const b = produce(usd(), (d) => linkAccount(d, checking, "checking", "2026-09-18"));
+  const b = linkedTo(usd(), "checking");
   vi.mocked(simplefin.status).mockResolvedValue(status());
   vi.mocked(simplefin.disconnect).mockResolvedValue(status({ connected: false, accounts: [] }));
   render(<Settings initial={b} />);
@@ -156,7 +171,7 @@ it("removes the connection and unlinks the accounts", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Remove connection" }));
   await screen.findByLabelText("Setup token");
   expect(simplefin.disconnect).toHaveBeenCalled();
-  expect(links().every((l) => l === null)).toBe(true);
+  await waitFor(() => expect(links().every((l) => l === null)).toBe(true));
 });
 
 const row = (id: string, payee: string, amount: number, duplicate = false) => ({
@@ -203,7 +218,8 @@ function Dialog({
         budget={budget}
         balances={new Map()}
         first={first}
-        transform={async (work) => setBudget(await work(budget))}
+        transform={standInTransform(() => budget, setBudget, standIn)}
+        saved={standInSaved(() => budget, setBudget)}
         close={close}
         onAsk={onAsk}
       />
@@ -223,7 +239,6 @@ it("reviews each account with something new, starting with the one asked for", a
     .mockResolvedValueOnce(first)
     .mockResolvedValueOnce(synced([review("checking", [row("c1", "Grocery store", -4000)]), review("credit", [row("k1", "Restaurant", -6234, true)])]))
     .mockResolvedValueOnce(synced([review("checking", [row("c1", "Grocery store", -4000, true)]), review("credit", [row("k1", "Restaurant", -6234, true)])]));
-  vi.mocked(simplefin.import).mockImplementation(async (b) => ({ ...b }));
   const close = vi.fn();
   render(<Dialog first="credit" close={close} />);
   // A quick sync doesn't flash its wait: it says so only once it's slow.
@@ -231,27 +246,46 @@ it("reviews each account with something new, starting with the one asked for", a
   // Savings had nothing new: it's marked synced without a review.
   expect(await screen.findByText(/Bank credit/)).toBeTruthy();
   expect(simplefin.sync).toHaveBeenNthCalledWith(1, expect.anything(), true);
-  expect(simplefin.import).toHaveBeenNthCalledWith(1, expect.anything(), "savings", [], "2026-10-18");
+  expect(imported()[0]).toEqual(["savings", [], "2026-10-18"]);
   expect(screen.getByText("1 more after this")).toBeTruthy();
   expect(screen.getByText(/The bank's balance:/).textContent).toContain("-$212.34");
   expect(screen.getByText("Requests to SimpleFIN today: 3 of 20.")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Import 1 transaction" }));
   expect(await screen.findByText(/Bank checking/)).toBeTruthy();
-  expect(simplefin.import).toHaveBeenNthCalledWith(
-    2,
-    expect.anything(),
+  expect(imported()[1]).toEqual([
     "credit",
     [
       { row: expect.objectContaining({ id: "k1" }), action: "new", matchId: null },
       { row: expect.objectContaining({ id: "k0" }), action: "skip", matchId: null },
     ],
     "2026-10-18",
-  );
+  ]);
   // Rows are checked again without another download.
   expect(simplefin.sync).toHaveBeenLastCalledWith(expect.anything(), false);
   fireEvent.click(screen.getByRole("button", { name: "Import 1 transaction" }));
   await waitFor(() => expect(close).toHaveBeenCalled());
   expect(vi.mocked(simplefin.sync).mock.calls.filter(([, refresh]) => refresh)).toHaveLength(1);
+});
+
+it("keeps the same bank row available if its save fails after the preview", async () => {
+  const budget = usd();
+  const close = vi.fn();
+  // The rows are checked again only after a save: this one's fails, so they never are.
+  vi.mocked(simplefin.sync).mockResolvedValueOnce(synced([review("checking", [row("c1", "Grocery store", -4000)])]));
+  engine.bankApply.mockImplementation(async (b) => ({ ...b, name: "Preview" }));
+  render(
+    <ToastProvider>
+      <BankSync budget={budget} balances={new Map()} close={close} saved={standInSaved(() => budget)} transform={async work => {
+        await standInTransform(() => budget, undefined, standIn)(work);
+        throw new Error("Save failed on disk");
+      }} />
+    </ToastProvider>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Import 1 transaction" }));
+  expect(await screen.findByText(/Save failed on disk/)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Import 1 transaction" })).toBeTruthy();
+  expect(close).not.toHaveBeenCalled();
+  expect(simplefin.sync).toHaveBeenCalledOnce();
 });
 
 it("says it's getting the transactions once the sync is slow", async () => {
@@ -281,7 +315,7 @@ it("skips an account for now and shows what SimpleFIN said", async () => {
   const summary = screen.getByRole("list");
   expect(within(summary).getByText("Skipped for now.")).toBeTruthy();
   expect(within(summary).getByText("Rewards Card is in EUR, but this budget uses USD.")).toBeTruthy();
-  expect(simplefin.import).not.toHaveBeenCalled();
+  expect(engine.bankApply).not.toHaveBeenCalled();
 });
 
 it("says plainly when the sync can't start", async () => {
@@ -323,14 +357,25 @@ function Details({ onSync = vi.fn(), onAsk = vi.fn(), close = vi.fn() }) {
       card.simplefin = { id: "ACT-9", name: "Rewards Card", org: "First Bank", from: "2026-09-01", lastSync: "2026-10-15" };
     }),
   );
+  const latest = useRef(budget);
+  latest.current = budget;
+  // Undo goes back to the budget before the last edit, as the history does.
+  const before = useRef<Budget[]>([]);
+  const [transform] = useState(() =>
+    standInTransform(() => latest.current, (b) => {
+      before.current.push(latest.current);
+      setBudget(b);
+    }),
+  );
   const account = budget.accounts.find((a) => a.id === "credit")!;
   return (
     <ToastProvider>
       <BankSyncDetails
         budget={budget}
         account={account}
-        balances={new Map([["credit", { id: "credit", balance: -21234, cleared: -21234, uncleared: 0 }]])}
-        edit={(update) => setBudget((b) => produce(b, update))}
+        balances={new Map([["credit", { id: "credit", balance: -21234, cleared: -21234, uncleared: 0, creditLeft: null }]])}
+        transform={transform}
+        undo={() => setBudget(before.current.pop()!)}
         onSync={onSync}
         onSettings={vi.fn()}
         onAsk={onAsk}
@@ -381,9 +426,9 @@ it("unlinks an account with Undo", async () => {
   expect(screen.getByText("Shown after a sync")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Unlink" }));
   expect(close).toHaveBeenCalled();
-  expect(screen.getByTestId("link").textContent).toBe("null");
+  await waitFor(() => expect(screen.getByTestId("link").textContent).toBe("null"));
   fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
-  expect(JSON.parse(screen.getByTestId("link").textContent!)).toMatchObject({ id: "ACT-9" });
+  expect(JSON.parse(screen.getByTestId("link").textContent!)).toMatchObject({ id: "ACT-9", lastSync: "2026-10-15" });
 });
 
 it("leaves an account already synced today alone when there's nothing new", async () => {
@@ -393,14 +438,23 @@ it("leaves an account already synced today alone when there's nothing new", asyn
   vi.mocked(simplefin.sync).mockResolvedValue(synced([review("savings", [row("s0", "Interest", 12, true)])]));
   render(<Dialog initial={b} />);
   expect(await screen.findByText("Nothing new to import.")).toBeTruthy();
-  expect(simplefin.import).not.toHaveBeenCalled();
+  expect(engine.bankApply).not.toHaveBeenCalled();
 });
 
+/** The engine's Needs-a-category set (needsCategory.ts) for a budget whose only such entry is `bank:c1`, when it's there. */
+const needsC1 = () =>
+  vi.spyOn(api, "needsCategory").mockImplementation(async (b) => {
+    const t = b.transactions.find((t) => t.id === "bank:c1");
+    const entries = t ? [{ transactionId: t.id, date: t.date, accountId: t.accountId, budgetAccountIds: [t.accountId], amount: t.amount, lines: [] }] : [];
+    return { asOfDate: "2026-10-18", count: entries.length, amount: t?.amount ?? 0, byAccount: {}, transactions: entries };
+  });
+
 it("offers the assistant the synced transactions that came in without a category", async () => {
+  needsC1();
   vi.mocked(simplefin.sync)
     .mockResolvedValueOnce(synced([review("checking", [row("c1", "Grocery store", -4000)]), review("credit", [], { error: "Gone." })]))
     .mockResolvedValue(synced([review("checking", [row("c1", "Grocery store", -4000, true)]), review("credit", [], { error: "Gone." })]));
-  vi.mocked(simplefin.import).mockImplementation(async (b) => ({
+  engine.bankApply.mockImplementation(async (b) => ({
     ...b,
     transactions: [
       ...b.transactions,
@@ -423,10 +477,11 @@ it("offers the assistant the synced transactions that came in without a category
 });
 
 it("puts the offer on the toast when a sync closes by itself", async () => {
+  needsC1();
   vi.mocked(simplefin.sync)
     .mockResolvedValueOnce(synced([review("checking", [row("c1", "Grocery store", -4000)])]))
     .mockResolvedValue(synced([review("checking", [row("c1", "Grocery store", -4000, true)])]));
-  vi.mocked(simplefin.import).mockImplementation(async (b) => ({
+  engine.bankApply.mockImplementation(async (b) => ({
     ...b,
     transactions: [
       ...b.transactions,
@@ -453,7 +508,8 @@ function SyncDialog({ onCategorize, close = vi.fn() }: { onCategorize: (u: { ids
     <BankSync
       budget={budget}
       balances={new Map()}
-      transform={async (work) => setBudget(await work(budget))}
+      transform={standInTransform(() => budget, setBudget, standIn)}
+      saved={standInSaved(() => budget, setBudget)}
       close={() => {
         close();
         setOpen(false);

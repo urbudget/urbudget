@@ -1,0 +1,701 @@
+{
+  "_about": "B02 Forecast: original and projected dates, due-now amounts, the actual balance and the first future point (brief 07). Amounts are SAR hundredths. The engine (crates/urbudget-core/src/ahead.rs tests) checks `forecast` is what it returns for `budget` on `today` through `through`; desktop Forecast.test.ts and Android ForecastTest run their own projection over `forecast` and check `expected`.",
+  "budget": {
+    "accounts": [
+      {
+        "archived": false,
+        "id": "cash",
+        "kind": "cash",
+        "name": "Checking",
+        "openingBalance": 1000000
+      },
+      {
+        "archived": false,
+        "id": "savings",
+        "kind": "cash",
+        "name": "Savings",
+        "openingBalance": 200000
+      },
+      {
+        "archived": false,
+        "id": "car",
+        "kind": "tracking",
+        "name": "Car loan",
+        "openingBalance": -1200000
+      }
+    ],
+    "assignments": [],
+    "categories": [
+      {
+        "group": "Bills",
+        "id": "phone",
+        "name": "Phone",
+        "target": 0
+      },
+      {
+        "group": "Bills",
+        "id": "rent",
+        "name": "Rent",
+        "target": 0
+      },
+      {
+        "goal": {
+          "goal_type": "LOAN",
+          "loanAccountIds": [
+            "car"
+          ]
+        },
+        "group": "Bills",
+        "id": "auto",
+        "name": "Auto",
+        "target": 0
+      }
+    ],
+    "currency": "SAR",
+    "loans": [
+      {
+        "accountId": "car",
+        "annualRateBasisPoints": 600,
+        "categoryId": "auto",
+        "monthlyFees": 0,
+        "monthlyPayment": 35000,
+        "payoffPlan": {
+          "acceptedMonthly": 45000,
+          "dueDay": 20,
+          "effectiveMonth": "2026-12",
+          "firstDueDate": "2026-12-20",
+          "firstScheduleDate": "2026-12-20",
+          "fundFromCategory": true,
+          "linkedScheduleId": "car-transfer",
+          "mode": "monthly",
+          "sourceAccountId": "cash",
+          "version": 1
+        },
+        "rateHistory": []
+      }
+    ],
+    "name": "Forecast B02",
+    "schedules": [
+      {
+        "anchorDate": "2026-10-10",
+        "frequency": "monthly",
+        "id": "phone",
+        "nextDate": "2026-10-10",
+        "paused": false,
+        "transaction": {
+          "accountId": "cash",
+          "amount": -5000,
+          "date": "2026-10-10",
+          "id": "phone-t",
+          "memo": "",
+          "payee": "Phone Co",
+          "splits": [
+            {
+              "amount": -5000,
+              "categoryId": "phone"
+            }
+          ],
+          "status": "uncleared"
+        }
+      },
+      {
+        "anchorDate": "2026-01-17",
+        "frequency": "monthly",
+        "id": "rent",
+        "nextDate": "2026-12-17",
+        "paused": false,
+        "transaction": {
+          "accountId": "cash",
+          "amount": -100000,
+          "date": "2026-12-17",
+          "id": "rent-t",
+          "memo": "",
+          "payee": "Landlord",
+          "splits": [
+            {
+              "amount": -100000,
+              "categoryId": "rent"
+            }
+          ],
+          "status": "uncleared"
+        }
+      },
+      {
+        "anchorDate": "2026-01-15",
+        "frequency": "monthly",
+        "id": "salary",
+        "nextDate": "2026-12-15",
+        "paused": false,
+        "transaction": {
+          "accountId": "cash",
+          "amount": 300000,
+          "date": "2026-12-15",
+          "id": "salary-t",
+          "memo": "",
+          "payee": "Employer",
+          "splits": [
+            {
+              "amount": 300000
+            }
+          ],
+          "status": "uncleared"
+        }
+      },
+      {
+        "anchorDate": "2026-01-16",
+        "frequency": "monthly",
+        "id": "move",
+        "nextDate": "2026-12-16",
+        "paused": false,
+        "transaction": {
+          "accountId": "cash",
+          "amount": -20000,
+          "date": "2026-12-16",
+          "id": "move-t",
+          "memo": "",
+          "payee": "",
+          "splits": [
+            {
+              "amount": -20000
+            }
+          ],
+          "status": "uncleared",
+          "transferAccountId": "savings",
+          "transferStatus": "uncleared"
+        }
+      },
+      {
+        "anchorDate": "2026-12-20",
+        "frequency": "monthly",
+        "id": "car-transfer",
+        "nextDate": "2026-12-20",
+        "paused": false,
+        "transaction": {
+          "accountId": "cash",
+          "amount": -35000,
+          "date": "2026-12-20",
+          "id": "car-t",
+          "memo": "",
+          "payee": "",
+          "splits": [
+            {
+              "amount": -35000,
+              "categoryId": "auto"
+            }
+          ],
+          "status": "uncleared",
+          "transferAccountId": "car",
+          "transferStatus": "uncleared"
+        }
+      }
+    ],
+    "schemaVersion": 2,
+    "transactions": []
+  },
+  "expected": {
+    "cashOnly": {
+      "firstFuturePoint": 865000,
+      "knownClosing": 970000,
+      "opening": 1000000
+    },
+    "dueNow": [
+      {
+        "amount": -15000,
+        "count": 3,
+        "date": "2026-12-18",
+        "dueDate": "2026-10-10",
+        "kind": "schedule",
+        "latest": "2026-12-10",
+        "scheduleId": "phone"
+      },
+      {
+        "amount": 300000,
+        "count": 1,
+        "date": null,
+        "dueDate": "2026-12-15",
+        "kind": "schedule",
+        "latest": "2026-12-15",
+        "scheduleId": "salary"
+      },
+      {
+        "amount": -20000,
+        "count": 1,
+        "date": "2026-12-18",
+        "dueDate": "2026-12-16",
+        "kind": "schedule",
+        "latest": "2026-12-16",
+        "scheduleId": "move"
+      },
+      {
+        "amount": -100000,
+        "count": 1,
+        "date": "2026-12-18",
+        "dueDate": "2026-12-17",
+        "kind": "schedule",
+        "latest": "2026-12-17",
+        "scheduleId": "rent"
+      }
+    ],
+    "firstFutureDay": "2026-12-18",
+    "firstFuturePoint": 1085000,
+    "forecastClosing": 1190000,
+    "knownClosing": 1210000,
+    "opening": 1200000,
+    "plannedLoan": [
+      {
+        "amount": -10000,
+        "date": "2026-12-20"
+      },
+      {
+        "amount": -10000,
+        "date": "2027-01-20"
+      }
+    ],
+    "savingsOnly": {
+      "firstFuturePoint": 220000,
+      "knownClosing": 240000,
+      "opening": 200000
+    }
+  },
+  "forecast": {
+    "accountCount": 2,
+    "ahead": {
+      "change": [
+        0,
+        0,
+        0,
+        -10000,
+        -10000,
+        -10000,
+        -10000,
+        -10000,
+        -10000,
+        -10000,
+        -10000,
+        -10000,
+        -10000,
+        -10000,
+        -10000,
+        -10000,
+        -10000,
+        -10000,
+        -10000,
+        -10000,
+        -10000,
+        -10000,
+        -10000,
+        -10000,
+        -10000,
+        -10000,
+        -10000,
+        -10000,
+        -10000,
+        -10000,
+        -10000,
+        -10000,
+        -10000,
+        -10000,
+        -20000,
+        -20000,
+        -20000,
+        -20000,
+        -20000,
+        -20000,
+        -20000,
+        -20000,
+        -20000,
+        -20000,
+        -20000,
+        -20000
+      ],
+      "covered": 220000,
+      "everyday": 0,
+      "everydaySource": "none",
+      "everydayTyped": false,
+      "historyMonths": 0,
+      "historySpending": 0,
+      "income": 0,
+      "incomeMonthly": 0,
+      "incomeSource": "none",
+      "payday": null,
+      "paydayTyped": false,
+      "planned": [
+        {
+          "amount": -10000,
+          "categoryId": "auto",
+          "date": "2026-12-20",
+          "kind": "loan",
+          "loanAccountId": "car",
+          "sourceAccountId": "cash"
+        },
+        {
+          "amount": -10000,
+          "categoryId": "auto",
+          "date": "2027-01-20",
+          "kind": "loan",
+          "loanAccountId": "car",
+          "sourceAccountId": "cash"
+        }
+      ],
+      "suggested": 0,
+      "targetSpending": 0,
+      "wholeBudget": true
+    },
+    "balances": {
+      "cash": 1000000,
+      "savings": 200000
+    },
+    "closingBalances": {
+      "cash": 970000,
+      "savings": 240000
+    },
+    "comingUp": [
+      {
+        "amount": -15000,
+        "balance": 1185000,
+        "date": "2026-12-18",
+        "event": 1
+      },
+      {
+        "amount": -100000,
+        "balance": 1085000,
+        "date": "2026-12-18",
+        "event": 3
+      },
+      {
+        "amount": -10000,
+        "balance": 1075000,
+        "date": "2026-12-20",
+        "planned": 0
+      },
+      {
+        "amount": -35000,
+        "balance": 1040000,
+        "date": "2026-12-20",
+        "event": 4
+      },
+      {
+        "amount": -5000,
+        "balance": 1035000,
+        "date": "2027-01-10",
+        "event": 5
+      },
+      {
+        "amount": 300000,
+        "balance": 1335000,
+        "date": "2027-01-15",
+        "event": 6
+      },
+      {
+        "amount": -100000,
+        "balance": 1235000,
+        "date": "2027-01-17",
+        "event": 9
+      },
+      {
+        "amount": -10000,
+        "balance": 1225000,
+        "date": "2027-01-20",
+        "planned": 1
+      },
+      {
+        "amount": -35000,
+        "balance": 1190000,
+        "date": "2027-01-20",
+        "event": 10
+      }
+    ],
+    "dueNow": [
+      {
+        "accountId": "cash",
+        "amount": -15000,
+        "categoryId": "phone",
+        "count": 3,
+        "date": "2026-12-18",
+        "dueDate": "2026-10-10",
+        "kind": "schedule",
+        "latest": "2026-12-10",
+        "payee": "Phone Co",
+        "scheduleId": "phone"
+      },
+      {
+        "accountId": "cash",
+        "amount": 300000,
+        "count": 1,
+        "dueDate": "2026-12-15",
+        "kind": "schedule",
+        "latest": "2026-12-15",
+        "payee": "Employer",
+        "scheduleId": "salary"
+      },
+      {
+        "accountId": "cash",
+        "amount": -20000,
+        "count": 1,
+        "date": "2026-12-18",
+        "dueDate": "2026-12-16",
+        "kind": "schedule",
+        "latest": "2026-12-16",
+        "payee": "",
+        "scheduleId": "move"
+      },
+      {
+        "accountId": "cash",
+        "amount": -100000,
+        "categoryId": "rent",
+        "count": 1,
+        "date": "2026-12-18",
+        "dueDate": "2026-12-17",
+        "kind": "schedule",
+        "latest": "2026-12-17",
+        "payee": "Landlord",
+        "scheduleId": "rent"
+      }
+    ],
+    "end": 1190000,
+    "events": [
+      {
+        "accountId": "savings",
+        "amount": 20000,
+        "categoryId": null,
+        "date": "2026-12-18",
+        "dueDate": "2026-12-16",
+        "income": 0,
+        "payee": "",
+        "peerId": "cash",
+        "scheduleId": "move",
+        "spending": 0
+      },
+      {
+        "accountId": "cash",
+        "amount": -15000,
+        "categoryId": "phone",
+        "count": 3,
+        "date": "2026-12-18",
+        "dueDate": "2026-10-10",
+        "income": 0,
+        "payee": "Phone Co",
+        "peerId": null,
+        "scheduleId": "phone",
+        "spending": 15000
+      },
+      {
+        "accountId": "cash",
+        "amount": -20000,
+        "categoryId": null,
+        "date": "2026-12-18",
+        "dueDate": "2026-12-16",
+        "income": 0,
+        "payee": "",
+        "peerId": "savings",
+        "scheduleId": "move",
+        "spending": 0
+      },
+      {
+        "accountId": "cash",
+        "amount": -100000,
+        "categoryId": "rent",
+        "date": "2026-12-18",
+        "dueDate": "2026-12-17",
+        "income": 0,
+        "payee": "Landlord",
+        "peerId": null,
+        "scheduleId": "rent",
+        "spending": 100000
+      },
+      {
+        "accountId": "cash",
+        "amount": -35000,
+        "categoryId": "auto",
+        "date": "2026-12-20",
+        "income": 0,
+        "payee": "",
+        "peerId": null,
+        "scheduleId": "car-transfer",
+        "spending": 35000
+      },
+      {
+        "accountId": "cash",
+        "amount": -5000,
+        "categoryId": "phone",
+        "date": "2027-01-10",
+        "income": 0,
+        "payee": "Phone Co",
+        "peerId": null,
+        "scheduleId": "phone",
+        "spending": 5000
+      },
+      {
+        "accountId": "cash",
+        "amount": 300000,
+        "categoryId": null,
+        "date": "2027-01-15",
+        "income": 300000,
+        "payee": "Employer",
+        "peerId": null,
+        "scheduleId": "salary",
+        "spending": 0
+      },
+      {
+        "accountId": "savings",
+        "amount": 20000,
+        "categoryId": null,
+        "date": "2027-01-16",
+        "income": 0,
+        "payee": "",
+        "peerId": "cash",
+        "scheduleId": "move",
+        "spending": 0
+      },
+      {
+        "accountId": "cash",
+        "amount": -20000,
+        "categoryId": null,
+        "date": "2027-01-16",
+        "income": 0,
+        "payee": "",
+        "peerId": "savings",
+        "scheduleId": "move",
+        "spending": 0
+      },
+      {
+        "accountId": "cash",
+        "amount": -100000,
+        "categoryId": "rent",
+        "date": "2027-01-17",
+        "income": 0,
+        "payee": "Landlord",
+        "peerId": null,
+        "scheduleId": "rent",
+        "spending": 100000
+      },
+      {
+        "accountId": "cash",
+        "amount": -35000,
+        "categoryId": "auto",
+        "date": "2027-01-20",
+        "income": 0,
+        "payee": "",
+        "peerId": null,
+        "scheduleId": "car-transfer",
+        "spending": 35000
+      }
+    ],
+    "known": [
+      1200000,
+      1085000,
+      1085000,
+      1050000,
+      1050000,
+      1050000,
+      1050000,
+      1050000,
+      1050000,
+      1050000,
+      1050000,
+      1050000,
+      1050000,
+      1050000,
+      1050000,
+      1050000,
+      1050000,
+      1050000,
+      1050000,
+      1050000,
+      1050000,
+      1050000,
+      1050000,
+      1050000,
+      1045000,
+      1045000,
+      1045000,
+      1045000,
+      1045000,
+      1345000,
+      1345000,
+      1245000,
+      1245000,
+      1245000,
+      1210000,
+      1210000,
+      1210000,
+      1210000,
+      1210000,
+      1210000,
+      1210000,
+      1210000,
+      1210000,
+      1210000,
+      1210000,
+      1210000
+    ],
+    "knownIn": 300000,
+    "knownOut": 290000,
+    "line": [
+      1200000,
+      1085000,
+      1085000,
+      1040000,
+      1040000,
+      1040000,
+      1040000,
+      1040000,
+      1040000,
+      1040000,
+      1040000,
+      1040000,
+      1040000,
+      1040000,
+      1040000,
+      1040000,
+      1040000,
+      1040000,
+      1040000,
+      1040000,
+      1040000,
+      1040000,
+      1040000,
+      1040000,
+      1035000,
+      1035000,
+      1035000,
+      1035000,
+      1035000,
+      1335000,
+      1335000,
+      1235000,
+      1235000,
+      1235000,
+      1190000,
+      1190000,
+      1190000,
+      1190000,
+      1190000,
+      1190000,
+      1190000,
+      1190000,
+      1190000,
+      1190000,
+      1190000,
+      1190000
+    ],
+    "lowest": {
+      "balance": 1035000,
+      "date": "2027-01-10"
+    },
+    "monthEnds": [
+      {
+        "balance": 1040000,
+        "date": "2026-12-31"
+      },
+      {
+        "balance": 1190000,
+        "date": "2027-01-31"
+      }
+    ],
+    "opening": 1200000,
+    "recentSpending": 0
+  },
+  "through": "2027-01-31",
+  "today": "2026-12-17"
+}

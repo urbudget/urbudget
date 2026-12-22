@@ -53,10 +53,25 @@ import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import app.urbudget.nativeapp.MainActivity
 import app.urbudget.nativeapp.R
+import app.urbudget.nativeapp.isolate
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle as DayStyle
 import java.util.Locale
+
+/**
+ * Needs you's and Month's line when nothing needs the person: only what the nudges switched on looked at, overspending
+ * and the short bills of [WidgetData.billDaysChecked] days; none when neither is on. [text] and [count] are [WidgetWords]'.
+ */
+internal fun allClearLine(data: WidgetData, text: (Int) -> String, count: (Int, Int) -> String): String? {
+    val days = data.billDaysChecked
+    return when {
+        data.settings.overspent && days != null -> count(R.plurals.widget_all_clear_window, days)
+        data.settings.overspent -> text(R.string.widget_all_clear_overspent)
+        days != null -> count(R.plurals.widget_all_clear_bills, days)
+        else -> null
+    }
+}
 
 /**
  * The widgets' words in the app's language, which may not be the phone's: the file says which,
@@ -72,6 +87,8 @@ internal class WidgetWords(context: Context, val language: String, private val f
     operator fun get(@StringRes id: Int, vararg args: Any): String = if (args.isEmpty()) resources.getString(id) else resources.getString(id, *args)
     /** A counted phrase; the count is written in Western digits, as everywhere in the app. */
     fun count(@PluralsRes id: Int, count: Int, vararg more: Any): String = resources.getQuantityString(id, count, count.toString(), *more)
+    /** What the all-clear may say was looked at ([allClearLine]). */
+    fun allClear(data: WidgetData): String? = allClearLine(data, { get(it) }, { id, n -> count(id, n) })
 
     private fun ltr(text: String) = if (rtl) "\u2066$text\u2069" else text
     fun money(cents: Long, plus: Boolean = false): String = ltr(format.money(cents, plus))
@@ -85,8 +102,6 @@ internal class WidgetWords(context: Context, val language: String, private val f
     /** "20 Dec", with its year when that isn't [today]'s: "16 Jun 2027". */
     fun dayMonth(date: LocalDate, today: LocalDate): String =
         date.format(DateTimeFormatter.ofPattern(if (date.year == today.year) "d MMM" else "d MMM yyyy", locale))
-    /** "Sun 20": a day of the weeks ahead. */
-    fun weekdayDay(iso: String): String = runCatching { LocalDate.parse(iso).format(DateTimeFormatter.ofPattern("EEE d", locale)) }.getOrDefault(iso)
     /** A weekday's initial, over a calendar's column. */
     fun initial(date: LocalDate): String = date.dayOfWeek.getDisplayName(DayStyle.NARROW, locale)
     /** Today, Yesterday, Tomorrow, or "20 Dec". */
@@ -102,10 +117,17 @@ internal class WidgetWords(context: Context, val language: String, private val f
         return when { days < 0 -> get(R.string.widget_overdue); days == 0 -> get(R.string.widget_today); days == 1 -> get(R.string.widget_tomorrow)
             else -> count(R.plurals.widget_in_days, days) }
     }
+    /** When [bill] is due: "Overdue · 18 Dec" by the day it was due once that's past ([WidgetData.overdue]), else as [due]. */
+    fun due(bill: WidgetBill, data: WidgetData, today: LocalDate): String =
+        if (data.overdue(bill, today)) get(R.string.widget_overdue_on, dayMonth(bill.dueDate.orEmpty())) else due(bill.date, today)
     fun percent(value: Int): String = ltr("$value%")
     fun month(month: String): String = runCatching { java.time.YearMonth.parse(month).format(DateTimeFormatter.ofPattern("LLLL", locale)) }.getOrDefault(month)
     /** A name the person wrote, kept in its own direction inside Arabic. */
     fun own(text: String): String = if (rtl && text.any { Character.getDirectionality(it) == Character.DIRECTIONALITY_LEFT_TO_RIGHT }) "\u2068$text\u2069" else text
+
+    /** A category with its subcategory as the app writes it ("Food & Drinks › Coffee", subcategoryPath's words) in the widget's language; the category alone without one. */
+    fun path(category: String, subcategory: String?): String =
+        subcategory?.takeIf { it.isNotEmpty() }?.let { get(R.string.subcategory_path, isolate(category), isolate(it)) } ?: own(category)
 }
 
 /**
@@ -322,12 +344,18 @@ internal class NudgeView(val icon: Int, val tone: Tone, val title: String, val d
                     if (hide) w[R.string.widget_nudge_overspent_plain, name] else w[R.string.widget_nudge_overspent, name, m(n.amount)],
                     w[if (n.coverable) R.string.widget_nudge_overspent_cover else R.string.widget_nudge_overspent_move],
                     w[R.string.widget_cover_it], n.categoryId?.let { AppLink.Cover(it, n.amount) }, ask(w[R.string.widget_ask_cover, name]))
+                // Late, by the day it was due (B08); an earlier app's file never says so.
                 "billShort" -> NudgeView(R.drawable.widget_ic_calendar, Tone.WARNING,
-                    w[R.string.widget_nudge_bill, w.own(n.payee.orEmpty()), w.day(n.date.orEmpty())],
+                    n.dueDate?.takeIf { it < maxOf(data.day, java.time.LocalDate.now().toString()) }
+                        ?.let { due -> w[R.string.widget_nudge_bill_late, w.own(n.payee.orEmpty()), w.day(due)] }
+                        ?: w[R.string.widget_nudge_bill, w.own(n.payee.orEmpty()), w.day(n.date.orEmpty())],
                     if (hide) w[R.string.widget_nudge_bill_plain] else w[R.string.widget_nudge_bill_short, m(n.amount)],
                     if (hide) w[R.string.widget_assign] else w[R.string.widget_assign_amount, m(n.amount)],
                     n.categoryId?.let { AppLink.Assign(it, n.amount) } ?: AppLink.Scheduled,
                     ask(w[R.string.widget_ask_bill, w.own(n.payee.orEmpty()), w.day(n.date.orEmpty())]))
+                // The short bills inside the window past the three a widget names: how many, to Scheduled.
+                "billShortMore" -> NudgeView(R.drawable.widget_ic_calendar, Tone.WARNING, w.count(R.plurals.widget_nudge_more_bills, n.count ?: 0),
+                    w.count(R.plurals.widget_more_bills_detail, data.settings.billDays), w[R.string.widget_see_bills], AppLink.Scheduled, null)
                 "needsCategory" -> NudgeView(R.drawable.widget_ic_tag, Tone.ATTENTION, w.count(R.plurals.widget_nudge_needs_category, n.count ?: 0),
                     n.payees.takeIf { it.isNotEmpty() }?.let { payees ->
                         val more = (n.count ?: 0) - payees.size

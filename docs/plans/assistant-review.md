@@ -9,9 +9,9 @@ cards whose state can be trusted, costs less to run, and can do more of what peo
 screens in `desktop/src/assistant/`, `ios/UrBudget/Screens/Assistant/` and
 `android/app/src/main/java/app/urbudget/nativeapp/` (`AssistantController.kt`,
 `BankTextsAssistant.kt`, `ui/AssistantScreen.kt`). The reading of bank texts into a review
-(`assistant/sms.rs`) is covered by [sms-assistant.md](sms-assistant.md) and is touched here only
+(`assistant/sms.rs`) is covered by [sms-assistant.md](../archive/sms-assistant.md) and is touched here only
 where chat reaches the same texts.
-**Related:** [bank-texts-in-chat.md](bank-texts-in-chat.md), the Assistant entries in
+**Related:** [bank-texts-in-chat.md](../archive/bank-texts-in-chat.md), the Assistant entries in
 [FOLLOW-UPS.md](../FOLLOW-UPS.md).
 
 **How this was checked.** A reading of the code on `claude/foldable-polish` (a56482f, with that

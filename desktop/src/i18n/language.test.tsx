@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 
 vi.mock("../bridge", () => ({
   desktop: false,
+  engineCall: vi.fn(async () => null),
   api: { action: vi.fn(async (b: unknown) => b), reports: vi.fn(async () => ({ ageOfMoney: 23 })) },
 }));
 import { getLanguage, list, resolveLanguage, t, tn, useLanguage } from "./index";
@@ -12,7 +13,8 @@ import { deadline, formatDate, money, monthName, parseDate, evaluateAmount } fro
 import { SettingsPage } from "../SettingsPage";
 import { BudgetPage } from "../BudgetPage";
 import { ToastProvider } from "../ui";
-import { demoBudget } from "../demo";
+import { demoBudget } from "../demo.fixture";
+import { engineSummary } from "../summary.fixture";
 import { templateCategories } from "../newBudget";
 import { templatesFixture } from "../budgetTemplates.fixture";
 import { today, type Summary } from "../types";
@@ -246,16 +248,7 @@ describe("the budget page in Arabic", () => {
   it("shows its chrome in Arabic and leaves the budget's own names alone", () => {
     language("ar");
     const budget = demoBudget();
-    const summary: Summary = {
-      readyToAssign: 100000,
-      assigned: 0,
-      activity: 0,
-      available: 0,
-      income: 0,
-      netWorth: 0,
-      accounts: [],
-      categories: budget.categories.map((c) => ({ id: c.id, assigned: 0, activity: 0, available: 0, carried: 0, needed: 0 })),
-    };
+    const summary: Summary = engineSummary({ readyToAssign: 100000, categories: budget.categories.map((c) => ({ id: c.id })) });
     render(
       <ToastProvider>
         <BudgetPage

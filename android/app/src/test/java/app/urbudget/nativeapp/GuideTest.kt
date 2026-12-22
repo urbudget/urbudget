@@ -40,15 +40,6 @@ class GuideTest {
         assertFalse(tipsShown("2026-12", "2026-12", on = false))
     }
 
-    @Test fun markersAreFilledWithTheAppsOwnFormats() {
-        assertEquals("Groceries is 40.00 SAR over. Move money.", fillTip("Groceries is {amount} over. Move money.", "40.00 SAR", null))
-        assertEquals("It's December. Now give this month's money its jobs.", fillTip("It's {month}. Now give this month's money its jobs.", null, "December"))
-        assertEquals("ديسمبر و 5.00", fillTip("{month} و {amount}", "5.00", "ديسمبر"))
-        assertEquals("Nothing to fill.", fillTip("Nothing to fill.", "1.00", "May"))
-        // Nothing to fill it with: the marker stays rather than a blank.
-        assertEquals("{amount} is waiting.", fillTip("{amount} is waiting.", null, "May"))
-    }
-
     @Test fun theEnginesTipIsReadWithItsWaysOn() {
         val welcome = parseTip(JSONObject("""{"id":"welcome","title":"New to envelope budgeting?","text":"Learn the method.",
             "action":{"kind":"lesson","label":"How it works"},"other":{"kind":"tour","label":"Show me around"}}"""))!!
@@ -219,7 +210,9 @@ class GuideTest {
         "glossary":[{"id":"unassigned","term":"Unassigned","text":"Money no category holds.","lesson":"unassigned"},{"id":"hidden","term":"Hidden category","text":"Out of sight."},
           {"id":"split","term":"Split","text":"One transaction, several categories.","lesson":"adding"}],
         "tours":[{"page":"transactions","title":"Tour of Transactions","stops":[{"id":"add","text":"Add here."},{"id":"search","text":"Find."},{"id":"row","text":"Tap one."}]}],
-        "tasks":[{"id":"assignAll","title":"Assign all your money","hint":"Assign.","done":"All of it is assigned."}]}""")
+        "tasks":[{"id":"assignAll","title":"Assign all your money","hint":"Assign.","done":"All of it is assigned."}],
+        "pageHelp":[{"page":"budget","lessons":["minute","unassigned"],"terms":["unassigned","hidden"]},
+          {"page":"transactions","lessons":["adding"],"terms":["split","refund"]}]}""")
 
     @Test fun learnIsReadWithItsQuestionsToursAndTasks() {
         val learn = parseLearn(learnJson)!!
@@ -238,6 +231,7 @@ class GuideTest {
         assertNull(parseLearn(null))
     }
 
+    /** The lists are the engine's (`pageHelp`); an id this Learn lacks ("refund" here) is left out. */
     @Test fun eachPageHelpsWithItsOwnLessonsFirstAndItsWords() {
         val learn = parseLearn(learnJson)!!
         assertEquals(listOf("adding"), PageHelp.lessons(PageHelp.TRANSACTIONS, learn).map { it.id })
@@ -342,6 +336,84 @@ class GuideTest {
         assertEquals(28, spring.dayOfMonth)
     }
 
+    @Test fun theReminderComesOnTheDayAndAtTheTimeChosen() {
+        val riyadh = ZoneId.of("Asia/Riyadh")
+        val friday = ReminderTime(DayOfWeek.FRIDAY, 7, 30)
+        // Sunday evening, after its 18:00, changed to Friday morning: that Friday.
+        val sunday = ZonedDateTime.of(2026, 12, 20, 19, 0, 0, 0, riyadh)
+        assertEquals(ZonedDateTime.of(2026, 12, 27, 18, 0, 0, 0, riyadh), nextReminder(sunday))
+        assertEquals(ZonedDateTime.of(2026, 12, 25, 7, 30, 0, 0, riyadh), nextReminder(sunday, friday))
+        // At the time itself, the next week's; just before, that day's.
+        assertEquals(ZonedDateTime.of(2027, 1, 1, 7, 30, 0, 0, riyadh), nextReminder(ZonedDateTime.of(2026, 12, 25, 7, 30, 0, 0, riyadh), friday))
+        assertEquals(ZonedDateTime.of(2026, 12, 25, 7, 30, 0, 0, riyadh), nextReminder(ZonedDateTime.of(2026, 12, 25, 7, 29, 0, 0, riyadh), friday))
+        assertEquals(ZonedDateTime.of(2026, 12, 18, 7, 30, 0, 0, riyadh), lastReminder(sunday, friday))
+        // Kept as ISO numbers, Monday 1 to Sunday 7; anything missing or out of range is Sunday at 18:00.
+        assertEquals(friday, ReminderTime.of(5, 7, 30))
+        assertEquals(ReminderTime.STANDARD, ReminderTime.of(null, null, null))
+        assertEquals(ReminderTime(DayOfWeek.SUNDAY, 18, 30), ReminderTime.of(9, 24, 30))
+        assertEquals(DayOfWeek.MONDAY, ReminderTime.of(1, 0, 0).day)
+    }
+
+    @Test fun theReminderKeepsToTheClockThroughItsChanges() {
+        val newYork = ZoneId.of("America/New_York")
+        // Clocks forward on 14 March 2027 (02:00 to 03:00): Sunday 02:30 doesn't exist; it's 03:00.
+        val skipped = ReminderTime(DayOfWeek.SUNDAY, 2, 30)
+        val forward = nextReminder(ZonedDateTime.of(2027, 3, 13, 12, 0, 0, 0, newYork), skipped)
+        assertEquals(java.time.Instant.parse("2027-03-14T07:00:00Z"), forward.toInstant())
+        assertEquals(3, forward.hour)
+        // Clocks back on 7 November 2027 (02:00 to 01:00): 01:30 comes twice, and the reminder once, at the first.
+        val repeated = ReminderTime(DayOfWeek.SUNDAY, 1, 30)
+        val back = nextReminder(ZonedDateTime.of(2027, 11, 6, 12, 0, 0, 0, newYork), repeated)
+        assertEquals(java.time.Instant.parse("2027-11-07T05:30:00Z"), back.toInstant())
+        val second = ZonedDateTime.ofInstant(java.time.Instant.parse("2027-11-07T06:30:00Z"), newYork)
+        assertEquals(1, second.hour)
+        assertEquals(java.time.Instant.parse("2027-11-14T06:30:00Z"), nextReminder(back, repeated).toInstant())
+        assertEquals(java.time.Instant.parse("2027-11-14T06:30:00Z"), nextReminder(second, repeated).toInstant())
+        // A job for the first 01:30 that runs at the second shows nothing more: it was the one due, and it's shown.
+        val first = back.toInstant().toEpochMilli()
+        assertFalse(reminderDue(second, repeated, first, shown = first))
+        // Moved to another time zone: the same 18:00 on the new clock, still to come that Sunday in London.
+        val riyadhEvening = ZonedDateTime.of(2026, 12, 20, 19, 0, 0, 0, ZoneId.of("Asia/Riyadh"))
+        val london = riyadhEvening.withZoneSameInstant(ZoneId.of("Europe/London"))
+        assertEquals(ZonedDateTime.of(2026, 12, 20, 18, 0, 0, 0, ZoneId.of("Europe/London")), nextReminder(london))
+    }
+
+    @Test fun aReminderJobShowsOnlyTheOneDueAndOnlyOnce() {
+        val riyadh = ZoneId.of("Asia/Riyadh")
+        val at = ReminderTime.STANDARD
+        val six = ZonedDateTime.of(2026, 12, 20, 18, 0, 0, 0, riyadh)
+        val due = six.toInstant().toEpochMilli()
+        val lastWeek = six.minusWeeks(1).toInstant().toEpochMilli()
+        // Its job, at the time: shown.
+        assertTrue(reminderDue(six.plusSeconds(5), at, due, lastWeek))
+        // Shown already: not again (a second job, or the same one run twice).
+        assertFalse(reminderDue(six.plusMinutes(1), at, due, due))
+        // A job from before the time was changed (it was for Friday): obsolete, shows nothing.
+        assertFalse(reminderDue(six.plusSeconds(5), at, ZonedDateTime.of(2026, 12, 18, 7, 30, 0, 0, riyadh).toInstant().toEpochMilli(), lastWeek))
+        // Long past (the phone was off all evening): nothing the next morning.
+        assertFalse(reminderDue(six.plusHours(13), at, due, lastWeek))
+        // Disabled, then enabled again after six: what's past counts as shown, so nothing comes at once; it waits for next Sunday.
+        val after = six.plusMinutes(30)
+        assertEquals(six, reminderTarget(after, at, shown = lastWeek))
+        assertEquals(six.plusWeeks(1), reminderTarget(after, at, shown = due))
+        // The phone back on within the evening, nothing shown yet: the missed one, now.
+        assertEquals(six, reminderTarget(six.plusHours(2), at, shown = lastWeek))
+        assertEquals(six.plusWeeks(1), reminderTarget(six.plusHours(7), at, shown = lastWeek))
+    }
+
+    @Test fun schedulingAndDeliveryIncludeTheSixHourDeadline() {
+        val at = ReminderTime.STANDARD
+        val six = ZonedDateTime.of(2026, 12, 20, 18, 0, 0, 0, ZoneId.of("Asia/Riyadh"))
+        val due = six.toInstant().toEpochMilli()
+        val deadline = six.plusHours(6)
+        val expired = deadline.plusNanos(1)
+        assertEquals(six, reminderTarget(deadline, at, shown = 0))
+        assertTrue(reminderDue(deadline, at, due, shown = 0))
+        assertEquals(six.plusWeeks(1), reminderTarget(expired, at, shown = 0))
+        assertFalse(reminderDue(expired, at, due, shown = 0))
+        assertFalse(reminderDue(deadline, at, due, shown = due))
+    }
+
     @Test fun theFormsLinesSayWhatACategoryMeansThere() {
         assertTrue(refundLine("in", categorized = true, transfer = false, split = false))
         assertFalse(refundLine("out", categorized = true, transfer = false, split = false))
@@ -363,6 +435,7 @@ class GuideTest {
         "glossary":[{"id":"transfer","term":"Transfer","text":"Between your accounts."},{"id":"payee","term":"Payee","text":"Who you paid.","lesson":"adding"},
           {"id":"memo","term":"Memo","text":"A note.","lesson":"adding"},{"id":"split","term":"Split","text":"Several categories."}],
         "tours":[{"page":"transactions","title":"Tour of Transactions","stops":[{"id":"add","text":"Add here."}]}],
+        "pageHelp":[{"page":"transactions","lessons":["adding"],"terms":["transfer","payee","memo","split"]}],
         "forms":[{"page":"transaction","title":"Filling in a transaction","stops":[{"id":"amount","text":"How much."},{"id":"payee","text":"Who."},
             {"id":"category","text":"Which category."},{"id":"transfer","text":"Between your accounts."},{"id":"split","text":"Several things."},{"id":"cleared","text":"Your bank has it."}]},
           {"page":"account","title":"Adding an account","stops":[{"id":"type","text":"Budget or tracking."},{"id":"balance","text":"What's in it."},{"id":"netWorth","text":"Counted."}]},
@@ -488,18 +561,6 @@ class GuideTest {
         assertEquals(listOf("transfer", "payee", "memo", "split"), PageHelp.words(PageHelp.TRANSACTIONS, learn).map { it.id })
     }
 
-    @Test fun moneyMovedBetweenTwoCategoriesBendsThePlanHoweverItWasMoved() {
-        fun moves(json: String) = org.json.JSONArray(json)
-        // A move from Fun to Groceries: one category gave, another took (the move sheet, a tip's or the check-in's Move money, the assistant).
-        assertTrue(movedBetweenCategories(moves("""[{"kind":"move","month":"2026-12","changes":[{"categoryId":"fun","amount":-4000},{"categoryId":"food","amount":4000}]}]""")))
-        // Assigning from Unassigned, or taking back to it, moves one category only.
-        assertFalse(movedBetweenCategories(moves("""[{"kind":"move","changes":[{"categoryId":"food","amount":4000}]},{"kind":"assign","changes":[{"categoryId":"fun","amount":-500}]}]""")))
-        // Quick assign can raise one and lower another in one go; that's filling targets, not bending the plan.
-        assertFalse(movedBetweenCategories(moves("""[{"kind":"quickAssign","changes":[{"categoryId":"a","amount":-100},{"categoryId":"b","amount":100}]}]""")))
-        assertFalse(movedBetweenCategories(moves("[]")))
-        assertFalse(movedBetweenCategories(null))
-    }
-
     @Test fun theFirstMonthTellsTheEngineItsTicksAndTheMilestonesKeptDone() {
         // The app's own ticks first, then what this device keeps done, once each.
         assertEquals(listOf("accounts", "moved", "assigned", "spending"), journeyTicks(linkedSetOf("accounts", "moved"), linkedSetOf("accounts", "assigned", "spending")))
@@ -519,11 +580,12 @@ class GuideTest {
 
     @Test fun budgetShowsOneGuideCardAtATime() {
         // Practice: its bar alone, whatever else there'd be.
-        assertEquals(GuideCard.Practice, guideCard(practicing = true, tipDue = true, firstMonth = true))
+        assertEquals(GuideCard.Practice, guideCard(practicing = true, setup = true, tipDue = true, firstMonth = true))
+        assertEquals(GuideCard.Setup, guideCard(practicing = false, setup = true, tipDue = true, firstMonth = true))
         // A tip that's due comes before the first month's card, which waits for it to be closed or followed.
-        assertEquals(GuideCard.Tip, guideCard(practicing = false, tipDue = true, firstMonth = true))
-        assertEquals(GuideCard.FirstMonth, guideCard(practicing = false, tipDue = false, firstMonth = true))
-        assertEquals(GuideCard.Tip, guideCard(practicing = false, tipDue = true, firstMonth = false))
-        assertNull(guideCard(practicing = false, tipDue = false, firstMonth = false))
+        assertEquals(GuideCard.Tip, guideCard(practicing = false, setup = false, tipDue = true, firstMonth = true))
+        assertEquals(GuideCard.FirstMonth, guideCard(practicing = false, setup = false, tipDue = false, firstMonth = true))
+        assertEquals(GuideCard.Tip, guideCard(practicing = false, setup = false, tipDue = true, firstMonth = false))
+        assertNull(guideCard(practicing = false, setup = false, tipDue = false, firstMonth = false))
     }
 }

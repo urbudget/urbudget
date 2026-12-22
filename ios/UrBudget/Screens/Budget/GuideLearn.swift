@@ -9,6 +9,13 @@ struct GuideLearnView: View {
     @AppStorage(Guide.lessonsKey) private var lessonsDone = ""
     @AppStorage(Guide.tasksKey) private var tasksDone = ""
     @AppStorage(Guide.reminderKey) private var guideReminder = "off"
+    /// The reminder's day (ISO, Monday 1 to Sunday 7) and time, kept on this phone (GuideReminder.Time).
+    @AppStorage(GuideReminder.Time.weekdayKey) private var reminderWeekday = GuideReminder.Time.standard.weekday
+    @AppStorage(GuideReminder.Time.hourKey) private var reminderHour = GuideReminder.Time.standard.hour
+    @AppStorage(GuideReminder.Time.minuteKey) private var reminderMinute = GuideReminder.Time.standard.minute
+    @Environment(\.scenePhase) private var phase
+    /// Whether the phone lets UrBudget notify, read again each time the page shows or the app comes back.
+    @State private var reminderPermission: GuideReminder.Permission?
     @State private var learn: GuideLearn?
     @State private var lesson: GuideLessonRequest?
     @State private var query = ""
@@ -17,11 +24,28 @@ struct GuideLearnView: View {
     /// Notifications aren't allowed, so the reminder stayed off: said under its switch.
     @State private var reminderBlocked = false
     @State private var error: String?
+    /// Where search opened Learn (Request 57): an item scrolled to, a term found in the glossary.
+    /// Nothing starts: no lesson, practice or progress.
+    var opening: GuideLearnOpening?
+
+    init(opening: GuideLearnOpening? = nil) { self.opening = opening }
 
     var body: some View {
+        ScrollViewReader { proxy in
+            page
+                .task(id: learn == nil) {
+                    guard let opening, let learn else { return }
+                    if opening.kind == "term", let term = learn.term(opening.id) { query = term.term }
+                    try? await Task.sleep(for: .milliseconds(200))
+                    proxy.scrollTo(opening.id, anchor: .top)
+                }
+        }
+    }
+
+    private var page: some View {
         let done = Guide.seen(lessonsDone)
         let currency = store.budget == nil ? (Locale.current.currency?.identifier ?? "SAR") : store.currency
-        AppList {
+        return AppList {
             if let minute = learn?.lesson("minute") { startSection(minute, done: done.contains("minute")) }
             ForEach(learn?.tracks ?? []) { track in
                 let lessons = track.lessons.filter { $0.id != "minute" }
@@ -113,26 +137,85 @@ struct GuideLearnView: View {
         AppActions.shared.destination = AppActions.Destination(month: Dates.currentMonth)
     }
 
-    /// The weekly check-in, opened here, and its Sunday reminder.
+    /// The reminder's time as kept, with anything out of range back to Sunday at 18:00.
+    private var reminderTime: GuideReminder.Time {
+        let standard = GuideReminder.Time.standard
+        return GuideReminder.Time(weekday: (1...7).contains(reminderWeekday) ? reminderWeekday : standard.weekday,
+                                  hour: (0...23).contains(reminderHour) ? reminderHour : standard.hour,
+                                  minute: (0...59).contains(reminderMinute) ? reminderMinute : standard.minute)
+    }
+
+    /// The weekly check-in, opened here, and its reminder with the day and time it comes.
     private var checkinSection: some View {
-        Section {
+        let time = reminderTime
+        let on = guideReminder == "on"
+        let calendar = Calendar.app
+        return Section {
             Button { checkin = true } label: {
                 learnRow(String(localized: "Start the check-in"), detail: String(localized: "Five steps, about ten minutes."), symbol: "checklist")
             }
-            Toggle(isOn: Binding(get: { guideReminder == "on" }, set: { setReminder($0) })) {
+            Toggle(isOn: Binding(get: { on }, set: { setReminder($0) })) {
+                // In the icon column, as the row above it (A6-F96).
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Image(systemName: "bell").foregroundStyle(Color.urAccent).frame(width: 28).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Weekly check-in reminder")
-                    Text("Sundays at 6 pm, on this phone.").font(.footnote).foregroundStyle(Color.secondary)
-                    if reminderBlocked {
+                    Text(GuideReminder.when(time, calendar: calendar)).font(.footnote).foregroundStyle(Color.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if on, reminderPermission == .allowed, let next = reminderNext(time, calendar: calendar) {
+                        Text(next).font(.footnote).foregroundStyle(Color.secondary)
+                    }
+                    if reminderBlocked || (on && reminderPermission == .denied) {
                         Text("Notifications are off for UrBudget. Allow them in the Settings app to get the reminder.")
                             .font(.footnote).foregroundStyle(Color.urWarning).fixedSize(horizontal: false, vertical: true)
                             .padding(.top, 2)
                     }
                 }
+                }
+            }
+            if on {
+                // Its words and its choice side by side, like Settings' Open on.
+                HStack(spacing: 8) {
+                    // Its own key: the older "Day" is a chart's calendar day, not a day of the week.
+                    let day = String(localized: "reminder.day", defaultValue: "Day", comment: "The weekly check-in reminder's day of the week, beside the picker that chooses it.")
+                    Text(day)
+                    Spacer(minLength: 4)
+                    Picker(day, selection: Binding(get: { time.weekday }, set: { changeReminder(GuideReminder.Time(weekday: $0, hour: time.hour, minute: time.minute)) })) {
+                        ForEach(GuideReminder.weekdays(firstWeekday: calendar.firstWeekday), id: \.self) { iso in
+                            Text(calendar.standaloneWeekdaySymbols[GuideReminder.Time.apple(iso: iso) - 1]).tag(iso)
+                        }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                // The reminder's day and time start at its words, past the icon column.
+                .padding(.leading, 40)
+                DatePicker(String(localized: "Time", comment: "The weekly check-in reminder's time of day, beside the picker that chooses it."),
+                           selection: Binding(get: { time.date(calendar) }, set: { changeReminder(time.with(time: $0, calendar)) }),
+                           displayedComponents: .hourAndMinute)
+                    .environment(\.locale, .app)
+                    .padding(.leading, 40)
             }
         } header: {
             Text("Weekly check-in")
         }
+        .task(id: "\(guideReminder)|\(phase == .active)") {
+            guard phase == .active else { return }
+            reminderPermission = await GuideReminder.permission()
+        }
+    }
+
+    /// Once it's on and allowed, the next time it's planned for on this phone's clock.
+    private func reminderNext(_ time: GuideReminder.Time, calendar: Calendar) -> String? {
+        guard let next = GuideReminder.next(after: Date(), time, calendar: calendar) else { return nil }
+        let planned = next.formatted(Date.FormatStyle(calendar: calendar).weekday(.abbreviated).day().month(.abbreviated).hour().minute().locale(.app))
+        return String(localized: "Next reminder: \(planned)")
+    }
+
+    /// A new day or time while it's on: kept, and the one request waiting replaced with it.
+    private func changeReminder(_ time: GuideReminder.Time) {
+        time.save()
+        Task { await GuideReminder.ensure() }
     }
 
     /// One row per page's tour: each goes to its tab, which starts it.
@@ -178,7 +261,7 @@ struct GuideLearnView: View {
         Section {
             Button {
                 Task {
-                    do { _ = try await store.service("account_open", ["next": .string(AppGuide.path)]) } catch { self.error = BudgetStore.readable(error) }
+                    do { _ = try await store.service("account_open", ["next": .string(AppGuide.path)]) } catch { self.error = error.localizedDescription }
                 }
             } label: {
                 learnRow(String(localized: "How this works"),
@@ -202,8 +285,9 @@ struct GuideLearnView: View {
         .contentShape(Rectangle())
     }
 
-    /// Switched on, asks for permission to notify (the first time) and schedules the reminder; if
-    /// notifications aren't allowed it stays off and says where to allow them.
+    /// Switched on, asks for permission to notify (the first time) and schedules the reminder for
+    /// the day and time kept; if notifications aren't allowed it stays off and says where to allow
+    /// them. Switched off, nothing waits, and the day and time are kept for next time.
     private func setReminder(_ on: Bool) {
         reminderBlocked = false
         guard on else {
@@ -213,10 +297,11 @@ struct GuideLearnView: View {
         }
         guideReminder = "on"
         Task {
-            if await !GuideReminder.turnOn() {
+            if await !GuideReminder.turnOn(reminderTime) {
                 guideReminder = "off"
                 withAnimation(.snappy) { reminderBlocked = true }
             }
+            reminderPermission = await GuideReminder.permission()
         }
     }
 }
@@ -295,14 +380,29 @@ struct GuidePageHelp: View {
     @State private var lesson: GuideLessonRequest?
     /// Whether the tour has a stop to show, read as the help opens, over the page as it is.
     @State private var tours = false
+    @Environment(\.searchHost) private var searchHost
+    /// "Search Learn" was chosen: search opens on Learn once this sheet has gone (Request 57).
+    @State private var searchingLearn = false
 
     var body: some View {
         let done = Guide.seen(lessonsDone)
-        let lessons = Guide.pageLessons(page).compactMap { learn?.lesson($0) }
-        let terms = Guide.pageTerms(page).compactMap { learn?.term($0) }
+        let help = learn?.pageHelp[page]
+        let lessons = (help?.lessons ?? []).compactMap { learn?.lesson($0) }
+        let terms = (help?.terms ?? []).compactMap { learn?.term($0) }
         let currency = store.currency
         NavigationStack {
             AppList {
+                if searchHost != nil {
+                    Section {
+                        Button {
+                            searchingLearn = true
+                            dismiss()
+                        } label: {
+                            Label { Text("Search Learn").foregroundStyle(Color.primary) } icon: { Image(systemName: "magnifyingglass") }
+                        }
+                        .accessibilityHint("Closes help and searches lessons, words and tours")
+                    }
+                }
                 if tours {
                     Section {
                         Button {
@@ -338,6 +438,7 @@ struct GuidePageHelp: View {
             tours = GuideTour.shared.canTour(learn?.stops(page).map(\.stop) ?? [])
         }
         .sheet(item: $lesson) { GuideLesson(lesson: $0.lesson, ending: .done, amount: { money($0, currency) }) }
+        .onDisappear { if searchingLearn { searchHost?.open(page: page, scope: .learn) } }
         // A lesson's Show me around, or Try it: the page takes over.
         .onChange(of: GuideTour.shared.request) { _, request in if request != nil { dismiss() } }
     }
@@ -368,8 +469,8 @@ struct GuideExplainSection: View {
             .padding(.vertical, 2)
             VStack(alignment: .leading, spacing: 10) {
                 ForEach(Array(explanation.says.enumerated()), id: \.offset) { _, said in
-                    Text(Guide.phrase(said.text, amounts: said.amounts, months: said.months, shown: store.month,
-                                      money: { money($0, currency) }, monthName: Dates.monthName))
+                    Text(amounts: Guide.phrase(said.text, amounts: said.amounts, months: said.months, shown: store.month,
+                                               money: { money($0, currency) }, monthName: Dates.monthName))
                         .font(.subheadline).fixedSize(horizontal: false, vertical: true)
                 }
                 HStack(spacing: 16) {
@@ -391,7 +492,7 @@ struct GuideExplainSection: View {
             Text(label).font(bold ? .body.weight(.semibold) : .subheadline).foregroundStyle(bold ? Color.primary : Color.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
-            Text(money(amount, currency)).font(bold ? .body.weight(.bold) : .subheadline).monospacedDigit()
+            Text(amounts: money(amount, currency)).font(bold ? .body.weight(.bold) : .subheadline).monospacedDigit()
                 .foregroundStyle(amount < 0 && bold ? Color.urNegative : Color.primary)
                 .lineLimit(1).layoutPriority(1)
         }
@@ -401,11 +502,11 @@ struct GuideExplainSection: View {
 }
 
 extension Guide {
-    /// How Unassigned or a category's Available adds up, for the month on screen; none if the
-    /// engine can't say.
+    /// How Unassigned or a category's Available adds up, for the month on screen, seen today as
+    /// Budget's figures are (a loan minimum past due); none if the engine can't say.
     @MainActor static func explain(_ store: BudgetStore, _ subject: JSON) async -> GuideExplanation? {
         guard store.budget != nil else { return nil }
-        let reply = try? await store.query("guideExplain", ["month": .string(store.month), "subject": subject])
+        let reply = try? await store.query("guideExplain", ["month": .string(store.month), "subject": subject, "asOfDate": .string(Dates.today)])
         return reply.flatMap(GuideExplanation.init)
     }
 }

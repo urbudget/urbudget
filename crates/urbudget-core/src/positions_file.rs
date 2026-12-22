@@ -201,7 +201,7 @@ fn csv(content: &str) -> Result<Read, String> {
             continue;
         }
         let currency = cell(c.currency).to_ascii_uppercase();
-        if currency.len() == 3 && currency.bytes().all(|b| b.is_ascii_uppercase()) && !currencies.contains(&currency) {
+        if crate::domain::currency_code(&currency) && !currencies.contains(&currency) {
             currencies.push(currency.clone());
         }
         let cost = number(cell(c.cost)).or_else(|| Some(number(cell(c.unit_cost))?.times(quantity?)));

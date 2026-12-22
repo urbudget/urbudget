@@ -1,0 +1,91 @@
+/* A category's recent months against its target, on its Plan page (Recent.tsx). */
+.plan-recent-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+.plan-recent-head p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.plan-recent-head strong {
+  color: var(--text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.plan-recent-head button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: auto;
+}
+p.plan-recent-over {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-weight: 500;
+}
+.plan-recent-months {
+  list-style: none;
+  margin: 0;
+  padding: 6px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+.plan-recent-months li {
+  display: grid;
+  grid-template-columns: 104px minmax(80px, 1fr) 96px 96px;
+  align-items: center;
+  gap: 12px;
+  padding: 5px 0;
+  font-size: 13px;
+}
+.plan-recent-months li.plan-recent-labels {
+  padding: 2px 0 4px;
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+.plan-recent-month {
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.plan-recent-target {
+  color: var(--text-2);
+}
+/* The planner's switch, as wide as its choices. */
+.plan-recent > .calendar-control {
+  align-self: flex-start;
+}
+.plan-recent-bar {
+  position: relative;
+  block-size: 6px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--text-2) 10%, transparent);
+}
+.plan-recent-bar i {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  max-inline-size: 100%;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--text-2) 45%, var(--surface));
+}
+.plan-recent-months li.over .plan-recent-bar i {
+  background: var(--warning);
+}
+.plan-recent-months li.over .num:not(.plan-recent-target) {
+  color: var(--warning);
+}
+/* Where the target is: a tick across the bar. */
+.plan-recent-bar b {
+  position: absolute;
+  inset-block: -4px;
+  inline-size: 2px;
+  margin-inline-start: -1px;
+  border-radius: 1px;
+  background: var(--text);
+}

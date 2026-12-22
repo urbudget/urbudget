@@ -14,8 +14,7 @@ import {
 import { formatDate, money, monthName } from "../format";
 import { Tabs, useFirstWeekday, useVirtualRows } from "../ui";
 import { today } from "../types";
-import { ltr, t, tn, weekdayNames } from "../i18n";
-import { daysSoFar } from "./period";
+import { t, tn, weekdayNames } from "../i18n";
 import {
   OTHER,
   Panel,
@@ -23,22 +22,22 @@ import {
   SERIES,
   Tiles,
   fmt,
+  groupLabel,
   lastDay,
   firstDay,
+  rateText,
   share,
   sum,
   useReportColumns,
   type Scope,
 } from "./shared";
 
-/** Totals by group, or by category within one group; `flat`, by category across every group. */
-function totalsBy(categories: Record<string, number>, scope: Scope, group: string | null, flat = false) {
+/** The spending of each category in one group, or (`group` null) of every category in a group. */
+function categoryTotals(categories: Record<string, number>, scope: Scope, group: string | null) {
   const out = new Map<string, number>();
   for (const [id, v] of Object.entries(categories)) {
     const g = scope.groupOf.get(id);
-    if (!g) continue;
-    const key = flat ? id : group === null ? g : g === group ? id : null;
-    if (key !== null) out.set(key, (out.get(key) ?? 0) + v);
+    if (g && (group === null || g === group)) out.set(id, v);
   }
   return out;
 }
@@ -79,11 +78,11 @@ function groupOrder(scope: Scope, group: string, reported: Iterable<string>) {
  * with its group.
  */
 export function flatCategories(categories: Record<string, number>, scope: Scope): { ring: CategoryRow[]; rows: CategoryRow[] } {
-  const totals = totalsBy(categories, scope, null, true);
+  const totals = categoryTotals(categories, scope, null);
   const ring = scope.spendingGroups.flatMap((g) =>
     groupOrder(scope, g, totals.keys()).flatMap((id, place, order) => {
       const value = totals.get(id) ?? 0;
-      return value ? [{ key: id, label: scope.nameOf.get(id) ?? id, value, color: scope.colorOf(g), tint: categoryTint(place, order.length), sub: g }] : [];
+      return value ? [{ key: id, label: scope.nameOf.get(id) ?? id, value, color: scope.colorOf(g), tint: categoryTint(place, order.length), sub: groupLabel(g) }] : [];
     }),
   );
   return { ring, rows: [...ring].sort((a, b) => b.value - a.value) };
@@ -142,33 +141,49 @@ export function ByCategory({
     const i = order.indexOf(id);
     return i >= 0 && i < 7 ? SERIES(i) : OTHER;
   };
-  const totals = totalsBy(data.categories, scope, group);
+  // The engine's spending by group; an open group's, by its categories.
+  const totals = group ? categoryTotals(data.categories, scope, group) : new Map(Object.entries(data.groups));
   const all = flat ? flatCategories(data.categories, scope) : null;
   const rows: CategoryRow[] =
     all?.rows ??
     (group ? [...totals.keys()] : spendingGroups)
       .map((key) => ({
         key,
-        label: group ? (nameOf.get(key) ?? key) : key,
+        label: group ? (nameOf.get(key) ?? key) : groupLabel(key),
         value: totals.get(key) ?? 0,
         color: group ? catColor(key) : colorOf(key),
       }))
       .filter((r) => r.value !== 0)
       .sort((a, b) => b.value - a.value);
-  const total = sum(rows.map((r) => r.value));
-  const other = rows.filter((r) => r.color === OTHER && r.value > 0);
-  // Every category has its own slice on the one ring; groups and a group's categories past the seventh share "Other".
+  // The engine's figures for the whole range; an open group's are its own spending and rows.
+  const total = group ? (data.groups[group] ?? 0) : data.spending;
+  const groupName = group === null ? "" : groupLabel(group);
+  // Every category has its own slice on the one ring; groups and a group's categories past the seventh share "Other":
+  // the groups as the engine folds them (figures.rs `folds`), an open group's categories here.
   // The ring keeps the budget's order, so each slice stays in its place from one period to the next; the list ranks them.
-  const ringOrder = group ? order : spendingGroups;
+  const other = group ? rows.filter((r) => r.color === OTHER && r.value > 0) : [];
+  const folds = data.folds.groups;
   const slices = all
     ? all.ring.filter((r) => r.value > 0)
-    : [
-        ...rows.filter((r) => r.color !== OTHER && r.value > 0).sort((a, b) => ringOrder.indexOf(a.key) - ringOrder.indexOf(b.key)),
-        ...(other.length ? [{ key: "__other", label: t("Other"), value: sum(other.map((r) => r.value)), color: OTHER }] : []),
-      ];
-  const top = rows[0];
+    : group
+      ? [
+          ...rows.filter((r) => r.color !== OTHER && r.value > 0).sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key)),
+          ...(other.length ? [{ key: "__other", label: t("Other"), value: sum(other.map((r) => r.value)), color: OTHER }] : []),
+        ]
+      : [
+          ...folds.parts.flatMap((p) => (p.slot !== null && p.amount > 0 ? [{ key: p.key, label: groupLabel(p.key), value: p.amount, color: SERIES(p.slot) }] : [])),
+          ...(folds.other && folds.other.amount > 0 ? [{ key: "__other", label: t("Other"), value: folds.other.amount, color: OTHER }] : []),
+        ];
+  const biggest = (key: string | null, label: (key: string) => string, value: number) => (key === null ? undefined : { label: label(key), value });
+  const top = group
+    ? rows[0]?.value > 0 ? rows[0] : undefined
+    : flat
+      ? biggest(data.biggestCategory, (id) => nameOf.get(id) ?? id, data.categories[data.biggestCategory ?? ""] ?? 0)
+      : biggest(data.biggestGroup, groupLabel, data.groups[data.biggestGroup ?? ""] ?? 0);
   // Categories, as against groups, are what the figures count and what a row opens.
   const categories = !!group || flat;
+  // A day's average is over the range's days so far (none without days).
+  const perDay = group ? (data.averages.groupsPerDay[group] ?? null) : data.spendingPerDay;
   const open = (key: string) => {
     if (key === "__other") return;
     if (categories) scope.show({ title: nameOf.get(key) ?? key, categoryId: key });
@@ -179,7 +194,7 @@ export function ByCategory({
       <Tiles
         items={[
           {
-            label: group ? t("Spent in {group}", { group }) : t("Spending"),
+            label: group ? t("Spent in {group}", { group: groupName }) : t("Spending"),
             value: fmt(total),
             note: group
               ? t("{share} of all spending", { share: share(total, data.spending) })
@@ -188,8 +203,8 @@ export function ByCategory({
                 : tn(n, "over {count} month", "over {count} months"),
           },
           single
-            ? { label: t("Average a day"), value: fmt(Math.round(total / daysSoFar(data.months[0].month, today()))) }
-            : { label: t("Monthly average"), value: fmt(Math.round(total / n)) },
+            ? { label: t("Average a day"), value: perDay === null ? "—" : fmt(perDay) }
+            : { label: t("Monthly average"), value: fmt(group ? (data.averages.groups[group] ?? 0) : data.spendingPerMonth) },
           {
             label: categories ? t("Biggest category") : t("Biggest group"),
             value: top?.label ?? "—",
@@ -197,7 +212,7 @@ export function ByCategory({
           },
           {
             label: categories ? t("Categories with spending") : t("Groups with spending"),
-            value: rows.filter((r) => r.value > 0).length,
+            value: group ? rows.filter((r) => r.value > 0).length : flat ? data.categoriesWithSpending : data.groupsWithSpending,
           },
         ]}
       />
@@ -208,7 +223,7 @@ export function ByCategory({
               <button className="link-button" onClick={() => setGroup(null)}>
                 <ChevronLeft size={15} /> {t("All groups")}
               </button>
-              <span className="muted">/</span> {group}
+              <span className="muted">/</span> {groupName}
             </>
           ) : flat ? (
             t("Spending by category")
@@ -234,9 +249,9 @@ export function ByCategory({
           <div className="donut-layout">
             <Donut
               linked={preview} onPreview={setPreview} slices={slices}
-              label={group ? t("Spending in {group} by category", { group }) : flat ? t("Spending by category") : t("Spending by group")}
+              label={group ? t("Spending in {group} by category", { group: groupName }) : flat ? t("Spending by category") : t("Spending by group")}
               format={fmt}
-              center={{ value: money(total), label: group ?? t("Spent") }}
+              center={{ value: money(total), label: group ? groupName : t("Spent") }}
               onSelect={open}
             />
             <div className="donut-list">
@@ -245,11 +260,11 @@ export function ByCategory({
                   ...r,
                   detail: share(r.value, total),
                   onSelect: () => open(r.key),
-                  hint: categories ? t("List these transactions") : t("Show categories in {group}", { group: r.key }),
+                  hint: categories ? t("List these transactions") : t("Show categories in {group}", { group: r.label }),
                 }))}
                 color={SERIES(0)}
                 format={fmt}
-                label={group ? t("Spending in {group}", { group }) : flat ? t("Spending by category") : t("Spending by group")}
+                label={group ? t("Spending in {group}", { group: groupName }) : flat ? t("Spending by category") : t("Spending by group")}
               />
               {rows.length >= FOLD_AT && (
                 <button className="link-button" onClick={() => setUnfolded(unfolded === listKey ? null : listKey)}>
@@ -266,43 +281,41 @@ export function ByCategory({
           {t("Refunds reduce spending, so a category can be negative. The ring shows only groups or categories with net spending; the total and list include refunds.")}
         </p>
       </Panel>
-      {data.months.length >= 2 && <Changes scope={scope} group={group} flat={flat} />}
+      {data.changes && <Changes scope={scope} group={group} flat={flat} />}
     </>
   );
 }
 
-/** The last month of the range against the average of the months before it. */
+/**
+ * The engine's last month against the average of the months before it (`changes`): by group, by
+ * category, or an open group's categories. This month, still going, is compared only when the
+ * range has no other months to compare.
+ */
 function Changes({ scope, group, flat }: { scope: Scope; group: string | null; flat: boolean }) {
-  const all = scope.data.months;
-  const months = all[all.length - 1].month === today().slice(0, 7) && all.length > 2 ? all.slice(0, -1) : all;
-  const last = months[months.length - 1];
-  const earlier = months.slice(0, -1);
-  const now = totalsBy(last.categories, scope, group, flat);
-  const average = new Map<string, number>();
-  for (const m of earlier)
-    for (const [k, v] of totalsBy(m.categories, scope, group, flat))
-      average.set(k, (average.get(k) ?? 0) + v / earlier.length);
-  const rows = [...new Set([...now.keys(), ...average.keys()])]
-    .map((key) => ({
+  const changes = scope.data.changes!;
+  const { month } = changes;
+  const byCategory = !!group || flat;
+  const rows = Object.entries(byCategory ? changes.categories : changes.groups)
+    .filter(([key]) => !group || scope.groupOf.get(key) === group)
+    .map(([key, c]) => ({
       key,
-      label: group || flat ? (scope.nameOf.get(key) ?? key) : key,
-      value: Math.round((now.get(key) ?? 0) - (average.get(key) ?? 0)),
-      detail: t("avg {amount}", { amount: money(Math.round(average.get(key) ?? 0)) }),
+      label: byCategory ? (scope.nameOf.get(key) ?? key) : groupLabel(key),
+      value: c.change,
+      detail: t("avg {amount}", { amount: money(c.average) }),
     }))
-    .filter((r) => r.value !== 0)
     .sort((a, b) => Math.abs(b.value) - Math.abs(a.value))
     .slice(0, 10);
-  const partial = last.month === today().slice(0, 7);
+  const partial = month === today().slice(0, 7);
   return (
     <Panel
       title={
         partial
-          ? t("{month} so far against your average", { month: monthName(last.month) })
-          : t("{month} against your average", { month: monthName(last.month) })
+          ? t("{month} so far against your average", { month: monthName(month) })
+          : t("{month} against your average", { month: monthName(month) })
       }
       aside={
         <span className="muted">
-          {tn(earlier.length, "the {count}-month average before it", "the {count}-month average before it")}
+          {tn(changes.months, "the {count}-month average before it", "the {count}-month average before it")}
         </span>
       }
     >
@@ -311,7 +324,7 @@ function Changes({ scope, group, flat }: { scope: Scope; group: string | null; f
           <DivergingList
             rows={rows}
             format={money}
-            label={t("Change in spending in {month}", { month: monthName(last.month) })}
+            label={t("Change in spending in {month}", { month: monthName(month) })}
             colors={{ more: "var(--diverging-negative)", less: "var(--diverging-positive)" }}
           />
           <Legend
@@ -339,7 +352,7 @@ export function foldPayees<T extends { amount: number }>(list: T[]) {
   return list.length - n <= 1 ? { shown: list, rest: [] as T[] } : { shown: list.slice(0, n), rest: list.slice(n) };
 }
 
-type PayeeSpending = { name: string; amount: number; count: number };
+type PayeeSpending = { name: string; amount: number; count: number; average: number };
 // The collapsed-border table's measured row height, matching .payee-table in reports.css.
 const PAYEE_ROW = 36;
 
@@ -373,7 +386,7 @@ function PayeeTable({ payees, total, onOpen }: { payees: PayeeSpending[]; total:
               <td className="num">{money(p.amount)}</td>
               <td className="num">{share(p.amount, total)}</td>
               <td className="num">{p.count}</td>
-              <td className="num">{money(Math.round(p.amount / Math.max(1, p.count)))}</td>
+              <td className="num">{money(p.average)}</td>
               <td aria-hidden />
             </tr>
           ))}
@@ -391,16 +404,17 @@ export function ByPayee({ scope }: { scope: Scope }) {
   const allPayees = useRef<HTMLDivElement>(null);
   const all = useMemo(
     () =>
-      Object.entries(data.payees ?? {})
+      Object.entries(data.payees)
         .map(([name, p]) => ({ name, ...p }))
         .sort((a, b) => b.amount - a.amount),
     [data.payees],
   );
-  const total = sum(all.map((p) => p.amount));
-  const count = data.transactionCount ?? sum(all.map((p) => p.count));
+  // The engine's: all spending, what payees with net spending took, refunds at the others.
+  const total = data.spending;
+  const count = data.transactionCount;
   const positive = useMemo(() => all.filter((p) => p.amount > 0), [all]);
-  const positiveTotal = sum(positive.map((p) => p.amount));
-  const refunds = -sum(all.filter((p) => p.amount < 0).map((p) => p.amount));
+  const positiveTotal = data.payeeSpending;
+  const refunds = data.payeeRefunds;
   const top = positive[0];
   // The map shows the payees big enough to read; everyone is in the table below it.
   const { shown: big, rest } = useMemo(() => foldPayees(positive), [positive]);
@@ -412,7 +426,7 @@ export function ByPayee({ scope }: { scope: Scope }) {
     detail: t("{share} of spending shown", { share: share(p.amount, positiveTotal) }),
     more: t("{transactions} · avg {amount}", {
       transactions: tn(p.count, "{count} transaction", "{count} transactions"),
-      amount: money(Math.round(p.amount / Math.max(1, p.count))),
+      amount: money(p.average),
     }),
   }));
   const shown = useMemo(() => {
@@ -434,12 +448,12 @@ export function ByPayee({ scope }: { scope: Scope }) {
           },
           {
             label: t("Average per transaction"),
-            value: count ? fmt(Math.round(total / count)) : "—",
+            value: data.averagePerTransaction === null ? "—" : fmt(data.averagePerTransaction),
             note: tn(count, "{count} transactions", "{count} transactions"),
           },
           {
             label: t("Top 5 payees"),
-            value: share(sum(positive.slice(0, 5).map((p) => p.amount)), positiveTotal),
+            value: share(data.topFivePayees, positiveTotal),
             note: t("of spending shown"),
           },
         ]}
@@ -497,41 +511,32 @@ export function ByPayee({ scope }: { scope: Scope }) {
 }
 
 export function OverTime({ scope }: { scope: Scope }) {
-  const { data, groupOf, spendingGroups, colorOf } = scope;
+  const { data, groupOf, colorOf } = scope;
   const [mode, setMode] = useState<"groups" | "total">("groups");
   const months = data.months.map((m) => m.month);
   const point = usePoint(months);
   const [allPicked, setAllPicked] = useState(false);
-  const series: Series[] = [];
-  for (const g of spendingGroups) {
-    const color = colorOf(g);
-    const label = color === OTHER ? t("Other") : g;
-    const values = data.months.map((m) =>
-      sum(
-        Object.entries(m.categories)
-          .filter(([id]) => groupOf.get(id) === g)
-          .map(([, n]) => n),
-      ),
-    );
-    const existing = series.find((s) => s.label === label);
-    if (existing) existing.values = existing.values.map((v, i) => v + values[i]);
-    else series.push({ key: g, label, color, values });
-  }
+  // Each month's spending by group, the groups past the seventh as one "Other", with each one's
+  // average a month (the engine's `folds`).
+  const { parts, other } = data.folds.groups;
+  const series: (Series & { average: number })[] = [
+    ...parts.flatMap((p) => (p.slot === null ? [] : [{ key: p.key, label: groupLabel(p.key), color: SERIES(p.slot), values: p.months, average: p.average ?? 0 }])),
+    ...(other ? [{ key: "__other", label: t("Other"), color: OTHER, values: other.months, average: other.average ?? 0 }] : []),
+  ];
+  const averageOf = new Map(series.map((s) => [s.key, s.average]));
   const shown = series.filter((s) => s.values.some((v) => v !== 0));
   const totals = data.months.map((m) => m.spending);
   const picked = point.selected
     ? Object.entries(data.months[point.index].categories).filter(([, value]) => value !== 0).sort((a, b) => b[1] - a[1])
     : [];
   const hasRefund = picked.some(([, value]) => value < 0);
-  const average = totals.length ? Math.round(sum(totals) / totals.length) : 0;
-  const byAmount = [...data.months].sort((a, b) => b.spending - a.spending);
-  // The lowest month is a finished one: the month in progress, or one still to come, would win
-  // with whatever little it has so far.
-  const thisMonth = today().slice(0, 7);
-  const lowest = [...byAmount].reverse().find((m) => m.month < thisMonth) ?? byAmount[byAmount.length - 1];
-  const half = Math.floor(totals.length / 2);
-  const recent = half ? sum(totals.slice(-half)) / half : 0,
-    before = half ? sum(totals.slice(0, half)) / half : 0;
+  const average = data.spendingPerMonth;
+  // The engine's highest month, and its lowest among the months already over.
+  const highest = data.months.find((m) => m.month === data.highestMonth);
+  const lowest = data.months.find((m) => m.month === data.lowestMonth);
+  // The last half of the months' average against the half before (the engine's `trend`).
+  const trend = data.trend;
+  const change = trend?.change ?? null;
   const table = useReportColumns("trends", (mode === "groups" ? shown.length : 0) + 1);
   return (
     <>
@@ -540,8 +545,8 @@ export function OverTime({ scope }: { scope: Scope }) {
           { label: t("Monthly average"), value: fmt(average) },
           {
             label: t("Highest month"),
-            value: byAmount[0] ? fmt(byAmount[0].spending) : "—",
-            note: byAmount[0] && monthName(byAmount[0].month),
+            value: highest ? fmt(highest.spending) : "—",
+            note: highest && monthName(highest.month),
           },
           {
             label: t("Lowest month"),
@@ -550,14 +555,11 @@ export function OverTime({ scope }: { scope: Scope }) {
           },
           {
             label: t("Trend"),
-            value:
-              half && before
-                ? ltr(`${recent >= before ? "+" : ""}${(((recent - before) / before) * 100).toFixed(0)}%`)
-                : "—",
-            note: half
-              ? tn(half, "last {count} months against the {count} before", "last {count} months against the {count} before")
+            value: change === null ? "—" : rateText(change, 0, true),
+            note: trend
+              ? tn(trend.months, "last {count} months against the {count} before", "last {count} months against the {count} before")
               : t("needs two months or more"),
-            tone: half && before ? (recent > before ? "negative" : "positive") : undefined,
+            tone: trend && change !== null ? (trend.direction === "up" ? "negative" : "positive") : undefined,
           },
         ]}
       />
@@ -589,7 +591,7 @@ export function OverTime({ scope }: { scope: Scope }) {
                 return {
                   key: id,
                   label: scope.nameOf.get(id) ?? id,
-                  sub: group || undefined,
+                  sub: group ? groupLabel(group) : undefined,
                   value,
                   color: colorOf(group),
                   detail: hasRefund ? undefined : share(value, totals[point.index]),
@@ -652,7 +654,7 @@ export function OverTime({ scope }: { scope: Scope }) {
                 {mode === "groups" &&
                   shown.map((s) => (
                     <th key={s.key} className="num">
-                      {money(Math.round(sum(s.values) / Math.max(1, months.length)))}
+                      {money(averageOf.get(s.key) ?? 0)}
                     </th>
                   ))}
                 <th className="num">{money(average)}</th>
@@ -672,25 +674,16 @@ const weekdayName = (d: number, style: "short" | "long" = "long") =>
 
 export function SpendingCalendar({ scope }: { scope: Scope }) {
   const { data } = scope;
+  // The engine's calendar: the range's days through today, the days it draws, and their figures.
+  const { calendar } = data;
   const weekStart = useFirstWeekday();
-  const from = firstDay(scope.from);
-  const end = lastDay(scope.to);
-  const to = end > today() ? today() : end;
-  const values = data.days ?? {};
-  const days: string[] = [];
-  for (let d = new Date(`${from}T12:00:00`); days.length < 3700; d.setDate(d.getDate() + 1)) {
-    const iso = d.toLocaleDateString("en-CA");
-    if (iso > to) break;
-    days.push(iso);
-  }
-  const spent = days.filter((d) => (values[d] ?? 0) > 0);
-  const busiest = [...spent].sort((a, b) => values[b] - values[a]);
+  const values = data.days;
+  const busiest = calendar.biggestDays;
+  // The week from its first day; the engine's averages are Sunday first.
   const weekdays = Array.from({ length: 7 }, (_, i) => (i + weekStart) % 7);
-  const byWeekday = weekdays.map((w) => {
-    const these = days.filter((d) => new Date(`${d}T12:00:00`).getDay() === w);
-    return these.length ? Math.round(sum(these.map((d) => values[d] ?? 0)) / these.length) : 0;
-  });
+  const byWeekday = weekdays.map((w) => calendar.weekdays[w] ?? 0);
   const topWeekday = byWeekday.indexOf(Math.max(...byWeekday));
+  const biggestDay = calendar.biggestDay;
   const table = useReportColumns("busiest-days", 2, 150);
   return (
     <>
@@ -698,32 +691,32 @@ export function SpendingCalendar({ scope }: { scope: Scope }) {
         items={[
           {
             label: t("Average a day"),
-            value: days.length ? fmt(Math.round(sum(days.map((d) => values[d] ?? 0)) / days.length)) : "—",
+            value: calendar.average === null ? "—" : fmt(calendar.average),
           },
           {
             label: t("No-spend days"),
-            value: days.length - spent.length,
-            note: tn(days.length, "of {count} days · {share}", "of {count} days · {share}", {
-              share: share(days.length - spent.length, days.length),
+            value: calendar.noSpendDays,
+            note: tn(calendar.days, "of {count} days · {share}", "of {count} days · {share}", {
+              share: share(calendar.noSpendDays, calendar.days),
             }),
           },
           {
             label: t("Biggest day"),
-            value: busiest[0] ? fmt(values[busiest[0]]) : "—",
-            note: busiest[0] && formatDate(busiest[0]),
+            value: biggestDay ? fmt(biggestDay.amount) : "—",
+            note: biggestDay ? formatDate(biggestDay.date) : undefined,
           },
           {
             label: t("Busiest weekday"),
-            value: spent.length ? weekdayName(weekdays[topWeekday]) : "—",
-            note: spent.length ? t("{amount} on average", { amount: fmt(byWeekday[topWeekday]) }) : undefined,
+            value: biggestDay ? weekdayName(weekdays[topWeekday]) : "—",
+            note: biggestDay ? t("{amount} on average", { amount: fmt(byWeekday[topWeekday]) }) : undefined,
           },
         ]}
       />
       <Panel title={t("Spending by day")}>
-        {days.length ? (
+        {calendar.from && calendar.to ? (
           <HeatCalendar
-            from={from}
-            to={to}
+            from={calendar.from}
+            to={calendar.to}
             values={values}
             format={fmt}
             formatDay={(d) => `${weekdayName(new Date(`${d}T12:00:00`).getDay())} ${formatDate(d)}`}
@@ -766,7 +759,7 @@ export function SpendingCalendar({ scope }: { scope: Scope }) {
                 </tr>
               </thead>
               <tbody>
-                {busiest.slice(0, 10).map((d) => (
+                {busiest.map(({ date: d, amount }) => (
                   <tr key={d}>
                     <td>
                       <button
@@ -778,7 +771,7 @@ export function SpendingCalendar({ scope }: { scope: Scope }) {
                       </button>
                     </td>
                     <td>{weekdayName(new Date(`${d}T12:00:00`).getDay(), "short")}</td>
-                    <td className="num">{money(values[d])}</td>
+                    <td className="num">{money(amount)}</td>
                     <td aria-hidden />
                   </tr>
                 ))}

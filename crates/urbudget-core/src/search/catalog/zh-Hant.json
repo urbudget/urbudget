@@ -1,0 +1,1144 @@
+{
+  "version": 1,
+  "language": "zh-Hant",
+  "status": "complete",
+  "about": "Search UrBudget's phrase catalog for one language (Request 57). Phrases are matched after folding (lowercase, no accents or marks, punctuation removed). Slots: {subject} is a record or term the budget or Learn names; {period} is a phrase from `periods` or `monthTemplates`, optionally after a word from `periodPrefixes`; {any} is ignored text. Budget names in examples are the test fixture's (search/tests.rs) and stay in English in every language: they are the person's data, not app text.",
+  "destinations": {
+    "reports.overview": [
+      "報表",
+      "所有報表",
+      "報表總覽",
+      "總覽",
+      "圖表"
+    ],
+    "report.spending.categories": [
+      "我的錢花去哪了",
+      "支出",
+      "支出報表",
+      "依類別支出",
+      "類別支出",
+      "類別報表"
+    ],
+    "report.spending.payees": [
+      "依收款人支出",
+      "收款人支出",
+      "我付最多錢給誰",
+      "主要收款人"
+    ],
+    "report.spending.trends": [
+      "支出趨勢",
+      "每月支出",
+      "歷月支出",
+      "花費趨勢"
+    ],
+    "report.spending.calendar": [
+      "支出行事曆",
+      "每日支出",
+      "每日花費"
+    ],
+    "report.income.incomeExpense": [
+      "收入與支出",
+      "收支比較",
+      "收支報表",
+      "我花的比賺的少嗎"
+    ],
+    "report.income.sources": [
+      "收入來源",
+      "我的收入從哪裡來",
+      "收入明細"
+    ],
+    "report.income.cashflow": [
+      "資金進出",
+      "現金流",
+      "現金流量",
+      "流入與流出"
+    ],
+    "report.networth.networth": [
+      "淨資產",
+      "淨資產趨勢",
+      "我的身價多少",
+      "資產淨值"
+    ],
+    "report.networth.balances": [
+      "依帳戶統計淨資產",
+      "各帳戶餘額",
+      "帳戶餘額趨勢"
+    ],
+    "report.balance.balance": [
+      "資產負債表",
+      "資產與負債",
+      "我的資產和負債"
+    ],
+    "report.investments.performance": [
+      "投資績效",
+      "我的投資表現如何",
+      "投資報酬",
+      "報酬率"
+    ],
+    "report.investments.allocation": [
+      "投資配置",
+      "資產配置"
+    ],
+    "report.investments.earnings": [
+      "股息",
+      "股利",
+      "利息收入",
+      "投資收益",
+      "投資收益與成本"
+    ],
+    "report.forecast.forecast": [
+      "預測",
+      "財務預測",
+      "即將發生的項目",
+      "未來餘額",
+      "預測餘額"
+    ],
+    "report.forecast.age": [
+      "資金年齡",
+      "現金年齡"
+    ],
+    "budget.month": [
+      "預算",
+      "前往月份",
+      "本月預算"
+    ],
+    "budget.unassigned": [
+      "可分配金額",
+      "未分配",
+      "未分配金額",
+      "待分配"
+    ],
+    "budget.moves": [
+      "資金移動紀錄",
+      "移動紀錄",
+      "最近變更"
+    ],
+    "budget.moveMoney": [
+      "移動資金",
+      "移轉金額",
+      "補足超支"
+    ],
+    "budget.undo": [
+      "復原",
+      "撤銷"
+    ],
+    "budget.redo": [
+      "重做"
+    ],
+    "budget.quickAssign": [
+      "快速分配",
+      "自動分配",
+      "補足目標"
+    ],
+    "budget.reduceOverfunding": [
+      "減少超額預留",
+      "超額預留",
+      "超額撥款"
+    ],
+    "budget.onlyAvailable": [
+      "僅使用可用金額",
+      "只用可用金額"
+    ],
+    "budget.snooze": [
+      "暫停提醒",
+      "暫停目標提醒",
+      "暫緩目標"
+    ],
+    "budget.newGroup": [
+      "新增群組",
+      "建立群組",
+      "新群組"
+    ],
+    "budget.newCategory": [
+      "新增類別",
+      "建立類別",
+      "新類別"
+    ],
+    "budget.subcategories": [
+      "子類別",
+      "管理子類別",
+      "新增子類別"
+    ],
+    "budget.forecastTreatment": [
+      "預測計算方式",
+      "預測歸類"
+    ],
+    "budget.hiddenGroup": [
+      "隱藏類別",
+      "隱藏的類別",
+      "隱藏群組"
+    ],
+    "accounts.add": [
+      "新增帳戶",
+      "建立帳戶",
+      "新帳戶"
+    ],
+    "accounts.closeReopen": [
+      "關閉帳戶",
+      "重新開啟帳戶",
+      "封存帳戶",
+      "關閉或重新開啟帳戶"
+    ],
+    "accounts.edit": [
+      "編輯帳戶",
+      "重新命名帳戶",
+      "修改帳戶"
+    ],
+    "accounts.reconciledConfirm": [
+      "確認變更已對帳項目",
+      "變更已對帳項目前先詢問",
+      "保護已對帳項目"
+    ],
+    "accounts.cardPayment": [
+      "信用卡還款",
+      "卡費",
+      "信用卡繳款"
+    ],
+    "accounts.payCard": [
+      "繳納信用卡費",
+      "繳卡費",
+      "付卡費",
+      "還信用卡"
+    ],
+    "accounts.reconcile": [
+      "對帳",
+      "核對銀行帳單",
+      "與銀行對帳"
+    ],
+    "transactions.add": [
+      "新增交易",
+      "新增支出",
+      "記帳",
+      "新增消費",
+      "記錄支出"
+    ],
+    "transactions.addIncome": [
+      "新增收入",
+      "記錄收入",
+      "薪水",
+      "薪資入帳"
+    ],
+    "transactions.transfer": [
+      "轉帳",
+      "帳戶間轉帳"
+    ],
+    "transactions.all": [
+      "交易",
+      "交易紀錄",
+      "所有交易",
+      "帳本"
+    ],
+    "transactions.needsCategory": [
+      "需要分類",
+      "尚未分類",
+      "未分類",
+      "無類別"
+    ],
+    "transactions.unapproved": [
+      "待核准",
+      "未核准"
+    ],
+    "transactions.flagged": [
+      "已標記",
+      "標記",
+      "旗標"
+    ],
+    "transactions.splits": [
+      "拆分交易",
+      "拆帳",
+      "分拆交易"
+    ],
+    "transactions.inflow": [
+      "流入",
+      "資金流入",
+      "入帳"
+    ],
+    "transactions.outflow": [
+      "流出",
+      "資金流出",
+      "出帳"
+    ],
+    "transactions.transfers": [
+      "轉帳紀錄",
+      "所有轉帳"
+    ],
+    "schedules.list": [
+      "排程交易",
+      "排程",
+      "定期交易",
+      "固定帳單",
+      "帳單"
+    ],
+    "loans.setup": [
+      "設定還款計畫",
+      "還款計畫",
+      "貸款計畫",
+      "方案"
+    ],
+    "loans.editPlan": [
+      "編輯計畫",
+      "修改還款計畫",
+      "調整還款計畫"
+    ],
+    "loans.recordPayment": [
+      "記錄還款",
+      "記錄貸款還款",
+      "貸款還款"
+    ],
+    "loans.changePayment": [
+      "變更每月還款額",
+      "調整每月還款額"
+    ],
+    "loans.scenario": [
+      "單筆額外還款",
+      "試算單筆額外還款",
+      "如果我多還一點"
+    ],
+    "loans.compare": [
+      "比較貸款",
+      "比較負債",
+      "還債策略",
+      "雪崩法",
+      "雪球法"
+    ],
+    "payees.rules": [
+      "收款人",
+      "收款人規則",
+      "規則",
+      "收款人與規則"
+    ],
+    "payees.bankNames": [
+      "銀行名稱",
+      "銀行摘要",
+      "匯入的收款人"
+    ],
+    "settings.flagNames": [
+      "標記名稱",
+      "重新命名標記",
+      "旗標名稱"
+    ],
+    "imports.bankFile": [
+      "匯入銀行檔案",
+      "匯入對帳單",
+      "匯入 csv",
+      "匯入 ofx",
+      "匯入"
+    ],
+    "imports.bankSync": [
+      "銀行同步",
+      "銀行連線",
+      "連結銀行",
+      "已連結帳戶"
+    ],
+    "imports.simplefin": [
+      "simplefin",
+      "連結 simplefin"
+    ],
+    "imports.ibkr": [
+      "interactive brokers",
+      "ibkr",
+      "盈透證券",
+      "券商",
+      "投資券商"
+    ],
+    "imports.ynab": [
+      "ynab",
+      "從 ynab 匯入",
+      "匯入 ynab"
+    ],
+    "imports.bankMessages": [
+      "銀行簡訊",
+      "簡訊記帳",
+      "簡訊"
+    ],
+    "account.settings": [
+      "帳號",
+      "我的帳號",
+      "登入",
+      "登出",
+      "帳號設定"
+    ],
+    "account.devices": [
+      "裝置",
+      "新手機",
+      "新增裝置",
+      "配對裝置",
+      "多裝置"
+    ],
+    "account.recovery": [
+      "復原",
+      "復原金鑰",
+      "遺失裝置",
+      "帳號復原"
+    ],
+    "account.moveSync": [
+      "升級至新版同步",
+      "新版同步"
+    ],
+    "account.sync": [
+      "同步",
+      "同步中",
+      "同步設定"
+    ],
+    "account.billing": [
+      "方案",
+      "管理帳號",
+      "管理訂閱",
+      "訂閱",
+      "帳單方案",
+      "付費方案"
+    ],
+    "account.delete": [
+      "刪除帳號",
+      "關閉我的帳號"
+    ],
+    "library.open": [
+      "預算庫",
+      "切換預算",
+      "開啟預算",
+      "所有預算"
+    ],
+    "library.create": [
+      "新增預算",
+      "建立預算",
+      "新預算"
+    ],
+    "library.practice": [
+      "練習",
+      "練習預算"
+    ],
+    "library.freshStart": [
+      "重新開始",
+      "全新開始"
+    ],
+    "library.trash": [
+      "垃圾桶",
+      "還原預算",
+      "已刪除的預算"
+    ],
+    "data.backups": [
+      "備份",
+      "備份紀錄",
+      "還原備份"
+    ],
+    "data.backupRetention": [
+      "備份保留期限",
+      "保留備份",
+      "備份保留數量"
+    ],
+    "export.register": [
+      "匯出交易",
+      "匯出交易紀錄",
+      "匯出 csv"
+    ],
+    "export.report": [
+      "匯出報表"
+    ],
+    "export.ynabPlan": [
+      "匯出方案",
+      "匯出 YNAB 預算方案",
+      "匯出計畫",
+      "計畫 csv",
+      "方案"
+    ],
+    "export.ynab": [
+      "匯出至 ynab",
+      "ynab 匯出"
+    ],
+    "export.budget": [
+      "匯出預算",
+      "完整備份",
+      "備份檔案",
+      "全部匯出"
+    ],
+    "settings.theme": [
+      "佈景主題",
+      "主題",
+      "深色模式",
+      "淺色模式",
+      "外觀"
+    ],
+    "settings.language": [
+      "語言",
+      "變更語言",
+      "切換語言"
+    ],
+    "settings.currency": [
+      "幣別",
+      "貨幣",
+      "變更幣別"
+    ],
+    "settings.numberFormat": [
+      "數字格式",
+      "小數點格式",
+      "千分位"
+    ],
+    "settings.dateFormat": [
+      "日期格式"
+    ],
+    "settings.hideAmounts": [
+      "隱藏金額",
+      "隱私權",
+      "隱私權與資料"
+    ],
+    "settings.feedback": [
+      "意見回饋",
+      "傳送意見回饋",
+      "聯絡支援",
+      "回報問題"
+    ],
+    "settings.shortcuts": [
+      "鍵盤快速鍵",
+      "快速鍵",
+      "快捷鍵"
+    ],
+    "settings.resetLayout": [
+      "重設版面",
+      "重設版面配置"
+    ],
+    "settings.updates": [
+      "更新",
+      "檢查更新"
+    ],
+    "settings.aiConnectors": [
+      "ai 連接器",
+      "mcp",
+      "連接器"
+    ],
+    "settings.widgets": [
+      "小工具",
+      "主畫面小工具"
+    ],
+    "settings.dueWithin": [
+      "到期範圍",
+      "帳單提醒",
+      "帳單不足提醒"
+    ],
+    "assistant.open": [
+      "助理",
+      "詢問助理",
+      "對話"
+    ],
+    "assistant.settings": [
+      "助理設定",
+      "api 金鑰"
+    ],
+    "learn.home": [
+      "學習",
+      "課程",
+      "教學"
+    ],
+    "learn.startHere": [
+      "從這裡開始",
+      "入門指南",
+      "新手入門"
+    ],
+    "learn.milestones": [
+      "首月設定",
+      "里程碑",
+      "第一個月"
+    ],
+    "learn.checkin": [
+      "每週檢視",
+      "定期檢視",
+      "每週回顧"
+    ],
+    "learn.checkinReminder": [
+      "檢視提醒",
+      "每週提醒"
+    ],
+    "help.contextual": [
+      "說明",
+      "本頁說明",
+      "求助"
+    ],
+    "attention.overview": [
+      "需要留意的項目",
+      "需要留意",
+      "待辦事項"
+    ],
+    "budget.overspent": [
+      "超支",
+      "超支類別",
+      "超支的類別"
+    ],
+    "budget.underfunded": [
+      "資金不足",
+      "資金不足的類別",
+      "待補足類別"
+    ],
+    "schedules.missed": [
+      "漏繳款項",
+      "已逾期帳單",
+      "逾期帳單",
+      "逾期"
+    ],
+    "loans.repairs": [
+      "待檢視的貸款",
+      "修復貸款",
+      "貸款問題"
+    ],
+    "bills.funding": [
+      "待撥款帳單",
+      "尚未撥款的帳單"
+    ],
+    "reports.forecast": [
+      "預測缺口",
+      "預測不完整"
+    ],
+    "sync.review": [
+      "待檢視的同步",
+      "同步問題"
+    ],
+    "imports.review": [
+      "待檢視的匯入",
+      "匯入問題"
+    ],
+    "savedViews.repair": [
+      "待修復的已儲存檢視",
+      "損壞的檢視",
+      "修復檢視"
+    ],
+    "bankMessages.pending": [
+      "待檢視的銀行簡訊",
+      "待處理銀行簡訊"
+    ]
+  },
+  "intents": {
+    "spending": {
+      "patterns": [
+        "我{period}在{subject}花了多少錢",
+        "我{period}在{subject}花了多少",
+        "{period}在{subject}花了多少錢",
+        "{period}在{subject}花了多少",
+        "我在{subject}花了多少錢{period}",
+        "在{subject}花了多少錢{period}",
+        "我在{subject}花了多少錢",
+        "在{subject}花了多少錢",
+        "在{subject}花了多少",
+        "我{period}花了多少錢",
+        "{period}花了多少錢",
+        "{period}花了多少",
+        "{subject}{period}花了多少錢",
+        "{subject}{period}花了多少",
+        "{subject}{period}支出",
+        "{period}{subject}支出",
+        "{period}在{subject}的支出"
+      ],
+      "examples": {
+        "positive": [
+          "我上個月在 Groceries 花了多少錢？",
+          "我2026年12月在 Groceries 花了多少錢？"
+        ],
+        "ambiguous": [
+          "我上個月在 Fuel 花了多少錢？"
+        ]
+      }
+    },
+    "available": {
+      "patterns": [
+        "{subject}還剩多少錢",
+        "{subject}還剩多少",
+        "{subject}還有多少錢",
+        "{subject}還有多少",
+        "{subject}剩下多少錢",
+        "{subject}剩下多少",
+        "{subject}還能花多少錢",
+        "{subject}還能花多少",
+        "{subject}可用餘額",
+        "{subject}的可用餘額",
+        "{subject}有多少可用餘額",
+        "{subject}還剩多少可用餘額",
+        "{subject}可用金額"
+      ],
+      "examples": {
+        "positive": [
+          "Groceries 還剩多少錢？",
+          "Groceries 有多少可用餘額？"
+        ],
+        "ambiguous": [
+          "Fuel 還剩多少錢？"
+        ]
+      }
+    },
+    "explain": {
+      "patterns": [
+        "{subject}怎麼算",
+        "{subject}是怎麼算的",
+        "{subject}怎麼加總",
+        "{subject}的金額怎麼算",
+        "說明{subject}",
+        "為什麼{subject}超支",
+        "為什麼{subject}超支了",
+        "為什麼{subject}是負的",
+        "{subject}怎麼變成{any}"
+      ],
+      "examples": {
+        "positive": [
+          "Groceries 怎麼算？"
+        ],
+        "ambiguous": [
+          "Fuel 怎麼算？"
+        ]
+      }
+    },
+    "define": {
+      "patterns": [
+        "{subject}是什麼意思",
+        "{subject}的意思",
+        "{subject}代表什麼",
+        "什麼是{subject}",
+        "{subject}是什麼",
+        "定義{subject}",
+        "{subject}的定義"
+      ],
+      "examples": {
+        "positive": [
+          "可用餘額是什麼意思？"
+        ],
+        "ambiguous": [
+          "Maple 是什麼意思？"
+        ]
+      }
+    },
+    "howTo": {
+      "patterns": [
+        "怎麼{subject}",
+        "如何{subject}",
+        "要怎麼{subject}",
+        "要如何{subject}",
+        "我該怎麼{subject}",
+        "我該如何{subject}",
+        "請問怎麼{subject}"
+      ],
+      "examples": {
+        "positive": [
+          "怎麼拆分交易？"
+        ],
+        "ambiguous": [
+          "怎麼 xyzzy？"
+        ]
+      }
+    },
+    "open": {
+      "patterns": [
+        "開啟{subject}",
+        "打開{subject}",
+        "前往{subject}",
+        "帶我去{subject}",
+        "跳至{subject}",
+        "顯示{subject}",
+        "查看{subject}"
+      ],
+      "examples": {
+        "positive": [
+          "開啟報表"
+        ],
+        "ambiguous": [
+          "開啟方案"
+        ]
+      }
+    },
+    "payeeCategory": {
+      "patterns": [
+        "{subject}今天會歸類到哪裡和原因",
+        "{subject}今天會歸類到什麼類別和原因",
+        "{subject}今天會分到哪個類別和原因",
+        "{subject}今天會歸類到哪裡",
+        "{subject}會歸類到什麼類別",
+        "{subject}會分到哪個類別",
+        "{subject}會套用哪個類別",
+        "{subject}的類別是什麼",
+        "為什麼{subject}被分到{any}",
+        "為什麼{subject}歸類到{any}",
+        "為什麼{subject}在{any}",
+        "為什麼{subject}會分到{any}"
+      ],
+      "examples": {
+        "positive": [
+          "Maple Market 今天會歸類到哪裡和原因？",
+          "為什麼 Maple Market 被分到 Groceries？"
+        ],
+        "ambiguous": [
+          "Maple 今天會歸類到哪裡？"
+        ]
+      }
+    },
+    "refunds": {
+      "patterns": [
+        "那筆退款去哪裡了",
+        "我的退款去哪裡了",
+        "退款去哪裡了",
+        "退款跑到哪裡去了",
+        "那筆退款歸到哪裡了",
+        "退款歸到哪裡了",
+        "退款在哪裡"
+      ],
+      "examples": {
+        "positive": [
+          "那筆退款去哪裡了？"
+        ],
+        "ambiguous": [
+          "那筆錢去哪裡了？"
+        ]
+      }
+    },
+    "cardPayment": {
+      "patterns": [
+        "為什麼我的{subject}還款不足",
+        "為什麼{subject}還款不足",
+        "為什麼我的{subject}卡費不足",
+        "為什麼{subject}卡費不足",
+        "為什麼我的{subject}還款金額不足",
+        "為什麼{subject}還款金額不足",
+        "{subject}還款不足",
+        "{subject}卡費不足"
+      ],
+      "examples": {
+        "positive": [
+          "為什麼我的 Visa 還款不足？"
+        ],
+        "ambiguous": [
+          "為什麼我的信用卡還款不足？"
+        ]
+      }
+    },
+    "billsDue": {
+      "patterns": [
+        "{period}有哪些帳單到期",
+        "{period}有什麼帳單到期",
+        "{period}有什麼到期",
+        "{period}到期的帳單",
+        "{period}到期",
+        "有哪些帳單到期",
+        "有什麼帳單到期",
+        "有什麼到期",
+        "即將到期的帳單",
+        "近期帳單"
+      ],
+      "examples": {
+        "positive": [
+          "未來 7 天內有哪些帳單到期？",
+          "未來 7 天到期"
+        ],
+        "ambiguous": [
+          "03/04 有什麼到期？"
+        ]
+      }
+    },
+    "shortBills": {
+      "patterns": [
+        "哪些帳單資金不足",
+        "有哪些帳單資金不足",
+        "資金不足的帳單",
+        "哪些帳單錢不夠",
+        "哪些帳單付不出來",
+        "付不出來的帳單"
+      ],
+      "examples": {
+        "positive": [
+          "哪些帳單資金不足？"
+        ],
+        "ambiguous": [
+          "資金不足"
+        ]
+      }
+    },
+    "billPaid": {
+      "patterns": [
+        "我付了{subject}嗎",
+        "我繳了{subject}嗎",
+        "{subject}付了嗎",
+        "{subject}繳了嗎",
+        "{subject}付過了嗎",
+        "{subject}已付款嗎",
+        "{subject}已繳費嗎"
+      ],
+      "examples": {
+        "positive": [
+          "我付了 Rent 嗎？"
+        ],
+        "ambiguous": [
+          "我付了 Insurance 嗎？"
+        ]
+      }
+    },
+    "loanPayoff": {
+      "patterns": [
+        "我什麼時候還清{subject}",
+        "我的{subject}什麼時候還清",
+        "{subject}什麼時候還清",
+        "{subject}什麼時候能還清",
+        "{subject}何時還清",
+        "{subject}的還清日期",
+        "{subject}預計還清日期"
+      ],
+      "examples": {
+        "positive": [
+          "我的 Mortgage 什麼時候還清？"
+        ],
+        "ambiguous": [
+          "我的貸款什麼時候還清？"
+        ]
+      }
+    },
+    "loanOwed": {
+      "patterns": [
+        "我{period}欠多少錢",
+        "{period}欠多少錢",
+        "我{period}要還多少錢",
+        "{period}要還多少錢",
+        "{subject}{period}欠多少錢",
+        "我的{subject}還欠多少錢",
+        "我{subject}還欠多少錢",
+        "{subject}還欠多少錢",
+        "{subject}欠多少錢",
+        "{subject}尚欠多少"
+      ],
+      "examples": {
+        "positive": [
+          "我這個月要還多少錢？"
+        ],
+        "ambiguous": [
+          "我的貸款還欠多少錢？"
+        ]
+      }
+    },
+    "extraPayment": {
+      "patterns": [
+        "對{subject}額外還款",
+        "為{subject}進行額外還款",
+        "為{subject}額外還款",
+        "{subject}額外還款",
+        "額外償還{subject}",
+        "額外還款",
+        "進行額外還款"
+      ],
+      "examples": {
+        "positive": [
+          "對我的 Mortgage 額外還款"
+        ],
+        "ambiguous": [
+          "對我的貸款額外還款"
+        ]
+      }
+    },
+    "holding": {
+      "patterns": [
+        "{subject}值多少錢",
+        "{subject}現在值多少錢",
+        "{subject}市值多少",
+        "{subject}的市值",
+        "{subject}價值多少",
+        "{subject}的價值"
+      ],
+      "examples": {
+        "positive": [
+          "AAPL 值多少錢？"
+        ],
+        "ambiguous": [
+          "VTI 值多少錢？"
+        ]
+      }
+    },
+    "attention": {
+      "patterns": [
+        "有什麼需要留意",
+        "有什麼需要留意的",
+        "有什麼需要注意",
+        "今天有什麼需要留意",
+        "有什麼需要檢視",
+        "有什麼要處理",
+        "需要留意的項目"
+      ],
+      "examples": {
+        "positive": [
+          "有什麼需要留意？"
+        ],
+        "ambiguous": [
+          "留意"
+        ]
+      }
+    },
+    "balance": {
+      "patterns": [
+        "{subject}裡有多少錢",
+        "{subject}裡還有多少錢",
+        "{subject}帳戶裡有多少錢",
+        "{subject}餘額",
+        "{subject}的餘額",
+        "{subject}餘額多少",
+        "{subject}有多少錢"
+      ],
+      "examples": {
+        "positive": [
+          "Checking 裡有多少錢？"
+        ],
+        "ambiguous": [
+          "Brokerage 裡有多少錢？"
+        ]
+      }
+    }
+  },
+  "periods": {
+    "today": [
+      "今天",
+      "今日"
+    ],
+    "yesterday": [
+      "昨天",
+      "昨日"
+    ],
+    "thisWeek": [
+      "這週",
+      "本週",
+      "這個禮拜",
+      "這星期"
+    ],
+    "lastWeek": [
+      "上週",
+      "上個禮拜",
+      "上星期"
+    ],
+    "thisMonth": [
+      "這個月",
+      "本月"
+    ],
+    "lastMonth": [
+      "上個月",
+      "上月"
+    ],
+    "next7Days": [
+      "未來 7 天",
+      "未來 7 天內",
+      "未來七天",
+      "未來七天內",
+      "接下來 7 天",
+      "接下來 7 天內",
+      "下週",
+      "未來一週"
+    ],
+    "next3Days": [
+      "未來 3 天",
+      "未來 3 天內",
+      "未來三天",
+      "未來三天內",
+      "接下來 3 天",
+      "接下來 3 天內"
+    ],
+    "next14Days": [
+      "未來 14 天",
+      "未來 14 天內",
+      "未來十四天",
+      "未來兩週",
+      "未來兩週內",
+      "接下來 14 天",
+      "接下來兩週"
+    ],
+    "last30Days": [
+      "過去 30 天",
+      "最近 30 天",
+      "近 30 天",
+      "過去三十天",
+      "最近三十天"
+    ],
+    "thisYear": [
+      "今年",
+      "本年度"
+    ],
+    "lastYear": [
+      "去年",
+      "上年度"
+    ]
+  },
+  "periodPrefixes": [
+    "在",
+    "於",
+    "這",
+    "近",
+    "過去",
+    "未來",
+    "最近"
+  ],
+  "months": [
+    "1月",
+    "2月",
+    "3月",
+    "4月",
+    "5月",
+    "6月",
+    "7月",
+    "8月",
+    "9月",
+    "10月",
+    "11月",
+    "12月"
+  ],
+  "monthsShort": [
+    "1月",
+    "2月",
+    "3月",
+    "4月",
+    "5月",
+    "6月",
+    "7月",
+    "8月",
+    "9月",
+    "10月",
+    "11月",
+    "12月"
+  ],
+  "monthTemplates": [
+    "{month}",
+    "{year}年{month}",
+    "{year} {month}"
+  ],
+  "fillers": [
+    "我",
+    "的",
+    "這",
+    "那",
+    "個",
+    "筆",
+    "項",
+    "在",
+    "於",
+    "對",
+    "把",
+    "了",
+    "嗎",
+    "呢"
+  ],
+  "slots": {
+    "loan": [
+      "貸款",
+      "借貸",
+      "負債"
+    ],
+    "card": [
+      "卡",
+      "信用卡"
+    ]
+  },
+  "cues": {
+    "learn": [
+      "怎麼",
+      "如何",
+      "要怎麼",
+      "要如何",
+      "什麼是",
+      "意思",
+      "定義",
+      "說明"
+    ],
+    "open": [
+      "開啟",
+      "打開",
+      "前往",
+      "帶我去",
+      "跳至",
+      "顯示",
+      "查看"
+    ]
+  }
+}

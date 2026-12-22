@@ -1,7 +1,7 @@
 import { PageHelpButton } from "./Guide";
-import { useRef, useState, type FormEvent, type RefObject } from "react";
+import { useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import { CalendarClock, Check, CheckCheck, Copy, Download, Flag, HandCoins, ListFilter, MessageSquareText, MoreHorizontal, Plus, RefreshCw, Tag, Trash2, Upload, X } from "lucide-react";
-import { CategoryPicker, DateRangePicker, HeaderSlot, Menu, Popover, type DateRange } from "./ui";
+import { BusyLabel, CategoryPicker, DateRangePicker, HeaderSlot, Menu, Popover, type DateRange } from "./ui";
 import { FlagIcon, flagsOf } from "./TransactionRow";
 import { SearchBox } from "./SearchBox";
 import { parseAmountTerm, type Term } from "./search";
@@ -10,6 +10,7 @@ import { keyLabel } from "./platform";
 import type { Budget } from "./types";
 import type { LineQuery } from "./reports/TransactionsDialog";
 import { formatCount, msg, t, tc, tn } from "./i18n";
+import { PrivateAmountInput } from "./ui/privacy";
 
 export type Filters = {
   /** What's being typed in the search bar; it filters as you type. */
@@ -18,6 +19,8 @@ export type Filters = {
   terms: Term[];
   range: DateRange;
   reportQuery?: LineQuery;
+  /** Entered transactions only, no upcoming entries: the list a Needs-a-category count opens. */
+  entered?: boolean;
 };
 export const emptyFilters = (): Filters => ({
   text: "",
@@ -61,8 +64,11 @@ function AmountBound({
     setInvalid(!parsed);
     if (parsed && parsed.field === "amount") onTerms([...others, { ...parsed, op }]);
   };
+  // Hide amounts (F16): a bound kept in a filter or a saved view is an amount, masked until chosen
+  // as its chip is; what's typed here stays visible.
   return (
-    <input
+    <PrivateAmountInput
+      remaskOnBlur
       aria-label={label}
       aria-invalid={invalid || undefined}
       inputMode="decimal"
@@ -81,6 +87,11 @@ export function RegisterToolbar({
   onChange,
   earliest,
   count,
+  receivingRows = 0,
+  pending = false,
+  scope,
+  exportable = true,
+  notice,
   canAdd,
   onAdd,
   onImport,
@@ -90,12 +101,23 @@ export function RegisterToolbar({
   onSchedules,
   showUpcoming,
   onShowUpcoming,
+  views,
 }: {
   budget: Budget;
   filters: Filters;
   onChange: (patch: Partial<Filters>) => void;
   earliest: string;
   count: number;
+  /** A transfer's legs listed as rows of their own on this account, when there are any. */
+  receivingRows?: number;
+  /** The matches are being read again: the count waits for them. */
+  pending?: boolean;
+  /** Search's list of transactions is showing: a pill takes it away (registerHandoff.ts). */
+  scope?: { onClear: () => void };
+  /** False while the listed transactions are being read again. */
+  exportable?: boolean;
+  /** A line about what's listed: matches being read again, or search's transactions that are gone. */
+  notice?: string | null;
   canAdd: boolean;
   onAdd: () => void;
   onImport?: () => void;
@@ -109,6 +131,8 @@ export function RegisterToolbar({
   onSchedules: () => void;
   showUpcoming: boolean;
   onShowUpcoming: (show: boolean) => void;
+  /** The saved views button (SavedViewsButton.tsx), after Filters. */
+  views?: ReactNode;
 }) {
   const button = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
@@ -153,7 +177,7 @@ export function RegisterToolbar({
             <span className="header-label">{t("Import")}</span>
           </button>
         )}
-        <button className="header-button" onClick={onExport} title={t("Save these transactions as a CSV file")}>
+        <button className="header-button" data-search-anchor="export" onClick={onExport} disabled={!exportable} title={t("Save these transactions as a CSV file")}>
           <Download size={15} aria-hidden />
           <span className="header-label">{t("Export")}</span>
         </button>
@@ -180,9 +204,10 @@ export function RegisterToolbar({
         <ListFilter size={14} aria-hidden /> <span className="toolbar-label">{t("Filters")}{chips ? " ·" : ""}</span>
         {chips ? chips : null}
       </button>
-      {anyFilter(filters) && (
+      {views}
+      {(anyFilter(filters) || scope) && (
         // Fades in (.fresh) rather than popping in beside the filter it clears.
-        <button className="link-button fresh" onClick={() => onChange({ ...emptyFilters() })}>
+        <button className="link-button fresh" onClick={() => (scope?.onClear(), onChange({ ...emptyFilters() }))}>
           {t("Clear filters")}
         </button>
       )}
@@ -191,10 +216,32 @@ export function RegisterToolbar({
           {t("Report transactions")} <X size={13} aria-hidden />
         </button>
       )}
+      {scope && (
+        <button className="secondary active" onClick={scope.onClear} aria-label={t("Remove search results")}>
+          {t("Search results")} <X size={13} aria-hidden />
+        </button>
+      )}
       <PageHelpButton page="transactions" />
-      <span className="count" aria-live="polite">
-        {tn(count, "{count} transaction", "{count} transactions", { count: formatCount(count) })}
+      <span className="count" aria-live="polite" aria-busy={pending || undefined}>
+        {/* While the matches are read again, the count of the rows still shown; once that's slow, its words. */}
+        <BusyLabel
+          busy={pending}
+          idle={
+            receivingRows
+              ? t("{transactions} · {rows}", {
+                  transactions: tn(count, "{count} transaction", "{count} transactions", { count: formatCount(count) }),
+                  rows: tn(receivingRows, "{count} receiving row", "{count} receiving rows", { count: formatCount(receivingRows) }),
+                })
+              : tn(count, "{count} transaction", "{count} transactions", { count: formatCount(count) })
+          }
+          working={t("Counting matches…")}
+        />
       </span>
+      {notice && (
+        <span className="register-notice" role="status">
+          {notice}
+        </span>
+      )}
       <Popover open={open} onClose={() => setOpen(false)} anchor={button} label={t("Filters")} className="filter-popover">
         <p className="help">{t("Filters you set here also show as chips in the search bar.")}</p>
         <label>
@@ -318,7 +365,8 @@ function ValuePopover({
           {label}
           <input value={value} onChange={(e) => setValue(e.target.value)} />
         </label>
-        <button className="primary small">{t("Apply")}</button>
+        {/* Full height, as the field it sits beside. */}
+        <button className="primary">{t("Apply")}</button>
       </form>
     </Popover>
   );
@@ -337,7 +385,10 @@ export function BulkBar({
   onAsk,
   onReimburse,
   leaving = false,
+  subcategories = false,
 }: {
+  /** Every entry chosen can take a subcategory, so the category list offers them. */
+  subcategories?: boolean;
   /** Opens the assistant with the selection attached. */
   onAsk?: () => void;
   /** Records money back for the one expense selected (Reimburse.tsx); left out otherwise. */
@@ -350,7 +401,7 @@ export function BulkBar({
   totals?: { outflow: number; inflow: number };
   needsApproval: boolean;
   available?: Map<string, number>;
-  onRun: (operation: string, value: string | null, message: string) => void;
+  onRun: (operation: string, value: string | null, message: string, subcategoryId?: string | null) => void;
   onDelete: () => void;
   onClear: () => void;
 }) {
@@ -381,9 +432,15 @@ export function BulkBar({
             readyToAssign={t("Unassigned (new money)")}
             autoFocus
             label={t("Category for selected")}
-            onChange={(category) => {
-              close();
-              onRun("category", category, t("Categorized {transactions}.", { transactions: n }));
+            onChange={() => {}}
+            // The choice comes through here, children offered when every entry chosen can take one.
+            subcategories={{
+              value: null,
+              eligible: subcategories,
+              onChange: (category, subcategoryId) => {
+                close();
+                onRun("category", category, t("Categorized {transactions}.", { transactions: n }), subcategoryId);
+              },
             }}
           />
         </Popover>

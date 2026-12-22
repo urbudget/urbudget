@@ -1,0 +1,393 @@
+{
+  "about": "Brief 05 wave 2 (Request 36): typed loan writes run through the engine's changing methods. Synthetic data, money in hundredths. Each case starts from `budget`, merges `loan` into loans[0] and `plan` into its payoffPlan (a null value removes a key), sets `schedules` and adds `transactions`, then runs `steps` in order, each an edit's step (`{method, params}` or `{patch}`) (`fails: true` means the step must be refused and change nothing). `expect` is read as of `asOfDate` from the loan timeline (loanSummary): `owed` is what saved rows leave owed, `estimatedCharges` the charges estimated but not saved, `charges` every saved charge component of the loan, `installments` and `transactions` the named fields of those records only. Read by crates/urbudget-core/src/loan_writes/tests.rs; clients and brief 06 can replay the same steps.",
+  "budget": {
+    "schemaVersion": 2,
+    "name": "Loan writes",
+    "currency": "USD",
+    "accounts": [
+      {"id": "cash", "name": "Checking", "kind": "cash", "openingBalance": 5000000, "archived": false},
+      {"id": "car", "name": "Car loan", "kind": "tracking", "openingBalance": -1200000, "archived": false}
+    ],
+    "categories": [
+      {"id": "auto", "name": "Auto", "group": "Bills", "target": 0, "goal": {"goal_type": "LOAN", "loanAccountIds": ["car"]}}
+    ],
+    "transactions": [],
+    "assignments": [],
+    "loans": [
+      {
+        "accountId": "car", "categoryId": "auto", "annualRateBasisPoints": 600, "monthlyPayment": 35000, "monthlyFees": 0, "rateHistory": [],
+        "payoffPlan": {"version": 1, "effectiveMonth": "2027-01", "firstDueDate": "2027-01-20", "dueDay": 20, "mode": "monthly",
+          "acceptedMonthly": 45000, "fundFromCategory": true, "sourceAccountId": "cash"}
+      }
+    ]
+  },
+  "schedules": {
+    "car-transfer": {"id": "car-transfer", "nextDate": "2027-01-18", "anchorDate": "2027-01-18", "frequency": "monthly", "paused": false,
+      "transaction": {"id": "car-transfer:template", "date": "2027-01-18", "accountId": "cash", "payee": "", "memo": "", "amount": -35000,
+        "status": "uncleared", "splits": [{"categoryId": "auto", "amount": -35000}], "transferAccountId": "car", "transferStatus": "uncleared"}},
+    "car-full": {"id": "car-full", "nextDate": "2027-01-18", "anchorDate": "2027-01-18", "frequency": "monthly", "paused": false,
+      "transaction": {"id": "car-full:template", "date": "2027-01-18", "accountId": "cash", "payee": "", "memo": "", "amount": -45000,
+        "status": "uncleared", "splits": [{"categoryId": "auto", "amount": -45000}], "transferAccountId": "car", "transferStatus": "uncleared"}}
+  },
+  "cases": [
+    {
+      "name": "L03 default: two 450 transfers on February 2 and 20",
+      "steps": [
+        {"method": "loanRecordPayment", "params": {"id": "feb-02", "loanAccountId": "car", "fromAccountId": "cash", "amount": 45000, "date": "2027-02-02", "asOfDate": "2027-02-02"}},
+        {"method": "loanRecordPayment", "params": {"id": "feb-20", "loanAccountId": "car", "fromAccountId": "cash", "amount": 45000, "date": "2027-02-20", "asOfDate": "2027-02-20"}}
+      ],
+      "asOfDate": "2027-02-20",
+      "expect": {
+        "owed": 1122000, "estimatedCharges": 0,
+        "charges": [
+          {"dueDate": "2027-01-20", "component": "interest", "amount": 6000, "source": "generated", "date": "2027-02-02"},
+          {"dueDate": "2027-02-20", "component": "interest", "amount": 6000, "source": "generated", "date": "2027-02-02"}
+        ],
+        "transactions": {"feb-02": {"loanAllocations": null}}
+      }
+    },
+    {
+      "name": "L03 explicit: the first transfer matched to January",
+      "steps": [
+        {"method": "loanRecordPayment", "params": {"id": "feb-02", "loanAccountId": "car", "fromAccountId": "cash", "amount": 45000, "date": "2027-02-02", "asOfDate": "2027-02-02", "match": "2027-01-20"}},
+        {"method": "loanRecordPayment", "params": {"id": "feb-20", "loanAccountId": "car", "fromAccountId": "cash", "amount": 45000, "date": "2027-02-20", "asOfDate": "2027-02-20"}}
+      ],
+      "asOfDate": "2027-02-20",
+      "expect": {
+        "owed": 1121805, "estimatedCharges": 0,
+        "charges": [
+          {"dueDate": "2027-01-20", "component": "interest", "amount": 6000, "source": "generated", "date": "2027-02-02"},
+          {"dueDate": "2027-02-20", "component": "interest", "amount": 5805, "source": "generated", "date": "2027-02-20"}
+        ],
+        "transactions": {"feb-02": {"loanAllocations": [
+          {"version": 1, "loanAccountId": "car", "kind": "installment", "amount": 35000, "dueDate": "2027-01-20"},
+          {"version": 1, "loanAccountId": "car", "kind": "principalOnly", "amount": 10000}
+        ]}}
+      }
+    },
+    {
+      "name": "L03 after February 2, default: suggest 350",
+      "steps": [
+        {"method": "loanRecordPayment", "params": {"id": "feb-02", "loanAccountId": "car", "fromAccountId": "cash", "amount": 45000, "date": "2027-02-02", "asOfDate": "2027-02-02"}}
+      ],
+      "asOfDate": "2027-02-03",
+      "expect": {"suggested": 35000, "installments": [{"dueDate": "2027-02-20", "requiredRemaining": 25000, "extraRemaining": 10000, "status": "partial"}]}
+    },
+    {
+      "name": "L03 after February 2, explicit: suggest 450",
+      "steps": [
+        {"method": "loanRecordPayment", "params": {"id": "feb-02", "loanAccountId": "car", "fromAccountId": "cash", "amount": 45000, "date": "2027-02-02", "asOfDate": "2027-02-02", "match": "2027-01-20"}}
+      ],
+      "asOfDate": "2027-02-03",
+      "expect": {"suggested": 45000, "installments": [{"dueDate": "2027-02-20", "requiredRemaining": 35000, "extraRemaining": 10000, "status": "open"}]}
+    },
+    {
+      "name": "L03 waive a 50 shortfall without moving cash",
+      "steps": [
+        {"method": "loanRecordPayment", "params": {"id": "jan-20", "loanAccountId": "car", "fromAccountId": "cash", "amount": 30000, "date": "2027-01-20", "asOfDate": "2027-01-20"}},
+        {"method": "loanWaive", "params": {"loanAccountId": "car", "id": "adj-short", "dueDate": "2027-01-20", "component": "installment", "amount": 5000}},
+        {"method": "loanWaive", "params": {"loanAccountId": "car", "id": "adj-short", "dueDate": "2027-01-20", "component": "installment", "amount": 5000}},
+        {"method": "loanWaive", "params": {"loanAccountId": "car", "id": "adj-short", "dueDate": "2027-01-20", "component": "installment", "amount": 4000}, "fails": true}
+      ],
+      "asOfDate": "2027-01-21",
+      "expect": {"owed": 1176000, "transactionCount": 2, "installments": [{"dueDate": "2027-01-20", "requiredRemaining": 0, "waived": 5000, "status": "covered"}]}
+    },
+    {
+      "name": "L03 waive and restore",
+      "steps": [
+        {"method": "loanRecordPayment", "params": {"id": "jan-20", "loanAccountId": "car", "fromAccountId": "cash", "amount": 30000, "date": "2027-01-20", "asOfDate": "2027-01-20"}},
+        {"method": "loanWaive", "params": {"loanAccountId": "car", "id": "adj-short", "dueDate": "2027-01-20", "component": "installment", "amount": 5000}},
+        {"method": "loanRestoreWaiver", "params": {"loanAccountId": "car", "id": "adj-short"}},
+        {"method": "loanRestoreWaiver", "params": {"loanAccountId": "car", "id": "adj-short"}}
+      ],
+      "asOfDate": "2027-01-21",
+      "expect": {"owed": 1176000, "installments": [{"dueDate": "2027-01-20", "requiredRemaining": 5000, "waived": 0, "status": "partial"}]}
+    },
+    {
+      "name": "L04 gross transfer: 450 to the loan and 60 interest generated",
+      "steps": [
+        {"method": "loanRecordPayment", "params": {"id": "pay", "loanAccountId": "car", "fromAccountId": "cash", "amount": 45000, "date": "2027-01-20", "asOfDate": "2027-01-20"}}
+      ],
+      "asOfDate": "2027-01-20",
+      "expect": {
+        "owed": 1161000, "estimatedCharges": 0,
+        "charges": [{"dueDate": "2027-01-20", "component": "interest", "amount": 6000, "source": "generated", "date": "2027-01-20",
+          "id": "loan-charge:e215511a324c5a4bdc4f3854a6af483c7db29b33f6e418f0e5552977a46d882b"}],
+        "installments": [{"dueDate": "2027-01-20", "requiredRemaining": 0, "extraRemaining": 0, "status": "covered"}]
+      }
+    },
+    {
+      "name": "L04 split: 390 principal and a confirmed 60 interest expense",
+      "steps": [
+        {"method": "loanRecordPayment", "params": {"id": "pay", "loanAccountId": "car", "fromAccountId": "cash", "amount": 45000, "date": "2027-01-20", "asOfDate": "2027-01-20",
+          "costs": [{"component": "interest", "amount": 6000}]}}
+      ],
+      "asOfDate": "2027-01-20",
+      "expect": {
+        "owed": 1161000, "estimatedCharges": 0,
+        "charges": [{"dueDate": "2027-01-20", "component": "interest", "amount": 6000, "source": "sibling", "date": "2027-01-20"}],
+        "installments": [{"dueDate": "2027-01-20", "requiredRemaining": 0, "extraRemaining": 0, "status": "covered"}]
+      }
+    },
+    {
+      "name": "L07 gross to split and back keeps 11,610 owed",
+      "steps": [
+        {"method": "loanRecordPayment", "params": {"id": "pay", "loanAccountId": "car", "fromAccountId": "cash", "amount": 45000, "date": "2027-01-20", "asOfDate": "2027-01-20"}},
+        {"method": "loanReshapePayment", "params": {"transactionId": "pay", "loanAccountId": "car", "shape": "split",
+          "costs": [{"component": "interest", "amount": 6000}],
+          "replaces": ["loan-charge:e215511a324c5a4bdc4f3854a6af483c7db29b33f6e418f0e5552977a46d882b"]}},
+        {"method": "loanReshapePayment", "params": {"transactionId": "pay", "loanAccountId": "car", "shape": "collapse", "chargeId": "pay:interest"}}
+      ],
+      "asOfDate": "2027-01-20",
+      "expect": {
+        "owed": 1161000, "estimatedCharges": 0,
+        "charges": [{"dueDate": "2027-01-20", "component": "interest", "amount": 6000, "source": "statement", "date": "2027-01-20"}],
+        "transactions": {"pay": {"amount": -45000, "transferAccountId": "car", "loanAllocations": [
+          {"version": 1, "loanAccountId": "car", "kind": "installment", "amount": 45000, "dueDate": "2027-01-20"}
+        ]}}
+      }
+    },
+    {
+      "name": "L02 fees and escrow: one generated row per component",
+      "loan": {"monthlyFees": 2500},
+      "plan": {"monthlyEscrow": 1500},
+      "steps": [
+        {"method": "loanRecordPayment", "params": {"id": "pay", "loanAccountId": "car", "fromAccountId": "cash", "amount": 45000, "date": "2027-01-20", "asOfDate": "2027-01-20"}}
+      ],
+      "asOfDate": "2027-01-20",
+      "expect": {
+        "owed": 1163500, "estimatedCharges": 0,
+        "charges": [
+          {"dueDate": "2027-01-20", "component": "interest", "amount": 6000, "source": "generated", "date": "2027-01-20", "id": "loan-charge:e215511a324c5a4bdc4f3854a6af483c7db29b33f6e418f0e5552977a46d882b"},
+          {"dueDate": "2027-01-20", "component": "fees", "amount": 1000, "source": "generated", "date": "2027-01-20", "id": "loan-charge:f374a6258567691b80f36a9e5145d9d4653c17b76e0337ed163350ddcde81465"},
+          {"dueDate": "2027-01-20", "component": "escrow", "amount": 1500, "source": "generated", "date": "2027-01-20", "id": "loan-charge:b8383d3984e9546f9361d487642d1e74a7d1795288cceccba6bee3dd2d292bf2"}
+        ]
+      }
+    },
+    {
+      "name": "L02 fees of unknown composition are unclassified",
+      "loan": {"monthlyFees": 2500},
+      "steps": [
+        {"method": "loanRecordPayment", "params": {"id": "pay", "loanAccountId": "car", "fromAccountId": "cash", "amount": 45000, "date": "2027-01-20", "asOfDate": "2027-01-20"}}
+      ],
+      "asOfDate": "2027-01-20",
+      "expect": {
+        "owed": 1163500,
+        "charges": [
+          {"dueDate": "2027-01-20", "component": "interest", "amount": 6000, "source": "generated", "date": "2027-01-20"},
+          {"dueDate": "2027-01-20", "component": "unclassified", "amount": 2500, "source": "generated", "date": "2027-01-20", "id": "loan-charge:c52522eaca0cae400be017ccb452b0f4c56faf6c7b89a02dd6c0595981645759"}
+        ]
+      }
+    },
+    {
+      "name": "L02 early principal-only extra closes nothing and charges nothing",
+      "steps": [
+        {"method": "loanRecordPayment", "params": {"id": "extra", "loanAccountId": "car", "fromAccountId": "cash", "amount": 45000, "date": "2027-01-10", "asOfDate": "2027-01-10", "match": "principal"}}
+      ],
+      "asOfDate": "2027-01-10",
+      "expect": {"owed": 1155000, "charges": [], "installments": [{"dueDate": "2027-01-20", "requiredRemaining": 35000, "status": "open"}]}
+    },
+    {
+      "name": "L02 / X21 a statement charge before any payment",
+      "transactions": [
+        {"id": "stmt-jan", "date": "2027-01-19", "accountId": "car", "payee": "Lender", "memo": "", "amount": -6010, "status": "cleared",
+          "splits": [{"categoryId": null, "amount": -6010}], "transferAccountId": null, "transferStatus": null}
+      ],
+      "steps": [
+        {"method": "loanRepairCharge", "params": {"loanAccountId": "car", "dueDate": "2027-01-20", "action": "useStatement", "transactionId": "stmt-jan", "interest": 6010}},
+        {"method": "loanRecordPayment", "params": {"id": "pay", "loanAccountId": "car", "fromAccountId": "cash", "amount": 45000, "date": "2027-01-20", "asOfDate": "2027-01-20"}}
+      ],
+      "asOfDate": "2027-01-20",
+      "expect": {"owed": 1161010, "estimatedCharges": 0, "repairs": [],
+        "charges": [{"dueDate": "2027-01-20", "component": "interest", "amount": 6010, "source": "statement", "date": "2027-01-19"}]}
+    },
+    {
+      "name": "X21 a statement after the estimate replaces it in one change",
+      "steps": [
+        {"method": "loanRecordPayment", "params": {"id": "pay", "loanAccountId": "car", "fromAccountId": "cash", "amount": 45000, "date": "2027-01-20", "asOfDate": "2027-01-20"}},
+        {"method": "saveTransaction", "params": {"through": "2027-01-21", "transaction":
+          {"id": "stmt-jan", "date": "2027-01-21", "accountId": "car", "payee": "Lender", "memo": "", "amount": -6010, "status": "cleared",
+            "splits": [{"categoryId": null, "amount": -6010}], "transferAccountId": null, "transferStatus": null}}},
+        {"method": "loanRepairCharge", "params": {"loanAccountId": "car", "dueDate": "2027-01-20", "action": "useStatement", "transactionId": "stmt-jan", "interest": 6010,
+          "replaces": ["loan-charge:e215511a324c5a4bdc4f3854a6af483c7db29b33f6e418f0e5552977a46d882b"]}}
+      ],
+      "asOfDate": "2027-01-21",
+      "expect": {"owed": 1161010, "estimatedCharges": 0, "repairs": [],
+        "charges": [{"dueDate": "2027-01-20", "component": "interest", "amount": 6010, "source": "statement", "date": "2027-01-21"}]}
+    },
+    {
+      "name": "X21 an estimate deleted without evidence is never generated again by a later partial",
+      "steps": [
+        {"method": "loanRecordPayment", "params": {"id": "p1", "loanAccountId": "car", "fromAccountId": "cash", "amount": 15000, "date": "2027-01-17", "asOfDate": "2027-01-17"}},
+        {"method": "loanRepairCharge", "params": {"loanAccountId": "car", "dueDate": "2027-01-20", "action": "delete",
+          "transactionId": "loan-charge:e215511a324c5a4bdc4f3854a6af483c7db29b33f6e418f0e5552977a46d882b"}, "fails": true},
+        {"patch": {"transactions": {"delete": ["loan-charge:e215511a324c5a4bdc4f3854a6af483c7db29b33f6e418f0e5552977a46d882b"]}}},
+        {"method": "loanRecordPayment", "params": {"id": "p2", "loanAccountId": "car", "fromAccountId": "cash", "amount": 20000, "date": "2027-01-25", "asOfDate": "2027-01-25"}}
+      ],
+      "asOfDate": "2027-01-25",
+      "expect": {"owed": 1165000, "estimatedCharges": 6000, "charges": [],
+        "repairs": [{"kind": "missingCharge", "dueDate": "2027-01-20", "estimate": 6000}]}
+    },
+    {
+      "name": "X21 Add estimate resolves the missing charge once",
+      "steps": [
+        {"method": "loanRecordPayment", "params": {"id": "p1", "loanAccountId": "car", "fromAccountId": "cash", "amount": 15000, "date": "2027-01-17", "asOfDate": "2027-01-17"}},
+        {"patch": {"transactions": {"delete": ["loan-charge:e215511a324c5a4bdc4f3854a6af483c7db29b33f6e418f0e5552977a46d882b"]}}},
+        {"method": "loanRecordPayment", "params": {"id": "p2", "loanAccountId": "car", "fromAccountId": "cash", "amount": 20000, "date": "2027-01-25", "asOfDate": "2027-01-25"}},
+        {"method": "loanRepairCharge", "params": {"loanAccountId": "car", "dueDate": "2027-01-20", "action": "addEstimate"}},
+        {"method": "loanRepairCharge", "params": {"loanAccountId": "car", "dueDate": "2027-01-20", "action": "addEstimate"}}
+      ],
+      "asOfDate": "2027-01-25",
+      "expect": {"owed": 1171000, "estimatedCharges": 0, "repairs": [],
+        "charges": [{"dueDate": "2027-01-20", "component": "interest", "amount": 6000, "source": "generated", "date": "2027-01-17"}]}
+    },
+    {
+      "name": "X21 deleting an estimate with a waiver",
+      "steps": [
+        {"method": "loanRecordPayment", "params": {"id": "p1", "loanAccountId": "car", "fromAccountId": "cash", "amount": 15000, "date": "2027-01-17", "asOfDate": "2027-01-17"}},
+        {"method": "loanRepairCharge", "params": {"loanAccountId": "car", "dueDate": "2027-01-20", "action": "delete", "waive": true, "waiverId": "adj-int-jan",
+          "transactionId": "loan-charge:e215511a324c5a4bdc4f3854a6af483c7db29b33f6e418f0e5552977a46d882b"}},
+        {"method": "loanRecordPayment", "params": {"id": "p2", "loanAccountId": "car", "fromAccountId": "cash", "amount": 20000, "date": "2027-01-25", "asOfDate": "2027-01-25"}}
+      ],
+      "asOfDate": "2027-01-25",
+      "expect": {"owed": 1165000, "estimatedCharges": 0, "charges": [], "repairs": []}
+    },
+    {
+      "name": "X13 A: a 150 part payment, then the 200 residual under the canonical ID",
+      "plan": {"linkedScheduleId": "car-transfer", "firstScheduleDate": "2027-01-18"},
+      "schedules": ["car-transfer"],
+      "steps": [
+        {"method": "loanRecordPayment", "params": {"id": "partial-car-transfer", "loanAccountId": "car", "fromAccountId": "cash", "amount": 15000, "date": "2027-01-17", "asOfDate": "2027-01-17",
+          "occurrence": {"scheduleId": "car-transfer", "scheduledDate": "2027-01-18"}}},
+        {"method": "loanRecordPayment", "params": {"id": "partial-car-transfer", "loanAccountId": "car", "fromAccountId": "cash", "amount": 15000, "date": "2027-01-17", "asOfDate": "2027-01-17",
+          "occurrence": {"scheduleId": "car-transfer", "scheduledDate": "2027-01-18"}}},
+        {"method": "applySchedules", "params": {"through": "2027-01-18"}},
+        {"method": "applySchedules", "params": {"through": "2027-01-18"}}
+      ],
+      "asOfDate": "2027-01-18",
+      "expect": {
+        "owed": 1171000,
+        "charges": [{"dueDate": "2027-01-20", "component": "interest", "amount": 6000, "source": "generated", "date": "2027-01-17"}],
+        "transactions": {
+          "partial-car-transfer": {"loanAllocations": [{"version": 1, "loanAccountId": "car", "kind": "installment", "dueDate": "2027-01-20", "amount": 15000,
+            "scheduleId": "car-transfer", "scheduledDate": "2027-01-18", "scheduledAmount": 15000}]},
+          "scheduled:car-transfer:2027-01-18": {"amount": -20000, "loanAllocations": [{"version": 1, "loanAccountId": "car", "kind": "installment", "dueDate": "2027-01-20",
+            "amount": 20000, "scheduleId": "car-transfer", "scheduledDate": "2027-01-18", "scheduledAmount": 20000}]}
+        },
+        "schedules": {"car-transfer": {"nextDate": "2027-02-18", "amount": -35000, "paused": false}},
+        "installments": [{"dueDate": "2027-01-20", "requiredRemaining": 0, "extraRemaining": 10000, "status": "covered"}],
+        "repairs": []
+      }
+    },
+    {
+      "name": "X13 B: the 300 residual includes the scheduled 100 extra",
+      "plan": {"linkedScheduleId": "car-full", "firstScheduleDate": "2027-01-18"},
+      "schedules": ["car-full"],
+      "steps": [
+        {"method": "loanRecordPayment", "params": {"id": "partial-car-full", "loanAccountId": "car", "fromAccountId": "cash", "amount": 15000, "date": "2027-01-17", "asOfDate": "2027-01-17",
+          "occurrence": {"scheduleId": "car-full", "scheduledDate": "2027-01-18"}}},
+        {"method": "loanPostResidual", "params": {"scheduleId": "car-full", "scheduledDate": "2027-01-18", "date": "2027-01-18", "asOfDate": "2027-01-18"}}
+      ],
+      "asOfDate": "2027-01-18",
+      "expect": {
+        "owed": 1161000,
+        "charges": [{"dueDate": "2027-01-20", "component": "interest", "amount": 6000, "source": "generated", "date": "2027-01-17"}],
+        "transactions": {"scheduled:car-full:2027-01-18": {"amount": -30000, "loanAllocations": [{"version": 1, "loanAccountId": "car", "kind": "installment", "dueDate": "2027-01-20",
+          "amount": 30000, "scheduleId": "car-full", "scheduledDate": "2027-01-18", "scheduledAmount": 30000}]}},
+        "schedules": {"car-full": {"nextDate": "2027-02-18", "amount": -45000}},
+        "installments": [{"dueDate": "2027-01-20", "requiredRemaining": 0, "extraRemaining": 0, "status": "covered"}]
+      }
+    },
+    {
+      "name": "X13 B: paying only the required 200 resolves the occurrence",
+      "plan": {"linkedScheduleId": "car-full", "firstScheduleDate": "2027-01-18"},
+      "schedules": ["car-full"],
+      "steps": [
+        {"method": "loanRecordPayment", "params": {"id": "partial-car-full", "loanAccountId": "car", "fromAccountId": "cash", "amount": 15000, "date": "2027-01-17", "asOfDate": "2027-01-17",
+          "occurrence": {"scheduleId": "car-full", "scheduledDate": "2027-01-18"}}},
+        {"method": "loanPostResidual", "params": {"scheduleId": "car-full", "scheduledDate": "2027-01-18", "date": "2027-02-02", "asOfDate": "2027-02-02", "portion": "required"}}
+      ],
+      "asOfDate": "2027-02-02",
+      "expect": {
+        "owed": 1171000,
+        "transactions": {"scheduled:car-full:2027-01-18": {"amount": -20000, "date": "2027-02-02"}},
+        "schedules": {"car-full": {"nextDate": "2027-02-18", "amount": -45000}},
+        "installments": [{"dueDate": "2027-01-20", "requiredRemaining": 0, "status": "covered"}],
+        "reviews": []
+      }
+    },
+    {
+      "name": "X13 race: a full offline posting against the part payment keeps both and asks once",
+      "plan": {"linkedScheduleId": "car-transfer", "firstScheduleDate": "2027-01-18"},
+      "schedules": ["car-transfer"],
+      "steps": [
+        {"method": "loanRecordPayment", "params": {"id": "partial-car-transfer", "loanAccountId": "car", "fromAccountId": "cash", "amount": 15000, "date": "2027-01-17", "asOfDate": "2027-01-17",
+          "occurrence": {"scheduleId": "car-transfer", "scheduledDate": "2027-01-18"}}},
+        {"patch": {"transactions": {"upsert": [
+          {"id": "scheduled:car-transfer:2027-01-18", "date": "2027-01-18", "accountId": "cash", "payee": "", "memo": "", "amount": -35000, "status": "uncleared",
+            "splits": [{"categoryId": "auto", "amount": -35000}], "transferAccountId": "car", "transferStatus": "uncleared",
+            "scheduleId": "car-transfer", "scheduledDate": "2027-01-18", "approved": false}
+        ]}}}
+      ],
+      "asOfDate": "2027-01-18",
+      "expect": {
+        "owed": 1156000, "transactionCount": 3,
+        "repairs": [{"kind": "competingCoverage", "scheduleId": "car-transfer", "scheduledDate": "2027-01-18",
+          "transactionIds": ["partial-car-transfer", "scheduled:car-transfer:2027-01-18"]}]
+      }
+    },
+    {
+      "name": "X22 an unmarked payment seven days before the next installment is asked about",
+      "plan": {"firstDueDate": "2027-01-01", "dueDay": 1, "acceptedMonthly": 35000},
+      "steps": [
+        {"method": "loanRecordPayment", "params": {"id": "jan-01", "loanAccountId": "car", "fromAccountId": "cash", "amount": 35000, "date": "2027-01-01", "asOfDate": "2027-01-01"}},
+        {"method": "loanRecordPayment", "params": {"id": "jan-25", "loanAccountId": "car", "fromAccountId": "cash", "amount": 35000, "date": "2027-01-25", "asOfDate": "2027-01-25"}}
+      ],
+      "asOfDate": "2027-01-25",
+      "expect": {"reviews": [{"kind": "nextInstallment", "transactionId": "jan-25", "dueDate": "2027-02-01"}],
+        "charges": [{"dueDate": "2027-01-01", "component": "interest", "amount": 6000, "source": "generated", "date": "2027-01-01"}]}
+    },
+    {
+      "name": "X22 eight days before, it is extra principal",
+      "plan": {"firstDueDate": "2027-01-01", "dueDay": 1, "acceptedMonthly": 35000},
+      "steps": [
+        {"method": "loanRecordPayment", "params": {"id": "jan-01", "loanAccountId": "car", "fromAccountId": "cash", "amount": 35000, "date": "2027-01-01", "asOfDate": "2027-01-01"}},
+        {"method": "loanRecordPayment", "params": {"id": "jan-24", "loanAccountId": "car", "fromAccountId": "cash", "amount": 35000, "date": "2027-01-24", "asOfDate": "2027-01-24"}}
+      ],
+      "asOfDate": "2027-01-24",
+      "expect": {"reviews": [], "owed": 1136000}
+    },
+    {
+      "name": "X22 Pay next installment answers the review and charges February once",
+      "plan": {"firstDueDate": "2027-01-01", "dueDay": 1, "acceptedMonthly": 35000},
+      "steps": [
+        {"method": "loanRecordPayment", "params": {"id": "jan-01", "loanAccountId": "car", "fromAccountId": "cash", "amount": 35000, "date": "2027-01-01", "asOfDate": "2027-01-01"}},
+        {"method": "loanRecordPayment", "params": {"id": "jan-25", "loanAccountId": "car", "fromAccountId": "cash", "amount": 35000, "date": "2027-01-25", "asOfDate": "2027-01-25"}},
+        {"method": "loanRematch", "params": {"transactionId": "jan-25", "loanAccountId": "car", "match": "2027-02-01"}},
+        {"method": "loanRematch", "params": {"transactionId": "jan-25", "loanAccountId": "car", "match": "2027-02-01"}}
+      ],
+      "asOfDate": "2027-01-25",
+      "expect": {
+        "reviews": [], "owed": 1141855,
+        "charges": [
+          {"dueDate": "2027-01-01", "component": "interest", "amount": 6000, "source": "generated", "date": "2027-01-01"},
+          {"dueDate": "2027-02-01", "component": "interest", "amount": 5855, "source": "generated", "date": "2027-01-25"}
+        ],
+        "installments": [{"dueDate": "2027-02-01", "requiredRemaining": 0, "status": "covered"}]
+      }
+    },
+    {
+      "name": "X22 Keep as extra principal answers the review without a charge",
+      "plan": {"firstDueDate": "2027-01-01", "dueDay": 1, "acceptedMonthly": 35000},
+      "steps": [
+        {"method": "loanRecordPayment", "params": {"id": "jan-01", "loanAccountId": "car", "fromAccountId": "cash", "amount": 35000, "date": "2027-01-01", "asOfDate": "2027-01-01"}},
+        {"method": "loanRecordPayment", "params": {"id": "jan-25", "loanAccountId": "car", "fromAccountId": "cash", "amount": 35000, "date": "2027-01-25", "asOfDate": "2027-01-25"}},
+        {"method": "loanRematch", "params": {"transactionId": "jan-25", "loanAccountId": "car", "match": "principal"}}
+      ],
+      "asOfDate": "2027-01-25",
+      "expect": {"reviews": [], "owed": 1136000,
+        "charges": [{"dueDate": "2027-01-01", "component": "interest", "amount": 6000, "source": "generated", "date": "2027-01-01"}],
+        "installments": [{"dueDate": "2027-02-01", "requiredRemaining": 35000, "status": "open"}]}
+    }
+  ]
+}

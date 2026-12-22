@@ -1,12 +1,15 @@
+import { useLoanActions } from "../Planning";
 import { PointControls, usePoint } from "./Inspection";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { read } from "../bridge";
+import { engineRead } from "../bridge";
+import { workflow, type Step } from "../steps";
 import { Legend, LinesChart } from "../charts/Charts";
 import { editableAmount, evaluateAmount, formatDate, money, ordinal, shiftDate } from "../format";
 import { Held, PageProgress, Placeholder, Tabs, useKeptRoom, usePageData, useVirtualRows, warmPage, type WarmOptions } from "../ui";
+import { PrivateAmountInput } from "../ui/privacy";
 import { today, type Budget } from "../types";
 import type { RegisterFilter } from "../Register";
-import { Panel, SERIES, Tiles, fmt, signed, sum, useReportColumns } from "./shared";
+import { Panel, SERIES, Tiles, fmt, signed, useReportColumns } from "./shared";
 import { getLanguage, monthNames, t, tn } from "../i18n";
 import { NEEDS_CATEGORY } from "../uncategorized";
 
@@ -24,9 +27,39 @@ type Event = {
   spending: number;
   /** Money out with no category, not taken from Unassigned on purpose. */
   needsCategory?: boolean;
+  /** A scheduled payment already due and not entered: its original due date (the earliest of
+   * `count`), while `date` is the first future day it's counted on. */
+  dueDate?: string;
+  count?: number;
 };
-/** A bill from a target on its due date (with its category), or income on payday. */
-type Planned = { date: string; amount: number; categoryId?: string };
+/** A bill from a target on its due date (with its category), income on payday, or a planned
+ * loan payment: what entered and scheduled payments leave of an installment (funding.rs). */
+type Planned = {
+  date: string;
+  amount: number;
+  categoryId?: string;
+  kind?: "bill" | "income" | "loan";
+  loanAccountId?: string;
+  /** The original due date when `date` isn't it. */
+  dueDate?: string;
+  sourceAccountId?: string;
+  count?: number;
+};
+/** Unentered money already due: a schedule's occurrences or a loan's installments, grouped (B02). */
+export type DueNow = {
+  kind: "schedule" | "loan";
+  scheduleId?: string;
+  loanAccountId?: string;
+  payee: string;
+  accountId: string;
+  categoryId?: string;
+  amount: number;
+  dueDate: string;
+  latest: string;
+  count: number;
+  /** The first future day it's counted on; none when it isn't (income, or a forecast ending today). */
+  date?: string;
+};
 /** What the forecast assumes beyond the known transactions (the engine's ahead.rs). */
 export type Ahead = {
   /** Everyday spending a month, spread evenly over each day. */
@@ -54,20 +87,51 @@ export type Ahead = {
   /** What all this adds to the known balance by the end of each day from today. */
   change: number[];
 };
-const NO_AHEAD: Ahead = {
-  everyday: 0, suggested: 0, everydaySource: "none", everydayTyped: false, historyMonths: 0, historySpending: 0, covered: 0, income: 0,
-  incomeMonthly: 0, incomeSource: "none", payday: null, paydayTyped: false, wholeBudget: false, planned: [], change: [],
+/** A day of the forecast and its balance (figures.rs `Point`). */
+type Point = { date: string; balance: number };
+/** A line of Coming up (figures.rs `ComingUp`): its place in `events` or in `ahead.planned`, and the balance after it. */
+type ComingUp = { date: string; amount: number; event?: number; planned?: number; balance: number };
+/**
+ * The engine's forecast of the accounts asked for (reports.rs `Forecast`), with its figures
+ * (figures.rs `ForecastFigures`): their balance at the end of today (`opening`), known money in
+ * and out after today, their known balance and the forecast's (`line`: the known one with what
+ * `ahead` assumes) each day from today, the line's lowest day and last balance, its month ends,
+ * and Coming up with the running balance of known and planned money.
+ */
+export type ForecastData = {
+  balances: Record<string, number>;
+  events: Event[];
+  ahead: Ahead;
+  dueNow: DueNow[];
+  incomplete?: boolean;
+  /** How many accounts these are: the budget accounts asked for, or every one when none were. */
+  accountCount: number;
+  opening: number;
+  knownIn: number;
+  knownOut: number;
+  known: number[];
+  line: number[];
+  lowest: Point;
+  end: number;
+  monthEnds: Point[];
+  comingUp: ComingUp[];
+  /** Asked for `from` a day: each day from it through today on which money came in or went out
+   * (forecast_past.rs), moves between the accounts left out. */
+  pastDays?: { date: string; moneyIn: number; moneyOut: number }[];
 };
-type ForecastData = { balances: Record<string, number>; events: Event[]; recentSpending: number; ahead?: Ahead };
-/** A line of Coming up: a known transaction, or a planned bill or income. */
-type Row = { date: string; amount: number; event?: Event; planned?: Planned };
+/** A line of Coming up: a known transaction, or a planned bill or income, and the balance after it. */
+type Row = { date: string; amount: number; balance: number; event?: Event; planned?: Planned };
 const ROW = 37;
 
 const FORECAST = "forecast";
-const forecastKey = (accounts: Set<string>, start: string, through: string) => JSON.stringify([start, through, [...accounts].sort()]);
-const readForecast = (budget: Budget, key: string) => (signal: AbortSignal) => {
-  const [today, through, accountIds] = JSON.parse(key) as [string, string, string[]];
-  return read<ForecastData>(budget, "forecast", { today, through, accountIds }, signal);
+/** With `from`, the forecast also says what came in and went out each day from it (`pastDays`). */
+export const forecastKey = (accounts: Set<string>, start: string, through: string, from?: string) =>
+  JSON.stringify([start, through, [...accounts].sort(), ...(from ? [from] : [])]);
+/** Reads the forecast `key` (forecastKey) is of, of `budget`: the budget as saved, or with `steps`, the one
+ * they would make (the Budget calendar's day view of changes not applied yet). */
+export const readForecast = (budget: Budget, key: string, steps?: Step[]) => (signal: AbortSignal) => {
+  const [today, through, accountIds, from] = JSON.parse(key) as [string, string, string[], string?];
+  return engineRead<ForecastData>(budget, "forecast", { today, through, accountIds, ...(from ? { from } : {}) }, signal, steps);
 };
 
 /**
@@ -88,41 +152,20 @@ export const warmForecast = (budget: Budget, accounts: Set<string>, start: strin
 };
 
 /**
- * What the figures say of the chosen accounts: where they stand today, what is known to be
- * coming and what's planned (bills from targets, income on payday), the balance day by day from
- * the known transactions alone, and the running balance down the list of both.
+ * What the pages show of the engine's forecast from `start`: the days its daily balances are for,
+ * and Coming up's lines with the known transaction or planned bill or income each is.
  */
-export function projection(data: ForecastData, accounts: Set<string>, start: string, through: string) {
-  const ahead = data.ahead ?? NO_AHEAD;
-  const ids = new Set(Object.keys(data.balances).filter((id) => !accounts.size || accounts.has(id)));
-  // Moves between two of the chosen accounts don't change their total.
-  const events = data.events.filter((e) => ids.has(e.accountId) && !(e.peerId && ids.has(e.peerId)));
-  const opening = sum([...ids].map((id) => data.balances[id] ?? 0));
-  const days: string[] = [];
-  for (let d = start; d <= through; d = shiftDate(d, 1)) days.push(d);
-  const byDay = new Map<string, number>();
-  for (const e of events) byDay.set(e.date, (byDay.get(e.date) ?? 0) + e.amount);
-  let known = opening;
-  const knownLine = days.map((d) => (known += byDay.get(d) ?? 0));
-  // Known and planned in date order, money in first on a day, as the engine orders each.
-  const rows: Row[] = [
-    ...events.map((event) => ({ date: event.date, amount: event.amount, event })),
-    ...ahead.planned.map((planned) => ({ date: planned.date, amount: planned.amount, planned })),
-  ].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : b.amount - a.amount));
-  let running = opening;
-  const balances = rows.map((r) => (running += r.amount));
-  return { ids, events, rows, opening, ahead, days, knownLine, balances };
+export function forecastView(data: ForecastData, start: string) {
+  const days = data.line.map((_, i) => shiftDate(start, i));
+  const rows: Row[] = data.comingUp.map((c) => ({
+    date: c.date,
+    amount: c.amount,
+    balance: c.balance,
+    event: c.event === undefined ? undefined : data.events[c.event],
+    planned: c.planned === undefined ? undefined : data.ahead.planned[c.planned],
+  }));
+  return { ...data, days, rows };
 }
-/**
- * The balance each day: the known one with what the forecast assumes added. With `monthly` of
- * everyday spending other than the figures', the difference is spread over the days, so a typed
- * amount shows at once.
- */
-export const forecastLine = (view: { knownLine: number[]; ahead: Ahead }, monthly = view.ahead.everyday) => {
-  const change = view.ahead.change;
-  const extra = ((monthly - view.ahead.everyday) * 12) / 365;
-  return view.knownLine.map((v, i) => v + (change[i] ?? change[change.length - 1] ?? 0) - Math.round(extra * i));
-};
 
 /** An amount the forecast assumes, typed in place: shown formatted, edited as a number, saved on Enter or leaving. */
 function AssumedAmount({ label, amount, disabled, onSave }: { label: string; amount: number; disabled?: boolean; onSave: (amount: number | null) => void }) {
@@ -145,7 +188,8 @@ function AssumedAmount({ label, amount, disabled, onSave }: { label: string; amo
   return (
     <label className="field inline">
       <span>{label}</span>
-      <input
+      <PrivateAmountInput
+        remaskOnBlur
         inputMode="decimal"
         disabled={disabled}
         value={draft ?? (focused ? editableAmount(amount) : money(amount))}
@@ -207,6 +251,47 @@ function incomeHelp(a: Ahead) {
   return `${from} ${a.payday ? t("It arrives on the {day}.", { day: dayName(a.payday) }) : t("Spread over the month until you choose a payday.")}`;
 }
 const dayName = (day: number) => (getLanguage() === "en" ? ordinal(day) : String(day));
+/** "due 17 Dec", or "3 due since 10 Oct" for several. */
+const dueLabel = (date: string, count: number) =>
+  count > 1 ? tn(count, "{count} due since {date}", "{count} due since {date}", { date: formatDate(date) }) : t("due {date}", { date: formatDate(date) });
+
+/**
+ * What is due today or overdue and not entered (B02): each schedule's and loan's, with its
+ * original due date, and whether the line counts it on the first future day. Today's balance is
+ * the actual one; nothing here is backdated.
+ */
+function DueNowList({
+  items,
+  name,
+  category,
+  transferName,
+}: {
+  items: DueNow[];
+  name: (id: string) => string;
+  category: (id?: string | null) => string;
+  transferName: (scheduleId: string | undefined, amount: number, accountId: string) => string | undefined;
+}) {
+  if (!items.length) return null;
+  return (
+    <ul className="due-now-list">
+      {items.map((d) => (
+        <li key={`${d.kind}-${d.scheduleId ?? d.loanAccountId}-${d.accountId}-${d.dueDate}`}>
+          <span>
+            <strong>
+              {d.kind === "loan" ? (d.payee || name(d.loanAccountId ?? "")) : d.payee || transferName(d.scheduleId, d.amount, d.accountId) || category(d.categoryId) || t("No payee")}
+            </strong>
+            <span className="muted">{` · ${dueLabel(d.dueDate, d.count)}`}</span>
+          </span>
+          <span className={`num${d.amount < 0 ? "" : " positive"}`}>{money(d.amount)}</span>
+          <span className="muted">
+            {d.date ? t("Counted on {date}", { date: formatDate(d.date) })
+              : d.amount > 0 ? t("Not counted until it's entered") : t("Not counted: the forecast ends today")}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 /**
  * Where the money in budget accounts is heading: today's balance, every transaction already
@@ -223,7 +308,7 @@ export function Forecast({
   budget: Budget;
   accounts: Set<string>;
   inspect: (filter: RegisterFilter) => void;
-  edit?: (fn: (b: Budget) => void) => void;
+  edit?: (fn: (b: Budget) => void, steps?: Step[]) => void;
 }) {
   const [ahead, setAhead] = useState<"3" | "6" | "12">("6");
   // What was typed, shown until the forecast is worked out again with it.
@@ -245,10 +330,7 @@ export function Forecast({
   }, [budget, current, ahead, accountKey, start]);
   // Another span's figures can't stand in while these are read: their room is kept.
   const room = useKeptRoom<HTMLDivElement>(!data && !error);
-  const view = useMemo(
-    () => (data ? projection(data, accounts, start, through) : null),
-    [data, accounts, start, through],
-  );
+  const view = useMemo(() => (data ? forecastView(data, start) : null), [data, start]);
 
   const [showKnown, setShowKnown] = useState(true);
   const point = usePoint(view?.days ?? [], undefined, accountKey);
@@ -268,7 +350,9 @@ export function Forecast({
     box.scrollTo({ top: Math.max(0, top - ROW), behavior: still ? "auto" : "smooth" });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new pin moves the list; new figures for the same day leave it.
   }, [point.selected]);
-  const table = useReportColumns("forecast", 5, 130);
+  // The payee takes the spare width: its rows also say what a row is, offer Open plan and warn
+  // when a payment is due (A6-F4).
+  const table = useReportColumns("forecast", 5, 130, 112, 0);
   const rangeControl = <Tabs<"3" | "6" | "12">
     label={t("How far ahead")} value={ahead} onChange={setAhead}
     tabs={[
@@ -277,6 +361,7 @@ export function Forecast({
       { id: "12", label: tn(12, "{count} month", "{count} months") },
     ]}
   />;
+  const loanActions = useLoanActions();
   if (!view || !data)
     return (
       <div className="report-body" ref={room.ref} style={room.style}>
@@ -289,32 +374,41 @@ export function Forecast({
   const assumed = view.ahead;
   const monthly = pending.everyday ?? assumed.everyday;
   const typed = pending.typed ?? assumed.everydayTyped;
-  const forecast = forecastLine(view, monthly);
-  const low = forecast.reduce((m, v, i) => (v < forecast[m] ? i : m), 0);
-  const end = forecast[forecast.length - 1];
+  const { line: forecast, lowest, end } = view;
   const name = (id: string) => budget.accounts.find((a) => a.id === id)?.name ?? "";
+  // Brief 06: a planned loan payment opens its loan's plan.
+  const openPlan = (id?: string) => {
+    const a = budget.accounts.find((x) => x.id === id);
+    if (a && loanActions?.setup) loanActions.setup(a);
+  };
   const category = (id: string | null | undefined) => (id ? (budget.categories.find((c) => c.id === id)?.name ?? "") : "");
-  const knownIn = sum(view.events.filter((e) => e.amount > 0).map((e) => e.amount));
-  const knownOut = sum(view.events.filter((e) => e.amount < 0).map((e) => -e.amount));
+  // A scheduled transfer with no payee is named as the register names it, "To: Auto Loan", in
+  // Due now and Coming up alike (A6-F51); the engine names only a peer inside the budget.
+  const transferName = (scheduleId: string | null | undefined, amount: number, accountId: string) => {
+    const tx = scheduleId ? budget.schedules?.find((s) => s.id === scheduleId)?.transaction : undefined;
+    const peer = tx?.accountId === accountId ? tx.transferAccountId : tx?.accountId;
+    if (!peer) return undefined;
+    return amount < 0 ? t("To: {account}", { account: name(peer) }) : t("From: {account}", { account: name(peer) });
+  };
   const saveEveryday = (amount: number | null) => {
     setPending((p) => ({ ...p, everyday: amount ?? assumed.suggested, typed: amount !== null }));
     edit?.((b) => {
       if (amount === null) delete b.forecastEveryday;
       else b.forecastEveryday = amount;
-    });
+    }, [workflow({ type: "setForecast", everyday: amount })]);
   };
   const saveIncome = (amount: number | null) => {
     setPending((p) => ({ ...p, income: amount }));
     edit?.((b) => {
       if (amount === null) delete b.expectedIncome;
       else b.expectedIncome = amount;
-    });
+    }, [workflow({ type: "setForecast", expectedIncome: amount })]);
   };
   // 1 to 31, or 0 for spread over the month: chosen, it stays so even with a payday to learn.
   const savePayday = (day: number) =>
     edit?.((b) => {
       b.payday = day;
-    });
+    }, [workflow({ type: "setForecast", payday: day })]);
   const incomeShown = pending.income !== undefined ? (pending.income ?? 0) : assumed.incomeMonthly;
   // Figures of the budget before an edit can't be used until they're worked out again; how far
   // ahead to look can always be chosen. Reading them again failed: they stay, and it says so.
@@ -333,13 +427,13 @@ export function Forecast({
           {
             label: t("Today"),
             value: fmt(view.opening),
-            note: tn(view.ids.size, "in {count} budget account", "in {count} budget accounts"),
+            note: tn(view.accountCount, "in {count} budget account", "in {count} budget accounts"),
           },
           {
             label: t("Lowest point"),
-            value: <button className="link-button" onClick={() => point.onSelect(view.days[low])}>{fmt(forecast[low])}</button>,
-            tone: forecast[low] < 0 ? "negative" : undefined,
-            note: low === 0 ? t("today") : formatDate(view.days[low]),
+            value: <button className="link-button" onClick={() => point.onSelect(lowest.date)}>{fmt(lowest.balance)}</button>,
+            tone: lowest.balance < 0 ? "negative" : undefined,
+            note: lowest.date === start ? t("today") : formatDate(lowest.date),
           },
           {
             label: tn(Number(ahead), "In {count} months", "In {count} months"),
@@ -347,8 +441,8 @@ export function Forecast({
             tone: end < 0 ? "negative" : undefined,
             note: t("{amount} from today", { amount: signed(end - view.opening) }),
           },
-          { label: t("Known money in"), value: fmt(knownIn), note: t("scheduled or entered") },
-          { label: t("Known money out"), value: fmt(knownOut), note: t("scheduled or entered") },
+          { label: t("Known money in"), value: fmt(view.knownIn), note: t("scheduled or entered") },
+          { label: t("Known money out"), value: fmt(view.knownOut), note: t("scheduled or entered") },
         ]}
       />
       </Held>
@@ -357,12 +451,12 @@ export function Forecast({
         aside={rangeControl}
       >
         <Held when={held}>
-        <PointControls point={point} daily>{point.index >= 0 && <>{t("Forecast")} {money(forecast[point.index])} · {t("Known transactions only")} {money(view.knownLine[point.index])}</>}</PointControls>
+        <PointControls point={point} daily>{point.index >= 0 && <>{t("Forecast")} {money(forecast[point.index])} · {t("Known transactions only")} {money(view.known[point.index])}</>}</PointControls>
         <LinesChart selection={point}
           keys={view.days}
           series={[
             { key: "forecast", label: t("Forecast"), color: SERIES(0), values: forecast },
-            ...(showKnown ? [{ key: "known", label: t("Known transactions only"), color: SERIES(1), values: view.knownLine, dashed: true }] : []),
+            ...(showKnown ? [{ key: "known", label: t("Known transactions only"), color: SERIES(1), values: view.known, dashed: true }] : []),
           ]}
           label={tn(
             Number(ahead),
@@ -416,9 +510,17 @@ export function Forecast({
         </div>
         </Held>
       </Panel>
+      {(view.dueNow.length > 0 || view.incomplete) && (
+        <Panel title={t("Due now")} aside={<span className="muted">{t("Not entered yet")}</span>}>
+          <Held when={held}>
+            <DueNowList items={view.dueNow} name={name} category={category} transferName={transferName} />
+            {view.incomplete && <p className="notice warning" role="status">{t("A planned loan couldn't be projected, so its payments are missing here.")}</p>}
+          </Held>
+        </Panel>
+      )}
       <Panel
         title={t("Coming up")}
-        aside={<span className="muted">{tn(view.rows.length, "{count} transactions", "{count} transactions")}</span>}
+        aside={<span className="muted">{tn(view.rows.length, "{count} transaction", "{count} transactions")}</span>}
       >
         <Held when={held}>
         {view.rows.length ? (
@@ -428,46 +530,54 @@ export function Forecast({
               <thead>
                 <tr>
                   <th>{t("Date")}{table.grip("label", "Date")}</th>
-                  <th>{t("Payee")}{table.grip("value", "Payee")}</th>
+                  <th>{t("Payee")}</th>
                   <th>{t("Account")}{table.grip("value", "Account")}</th>
                   <th>{t("Category")}{table.grip("value", "Category")}</th>
                   <th className="num">{t("Amount")}{table.grip("value", "amount")}</th>
                   <th className="num">{t("Balance")}{table.grip("value", "amount")}</th>
-                  <th aria-hidden />
                 </tr>
               </thead>
               <tbody>
                 {rows.before > 0 && (
                   <tr aria-hidden className="spacer-row" style={{ height: rows.before }}>
-                    <td colSpan={7} />
+                    <td colSpan={6} />
                   </tr>
                 )}
                 {view.rows.slice(rows.start, rows.end).map((r, i) => {
                   const index = rows.start + i;
                   const e = r.event;
                   const p = r.planned;
+                  const payee = e
+                    ? e.payee || transferName(e.scheduleId, e.amount, e.accountId) || t("No payee")
+                    : p?.kind === "loan" ? name(p.loanAccountId ?? "") : p?.categoryId ? category(p.categoryId) : t("Income");
+                  const kind = e ? (!e.scheduleId ? t("entered") : undefined)
+                    : p?.kind === "loan" ? t("planned loan payment") : p?.categoryId ? t("target") : t("expected");
+                  const due = (e?.dueDate ?? p?.dueDate) ? dueLabel(e?.dueDate ?? p!.dueDate!, e?.count ?? p?.count ?? 1) : undefined;
                   return (
                     <tr data-picked={point.selected === r.date} key={`${r.date}-${e ? `${e.scheduleId}-${e.accountId}` : `plan-${p?.categoryId ?? "income"}`}-${index}`}>
                       <td><button className="link-button" onClick={() => point.onSelect(r.date)}>{formatDate(r.date)}</button></td>
-                      <td>
-                        {e ? (e.payee || t("No payee")) : p?.categoryId ? category(p.categoryId) : t("Income")}
-                        {e ? (!e.scheduleId && <span className="muted">{` · ${t("entered")}`}</span>)
-                          : <span className="muted">{` · ${p?.categoryId ? t("target") : t("expected")}`}</span>}
+                      {/* The whole line in the tooltip too, for a window too narrow to show it. */}
+                      <td title={[payee, kind, due].filter(Boolean).join(" · ")}>
+                        {payee}
+                        {kind && <span className="muted">{` · ${kind}`}</span>}
+                        {p?.kind === "loan" && loanActions?.setup && (
+                          <>{" · "}<button className="link-button" onClick={() => openPlan(p.loanAccountId)}>{t("Open plan")}</button></>
+                        )}
+                        {due && <span className="warning-text">{` · ${due}`}</span>}
                       </td>
                       <td>{e ? name(e.accountId) : ""}</td>
                       <td>{e ? (e.peerId ? t("Transfer: {account}", { account: name(e.peerId) }) : e.categoryId ? category(e.categoryId)
                         : e.needsCategory ? t(NEEDS_CATEGORY) : t("Unassigned")) : p?.categoryId ? category(p.categoryId) : t("Unassigned")}</td>
                       <td className={`num${r.amount < 0 ? "" : " positive"}`}>{money(r.amount)}</td>
-                      <td className={`num${view.balances[index] < 0 ? " negative" : ""}`}>
-                        {money(view.balances[index])}
+                      <td className={`num${r.balance < 0 ? " negative" : ""}`}>
+                        {money(r.balance)}
                       </td>
-                      <td aria-hidden />
                     </tr>
                   );
                 })}
                 {rows.after > 0 && (
                   <tr aria-hidden className="spacer-row" style={{ height: rows.after }}>
-                    <td colSpan={7} />
+                    <td colSpan={6} />
                   </tr>
                 )}
               </tbody>

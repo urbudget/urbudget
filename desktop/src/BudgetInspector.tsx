@@ -1,17 +1,26 @@
 import { ExplainView, runAction, useExplanation } from "./Guide";
-import { openExplain, openLearn, useGuideActions } from "./guideState";
+import { openLearn, useGuideActions } from "./guideState";
 import { useEffect, useRef, useState } from "react";
-import { CircleCheck, CircleHelp, CreditCard, MessageSquareText, Settings2, Target, TriangleAlert, X } from "lucide-react";
+import { CalendarRange, CircleCheck, CreditCard, MessageSquareText, Settings2, Target, TriangleAlert, X } from "lucide-react";
 import { CategoryNotes, TargetEditor } from "./TargetEditor";
-import { AUTO_ASSIGN, QuickAssign } from "./QuickAssign";
-import { editableAmount, evaluateAmount, money, monthOnly, shiftMonth, tone } from "./format";
-import { AvailableMark, categoryState, followAmount, progressAmounts, progressLabel, selectWhileFocused, targetLine, targetSentence, targetText, type CategorySummary } from "./CategoryRow";
-import { MoveList, moveDay } from "./MovesPopover";
-import { categoryMoves } from "./moves";
+import { canPlan } from "./plan/model";
+import { AUTO_ASSIGN, QuickAssign, type UnderfundedChoice } from "./QuickAssign";
+import { MonthOverview, type MonthView } from "./MonthOverview";
+import { editableAmount, evaluateAmount, formatDate, money, monthOnly, tone } from "./format";
+import { AvailableMark, categoryState, followAmount, noFigures, progressAmounts, progressLabel, selectWhileFocused, targetLine, targetSentence, type CategorySummary } from "./CategoryRow";
+import { MoveList, moveDay, useCategoryMoves } from "./MovesPopover";
 import { CategoryLoans } from "./LoanHeader";
-import type { Budget, Category, Summary } from "./types";
-import type { TargetMonthContext } from "./TargetFields";
+import { SubcategoryManager } from "./SubcategoryManager";
+import type { Budget, Category, MoneyMove, Summary } from "./types";
+import type { Transform } from "./useBudget";
+import { accountIn, useAccountView } from "./accountView";
+import { workflow, type Step } from "./steps";
+import { useTargetKind, type TargetMonthContext } from "./TargetFields";
+import { forMonth } from "./effectiveTarget";
+import { editorCategory } from "./targetChanges";
+import type { EffectiveTarget } from "./types";
 import { Reveal, useToast } from "./ui";
+import { PrivateAmountInput, useMasked } from "./ui/privacy";
 import { t, tn } from "./i18n";
 
 /**
@@ -30,8 +39,12 @@ const moveParts = (text: string) => {
   const m = moveText(text).match(/^(.*?) \((\d+ categor(?:y|ies))\)$/);
   return m ? { what: m[1], detail: m[2] } : { what: moveText(text), detail: "" };
 };
-/** A sign column for the month's sum, so the amounts line up as one addition. */
-const Op = ({ n }: { n: number }) => <span className="op">{n < 0 ? "−" : "+"}</span>;
+/**
+ * Hide amounts (F16): a move's description is kept text with its figures written in (by this app
+ * or the engine), so while they're hidden it's named by its kind instead, never filtered.
+ */
+const maskedMove = (m: MoneyMove) =>
+  m.kind === "assign" ? t("Assigned") : m.kind === "move" ? t("Moved money") : m.kind === "merge" ? t("Merged categories") : m.kind === "quickAssign" ? t("Quick assign") : t("Change hidden while amounts are hidden");
 
 /** An amount that can be left empty: math allowed, Enter or leaving saves, Escape puts it back. */
 function OptionalAmountInput({
@@ -67,7 +80,9 @@ function OptionalAmountInput({
     }
   };
   return (
-    <input
+    // Hide amounts (F16): masked until chosen, and hidden again once left.
+    <PrivateAmountInput
+      remaskOnBlur
       ref={field}
       id={id}
       className={`amount-input${invalid ? " invalid" : ""}`}
@@ -110,22 +125,25 @@ function OptionalAmountInput({
  * and a yearly target's monthly share, with no carryover deducted.
  */
 function TargetsAndIncome({
+  funding,
   budget,
   month,
-  summaries,
   edit,
 }: {
   budget: Budget;
   month: string;
-  summaries: Map<string, CategorySummary>;
-  edit: (fn: (b: Budget) => void) => void;
+  /** The month's targets over the visible categories and what the month's expected income leaves
+   * after them (domain.rs MonthFunding `monthTargets`, `leftAfterTargets`). */
+  funding: Summary["monthFunding"];
+  edit: (fn: (b: Budget) => void, steps?: Step[]) => void;
 }) {
-  const targets = budget.categories.reduce((n, c) => n + (c.hidden ? 0 : (summaries.get(c.id)?.monthTarget ?? 0)), 0);
+  // The field edits the budget's own expected income; the comparison is the month's, a later
+  // month's change included (ahead.rs `expected_income_in`).
   const income = budget.expectedIncome;
-  const gap = income === undefined ? 0 : targets - income;
+  const targets = funding.monthTargets;
+  const left = funding.leftAfterTargets;
   return (
-    <section className="month-cost">
-      <h3>{t("Targets and income")}</h3>
+    <section className="month-cost" aria-label={t("Targets and income")}>
       <dl className="detail-list">
         <div>
           <dt>{t("{month}'s targets", { month: monthOnly(month) })}</dt>
@@ -143,21 +161,21 @@ function TargetsAndIncome({
                 edit((b) => {
                   if (amount === undefined) delete b.expectedIncome;
                   else b.expectedIncome = amount;
-                })
+                }, [workflow({ type: "setForecast", expectedIncome: amount ?? null })])
               }
             />
           </dd>
         </div>
       </dl>
-      {income === undefined ? (
+      {left === null ? (
         <p className="help">{t("The income you expect each month, to compare with what your targets ask for.")}</p>
       ) : (
-        <p className={`target-status${gap > 0 ? " short" : ""}`}>
-          {gap > 0 ? <TriangleAlert size={14} /> : <CircleCheck size={14} />}
+        <p className={`target-status${left < 0 ? " short" : ""}`}>
+          {left < 0 ? <TriangleAlert size={14} /> : <CircleCheck size={14} />}
           <span>
-            {gap > 0
-              ? t("Targets are {amount} more than expected income", { amount: <strong>{money(gap)}</strong> })
-              : t("{amount} left after targets", { amount: <strong>{money(-gap)}</strong> })}
+            {left < 0
+              ? t("Targets are {amount} more than expected income", { amount: <strong>{money(-left)}</strong> })
+              : t("{amount} left after targets", { amount: <strong>{money(left)}</strong> })}
           </span>
         </p>
       )}
@@ -167,6 +185,7 @@ function TargetsAndIncome({
 
 export function BudgetInspector({
   budget,
+  budgetId = "",
   summary,
   summaries,
   month,
@@ -177,12 +196,23 @@ export function BudgetInspector({
   onEditCategory,
   onClear,
   edit,
+  transform,
   targetOpen,
   onTargetOpen,
   onSaved,
   onAsk,
   onPayCard,
+  onShowView,
+  onPlan,
 }: {
+  /** Opens the category's Plan page: its months ahead, planned from its target (Request 72). */
+  onPlan?: (categoryId: string) => void;
+  /** Shows the budget's categories in one of its filter tabs (This month's links). */
+  onShowView?: (view: MonthView) => void;
+  /** Where a selection's remembered Quick assign limit is kept. */
+  budgetId?: string;
+  /** An engine change saved as one step: a target with its Forecast treatment, a category's note. */
+  transform: Transform;
   /** Opens the assistant about the selected categories (by name). */
   onAsk?: (names: string[]) => void;
   /** Pays the credit card a payment category belongs to (by account id). */
@@ -198,129 +228,80 @@ export function BudgetInspector({
   month: string;
   selected: Category[];
   visibleIds: string[];
-  onAutoAssign: (mode: string, label: string, ids: string[], all: boolean, change: number, asOfMonth: string) => void;
+  onAutoAssign: (mode: string, label: string, ids: string[], all: boolean, change: number, asOfMonth: string, underfunded?: UnderfundedChoice) => void;
   onEditCategory: (c: Category) => void;
   onClear: () => void;
 } & TargetMonthContext) {
   const [showMoves, setShowMoves] = useState(false);
   const [allCategoryMoves, setAllCategoryMoves] = useState(false);
-  const blank = (c: Category): CategorySummary => ({ id: c.id, assigned: 0, activity: 0, available: 0, carried: 0, needed: c.target });
-  const of = (c: Category) => summaries.get(c.id) ?? blank(c);
+  const masked = useMasked();
+  const of = (c: Category) => summaries.get(c.id) ?? noFigures(c.id);
+  // A single category's moves this month, read only when it has any (the engine's `categoryMoves`).
+  const only = selected.length === 1 ? selected[0] : null;
+  const oneMoves = useCategoryMoves(budget, only && of(only).moveCount ? only.id : null, month);
+  // A single category's kind of target this month, as the engine names it, for its own target's figures.
+  const kind = useTargetKind(budget, only && forMonth(only, of(only)).target > 0 && !of(only).effectiveTarget ? only.id : null, month);
+  // Whether a card payment category's card is one the Make a payment shortcut pays (the engine's).
+  const accounts = useAccountView(budget);
   if (!selected.length) {
-    const visible = budget.categories.filter((c) => !c.hidden);
-    const carried = summary.categories.reduce((n, c) => n + c.carried, 0);
-    // Uncategorized has no carryover or assignment; its current spending belongs in both
-    // displayed totals. Keep category details and funding calculations on their own balances.
-    const activity = summary.activity + (summary.uncategorized ?? 0);
-    const available = summary.available + (summary.uncategorized ?? 0);
-    const underfunded = visible.reduce((n, c) => {
-      const st = categoryState(c, of(c), month);
-      return n + st.needed;
-    }, 0);
-    const hasTargets = visible.some((c) => c.target > 0);
     const moves = [...(budget.moneyMoves ?? [])].filter((m) => m.month === month).reverse();
     return (
-      <>
-        <div className="inspector-head">
-          <div>
-            <h2>{t("This month")}</h2>
-            <p>{t("Select categories to see their details.")}</p>
-          </div>
-        </div>
-        <dl className="month-flow" aria-label={t("How Available adds up")}>
-          <div>
-            <dt title={t("From {month}", { month: monthOnly(shiftMonth(month, -1)) })}>{t("Carried over")}</dt>
-            <dd>{money(carried)}</dd>
-          </div>
-          <div>
-            <dt>{t("Assigned")}</dt>
-            <dd>
-              <Op n={summary.assigned} />
-              {money(Math.abs(summary.assigned))}
-            </dd>
-          </div>
-          <div>
-            <dt title={t("Includes uncategorized spending and movements into and out of credit-card payment reserves.")}>{t("Activity")}</dt>
-            <dd>
-              <Op n={activity} />
-              {money(Math.abs(activity))}
-            </dd>
-          </div>
-          <div className="total">
-            <dt>{t("Available")}</dt>
-            <dd className={available < 0 ? "negative" : ""}>{money(available)}</dd>
-          </div>
-        </dl>
-        {budget.categories.some((c) => c.paymentAccountId) && (
-          <p className="help">{t("Activity includes credit-card payment reserves. See Reports for purchases and refunds.")}</p>
-        )}
-        <button className="link-button inspector-explain" onClick={() => openExplain({ kind: "unassigned" })}>
-          <CircleHelp size={14} aria-hidden /> {t("How Unassigned adds up")}
-        </button>
-        {(hasTargets || underfunded > 0) && (
-          <p className={`target-status${underfunded ? " short" : ""}`}>
-            {underfunded ? <TriangleAlert size={14} /> : <CircleCheck size={14} />}
-            <span>
-              {underfunded
-                ? t("{amount} still needed this month", { amount: <strong>{money(underfunded)}</strong> })
-                : t("This month's funding is complete")}
-            </span>
-          </p>
-        )}
-        <QuickAssign
-          budget={budget}
-          month={month}
-          ids={visibleIds}
-          all
-          summaries={summaries}
-          readyToAssign={summary.readyToAssign}
-          onApply={(mode, label, change, asOfMonth) => onAutoAssign(mode, label, visibleIds, true, change, asOfMonth)}
-        />
-        <TargetsAndIncome budget={budget} month={month} summaries={summaries} edit={edit} />
-        <section className="recent-moves">
-          <h3>{t("Recent changes")}</h3>
-          {moves.length ? (
-            <ul>
-              {(showMoves ? moves : moves.slice(0, 4)).map((m, i) => {
-                const { what, detail } = moveParts(m.description);
-                return (
-                  <li key={i}>
-                    <time>{moveDay(m.at)}</time>
-                    <span>
-                      {what}
-                      {detail && <small>{detail}</small>}
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
-          ) : (
-            <p className="help">{t("Assignments and moves you make this month appear here.")}</p>
-          )}
-          {moves.length > 4 && (
-            <button className="link-button" onClick={() => setShowMoves(!showMoves)}>
-              {showMoves ? t("Show fewer") : t("Show all {count}", { count: moves.length })}
-            </button>
-          )}
-        </section>
-      </>
+      <MonthOverview
+        budget={budget}
+        budgetId={budgetId}
+        summary={summary}
+        month={month}
+        visibleIds={visibleIds}
+        onAutoAssign={onAutoAssign}
+        onShowView={onShowView}
+        income={<TargetsAndIncome funding={summary.monthFunding} budget={budget} month={month} edit={edit} />}
+        recent={
+          <section className="recent-moves">
+            <h3>{t("Recent changes")}</h3>
+            {moves.length ? (
+              <ul>
+                {(showMoves ? moves : moves.slice(0, 4)).map((m, i) => {
+                  const { what, detail } = masked ? { what: maskedMove(m), detail: "" } : moveParts(m.description);
+                  return (
+                    <li key={i}>
+                      <time>{moveDay(m.at)}</time>
+                      <span>
+                        {what}
+                        {detail && <small>{detail}</small>}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <p className="help">{t("Assignments and moves you make this month appear here.")}</p>
+            )}
+            {moves.length > 4 && (
+              <button className="link-button" onClick={() => setShowMoves(!showMoves)}>
+                {showMoves ? t("Show fewer") : t("Show all {count}", { count: moves.length })}
+              </button>
+            )}
+          </section>
+        }
+      />
     );
   }
   const ids = selected.map((c) => c.id);
   const totals = selected.reduce(
     (t, c) => {
       const s = of(c);
-      return { assigned: t.assigned + s.assigned, activity: t.activity + s.activity, available: t.available + s.available, needed: t.needed + categoryState(c, s, month).needed };
+      return { assigned: t.assigned + s.assigned, activity: t.activity + s.activity, available: t.available + s.available, needed: t.needed + categoryState(s).needed };
     },
     { assigned: 0, activity: 0, available: 0, needed: 0 },
   );
   const one = selected.length === 1 ? selected[0] : null;
   const s = one ? of(one) : null;
-  const oneState = one && s ? categoryState(one, s, month) : null;
+  // Its target in this month: a change from an earlier month when one applies (Request 59).
+  const oneInMonth = one ? forMonth(one, s) : null;
+  const oneState = s ? categoryState(s) : null;
   // A single category's target as a sentence, with its deadline; it says what Still needed would.
-  const oneTarget = one && s && oneState ? targetText(one, s, oneState) : null;
-  const sentenceNeeded = oneTarget?.amount != null && oneTarget.amount === totals.needed;
-  const oneMoves = one && s ? categoryMoves(budget, one.id, month, s.assigned) : [];
+  const oneTarget = s?.targetLine ?? null;
+  const sentenceNeeded = oneTarget?.amount !== undefined && oneTarget.amount === totals.needed;
   const MOVES_SHOWN = 5;
   // What an assignment brings or takes away opens and folds; another selection simply shows its own.
   const chosen = ids.join(",");
@@ -350,7 +331,7 @@ export function BudgetInspector({
       <div className={`inspector-amount ${tone(totals.available)}`}>
         {money(totals.available, { symbol: true })} <small>{one?.paymentAccountId ? t("set aside for the card") : t("available")}</small>
       </div>
-      {one?.paymentAccountId && onPayCard && budget.accounts.some((a) => a.id === one.paymentAccountId && !a.archived) && (
+      {one?.paymentAccountId && onPayCard && accountIn(accounts, one.paymentAccountId)?.cardDestination && (
         <button className="primary pay-card" onClick={() => onPayCard(one.paymentAccountId!)}>
           <CreditCard size={15} aria-hidden /> {t("Make a payment")}
         </button>
@@ -370,16 +351,11 @@ export function BudgetInspector({
           <dt>{t("Activity this month")}</dt>
           <dd>{money(totals.activity)}</dd>
         </div>
-        {one && one.target > 0 && (
+        {one && s?.effectiveTarget && <LinkedFunding target={s.effectiveTarget} budget={budget} progress={oneState?.progress ?? null} row={s} />}
+        {one && oneInMonth && oneInMonth.target > 0 && !s?.effectiveTarget && (
           <div className="target-figures">
             <dt>
-              {one.goal?.goal_type === "DEBT"
-                ? t("Loan payment target")
-                : one.goal?.goal_type === "TB" || one.goal?.goal_type === "TBD"
-                  ? t("Balance target")
-                  : one.goal?.goal_needs_whole_amount === false
-                    ? t("Refill up to")
-                    : t("Set aside")}
+              {kind}
               {s && oneState?.progress != null && (
                 <small className="target-progress-label">{progressLabel(one, s, oneState.progress)}</small>
               )}
@@ -387,7 +363,7 @@ export function BudgetInspector({
             <dd>
               {s?.targetPeriod && oneState?.progress != null && oneState.progress < 100
                 ? progressAmounts(s.targetPeriod)
-                : money(one.target)}
+                : money(oneInMonth.target)}
             </dd>
           </div>
         )}
@@ -397,22 +373,22 @@ export function BudgetInspector({
             <dd className="warning-text">{money(totals.needed)}</dd>
           </div>
         </Reveal>
-        {s && (s.upcoming ?? 0) > 0 && (
+        {s && s.upcoming > 0 && (
           <div>
             <dt>{t("Upcoming this month")}</dt>
-            <dd>{money(s.upcoming ?? 0)}</dd>
+            <dd>{money(s.upcoming)}</dd>
           </div>
         )}
       </dl>
       <Reveal key={`target ${chosen}`} open={!!oneTarget} className="target-reveal">
         {oneTarget && (
           // A balance with no date isn't short this month: "more needed eventually" is no warning.
-          <p className={`target-status${oneTarget.amount === null ? "" : oneState?.status === "underfunded" ? " short" : " later"}`}>
+          <p className={`target-status${oneTarget.amount === undefined ? "" : oneState?.status === "underfunded" ? " short" : " later"}`}>
             {oneState?.indicator === "scheduled" || oneState?.indicator === "payment" || oneState?.indicator === "progress"
               ? <AvailableMark indicator={oneState.indicator} progress={oneState.progress} />
-              : oneTarget.amount === null ? <CircleCheck size={14} /> : oneState?.status === "underfunded" ? <TriangleAlert size={14} /> : <Target size={14} />}
+              : oneTarget.amount === undefined ? <CircleCheck size={14} /> : oneState?.status === "underfunded" ? <TriangleAlert size={14} /> : <Target size={14} />}
             <span>
-              {oneTarget.amount !== null
+              {oneTarget.amount !== undefined
                 ? targetLine(oneTarget, <strong>{money(oneTarget.amount)}</strong>)
                 : targetSentence(oneTarget)}
             </span>
@@ -433,13 +409,28 @@ export function BudgetInspector({
         <CategoryLoans
           budget={budget}
           category={one}
-          balances={new Map(summary.accounts.map((a) => [a.id, a.balance]))}
-          edit={edit}
+          transform={transform}
           onSaved={onSaved}
+          month={month}
         />
       )}
       {one && (
-        <TargetEditor category={one} month={month} currentMonth={currentMonth} edit={edit} open={targetOpen} onOpenChange={onTargetOpen} onSaved={onSaved} />
+        <TargetEditor
+          category={editorCategory(one, s?.targetVersions)}
+          budget={budget}
+          month={month}
+          currentMonth={currentMonth}
+          transform={transform}
+          open={targetOpen}
+          onOpenChange={onTargetOpen}
+          onSaved={onSaved}
+        />
+      )}
+      {/* Not for a card's, a linked loan's or a hidden category, as on the calendar (canPlan). */}
+      {one && !targetOpen && onPlan && canPlan(one) && (
+        <button className="link-button plan-link" onClick={() => onPlan(one.id)}>
+          <CalendarRange size={14} aria-hidden /> {t("Open its plan")}
+        </button>
       )}
       {!targetOpen && (
         <QuickAssign
@@ -447,9 +438,9 @@ export function BudgetInspector({
           month={month}
           ids={ids}
           all={false}
-          summaries={summaries}
           readyToAssign={summary.readyToAssign}
-          onApply={(mode, label, change, asOfMonth) => onAutoAssign(mode, label, ids, false, change, asOfMonth)}
+          budgetId={budgetId}
+          onApply={(mode, label, change, asOfMonth, underfunded) => onAutoAssign(mode, label, ids, false, change, asOfMonth, underfunded)}
         />
       )}
       <Reveal key={`moves ${chosen}`} open={!!one && oneMoves.length > 0}>
@@ -470,7 +461,8 @@ export function BudgetInspector({
       </Reveal>
       {one && (
         <>
-          <CategoryNotes category={one} edit={edit} />
+          <SubcategoryManager budget={budget} category={one} transform={transform} onSaved={onSaved} />
+          <CategoryNotes category={one} transform={transform} />
           <button className="link-button" onClick={() => onEditCategory(one)}>
             <Settings2 size={14} /> {t("Name, group and visibility…")}
           </button>
@@ -493,5 +485,74 @@ function CategoryExplain({ budget, month, id }: { budget: Budget; month: string;
       act={() => runAction(explanation.action!, explanation, actions, () => {}, (message) => toast({ message, tone: "error" }))}
       learn={() => openLearn(explanation.lesson)}
     />
+  );
+}
+
+/**
+ * A linked loan goal's month in the inspector (funding.rs): what the plan costs, and under it what
+ * is paid and what is still open of it, minimums before the voluntary extra; then earlier months'
+ * unpaid installments, asked for on top. A later month says what its money holds for earlier
+ * months first.
+ */
+function LinkedFunding({ target: e, budget, progress, row }: { target: EffectiveTarget; budget: Budget; progress: number | null; row: CategorySummary }) {
+  const loans = e.loanIds.map((id) => budget.accounts.find((a) => a.id === id)?.name ?? "").filter(Boolean);
+  if (e.review === "membership")
+    return <p className="notice warning" role="status">{t("The loans funded from this category don't match its target. Open the planner to review them.")}</p>;
+  // No member's plan could be read: the engine asks for nothing and says so in the category's
+  // explanation below (explain.rs), so no plan of 0.00 here (H-11).
+  if (e.review === "unavailable") return null;
+  return (
+    <>
+      <div className="target-figures">
+        <dt>
+          {tn(loans.length, "Loan plan", "Loan plans")}
+          {progress !== null && <small className="target-progress-label">{t("Target {percent}% funded", { percent: progress })}</small>}
+        </dt>
+        <dd>{row.targetPeriod && progress !== null && progress < 100 ? progressAmounts(row.targetPeriod) : money(e.amount)}</dd>
+      </div>
+      {/* A6-F74: under the plan, its parts: paid, then what's open of it. They add up to the plan
+          (less what an earlier month's transfer holds, said below). */}
+      {e.paid > 0 && (
+        <div>
+          <dt>{t("Paid this month")}</dt>
+          <dd>{money(e.paid)}</dd>
+        </div>
+      )}
+      {e.required > 0 && (
+        <div>
+          <dt>{t("Minimum payment")}</dt>
+          <dd>{money(e.required)}</dd>
+        </div>
+      )}
+      {e.scheduledExtra > 0 && (
+        <div>
+          <dt>{t("Scheduled extra")}</dt>
+          <dd>{money(e.scheduledExtra)}</dd>
+        </div>
+      )}
+      {e.unscheduledExtra > 0 && (
+        <div>
+          <dt>{e.snoozed ? t("Extra payment (snoozed)") : t("Extra payment")}</dt>
+          <dd>{money(e.unscheduledExtra)}</dd>
+        </div>
+      )}
+      {/* Earlier months' unpaid installments aren't this month's plan: asked for on top of it. */}
+      {e.arrears + e.earlierScheduledExtra > 0 && (
+        <div className="target-figures">
+          <dt>
+            {t("Unpaid from earlier months")}
+            <small className="target-progress-label">{t("On top of this month's plan")}</small>
+          </dt>
+          <dd className="warning-text">{money(e.arrears + e.earlierScheduledExtra)}</dd>
+        </div>
+      )}
+      {e.heldForEarlier > 0 && e.heldUntil && (
+        <p className="help">
+          {t("{held} held for {date} · {free} free", { held: money(e.heldForEarlier), date: formatDate(e.heldUntil), free: money(Math.max(0, e.free)) })}
+        </p>
+      )}
+      {/* A past-due minimum is said once, by the category's explanation below (guide/explain.rs
+          `past_due`), with what to do about it (A6-F38). */}
+    </>
   );
 }

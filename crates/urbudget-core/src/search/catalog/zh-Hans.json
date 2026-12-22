@@ -1,0 +1,1081 @@
+{
+  "version": 1,
+  "language": "zh-Hans",
+  "status": "complete",
+  "about": "Search UrBudget's phrase catalog for one language (Request 57). Phrases are matched after folding (lowercase, no accents or marks, punctuation removed). Slots: {subject} is a record or term the budget or Learn names; {period} is a phrase from `periods` or `monthTemplates`, optionally after a word from `periodPrefixes`; {any} is ignored text. Budget names in examples are the test fixture's (search/tests.rs) and stay in English in every language: they are the person's data, not app text.",
+  "destinations": {
+    "reports.overview": [
+      "报表",
+      "报告",
+      "总览",
+      "图表"
+    ],
+    "report.spending.categories": [
+      "钱花哪了",
+      "钱去哪了",
+      "支出",
+      "支出报表",
+      "按分类支出",
+      "分类支出",
+      "分类报表"
+    ],
+    "report.spending.payees": [
+      "按收款人支出",
+      "给谁花得最多",
+      "主要收款人",
+      "收款人支出"
+    ],
+    "report.spending.trends": [
+      "支出趋势",
+      "月度支出",
+      "历史支出"
+    ],
+    "report.spending.calendar": [
+      "支出日历",
+      "每日支出"
+    ],
+    "report.income.incomeExpense": [
+      "收支对比",
+      "收入与支出",
+      "收入支出对比",
+      "我花得比赚得少吗"
+    ],
+    "report.income.sources": [
+      "收入来源",
+      "我的收入来自哪里"
+    ],
+    "report.income.cashflow": [
+      "资金流向",
+      "现金流",
+      "流入与流出",
+      "收支明细"
+    ],
+    "report.networth.networth": [
+      "净资产",
+      "净资产趋势",
+      "我值多少钱",
+      "总净值"
+    ],
+    "report.networth.balances": [
+      "按账户查看净资产",
+      "各账户余额",
+      "账户余额趋势"
+    ],
+    "report.balance.balance": [
+      "资产负债表",
+      "资产与负债",
+      "资产和负债"
+    ],
+    "report.investments.performance": [
+      "投资表现",
+      "我的投资怎么样",
+      "投资收益",
+      "回报率"
+    ],
+    "report.investments.allocation": [
+      "资产配置",
+      "投资配置",
+      "持仓分布"
+    ],
+    "report.investments.earnings": [
+      "股息",
+      "利息收入",
+      "投资收入",
+      "分红"
+    ],
+    "report.forecast.forecast": [
+      "预测",
+      "未来收支",
+      "未来余额",
+      "资金预测"
+    ],
+    "report.forecast.age": [
+      "资金留存天数",
+      "资金年龄"
+    ],
+    "budget.month": [
+      "预算",
+      "前往月份",
+      "切换月份"
+    ],
+    "budget.unassigned": [
+      "可分配金额",
+      "未分配",
+      "待分配资金"
+    ],
+    "budget.moves": [
+      "移动记录",
+      "资金移动记录",
+      "最近变动"
+    ],
+    "budget.moveMoney": [
+      "转移资金",
+      "移动资金",
+      "补足超支"
+    ],
+    "budget.undo": [
+      "撤销"
+    ],
+    "budget.redo": [
+      "重做"
+    ],
+    "budget.quickAssign": [
+      "快速分配",
+      "自动分配",
+      "按目标拨款"
+    ],
+    "budget.reduceOverfunding": [
+      "减少资金超额",
+      "资金超额"
+    ],
+    "budget.onlyAvailable": [
+      "仅使用可用余额",
+      "只用可用资金"
+    ],
+    "budget.snooze": [
+      "暂缓",
+      "暂缓目标"
+    ],
+    "budget.newGroup": [
+      "新建分组",
+      "添加分组"
+    ],
+    "budget.newCategory": [
+      "新建分类",
+      "添加分类"
+    ],
+    "budget.subcategories": [
+      "子分类",
+      "管理子分类",
+      "添加子分类"
+    ],
+    "budget.forecastTreatment": [
+      "预测统计方式",
+      "预测处理方式"
+    ],
+    "budget.hiddenGroup": [
+      "隐藏的分类",
+      "已隐藏分类",
+      "隐藏分组"
+    ],
+    "accounts.add": [
+      "添加账户",
+      "新建账户"
+    ],
+    "accounts.closeReopen": [
+      "关闭账户",
+      "重新打开账户",
+      "归档账户"
+    ],
+    "accounts.edit": [
+      "编辑账户",
+      "重命名账户"
+    ],
+    "accounts.reconciledConfirm": [
+      "修改已对账记录前确认",
+      "保护已对账记录"
+    ],
+    "accounts.cardPayment": [
+      "信用卡还款",
+      "还信用卡"
+    ],
+    "accounts.payCard": [
+      "还款",
+      "还信用卡",
+      "还清信用卡"
+    ],
+    "accounts.reconcile": [
+      "对账",
+      "与银行核对",
+      "核对银行账单"
+    ],
+    "transactions.add": [
+      "添加交易",
+      "记一笔",
+      "新增交易",
+      "添加支出",
+      "记录消费"
+    ],
+    "transactions.addIncome": [
+      "添加收入",
+      "记录收入",
+      "工资入账"
+    ],
+    "transactions.transfer": [
+      "转账",
+      "账户间转账"
+    ],
+    "transactions.all": [
+      "交易",
+      "交易明细",
+      "所有交易",
+      "全部交易"
+    ],
+    "transactions.needsCategory": [
+      "需要分类",
+      "未分类",
+      "无分类"
+    ],
+    "transactions.unapproved": [
+      "未批准",
+      "待批准",
+      "待审核"
+    ],
+    "transactions.flagged": [
+      "已标记",
+      "标记"
+    ],
+    "transactions.splits": [
+      "拆分",
+      "拆分交易"
+    ],
+    "transactions.inflow": [
+      "流入",
+      "资金流入",
+      "入账"
+    ],
+    "transactions.outflow": [
+      "流出",
+      "资金流出",
+      "出账"
+    ],
+    "transactions.transfers": [
+      "转账记录",
+      "所有转账"
+    ],
+    "schedules.list": [
+      "计划交易",
+      "定期交易",
+      "账单",
+      "重复交易"
+    ],
+    "loans.setup": [
+      "设置还款方案",
+      "还款方案",
+      "贷款方案",
+      "方案"
+    ],
+    "loans.editPlan": [
+      "编辑方案",
+      "修改还款方案"
+    ],
+    "loans.recordPayment": [
+      "记录还款",
+      "贷款还款"
+    ],
+    "loans.changePayment": [
+      "修改每月还款额",
+      "更改月供"
+    ],
+    "loans.scenario": [
+      "一次性还款",
+      "多还一点会怎样",
+      "额外还款模拟"
+    ],
+    "loans.compare": [
+      "对比负债",
+      "对比贷款",
+      "债务还清策略",
+      "雪崩法",
+      "雪球法"
+    ],
+    "payees.rules": [
+      "收款人",
+      "收款人规则",
+      "规则",
+      "收款人与规则"
+    ],
+    "payees.bankNames": [
+      "银行名称",
+      "银行描述",
+      "导入的收款人"
+    ],
+    "settings.flagNames": [
+      "标记名称",
+      "重命名标记"
+    ],
+    "imports.bankFile": [
+      "导入银行文件",
+      "导入对账单",
+      "导入csv",
+      "导入ofx",
+      "导入"
+    ],
+    "imports.bankSync": [
+      "银行同步",
+      "银行连接",
+      "连接银行",
+      "已关联账户"
+    ],
+    "imports.simplefin": [
+      "simplefin"
+    ],
+    "imports.ibkr": [
+      "interactive brokers",
+      "ibkr",
+      "盈透证券",
+      "投资",
+      "券商"
+    ],
+    "imports.ynab": [
+      "ynab",
+      "从ynab导入",
+      "ynab导入"
+    ],
+    "imports.bankMessages": [
+      "银行消息",
+      "银行短信",
+      "短信导入"
+    ],
+    "account.settings": [
+      "账号",
+      "我的账号",
+      "登录",
+      "退出登录"
+    ],
+    "account.devices": [
+      "设备",
+      "新手机",
+      "添加设备",
+      "配对设备",
+      "多台设备"
+    ],
+    "account.recovery": [
+      "恢复",
+      "恢复密钥",
+      "丢失设备"
+    ],
+    "account.moveSync": [
+      "升级至新版同步",
+      "新版同步"
+    ],
+    "account.sync": [
+      "同步",
+      "同步设置"
+    ],
+    "account.billing": [
+      "方案",
+      "管理账号",
+      "管理订阅",
+      "订阅",
+      "账单与订阅"
+    ],
+    "account.delete": [
+      "删除账号",
+      "注销账号"
+    ],
+    "library.open": [
+      "预算库",
+      "切换预算",
+      "打开预算",
+      "所有预算"
+    ],
+    "library.create": [
+      "新建预算",
+      "创建预算"
+    ],
+    "library.practice": [
+      "练习",
+      "练习预算"
+    ],
+    "library.freshStart": [
+      "重新开始",
+      "全新开始"
+    ],
+    "library.trash": [
+      "废纸篓",
+      "回收站",
+      "恢复预算",
+      "已删除预算"
+    ],
+    "data.backups": [
+      "备份",
+      "备份历史",
+      "恢复备份"
+    ],
+    "data.backupRetention": [
+      "备份保留",
+      "保留备份份数",
+      "保留多少份备份"
+    ],
+    "export.register": [
+      "导出交易",
+      "导出csv",
+      "导出交易明细"
+    ],
+    "export.report": [
+      "导出报表"
+    ],
+    "export.ynabPlan": [
+      "导出方案",
+      "方案csv",
+      "方案"
+    ],
+    "export.ynab": [
+      "导出为ynab格式",
+      "ynab导出"
+    ],
+    "export.budget": [
+      "导出预算",
+      "完整备份",
+      "备份文件",
+      "导出全部"
+    ],
+    "settings.theme": [
+      "主题",
+      "深色模式",
+      "浅色模式",
+      "外观"
+    ],
+    "settings.language": [
+      "语言",
+      "更改语言",
+      "切换语言"
+    ],
+    "settings.currency": [
+      "币种",
+      "货币",
+      "更改币种"
+    ],
+    "settings.numberFormat": [
+      "数字格式",
+      "小数点格式"
+    ],
+    "settings.dateFormat": [
+      "日期格式"
+    ],
+    "settings.hideAmounts": [
+      "隐藏金额",
+      "隐私",
+      "隐私与数据"
+    ],
+    "settings.feedback": [
+      "反馈",
+      "发送反馈",
+      "联系支持",
+      "报告问题"
+    ],
+    "settings.shortcuts": [
+      "键盘快捷键",
+      "快捷键"
+    ],
+    "settings.resetLayout": [
+      "重置布局"
+    ],
+    "settings.updates": [
+      "更新",
+      "检查更新"
+    ],
+    "settings.aiConnectors": [
+      "ai连接器",
+      "mcp",
+      "连接器"
+    ],
+    "settings.widgets": [
+      "小组件",
+      "主屏幕小组件",
+      "桌面小组件"
+    ],
+    "settings.dueWithin": [
+      "到期提醒范围",
+      "账单提醒",
+      "账单不足提醒"
+    ],
+    "assistant.open": [
+      "助手",
+      "询问助手",
+      "对话"
+    ],
+    "assistant.settings": [
+      "助手设置",
+      "api密钥"
+    ],
+    "learn.home": [
+      "学习",
+      "课程",
+      "教程"
+    ],
+    "learn.startHere": [
+      "从这里开始",
+      "入门指南",
+      "新手入门"
+    ],
+    "learn.milestones": [
+      "第一个月",
+      "里程碑"
+    ],
+    "learn.checkin": [
+      "每周复盘",
+      "复盘",
+      "每周回顾"
+    ],
+    "learn.checkinReminder": [
+      "复盘提醒",
+      "每周复盘提醒"
+    ],
+    "help.contextual": [
+      "帮助",
+      "当前页面帮助"
+    ],
+    "attention.overview": [
+      "有哪些需要留意",
+      "需要留意",
+      "待留意事项"
+    ],
+    "budget.overspent": [
+      "超支",
+      "超支分类",
+      "超支的分类"
+    ],
+    "budget.underfunded": [
+      "资金不足",
+      "资金不足的分类"
+    ],
+    "schedules.missed": [
+      "错过付款",
+      "逾期账单",
+      "未付账单",
+      "已逾期"
+    ],
+    "loans.repairs": [
+      "待审核贷款",
+      "贷款修复",
+      "修复贷款"
+    ],
+    "bills.funding": [
+      "待拨款账单",
+      "未拨款账单"
+    ],
+    "reports.forecast": [
+      "预测缺口",
+      "预测不完整"
+    ],
+    "sync.review": [
+      "待审核同步",
+      "同步问题"
+    ],
+    "imports.review": [
+      "待审核的导入",
+      "导入问题"
+    ],
+    "savedViews.repair": [
+      "待修复的已保存视图",
+      "损坏的已保存视图"
+    ],
+    "bankMessages.pending": [
+      "待审核的银行消息",
+      "待处理银行短信"
+    ]
+  },
+  "intents": {
+    "spending": {
+      "patterns": [
+        "{period}在{subject}花了多少钱",
+        "{period}在{subject}上花了多少钱",
+        "我{period}在{subject}花了多少钱",
+        "我{period}在{subject}上花了多少钱",
+        "{period}{subject}花了多少钱",
+        "{subject}{period}花了多少钱",
+        "在{subject}花了多少钱",
+        "我在{subject}花了多少钱",
+        "{subject}花了多少钱",
+        "我{period}花了多少钱",
+        "{period}花了多少钱",
+        "{period}在{subject}消费了多少",
+        "{subject}{period}支出",
+        "{period}{subject}支出"
+      ],
+      "examples": {
+        "positive": [
+          "上个月在Groceries花了多少钱？",
+          "2026年12月在Groceries花了多少钱？"
+        ],
+        "ambiguous": [
+          "上个月在Fuel花了多少钱？"
+        ]
+      }
+    },
+    "available": {
+      "patterns": [
+        "{subject}还剩多少钱",
+        "{subject}还剩多少",
+        "{subject}还有多少钱",
+        "{subject}可用余额多少",
+        "{subject}可用余额是多少",
+        "{subject}可用余额",
+        "{subject}可用多少",
+        "{subject}还能花多少钱",
+        "{subject}还能花多少",
+        "{subject}剩多少钱",
+        "{subject}剩多少"
+      ],
+      "examples": {
+        "positive": [
+          "Groceries还剩多少钱？",
+          "Groceries可用余额多少？"
+        ],
+        "ambiguous": [
+          "Fuel还剩多少钱？"
+        ]
+      }
+    },
+    "explain": {
+      "patterns": [
+        "{subject}是怎么算出来的",
+        "{subject}怎么算出来的",
+        "{subject}怎么算的",
+        "解释{subject}",
+        "为什么{subject}超支了",
+        "为什么{subject}超支",
+        "为什么{subject}是负的",
+        "{subject}为什么变成{any}",
+        "{subject}怎么变成{any}"
+      ],
+      "examples": {
+        "positive": [
+          "Groceries是怎么算出来的？"
+        ],
+        "ambiguous": [
+          "Fuel是怎么算出来的？"
+        ]
+      }
+    },
+    "define": {
+      "patterns": [
+        "{subject}是什么意思",
+        "{subject}是什么",
+        "什么是{subject}",
+        "{subject}的定义",
+        "定义{subject}",
+        "{subject}的含义",
+        "{subject}指什么"
+      ],
+      "examples": {
+        "positive": [
+          "可用余额是什么意思？"
+        ],
+        "ambiguous": [
+          "Maple是什么意思？"
+        ]
+      }
+    },
+    "howTo": {
+      "patterns": [
+        "怎么{subject}",
+        "如何{subject}",
+        "怎样{subject}",
+        "怎么才能{subject}",
+        "如何才能{subject}"
+      ],
+      "examples": {
+        "positive": [
+          "怎么拆分交易？"
+        ],
+        "ambiguous": [
+          "怎么xyzzy？"
+        ]
+      }
+    },
+    "open": {
+      "patterns": [
+        "打开{subject}",
+        "前往{subject}",
+        "转到{subject}",
+        "进入{subject}",
+        "带我去{subject}",
+        "查看{subject}"
+      ],
+      "examples": {
+        "positive": [
+          "打开报表"
+        ],
+        "ambiguous": [
+          "打开方案"
+        ]
+      }
+    },
+    "payeeCategory": {
+      "patterns": [
+        "{subject}今天会归入哪个分类为什么",
+        "{subject}今天会归入哪个分类",
+        "{subject}会归入哪个分类",
+        "{subject}会被归入哪个分类",
+        "{subject}会分到哪个分类",
+        "为什么{subject}被归入{any}",
+        "为什么{subject}归入了{any}",
+        "为什么{subject}在{any}",
+        "为什么{subject}分到了{any}"
+      ],
+      "examples": {
+        "positive": [
+          "Maple Market今天会归入哪个分类，为什么？",
+          "为什么Maple Market被归入Groceries？"
+        ],
+        "ambiguous": [
+          "Maple今天会归入哪个分类？"
+        ]
+      }
+    },
+    "refunds": {
+      "patterns": [
+        "那笔退款去哪了",
+        "我的退款去哪了",
+        "退款去哪了",
+        "退款去哪里了",
+        "那笔退款去哪里了",
+        "退款退到哪了"
+      ],
+      "examples": {
+        "positive": [
+          "那笔退款去哪了？"
+        ],
+        "ambiguous": [
+          "那笔钱去哪了？"
+        ]
+      }
+    },
+    "cardPayment": {
+      "patterns": [
+        "为什么我的{subject}还款不够",
+        "为什么{subject}还款不够",
+        "为什么我的{subject}还款金额不足",
+        "为什么{subject}还款金额不足",
+        "{subject}还款为什么不够",
+        "{subject}还款不够",
+        "{subject}还款不足"
+      ],
+      "examples": {
+        "positive": [
+          "为什么我的Visa还款不够？"
+        ],
+        "ambiguous": [
+          "为什么我的信用卡还款不够？"
+        ]
+      }
+    },
+    "billsDue": {
+      "patterns": [
+        "{period}有什么到期",
+        "{period}有哪些到期账单",
+        "{period}有哪些账单到期",
+        "{period}到期账单",
+        "{period}到期",
+        "有哪些账单到期",
+        "有什么到期",
+        "即将到期的账单"
+      ],
+      "examples": {
+        "positive": [
+          "未来7天有哪些到期账单？",
+          "未来7天到期"
+        ],
+        "ambiguous": [
+          "03/04有哪些到期账单？"
+        ]
+      }
+    },
+    "shortBills": {
+      "patterns": [
+        "哪些账单资金不足",
+        "哪些账单不够钱",
+        "资金不足的账单",
+        "付不起的账单",
+        "哪些账单付不起",
+        "短缺账单"
+      ],
+      "examples": {
+        "positive": [
+          "哪些账单资金不足？"
+        ],
+        "ambiguous": [
+          "资金不足"
+        ]
+      }
+    },
+    "billPaid": {
+      "patterns": [
+        "我付了{subject}吗",
+        "我交了{subject}吗",
+        "{subject}付了吗",
+        "{subject}交了吗",
+        "{subject}已付了吗",
+        "我有没有付{subject}"
+      ],
+      "examples": {
+        "positive": [
+          "我付了Rent吗？"
+        ],
+        "ambiguous": [
+          "我付了Insurance吗？"
+        ]
+      }
+    },
+    "loanPayoff": {
+      "patterns": [
+        "我什么时候能还清我的{subject}",
+        "我什么时候能还清{subject}",
+        "什么时候能还清{subject}",
+        "{subject}什么时候能还清",
+        "{subject}什么时候还清",
+        "{subject}何时还清",
+        "{subject}的还清日期",
+        "{subject}还清日期"
+      ],
+      "examples": {
+        "positive": [
+          "我什么时候能还清我的Mortgage？"
+        ],
+        "ambiguous": [
+          "我什么时候能还清我的贷款？"
+        ]
+      }
+    },
+    "loanOwed": {
+      "patterns": [
+        "我{period}要还多少钱",
+        "我{period}欠多少钱",
+        "{period}要还多少钱",
+        "{period}应还多少钱",
+        "{period}欠多少钱",
+        "{subject}{period}要还多少钱",
+        "{subject}还欠多少钱",
+        "{subject}欠多少钱",
+        "我欠{subject}多少钱"
+      ],
+      "examples": {
+        "positive": [
+          "我本月要还多少钱？"
+        ],
+        "ambiguous": [
+          "我的贷款还欠多少钱？"
+        ]
+      }
+    },
+    "extraPayment": {
+      "patterns": [
+        "给我的{subject}额外还款",
+        "给{subject}额外还款",
+        "为{subject}额外还款",
+        "对{subject}额外还款",
+        "{subject}额外还款",
+        "额外还款",
+        "做一笔额外还款"
+      ],
+      "examples": {
+        "positive": [
+          "给我的Mortgage额外还款"
+        ],
+        "ambiguous": [
+          "给我的贷款额外还款"
+        ]
+      }
+    },
+    "holding": {
+      "patterns": [
+        "{subject}值多少钱",
+        "{subject}现在值多少钱",
+        "{subject}价值多少",
+        "{subject}的价值",
+        "{subject}市值多少",
+        "{subject}市值"
+      ],
+      "examples": {
+        "positive": [
+          "AAPL值多少钱？"
+        ],
+        "ambiguous": [
+          "VTI值多少钱？"
+        ]
+      }
+    },
+    "attention": {
+      "patterns": [
+        "有什么需要留意",
+        "有哪些需要留意",
+        "什么需要留意",
+        "今天有什么需要留意",
+        "有什么需要核对",
+        "我应该核对什么",
+        "有哪些待处理事项"
+      ],
+      "examples": {
+        "positive": [
+          "有什么需要留意？"
+        ],
+        "ambiguous": [
+          "留意"
+        ]
+      }
+    },
+    "balance": {
+      "patterns": [
+        "{subject}里有多少钱",
+        "{subject}里面有多少钱",
+        "{subject}有多少钱",
+        "{subject}余额是多少",
+        "{subject}余额多少",
+        "{subject}的余额",
+        "{subject}余额"
+      ],
+      "examples": {
+        "positive": [
+          "Checking里有多少钱？"
+        ],
+        "ambiguous": [
+          "Brokerage里有多少钱？"
+        ]
+      }
+    }
+  },
+  "periods": {
+    "today": [
+      "今天",
+      "今日",
+      "当天"
+    ],
+    "yesterday": [
+      "昨天",
+      "昨日"
+    ],
+    "thisWeek": [
+      "本周",
+      "这周",
+      "这个星期",
+      "这星期"
+    ],
+    "lastWeek": [
+      "上周",
+      "上个星期",
+      "上星期"
+    ],
+    "thisMonth": [
+      "本月",
+      "这个月",
+      "这月",
+      "当月"
+    ],
+    "lastMonth": [
+      "上个月",
+      "上月"
+    ],
+    "next7Days": [
+      "未来7天",
+      "接下来7天",
+      "今后7天",
+      "未来七天",
+      "接下来七天",
+      "下周",
+      "下个星期"
+    ],
+    "next3Days": [
+      "未来3天",
+      "接下来3天",
+      "今后3天",
+      "未来三天",
+      "接下来三天"
+    ],
+    "next14Days": [
+      "未来14天",
+      "接下来14天",
+      "未来两周",
+      "接下来两周",
+      "未来2周"
+    ],
+    "last30Days": [
+      "过去30天",
+      "最近30天",
+      "近30天",
+      "过去三十天",
+      "最近三十天"
+    ],
+    "thisYear": [
+      "今年",
+      "本年"
+    ],
+    "lastYear": [
+      "去年",
+      "上一年"
+    ]
+  },
+  "periodPrefixes": [
+    "在",
+    "于",
+    "从",
+    "这"
+  ],
+  "months": [
+    "1月",
+    "2月",
+    "3月",
+    "4月",
+    "5月",
+    "6月",
+    "7月",
+    "8月",
+    "9月",
+    "10月",
+    "11月",
+    "12月"
+  ],
+  "monthsShort": [
+    "1月",
+    "2月",
+    "3月",
+    "4月",
+    "5月",
+    "6月",
+    "7月",
+    "8月",
+    "9月",
+    "10月",
+    "11月",
+    "12月"
+  ],
+  "monthTemplates": [
+    "{month}",
+    "{year}年{month}",
+    "{year} {month}"
+  ],
+  "fillers": [
+    "我",
+    "的",
+    "这",
+    "那",
+    "该",
+    "吗",
+    "呢",
+    "啊",
+    "吧"
+  ],
+  "slots": {
+    "loan": [
+      "贷款",
+      "借贷",
+      "负债",
+      "欠款"
+    ],
+    "card": [
+      "卡",
+      "信用卡",
+      "银行卡"
+    ]
+  },
+  "cues": {
+    "learn": [
+      "怎么",
+      "如何",
+      "怎样",
+      "什么是",
+      "解释",
+      "定义"
+    ],
+    "open": [
+      "打开",
+      "前往",
+      "转到",
+      "进入",
+      "带我去",
+      "查看"
+    ]
+  }
+}

@@ -1,18 +1,19 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { ChevronRight, Download } from "lucide-react";
 import { Modal } from "../forms";
-import { api } from "../bridge";
+import { api, engineRead } from "../bridge";
 import { Performance } from "./Investing";
 import { PointControls, usePoint, positionIn, HoldingDetails } from "./Inspection";
 import { BarList, ColumnChart, Legend, LineChart, LinesChart } from "../charts/Charts";
 import { errorText, formatDate, money, monthName } from "../format";
 import { cashByCurrency, holdingLine as aboutHolding } from "../holdings";
 import { inNetWorth } from "../accounts";
-import { today, type Account, type Portfolio } from "../types";
-import { formatCount, list, ltr, t, tn } from "../i18n";
+import { accountIn, useAccountView } from "../accountView";
+import { today, type PortfolioHolding } from "../types";
+import { formatCount, list, t, tn } from "../i18n";
 import { textWidth } from "../ui/columns";
-import { Tabs, Held, PageProgress, Placeholder } from "../ui";
-import { ASSET_SECTIONS, DEBT_SECTIONS, LIQUID, balanceSheet, heldLines, sectionTotal, type HeldLine, type SheetLine } from "./balanceSheet";
+import { Tabs, Held, PageProgress, Placeholder, usePageData } from "../ui";
+import { sectionName, type BalanceSheet as BalanceSheetData, type SectionTotal, type SheetLine } from "./balanceSheet";
 import { holdingAccounts, usePortfolio } from "./portfolio";
 import {
   FigureRows,
@@ -24,34 +25,15 @@ import {
   firstDay,
   fmt,
   lastDay,
+  rateText,
   share,
   signed,
   sum,
   toned,
   useReportColumns,
-  type ReportData,
   type Scope,
   type Tile,
 } from "./shared";
-
-/** Net worth before the range starts, from the balances just before it. */
-export function openingNetWorth(data: ReportData, accounts: Account[]) {
-  const opening = data.openingAccounts;
-  if (!opening) return data.months[0].netWorth;
-  return sum(accounts.filter((a) => inNetWorth(a) && a.id in opening).map((a) => opening[a.id]));
-}
-
-/**
- * Each month's change in net worth, and where it came from: what markets did to the investment
- * accounts, and everything else (saving, debt paid down, revalued assets). The two add up to the change.
- */
-export function netWorthChanges(data: ReportData, opening: number) {
-  return data.months.map((m, i) => {
-    const change = m.netWorth - (i ? data.months[i - 1].netWorth : opening);
-    const market = m.market ?? 0;
-    return { change, market, rest: change - market };
-  });
-}
 
 // Temporary report scopes live inside the dialog. The original page remains
 // mounted underneath it, including its scroll position and all disclosures.
@@ -114,33 +96,33 @@ export function NetWorth({ scope }: { scope: Scope }) {
   const months = data.months.map((m) => m.month);
   const first = data.months[0],
     last = data.months[data.months.length - 1];
-  const opening = openingNetWorth(
-    data,
-    budget.accounts.filter((a) => !accounts.size || accounts.has(a.id)),
-  );
-  const change = last.netWorth - opening;
-  const changes = netWorthChanges(data, opening);
+  // The engine's: net worth before the range, its change over it, and each month's change split
+  // into what markets did to the investment accounts and everything else (saving, debt paid
+  // down, revalued assets).
+  const opening = data.openingNetWorth;
+  const change = data.netWorthChange;
   const point = usePoint(months);
   const [statement, setStatement] = useState(false);
   const month = data.months[point.index];
   const prior = data.months[point.index - 1];
   const startWorth = prior?.netWorth ?? opening;
+  // The balance sheet of one month starts from the month before's balances, account by account.
   const monthScope = month && { ...scope, from: month.month, to: month.month, data: {
-    ...data, months: [month], spending: month.spending, openingAccounts: prior?.accounts ?? data.openingAccounts,
-    openingMargin: prior?.margin ?? (prior ? {} : data.openingMargin),
+    ...data, openingAccounts: prior?.accounts ?? data.openingAccounts, openingMargin: prior ? prior.margin : data.openingMargin,
   } };
-  const monthly = changes.map((c) => c.change);
+  const monthly = data.months.map((m) => m.netWorthChange);
   // Only a budget whose investments moved has two sources to tell apart.
-  const split = changes.some((c) => c.market !== 0);
-  const fromMarkets = sum(changes.map((c) => c.market));
+  const split = data.months.some((m) => m.market !== 0);
+  const fromMarkets = data.market;
   const shownAccounts = budget.accounts.filter((a) => !accounts.size || accounts.has(a.id));
+  const ranges = new Map(data.accountsRange.map((r) => [r.accountId, r]));
   const table = useReportColumns("networth", 3);
   const marketTile: Tile = {
     label: t("From markets"),
     value: signed(fromMarkets),
     tone: fromMarkets < 0 ? "negative" : fromMarkets > 0 ? "positive" : undefined,
-    // A share only where markets and the whole change went the same way.
-    note: fromMarkets * change > 0 ? t("{share} of the change", { share: share(Math.abs(fromMarkets), Math.abs(change)) }) : undefined,
+    // A share only where markets and the whole change went the same way (the engine's).
+    note: data.marketShare !== null ? t("{share} of the change", { share: rateText(data.marketShare) }) : undefined,
   };
   return (
     <>
@@ -151,7 +133,7 @@ export function NetWorth({ scope }: { scope: Scope }) {
             label: t("Change"),
             value: signed(change),
             tone: change < 0 ? "negative" : "positive",
-            note: `${t("since {month} began", { month: monthName(first.month) })}${opening > 0 ? ` · ${ltr(`${change >= 0 ? "+" : ""}${((change / opening) * 100).toFixed(1)}%`)}` : ""}`,
+            note: `${t("since {month} began", { month: monthName(first.month) })}${data.netWorthChangeRate !== null ? ` · ${rateText(data.netWorthChangeRate, 1, true)}` : ""}`,
           },
           { label: t("Assets"), value: fmt(last.assets) },
           {
@@ -168,7 +150,7 @@ export function NetWorth({ scope }: { scope: Scope }) {
           <PerformanceLink scope={scope} month={month?.month} origin={t("From {report}", { report: t("Net worth") })} />
           {month && <button className="link-button" onClick={() => setStatement(true)}>{t("View balance sheet")}</button>}
         </>}>{month && <>
-          {t("Start")} {money(startWorth)} · {t("From markets")} {signed(changes[point.index].market)} · {t("Everything else")} {signed(changes[point.index].rest)} · {t("End")} {money(month.netWorth)}
+          {t("Start")} {money(startWorth)} · {t("From markets")} {signed(month.market)} · {t("Everything else")} {signed(month.otherChange)} · {t("End")} {money(month.netWorth)}
         </>}</PointControls>
         {statement && monthScope && <Modal title={t("Balance sheet")} close={() => setStatement(false)} wide className="report-dialog">
           <p className="muted txn-dialog-range">{t("From {report}", { report: t("Net worth") })} · {monthName(monthScope.from)}</p>
@@ -201,8 +183,8 @@ export function NetWorth({ scope }: { scope: Scope }) {
             <ColumnChart selection={point}
               months={months}
               series={[
-                { key: "markets", label: t("Markets"), color: SERIES(6), values: changes.map((c) => c.market) },
-                { key: "rest", label: t("Everything else"), color: SERIES(0), values: changes.map((c) => c.rest) },
+                { key: "markets", label: t("Markets"), color: SERIES(6), values: data.months.map((m) => m.market) },
+                { key: "rest", label: t("Everything else"), color: SERIES(0), values: data.months.map((m) => m.otherChange) },
               ]}
               label={t("How much net worth grew or shrank each month")}
               format={fmt}
@@ -267,8 +249,10 @@ export function NetWorth({ scope }: { scope: Scope }) {
             </thead>
             <tbody>
               {shownAccounts.map((a) => {
-                const start = (month ? prior?.accounts ?? data.openingAccounts : data.openingAccounts)?.[a.id] ?? first.accounts[a.id] ?? 0,
-                  end = (month ?? last).accounts[a.id] ?? 0;
+                // The range's are the engine's; a month's, its balances and the month's before.
+                const range = ranges.get(a.id);
+                const start = month ? ((prior?.accounts ?? data.openingAccounts)[a.id] ?? 0) : (range?.start ?? 0),
+                  end = month ? (month.accounts[a.id] ?? 0) : (range?.end ?? 0);
                 return (
                   <tr key={a.id}>
                     <td>
@@ -289,7 +273,7 @@ export function NetWorth({ scope }: { scope: Scope }) {
                 <th>{t("Net worth")}</th>
                 <th className="num">{money(month ? startWorth : opening)}</th>
                 <th className="num">{money((month ?? last).netWorth)}</th>
-                <th className="num">{money(month ? month.netWorth - startWorth : change)}</th>
+                <th className="num">{money(month ? month.netWorthChange : change)}</th>
                 <th aria-hidden />
               </tr>
             </tfoot>
@@ -303,62 +287,64 @@ export function NetWorth({ scope }: { scope: Scope }) {
 /**
  * What you own and owe at the start and end of the range, with the ratios that matter: assets by
  * what the money is in, debts by account type and shown as amounts owed. An account with holdings
- * is spread over the kinds it holds, its cash and its accrued income, read with the report; what
- * it has borrowed from its broker is among the debts.
+ * is spread over the kinds it holds, its cash and its accrued income; what it has borrowed from
+ * its broker is among the debts. The engine works it out (`balanceSheet`), lines and figures.
  * Accounts left out of net worth are listed apart, not in the totals.
  */
 export function BalanceSheet({ scope }: { scope: Scope }) {
-  const { budget, accounts } = scope;
-  const included = budget.accounts.filter(a => inNetWorth(a) && (!accounts.size || accounts.has(a.id)));
-  const includedIds = new Set(included.map(a => a.id));
-  const holds = holdingAccounts(budget).some(a => includedIds.has(a.id));
-  const accountIds = accounts.size ? [...accounts].filter(id => includedIds.has(id)) :
-    included.length === budget.accounts.length ? [] : included.map(a => a.id);
-  const portfolio = usePortfolio(budget, { from: scope.from, to: scope.to, accountIds }, holds);
-  // While the holdings are read again after an edit, the last report and holdings that belong
-  // together stay on the page (held), rather than every holding row folding into its account
-  // and coming back. Only for the same months and accounts.
-  const filterKey = JSON.stringify([scope.from, scope.to, accountIds]);
-  const pair = useRef<{ key: string; data: Scope["data"]; portfolio: Portfolio } | null>(null);
-  if (holds && portfolio.current && portfolio.data) pair.current = { key: filterKey, data: scope.data, portfolio: portfolio.data };
-  const kept = holds && !portfolio.current && pair.current?.key === filterKey ? pair.current : null;
-  if (holds && !kept && !portfolio.data && !portfolio.error) return <Placeholder height={320} />;
+  const { budget } = scope;
+  // The balance sheet has no categories to choose: it is of the chosen accounts' balances. Today
+  // is in the key: a range that ends this month lists what is held today.
+  const key = JSON.stringify({ from: scope.from, to: scope.to, accountIds: [...scope.accounts], categoryIds: [], today: today() });
+  const page = usePageData(SHEET, key, (signal) => engineRead<BalanceSheetData>(budget, "balanceSheet", JSON.parse(key), signal), [budget]);
+  if (!page.data && !page.error) return <Placeholder height={320} />;
   return (
     <>
-      <PageProgress active={holds && portfolio.slow} />
-      {/* Reading them again failed: the last holdings stay, held, and it says so over them. */}
-      {portfolio.error && (
+      <PageProgress active={page.slow} />
+      {/* Reading it again failed: the last statement stays, held, and it says so over it. */}
+      {page.error && (
         <p className="form-error" role="alert">
-          {portfolio.error}{" "}
-          <button className="link-button" onClick={portfolio.retry}>
+          {page.error}{" "}
+          <button className="link-button" onClick={page.reload}>
             {t("Retry report")}
           </button>
         </p>
       )}
-      {/* Holdings of the budget before an edit can't be used until they're read again. */}
-      <Held when={!!kept || (holds && !portfolio.current && !portfolio.error)}>
-        <BalanceStatement scope={kept ? { ...scope, data: kept.data } : scope}
-          portfolio={kept ? kept.portfolio : holds && portfolio.current ? portfolio.data ?? null : null} refreshing={!!kept} />
-      </Held>
+      {/* The statement of the budget before an edit is shown held until it's read again. */}
+      {page.data && (
+        <Held when={!page.current}>
+          <BalanceStatement scope={scope} sheet={page.data} refreshing={!page.current} />
+        </Held>
+      )}
     </>
   );
 }
+/** The balance sheets read for each filter, as usePageData keeps them. */
+const SHEET = "balanceSheet";
 
-/** The balance sheet itself; without a `portfolio` every account is one row. */
+/** A holding as a row of its section: what the accounts hold of it together, today. */
+type HeldLine = { key: string; section: string; holding: PortfolioHolding };
 /** A section lists this many holdings or more folded, with only the first few shown. */
 const FOLD_AT = 9,
   FOLDED = 6;
 
-export function BalanceStatement({ scope, portfolio, refreshing = false }: { scope: Scope; portfolio: Portfolio | null; refreshing?: boolean }) {
-  const { data, budget, accounts } = scope;
-  const first = data.months[0],
-    last = data.months[data.months.length - 1];
-  const sheet = balanceSheet(data, budget.accounts, accounts, portfolio);
-  const holds = holdingAccounts(budget).length > 0;
+/** The balance sheet itself, as the engine gives it. */
+export function BalanceStatement({ scope, sheet, refreshing = false }: { scope: Scope; sheet: BalanceSheetData; refreshing?: boolean }) {
+  const { budget } = scope;
+  const portfolio = sheet.portfolio;
   // A range that ends this month ends with what is held today: the holdings themselves are
   // listed in their sections, and cash at a broker by currency. Earlier ranges keep the accounts.
-  const now = last.month === today().slice(0, 7);
-  const held = now && portfolio ? heldLines(sheet, portfolio) : new Map<string, HeldLine[]>();
+  const now = sheet.to === today().slice(0, 7);
+  const holdingByKey = new Map((portfolio?.holdings ?? []).map((h) => [h.key, h]));
+  const held = new Map<string, HeldLine[]>(
+    Object.entries(sheet.held).map(([section, keys]) => [
+      section,
+      keys.flatMap((key) => {
+        const holding = holdingByKey.get(key);
+        return holding ? [{ key: `holding:${key}`, section, holding }] : [];
+      }),
+    ]),
+  );
   const [unfolded, setUnfolded] = useState<Set<string>>(() => new Set());
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [groupBy, setGroupBy] = useState<"kind" | "account">("kind");
@@ -370,26 +356,28 @@ export function BalanceStatement({ scope, portfolio, refreshing = false }: { sco
     setExpanded(next);
     setPicked(next.has(section) ? section : null);
   };
-  const accountName = (id: string) => budget.accounts.find((a) => a.id === id)?.name ?? "";
+  const byId = new Map(budget.accounts.map((a) => [a.id, a]));
+  const accountName = (id: string) => byId.get(id)?.name ?? "";
+  const view = useAccountView(budget);
   // Which account holds it is said only where there is more than one to tell apart.
   const several = (portfolio?.accounts.length ?? 0) > 1;
   const holdingTitle = (r: HeldLine) => r.holding.name || r.holding.symbol;
   const holdingLine = (r: HeldLine) =>
     [...aboutHolding(r.holding, budget.currency), several ? list(r.holding.accounts.map(accountName)) : ""].filter(Boolean).join(" · ");
   const cashOf = new Map((portfolio?.accounts ?? []).map((a) => [a.accountId, a.cash]));
-  const subLine = (l: SheetLine) => (now && (l.part === "cash" || l.part === "margin") ? cashByCurrency(cashOf.get(l.a.id), budget.currency) : null);
+  const subLine = (l: SheetLine) => (now && (l.part === "cash" || l.part === "margin") ? cashByCurrency(cashOf.get(l.accountId), budget.currency) : null);
   // What a row is called: an account, or the part of an investment account it is.
   const rowName = (l: SheetLine) =>
     l.part === "cash"
-      ? t("Cash at {name}", { name: l.a.name })
+      ? t("Cash at {name}", { name: accountName(l.accountId) })
       : l.part === "margin"
-        ? t("Margin loan at {name}", { name: l.a.name })
+        ? t("Margin loan at {name}", { name: accountName(l.accountId) })
         : l.part === "accrued"
-          ? t("Accrued income at {name}", { name: l.a.name })
+          ? t("Accrued income at {name}", { name: accountName(l.accountId) })
           : l.part === "rest"
             ? t("Since prices from {date}", { date: formatDate(l.asOf!) })
-            : l.a.name;
-  const about = (l: SheetLine) => `${l.part === "rest" ? ` · ${l.a.name}` : ""}${l.a.archived ? ` · ${t("closed")}` : ""}`;
+            : accountName(l.accountId);
+  const about = (l: SheetLine) => `${l.part === "rest" ? ` · ${accountName(l.accountId)}` : ""}${byId.get(l.accountId)?.archived ? ` · ${t("closed")}` : ""}`;
   // The first column starts wide enough for its longest row, indent and padding included, so
   // two accounts' rows of one kind can be told apart; it can still be dragged to any width.
   const longest = Math.max(
@@ -399,70 +387,57 @@ export function BalanceStatement({ scope, portfolio, refreshing = false }: { sco
   );
   const table = useReportColumns("balance", 4, Math.min(380, Math.max(170, Math.ceil(longest) + 56)));
   const totals = { assets: sheet.totals.assets.end, debts: sheet.totals.debts.end };
-  const net = { start: sheet.totals.assets.start - sheet.totals.debts.start, end: totals.assets - totals.debts };
+  const net = sheet.totals.netWorth;
   const inSection = (ls: SheetLine[], section: string) => ls.filter((l) => l.section === section);
-  const liquid = sectionTotal(inSection(sheet.assets, LIQUID)).end;
-  const budgetCash = sum(sheet.assets.filter(l => l.section === LIQUID && l.a.kind === "cash" && l.part === "whole" && l.end > 0).map(l => l.end));
-  const brokerCash = sum(sheet.assets.filter(l => l.part === "cash").map(l => l.end));
-  const monthlySpending = data.spending / Math.max(1, data.months.length);
-  const tracked = portfolio?.accounts.filter(x => budget.accounts.some(a => a.id === x.accountId && inNetWorth(a) && (!accounts.size || accounts.has(a.id)))) ?? [];
-  const trackedPut = sum(tracked.map(x => x.put));
-  const trackedGain = sum(tracked.map(x => x.gain));
-  const trackedChange = trackedPut + trackedGain;
-  const mixed = tracked.some(x => x.startParts && x.endParts && !!x.startParts.funds !== !!x.endParts.funds && x.startParts.byKind.some(k => ["Stocks", "Funds"].includes(k.key)));
-  const equityChange = sum(tracked.map(x => {
-    const amount = (parts: typeof x.startParts) => sum((parts?.byKind ?? []).filter(k => ["Stocks","Funds"].includes(k.key)).map(k => k.value));
-    return amount(x.endParts) - amount(x.startParts);
-  }));
-  // The investments' change has a card where an account the Performance report follows is in net worth.
-  const changed = !!sheet.investments && tracked.length > 0;
+  // The investments' change, by money put in and by markets, as the Performance report has them.
+  const invested = sheet.investments;
+  const investedChange = invested ? invested.put + invested.gain : 0;
   // Under the investment change's rows: accounts first valued in the range (their value then
   // counts as money put in), and how far the statement's balances moved apart from it.
-  const firstValued = tracked.filter((a) => a.joined >= firstDay(scope.from) && a.joined <= lastDay(scope.to));
-  const investmentNote = [
-    ...(firstValued.length
-      ? [t("First valued in this period, with that value counted as money put in: {accounts}.", {
-          accounts: list(firstValued.map((a) => `${accountName(a.accountId)} (${formatDate(a.joined)})`)),
-        })]
-      : []),
-    ...(sheet.investments && sheet.investments.change !== trackedChange
-      ? [t("In the statement their balances changed by {change}, a difference of {difference}.", {
-          change: signed(sheet.investments.change),
-          difference: signed(sheet.investments.change - trackedChange),
-        })]
-      : []),
-  ];
-  // Cash on hand, by where it is, and how many months of the budget's spending its own cash would cover.
-  const otherCash = liquid - budgetCash - brokerCash;
-  const months = monthlySpending > 0 && !scope.someCategories ? budgetCash / monthlySpending : 0;
-  // One decimal under ten months ("2.4"), whole months up to ten years.
-  const covered = months < 10 ? Math.round(months * 10) / 10 : Math.round(months);
+  const investmentNote = invested
+    ? [
+        ...(invested.firstTracked.length
+          ? [t("First valued in this period, with that value counted as money put in: {accounts}.", {
+              accounts: list(invested.firstTracked.map((a) => `${accountName(a.accountId)} (${formatDate(a.joined)})`)),
+            })]
+          : []),
+        ...(invested.difference !== 0
+          ? [t("In the statement their balances changed by {change}, a difference of {difference}.", {
+              change: signed(invested.balances),
+              difference: signed(invested.difference),
+            })]
+          : []),
+      ]
+    : [];
+  // Cash on hand, by where it is, and how many months of the budget's spending its own cash would
+  // cover: one decimal under ten months ("2.4"), whole months up to ten years.
+  const { cash: onHand } = sheet;
+  const covered = onHand.covered;
+  const coveredCount = covered && (covered.tenths < 100 && covered.tenths % 10 !== 0 ? covered.tenths / 10 : covered.months);
   const cash = {
     rows: [
-      { label: t("Budget cash"), value: money(budgetCash) },
-      ...(holds || brokerCash !== 0 ? [{ label: t("Broker cash"), value: money(brokerCash) }] : []),
-      ...(otherCash !== 0 ? [{ label: t("Other cash"), value: money(otherCash) }] : []),
+      { label: t("Budget cash"), value: money(onHand.budget) },
+      ...(onHand.showBroker ? [{ label: t("Broker cash"), value: money(onHand.broker) }] : []),
+      ...(onHand.other !== 0 ? [{ label: t("Other cash"), value: money(onHand.other) }] : []),
     ],
-    covers:
-      budgetCash <= 0 || covered <= 0
-        ? null
-        : months > 120
-          ? t("Budget cash covers more than 10 years of budget spending.")
-          : tn(covered, "Budget cash covers {count} month of budget spending.", "Budget cash covers {count} months of budget spending.", {
-              count: formatCount(covered),
-            }),
+    covers: !covered
+      ? null
+      : covered.moreThanTenYears
+        ? t("Budget cash covers more than 10 years of budget spending.")
+        : tn(coveredCount!, "Budget cash covers {count} month of budget spending.", "Budget cash covers {count} months of budget spending.", {
+            count: formatCount(coveredCount!),
+          }),
   };
   const detail = portfolio?.holdings.find(h => h.key === inspection?.key);
-  const position = detail && inspection?.id ? positionIn(detail, inspection.id, totals.assets) : detail;
-  const assetLines = groupBy === "kind" ? sheet.assets : sheet.assets.map(l => ({...l,section:"account:" + l.a.id}));
-  const order = groupBy === "kind" ? ASSET_SECTIONS : [...new Set(assetLines.map(l => l.section))];
-  const groupName = (s: string) => s.startsWith("account:") ? accountName(s.slice(8)) : t(s);
-  const sections = (order: string[], ls: SheetLine[]) =>
-    order
-      .map((section) => ({ key: section, label: groupName(section), value: sectionTotal(inSection(ls, section)).end, onSelect: () => toggleGroup(section) }))
-      .filter((s) => s.value !== 0);
-  const bars = sections(order, assetLines);
-  const debtBars = sections(DEBT_SECTIONS, sheet.debts);
+  const position = detail && inspection?.id ? positionIn(detail, inspection.id) : detail;
+  // By account, an account's lines are one section, its start the account's own balance then (the engine's `byAccount`).
+  const assetLines = groupBy === "kind" ? sheet.assets : sheet.assets.map(l => ({...l,section:"account:" + l.accountId}));
+  const assetSections: SectionTotal[] = groupBy === "kind" ? sheet.sections.assets : sheet.byAccount.map((a) => ({ section: "account:" + a.accountId, start: a.start, end: a.end }));
+  const groupName = (s: string) => s.startsWith("account:") ? accountName(s.slice(8)) : sectionName(s);
+  const sections = (all: SectionTotal[]) =>
+    all.map((s) => ({ key: s.section, label: groupName(s.section), value: s.end, onSelect: () => toggleGroup(s.section) })).filter((s) => s.value !== 0);
+  const bars = sections(assetSections);
+  const debtBars = sections(sheet.sections.debts);
   const compact = !bars.length || !debtBars.length;
   const signedBars = bars.some(r => r.value < 0);
   const negative = Math.max(0, ...bars.map(r => -r.value));
@@ -485,20 +460,17 @@ export function BalanceStatement({ scope, portfolio, refreshing = false }: { sco
       {cells(start, end, null)}
     </tr>
   );
-  const part = (title: string, order: string[], ls: SheetLine[], totalLabel: string, sums: { start: number; end: number }) => (
+  const part = (title: string, all: SectionTotal[], ls: SheetLine[], totalLabel: string, sums: { start: number; end: number }) => (
     <>
       <SectionRow title={title} columns={6} />
-      {order
-        .filter((section) => ls.some((l) => l.section === section))
-        .map((section) => {
+      {all.map((total) => {
+          const section = total.section;
           const lines = inSection(ls, section);
-          const total = sectionTotal(lines);
           const visible = expanded.has(section);
-          const accountId = section.startsWith("account:") ? lines[0].a.id : undefined;
-          if (accountId) total.start = (data.openingAccounts?.[accountId] ?? 0) + (data.openingMargin?.[accountId] ?? 0);
+          const accountId = section.startsWith("account:") ? section.slice(8) : undefined;
           // Today's holdings stand in for the accounts' lines of their kind; the rest stay.
           const holdings = accountId ? [...held.values()].flat().flatMap(r => {
-            const holding = positionIn(r.holding, accountId, totals.assets);
+            const holding = positionIn(r.holding, accountId);
             return holding ? [{...r,holding}] : [];
           }) : held.get(section) ?? [];
           const folds = holdings.length >= FOLD_AT;
@@ -544,7 +516,10 @@ export function BalanceStatement({ scope, portfolio, refreshing = false }: { sco
               .map((l) => (
                 <tr key={l.key} className="child-line sheet-child">
                   <td title={rowName(l) + about(l)}>
-                    {accountId && l.part === "kind" ? t(sheet.assets.find(x => x.key === l.key)!.section) : rowName(l)}
+                    {/* A loan's own row opens its register; group headings, totals, margin and parts of an account don't. */}
+                    {ls === sheet.debts && l.part === "whole" && scope.onOpenAccount && accountIn(view, l.accountId)?.loanCapable ? (
+                      <button className="link-button cell-link" title={t("Open in register")} onClick={() => scope.onOpenAccount!(l.accountId)}>{rowName(l)}</button>
+                    ) : accountId && l.part === "kind" ? sectionName(sheet.assets.find(x => x.key === l.key)!.section) : rowName(l)}
                     {about(l) && <span className="muted">{about(l)}</span>}
                     {subLine(l) && <small className="sub-line">{subLine(l)}</small>}
                   </td>
@@ -563,7 +538,7 @@ export function BalanceStatement({ scope, portfolio, refreshing = false }: { sco
       {row(totalLabel, sums.start, sums.end, "total-row")}
     </>
   );
-  const named = (some: Account[]) => list(some.map((a) => a.name));
+  const named = (ids: string[]) => list(ids.map(accountName));
   return (
     <>
       {/* Net worth leads; what is owed says what share of what is owned it is, as on Net worth. */}
@@ -625,7 +600,7 @@ export function BalanceStatement({ scope, portfolio, refreshing = false }: { sco
         title={t("Statement")}
         aside={
           <span className="muted">
-            {t("Net worth on {date}: {amount}", { date: formatDate(lastDay(last.month)), amount: fmt(net.end) })}
+            {t("Net worth on {date}: {amount}", { date: formatDate(lastDay(sheet.to)), amount: fmt(net.end) })}
           </span>
         }
       >
@@ -636,11 +611,11 @@ export function BalanceStatement({ scope, portfolio, refreshing = false }: { sco
               <tr>
                 <th>{t("Account")}{table.grip("label", "Account")}</th>
                 <th className="num">
-                  {formatDate(firstDay(first.month))}
+                  {formatDate(firstDay(sheet.from))}
                   {table.grip("value", "amount")}
                 </th>
                 <th className="num">
-                  {formatDate(lastDay(last.month))}
+                  {formatDate(lastDay(sheet.to))}
                   {table.grip("value", "amount")}
                 </th>
                 <th className="num">{t("Change")}{table.grip("value", "amount")}</th>
@@ -649,21 +624,21 @@ export function BalanceStatement({ scope, portfolio, refreshing = false }: { sco
               </tr>
             </thead>
             <tbody>
-              {part(t("Assets"), order, assetLines, t("Total assets"), sheet.totals.assets)}
-              {part(t("Liabilities (owed)"), DEBT_SECTIONS, sheet.debts, t("Total liabilities"), sheet.totals.debts)}
+              {part(t("Assets"), assetSections, assetLines, t("Total assets"), sheet.totals.assets)}
+              {part(t("Liabilities (owed)"), sheet.sections.debts, sheet.debts, t("Total liabilities"), sheet.totals.debts)}
               {row(t("Net worth"), net.start, net.end, "net-row")}
               {sheet.apart.length > 0 && (
                 <>
                   <SectionRow title={t("Not counted in net worth")} columns={6} />
                   {/* Under their own heading, not a group's: rows of their own. */}
                   {sheet.apart.map((l) => (
-                    <tr key={l.a.id}>
+                    <tr key={l.key}>
                       <td>
-                        {l.a.name} <span className="muted">· {t(l.section).toLowerCase()}</span>
+                        {accountName(l.accountId)} <span className="muted">· {sectionName(l.section).toLowerCase()}</span>
                       </td>
-                      <td className="num">{money(l.start)}</td>
+                      <td className="num">{amount(l.start)}</td>
                       <td className="num">{money(l.end)}</td>
-                      <td className="num">{money(l.end - l.start)}</td>
+                      <td className="num">{amount(l.start === null ? null : l.end - l.start)}</td>
                       <td className="num" />
                       <td aria-hidden />
                     </tr>
@@ -675,8 +650,8 @@ export function BalanceStatement({ scope, portfolio, refreshing = false }: { sco
         </ReportTable>
         <p className="help">
           {t("Balances at the start of {start} and the end of {end}. Set an account's type, or leave it out of net worth, in its settings.", {
-            start: monthName(first.month),
-            end: monthName(last.month),
+            start: monthName(sheet.from),
+            end: monthName(sheet.to),
           })}
           {sheet.crossed &&
             ` ${t("Accounts below zero count as owed and loans or cards above zero as owned, whatever their type.")}`}
@@ -692,29 +667,29 @@ export function BalanceStatement({ scope, portfolio, refreshing = false }: { sco
           </p>
         )}
         {/* Where an account's holdings are split by kind at one end only, what stocks and funds did together. */}
-        {mixed && !sheet.startUnknown.length && !sheet.unsplit.length && (
+        {sheet.stocksAndFunds !== null && (
           <p className="help">
-            {equityChange < 0
-              ? t("Stocks and funds together fell {amount}", { amount: money(-equityChange) })
-              : equityChange > 0
-                ? t("Stocks and funds together rose {amount}", { amount: money(equityChange) })
+            {sheet.stocksAndFunds < 0
+              ? t("Stocks and funds together fell {amount}", { amount: money(-sheet.stocksAndFunds) })
+              : sheet.stocksAndFunds > 0
+                ? t("Stocks and funds together rose {amount}", { amount: money(sheet.stocksAndFunds) })
                 : [t("Stocks"), t("Funds"), money(0)].join(" · ")}
           </p>
         )}
       </Panel>
-      {(changed || cash.rows.length > 0) && (
+      {(invested || cash.rows.length > 0) && (
         <div className="report-pair">
-          {changed && (
-            <Panel title={t("Investment change")} aside={<strong className={toned(trackedChange)}>{signed(trackedChange)}</strong>}>
+          {invested && (
+            <Panel title={t("Investment change")} aside={<strong className={toned(investedChange)}>{signed(investedChange)}</strong>}>
               {/* In the Performance report's words, which "View performance" opens on. */}
               <FigureRows
                 label={t("Investment change")}
                 rows={[
-                  { label: t("Start"), value: money(sum(tracked.map((x) => x.start))) },
-                  { label: t("Money put in"), value: signed(trackedPut) },
-                  { label: t("Gain"), value: signed(trackedGain), tone: toned(trackedGain) },
+                  { label: t("Start"), value: money(invested.start) },
+                  { label: t("Money put in"), value: signed(invested.put) },
+                  { label: t("Gain"), value: signed(invested.gain), tone: toned(invested.gain) },
                 ]}
-                total={{ label: t("End"), value: money(sum(tracked.map((x) => x.end))) }}
+                total={{ label: t("End"), value: money(invested.end) }}
               />
               {investmentNote.length > 0 && <p className="help report-note">{investmentNote.join(" ")}</p>}
               <p className="report-note">
@@ -723,7 +698,7 @@ export function BalanceStatement({ scope, portfolio, refreshing = false }: { sco
             </Panel>
           )}
           {cash.rows.length > 0 && (
-            <Panel title={t("Cash")} aside={<strong>{fmt(liquid)}</strong>}>
+            <Panel title={t("Cash")} aside={<strong>{fmt(onHand.liquid)}</strong>}>
               <FigureRows label={t("Cash")} rows={cash.rows} />
               {cash.covers && <p className="help report-note">{cash.covers}</p>}
             </Panel>
@@ -736,15 +711,16 @@ export function BalanceStatement({ scope, portfolio, refreshing = false }: { sco
 
 /** Each account's balance at the end of every month, a few at a time. */
 export function Balances({ scope }: { scope: Scope }) {
-  const { data, budget, accounts } = scope;
+  const { data, budget } = scope;
   const months = data.months.map((m) => m.month);
   const last = data.months[data.months.length - 1];
-  const eligible = budget.accounts.filter(
-    (a) =>
-      (!accounts.size || accounts.has(a.id)) &&
-      a.id in last.accounts &&
-      (!a.archived || data.months.some((m) => m.accounts[a.id])),
-  );
+  // The engine's range of each account the report is of, but closed ones with nothing in them.
+  const byId = new Map(budget.accounts.map((a) => [a.id, a]));
+  const ranges = data.accountsRange.filter((r) => !r.idle).flatMap((r) => {
+    const a = byId.get(r.accountId);
+    return a ? [{ ...r, a }] : [];
+  });
+  const eligible = ranges.map((r) => r.a);
   // Colours follow the account: each one keeps the colour it got when it was added to the chart.
   const [chosen, setChosen] = useState<Map<string, number>>(() => {
     const biggest = [...eligible]
@@ -766,12 +742,8 @@ export function Balances({ scope }: { scope: Scope }) {
       return next;
     });
   const values = (id: string) => data.months.map((m) => m.accounts[id] ?? 0);
-  const stats = eligible.map((a) => {
-    const v = values(a.id);
-    const start = data.openingAccounts?.[a.id] ?? v[0];
-    return { a, start, end: v[v.length - 1], low: Math.min(...v), high: Math.max(...v) };
-  });
-  const mover = [...stats].sort((x, y) => Math.abs(y.end - y.start) - Math.abs(x.end - x.start))[0];
+  const stats = ranges;
+  const mover = ranges.find((r) => r.accountId === data.biggestMover);
   const table = useReportColumns("balances", 5);
   return (
     <>
@@ -787,7 +759,7 @@ export function Balances({ scope }: { scope: Scope }) {
             label: t("Biggest change"),
             value: mover ? mover.a.name : "—",
             note: mover
-              ? t("{amount} since {month} began", { amount: signed(mover.end - mover.start), month: monthName(months[0]) })
+              ? t("{amount} since {month} began", { amount: signed(mover.change), month: monthName(months[0]) })
               : undefined,
           },
         ]}
@@ -854,7 +826,7 @@ export function Balances({ scope }: { scope: Scope }) {
                   </td>
                   <td className="num">{money(s.start)}</td>
                   <td className="num">{money(s.end)}</td>
-                  <td className={`num${s.end - s.start < 0 ? " negative" : ""}`}>{money(s.end - s.start)}</td>
+                  <td className={`num${s.change < 0 ? " negative" : ""}`}>{money(s.change)}</td>
                   <td className="num">{money(s.low)}</td>
                   <td className="num">{money(s.high)}</td>
                   <td aria-hidden />
@@ -874,12 +846,11 @@ export function AgeOfMoney({ scope }: { scope: Scope }) {
   const months = data.months.map((m) => m.month);
   const values = months.map((m) => data.ageOfMoneyByMonth?.[m] ?? null);
   const point = usePoint(months);
-  const known = values.filter((v): v is number => v !== null);
-  const firstKnown = known[0];
+  // The engine's: the change from the first month with a cash age to the last, and the extremes.
+  const { change, highest, lowest } = data.cashAge;
   const table = useReportColumns("age", 1);
   const days = (v: number | null | undefined) =>
     v === null || v === undefined ? "—" : tn(v, "{count} day", "{count} days");
-  const change = known.length > 1 ? known[known.length - 1] - firstKnown : 0;
   return (
     <>
       <Tiles
@@ -888,14 +859,14 @@ export function AgeOfMoney({ scope }: { scope: Scope }) {
           {
             label: t("Change"),
             value:
-              known.length > 1
+              change !== null
                 ? tn(Math.abs(change), "{change} days", "{change} days", { change: `${change >= 0 ? "+" : ""}${change}` })
                 : "—",
-            tone: known.length > 1 ? (known[known.length - 1] >= firstKnown ? "positive" : "negative") : undefined,
-            note: known.length > 1 ? t("over these months") : undefined,
+            tone: change !== null ? (change >= 0 ? "positive" : "negative") : undefined,
+            note: change !== null ? t("over these months") : undefined,
           },
-          { label: t("Highest"), value: known.length ? days(Math.max(...known)) : "—" },
-          { label: t("Lowest"), value: known.length ? days(Math.min(...known)) : "—" },
+          { label: t("Highest"), value: days(highest) },
+          { label: t("Lowest"), value: days(lowest) },
         ]}
       />
       <Panel title={t("Cash age at the end of each month")}>

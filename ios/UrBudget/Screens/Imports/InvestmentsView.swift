@@ -64,11 +64,7 @@ struct InvestmentsView: View {
     /// Accounts a broker fills, as the budget keeps them: all there is to show without a statement.
     private var filled: [JSON] { (store.budget?.rows(Investments.key) ?? []).filter { $0.text("source") == "ibkr" } }
 
-    private var targets: [JSON] {
-        var balances: [String: Int64] = [:]
-        for row in store.summary?.rows("accounts") ?? [] { balances[row.text("id")] = row.long("balance") }
-        return Investments.targets(store.budget ?? [:], balances: balances)
-    }
+    private var targets: [JSON] { Investments.targets(store.budget ?? [:], accounts: AccountsKeep.shared.latest(store)) }
 
     var body: some View {
         let targets = targets
@@ -126,6 +122,8 @@ struct InvestmentsView: View {
         .whenSlow(busy, $slow)
         .pageProgress(updating: status != nil && connection.slow)
         .loadPage("investments", version: statusReads, refresh: .everyVisit, into: $connection) { try await read(try await store.service("ibkr_status")) }
+        // Which tracking accounts a statement's account can fill: the engine's types say which are debts.
+        .task(id: store.version) { await AccountsKeep.shared.load(store) }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.xml, .text, .data]) { read($0) }
         .sheet(item: $deposits) { request in
             DepositsReview(request: request) { recheck() }
@@ -361,7 +359,7 @@ struct InvestmentsView: View {
                                 .font(.footnote).foregroundStyle(Color.secondary)
                         }
                         Spacer(minLength: 8)
-                        Text(money(held.long("total"), store.currency)).monospacedDigit().lineLimit(1).layoutPriority(1)
+                        Text(amounts: money(held.long("total"), store.currency)).monospacedDigit().lineLimit(1).layoutPriority(1)
                         unlinkMenu(id)
                     }
                 }
@@ -399,7 +397,7 @@ struct InvestmentsView: View {
                     Text(about).font(.footnote).foregroundStyle(Color.secondary)
                 }
                 Spacer(minLength: 8)
-                Text(money(account.long("value"), currency)).monospacedDigit().lineLimit(1).layoutPriority(1)
+                Text(amounts: money(account.long("value"), currency)).monospacedDigit().lineLimit(1).layoutPriority(1)
             }
             if linked.isEmpty {
                 Picker("Goes into", selection: Binding(get: { chosen }, set: { into[id] = $0 })) {
@@ -489,7 +487,7 @@ struct InvestmentsView: View {
         working = what
         error = nil
         Task {
-            do { try await work() } catch { self.error = BudgetStore.readable(error) }
+            do { try await work() } catch { self.error = error.localizedDescription }
             working = nil
         }
     }
@@ -505,7 +503,7 @@ struct InvestmentsView: View {
         do {
             return Connection(status: next, review: try await store.service("ibkr_review_compact"), reviewRevision: revision)
         } catch {
-            self.error = BudgetStore.readable(error)
+            self.error = error.localizedDescription
             return Connection(status: next)
         }
     }
@@ -567,7 +565,7 @@ struct InvestmentsView: View {
             let content = try await Task.detached(priority: .userInitiated) {
                 let file = try ImportFiles.read(url, limit: 32 * 1024 * 1024,
                                                 tooLarge: String(localized: "Choose a statement file smaller than 32 MB."))
-                return try ImportFiles.text(file.data)
+                return try ImportFiles.statement(file.data).text
             }.value
             try await show(try await store.service("ibkr_file", ["content": .string(content)]))
         }
@@ -584,7 +582,7 @@ struct InvestmentsView: View {
                 let fetched = try await store.service("ibkr_fetch")
                 update { $0.status = fetched }
             }
-            _ = try await store.service("ibkr_apply", ["links": .array(links)], changesBudget: true)
+            try await store.edit("ibkr_apply", ["links": .array(links)])
             let next = try await check()
             let current = try await store.service("ibkr_status")
             update { $0.status = current }
@@ -600,7 +598,7 @@ struct InvestmentsView: View {
 
     private func unlink(_ account: String) {
         run("unlink") {
-            try await store.editing { budget in Investments.unlink(&budget, account: account) }
+            try await store.committingWorkflow(["type": "unlinkHoldings", "accountId": .string(account)])
             if review != nil { _ = try await check() }
         }
     }
@@ -730,7 +728,7 @@ struct DepositsReview: View {
             summary = BankReview.summarize(prepared)
         } catch is CancellationError {
         } catch {
-            problem = BudgetStore.readable(error)
+            problem = error.localizedDescription
         }
     }
 
@@ -744,13 +742,12 @@ struct DepositsReview: View {
         Task {
             let choices = await Task.detached(priority: .userInitiated) { BankReview.choices(rows, selected, allowIdlessDuplicate: false) }.value
             do {
-                _ = try await store.service("ibkr_import", ["account": .string(account), "choices": choices, "expectedToken": .string(revision)],
-                                            changesBudget: true)
+                try await store.edit("ibkr_import", ["account": .string(account), "choices": choices, "expectedToken": .string(revision)])
                 store.showToast(String(localized: "\(count) deposits are in your budget.", locale: .app), undo: true)
                 onDone()
                 dismiss()
             } catch {
-                problem = BudgetStore.readable(error)
+                problem = error.localizedDescription
             }
             importing = false
         }

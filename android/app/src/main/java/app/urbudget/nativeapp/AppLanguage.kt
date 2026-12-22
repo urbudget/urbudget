@@ -96,4 +96,19 @@ object AppLanguage {
         if (format.language != "ar" || format.getUnicodeLocaleType("nu") == "latn") return
         Locale.setDefault(Locale.Category.FORMAT, Locale.Builder().setLocale(format).setUnicodeLocaleKeyword("nu", "latn").build())
     }
+
+    /**
+     * The locale a date picker draws in, as the iPhone's `Locale.app`: the app's [language] (its month
+     * and day names) with the [device]'s region (the first day of the week: Monday for a UK phone in
+     * English, Sunday for a Saudi one in Arabic, where the bare language would say Sunday and Saturday),
+     * the person's own first day of the week where they chose one (Android 14's regional preferences,
+     * the `fw` keyword), Western digits and the Gregorian calendar the budget's days are on.
+     */
+    fun calendarLocale(language: Locale, device: Locale): Locale = runCatching {
+        val builder = Locale.Builder().setLanguage(language.language).setScript(language.script)
+            .setRegion(device.country.ifEmpty { language.country })
+            .setUnicodeLocaleKeyword("ca", "gregory").setUnicodeLocaleKeyword("nu", "latn")
+        device.getUnicodeLocaleType("fw")?.let { day -> runCatching { builder.setUnicodeLocaleKeyword("fw", day) } }
+        builder.build()
+    }.getOrElse { Locale.Builder().setLocale(language).setUnicodeLocaleKeyword("nu", "latn").build() }
 }

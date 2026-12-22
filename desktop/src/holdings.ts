@@ -1,8 +1,9 @@
-import { invoke } from "@tauri-apps/api/core";
-import { change } from "./bridge";
+import { engineCall } from "./bridge";
+import { step, type Step } from "./steps";
 import { activeFormat } from "./format";
+import { amountsHidden, MASK } from "./privacy";
 import { ltr, msg, t } from "./i18n";
-import type { Budget, Holdings } from "./types";
+import type { Holdings } from "./types";
 
 /** One thing a file says an account holds: its figures as plain decimals, in the file's currency. */
 export type Position = {
@@ -49,10 +50,10 @@ export type Snapshot = {
 
 /** Holdings from a positions file or a value typed in (see ../crates/urbudget-core/src/investments.rs). */
 export const holdings = {
-  /** Reads a positions file's text: nothing changes. */
-  file: (content: string) => invoke<PositionsFile>("holdings_file", { content }),
+  /** Reads a positions file's text, as the engine's `holdingsFile` read does: nothing changes. */
+  file: (content: string) => engineCall<PositionsFile>("query_budget", { method: "holdingsFile", params: { content } }),
   /** Records what `account` holds on a day; its balance follows that value from then on. */
-  record: (budget: Budget, account: string, snapshot: Snapshot) => change(budget, "holdings_record", { account, snapshot }),
+  record: (account: string, snapshot: Snapshot): Step => step("holdingsRecord", { accountId: account, snapshot }),
 };
 
 /** A quantity or price as the source wrote it, to at most `places` decimals, in the budget's number format. */
@@ -121,7 +122,7 @@ export const decimal = (text: string) => {
   return `${parts[1]}${parts[2].replace(/\B(?=(\d{3})+(?!\d))/g, group)}${parts[3] ? mark + parts[3] : ""}`;
 };
 /** An amount in its own currency ("61,476.00 USD"), kept left to right in Arabic too. */
-export const inCurrency = (amount: string, currency: string) => ltr(`${decimal(amount)} ${currency}`);
+export const inCurrency = (amount: string, currency: string) => (amountsHidden() ? MASK : ltr(`${decimal(amount)} ${currency}`));
 /**
  * What a holding is worth in its own currency, where that says more than its value in the
  * budget's: nothing when it isn't known or is already in the budget's currency.

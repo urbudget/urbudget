@@ -2,12 +2,99 @@ name: Sync protocol validation
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '17 3 * * *'
   push:
     branches: [main]
-    paths: ["web/**", "crates/**", ".github/workflows/sync-v2.yml"]
+    paths:
+      # What these runs exercise: the sync engine and its runtime, the Worker's sync routes and
+      # schema, the scripts and this workflow. The schedule covers everything else nightly.
+      - "crates/Cargo.lock"
+      - "crates/urbudget-services/Cargo.toml"
+      - "crates/urbudget-services/src/cloud/**"
+      - "crates/urbudget-services/src/runtime.rs"
+      - "crates/urbudget-services/src/edit_history.rs"
+      - "crates/urbudget-services/src/library_api.rs"
+      - "crates/urbudget-services/examples/sync_qa.rs"
+      - "crates/urbudget-core/src/sync_*"
+      - "crates/urbudget-core/tests/historical*/**"
+      - "crates/urbudget-core/tests/historical_*.rs"
+      - "shared/fixtures/edit-results.json"
+      - "web/src/index.ts"
+      - "web/test/legacy-worker.ts"
+      - "crates/urbudget-core/src/ordered_edits.rs"
+      - "crates/urbudget-core/src/ordered_edits/**"
+      - "crates/urbudget-core/src/store.rs"
+      - "crates/urbudget-core/src/stored.rs"
+      - "crates/urbudget-core/src/stored/**"
+      - "crates/urbudget-core/src/budgets.rs"
+      - "crates/urbudget-core/src/format.rs"
+      - "crates/urbudget-core/src/commands.rs"
+      - "crates/urbudget-core/src/category_replace.rs"
+      - "crates/urbudget-core/src/schedules.rs"
+      - "crates/urbudget-core/src/split_identity.rs"
+      - "crates/urbudget-core/src/workflows.rs"
+      - "crates/urbudget-core/src/patch.rs"
+      - "crates/urbudget-core/src/posting_facts.rs"
+      - "docs/plans/2026-12-21-sync-architecture-audit/replay.*"
+      - "crates/urbudget-core/tests/sync_changes.rs"
+      - "crates/urbudget-sync-transport/**"
+      - "crates/urbudget-core/tests/atomic_operations.rs"
+      - "crates/urbudget-core/tests/ordered_*"
+      - "crates/urbudget-core/tests/ordered_edits/**"
+      - "web/src/sync.ts"
+      - "web/src/sync-v2/**"
+      - "web/src/env.ts"
+      - "web/test/sync-v2*.ts"
+      - "web/wrangler.sync-v2-local.jsonc"
+      - "web/migrations/**"
+      - "web/scripts/sync-v2-*.mjs"
+      - ".github/workflows/sync-v2.yml"
   pull_request:
     branches: [main]
-    paths: ["web/**", "crates/**", ".github/workflows/sync-v2.yml"]
+    paths:
+      # The same list as for pushes.
+      - "crates/Cargo.lock"
+      - "crates/urbudget-services/Cargo.toml"
+      - "crates/urbudget-services/src/cloud/**"
+      - "crates/urbudget-services/src/runtime.rs"
+      - "crates/urbudget-services/src/edit_history.rs"
+      - "crates/urbudget-services/src/library_api.rs"
+      - "crates/urbudget-services/examples/sync_qa.rs"
+      - "crates/urbudget-core/src/sync_*"
+      - "crates/urbudget-core/tests/historical*/**"
+      - "crates/urbudget-core/tests/historical_*.rs"
+      - "shared/fixtures/edit-results.json"
+      - "web/src/index.ts"
+      - "web/test/legacy-worker.ts"
+      - "crates/urbudget-core/src/ordered_edits.rs"
+      - "crates/urbudget-core/src/ordered_edits/**"
+      - "crates/urbudget-core/src/store.rs"
+      - "crates/urbudget-core/src/stored.rs"
+      - "crates/urbudget-core/src/stored/**"
+      - "crates/urbudget-core/src/budgets.rs"
+      - "crates/urbudget-core/src/format.rs"
+      - "crates/urbudget-core/src/commands.rs"
+      - "crates/urbudget-core/src/category_replace.rs"
+      - "crates/urbudget-core/src/schedules.rs"
+      - "crates/urbudget-core/src/split_identity.rs"
+      - "crates/urbudget-core/src/workflows.rs"
+      - "crates/urbudget-core/src/patch.rs"
+      - "crates/urbudget-core/src/posting_facts.rs"
+      - "docs/plans/2026-12-21-sync-architecture-audit/replay.*"
+      - "crates/urbudget-core/tests/sync_changes.rs"
+      - "crates/urbudget-sync-transport/**"
+      - "crates/urbudget-core/tests/atomic_operations.rs"
+      - "crates/urbudget-core/tests/ordered_*"
+      - "crates/urbudget-core/tests/ordered_edits/**"
+      - "web/src/sync.ts"
+      - "web/src/sync-v2/**"
+      - "web/src/env.ts"
+      - "web/test/sync-v2*.ts"
+      - "web/wrangler.sync-v2-local.jsonc"
+      - "web/migrations/**"
+      - "web/scripts/sync-v2-*.mjs"
+      - ".github/workflows/sync-v2.yml"
 
 permissions:
   contents: read
@@ -18,10 +105,19 @@ concurrency:
 
 jobs:
   protocol:
-    # The retained native process harness uses the Windows sync_qa executable.
-    # No Cloudflare token, production binding or remote Wrangler command is used.
-    runs-on: windows-latest
-    timeout-minutes: 40
+    # Exercise the same native runtime as each desktop host with isolated loopback data.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    # A cold Windows build plus the full matrix can exceed 40 minutes.
+    # Individual sync calls still use the limits in the test harness.
+    timeout-minutes: 90
+    defaults:
+      run:
+        # Stop on the first failed check in multi-command steps on every OS.
+        shell: bash
     env:
       WRANGLER_SEND_METRICS: "false"
     steps:
@@ -40,21 +136,91 @@ jobs:
       - name: Check the Worker before merge
         run: npm run check
         working-directory: web
+      # Use the desktop's feature set. Without keyring, Linux QA clients cannot persist
+      # the test credentials between launches and sync setup stops before any edits.
+      - name: Install the Linux keyring build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libdbus-1-dev pkg-config
       - name: Build independent native clients
-        run: cargo build --locked --manifest-path crates/Cargo.toml -p urbudget-services --example sync_qa
+        run: cargo build --locked --manifest-path crates/Cargo.toml -p urbudget-services --example sync_qa --features keyring
+      - name: Verify writer registration, field changes and split identity
+        shell: bash
+        run: |
+          cargo test --locked --manifest-path crates/Cargo.toml -p urbudget-core --lib commands::tests
+          cargo test --locked --manifest-path crates/Cargo.toml -p urbudget-core --test sync_changes
+          cargo test --locked --manifest-path crates/Cargo.toml -p urbudget-core --test ordered_storage --test ordered_edits --test atomic_operations
+          cargo test --locked --manifest-path crates/Cargo.toml -p urbudget-sync-transport
+          deps=$(cargo tree --locked --manifest-path crates/Cargo.toml -p urbudget-sync-transport --prefix none)
+          if grep -Eq '^urbudget-(core|services) ' <<< "$deps"; then
+            echo "Transport must remain independent of the budget engine"
+            exit 1
+          fi
+      - name: Verify local sync diagnostics and privacy
+        run: node --test web/scripts/sync-v2-state.test.mjs
+      - name: Verify ordered edits on all delivery paths
+        run: |
+          node web/scripts/sync-v2-checks.mjs --ordered
+          node web/scripts/sync-v2-checks.mjs --ordered --live-off
+          node web/scripts/sync-v2-checks.mjs --actions
+          node web/scripts/sync-v2-checks.mjs --actions --live-off
+          node web/scripts/sync-v2-checks.mjs --atomic
+          node web/scripts/sync-v2-checks.mjs --atomic --live-off
+          node web/scripts/sync-v2-checks.mjs --atomic --compat
+          node web/scripts/sync-v2-checks.mjs --structural
+          node web/scripts/sync-v2-checks.mjs --structural --live-off
+          node web/scripts/sync-v2-checks.mjs --structural --snapshot-live
+          node web/scripts/sync-v2-checks.mjs --structural --compat
+          node web/scripts/sync-v2-checks.mjs --structural --execution
+          node web/scripts/sync-v2-checks.mjs --structural --execution --live-off
+          node web/scripts/sync-v2-checks.mjs --structural --execution --snapshot-live
+          node web/scripts/sync-v2-checks.mjs --structural --execution --compat
+          node web/scripts/sync-v2-checks.mjs --structural --decisions
+          node web/scripts/sync-v2-checks.mjs --structural --decisions --live-off
+          node web/scripts/sync-v2-checks.mjs --structural --decisions --snapshot-live
+          node web/scripts/sync-v2-checks.mjs --structural --decisions --compat
+      - name: Verify bank claims are independent of page cuts
+        shell: bash
+        run: sh docs/plans/2026-12-21-sync-architecture-audit/replay.sh
+      - name: Check the release writer, pause, rotation and encrypted conversion with retained trash
+        run: |
+          node web/scripts/sync-v2-checks.mjs --only PAUSE,WIRE
+          node web/scripts/sync-v2-checks.mjs --only LEGACY-NINE
       - name: Verify real local D1 and R2 migration and fault semantics
         run: node scripts/sync-v2-protocol.mjs
         working-directory: web
-      - name: Exercise independent clients and concurrent stress
-        run: node scripts/sync-v2-instances.mjs --rounds 300
+      - name: Verify automatic delivery over real loopback WebSockets
+        run: node scripts/sync-v2-instances.mjs --live
         working-directory: web
-      - name: Exercise legacy native upgrade and returning old devices
+      - name: Verify automatic ledger merges, receipt recovery and publication pacing
+        run: |
+          node scripts/sync-v2-checks.mjs --only FIELD-MERGE,FACTS,FACTS-REBASE
+          node scripts/sync-v2-checks.mjs --only FIELD-MERGE,FACTS,FACTS-REBASE --live-off
+          node scripts/sync-v2-instances.mjs --preflight
+          node scripts/sync-v2-instances.mjs --preflight --live-off
+          node scripts/sync-v2-instances.mjs --batch
+          node scripts/sync-v2-instances.mjs --batch --slow-saves
+        working-directory: web
+      - name: Verify HTTP recovery with observation-only sockets and with sockets disabled
+        run: |
+          node scripts/sync-v2-instances.mjs --shadow
+          node scripts/sync-v2-instances.mjs --live-off
+        working-directory: web
+      - name: Verify device approval, recovery and key reset
+        run: node scripts/sync-v2-approval.mjs
+        working-directory: web
+      - name: Exercise independent clients and concurrent stress
+        run: node scripts/sync-v2-instances.mjs --rounds 300 --large-transactions 50000
+        working-directory: web
+      # Protocol 1's data comes from the test writer (cloud::legacy): the apps no longer sync there.
+      - name: Exercise the move from protocol 1 and returning old devices
         run: node scripts/sync-v2-instances.mjs --legacy
         working-directory: web
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: sync-v2-synthetic-traces
+          name: sync-v2-synthetic-traces-${{ matrix.os }}
           retention-days: 7
           if-no-files-found: ignore
           path: crates/target/sync-v2-instances/*/trace.json

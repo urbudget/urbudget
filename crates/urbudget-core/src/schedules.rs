@@ -50,6 +50,9 @@ impl UpcomingIndex {
         let mut months = BTreeMap::<String, HashMap<String, Upcoming>>::new();
         let mut month_totals = HashMap::<String, i128>::new();
         let mut occurrences = 0usize;
+        // An occurrence already entered (posted early, before the schedule moved on) is no longer
+        // to come: the entry itself counts, once.
+        let posted: HashSet<(&str, &str)> = posted_occurrences(b).collect();
         for s in read(b)?.into_iter().filter(|s| !s.paused) {
             let mut next_date = s.next_date.clone();
             let mut count = 0;
@@ -67,7 +70,7 @@ impl UpcomingIndex {
                 if count > 10000 {
                     return Err(t!("Schedule history exceeds 10,000 occurrences."));
                 }
-                if month >= from {
+                if month >= from && !posted.contains(&(s.id.as_str(), due.as_str())) {
                     if obligations.is_none() {
                         let mut per_occurrence = HashMap::<String, i64>::new();
                         let account = *accounts
@@ -182,6 +185,17 @@ impl UpcomingIndex {
         Ok(Self { months })
     }
 
+    /// Each category's scheduled amounts over the months from `from` up to, not including, `before`.
+    pub fn amounts_between(&self, from: &str, before: &str) -> HashMap<String, i64> {
+        let mut out = HashMap::new();
+        for (_, items) in self.months.range(from.to_owned()..before.to_owned()) {
+            for (id, item) in items {
+                *out.entry(id.clone()).or_insert(0i64) += item.amount;
+            }
+        }
+        out
+    }
+
     pub fn amounts(&self, month: &str) -> HashMap<String, i64> {
         self.months
             .get(month)
@@ -206,6 +220,12 @@ pub struct Schedule {
 }
 pub fn read(b: &Budget) -> Result<Vec<Schedule>, String> {
     let Some(value) = b.extra.get("schedules") else { return Ok(vec![]); };
+    within_limits(value)?;
+    // Deserialize from the borrowed JSON: do not clone the full template tree first.
+    Vec::<Schedule>::deserialize(value).map_err(|e| t!("Invalid schedules: {error}", error = e))
+}
+/// The size `schedules` may have, checked before its records are read.
+pub(crate) fn within_limits(value: &Value) -> Result<(), String> {
     if value.as_array().is_some_and(|rows| rows.len() > MAX_SCHEDULES) {
         return Err(t!("This budget exceeds the supported limit of 2,000 schedules."));
     }
@@ -213,8 +233,7 @@ pub fn read(b: &Budget) -> Result<Vec<Schedule>, String> {
         row.pointer("/transaction/splits").and_then(Value::as_array).is_some_and(|splits| splits.len() > 100))) {
         return Err(t!("A scheduled transaction exceeds the supported limit of 100 splits."));
     }
-    // Deserialize from the borrowed JSON: do not clone the full template tree first.
-    Vec::<Schedule>::deserialize(value).map_err(|e| t!("Invalid schedules: {error}", error = e))
+    Ok(())
 }
 fn date(s: &str) -> Result<NaiveDate, String> {
     if s.len() != 10 {
@@ -280,6 +299,22 @@ pub fn next(current: &str, anchor: &str, frequency: &str) -> Result<Option<Strin
     date(&result)?;
     Ok(Some(result))
 }
+/// The dates after `next_date` that a schedule repeating `frequency` from `anchor` comes on, up to
+/// `count` of them, by `next` (the schedule editor's "Then … and on."). Needs no budget. None for
+/// a one-time schedule, a frequency this engine doesn't know or a date that doesn't read.
+pub fn following(next_date: &str, anchor: &str, frequency: &str, count: usize) -> Vec<String> {
+    let mut dates: Vec<String> = vec![];
+    let mut current = next_date.to_owned();
+    while dates.len() < count {
+        match next(&current, anchor, frequency) {
+            Ok(Some(after)) if after > current => current = after,
+            _ => break,
+        }
+        dates.push(current.clone());
+    }
+    dates
+}
+
 pub fn validate_schedules(b: &Budget) -> Result<(), String> {
     let mut ids = HashSet::new();
     let accounts: HashMap<_, _> = b.accounts.iter().map(|a| (a.id.as_str(), a)).collect();
@@ -334,14 +369,28 @@ pub fn validate_schedules(b: &Budget) -> Result<(), String> {
 pub fn occurrence(s: &Schedule, due: &str, date: &str) -> Transaction {
     let mut t = s.transaction.clone();
     // A new occurrence is a new payment, even when its template came from an imported one.
+    t.extra.remove(crate::posting_facts::KEY);
     t.extra.remove("bankImportIds");
+    t.extra.remove("bankImportRows");
     t.extra.remove("bankImportMatches");
     t.id = format!("scheduled:{}:{due}", s.id);
     t.date = date.to_string();
     t.status = Cleared::Uncleared;
     t.transfer_status = t.transfer_account_id.as_ref().map(|_| Cleared::Uncleared);
+    let split = t.splits.len() > 1;
     for part in &mut t.splits {
         part.extra.remove("bankImportIds");
+        // A plain, single purchase line has no corresponding receiving leg.
+        if !split && crate::ledger::transfer(part).is_none() {
+            part.extra.remove(crate::split_identity::LEG);
+        }
+        // A leg is scoped by transaction ID. Two devices posting the
+        // same occurrence must agree on its template line identities.
+        for key in ["loanAllocations", "loanCharge"] {
+            if part.extra.contains_key(key) {
+                part.extra.remove(key);
+            }
+        }
         if crate::ledger::transfer(part).is_some() {
             part.extra
                 .insert("transferStatus".into(), json!("uncleared"));
@@ -377,15 +426,28 @@ pub fn apply(
     let mut schedules = read(b)?;
     let mut posted = vec![];
     let existing: HashSet<_> = b.transactions.iter().map(|t| t.id.as_str()).collect();
+    let entered: HashSet<_> = posted_occurrences(b).collect();
     let mut split_count: usize = b.transactions.iter().map(|t| t.splits.len()).sum();
     let mut ledger_entries: usize = b.transactions.iter().map(|t|
         if t.splits.iter().any(|s| crate::ledger::transfer(s).is_some()) { t.splits.len() } else { 1 }).sum();
     let mut occurrences = 0usize;
     let now = stamp_now();
     let asked = selected.is_some() || only.is_some();
+    let index = crate::subcategories::Index::new(b);
+    let lines = crate::subcategories::Lines::new(b);
+    // A plan-linked schedule posts only what its occurrence still holds, read again with what this
+    // call has entered so far (`loan_writes::linked_occurrence`).
+    let mut work: Option<Budget> = None;
+    let linked_ids = crate::loan_writes::linked_schedules(b);
     for s in &mut schedules {
         if selected.is_some_and(|id| id != s.id) || only.is_some_and(|id| id != s.id) || (!asked && s.paused) {
             continue;
+        }
+        let linked = linked_ids.contains(&s.id);
+        if linked && work.is_none() {
+            let mut copy = b.clone();
+            copy.transactions.extend(posted.iter().cloned());
+            work = Some(copy);
         }
         let mut iterations = 0;
         while let Some(due) = s.next_date.clone() {
@@ -400,8 +462,35 @@ pub fn apply(
             if iterations > 10000 {
                 return Err(t!("More than 10,000 occurrences are due. Adjust the schedule’s next date first."));
             }
-            if !skip {
-                let mut t = occurrence(s, &due, if selected.is_some() { through } else { &due });
+            if !skip && !entered.contains(&(s.id.as_str(), due.as_str())) {
+                let date = if selected.is_some() { through } else { &due };
+                let mut t = occurrence(s, &due, date);
+                if let Some(current) = work.as_ref().filter(|_| linked) {
+                    let automatic = (!asked).then_some(through);
+                    match crate::loan_writes::linked_occurrence(current, s, &due, date, crate::loan_writes::Portion::Residual, automatic) {
+                        crate::loan_writes::Linked::Full => {}
+                        crate::loan_writes::Linked::Post(residual) => t = residual,
+                        crate::loan_writes::Linked::Covered => {
+                            s.next_date = next(&due, &s.anchor_date, &s.frequency)?;
+                            if selected.is_some() {
+                                break;
+                            }
+                            continue;
+                        }
+                        // A question about the installment is open: the schedule waits at this occurrence.
+                        crate::loan_writes::Linked::Hold => break,
+                        // The person's own Enter says why nothing can be entered; catch-up waits.
+                        crate::loan_writes::Linked::Unreadable(e) if asked => return Err(e),
+                        crate::loan_writes::Linked::Unreadable(_) => break,
+                        crate::loan_writes::Linked::PaidOff => {
+                            s.paused = true;
+                            s.extra.insert(crate::loan_records::keys::LOAN_PAUSE_REASON.into(), json!("payoff"));
+                            break;
+                        }
+                    }
+                }
+                // A child that no longer holds stays off the new entry; an archived one recurs.
+                crate::subcategories::keep_valid(&index, &lines, &mut t);
                 t.set_created_at(&now);
                 if !existing.contains(t.id.as_str()) {
                     split_count = split_count.saturating_add(t.splits.len());
@@ -409,6 +498,9 @@ pub fn apply(
                     if b.transactions.len() + posted.len() >= 200_000
                         || split_count > MAX_TRANSACTION_SPLITS || ledger_entries > MAX_LEDGER_ENTRIES {
                         return Err(t!("Posting these schedules would exceed the supported transaction size. Adjust the schedules' next dates first."));
+                    }
+                    if let Some(current) = work.as_mut() {
+                        current.transactions.push(t.clone());
                     }
                     posted.push(t);
                 }
@@ -425,9 +517,38 @@ pub fn apply(
     crate::loans::apply_new_payments(b, &ids)?;
     // A one-time schedule is done once it's entered or skipped: it leaves nothing to schedule.
     schedules.retain(|s| s.next_date.is_some());
-    b.extra.insert("schedules".into(), json!(schedules));
-    validate(b)?;
+    crate::stored::save_read(b, &schedules);
+    crate::financial::local(b, None)?;
     Ok(count)
+}
+
+/// Include settled occurrences that a Fresh Start folded into opening balances.
+/// There may still be an earlier *unposted* occurrence before one of these.
+pub(crate) fn posted_occurrences(b: &Budget) -> impl Iterator<Item = (&str, &str)> {
+    b.transactions.iter().filter_map(posted_occurrence)
+        .chain(crate::fresh_start::posted_occurrences(b))
+}
+
+/// Bank imports retain their bank ID when matched to a scheduled occurrence.
+/// Older posted entries can also be identified by their generated transaction ID.
+pub(crate) fn posted_occurrence(row: &Transaction) -> Option<(&str, &str)> {
+    match (row.extra.get("scheduleId").and_then(Value::as_str), row.extra.get("scheduledDate").and_then(Value::as_str)) {
+        (Some(id), Some(date)) => Some((id, date)),
+        _ => row.id.strip_prefix("scheduled:")?.rsplit_once(':'),
+    }
+}
+
+/// A one-time entry keeps its request identity even after the template leaves the budget.
+/// Older schedules used the transaction ID directly, or its bounded form for long IDs.
+pub(crate) fn from_future_request(row: &Transaction, id: &str) -> bool {
+    let Some(schedule) = row.extra.get("scheduleId").and_then(Value::as_str) else { return false };
+    // A bank-linked occurrence keeps its bank transaction ID. Its schedule
+    // identity still names the original request, including bounded long IDs.
+    if !row.id.starts_with("scheduled:") && !row.extra.contains_key("scheduledDate") { return false }
+    if id.len() <= 64 { return schedule == id }
+    let base = future_schedule_id(id, 0);
+    schedule == base || schedule.strip_prefix(&base).and_then(|s| s.strip_prefix(':'))
+        .is_some_and(|n| n.parse::<u32>().is_ok())
 }
 
 /// Keep long transaction IDs within the existing schedule limit without truncating their
@@ -442,28 +563,53 @@ fn future_schedule_id(transaction_id: &str, attempt: u32) -> String {
     if attempt == 0 { base } else { format!("{base}:{attempt}") }
 }
 
+/// Whether `schedule_future` moves `t` to a one-time schedule: entered by hand for a day after
+/// `through`, still uncleared, and neither imported, an entered occurrence nor a loan charge.
+fn movable(t: &Transaction, through: &str, ids: &HashSet<String>, templates: &HashSet<String>) -> bool {
+    let uncleared = t.status == Cleared::Uncleared
+        && t.transfer_status.is_none_or(|s| s == Cleared::Uncleared)
+        && t.splits.iter().all(|s| {
+            crate::ledger::transfer(s).is_none() || crate::ledger::status(s) == Cleared::Uncleared
+        });
+    t.date.as_str() > through && uncleared
+        && !t.extra.contains_key("bankImportIds") && !t.extra.contains_key("source")
+        && !t.id.starts_with("scheduled:") && !crate::loan_charges::is_charge(t)
+        && !ids.contains(&t.id) && (t.id.len() <= 64 || !templates.contains(&t.id))
+}
+
+/// Whether saving `t` with `through` as today makes it a one-time schedule rather than a ledger
+/// entry (`schedule_future`). Decided before anything is posted for it: a loan payment that
+/// becomes a schedule posts its charge when it is entered, never before.
+pub fn becomes_schedule(b: &Budget, t: &Transaction, through: &str) -> bool {
+    if t.date.as_str() <= through {
+        return false;
+    }
+    let schedules = read(b).unwrap_or_default();
+    let ids: HashSet<_> = schedules.iter().map(|s| s.id.clone()).collect();
+    let templates: HashSet<_> = schedules.iter().map(|s| s.transaction.id.clone()).collect();
+    movable(t, through, &ids, &templates)
+}
+
 /// A transaction dated after `through` is a scheduled transaction: each one entered by hand
 /// becomes a one-time schedule, entered on its date like any other, and leaves the ledger until
-/// then. Imported ones (a bank's or YNAB's), ones already cleared, loan interest and entered
+/// then. Imported ones (a bank's or YNAB's), ones already cleared, loan charges and entered
 /// occurrences stay as they are. Returns how many moved.
 pub fn schedule_future(b: &mut Budget, through: &str) -> Result<usize, String> {
+    schedule_future_matching(b, through, |_| true)
+}
+
+/// `schedule_future` for the one transaction `id` (Record payment for a later day).
+pub fn schedule_future_one(b: &mut Budget, through: &str, id: &str) -> Result<usize, String> {
+    schedule_future_matching(b, through, |t| t.id == id)
+}
+
+fn schedule_future_matching(b: &mut Budget, through: &str, chosen: impl Fn(&Transaction) -> bool) -> Result<usize, String> {
     date(through)?;
-    let uncleared = |t: &Transaction| {
-        t.status == Cleared::Uncleared
-            && t.transfer_status.is_none_or(|s| s == Cleared::Uncleared)
-            && t.splits.iter().all(|s| {
-                crate::ledger::transfer(s).is_none()
-                    || crate::ledger::status(s) == Cleared::Uncleared
-            })
-    };
     let mut schedules = read(b)?;
     let mut scheduled_ids: HashSet<_> = schedules.iter().map(|s| s.id.clone()).collect();
     let mut templates: HashSet<_> = schedules.iter().map(|s| s.transaction.id.clone()).collect();
     let movable = |t: &Transaction, ids: &HashSet<String>, templates: &HashSet<String>| {
-        t.date.as_str() > through && uncleared(t)
-            && !t.extra.contains_key("bankImportIds") && !t.extra.contains_key("source")
-            && !t.id.starts_with("scheduled:") && !crate::fresh_start::is_interest(t)
-            && !ids.contains(&t.id) && (t.id.len() <= 64 || !templates.contains(&t.id))
+        chosen(t) && movable(t, through, ids, templates)
     };
     // Preflight before taking any ledger records: a rejected conversion leaves the
     // caller's budget intact and never builds/serializes an oversized schedule tree.
@@ -511,7 +657,7 @@ pub fn schedule_future(b: &mut Budget, through: &str) -> Result<usize, String> {
     }
     b.transactions = kept;
     if moved > 0 {
-        b.extra.insert("schedules".into(), json!(schedules));
+        crate::stored::save_read(b, &schedules);
         validate_schedules(b)?;
         validate(b)?;
     }
@@ -658,6 +804,85 @@ pub fn from_ynab(source: &Value, b: &Budget) -> Result<Vec<Schedule>, String> {
     }
     Ok(out)
 }
+/// One account's scheduled money in a `schedulesSummary` window: a transfer is going out of one
+/// account and coming in to the other.
+#[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountScheduled {
+    pub account_id: String,
+    /// The open occurrences that touch the account, as `SchedulesSummary::due` counts them: a
+    /// transfer is due in both of its accounts.
+    pub due: usize,
+    /// Positive amounts: what comes in, and what goes out.
+    pub coming_in: i64,
+    pub going_out: i64,
+}
+
+/// `schedulesSummary`: the Scheduled page's and the register's figures for the days from `today`
+/// through `through` (`today` + `days`, 30 by default).
+#[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SchedulesSummary {
+    pub today: String,
+    pub through: String,
+    /// Schedules still to come (with a next date), not paused and paused.
+    pub active: usize,
+    pub paused: usize,
+    /// Occurrences of the active schedules due through `through` and not entered yet, every one
+    /// in the window (not only each schedule's next date) and earlier missed ones too; what of them
+    /// is still to come, out and in, by the template's sign (positive amounts). A loan payment
+    /// counts what its payments have not covered yet.
+    pub due: usize,
+    pub going_out: i64,
+    pub coming_in: i64,
+    /// The same by account, in the budget's account order, for accounts with any.
+    pub accounts: Vec<AccountScheduled>,
+    /// Some schedule couldn't be followed through the window (`occurrences::Occurrences`).
+    pub incomplete: bool,
+}
+
+/// `schedulesSummary` from `today` ("YYYY-MM-DD") for `days` days.
+pub fn summary(b: &Budget, today: &str, days: Option<u32>) -> Result<SchedulesSummary, String> {
+    let start = date(today)?;
+    let through = start.checked_add_signed(Duration::days(i64::from(days.unwrap_or(30).min(3660))))
+        .ok_or_else(|| t!("Schedule exceeds date range"))?.to_string();
+    let schedules = read(b)?;
+    let upcoming = schedules.iter().filter(|s| s.next_date.as_deref().is_some_and(|d| !d.is_empty()));
+    let paused = upcoming.clone().filter(|s| s.paused).count();
+    let active = upcoming.count() - paused;
+    let context = crate::calendar::CalculationContext::new(&today[..7], today)?;
+    let found = crate::occurrences::read(b, &context, &through)?;
+    let mut out = SchedulesSummary { today: today.to_owned(), through, active, paused, incomplete: found.incomplete, ..Default::default() };
+    let mut by_account: HashMap<String, AccountScheduled> = HashMap::new();
+    let mut add = |account: &str, signed: i64, count: usize| {
+        let entry = by_account.entry(account.to_owned()).or_insert_with(|| AccountScheduled { account_id: account.to_owned(), ..Default::default() });
+        entry.due += count;
+        if signed > 0 { entry.coming_in += signed } else { entry.going_out -= signed }
+    };
+    let templates: HashMap<&str, &Schedule> = schedules.iter().map(|s| (s.id.as_str(), s)).collect();
+    // Each still-open occurrence: (schedule, how many, remaining magnitude, inflow).
+    let mut open: Vec<(&Schedule, usize, i64, bool)> = vec![];
+    for item in found.items.iter().filter(|i| i.source != crate::occurrences::Source::LoanPlan && i.remaining > 0) {
+        if let crate::occurrences::Key::Schedule { schedule_id, .. } = &item.key {
+            if let Some(s) = templates.get(schedule_id.as_str()) { open.push((s, 1, item.remaining, item.amount > 0)); }
+        }
+    }
+    for group in found.arrears.iter().filter(|a| a.total > 0) {
+        if let Some(s) = group.schedule_id.as_deref().and_then(|id| templates.get(id)) { open.push((s, group.count, group.total, group.inflow)); }
+    }
+    for (s, count, remaining, inflow) in open {
+        out.due += count;
+        let signed = if inflow { remaining } else { -remaining };
+        if inflow { out.coming_in += remaining } else { out.going_out += remaining }
+        add(&s.transaction.account_id, signed, count);
+        if let Some(other) = s.transaction.transfer_account_id.as_deref().filter(|o| !o.is_empty()) {
+            add(other, -signed, count);
+        }
+    }
+    out.accounts = b.accounts.iter().filter_map(|a| by_account.remove(&a.id)).collect();
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -678,6 +903,34 @@ mod tests {
         validate(&b).unwrap();
         assert!(upcoming(&b, "2026-10").unwrap_err().contains("safe numeric range"));
         assert!(calculate(&b, "2026-10").unwrap_err().contains("safe numeric range"));
+    }
+
+    #[test]
+    fn the_dates_after_the_next_come_from_the_engines_rule() {
+        let after = |from: &str, anchor: &str, frequency: &str| following(from, anchor, frequency, 1).pop();
+        // Month ends, leap days and long gaps keep the anchor's day where the month has it.
+        assert_eq!(after("2026-01-31", "2026-01-31", "monthly").as_deref(), Some("2026-02-28"));
+        assert_eq!(after("2026-02-28", "2026-01-31", "monthly").as_deref(), Some("2026-03-31"));
+        assert_eq!(after("2024-02-29", "2024-02-29", "yearly").as_deref(), Some("2025-02-28"));
+        assert_eq!(after("2026-11-15", "2026-11-15", "every3Months").as_deref(), Some("2027-02-15"));
+        assert_eq!(after("2026-10-21", "2026-10-21", "everyOtherYear").as_deref(), Some("2028-10-21"));
+        // Twice a month: the anchor's day and fifteen days on, the second at most the month's end.
+        assert_eq!(after("2026-01-05", "2026-01-05", "twiceAMonth").as_deref(), Some("2026-01-20"));
+        assert_eq!(after("2026-01-20", "2026-01-20", "twiceAMonth").as_deref(), Some("2026-02-05"));
+        assert_eq!(after("2026-01-31", "2026-01-31", "twiceAMonth").as_deref(), Some("2026-02-01"));
+        assert_eq!(after("2026-02-15", "2026-01-15", "twiceAMonth").as_deref(), Some("2026-02-28"));
+        assert_eq!(after("2026-02-28", "2026-01-15", "twiceAMonth").as_deref(), Some("2026-03-15"));
+        // Days and weeks.
+        assert_eq!(after("2026-12-31", "2026-12-31", "daily").as_deref(), Some("2027-01-01"));
+        assert_eq!(after("2026-10-21", "2026-10-21", "weekly").as_deref(), Some("2026-10-28"));
+        assert_eq!(after("2026-10-21", "2026-10-21", "every4Weeks").as_deref(), Some("2026-11-18"));
+        // Once, a frequency it doesn't know, or a date that doesn't read: nothing after.
+        assert_eq!(after("2026-10-21", "2026-10-21", "never"), None);
+        assert_eq!(after("2026-10-21", "2026-10-21", "fortnightly"), None);
+        assert_eq!(after("2026-02-30", "2026-02-01", "monthly"), None);
+        assert_eq!(following("2026-01-31", "2026-01-31", "monthly", 3), ["2026-02-28", "2026-03-31", "2026-04-30"]);
+        assert!(following("2026-01-31", "2026-01-31", "never", 3).is_empty());
+        assert!(following("9999-12-01", "9999-12-01", "monthly", 3).is_empty(), "past the last date there is none");
     }
 
     #[test]
@@ -818,6 +1071,8 @@ mod tests {
     #[test]
     fn scheduled_occurrences_drop_imported_match_metadata_on_both_sides() {
         let mut t = crate::domain::tests::purchase();
+        t.extra.insert(crate::posting_facts::KEY.into(), json!([]));
+        t.splits[0].extra.insert("legId".into(), json!("lg-template"));
         t.extra.insert("bankImportIds".into(), json!(["old-source", "old-destination"]));
         t.extra.insert("bankImportMatches".into(), json!({"card":"old-source"}));
         t.splits[0].category_id = None;
@@ -826,6 +1081,8 @@ mod tests {
         let mut b = scheduled(t);
         apply(&mut b, "2026-10-01", None, None, false).unwrap();
         let entered = &b.transactions[0];
+        assert!(!entered.extra.contains_key(crate::posting_facts::KEY));
+        assert_eq!(entered.splits[0].extra["legId"],"lg-template");
         assert!(!entered.extra.contains_key("bankImportIds") && !entered.extra.contains_key("bankImportMatches"));
         assert!(!entered.splits[0].extra.contains_key("bankImportIds"));
         let incoming = |amount| crate::bank_import::BankTransaction {
@@ -1125,6 +1382,26 @@ mod tests {
         assert!(read(&b).unwrap().is_empty());
         let entered = b.transactions.last().unwrap();
         assert_eq!((entered.id.as_str(), entered.date.as_str()), ("scheduled:ahead:2026-10-24", "2026-10-24"));
+    }
+
+    #[test]
+    fn save_transaction_through_schedules_a_future_entry_but_not_one_sharing_a_schedule_id() {
+        let save = |b: Budget, t: Transaction| crate::commands::apply(b, "saveTransaction",
+            &json!({"transaction": t, "through": "2026-10-19"})).unwrap().budget;
+        // Saved for a later day, it waits as a one-time schedule, not in the register.
+        let ahead = save(cash_budget(vec![]), spend("ahead", "2026-10-24"));
+        assert!(ahead.transactions.is_empty());
+        let s = &read(&ahead).unwrap()[0];
+        assert_eq!((s.id.as_str(), s.frequency.as_str(), s.next_date.as_deref()), ("ahead", "never", Some("2026-10-24")));
+        // An entry that shares its id with a repeating schedule (as one saved with a repeat is)
+        // stays in the register when it's moved ahead, and the schedule is left as it was.
+        let mut b = cash_budget(vec![spend("rent", "2026-10-10")]);
+        let rent = Schedule { extra: Default::default(), id: "rent".into(), next_date: Some("2026-11-10".into()),
+            anchor_date: "2026-10-10".into(), frequency: "monthly".into(), paused: false, transaction: spend("rent", "2026-11-10") };
+        b.extra.insert("schedules".into(), json!([rent]));
+        let moved = save(b.clone(), spend("rent", "2026-10-25"));
+        assert_eq!(moved.transactions.iter().map(|t| (t.id.as_str(), t.date.as_str())).collect::<Vec<_>>(), [("rent", "2026-10-25")]);
+        assert_eq!(moved.extra["schedules"], b.extra["schedules"]);
     }
 
     #[test]

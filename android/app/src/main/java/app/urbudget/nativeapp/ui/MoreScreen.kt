@@ -12,6 +12,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.saveable.rememberSaveable
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -19,7 +22,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.testTag
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import app.urbudget.nativeapp.Uncategorized
 import app.urbudget.nativeapp.AppLanguage
@@ -30,8 +33,10 @@ import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.Money
 import app.urbudget.nativeapp.NativePreferences
 import app.urbudget.nativeapp.ScheduleSummary
-import app.urbudget.nativeapp.scheduleSummary
 import app.urbudget.nativeapp.upcomingSchedules
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.time.LocalDate
 import java.util.UUID
@@ -39,11 +44,11 @@ import java.util.UUID
 /** The pages More leads to: cards of rows, as Settings and Payees are on the desktop's phone layout. */
 @Composable
 internal fun MoreScreen(page: String, navigate: (String) -> Unit, budget: JSONObject, vm: BudgetViewModel,
-                        importFile: () -> Unit, exportFile: () -> Unit, restore: (() -> Unit)?, edit: (String, JSONObject?) -> Unit) {
+                        importFile: () -> Unit, exportFile: () -> Unit, edit: (String, JSONObject?) -> Unit) {
     when (page) {
         "Scheduled" -> SchedulesPage(budget, vm, edit)
         "Payees & rules" -> PayeesPage(budget, vm, edit)
-        "Settings & data" -> SettingsPage(navigate, budget, vm, exportFile, importFile, restore, edit)
+        "Settings & data" -> SettingsPage(navigate, budget, vm, exportFile, importFile, edit)
         else -> PageList(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = Gutter, end = Gutter, top = 4.dp, bottom = DockRoom)) {
             item(key = "pages") {
                 ListCard {
@@ -67,14 +72,14 @@ private data class ScheduleItem(val id: String, val schedule: JSONObject, val ti
 
 private data class SchedulesModel(val lines: List<ScheduleItem>, val summary: ScheduleSummary, val goingOut: String, val comingIn: String)
 
-private fun schedulesModel(budget: JSONObject, today: LocalDate): SchedulesModel {
+private fun schedulesModel(budget: JSONObject, today: LocalDate, read: JSONObject): SchedulesModel {
     val currency = budget.text("currency")
     val frequencies = frequencies()
     val accounts = budget.rows("accounts").associate { it.text("id") to it.text("name") }
     val categories = budget.rows("categories").associate { it.text("id") to it.text("name") }
     val uncategorized = Uncategorized(budget)
     val upcoming = upcomingSchedules(budget.rows("schedules"))
-    val summary = scheduleSummary(upcoming, today)
+    val summary = ScheduleSummary.of(read)
     val now = today.toString()
     val lines = upcoming.map { schedule ->
         val t = schedule.optJSONObject("transaction") ?: JSONObject()
@@ -106,7 +111,9 @@ private fun schedulesModel(budget: JSONObject, today: LocalDate): SchedulesModel
 private fun SchedulesPage(budget: JSONObject, vm: BudgetViewModel, edit: (String, JSONObject?) -> Unit) {
     // Opens on the schedules as last worked out, updated in place; another day's or language's never stand in.
     val today = LocalDate.now()
-    val page = rememberPage(vm, "schedules", languageKey() to today, budget) { schedulesModel(budget, today) }
+    val page = rememberPage(vm, "schedules", languageKey() to today, budget) {
+        schedulesModel(budget, today, vm.await("schedulesSummary", JSONObject().put("today", today.toString())).getOrThrow())
+    }
     val model = page.value
     var deleting by remember { mutableStateOf<ScheduleItem?>(null) }
     fun apply(line: ScheduleItem, skip: Boolean) = withCurrentBudget(budget, vm) {
@@ -134,7 +141,7 @@ private fun SchedulesPage(budget: JSONObject, vm: BudgetViewModel, edit: (String
                     ListCard(pageItem().padding(bottom = 8.dp)) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Row {
-                                Figure(stringResource(R.string.page_scheduled), if (model.summary.paused > 0) stringResource(R.string.schedules_active_paused, "${model.summary.active}", "${model.summary.paused}")
+                                Figure(stringResource(R.string.page_scheduled), if (model.summary.paused > 0) pluralStringResource(R.plurals.schedules_active_paused_count, model.summary.paused, "${model.summary.paused}", "${model.summary.active}")
                                     else "${model.summary.active}", Modifier.weight(1f))
                                 Figure(stringResource(R.string.schedules_due_soon), "${model.summary.dueSoon}", Modifier.weight(1f))
                             }
@@ -155,7 +162,7 @@ private fun SchedulesPage(budget: JSONObject, vm: BudgetViewModel, edit: (String
                     // acts on the schedule as drawn: not while that's being replaced.
                     ScheduleRow(line, pageItem().cardSegment(index, model.lines.size, cardFill()).heldBack(page), index < model.lines.lastIndex,
                         edit = { edit("schedule", line.schedule) }, enter = { apply(line, false) }, skip = { apply(line, true) },
-                        pause = { withCurrentBudget(budget, vm) { vm.upsert("schedules", JSONObject().put("id", line.id).put("paused", !line.paused)) } },
+                        pause = { withCurrentBudget(budget, vm) { vm.setSchedulePaused(line.id, !line.paused) } },
                         delete = { deleting = line })
                 }
             }
@@ -164,7 +171,7 @@ private fun SchedulesPage(budget: JSONObject, vm: BudgetViewModel, edit: (String
     deleting?.let { line ->
         AlertDialog(onDismissRequest = { deleting = null }, containerColor = ur.surface, title = { Text(stringResource(R.string.schedule_delete_title)) },
             text = { Text(stringResource(R.string.schedule_delete_message, line.title)) },
-            confirmButton = { TextButton({ deleting = null; withCurrentBudget(budget, vm) { vm.remove("schedules", line.id) } }) { Text(stringResource(R.string.common_delete), color = ur.negative) } },
+            confirmButton = { TextButton({ deleting = null; withCurrentBudget(budget, vm) { vm.deleteSchedule(line.id) } }) { Text(stringResource(R.string.common_delete), color = ur.negative) } },
             dismissButton = { TextButton({ deleting = null }) { Text(stringResource(R.string.common_cancel)) } })
     }
 }
@@ -198,8 +205,13 @@ private fun ScheduleRow(line: ScheduleItem, modifier: Modifier, divider: Boolean
  * Settings as the desktop arranges them for a phone: the budget's name and formats, appearance and
  * the preferences that mean something here, then backups, imports and the rest.
  */
+private const val SETTINGS_PAGE = "Settings & data"
+/** Search's anchors on Settings (SearchRoutes), and the list item each section's title is: formats and flag names, appearance, language, preferences, backups, imports, CSV exports, More, privacy. */
+private val SettingsAnchors = listOf("formats", "flagNames", "appearance", "language", "preferences", "backups", "imports", "exports", "more", "privacy")
+private val SettingsAnchorItems = listOf(0, 0, 2, 4, 6, 9, 11, 13, 15, 17)
+
 @Composable
-private fun SettingsPage(navigate: (String) -> Unit, budget: JSONObject, vm: BudgetViewModel, exportFile: () -> Unit, importFile: () -> Unit, restore: (() -> Unit)?,
+private fun SettingsPage(navigate: (String) -> Unit, budget: JSONObject, vm: BudgetViewModel, exportFile: () -> Unit, importFile: () -> Unit,
                          edit: (String, JSONObject?) -> Unit) {
     val context = LocalContext.current
     val preferences = remember { NativePreferences(context) }
@@ -208,7 +220,16 @@ private fun SettingsPage(navigate: (String) -> Unit, budget: JSONObject, vm: Bud
     var language by remember { mutableStateOf(AppLanguage.choice()) }
     var dialog by remember { mutableStateOf("") }
     val flagNames = remember(budget) { budget.optJSONObject("flagNames")?.let { names -> flagColors.mapNotNull { names.text(it).ifBlank { null } } }.orEmpty() }
-    PageList(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = Gutter, end = Gutter, top = 4.dp, bottom = DockRoom), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    // A setting search opened (Request 57): its section scrolled to the top once, then the page is the person's.
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    val anchors = LocalPageAnchor.current
+    LaunchedEffect(anchors?.key) {
+        val anchor = anchors?.take(SETTINGS_PAGE) ?: return@LaunchedEffect
+        val index = SettingsAnchors.indexOf(anchor).takeIf { it >= 0 } ?: return@LaunchedEffect
+        withFrameNanos { }
+        list.scrollToItem(SettingsAnchorItems[index])
+    }
+    PageList(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = Gutter, end = Gutter, top = 4.dp, bottom = DockRoom), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { SectionTitle(stringResource(R.string.tab_budget)) }
         item {
             ListCard {
@@ -264,8 +285,7 @@ private fun SettingsPage(navigate: (String) -> Unit, budget: JSONObject, vm: Bud
         item {
             ListCard {
                 ListRow(stringResource(R.string.settings_export_backup), subtitle = stringResource(R.string.settings_export_backup_detail), icon = Icons.Outlined.FileUpload, onClick = exportFile, divider = true)
-                ListRow(stringResource(R.string.settings_import_backup), subtitle = stringResource(R.string.settings_import_backup_detail), icon = Icons.Outlined.FileDownload, onClick = importFile, divider = restore != null)
-                if (restore != null) ListRow(stringResource(R.string.welcome_restore_previous), subtitle = stringResource(R.string.settings_restore_previous_detail), icon = Icons.Outlined.Restore, onClick = restore)
+                ListRow(stringResource(R.string.settings_import_backup), subtitle = stringResource(R.string.settings_import_backup_detail), icon = Icons.Outlined.FileDownload, onClick = importFile)
             }
         }
         item { SectionTitle(stringResource(R.string.settings_imports)) }
@@ -276,6 +296,8 @@ private fun SettingsPage(navigate: (String) -> Unit, budget: JSONObject, vm: Bud
                 ListRow(stringResource(R.string.import_ynab), subtitle = stringResource(R.string.import_ynab_detail), icon = Icons.Outlined.FileDownload, onClick = { edit("ynabImport", null) })
             }
         }
+        item { SectionTitle(stringResource(R.string.csv_exports), stringResource(R.string.spreadsheets_and_ynab_can_read_both_files)) }
+        item { CsvExports(vm) }
         item { SectionTitle(stringResource(R.string.tab_more)) }
         item {
             ListCard {
@@ -295,6 +317,48 @@ private fun SettingsPage(navigate: (String) -> Unit, budget: JSONObject, vm: Bud
     }
     if (dialog == "budget") BudgetSettingsDialog(budget, vm) { dialog = "" }
     if (dialog == "flags") FlagNamesDialog(budget, vm) { dialog = "" }
+}
+
+/** The register and the plan as CSV files, in the columns YNAB reads (ynab.rs): on the desktop and the iPhone too. */
+private enum class CsvExport(val method: String, val file: String, val title: Int, val detail: Int, val done: Int, val icon: androidx.compose.ui.graphics.vector.ImageVector) {
+    Register("exportRegister", "urbudget-register.csv", R.string.register, R.string.every_transaction_in_ynab_s_register_columns, R.string.register_exported, Icons.Outlined.TableRows),
+    Plan("exportPlan", "urbudget-plan.csv", R.string.ynab_plan, R.string.assigned_activity_and_available_for_each, R.string.plan_exported, Icons.Outlined.GridOn),
+}
+
+@Composable
+private fun CsvExports(vm: BudgetViewModel) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val toast = LocalToast.current
+    // Asks before the file leaves while amounts are hidden (AmountPrivacy).
+    val realValues = rememberRealValues()
+    realValues.Host()
+    // Which file the system's picker is open for: Android may put the app away meanwhile.
+    var picking by rememberSaveable { mutableStateOf("") }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        val export = CsvExport.entries.firstOrNull { it.name == picking }
+        picking = ""
+        if (uri == null || export == null) return@rememberLauncherForActivityResult
+        val resolver = context.applicationContext.contentResolver
+        val failed = context.getString(R.string.export_destination_failed)
+        scope.launch {
+            try {
+                val content = vm.await(export.method, JSONObject()).getOrThrow().text("items")
+                withContext(Dispatchers.IO) { replacing { mode -> resolver.openOutputStream(uri, mode) }?.bufferedWriter()?.use { it.write(content) } ?: error(failed) }
+                toast(Words[export.done], false)
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (failure: Throwable) {
+                vm.notifyError(failure.message ?: failed)
+            }
+        }
+    }
+    ListCard {
+        CsvExport.entries.forEachIndexed { index, export ->
+            ListRow(stringResource(export.title), subtitle = stringResource(export.detail), icon = export.icon, divider = index < CsvExport.entries.lastIndex,
+                onClick = { realValues.ask(RealValues.Export) { picking = export.name; picker.launch(export.file) } })
+        }
+    }
 }
 
 /** The getting-started guide as the phone apps open it: urbudget.app's copy without site navigation, checkout or account links. */
@@ -345,6 +409,9 @@ internal fun RateRow(divider: Boolean = false) {
 @Composable
 internal fun PrivacyCard(prefs: UiPreferences, openPolicy: () -> Unit) {
     ListCard {
+        // On this device alone (AmountPrivacy): never in the budget, a backup or sync.
+        SwitchRow(stringResource(R.string.settings_hide_amounts), prefs.hideAmounts, prefs::setHideAmounts, subtitle = stringResource(R.string.settings_hide_amounts_help),
+            divider = true, subtitleLines = Int.MAX_VALUE)
         // What it sends is read whole, not cut off after three lines.
         SwitchRow(stringResource(R.string.settings_usage_counts), prefs.usageCounts, prefs::setUsageCounts, subtitle = stringResource(R.string.settings_usage_counts_detail), divider = true,
             subtitleLines = Int.MAX_VALUE)
@@ -364,35 +431,21 @@ internal fun ScheduleDialog(original: JSONObject?, budget: JSONObject, vm: Budge
     var paused by remember { mutableStateOf(original?.optBoolean("paused") ?: false) }
     // A new schedule's transaction says nothing of its account or amount: the form starts those as a new transaction's, on the usual account and as money out.
     val transaction = remember { (original?.optJSONObject("transaction")?.copyJson() ?: JSONObject().put("id", "schedule:$id").put("status", "uncleared")).put("date", original?.text("nextDate") ?: LocalDate.now().plusDays(1).toString()) }
-    // The saved schedule's next date, while waiting to enter it once the save is published.
-    var entering by remember { mutableStateOf<String?>(null) }
-    // Whether the queue has reached past that save. Not a new root: a save that changes nothing keeps it.
-    var saved by remember { mutableStateOf(false) }
-    val state by vm.state.collectAsStateWithLifecycle()
-    LaunchedEffect(entering, saved, state.budget, state.error) {
-        val due = entering ?: return@LaunchedEffect
-        if (state.error != null) { close(); return@LaunchedEffect }
-        if (!saved) return@LaunchedEffect
-        val current = state.budget ?: return@LaunchedEffect
-        val row = current.rows("schedules").firstOrNull { it.text("id") == id }
-        // Enter only the schedule as it was just saved, never one changed meanwhile. `only`: this
-        // schedule's occurrences due by today, each on its own date, and no other schedule's
-        // (`selected` would enter one, dated today, whatever date was just saved).
-        if (row != null && !row.optBoolean("paused") && row.text("nextDate") == due)
-            vm.runCommand("applySchedules", JSONObject().put("through", LocalDate.now().toString()).put("only", id))
-        close()
-    }
     retainEditorDraft(vm, "schedule", openedBudget, JSONObject().put("id", id).put("frequency", frequency).put("paused", paused))
-    TransactionDialog(transaction, budget, "", vm, close = { if (entering == null) close() }, saveOverride = { record ->
+    TransactionDialog(transaction, budget, "", vm, close = close, saveOverride = { record ->
         val date = record.text("date")
-        vm.upsert("schedules", (original?.copyJson() ?: JSONObject()).put("id", id).put("transaction", record).put("nextDate", date)
-            .put("anchorDate", if (date == original?.text("nextDate")) original.text("anchorDate") else date).put("frequency", frequency).put("paused", paused))
-        if (!paused && date <= LocalDate.now().toString()) { entering = date; vm.afterPending { saved = true } }
-    }, dialogTitle = if (original == null) stringResource(R.string.schedule_new) else stringResource(R.string.schedule_edit), extraFields = { dropDraft ->
+        val today = LocalDate.now().toString()
+        // Due, it's entered in the same change (one Undo). `only`: this schedule's occurrences due by
+        // today, each on its own date, and no other schedule's (`selected` would enter one, dated
+        // today, whatever date was just saved).
+        val entering = if (!paused && date <= today) listOf("applySchedules" to JSONObject().put("through", today).put("only", id)) else emptyList()
+        vm.saveSchedule(JSONObject().put("id", id).put("transaction", record).put("nextDate", date)
+            .put("anchorDate", if (date == original?.text("nextDate")) original.text("anchorDate") else date).put("frequency", frequency).put("paused", paused), entering)
+    }, dialogTitle = if (original == null) stringResource(R.string.schedule_new) else stringResource(R.string.schedule_edit), fresh = original == null, extraFields = { dropDraft ->
         Choice(stringResource(R.string.schedule_repeat), frequency, remember(languageKey()) { frequencies() }, { frequency = it })
         ListCard { SwitchRow(stringResource(R.string.schedule_paused), paused, { paused = it }) }
         if (!paused) Text(stringResource(R.string.schedule_due_entered_on_save), style = MaterialTheme.typography.bodySmall, color = ur.muted)
         // Deleted, the form's draft of the schedule's transaction goes with it.
-        if (original != null) TextButton({ withCurrentBudget(openedBudget, vm) { vm.remove("schedules", id); dropDraft(); close() } }) { Text(stringResource(R.string.schedule_delete), color = ur.negative) }
+        if (original != null) TextButton({ withCurrentBudget(openedBudget, vm) { vm.deleteSchedule(id); dropDraft(); close() } }) { Text(stringResource(R.string.schedule_delete), color = ur.negative) }
     })
 }

@@ -2,8 +2,8 @@ import { useState, type RefObject } from "react";
 import { CategoryPicker, Popover, READY_TO_ASSIGN } from "./ui";
 import { editableAmount, errorText, evaluateAmount, money } from "./format";
 import type { Budget } from "./types";
-import { AppliedChangeError } from "./useBudget";
 import { t } from "./i18n";
+import { PrivateAmountInput } from "./ui/privacy";
 
 /**
  * What covering an overspending of `overspent` takes from a source that has `has` (both in cents):
@@ -64,7 +64,6 @@ export function MoveMoneyPopover({
   const [typed, setTyped] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [retrySave, setRetrySave] = useState<(() => Promise<void>) | null>(null);
   const choose = (id: string | null) => {
     setOther(id);
     if (overspent > 0 && direction === "in" && !typed) setAmount(editableAmount(covered(id)));
@@ -82,12 +81,6 @@ export function MoveMoneyPopover({
           e.preventDefault();
           if (busy) return;
           try {
-            if (retrySave) {
-              setBusy(true);
-              await retrySave();
-              onClose();
-              return;
-            }
             const cents = evaluateAmount(amount);
             if (cents <= 0) throw new Error(t("Enter an amount above zero."));
             if (!other) throw new Error(direction === "out" ? t("Choose where the money goes.") : t("Choose where the money comes from."));
@@ -95,7 +88,6 @@ export function MoveMoneyPopover({
             await onMove(direction === "out" ? source : other, direction === "out" ? other : source, cents);
             onClose();
           } catch (err) {
-            if (err instanceof AppliedChangeError) setRetrySave(() => err.retrySave);
             setError(errorText(err));
             setBusy(false);
           }
@@ -106,7 +98,7 @@ export function MoveMoneyPopover({
         {fromReady && readyToAssign > 0 && (
           <small className="popover-hint">{t("{amount} unassigned", { amount: money(readyToAssign) })}</small>
         )}
-        <fieldset disabled={busy || !!retrySave} style={{ border: 0, padding: 0, margin: 0, minWidth: 0, display: "grid", gap: 12 }}>
+        <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0, display: "grid", gap: 12 }}>
         {!fromReady && (
           <div className="segmented small" role="radiogroup" aria-label={t("Direction")}>
             <button type="button" role="radio" aria-checked={direction === "out"} className={direction === "out" ? "selected" : ""} onClick={() => setDirection("out")}>
@@ -120,7 +112,7 @@ export function MoveMoneyPopover({
         <label>
           {t("Amount")}
           {/* The popover focuses its first field, which would be Move to… above. */}
-          <input
+          <PrivateAmountInput
             autoFocus
             data-autofocus
             inputMode="decimal"
@@ -138,6 +130,9 @@ export function MoveMoneyPopover({
             onChange={choose}
             available={withReady}
             readyToAssign={fromReady ? false : t("Unassigned ({amount})", { amount: money(readyToAssign) })}
+            // A card's payment category takes and gives money like any other (workflows.rs
+            // moveMoney): setting aside for older card debt is a move into it (H-12).
+            includePayment
             exclude={fromReady ? undefined : source}
             label={direction === "out" ? t("Move to") : t("Take from")}
           />
@@ -155,10 +150,10 @@ export function MoveMoneyPopover({
         )}
         <div className="modal-actions">
           <button type="button" className="secondary" onClick={onClose}>
-            {retrySave ? t("Close (draft kept)") : t("Cancel")}
+            {t("Cancel")}
           </button>
           <button className="primary" disabled={busy}>
-            {retrySave ? t("Retry saving") : fromReady ? t("Assign") : t("Move")}
+            {fromReady ? t("Assign") : t("Move")}
           </button>
         </div>
       </form>

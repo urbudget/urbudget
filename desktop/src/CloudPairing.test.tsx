@@ -9,7 +9,14 @@ import type { Cloud, CloudStatus, Overview, PairingCode, SyncKeyInfo } from "./c
 import { ToastProvider } from "./ui";
 
 const native = vi.hoisted(() => ({ invoke: vi.fn() }));
-vi.mock("@tauri-apps/api/core", () => ({ invoke: native.invoke }));
+// The window asks every account and sync method through `engine_call`; the mock sees each by its name.
+vi.mock("@tauri-apps/api/core", async () => {
+  const { envelope } = await import("./envelope.fixture");
+  return {
+    invoke: (command: string, args?: { method: string; params: Record<string, unknown> }) =>
+      command === "engine_call" ? envelope(() => native.invoke(args!.method, args!.params)) : native.invoke(command, args),
+  };
+});
 vi.mock("./bridge", () => ({ desktop: true, api: { library: async () => ({ version: "1", activeId: null, entries: [] }) } }));
 
 let status: CloudStatus;
@@ -45,7 +52,7 @@ const next = <T,>(queue: (T | Error)[], otherwise: T) => {
 };
 const view = (model: Cloud) => (
   <ToastProvider>
-    <SyncSettings cloud={model} budgetId="test" isClean={() => true} openBudget={vi.fn()} />
+    <SyncSettings cloud={model} budgetId="test" isClean={() => true} />
   </ToastProvider>
 );
 const state = (): Cloud => ({ status, setStatus: vi.fn(), refresh: vi.fn(async () => status), syncNow: vi.fn(async () => null), syncing: false });

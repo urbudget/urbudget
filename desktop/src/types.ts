@@ -10,7 +10,7 @@ export type Account = {
   accountType?: string;
   /** False to leave a tracking account's balance out of net worth. */
   netWorth?: boolean;
-  /** A credit account's limit in cents, positive; left out for none (see creditLeft in accounts.ts). */
+  /** A credit account's limit in cents, positive; left out for none (the engine's `creditLeft` is what's left of it). */
   creditLimit?: number;
   note?: string | null;
   source?: Record<string, unknown>;
@@ -20,6 +20,9 @@ export type Account = {
   simplefin?: SimpleFinLink;
   /** How this account's bank files read, kept when one is imported (bank_csv.rs). */
   fileImport?: BankFileSettings;
+  /** F05: changes to its reconciled entries are reviewed first (reconciled.rs). Set with the
+   * workflow action setReconciledProtection, never directly. */
+  confirmReconciledChanges?: boolean;
 };
 /** Which of a CSV's columns hold what, by their header text. A column left out isn't read. */
 export type BankColumns = {
@@ -69,8 +72,20 @@ export type Category = {
   hidden?: boolean;
   note?: string | null;
   goal?: Record<string, unknown> | null;
+  /** How the Forecast counts the target (forecastTreatment.ts); absent is Automatic. */
+  forecastTreatment?: "everyday" | "setAside";
+  /** The target from later months (Request 59), sorted by `from`; read with targetChanges.ts. */
+  targetChanges?: TargetChange[];
   source?: Record<string, unknown>;
 };
+/**
+ * A category's target from a later month (Request 59): `target` and `goal` mean what the
+ * category's own do, and apply from `from` ("YYYY-MM") until the next change. No `goal` is a plain
+ * amount each month.
+ */
+/** A target from a later month on. `purchase`: what a raise saves up for, which the plan spends by
+ * the end of its month (the engine's target_changes.rs `PURCHASE`); null takes it away. */
+export type TargetChange = { from: string; target: number; goal?: Record<string, unknown> | null; purchase?: { amount: number; month: string } | null };
 export type Split = {
   transferAccountId?: string | null;
   transferStatus?: Status;
@@ -88,6 +103,19 @@ export type Split = {
   reimburses?: string | null;
   /** True for money recorded as a new reimbursement, false for an existing deposit. */
   reimbursementDeposit?: boolean;
+  /** Optional detail under the line's category: a `Subcategory` id. Read it with
+   * `subcategoryIndex` (categories.ts); one that doesn't resolve counts as the parent's own. */
+  subcategoryId?: string | null;
+};
+/** Optional detail under an ordinary category (subcategories.rs). Money stays the parent's. */
+export type Subcategory = {
+  /** `sc-` and an opaque id for new ones; older ones are read as they are. */
+  id: string;
+  /** The parent, which never changes. */
+  categoryId: string;
+  name: string;
+  /** Kept on past lines and schedules, but not offered for new ones. */
+  archived?: boolean;
 };
 export type Transaction = {
   id: string;
@@ -142,6 +170,8 @@ export type LoanProjection = {
   months: number;
   totalInterest: number;
   totalFees: number;
+  /** What paying it off costs in all (loans.rs): what's owed at the start, plus every payment's interest and fees. */
+  totalCost: number;
   payoffDate: string;
   schedule: {
     date: string;
@@ -318,6 +348,8 @@ export type HoldingsPage = {
     gain: number;
     /** The gain as a share of the money at work (Modified Dietz); null with nothing at work. */
     rate: number | null;
+    /** The running gain over its days (`days` from `first` on): 0 on the first, `gain` on the last. */
+    gains: number[];
     /** Its ups and downs, when it has more than two valued days. */
     swings: {
       best: DayAmount | null;
@@ -372,6 +404,12 @@ export type HoldingsPage = {
   accrued: number;
   /** The largest single line among holdings, cash and accrued: what the share bars are drawn against. */
   largest: number;
+  /** The parts above zero added up, which shares are of; cash's and accrued income's shares of it, null when nothing is above zero (accrued's also when there is none). */
+  positive: number;
+  cashShare: number | null;
+  accruedShare: number | null;
+  /** The "all" period's gain; null until the account was valued on two days. */
+  gain: number | null;
   biggest: NamedRate | null;
   /** The holdings that gained most and least against their cost, when two or more have one. */
   best: NamedRate | null;
@@ -386,6 +424,11 @@ export type HoldingsPage = {
     fees: number;
     other: number;
     commissions: { from: string; to: string; amount: number } | null;
+    /** Dividends and interest; fees, tax and the statement's commissions (negative when paid); each as a share of the account's value, null when that isn't above 0 or the amount is 0. */
+    income: number;
+    costs: number;
+    incomeShare: number | null;
+    costsShare: number | null;
   } | null;
   /** The days counted as money moved on an estimate, with what was counted. */
   estimated: DayAmount[];
@@ -396,7 +439,8 @@ export type HoldingsPage = {
  * A named part of a whole, and its share of the positive parts' total (0.31 is 31%). A currency's
  * part also has what it comes to in that currency, as a decimal; null when some of it isn't known.
  */
-export type PortfolioPart = { parent?: string; positive?: number; negative?: number; key: string; value: number; share: number; amount?: string | null };
+/** `parentShare`: a type's share of its kind (`parent`), where both are above zero. */
+export type PortfolioPart = { parent?: string; parentShare?: number; positive: number; negative: number; key: string; value: number; share: number; amount?: string | null };
 /** Cash in one currency: as the source wrote it in that currency, and its value in the budget's. */
 export type CashAmount = { currency: string; amount: string; value: number };
 /**
@@ -442,7 +486,8 @@ export type PortfolioAccount = {
 };
 /** A holding as all the accounts hold it together. */
 export type PortfolioHolding = {
-  byAccount?: {accountId: string; asOf: string; amount: string | null; currency: string; value: number; cost: number | null; gain: number | null}[];
+  /** One row per account that holds it; `rate` its gain as a share of its cost, `share` its value as a share of the positive total. */
+  byAccount?: {accountId: string; asOf: string; amount: string | null; currency: string; value: number; cost: number | null; gain: number | null; rate: number | null; share: number}[];
   key: string;
   symbol: string;
   name: string;
@@ -470,17 +515,24 @@ export type Portfolio = {
   from: string;
   to: string;
   total: { start: number; end: number; put: number; gain: number; rate: number | null; yearly: number | null; days: number; realised: number | null };
-  /** One row per month of the range; `byAccount` lists an account from the month it joins. */
-  months: { month: string; rate?: number | null; split?: Partial<Record<string, { start: number; put: number; gain: number }>>; value: number; gain: number; put: number; realised: number | null; byAccount: Partial<Record<string, number>> }[];
+  /**
+   * One row per month of the range; `byAccount` lists an account from the month it joins.
+   * `start` is the value before the month, `putIn` the money put in by its end (the range's
+   * start and every month's `put` so far) and `cumulativeGain` every month's gain so far.
+   */
+  months: { month: string; rate?: number | null; split?: Partial<Record<string, { start: number; put: number; gain: number }>>; value: number; gain: number; put: number; realised: number | null; byAccount: Partial<Record<string, number>>; start: number; putIn: number; cumulativeGain: number }[];
   accounts: PortfolioAccount[];
   /** Today's positions across the accounts, whatever the range. */
   allocation: {
-    net?: number;
-    balance?: number;
+    net: number;
+    /** The accounts' balance, and that less `net` (`balance − net`). */
+    balance: number;
+    difference: number;
     balanceOn?: string;
     latest?: string;
-    reconcile?: { accountId: string; asOf: string; statement: number; ledger: number; moved: number }[];
-    positiveTotal?: number;
+    /** Each account's statement, ledger and moved figures, and `ledger − statement − moved`. */
+    reconcile: { accountId: string; asOf: string; statement: number; ledger: number; moved: number; difference: number }[];
+    positiveTotal: number;
     margin?: number;
     shortValue?: number;
     valueOnly?: number;
@@ -499,21 +551,30 @@ export type Portfolio = {
     byKind: PortfolioPart[];
     byAccount: PortfolioPart[];
     byCurrency: PortfolioPart[];
+    /** `byKind` as the reports show it: "Holdings" and "Other holdings" as one "Other investments"; largest `positive` first. */
+    kinds: PortfolioPart[];
+    /** Cash's parts above zero as a share of `positiveTotal`; null when nothing is above zero. */
+    cashShare: number | null;
   };
   /** Merged across accounts, largest first. */
   holdings: PortfolioHolding[];
   income: {
-    /** `commissions` are the month's commissions on trades, null where they aren't known by month. */
-    months: { month: string; dividends: number; interest: number; tax: number; fees: number; other: number; commissions: number | null }[];
+    /**
+     * `commissions` are the month's commissions on trades, null where they aren't known by month;
+     * `earned` its dividends and interest, `costs` its tax, fees and commissions, `net` all of it with `other`.
+     */
+    months: { month: string; dividends: number; interest: number; tax: number; fees: number; other: number; commissions: number | null; earned: number; costs: number; net: number }[];
     /** Dividends in the range by holding, largest first; `value` is today's where it is still held. */
     untied?: number;
-    byHolding: { payments?: {accountId: string; month: string; dividends: number; tax: number}[]; key: string; symbol: string; name: string; dividends: number; tax: number; value: number | null; yield: number | null }[];
+    byHolding: { payments?: {accountId: string; month: string; dividends: number; tax: number}[]; key: string; symbol: string; name: string; dividends: number; tax: number; value: number | null; yield: number | null;
+      /** The same by month, where it paid anything. */
+      byMonth: { month: string; dividends: number; tax: number; yield: number | null }[] }[];
     /**
      * The same over the range by account: one row for each of `reporting`, in its order.
      * `commissions` are its trades' in the range: by month where known, else its statement's
-     * total, else null.
+     * total, else null. `costs` and `net` leave a statement's one figure out, as the totals' do.
      */
-    byAccount: { months?: Portfolio["income"]["months"]; incomeReported?: boolean; untied?: number; accountId: string; dividends: number; interest: number; tax: number; fees: number; other: number; commissions: number | null }[];
+    byAccount: { months: Portfolio["income"]["months"]; incomeReported?: boolean; untied?: number; accountId: string; dividends: number; interest: number; tax: number; fees: number; other: number; commissions: number | null; earned: number; costs: number; net: number }[];
     dividends: number;
     interest: number;
     tax: number;
@@ -523,6 +584,14 @@ export type Portfolio = {
     yield: number | null;
     /** Commissions over a statement's period, for the accounts whose commissions aren't known by month. */
     commissions: { accountId: string; from: string; to: string; amount: number }[];
+    /**
+     * The months' commissions added up, null when no month lists any; dividends and interest;
+     * tax, fees and those commissions (a statement's one figure is left out); and all with `other`.
+     */
+    commissionsByMonth: number | null;
+    earned: number;
+    costs: number;
+    net: number;
     /** The accounts with any income rows, and the rest. */
     reporting: string[];
     silent: string[];
@@ -546,7 +615,10 @@ export type Budget = {
     match: string;
     payee: string;
     categoryId: string | null;
+    subcategoryId?: string | null;
   }[];
+  /** Subcategories in their saved order (subcategories.rs). */
+  subcategories?: Subcategory[];
   moneyMoves?: MoneyMove[];
   categoryOrder?: string[];
   groupOrder?: string[];
@@ -582,13 +654,16 @@ export type Budget = {
   };
   sourceExport?: unknown;
   /** Known payees. `categoryId` is a default category for new transactions ("__rta" for Ready to Assign). */
-  payees?: { id: string; name: string; categoryId?: string | null }[];
+  payees?: { id: string; name: string; categoryId?: string | null; subcategoryId?: string | null }[];
   ynabMonths?: { month: string; note: string }[];
   /** Set on the sample budget the welcome screen opens; `from` is the budget it was opened from. */
   sample?: { from?: string };
   /** The income expected each month (minor units), set beside the month's targets in the budget
    * page. YNAB's API doesn't export its expected income, so imports leave it unset. */
   expectedIncome?: number;
+  /** Expected income that changes from a later month on, sorted by month (the engine's ahead.rs
+   * `setExpectedIncome`): a month with no pay is 0; a bonus month is a pair, there and back. */
+  expectedIncomeChanges?: { from: string; amount: number }[];
   /** Everyday spending a month the Forecast assumes, when typed there (the engine's ahead.rs). */
   forecastEveryday?: number;
   /** The day of the month income arrives, chosen on the Forecast. */
@@ -613,25 +688,38 @@ export type DatabaseStatus = {
 };
 export type Snapshot = DatabaseStatus & { budget: Budget };
 export type Summary = {
+  monthFunding: {
+    required: number; funded: number; targets: number; met: number; needed: number;
+    overspent: number; overspentCount: number; extra: number; extraCount: number; monthTargets: number;
+    /** How much of what the targets ask is funded, rounded down; 100 when they ask nothing. */
+    percent: number;
+    /** The income expected this month (the month's own, else the budget's); null when none is set. */
+    expectedIncome: number | null;
+    /** Expected income less the month's targets, below zero when they ask for more; null without expected income. */
+    leftAfterTargets: number | null;
+  };
   readyToAssign: number;
-  futureAssigned?: number;
-  futureReadyToAssign?: number;
-  futureShortfalls?: { month: string; amount: number }[];
+  futureAssigned: number;
+  futureReadyToAssign: number;
+  futureShortfalls: { month: string; amount: number }[];
   assigned: number;
   activity: number;
   available: number;
   income: number;
   /** Spending this month with no category (negative): overspending, as YNAB's Uncategorized row.
    * Its cash comes out of Ready to Assign the month after. */
-  uncategorized?: number;
+  uncategorized: number;
   /** Of that, what cards spent beyond their own cash: debt, like credit overspending. */
-  uncategorizedCredit?: number;
+  uncategorizedCredit: number;
   netWorth: number;
   accounts: {
     id: string;
     balance: number;
     cleared: number;
+    clearedThroughToday?: number;
     uncleared: number;
+    /** A credit account's credit left (its limit plus its balance, below zero over the limit); null without a limit. */
+    creditLeft: number | null;
   }[];
   categories: {
     id: string;
@@ -639,21 +727,107 @@ export type Summary = {
     activity: number;
     available: number;
     carried: number;
-    creditOverspending?: number;
-    needed?: number;
-    targetFundingRequired?: number;
-    targetFundingFunded?: number;
+    creditOverspending: number;
+    needed: number;
+    removableSurplus: number;
+    targetFundingRequired: number;
+    targetFundingFunded: number;
     /** Whole active period, separate from this month's funding requirement. */
     targetProgress?: number;
     targetPeriod?: { funded: number; total: number };
-    availableIndicator?: "none" | "cash" | "credit" | "scheduled" | "snoozed" | "payment" | "progress" | "met";
+    availableIndicator: "none" | "cash" | "credit" | "scheduled" | "snoozed" | "payment" | "progress" | "met";
     /** What the target asks for this month before carryover and this month's assignment. */
-    monthTarget?: number;
+    monthTarget: number;
     /** When this month's target funding is due: every month on this day ("by the 31st"), or a
      * date in this month ("by October 1st"). Absent when it's needed over the month. */
     targetDue?: { date: string; monthly: boolean };
-    upcoming?: number;
+    upcoming: number;
+    /** In a later month than today's: what earlier months' bills, not entered yet, will still take
+     * of the money it carries in. Counted with `upcoming`. */
+    earlierScheduled?: number;
+    /** A linked loan goal's target, which its stored amount (0) can't say (funding.rs). */
+    effectiveTarget?: EffectiveTarget;
+    /** The month's target when it comes from a change (Request 59): read it with effectiveTarget.ts's forMonth. */
+    targetChange?: TargetChange;
+    targetVersions?: TargetChange[];
+    /** The Available pill's state (domain.rs CategoryStatus). */
+    status: "credit" | "negative" | "underfunded" | "positive" | "zero";
+    /** An undated balance target's amount still to save beyond this month; 0 otherwise, or while snoozed. */
+    eventually: number;
+    /** What the row still needs this month, overspending included: max(0, needed, −available). */
+    stillNeeded: number;
+    /** What scheduled payments still to come take beyond Available: "scheduled, not covered". */
+    scheduledGap: number;
+    /** The month's target is snoozed: a linked loan goal's while nothing it protects is left
+     * uncovered, another target's when it asks for an amount and its snooze is in this month. */
+    snoozed?: boolean;
+    /** The month's target asks for something: an amount, or a linked loan goal. */
+    hasTarget: boolean;
+    /** How many of the month's money moves changed its Assigned. */
+    moveCount: number;
+    /** One of them moved money between it and another category, which the row marks. */
+    moved: boolean;
+    /** Its target in words (funding/row_words.rs); none for overspending, which `status` words. */
+    targetLine?: TargetLine;
   }[];
+  /** What every category carried in from the month before, hidden ones too. */
+  carried: number;
+  /** Available with the spending that still needs a category (`available + uncategorized`). */
+  availableWithUncategorized: number;
+  /** Activity with the spending that still needs a category (`activity + uncategorized`). */
+  activityWithUncategorized: number;
+  /** Each group's totals over its categories that aren't hidden, in Budget's group order; a last
+   * entry marked `hidden` (its name empty) totals the hidden categories, when there are any. */
+  groups: { name: string; hidden: boolean; assigned: number; activity: number; available: number }[];
+  /** The Accounts sections' totals, over accounts in net worth; closed ones on their own. */
+  accountTotals: { cash: number; credit: number; tracking: number; closed: number };
+};
+/**
+ * A row's target in words (domain.rs `TargetLine`): what's needed and by when, an undated balance's
+ * rest, what it holds beyond its target, or how a funded target stands. `text` is in the engine's
+ * language with `{amount}` (cents in `amount`) and `{date}` (an ISO day in `date`) left for the app's
+ * own formats; a monthly due day is written in already.
+ */
+export type TargetLine = {
+  kind: "needed" | "eventually" | "moreThanNeeded" | "onTrack" | "funded" | "fullySpent";
+  text: string;
+  amount?: number;
+  date?: string;
+};
+/** Part of a linked goal's queue: an earlier unpaid minimum, this month's minimum, a scheduled extra or the plan's unscheduled extra. */
+export type FundingPart = "arrears" | "required" | "scheduledExtra" | "extra";
+/** A linked loan goal's month (crates/urbudget-core/src/funding.rs EffectiveTarget). */
+export type EffectiveTarget = {
+  kind: "loan";
+  /** This month's installments, capped at payoff, kept after payment. */
+  amount: number;
+  loanIds: string[];
+  active: boolean;
+  snoozed: boolean;
+  edit: "plan";
+  /** Paid toward this month's installments. With `required`, `scheduledExtra` and `unscheduledExtra`, the parts of `amount`. */
+  paid: number;
+  /** Earlier months' unpaid minimums, asked for on top of `amount`. */
+  arrears: number;
+  required: number;
+  scheduledExtra: number;
+  unscheduledExtra: number;
+  /** Earlier months' still-open scheduled transfers beyond their minimums, also on top of `amount`. */
+  earlierScheduledExtra: number;
+  otherScheduled: number;
+  /** A later month: what its money holds for earlier months, the first of their due dates, and what's free. */
+  heldForEarlier: number;
+  heldUntil?: string;
+  free: number;
+  unmetRequired: number;
+  unmetOptional: number;
+  overdue: boolean;
+  queue: { loanAccountId: string; dueDate: string; part: FundingPart; amount: number; reserved: number }[];
+  loans: { loanAccountId: string; dueDate?: string; cost: number; paid: number; open: number; reserved: number; paidOff: boolean }[];
+  /** Only for the month asked for. */
+  removableSurplus?: number;
+  review?: "membership" | "unavailable";
+  incomplete?: boolean;
 };
 export const id = () => crypto.randomUUID();
 export const today = () => {
@@ -672,6 +846,9 @@ export const scheduledAhead = (t: Transaction) =>
   !("source" in t) &&
   !t.id.startsWith("scheduled:") &&
   !t.id.startsWith("loan-interest:") &&
+  !t.id.startsWith("loan-charge:") &&
+  !("loanCharge" in t) && !("loanInterest" in t && t.loanInterest === true) &&
+  !t.splits.some((s) => "loanCharge" in s) &&
   t.status === "uncleared" &&
   (t.transferStatus ?? "uncleared") === "uncleared" &&
   t.splits.every((s) => !s.transferAccountId || (s.transferStatus ?? "uncleared") === "uncleared") &&
@@ -688,10 +865,3 @@ export const parseMoney = (text: string): number => {
     throw new Error(t("Amount is too large."));
   return amount;
 };
-export const fingerprint = (b: Budget) =>
-  JSON.stringify({
-    ...b,
-    assignments: [...b.assignments].sort((a, c) =>
-      `${a.month}:${a.categoryId}`.localeCompare(`${c.month}:${c.categoryId}`),
-    ),
-  });

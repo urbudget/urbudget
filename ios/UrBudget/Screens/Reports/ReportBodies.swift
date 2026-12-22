@@ -23,7 +23,8 @@ struct ReportSectionHeader: View {
             }
             if let figure {
                 Spacer(minLength: 8)
-                Text(figure).font(.headline).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+                // A hidden figure is read "Amount hidden" (AmountPrivacy), never as bullets.
+                Text(amounts: figure).font(.headline).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
                     .foregroundStyle(tone == .negative ? Color.urNegative : tone == .positive ? Color.urPositive : Color.primary)
             }
         }
@@ -203,7 +204,7 @@ struct ReportBodyView: View {
         switch report {
         case .categories(let model): ReportCategoryBody(model: model, actions: actions, byCategory: $byCategory)
         case .payees(let model): ReportPayeeBody(model: model, actions: actions, rows: payees, query: $payeeQuery)
-        case .trends(let model): ReportOverTimeBody(model: model, byGroup: $byGroup)
+        case .trends(let model): ReportOverTimeBody(model: model, actions: actions, byGroup: $byGroup)
         case .calendar(let model): ReportCalendarBody(model: model, actions: actions)
         case .incomeExpense(let model): ReportIncomeExpenseBody(model: model)
         case .income(let model): ReportIncomeBody(model: model, actions: actions)
@@ -261,7 +262,7 @@ private struct ReportCategoryBody: View {
                 }
             }
         } header: {
-            ReportSectionHeader(title: model.group ?? (model.flat ? String(localized: "Spending by category") : String(localized: "Spending by group")))
+            ReportSectionHeader(title: model.group.map(ReportMath.groupLabel) ?? (model.flat ? String(localized: "Spending by category") : String(localized: "Spending by group")))
         } footer: {
             Text(model.help).hiddenWhileUnseen()
         }
@@ -354,10 +355,10 @@ private struct ReportPayeeBody: View {
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(payee.label).lineLimit(1)
-                            Text(payee.detail).font(.footnote).monospacedDigit().foregroundStyle(Color.secondary).lineLimit(2)
+                            Text(amounts: payee.detail).font(.footnote).monospacedDigit().foregroundStyle(Color.secondary).lineLimit(2)
                         }
                         Spacer(minLength: 8)
-                        Text(payee.amountText).fontWeight(.medium).monospacedDigit().lineLimit(1)
+                        Text(amounts: payee.amountText).fontWeight(.medium).monospacedDigit().lineLimit(1)
                     }
                     .accessibilityElement(children: .combine)
                 }
@@ -392,7 +393,7 @@ private struct PickedPayee: View {
                     HStack {
                         Text(item.label).fontWeight(.semibold).lineLimit(1)
                         Spacer(minLength: 8)
-                        Text(item.valueText).fontWeight(.semibold).monospacedDigit().lineLimit(1)
+                        Text(amounts: item.valueText).fontWeight(.semibold).monospacedDigit().lineLimit(1)
                     }
                     Text("\(item.detail) · \(item.more)").font(.footnote).monospacedDigit().foregroundStyle(Color.secondary).lineLimit(2)
                     Text("See transactions").font(.footnote.weight(.semibold)).foregroundStyle(Color.urAccent)
@@ -413,6 +414,7 @@ private struct PickedPayee: View {
 
 private struct ReportOverTimeBody: View {
     var model: ReportOverTimeModel
+    var actions: ReportActions
     @Binding var byGroup: Bool
 
     @State private var pin: String?
@@ -432,6 +434,15 @@ private struct ReportOverTimeBody: View {
             .padding(.vertical, 6)
         } header: {
             ReportSectionHeader(title: String(localized: "Spending by month"))
+        }
+        // The pinned month's categories, largest first, each opening its transactions that month (as on the desktop).
+        if let pin, let picked = model.monthCategories[pin], !picked.isEmpty {
+            Section {
+                ReportFigureList(rows: picked, link: { $0.drill.map(actions.drill) })
+            } header: {
+                ReportSectionHeader(title: String(localized: "Spending by category"),
+                                    aside: model.chart.keys.firstIndex(of: pin).flatMap { model.chart.titles.indices.contains($0) ? model.chart.titles[$0] : nil } ?? ReportMath.monthName(pin))
+            }
         }
         Section {
             ReportFigureList(rows: model.rows)
@@ -742,8 +753,9 @@ private struct ReportNetWorthBody: View {
                 ReportFigureList(rows: Array(rows.dropFirst(4)))
             } else { ReportFigureList(rows: model.accounts) }
             if let scope = model.performance {
-                let report = String(localized: "Net worth")
-                NavigationLink(value: ReportNav.performance(ReportPerformanceLink(scope: scope, pin: pinned, origin: String(localized: "From \(report)")))) {
+                // Its own key, as Android's inspect_from_net_worth and "From Balance sheet" below: "From %@" is a date filter.
+                let origin = String(localized: "From Net worth", comment: "Over the Performance page opened from the Net worth report: where it came from, before its months.")
+                NavigationLink(value: ReportNav.performance(ReportPerformanceLink(scope: scope, pin: pinned, origin: origin))) {
                     Text("View performance")
                 }
             }
@@ -817,30 +829,22 @@ struct MonthlyStatement: View {
         let version = store.version
         let month = request.month
         let accounts = request.accounts
-        let filter: JSON = ["from": .string(month), "to": .string(month), "accountIds": JSON(accounts), "categoryIds": JSON([String]())]
-        let wealth = ReportMath.wealthAccounts(budget, chosen: Set(accounts))
+        let filter: JSON = ["from": .string(month), "to": .string(month), "accountIds": JSON(accounts), "categoryIds": JSON([String]()),
+                            "today": .string(Dates.today)]
         do {
-            let raw = try await store.query("reports", filter)
-            var report: JSON?
-            if wealth != [""], ReportInfo.hasHoldings(budget) {
-                report = try? await store.query("investmentsReport", ["today": .string(Dates.today), "from": .string(month), "to": .string(month), "accountIds": JSON(wealth)])
-            }
+            let raw = try await store.query("balanceSheet", filter)
             // Another snapshot meanwhile: its own load takes over, and this one says nothing.
             guard !Task.isCancelled, version == store.version else { return }
             let cache = cache
-            let investments = report
-            let built = await Task.detached(priority: .userInitiated) { () -> ReportBalanceSheetModel? in
-                let data = ReportMath.parseReport(raw)
-                guard !data.months.isEmpty else { return nil }
-                return ReportMath.balanceSheetView(data, cache.get(version: version, budget: budget),
-                    accounts: Set(accounts), portfolio: investments.map { ReportMath.parsePortfolio($0) })
+            let built = await Task.detached(priority: .userInitiated) {
+                ReportMath.balanceSheetView(ReportMath.parseSheet(raw), cache.get(version: version, budget: budget))
             }.value
             guard !Task.isCancelled, version == store.version else { return }
             statement = built
-            failure = built == nil ? String(localized: "Nothing to show") : nil
+            failure = nil
         } catch {
             guard !Task.isCancelled, version == store.version, !(error is CancellationError) else { return }
-            failure = BudgetStore.readable(error)
+            failure = error.localizedDescription
         }
     }
 }
@@ -859,6 +863,8 @@ struct LinkedPerformance: View {
     @State private var slow = false
     @State private var file: TextFile?
     @State private var exporting = false
+    /// Asks before the file leaves while amounts are hidden (AmountPrivacy).
+    @State private var realValues: RealValuesRequest?
     /// An export asked for and not yet back: another tap waits for it.
     @State private var exportRunning = false
     @State private var failure: String?
@@ -897,6 +903,7 @@ struct LinkedPerformance: View {
         .inlineTitle()
         .whenSlow(waiting, $slow)
         .task(id: ReportPageLoad(version: store.version, attempt: attempt)) { await load() }
+        .realValuesConfirmation($realValues)
         .fileExporter(isPresented: $exporting, document: file, contentType: .commaSeparatedText, defaultFilename: "urbudget-investments.csv") {
             if case .failure(let error) = $0 { failure = error.localizedDescription }
         }
@@ -917,7 +924,7 @@ struct LinkedPerformance: View {
             loadFailure = nil
         } catch {
             guard !Task.isCancelled, version == store.version, !(error is CancellationError) else { return }
-            loadFailure = BudgetStore.readable(error)
+            loadFailure = error.localizedDescription
         }
     }
 
@@ -935,8 +942,8 @@ struct LinkedPerformance: View {
                 // Another budget opened meanwhile: this one's file isn't offered.
                 guard store.pageOwner == owner else { return }
                 file = TextFile(data: Data(csv.string.utf8))
-                exporting = true
-            } catch { failure = BudgetStore.readable(error) }
+                RealValuesRequest.ask(.export, into: $realValues) { exporting = true }
+            } catch { failure = error.localizedDescription }
         }
     }
 }
@@ -998,6 +1005,8 @@ private struct PointStepper: View {
             .disabled(keys.isEmpty || index == keys.count - 1)
         }
         .buttonStyle(.borderless)
+        // Its line runs from the row's edge like the rows around it, not from the centred title.
+        .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
         // Figures that leave the pinned point out let go of it; one still among them stays.
         .onChange(of: keys) { _, keys in
             if let pin, !keys.contains(pin) { self.pin = nil }
@@ -1076,7 +1085,7 @@ private struct ReportBalanceSheetBody: View {
                                     NavigationLink(value: ReportNav.security(ReportSecurityLink(detail: detail, accounts: child.positionAccount.map { Set([$0]) }))) {
                                         ReportFigureRowView(row: child)
                                     }
-                                } else { ReportFigureRowView(row: child) }
+                                } else { ReportLoanAwareRow(row: child) }
                             }
                         } label: {
                             VStack {
@@ -1119,6 +1128,52 @@ private struct ReportBalanceSheetBody: View {
     }
 }
 
+/// A Balance sheet line (brief 06, from 08's open item; Wealth.tsx's "Open in register"): a loan's
+/// own line opens its register, and holding it offers the loan's details and payoff, and Record
+/// payment, as Accounts and the register do. Any other line is shown as it is.
+private struct ReportLoanAwareRow: View {
+    @Environment(BudgetStore.self) private var store
+    var row: ReportFigureRow
+    @State private var opening: String?
+    @State private var paying = false
+
+    /// The loan account the line is: an account's whole line ("a:" and its ID), never its margin.
+    private var loanId: String? {
+        guard row.key.hasPrefix("a:"), !row.key.hasSuffix(":margin"), let budget = store.budget else { return nil }
+        let id = String(row.key.dropFirst(2))
+        guard budget.row("accounts", id: id) != nil else { return nil }
+        return AccountsKeep.shared.latest(store)?.account(id)?.loanCapable == true ? id : nil
+    }
+
+    var body: some View {
+        // Which lines are loans: a tracked debt of a loan type, or one with details saved (the engine's `loanCapable`).
+        content.task(id: store.version) { await AccountsKeep.shared.load(store) }
+    }
+
+    @ViewBuilder private var content: some View {
+        if let id = loanId, let account = store.budget?.row("accounts", id: id) {
+            let terms = LoanQuote.entry(store.budget, id)
+            let owed = max(0, -(store.planningBalance(id) ?? account.long("openingBalance")))
+            NavigationLink { TransactionsList(target: RegisterTarget(account: id)) } label: { ReportFigureRowView(row: row) }
+                .accessibilityHint("Opens the loan's register")
+                .contextMenu {
+                    Button { opening = id } label: { Label("Loan details & payoff", systemImage: "percent") }
+                    if terms != nil && owed > 0 && !account.flag("archived") {
+                        Button { paying = true } label: { Label("Record payment", systemImage: "banknote") }
+                    }
+                }
+                .sheet(item: Binding(get: { opening.map { IdentifiedText(value: $0) } }, set: { opening = $0?.value })) {
+                    LoanEditor(opening: $0.value, budget: store.budget)
+                }
+                .sheet(isPresented: $paying) {
+                    if let terms { LoanPaymentSheet(account: account, terms: terms) }
+                }
+        } else {
+            ReportFigureRowView(row: row)
+        }
+    }
+}
+
 /// A report's card of figures: its title with its headline figure across from it, its rows, an
 /// optional last row that opens more, and its footnote.
 private struct ReportFigureCardSection<Link: View>: View {
@@ -1132,7 +1187,7 @@ private struct ReportFigureCardSection<Link: View>: View {
         } header: {
             ReportSectionHeader(title: card.title, figure: card.figure, tone: card.tone)
         } footer: {
-            if let footnote = card.footnote { Text(footnote).hiddenWhileUnseen() }
+            if let footnote = card.footnote { Text(amounts: footnote).hiddenWhileUnseen() }
         }
     }
 }
@@ -1361,7 +1416,7 @@ private struct ReportAllocationBody: View {
             }
             if picked != nil {
                 let subtotal = chosen.compactMap { ring.amounts[$0] }.reportSum
-                LabeledContent("Value", value: Money.format(subtotal, currency: model.currency))
+                LabeledContent { Text(amounts: Money.format(subtotal, currency: model.currency)) } label: { Text("Value") }
                 Button { choose(nil) } label: { LabeledContent("All holdings", value: String(matches.count)) }
             }
         } header: {
@@ -1395,10 +1450,10 @@ private struct ReportAllocationBody: View {
             Section {
                 DisclosureGroup {
                     ForEach(Array(model.reconciliation.dropFirst().enumerated()), id: \.offset) { _, line in
-                        Text(line).font(.footnote).monospacedDigit()
+                        Text(amounts: line).font(.footnote).monospacedDigit()
                     }
-                    LabeledContent("Net at statement dates", value: model.total)
-                } label: { Text(summary).monospacedDigit() }
+                    LabeledContent { Text(amounts: model.total) } label: { Text("Net at statement dates") }
+                } label: { Text(amounts: summary).monospacedDigit() }
             } footer: {
                 ReportNotes(notes: model.notes).hiddenWhileUnseen()
             }
@@ -1511,6 +1566,9 @@ struct ReportForecastBody: View {
     @Environment(\.reportFiguresFor) private var figuresFor
 
     @State private var pin: String?
+    /// A planned loan payment's loan whose payoff plan is open (brief 06: the plan from every report link).
+    @State private var openingPlan: String?
+    @Environment(BudgetStore.self) private var store
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -1541,14 +1599,14 @@ struct ReportForecastBody: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("Everyday spending a month").font(.footnote).foregroundStyle(Color.secondary)
-                                Text(model.everydayText).font(.headline).monospacedDigit().foregroundStyle(Color.primary)
+                                Text(amounts: model.everydayText).font(.headline).monospacedDigit().foregroundStyle(Color.primary)
                             }
                             Spacer()
                             if model.wholeBudget { Text("Change").fontWeight(.semibold) }
                         }
                     }
                     .disabled(!model.wholeBudget)
-                    .accessibilityLabel("Everyday spending a month, \(model.everydayText)")
+                    .accessibilityLabel("Everyday spending a month, \(AmountPrivacy.spoken(model.everydayText))")
                     .accessibilityHint("Changes the spending the forecast assumes")
                     if let suggestion = model.suggestion { Button(suggestion, action: useSuggested) }
                     if !model.help.isEmpty { Text(model.help).font(.footnote).foregroundStyle(Color.secondary) }
@@ -1556,14 +1614,14 @@ struct ReportForecastBody: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("Income a month").font(.footnote).foregroundStyle(Color.secondary)
-                                Text(model.incomeText).font(.headline).monospacedDigit().foregroundStyle(Color.primary)
+                                Text(amounts: model.incomeText).font(.headline).monospacedDigit().foregroundStyle(Color.primary)
                             }
                             Spacer()
                             if model.wholeBudget { Text("Change").fontWeight(.semibold) }
                         }
                     }
                     .disabled(!model.wholeBudget)
-                    .accessibilityLabel("Income a month, \(model.incomeText)")
+                    .accessibilityLabel("Income a month, \(AmountPrivacy.spoken(model.incomeText))")
                     .accessibilityHint("Changes the income the forecast assumes, and when it comes")
                 }
                 .heldStill(stale && error == nil)
@@ -1590,6 +1648,29 @@ struct ReportForecastBody: View {
                     .hiddenWhileUnseen()
             }
         }
+        // Due now and not entered (B02): counted once on the first future day, never backdated into today.
+        if let model, !model.dueNow.isEmpty || model.incomplete {
+            Section {
+                ForEach(model.dueNow) { row in
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(row.title).lineLimit(2)
+                            Text(row.due).font(.footnote).foregroundStyle(Color.urWarning).lineLimit(1)
+                            Text(row.counted).font(.footnote).foregroundStyle(Color.secondary).lineLimit(2)
+                        }
+                        Spacer(minLength: 8)
+                        Text(amounts: row.amount).fontWeight(.medium).monospacedDigit().foregroundStyle(row.amountPositive ? Color.urPositive : Color.primary).lineLimit(1)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            } header: {
+                ReportSectionHeader(title: String(localized: "Due now"), aside: String(localized: "Not entered yet"))
+            } footer: {
+                if model.incomplete { Text("A planned loan couldn't be projected, so its payments are missing here.") }
+            }
+            .disabled(stale)
+            .opacity(stale && slow ? 0.55 : 1)
+        }
         if let model {
             let events = model.rows.filter { row in
                 guard let pinned else { return true }
@@ -1602,29 +1683,52 @@ struct ReportForecastBody: View {
                                            description: Text("Nothing is scheduled or entered for later dates. Schedule your income and bills to make this forecast more exact."))
                 }
                 ReportFold(rows: events) { row in
-                    HStack(spacing: 10) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(row.title).lineLimit(1)
-                            Text(row.detail).font(.footnote).foregroundStyle(Color.secondary).lineLimit(2)
-                        }
-                        Spacer(minLength: 8)
-                        VStack(alignment: .trailing, spacing: 2) {
-                            Text(row.amount).fontWeight(.medium).monospacedDigit().foregroundStyle(row.amountPositive ? Color.urPositive : Color.primary)
-                            Text(row.balance).font(.footnote).monospacedDigit().foregroundStyle(row.balanceNegative ? Color.urNegative : Color.secondary)
-                        }
-                        .lineLimit(1)
+                    if let loan = row.loanAccountId {
+                        // A planned loan payment opens its loan's payoff plan.
+                        Button { openingPlan = LoanEditor.planOf(loan) } label: { comingUp(row, opens: true).contentShape(Rectangle()) }
+                            .buttonStyle(.plain)
+                            .accessibilityHint("Opens the loan's payoff plan")
+                    } else {
+                        comingUp(row)
                     }
-                    .accessibilityElement(children: .combine)
                 }
             } header: {
                 ReportSectionHeader(title: String(localized: "Coming up"), aside: pinTitle(pinned, keys: model.chart.keys, titles: model.chart.titles) ?? model.count)
             } footer: {
-                Text(model.footnote).hiddenWhileUnseen()
+                Text(amounts: model.footnote).hiddenWhileUnseen()
             }
             .disabled(stale)
             // Dimmed only once the new forecast takes a while, as the other reports' figures are:
             // one that's in at once doesn't flicker.
             .opacity(stale && slow ? 0.55 : 1)
+            .sheet(item: Binding(get: { openingPlan.map { IdentifiedText(value: $0) } }, set: { openingPlan = $0?.value })) {
+                LoanEditor(opening: $0.value, budget: store.budget)
+            }
         }
+    }
+
+    /// A line of Coming up: what it is, when, the amount and the balance after it. Its title takes
+    /// two lines ("Personal Loan · planned loan payment"); one that opens something has a chevron,
+    /// as the reports' other rows that open something do.
+    private func comingUp(_ row: ReportForecastRow, opens: Bool = false) -> some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.title).lineLimit(2)
+                Text(amounts: row.detail).font(.footnote).foregroundStyle(Color.secondary).lineLimit(2)
+                // Money already due keeps its original date; the row is dated the day it's counted on.
+                if let due = row.due { Text(due).font(.footnote).foregroundStyle(Color.urWarning).lineLimit(1) }
+            }
+            Spacer(minLength: 8)
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(amounts: row.amount).fontWeight(.medium).monospacedDigit().foregroundStyle(row.amountPositive ? Color.urPositive : Color.primary)
+                Text(amounts: row.balance).font(.footnote).monospacedDigit().foregroundStyle(row.balanceNegative ? Color.urNegative : Color.secondary)
+            }
+            .lineLimit(1)
+            if opens {
+                Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(Color.urTertiary)
+                    .accessibilityHidden(true)
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 }

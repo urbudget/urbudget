@@ -13,17 +13,11 @@ struct RegisterIndex: Sendable {
         var status: String
         var accountStatuses: [String: [String]]
         var approved: Bool
-        var categories: Set<String>
         var flag: String
         /// The flag each of its accounts' registers shows for it (`registerFlag`): a transfer seen
         /// from the account it goes to carries that side's own, which is the one Flag writes there.
         var accountFlags: [String: String]
-        /// What a search looks in (payee, memo, date, accounts, categories and splits, the amount),
-        /// folded once here, a line each, so a search is plain substring matching: quick enough to
-        /// run as it's typed on the main thread.
-        var search: String
-        var receivingSearch: [String: String] = [:]
-        /// Which lines need a category (desktop's uncategorized rule), by split index.
+        /// Which lines need a category (the engine's `needsCategory`), by split index.
         var needsCategory: Set<Int>
         /// As spending: how much of it has come back, or nil when it can't be reimbursed.
         var reimbursed: Reimbursements.Status? = nil
@@ -49,7 +43,35 @@ struct RegisterIndex: Sendable {
         var order = "newest"
         /// Only these transactions, by id; empty for any.
         var only: Set<String> = []
+        /// Search's temporary view (Request 57): when set, exactly these transactions and no
+        /// others, an empty set an empty view. The other filters only narrow within it.
+        var scope: Set<String>?
+        /// With `category`, which of its lines (`SubcategoryChoice.key`): all of them, the plain ones,
+        /// or one child's, on a single line.
+        var subcategory = ""
+        /// The shared matcher's answer for the filters above (Request 57, RegisterMatching.swift):
+        /// what matches, which only the ids and the account narrow here. Nil with nothing to
+        /// match: every row.
+        var matched: RegisterMatched?
+        /// See all's chips the fields above can't say (`RegisterTarget.chips`): only the matcher reads them.
+        var terms: [RegisterTerm] = []
+        /// Search's focus (Request 57): the receipt it opened on and the lines it matched there (split
+        /// indexes), which its row shows as a match on them shows: "Reserve" in Savings, the 30 leg.
+        /// Inspection only: it narrows no list.
+        var focus: [String: [Int]] = [:]
+
+        /// `focus` for a receipt and its line keys (`{id}:{ordinal}`); empty without lines.
+        static func focusLines(_ id: String, _ keys: [String]) -> [String: [Int]] {
+            let ordinals = keys.compactMap { key -> Int? in
+                guard let colon = key.lastIndex(of: ":"), key[..<colon] == id else { return nil }
+                return Int(key[key.index(after: colon)...])
+            }
+            return id.isEmpty || ordinals.isEmpty ? [:] : [id: ordinals]
+        }
     }
+
+    /// A category and the subcategory chosen with it, as the register keeps the pair.
+    static func pair(_ category: String, _ child: String?) -> String { "\(category)\u{0}\(child ?? "")" }
 
     let entries: [Entry]
 
@@ -76,43 +98,16 @@ struct RegisterIndex: Sendable {
         return ids
     }
 
-    /// Text as a search compares it: case and accents aside.
-    static func folded(_ text: String) -> String {
-        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
-    }
-
+    /// The matcher's answer (every row with nothing to match), within the ids and the account, in
+    /// the register's order.
     func matching(_ filter: Filter) -> [Entry] {
         if filter.invalidAmount { return [] }
-        let terms = filter.search.split(whereSeparator: \.isWhitespace).map { Self.folded(String($0)) }
+        if let scope = filter.scope, scope.isEmpty { return [] }
         var found = entries.filter { row in
-            if !filter.only.isEmpty && !filter.only.contains(row.id) { return false }
-            if !filter.account.isEmpty && row.accountAmounts[filter.account] == nil { return false }
-            let statuses = filter.account.isEmpty ? [row.status] : row.accountStatuses[filter.account] ?? []
-            switch filter.status {
-            case "": break
-            case "approval": if row.approved { return false }
-            case "notReconciled": if statuses.contains("reconciled") { return false }
-            default: if !statuses.contains(filter.status) { return false }
-            }
-            if !filter.category.isEmpty && !row.categories.contains(filter.category) { return false }
-            if !filter.flag.isEmpty {
-                // The flag the register's rows show: in an account's, that account's side of it.
-                let flag = row.flag(for: filter.account)
-                switch filter.flag {
-                case "__any": if flag.isEmpty { return false }
-                case "__none": if !flag.isEmpty { return false }
-                default: if flag != filter.flag { return false }
-                }
-            }
-            if !filter.from.isEmpty && row.date < filter.from || !filter.through.isEmpty && row.date > filter.through { return false }
-            // Amounts match by size, so a range finds outflows and inflows alike, as on the desktop.
-            let size = row.amount(for: filter.account).magnitude
-            if let minimum = filter.minimum, size < minimum.magnitude { return false }
-            if let maximum = filter.maximum, size > maximum.magnitude { return false }
-            // Every word must appear in some field. The fields are a line each, and a word has no
-            // line break in it, so a word never matches across two of them.
-            let text = row.receivingSearch[filter.account] ?? row.search
-            return terms.allSatisfy { text.contains($0) }
+            (filter.matched?.receipts.contains(row.id) ?? true)
+                && (filter.only.isEmpty || filter.only.contains(row.id))
+                && (filter.scope?.contains(row.id) ?? true)
+                && (filter.account.isEmpty || row.accountAmounts[filter.account] != nil)
         }
         switch filter.order {
         case "oldest": found.sort { $0.date < $1.date }
@@ -123,66 +118,50 @@ struct RegisterIndex: Sendable {
         return found
     }
 
-    init(budget: JSON) {
-        let currency = budget.text("currency")
-        var accounts: [String: String] = [:]
-        for a in budget.rows("accounts") { accounts[a.text("id")] = a.text("name") }
-        var categories: [String: String] = [:]
-        for c in budget.rows("categories") { categories[c.text("id")] = c.text("name") }
-        // What a line is doesn't wait for its date: spending dated later needs a category too (the
-        // counts wait until it has happened), as the engine and the desktop register say.
-        let uncategorized = Uncategorized(budget: budget, today: "9999-12-31")
-        // What has come back for each expense, added up once for every row.
-        let reimbursements = Reimbursements(budget: budget)
+    /// The engine's reads an index is built from, of the budget it indexes.
+    struct Reads: Sendable {
+        /// Its `reimbursements` for every transaction.
+        var moneyBack = Reimbursements(read: [:])
+        /// The lines that need a category, by transaction id (`Uncategorized.lines`).
+        var needs: [String: Set<Int>] = [:]
+
+        /// Asked of the store's copy of the budget it shows; what can't be had is empty (no marks).
+        @MainActor static func load(_ store: BudgetStore, budget: JSON) async -> Reads {
+            let moneyBack = await Reimbursements.load(store, budget: budget) ?? Reimbursements(read: [:])
+            // What a line is doesn't wait for its date: spending dated later needs a category too
+            // (the counts wait until it has happened), as the desktop register says.
+            let needs = (try? await store.query("needsCategory", ["asOfDate": "9999-12-31"])).map(Uncategorized.lines) ?? [:]
+            return Reads(moneyBack: moneyBack, needs: needs)
+        }
+    }
+
+    init(budget: JSON, reads: Reads) {
+        let moneyBack = reads.moneyBack, needs = reads.needs
         entries = budget.rows("transactions").map { t in
-            let splits = t.rows("splits")
-            let accountIds = Self.accountIds(t)
-            var needs: Set<Int> = []
-            var tags: Set<String> = []
-            for (index, part) in splits.enumerated() {
-                // A category wins over a mark left from before it was given one.
-                if uncategorized.unassigned(t, part) { tags.insert(Unassigned) }
-                let category = part.text("categoryId")
-                if !category.isEmpty { tags.insert(category) }
-                // "Uncategorized" means what desktop counts: money leaving the budget with no category.
-                if uncategorized.needs(t, part) { tags.insert(NeedsCategory); needs.insert(index) }
-            }
-            let amount = t.long("amount")
+            let id = t.text("id")
             var amounts: [String: Int64] = [:]
             var statuses: [String: [String]] = [:]
             var flags: [String: String] = [:]
-            for id in accountIds {
-                amounts[id] = registerAmount(t, account: id)
-                statuses[id] = registerStatuses(t, account: id)
-                flags[id] = registerFlag(t, account: id)
-            }
-            let splitWords = splits.map { "\(categories[$0.text("categoryId")] ?? "") \($0.text("memo")) \($0.text("payee"))" }.joined(separator: " ")
-            func search(_ account: String, _ amount: Int64) -> String {
-                let size = Int64(amount.magnitude)
-                return Self.folded([t.text("payee"), registerMemo(t, account: account), t.text("date"),
-                                    accounts[t.text("accountId")] ?? "", accounts[t.text("transferAccountId")] ?? "",
-                                    splitWords, Money.editable(size), money(size, currency)].joined(separator: "\n"))
-            }
-            var receivingSearch: [String: String] = [:]
-            for (account, value) in amounts where account != t.text("accountId") {
-                receivingSearch[account] = search(account, value)
+            for account in Self.accountIds(t) {
+                amounts[account] = registerAmount(t, account: account)
+                statuses[account] = registerStatuses(t, account: account)
+                flags[account] = registerFlag(t, account: account)
             }
             return Entry(
-                transaction: t, id: t.text("id"), date: t.text("date"), created: t.text("createdAt"),
-                payeeOrder: t.text("payee").lowercased(), amount: amount, accountAmounts: amounts, status: t.text("status"),
-                accountStatuses: statuses, approved: t.flag("approved", true), categories: tags, flag: t.text("flag"),
-                accountFlags: flags,
-                search: search("", amount), receivingSearch: receivingSearch,
-                needsCategory: needs, reimbursed: reimbursements.status(t), reimbursement: reimbursements.isReimbursement(t))
+                transaction: t, id: id, date: t.text("date"), created: t.text("createdAt"),
+                payeeOrder: t.text("payee").lowercased(), amount: t.long("amount"), accountAmounts: amounts, status: t.text("status"),
+                accountStatuses: statuses, approved: t.flag("approved", true), flag: t.text("flag"), accountFlags: flags,
+                needsCategory: needs[id] ?? [], reimbursed: moneyBack.status(id), reimbursement: moneyBack.isReimbursement(id))
         }
     }
 }
 
-/// Money that comes back for something paid (crates/urbudget-core/src/reimburse.rs): money in whose
-/// lines name the expense they pay back (`"reimburses"`). Nothing is written on the expense, so
-/// what it has had back is the sum of the lines naming it, worked out here once per budget. A link
-/// counts only while the expense it names is in the budget and can still be paid back: deleting the
-/// expense (or making it a transfer) leaves the link inert, and undoing that brings it back.
+/// Money that comes back for something paid, as the engine reads it (`reimbursements`,
+/// crates/urbudget-core/src/reimburse.rs): money in whose lines name the expense they pay back
+/// (`"reimburses"`), what each expense has had back, and which money in pays something back. A
+/// link counts only while the expense it names is in the budget and can still be paid back, which
+/// the engine decides: deleting the expense (or making it a transfer) leaves the link inert, and
+/// undoing that brings it back.
 struct Reimbursements: Sendable {
     /// The line field naming the expense a line pays back.
     static let link = "reimburses"
@@ -193,66 +172,62 @@ struct Reimbursements: Sendable {
         /// Part of it, this much.
         case partial(Int64)
         case full
-
-        init(spent: Int64, reimbursed: Int64) {
-            if reimbursed <= 0 { self = .none } else if reimbursed >= spent { self = .full } else { self = .partial(reimbursed) }
-        }
     }
 
-    /// What has come back for each expense, by its id.
-    let returned: [String: Int64]
-    /// The accounts whose money is in the budget.
-    private let budgetAccounts: Set<String>
-    /// The expenses in the budget that can be paid back, by id: what a link must name to count.
-    private let payable: [String: JSON]
+    /// An expense that can be paid back: what it spent that can come back, and how much has.
+    struct Expense: Sendable {
+        var spent: Int64
+        var status: Status
+    }
 
-    init(budget: JSON) {
-        let accounts = Set(budget.rows("accounts").filter(AccountTypes.onBudget).map { $0.text("id") })
-        budgetAccounts = accounts
-        let transactions = budget.rows("transactions")
-        // Looked up once here, not searched for line by line.
-        var payable: [String: JSON] = [:]
-        for t in transactions where Self.eligible(t, accounts: accounts) { payable[t.text("id")] = t }
-        self.payable = payable
-        var returned: [String: Int64] = [:]
-        for t in transactions where Self.canReturn(t, accounts: accounts) {
-            let id = t.text("id")
-            for line in t.rows("splits") {
-                if let expense = Self.link(line), expense != id, payable[expense] != nil { returned[expense, default: 0] += line.long("amount") }
+    /// By id: the expenses with money back, and those asked about that can be paid back.
+    let expenses: [String: Expense]
+    /// Money in that pays something back.
+    let deposits: Set<String>
+
+    /// The engine's read (`{expenses: {id: {spent, reimbursed, state}}, deposits: [id]}`).
+    init(read: JSON) {
+        var expenses: [String: Expense] = [:]
+        for (id, e) in read["expenses"].object {
+            let back = e.long("reimbursed")
+            let status: Status = switch e.text("state") {
+            case "full": .full
+            case "partial": .partial(back)
+            default: .none
             }
+            expenses[id] = Expense(spent: e.long("spent"), status: status)
         }
-        self.returned = returned
+        self.expenses = expenses
+        deposits = Set(read["deposits"].array.map(\.string))
     }
 
-    private static func canReturn(_ t: JSON, accounts: Set<String>) -> Bool {
-        t.text("transferAccountId").isEmpty && accounts.contains(t.text("accountId")) && !writtenByApp(t)
+    /// The read's parameters for `ids`.
+    static func ask(_ ids: [String]) -> JSON { ["ids": JSON(ids)] }
+
+    /// The store's read for every transaction of the budget it shows; nil when it can't be had.
+    @MainActor static func load(_ store: BudgetStore, budget: JSON) async -> Reimbursements? {
+        let ids = budget.rows("transactions").map { $0.text("id") }
+        return (try? await store.query("reimbursements", ask(ids))).map(Reimbursements.init(read:))
     }
 
-    /// The expense a line names, live or not.
-    private static func link(_ line: JSON) -> String? {
-        guard line.long("amount") > 0, line.text("transferAccountId").isEmpty else { return nil }
-        let id = line.text(link)
-        return id.isEmpty ? nil : id
-    }
-
-    /// The expenses a transaction pays back, each once, in the order its lines name them: those
-    /// still in the budget that can still be paid back.
-    func paysBack(_ t: JSON) -> [String] {
-        guard Self.canReturn(t, accounts: budgetAccounts) else { return [] }
-        let own = t.text("id")
-        var seen: Set<String> = []
-        return t.rows("splits").compactMap(Self.link).filter { $0 != own && payable[$0] != nil && seen.insert($0).inserted }
-    }
+    /// How much of it has come back, or nil when it can't be reimbursed (or wasn't asked about).
+    func status(_ id: String) -> Status? { expenses[id]?.status }
+    func status(_ t: JSON) -> Status? { status(t.text("id")) }
 
     /// Whether a transaction pays something back, wholly or in part.
-    func isReimbursement(_ t: JSON) -> Bool { !paysBack(t).isEmpty }
+    func isReimbursement(_ id: String) -> Bool { deposits.contains(id) }
+    func isReimbursement(_ t: JSON) -> Bool { isReimbursement(t.text("id")) }
 
-    /// A spending the budget has that can be paid back, by its id.
-    func expense(_ id: String) -> JSON? { payable[id] }
-
-    /// What an expense spent that can come back: its money-out lines that aren't transfers.
-    static func spent(_ t: JSON) -> Int64 {
-        t.rows("splits").filter { $0.long("amount") < 0 && $0.text("transferAccountId").isEmpty }.reduce(0) { $0 - $1.long("amount") }
+    /// The expenses a transaction's lines name, each once, in their order (not its own): those
+    /// money in, not a transfer, names.
+    static func named(_ t: JSON) -> [String] {
+        let own = t.text("id")
+        var seen: Set<String> = [own]
+        return t.rows("splits").compactMap { line -> String? in
+            guard line.long("amount") > 0, line.text("transferAccountId").isEmpty else { return nil }
+            let id = line.text(link)
+            return id.isEmpty || !seen.insert(id).inserted ? nil : id
+        }
     }
 
     /// The categories it was spent from, in the order its lines name them (nil for Unassigned).
@@ -265,34 +240,8 @@ struct Reimbursements: Sendable {
         return seen
     }
 
-    /// Money the app wrote rather than the person: a broker's values, and starting balances.
-    static func writtenByApp(_ t: JSON) -> Bool {
-        if !t["investment"].isNull { return true }
-        // A starting balance as ledger::starting_balance tells one: marked, and named so.
-        var payee = t.text("payee")
-        if case .string(let parent) = t["parentPayee"] { payee = parent }
-        let lines = t.rows("splits")
-        return t.flag("startingBalance") && payee == "Starting Balance" && t.text("transferAccountId").isEmpty && !lines.isEmpty
-            && lines.allSatisfy { $0.text("categoryId").isEmpty && $0.text("transferAccountId").isEmpty && $0["unassigned"] != .bool(false) }
-    }
-
-    /// Whether a transaction can be paid back: money out of a budget account, by the person, to a
-    /// category or Unassigned, not a transfer.
-    func eligible(_ t: JSON) -> Bool { Self.eligible(t, accounts: budgetAccounts) }
-
-    private static func eligible(_ t: JSON, accounts: Set<String>) -> Bool {
-        t.text("transferAccountId").isEmpty && accounts.contains(t.text("accountId")) && !writtenByApp(t)
-            && t.long("amount") < 0 && spent(t) > 0
-    }
-
-    /// How much of it has come back, or nil when it can't be reimbursed.
-    func status(_ t: JSON) -> Status? {
-        guard eligible(t) else { return nil }
-        return Status(spent: Self.spent(t), reimbursed: returned[t.text("id")] ?? 0)
-    }
-
     /// What the transaction editor says of one saved transaction: as spending, how much of it has
-    /// come back; as money back, the spending it pays back.
+    /// come back; as money back, the spending it pays back. One engine read for it and what it names.
     struct Links: Sendable {
         struct Paid: Sendable, Identifiable {
             var id: String
@@ -305,12 +254,30 @@ struct Reimbursements: Sendable {
         /// The spending it pays back, each still in the budget and payable.
         var pays: [Paid] = []
 
-        init(budget: JSON, transaction id: String) {
+        /// `read`: the engine's read asking about it and what it names (`asked`).
+        init(budget: JSON, transaction id: String, read: Reimbursements) {
             guard let t = budget.row("transactions", id: id) else { return }
-            let all = Reimbursements(budget: budget)
-            spent = Reimbursements.spent(t)
-            status = all.status(t)
-            pays = all.paysBack(t).compactMap { expense in all.expense(expense).map { Paid(id: expense, expense: $0) } }
+            let named = Reimbursements.named(t)
+            if let own = read.expenses[id] {
+                spent = own.spent
+                status = own.status
+            }
+            guard read.isReimbursement(id) else { return }
+            pays = named.compactMap { expense in
+                guard read.expenses[expense] != nil, let row = budget.row("transactions", id: expense) else { return nil }
+                return Paid(id: expense, expense: row)
+            }
+        }
+
+        /// The ids a transaction's read asks about: its own and those its lines name.
+        static func asked(_ budget: JSON, transaction id: String) -> [String] {
+            [id] + (budget.row("transactions", id: id).map(Reimbursements.named) ?? [])
+        }
+
+        /// The editor's links, from the store's read of the budget it shows.
+        @MainActor static func load(_ store: BudgetStore, budget: JSON, transaction id: String) async -> Links {
+            let read = try? await store.query("reimbursements", Reimbursements.ask(asked(budget, transaction: id)))
+            return Links(budget: budget, transaction: id, read: Reimbursements(read: read ?? [:]))
         }
     }
 }

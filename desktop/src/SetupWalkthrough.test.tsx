@@ -12,10 +12,9 @@ vi.mock("./bridge", async () => {
     api: {
       budgetTemplates: vi.fn(async () => templatesFixture()),
       setupBudget: vi.fn(),
-      setupPreview: vi.fn(),
+      setupDraft: vi.fn(),
+      setupPlan: vi.fn(),
       createBudget: vi.fn(),
-      autoAssignPreview: vi.fn(),
-      action: vi.fn(),
       listBudgets: vi.fn(async () => []),
     },
   };
@@ -25,9 +24,12 @@ import { api } from "./bridge";
 import { templatesFixture } from "./budgetTemplates.fixture";
 import { SetupCard, SetupWalkthrough, type SetupSession } from "./SetupWalkthrough";
 import { FirstRunWelcome } from "./Welcome";
-import { newDraft, readDraft, readMark, writeDraft, writeMark, type SetupAnswers, type SetupDraft, type SetupPreview } from "./setup";
+import { newDraft, readDraft, readMark, writeDraft, writeMark, type SetupAnswers, type SetupDraft, type SetupPlan } from "./setup";
 import { ToastProvider } from "./ui";
 import type { Budget, Summary } from "./types";
+import type { NewAccountRequest } from "./accounts";
+import { apply as applyPatch } from "./patch";
+import type { Step } from "./steps";
 
 const MONTH = "2026-11";
 const USD = { currency: "USD", numberFormat: { decimal: ".", group: ",", symbol: "before" }, dateFormat: "mdy" } as const;
@@ -75,7 +77,7 @@ function build(answers: SetupAnswers): Budget {
 const assigned = (b: Budget) => b.assignments.reduce((sum, a) => sum + a.amount, 0);
 const cash = (b: Budget) => b.accounts.filter((a) => a.kind === "cash").reduce((sum, a) => sum + a.openingBalance, 0);
 /** Underfunded, plainly: each target and each card's debt in order, until the money runs out. */
-function underfunded(b: Budget, limit = true): SetupPreview["changes"] {
+function underfunded(b: Budget, limit = true): { id: string; before: number; after: number }[] {
   let left = limit ? cash(b) - assigned(b) : Infinity;
   return b.categories.flatMap((c) => {
     const before = b.assignments.find((a) => a.categoryId === c.id)?.amount ?? 0;
@@ -85,8 +87,52 @@ function underfunded(b: Budget, limit = true): SetupPreview["changes"] {
     return give ? [{ id: c.id, before, after: before + give }] : [];
   });
 }
+/** What the engine's plan says of it (setup/open.rs has the real one and its tests). */
+function planFor(b: Budget): SetupPlan {
+  const gets = (limit: boolean) => new Map(underfunded(b, limit).map((c) => [c.id, c.after - c.before]));
+  const [within, wanted] = [gets(true), gets(false)];
+  const sum = (list: Budget["categories"], of: Map<string, number>) => list.reduce((n, c) => n + (of.get(c.id) ?? 0), 0);
+  const cards = b.categories.filter((c) => c.paymentAccountId && wanted.has(c.id));
+  const own = b.categories.filter((c) => !c.paymentAccountId);
+  const have = cash(b) - assigned(b);
+  const total = sum(b.categories, within);
+  const [toCards, owed] = [sum(cards, within), sum(cards, wanted)];
+  const short = sum(own, wanted) - sum(own, within);
+  const fund = own.find((c) => c.name === "Emergency fund");
+  const now = b.assignments.find((a) => a.categoryId === fund?.id)?.amount ?? 0;
+  const funded = b.categories.filter((c) => within.has(c.id));
+  return {
+    have, total, left: have - total, short, cards: cards.length, card: cards.length === 1 ? cards[0].name : null, toCards, owed, cardsShort: owed - toCards,
+    spare: fund && have > total && !short && owed === toCards ? { id: fund.id, name: fund.name, assigned: now + (within.get(fund.id) ?? 0) } : null,
+    groups: [...new Set(funded.map((c) => c.group))].map((name) => {
+      const categories = funded.filter((c) => c.group === name).map((c) => ({ id: c.id, name: c.name, amount: within.get(c.id)! }));
+      return { name, amount: categories.reduce((n, c) => n + c.amount, 0), categories };
+    }),
+  };
+}
 const summaryOf = (b: Budget) =>
   ({ readyToAssign: cash(b) - assigned(b), accounts: b.accounts.map((a) => ({ id: a.id, balance: a.openingBalance, cleared: 0, uncleared: 0 })), categories: [] }) as unknown as Summary;
+
+// The engine's workflow actions the walkthrough sends, as each test stands them in.
+const engine = { workflow: vi.fn<(b: Budget, a: Record<string, unknown>) => Promise<Budget>>() };
+/** An edit's steps, as far as the walkthrough sends them: its workflow actions, and the engine's
+ * `accountCreate` (accounts.rs), which gives a card its payment category and owes what was typed. */
+async function steps(b: Budget, sent: Step[]): Promise<Budget> {
+  let next = b;
+  for (const step of sent) next = await stepOn(next, step);
+  return next;
+}
+async function stepOn(next: Budget, step: Step): Promise<Budget> {
+  if ("patch" in step) return applyPatch(next, step.patch);
+  if (step.method === "workflow") return engine.workflow(next, step.params.action as Record<string, unknown>);
+  if (step.method !== "accountCreate") throw new Error(`unexpected step ${step.method}`);
+  const a = step.params as NewAccountRequest;
+  const card = a.accountType === "creditCard";
+  const account = { id: a.id, name: a.name, kind: card ? "credit" : "cash", accountType: a.accountType, onBudget: true, archived: false,
+    openingBalance: a.balanceMode === "owed" ? -Math.abs(a.balance) : a.balance } as Budget["accounts"][number];
+  const payment = card ? [{ id: `pay-${a.id}`, name: a.name, group: "Credit Card Payments", target: 0, paymentAccountId: a.id }] : [];
+  return { ...next, accounts: [...next.accounts, account], categories: [...next.categories, ...payment] };
+}
 
 /** The library and the open budget, as App keeps them around the walkthrough. */
 const world = { saved: new Map<string, Budget>(), open: null as Budget | null, undoSteps: 0, closed: 0 };
@@ -111,7 +157,10 @@ function Harness({ start, budget: initial = null }: { start: SetupSession; budge
         summary={budget ? summaryOf(budget) : null}
         month={MONTH}
         edit={(update) => change(produce(world.open!, update))}
-        transform={async (work) => change(await work(world.open!))}
+        transform={async (work) => {
+          const made = Array.isArray(work) ? work : await work(world.open!);
+          change(Array.isArray(made) ? await steps(world.open!, made) : made);
+        }}
         openBudget={async (id) => {
           world.open = world.saved.get(id)!;
           setBudget(world.open);
@@ -129,18 +178,13 @@ beforeEach(() => {
   localStorage.clear();
   Object.assign(world, { saved: new Map(), open: null, undoSteps: 0, closed: 0 });
   vi.mocked(api.setupBudget).mockImplementation(async (answers) => build(answers));
-  vi.mocked(api.setupPreview).mockImplementation(async (b) => ({
-    readyToAssign: cash(b),
-    needed: underfunded(b, false).reduce((sum, c) => sum + c.after - c.before, 0),
-    changes: underfunded(b),
-    wanted: underfunded(b, false),
-  }));
+  vi.mocked(api.setupDraft).mockImplementation(async (answers) => ({ budget: build(answers), plan: planFor(build(answers)) }));
+  vi.mocked(api.setupPlan).mockImplementation(async (b) => planFor(b));
   vi.mocked(api.createBudget).mockImplementation(async (b) => {
     world.saved.set("made", b);
     return "made";
   });
-  vi.mocked(api.autoAssignPreview).mockImplementation(async (b, _month, _ids, limit) => ({ underfunded: underfunded(b, limit) }));
-  vi.mocked(api.action).mockImplementation(async (b, action) => {
+  engine.workflow.mockImplementation(async (b, action) => {
     const set = (budget: Budget, id: string, amount: number) => ({
       ...budget,
       assignments: [...budget.assignments.filter((a) => a.categoryId !== id), { month: MONTH, categoryId: id, amount }],
@@ -261,9 +305,9 @@ it("makes nothing until Assign it, then funds the budget in one step and asks ho
   await heading("Give your money its jobs");
   // The budget is built to be shown, and still isn't in the library.
   await screen.findByText("Bills");
-  expect(api.setupBudget).toHaveBeenCalledOnce();
+  expect(api.setupDraft).toHaveBeenCalledOnce();
   expect(api.createBudget).not.toHaveBeenCalled();
-  expect(vi.mocked(api.setupBudget).mock.calls[0][0]).toMatchObject({
+  expect(vi.mocked(api.setupDraft).mock.calls[0][0]).toMatchObject({
     name: "My budget",
     accounts: [
       { name: "Checking", type: "checking", balance: 370000 },
@@ -295,7 +339,7 @@ it("makes nothing until Assign it, then funds the budget in one step and asks ho
   // The budget was saved with nothing assigned; the money went in as one change Undo takes back.
   expect(world.saved.get("made")!.assignments).toEqual([]);
   expect(world.undoSteps).toBe(1);
-  expect(vi.mocked(api.action).mock.calls[0][1]).toMatchObject({ type: "autoAssign", mode: "underfunded", month: MONTH, limitToAvailable: true });
+  expect(engine.workflow.mock.calls[0][1]).toMatchObject({ type: "autoAssign", mode: "underfunded", month: MONTH, limitToAvailable: true });
   expect(assigned(world.open!)).toBe(370000);
   expect(world.open!.assignments.find((a) => a.categoryId === "c3.0")?.amount).toBe(166500);
   expect(readDraft()).toBeNull();
@@ -345,7 +389,7 @@ it.each([
   expect(api.createBudget).not.toHaveBeenCalled();
   press("Skip setup");
   await screen.findByText("Walkthrough closed");
-  const answers = vi.mocked(api.setupBudget).mock.calls.at(-1)![0];
+  const answers = [...vi.mocked(api.setupBudget).mock.calls, ...vi.mocked(api.setupDraft).mock.calls].at(-1)![0];
   // The typed accounts always count (the row without a name isn't one); categories and what
   // they cost only once the second step has been answered.
   expect(answers.accounts.map((a) => a.name)).toEqual(["Checking", "Visa"]);
@@ -359,7 +403,7 @@ it.each([
   expect(made.categories.filter((c) => c.target > 0)).toHaveLength(step >= 3 ? 3 : 0);
   // Skipping assigns nothing, opens the budget, and leaves the way back on Budget.
   expect(made.assignments).toEqual([]);
-  expect(api.action).not.toHaveBeenCalled();
+  expect(engine.workflow).not.toHaveBeenCalled();
   expect(world.open).toBe(made);
   expect(readMark("made")).toEqual({ card: true });
   expect(readDraft()).toBeNull();
@@ -429,9 +473,9 @@ it("runs the same steps on a budget that exists, as edits to it", async () => {
   expect(targets).toEqual({ "Rent or mortgage": 120000, Vacation: 10000 });
   await screen.findByText("Left after this");
   expect(screen.getByRole("status").textContent).toBe("$700.00 is left over. Put it in Emergency fund, or keep it for next month.");
-  // Underfunded is previewed on the open budget, as Quick assign does it.
-  expect(api.autoAssignPreview).toHaveBeenCalled();
-  expect(api.setupPreview).not.toHaveBeenCalled();
+  // The plan is the open budget's.
+  expect(api.setupPlan).toHaveBeenCalled();
+  expect(api.setupDraft).not.toHaveBeenCalled();
   const before = world.undoSteps;
   press("Assign it");
   await heading("How will you keep it up to date?");
@@ -486,6 +530,10 @@ it("leaves out a budget's categories that nothing uses yet, and keeps the ones i
     groupOrder: ["Bills", "Needs", "Savings"],
     assignments: [{ month: MONTH, categoryId: "c-food", amount: 5000 }],
   };
+  // The engine deletes what nothing uses (category_replace.rs); here, by its outcome.
+  engine.workflow.mockImplementation(async (b: Budget, a: Record<string, unknown>) =>
+    a.type === "deleteCategory" ? { ...b, categories: b.categories.filter((c) => c.id !== a.id) } : b,
+  );
   render(<Harness start={{ mode: "budget", step: 2 }} budget={template} />);
   await heading("What do you spend on?");
   expect(screen.getByText("These are your categories. Click one to leave it out, and add any that are missing.")).toBeTruthy();
@@ -506,6 +554,7 @@ it("leaves out a budget's categories that nothing uses yet, and keeps the ones i
   expect(world.open!.groupOrder).toEqual(["Bills", "Needs"]);
   expect(world.undoSteps).toBe(before + 1);
   expect(world.open!.assignments).toEqual(template.assignments);
+  expect(engine.workflow).toHaveBeenCalledWith(expect.anything(), { type: "deleteCategory", id: "c-gifts" });
   cleanup();
 
   // Leaving them all out, with nothing added, can't go on.

@@ -2,33 +2,7 @@ import XCTest
 @testable import UrBudget
 
 final class ScheduleMathTests: XCTestCase {
-    func testNextDatesFollowTheEngineRules() {
-        // Monthly keeps the anchor's day, clamped to short months.
-        XCTAssertEqual(ScheduleMath.next("2026-01-31", anchor: "2026-01-31", frequency: "monthly"), "2026-02-28")
-        XCTAssertEqual(ScheduleMath.next("2026-02-28", anchor: "2026-01-31", frequency: "monthly"), "2026-03-31")
-        XCTAssertEqual(ScheduleMath.next("2024-02-29", anchor: "2024-02-29", frequency: "yearly"), "2025-02-28")
-        XCTAssertEqual(ScheduleMath.next("2026-11-15", anchor: "2026-11-15", frequency: "every3Months"), "2027-02-15")
-        XCTAssertEqual(ScheduleMath.next("2026-10-21", anchor: "2026-10-21", frequency: "everyOtherYear"), "2028-10-21")
-        // Twice a month: the anchor's day within the first half, and fifteen days on.
-        XCTAssertEqual(ScheduleMath.next("2026-01-05", anchor: "2026-01-05", frequency: "twiceAMonth"), "2026-01-20")
-        XCTAssertEqual(ScheduleMath.next("2026-01-20", anchor: "2026-01-20", frequency: "twiceAMonth"), "2026-02-05")
-        XCTAssertEqual(ScheduleMath.next("2026-01-31", anchor: "2026-01-31", frequency: "twiceAMonth"), "2026-02-01")
-        XCTAssertEqual(ScheduleMath.next("2026-02-15", anchor: "2026-01-15", frequency: "twiceAMonth"), "2026-02-28")
-        XCTAssertEqual(ScheduleMath.next("2026-02-28", anchor: "2026-01-15", frequency: "twiceAMonth"), "2026-03-15")
-        // Days.
-        XCTAssertEqual(ScheduleMath.next("2026-12-31", anchor: "2026-12-31", frequency: "daily"), "2027-01-01")
-        XCTAssertEqual(ScheduleMath.next("2026-10-21", anchor: "2026-10-21", frequency: "weekly"), "2026-10-28")
-        XCTAssertEqual(ScheduleMath.next("2026-10-21", anchor: "2026-10-21", frequency: "every4Weeks"), "2026-11-18")
-        // Once, unknown frequencies and bad dates have nothing after.
-        XCTAssertNil(ScheduleMath.next("2026-10-21", anchor: "2026-10-21", frequency: "never"))
-        XCTAssertNil(ScheduleMath.next("2026-10-21", anchor: "2026-10-21", frequency: "fortnightly"))
-        XCTAssertNil(ScheduleMath.next("2026-02-30", anchor: "2026-02-01", frequency: "monthly"))
-        XCTAssertEqual(ScheduleMath.dates(from: "2026-01-31", anchor: "2026-01-31", frequency: "monthly", count: 4),
-                       ["2026-01-31", "2026-02-28", "2026-03-31", "2026-04-30"])
-        XCTAssertEqual(ScheduleMath.dates(from: "2026-01-31", anchor: "2026-01-31", frequency: "never", count: 4), ["2026-01-31"])
-    }
-
-    func testUpcomingAndSummaryCountTheNext30Days() {
+    func testUpcomingListsSoonestFirstWithPausedOnesAfter() {
         let schedules: [JSON] = [
             ["id": "rent", "nextDate": "2026-11-01", "paused": false, "transaction": ["amount": -150_000]],
             ["id": "salary", "nextDate": "2026-10-25", "paused": false, "transaction": ["amount": 400_000]],
@@ -38,8 +12,6 @@ final class ScheduleMathTests: XCTestCase {
         ]
         let upcoming = ScheduleMath.upcoming(schedules)
         XCTAssertEqual(upcoming.map { $0.text("id") }, ["salary", "rent", "later", "gym"])
-        let summary = ScheduleMath.summary(upcoming, today: "2026-10-21")
-        XCTAssertEqual(summary, ScheduleSummary(active: 3, paused: 1, dueSoon: 2, goingOut: 150_000, comingIn: 400_000))
         XCTAssertEqual(ScheduleFrequency.label("every4Weeks"), "Every 4 weeks")
         XCTAssertEqual(ScheduleFrequency.label(""), "Once")
         XCTAssertFalse(ScheduleFrequency.repeats("never"))
@@ -123,10 +95,6 @@ final class LoanMathTests: XCTestCase {
         XCTAssertEqual(try LoanMath.parseRate(""), 0)
         XCTAssertThrowsError(try LoanMath.parseRate("1001"))
         XCTAssertThrowsError(try LoanMath.parseRate("five"))
-        let terms: JSON = ["annualRateBasisPoints": 500, "rateHistory": [["month": "2027-01", "annualRateMilliPercent": 4250], ["month": "2026-06", "annualRateMilliPercent": 5500]]]
-        XCTAssertEqual(LoanMath.rateIn(terms, month: "2026-05"), 5000)
-        XCTAssertEqual(LoanMath.rateIn(terms, month: "2026-10"), 5500)
-        XCTAssertEqual(LoanMath.rateIn(terms, month: "2027-03"), 4250)
     }
 
     func testSpansAndPlannerAmounts() {
@@ -138,6 +106,26 @@ final class LoanMathTests: XCTestCase {
         XCTAssertEqual(LoanMath.plannerAmount("25.50"), 2550)
         XCTAssertEqual(LoanMath.plannerAmount("-5"), 0)
         XCTAssertNil(LoanMath.plannerAmount("lots"))
+    }
+
+    /// Request 65: Add rate change takes the first month no other rate change has. It tried only
+    /// the next month, so a third one with this month and the next taken was refused on save.
+    func testANewRateChangeTakesAFreeMonth() throws {
+        var draft = LoanDraft(saved: ["accountId": "loan", "annualRateBasisPoints": 500, "monthlyPayment": 50_000,
+                                      "rateHistory": [["month": "2027-01", "annualRateMilliPercent": 5000],
+                                                      ["month": "2027-02", "annualRateMilliPercent": 5500]]])
+        XCTAssertEqual(LoanDraft.freeMonth(from: "2027-01", besides: draft.rates), "2027-03")
+        XCTAssertEqual(LoanDraft.freeMonth(from: "2026-12", besides: draft.rates), "2026-12")
+        XCTAssertEqual(LoanDraft.freeMonth(from: "2027-02", besides: []), "2027-02")
+        draft.rates.append(LoanRateDraft(month: LoanDraft.freeMonth(from: "2027-01", besides: draft.rates), rate: "6"))
+        XCTAssertNoThrow(try draft.terms(accountId: "loan", saved: nil, requireCategory: false))
+        // Each one's month grid leaves out the others' months, which the save refuses.
+        let first = draft.rates[0]
+        let limits = MonthLimits(taken: Set(draft.rates.filter { $0.id != first.id }.map(\.month)))
+        XCTAssertTrue(limits.allows("2027-01"), "its own month")
+        XCTAssertFalse(limits.allows("2027-02"))
+        XCTAssertFalse(limits.allows("2027-03"))
+        XCTAssertTrue(limits.allows("2027-04"))
     }
 
     func testDraftsRoundTripAndKeepUnknownFields() throws {
@@ -164,218 +152,148 @@ final class LoanMathTests: XCTestCase {
         XCTAssertNotEqual(changed, draft)
     }
 
-    func testLoanAccountsPaymentsAndSources() {
-        let car: JSON = ["id": "car", "kind": "tracking", "accountType": "autoLoan", "openingBalance": -100_000]
-        let house: JSON = ["id": "house", "kind": "tracking", "openingBalance": 300_000]
-        let card: JSON = ["id": "card", "kind": "credit", "openingBalance": -5_000]
-        XCTAssertTrue(LoanMath.hasLoan(car, balance: -100_000, saved: []))
-        XCTAssertFalse(LoanMath.hasLoan(house, balance: 300_000, saved: []))
-        XCTAssertFalse(LoanMath.hasLoan(card, balance: -5_000, saved: []))
-        XCTAssertTrue(LoanMath.hasLoan(card, balance: -5_000, saved: ["card"]))
-
-        let payment: JSON = ["id": "p", "date": "2026-10-03", "accountId": "checking", "amount": -20_000, "transferAccountId": "car", "splits": []]
-        let budget: JSON = ["transactions": [payment, ["id": "x", "date": "2026-10-04", "accountId": "checking", "amount": -100, "splits": []]]]
-        XCTAssertTrue(LoanMath.paysInto(payment, "car"))
-        XCTAssertEqual(LoanMath.nextPayment(budget, accountId: "car", today: "2026-10-21"), "2026-11-01")
-        XCTAssertEqual(LoanMath.nextPayment(budget, accountId: "car", today: "2026-10-02"), "2026-10-02")
-        XCTAssertEqual(LoanMath.paymentsWithoutInterest(budget, accountId: "car", today: "2026-10-21").map { $0.text("id") }, ["p"])
-        var charged = budget
-        charged["transactions"] = .array(budget["transactions"].array + [["id": "loan-interest:car:2026-10", "date": "2026-10-03", "accountId": "car", "amount": -1_000]])
-        XCTAssertTrue(LoanMath.paymentsWithoutInterest(charged, accountId: "car", today: "2026-10-21").isEmpty)
-
-        let checking: JSON = ["id": "checking", "kind": "cash", "accountType": "checking"]
-        let savings: JSON = ["id": "savings", "kind": "cash", "accountType": "savings", "name": "Savings"]
-        let spending: JSON = ["id": "spending", "kind": "cash"]
-        XCTAssertEqual(LoanMath.defaultSource(budget, loanId: "car", sources: [savings, checking], balances: [:]), "checking")
-        // An account without a type reads as checking, so it comes before savings with more in it.
-        XCTAssertEqual(LoanMath.defaultSource(["transactions": []], loanId: "car", sources: [savings, spending], balances: ["savings": 9, "spending": 5]), "spending")
-        XCTAssertEqual(LoanMath.defaultSource(["transactions": []], loanId: "car", sources: [savings, savings.with("id", "more")], balances: ["savings": 9, "more": 50]), "more")
-        XCTAssertEqual(PlanningCardMath.defaultSource(["transactions": []], cardId: "card", sources: [savings, spending], balances: ["savings": 9, "spending": 5]), "spending")
-        let paidCard: JSON = ["transactions": [["date": "2026-09-01", "accountId": "savings", "amount": -10, "transferAccountId": "card"]]]
-        XCTAssertEqual(PlanningCardMath.defaultSource(paidCard, cardId: "card", sources: [checking, savings], balances: [:]), "savings")
-        // Before the transactions are read for who paid it last, the form is on the usual account.
-        XCTAssertEqual(PlanningCardMath.usualSource([savings, checking], balances: ["savings": 900]), "checking")
-        XCTAssertEqual(PlanningCardMath.usualSource([], balances: [:]), "")
-    }
-
     /// The card payment's form opens on the card's figures and the amount it offers, worked out
     /// before the form is made: what's set aside, else the whole balance, else the keypad.
     func testACardPaymentOpensOnWhatItCanOffer() {
         let budget: JSON = [
-            "accounts": [["id": "card", "kind": "credit"], ["id": "savings", "kind": "cash", "accountType": "savings", "name": "Savings"],
-                         ["id": "checking", "kind": "cash", "accountType": "checking"],
-                         ["id": "closed", "kind": "cash", "accountType": "checking", "archived": true]],
+            "accounts": [["id": "card", "kind": "credit"], ["id": "checking", "kind": "cash", "accountType": "checking"]],
             "categories": [["id": "food", "name": "Food"], ["id": "card-payment", "name": "Card", "paymentAccountId": "card"]],
         ]
-        var summary: JSON = ["accounts": [["id": "card", "balance": -30_000], ["id": "savings", "balance": 900_000], ["id": "closed", "balance": 5_000_000]],
+        var summary: JSON = ["accounts": [["id": "card", "balance": -30_000], ["id": "checking", "balance": 900_000]],
                              "categories": [["id": "food", "available": 70_000], ["id": "card-payment", "available": 20_000]]]
         XCTAssertEqual(PlanningCardMath.opening(budget, summary: summary, cardId: "card"),
-                       PlanningCardMath.Opening(owed: 30_000, aside: 20_000, from: "checking", choice: "aside"))
+                       PlanningCardMath.Opening(owed: 30_000, aside: 20_000, choice: "aside"))
         // Nothing set aside (or less than nothing): the whole balance.
         summary["categories"] = [["id": "card-payment", "available": -500]]
         XCTAssertEqual(PlanningCardMath.opening(budget, summary: summary, cardId: "card"),
-                       PlanningCardMath.Opening(owed: 30_000, aside: 0, from: "checking", choice: "balance"))
+                       PlanningCardMath.Opening(owed: 30_000, aside: 0, choice: "balance"))
         // Nothing owed either, or no figures at all: another amount, on the keypad.
         summary["accounts"] = [["id": "card", "balance": 1_200]]
         XCTAssertEqual(PlanningCardMath.opening(budget, summary: summary, cardId: "card"),
-                       PlanningCardMath.Opening(owed: 0, aside: 0, from: "checking", choice: "other"))
+                       PlanningCardMath.Opening(owed: 0, aside: 0, choice: "other"))
         XCTAssertEqual(PlanningCardMath.opening(budget, summary: [:], cardId: "card").choice, "other")
-        // A card with no payment category has nothing set aside, and no cash account leaves none to pay from.
+        // A card with no payment category has nothing set aside.
         let bare = PlanningCardMath.opening(["accounts": [["id": "card", "kind": "credit"]]], summary: ["accounts": [["id": "card", "balance": -100]]], cardId: "card")
-        XCTAssertEqual(bare, PlanningCardMath.Opening(owed: 100, aside: 0, from: "", choice: "balance"))
+        XCTAssertEqual(bare, PlanningCardMath.Opening(owed: 100, aside: 0, choice: "balance"))
     }
 }
 
+/// A payee's page and the payee pickers read the engine's `payees` and `payeeRuleSuggestion`.
 final class PayeePlanningTests: XCTestCase {
-    func testPayeeDetailUsageAndDifferences() {
-        let budget: JSON = [
-            "transactions": [
-                ["id": "a", "date": "2026-10-01", "payee": "Grocer", "accountId": "checking", "amount": -1_000, "splits": [["categoryId": "food", "amount": -1_000]]],
-                ["id": "b", "date": "2026-10-05", "payee": "Grocer", "accountId": "checking", "amount": -500, "splits": [["categoryId": "food", "amount": -250], ["categoryId": "home", "amount": -250]]],
-                ["id": "c", "date": "2026-10-03", "payee": "Other", "accountId": "checking", "amount": -1, "splits": [["payee": "Grocer", "amount": -1]]],
-            ],
-            "schedules": [["id": "s", "transaction": ["payee": "Grocer", "splits": []]]],
-            "payeeRules": [["id": "r", "match": "GROC", "payee": "Grocer"]],
-        ]
-        let detail = PayeeDetail(budget: budget, name: "Grocer")
+    private func line(_ category: String?, _ amount: Int64, _ more: JSON = [:]) -> JSON {
+        var line: JSON = ["categoryId": category.map(JSON.string) ?? .null, "amount": .int(amount)]
+        for (key, value) in more.object { line[key] = value }
+        return line
+    }
+
+    private func entry(_ id: String, _ date: String, _ payee: String, _ amount: Int64, _ lines: [JSON], bank: String? = nil) -> JSON {
+        var t: JSON = ["id": .string(id), "date": .string(date), "accountId": "checking", "payee": .string(payee), "memo": "",
+                       "amount": .int(amount), "status": "uncleared", "transferAccountId": .null, "transferStatus": .null, "splits": .array(lines)]
+        if let bank { t["importedPayee"] = .string(bank) }
+        return t
+    }
+
+    private func budget(_ transactions: [JSON], rules: [JSON] = [], schedules: [JSON] = [], payees: [JSON] = []) throws -> JSON {
+        var budget = try NativeCore.engine("defaultBudget", params: ["name": "Test", "currency": "SAR"])
+        budget["accounts"] = [["id": "checking", "name": "Checking", "kind": "cash", "openingBalance": 0, "archived": false]]
+        budget["categories"] = [["id": "food", "name": "Groceries", "group": "Everyday", "target": 0],
+                                ["id": "home", "name": "Home", "group": "Everyday", "target": 0]]
+        budget["subcategories"] = [["id": "produce", "categoryId": "food", "name": "Produce"]]
+        budget["transactions"] = .array(transactions)
+        budget["payeeRules"] = .array(rules)
+        budget["schedules"] = .array(schedules)
+        budget["payees"] = .array(payees)
+        return budget
+    }
+
+    func testPayeeDetailUsageAndDifferences() throws {
+        let scheduled = entry("s", "2026-11-01", "Grocer", -100, [line("food", -100)])
+        let budget = try budget([
+            entry("a", "2026-10-01", "Grocer", -1_000, [line("food", -1_000, ["subcategoryId": "produce"])]),
+            entry("b", "2026-10-05", "Grocer", -500, [line("food", -250), line("home", -250)]),
+            entry("c", "2026-10-03", "Other", -1, [line(nil, -1, ["payee": "Grocer"])]),
+        ], rules: [["id": "r", "match": "GROC", "payee": "Grocer", "categoryId": .null]],
+           schedules: [["id": "s", "nextDate": "2026-11-01", "anchorDate": "2026-11-01", "frequency": "monthly", "paused": false, "transaction": scheduled]])
+        let read = try NativeCore.engine("payees", budget: budget, params: ["payee": "Grocer"])
+        let detail = PayeeDetail(read: read["detail"], budget: budget)
         XCTAssertEqual(detail.count, 2)
         XCTAssertEqual(detail.total, -1_500)
         XCTAssertEqual(detail.recent.map(\.id), ["b", "a"])
         XCTAssertEqual(detail.recent.first?.splits, 2)
-        let usage = PayeeUsage(budget: budget, name: "Grocer")
+        XCTAssertEqual(detail.recent.first?.transaction.text("payee"), "Grocer", "Each line opens its saved transaction")
+        // A line with a subcategory is named by its path, as the register names it (A6-F71).
+        XCTAssertEqual(detail.recent.last?.categoryPath, subcategoryPath("Groceries", "Produce"))
+        XCTAssertNil(detail.recent.first?.categoryPath)
+        let usage = PayeeUsage(read: read["detail"]["usage"])
         XCTAssertEqual([usage.transactions, usage.schedules, usage.rules], [3, 1, 1])
         XCTAssertEqual(usage.description, "3 transactions, 1 schedule, 1 rule")
-        let before: [JSON] = [["id": "a", "payee": "AMZN", "splits": [["categoryId": .null]]], ["id": "b", "payee": "Cafe", "splits": []]]
-        let after: [JSON] = [["id": "a", "payee": "Amazon", "splits": [["categoryId": .null]]], ["id": "b", "payee": "Cafe", "splits": []]]
-        XCTAssertEqual(PayeeRulePreview.differences(before: before, after: after), 1)
-        XCTAssertEqual(PayeeRulePreview.differences(before: before, after: Array(after.reversed())), 1)
+        // Without a payee there's no detail, and the list is the same.
+        let listed = try NativeCore.engine("payees", budget: budget)
+        XCTAssertTrue(listed["detail"].isNull)
+        XCTAssertEqual(PayeeInfo.list(listed), PayeeInfo.list(read))
+    }
+
+    /// The pickers' list: most used first, then by name ignoring case; names only in split lines,
+    /// schedules or rules last; the saved default and the category used last.
+    func testPayeeListOrderDefaultsAndLastUsed() throws {
+        let budget = try budget([
+            entry("1", "2026-10-01", "cafe", -100, [line("food", -100)]),
+            entry("2", "2026-10-02", "Bakery", -100, [line("food", -100)]),
+            entry("3", "2026-10-03", "Bakery", -100, [line(nil, -100)]),
+            entry("4", "2026-10-04", "Shop", -200, [line("food", -100), line("home", -100, ["payee": "Split Only"])]),
+            entry("5", "2026-10-01", "Shop", -100, [line("home", -100)]),
+        ], rules: [["id": "r", "match": "rule", "payee": "Rule Only", "categoryId": .null]],
+           payees: [["id": "p1", "name": "Shop", "categoryId": "food"], ["id": "p2", "name": "Shop", "categoryId": "home"],
+                    ["id": "p3", "name": "Saved", "categoryId": "gone"]])
+        let list = PayeeInfo.list(try NativeCore.engine("payees", budget: budget))
+        XCTAssertEqual(list.map(\.name), ["Bakery", "Shop", "cafe", "Saved", "Rule Only", "Split Only"])
+        XCTAssertEqual(list.map(\.count), [2, 2, 1, 0, 0, 0])
+        let bakery = list[0], shop = list[1], saved = list[3]
+        XCTAssertEqual(bakery.last, "2026-10-03")
+        XCTAssertEqual(bakery.lastUsed, "", "Spending still waiting for a category")
+        // The latest one-line transaction, even with a later split.
+        XCTAssertEqual(shop.lastUsed, "home")
+        XCTAssertEqual(shop.defaultCategory, "food", "The first saved default")
+        XCTAssertNil(saved.defaultCategory, "A deleted category isn't a default")
+        XCTAssertEqual(saved.last, "")
+        XCTAssertNil(saved.lastUsed)
     }
 
     /// The bank text a payee's editor offers as bank names: what its transactions carry that the
     /// rules would name otherwise, each text once, in the transactions' order, up to the limit.
-    func testBankTextSeenOnAPayeesTransactionsIsOfferedOnce() {
-        func bank(_ id: String, _ payee: String, _ raw: String) -> JSON { ["id": .string(id), "payee": .string(payee), "importedPayee": .string(raw)] }
-        let rules: [JSON] = [["id": "r1", "match": "AMZN Mktp", "payee": "Amazon"], ["id": "r2", "match": "blue bottle", "payee": "Cafe"]]
-        let budget: JSON = [
-            "payeeRules": .array(rules),
-            "transactions": [
-                bank("1", "Amazon", "AMZN Mktp US*2K4AB"),    // A rule already names it Amazon.
-                bank("2", "Amazon", "Amazon.com*1A2B3"),
-                bank("3", "Amazon", "AMAZON.COM*1a2b3"),      // The same text, written another way.
-                bank("4", "Other", "PRIME VIDEO 4455"),       // Another payee's.
-                bank("5", "Amazon", "  "),                    // Typed by hand: no bank text.
-                bank("6", "Amazon", "SQ *BLUE BOTTLE 0042"),  // A rule names it Cafe.
-                bank("7", "Amazon", "Prime Video 8891"),
-                bank("8", "Amazon", "AMZN Mktp US*9Z9Z9"),
-            ],
-        ]
-        let seen = BankNames.seen(budget, payee: "Amazon")
+    func testBankTextSeenOnAPayeesTransactionsIsOfferedOnce() throws {
+        func bank(_ id: String, _ payee: String, _ raw: String) -> JSON { entry(id, "2026-10-01", payee, -100, [line("food", -100)], bank: raw) }
+        let budget = try budget([
+            bank("1", "Amazon", "AMZN Mktp US*2K4AB"),    // A rule already names it Amazon.
+            bank("2", "Amazon", "Amazon.com*1A2B3"),
+            bank("3", "Amazon", "AMAZON.COM*1a2b3"),      // The same text, written another way.
+            bank("4", "Other", "PRIME VIDEO 4455"),       // Another payee's.
+            bank("5", "Amazon", "  "),                    // Typed by hand: no bank text.
+            bank("6", "Amazon", "SQ *BLUE BOTTLE 0042"),  // A rule names it Cafe.
+            bank("7", "Amazon", "Prime Video 8891"),
+            bank("8", "Amazon", "AMZN Mktp US*9Z9Z9"),
+        ], rules: [["id": "r1", "match": "AMZN Mktp", "payee": "Amazon", "categoryId": .null],
+                   ["id": "r2", "match": "blue bottle", "payee": "Cafe", "categoryId": .null]])
+        let seen = BankNames.seen(try NativeCore.engine("payeeRuleSuggestion", budget: budget, params: ["payee": "Amazon"]))
         XCTAssertEqual(seen.map(\.raw), ["Amazon.com*1A2B3", "SQ *BLUE BOTTLE 0042", "Prime Video 8891"])
         // Each comes with the text that would name it Amazon over every rule there is.
         XCTAssertEqual(seen.map(\.match), ["amazon com", "sq blue bottle 0042", "prime video"])
-        XCTAssertEqual(seen.map(\.match), seen.map { BankNames.ruleFor(rules, raw: $0.raw, payee: "Amazon")?.text("match") ?? "" })
         // It stops at as many as are wanted.
-        XCTAssertEqual(BankNames.seen(budget, payee: "Amazon", limit: 2).map(\.raw), ["Amazon.com*1A2B3", "SQ *BLUE BOTTLE 0042"])
-        XCTAssertTrue(BankNames.seen(budget, payee: "Nobody").isEmpty)
-        // Rules whose text is read once for many bank texts match as they do one at a time.
-        let patterns = BankNames.patterns(rules)
-        XCTAssertEqual(patterns, ["amzn mktp", "blue bottle"])
-        for raw in ["AMZN Mktp US*2K4AB", "SQ *BLUE BOTTLE 0042", "Prime Video 8891", ""] {
-            XCTAssertEqual(BankNames.rule(rules, patterns: patterns, for: raw), BankNames.rule(rules, for: raw), raw)
-        }
+        let two = try NativeCore.engine("payeeRuleSuggestion", budget: budget, params: ["payee": "Amazon", "limit": 2])
+        XCTAssertEqual(BankNames.seen(two).map(\.raw), ["Amazon.com*1A2B3", "SQ *BLUE BOTTLE 0042"])
+        XCTAssertTrue(BankNames.seen(try NativeCore.engine("payeeRuleSuggestion", budget: budget, params: ["payee": "Nobody"])).isEmpty)
     }
 }
 
-/// The planning screens' engine requests, through the real Rust engine.
+/// The planning screens' engine replies, as they read them.
 final class PlanningEngineTests: XCTestCase {
-    private func budget() throws -> JSON {
-        Money.configure(budget: ["currency": "USD"])
-        var budget = try NativeCore.engine("sampleBudget", params: ["name": "Planning", "currency": "USD", "month": .string(Dates.currentMonth)])
-        try budget.upsertRecord("accounts", ["id": "loan", "name": "Car loan", "kind": "tracking", "accountType": "autoLoan",
-                                             "openingBalance": -1_000_000, "archived": false])
-        return budget
-    }
-
-    func testProjectionsAcceptDraftTermsAndThePayoffSolverReturnsAnAmount() throws {
-        var draft = LoanDraft()
-        draft.rate = "12"
-        draft.payment = "100"
-        let terms = try draft.terms(accountId: "loan", saved: nil, requireCategory: false)
-        let projection = try NativeCore.engine("loanProjection", params: ["balance": 100_000, "terms": terms, "start": "2026-01-31"])
-        XCTAssertEqual(projection.rows("schedule").first?.long("interest"), 1_000)
-        XCTAssertEqual(projection.rows("schedule").last?.long("balance"), 0)
-        XCTAssertEqual(projection.text("payoffDate"), projection.rows("schedule").last?.text("date"))
-        let faster = try NativeCore.engine("loanProjection", params: ["balance": 100_000, "terms": terms, "start": "2026-01-31", "extra": 5_000, "lump": 0])
-        XCTAssertLessThan(faster.long("totalInterest"), projection.long("totalInterest"))
-        draft.rate = "0"
-        let free = try draft.terms(accountId: "loan", saved: nil, requireCategory: false)
-        let needed = try NativeCore.engine("loanPaymentByDate", params: ["balance": 100_000, "terms": free, "start": "2026-01-01", "due": "2026-10-01", "lump": 0])
-        XCTAssertEqual(needed.isObject ? needed.long("items") : needed.int, 10_000)
-    }
-
-    func testInterestIsAddedForAPaymentEnteredBeforeTheLoanHadDetails() throws {
-        var budget = try budget()
-        let today = Dates.today
-        let typed: JSON = ["id": "typed", "date": .string(today), "accountId": "sample-checking", "payee": "", "memo": "", "amount": -5_000,
-                           "status": "uncleared", "transferAccountId": "loan", "transferStatus": "uncleared",
-                           "splits": [["categoryId": "sample-transport", "amount": -5_000]]]
-        budget = try NativeCore.engine("saveTransaction", budget: budget, params: ["transaction": typed])
-        try budget.upsertRecord("loans", ["accountId": "loan", "categoryId": "sample-transport", "annualRateBasisPoints": 1200,
-                                          "monthlyPayment": 20_000, "monthlyFees": 0, "rateHistory": []])
-        XCTAssertEqual(LoanMath.paymentsWithoutInterest(budget, accountId: "loan", today: today).map { $0.text("id") }, ["typed"])
-        budget = try NativeCore.engine("applyLoanPayments", budget: budget, params: ["ids": ["typed"]])
-        XCTAssertTrue(LoanMath.paymentsWithoutInterest(budget, accountId: "loan", today: today).isEmpty)
-        XCTAssertEqual(budget.row("transactions", id: "loan-interest:loan:\(today.prefix(7))")?.long("amount"), -10_000)
-
-        // Recording the next payment adds no second interest charge for the month.
-        let terms = try XCTUnwrap(budget.rows("loans").first)
-        budget = try NativeCore.engine("loanRecord", budget: budget, params: ["terms": terms, "from": "sample-checking", "amount": 20_000,
-                                                                               "date": .string(today), "id": "recorded"])
-        XCTAssertNotNil(budget.row("transactions", id: "recorded"))
-        XCTAssertEqual(budget.rows("transactions").count { $0.text("id").hasPrefix("loan-interest:") }, 1)
-    }
-
-    func testRulePreviewsCountWhatReapplyingChanges() throws {
-        var budget = try budget()
-        for (id, payee) in [("t1", "AMZN Mktp US*2K4"), ("t2", "Corner Cafe")] {
-            budget = try NativeCore.engine("saveTransaction", budget: budget, params: ["transaction": [
-                "id": .string(id), "date": .string(Dates.today), "accountId": "sample-checking", "payee": .string(payee), "memo": "", "amount": -1_000,
-                "status": "uncleared", "transferAccountId": .null, "transferStatus": .null, "splits": [["categoryId": .null, "amount": -1_000]]]])
-        }
-        let rule: JSON = ["id": "r", "match": "amzn", "payee": "Amazon", "categoryId": "sample-groceries"]
-        XCTAssertEqual(try PayeeRulePreview.changes(budget: budget), 0)
-        XCTAssertEqual(try PayeeRulePreview.changes(budget: budget, rules: [rule]), 1)
-        XCTAssertEqual(try PayeeRulePreview.changes(budget: budget, rules: [rule], only: ["other"]), 0)
-        budget["payeeRules"] = [rule]
-        let applied = try NativeCore.engine("workflow", budget: budget, params: ["action": ["type": "reapplyPayeeRules"]])
-        XCTAssertEqual(applied.row("transactions", id: "t1")?.text("payee"), "Amazon")
-        XCTAssertEqual(try PayeeRulePreview.changes(budget: applied), 0)
-    }
-
-    /// Save & enter asks the engine for the schedule being saved alone ("only"): every occurrence
-    /// of it that's due, each on its own date, and no other schedule that's due.
-    func testEnteringOnlyOneScheduleLeavesTheOthersThatAreDue() throws {
-        var budget = try budget()
-        func schedule(_ id: String, from date: String, _ frequency: String) -> JSON {
-            ["id": .string(id), "nextDate": .string(date), "anchorDate": .string(date), "frequency": .string(frequency), "paused": false,
-             "transaction": ["id": .string("schedule:\(id)"), "date": .string(date), "accountId": "sample-checking", "payee": .string(id), "memo": "",
-                             "amount": -1_000, "status": "uncleared", "flag": .null, "transferAccountId": .null, "transferStatus": .null,
-                             "splits": [["categoryId": "sample-groceries", "unassigned": false, "amount": -1_000]]]]
-        }
-        budget["schedules"] = [schedule("rent", from: "2026-08-05", "monthly"), schedule("gym", from: "2026-09-20", "weekly"),
-                               schedule("once", from: "2026-10-01", "never")]
-        let reply = try NativeCore.engine("applySchedules", budget: budget, params: ["through": "2026-10-10", "only": "rent"])
-        XCTAssertEqual(reply.long("count"), 3)
-        let after = reply["budget"]
-        let entered = after.rows("transactions").filter { $0.text("id").hasPrefix("scheduled:") }
-        XCTAssertEqual(entered.map { $0.text("id") }.sorted(), ["scheduled:rent:2026-08-05", "scheduled:rent:2026-09-05", "scheduled:rent:2026-10-05"])
-        XCTAssertEqual(entered.map { $0.text("date") }.sorted(), ["2026-08-05", "2026-09-05", "2026-10-05"], "Each on its own date")
-        XCTAssertEqual(after.row("schedules", id: "rent")?.text("nextDate"), "2026-11-05")
-        XCTAssertEqual(after.row("schedules", id: "gym")?.text("nextDate"), "2026-09-20", "Due, and left for its own entering")
-        XCTAssertEqual(after.row("schedules", id: "once")?.text("nextDate"), "2026-10-01")
-        // Entering what's due, as the Scheduled page does, then takes the other two.
-        let rest = try NativeCore.engine("applySchedules", budget: after, params: ["through": "2026-10-10"])
-        XCTAssertEqual(rest.long("count"), 4)
+    /// What the payee rule editor reads of the engine's `payeeRulePreview`; what it counts, and
+    /// saving with its key, are Rust's (payee_rules/tests.rs).
+    func testARulePreviewIsReadAsTheEngineGivesIt() {
+        let found = PayeeRulePreview.Result(read: ["count": 1, "renamed": 1, "filled": 0, "transactionIds": ["t1"], "previewKey": "k1"])
+        XCTAssertEqual(found.count, 1)
+        XCTAssertEqual(found.transactionIds, ["t1"])
+        XCTAssertEqual(found.key, "k1")
     }
 }
 
@@ -385,21 +303,25 @@ private extension JSON {
         for (key, value) in fields.object { copy[key] = value }
         return copy
     }
-
-    func with(_ key: String, _ value: JSON) -> JSON {
-        var copy = self
-        copy[key] = value
-        return copy
-    }
 }
 
 final class LoanPaymentTests: XCTestCase {
-    func testAPaymentsCategoryBecomesTheLoansWhenItHadNone() {
-        let budget: JSON = ["categories": [["id": "debt", "name": "Car loan"]]]
-        XCTAssertTrue(LoanPayment.remembersCategory(terms: ["accountId": "loan", "categoryId": ""], budget: budget))
-        XCTAssertTrue(LoanPayment.remembersCategory(terms: ["accountId": "loan"], budget: budget))
-        XCTAssertTrue(LoanPayment.remembersCategory(terms: ["accountId": "loan", "categoryId": "deleted"], budget: budget), "Its category is gone")
-        XCTAssertFalse(LoanPayment.remembersCategory(terms: ["accountId": "loan", "categoryId": "debt"], budget: budget))
+    func testPaymentQuotesBindAccountAndCategory() {
+        let request = LoanPayment.params(id: "p", loan: "car", from: "cash", amount: 125,
+            date: "2027-01-02", today: "2027-01-03", category: "new-category", match: "principal")
+        let ask = LoanPayment.preview(request)
+        XCTAssertEqual(ask.text("from"), "cash")
+        XCTAssertEqual(ask.text("accountId"), "car")
+        for key in ["id", "categoryId", "amount", "match", "date", "asOfDate"] {
+            XCTAssertEqual(ask[key], request[key])
+        }
+        let read: JSON = ["cardId": "cc", "cardEligible": true, "defaultSource": "cash",
+                          "sources": ["cash", "other"], "revision": "bound"]
+        let quote = CardQuote(read: read, requested: nil)
+        XCTAssertEqual(quote.revision(card: "cc", from: "cash"), "bound")
+        XCTAssertNil(quote.revision(card: "cc", from: "other"))
+        XCTAssertNil(quote.revision(card: "another", from: "cash"))
+        XCTAssertNil(CardQuote(read: [:], requested: "cash").revision(card: "cc", from: "cash"))
     }
 
     func testAPaymentStillToComeSaysItsDay() {
@@ -419,18 +341,40 @@ final class LoanPaymentTests: XCTestCase {
             try budget.upsertRecord("accounts", ["id": "car", "name": "Car loan", "kind": "tracking", "accountType": "autoLoan", "openingBalance": -1_000_000, "archived": false])
             try budget.upsertRecord("loans", terms)
         }
-        XCTAssertTrue(LoanPayment.remembersCategory(terms: terms, budget: try XCTUnwrap(snapshot.budget)))
-        var chosen = terms
-        chosen["categoryId"] = .string(category)
         let before = snapshot
-        snapshot = try await repository.edit({ try $0.upsertRecord("loans", ["accountId": "car", "categoryId": .string(category)]) },
-                                             then: [("loanRecord", ["terms": chosen, "from": "sample-checking", "amount": 50_000, "date": .string(Dates.today), "id": "first-payment"])])
+        // As LoanPaymentSheet sends it (loanRecordPayment, brief 06), relinking a loan without a category.
+        var params = LoanPayment.params(id: "first-payment", loan: "car", from: "sample-checking", amount: 50_000, date: Dates.today, today: Dates.today,
+                                        category: category)
+        params["relink"] = true
+        snapshot = try await repository.command("loanRecordPayment", params)
         XCTAssertEqual(snapshot.budget?.rows("loans").first { $0.text("accountId") == "car" }?.text("categoryId"), category)
         XCTAssertNotNil(snapshot.budget?.row("transactions", id: "first-payment"))
         snapshot = try await repository.undo()
         XCTAssertNil(snapshot.budget?.row("transactions", id: "first-payment"), "One undo takes the payment back")
         XCTAssertEqual(snapshot.budget?.rows("loans").first { $0.text("accountId") == "car" }?.text("categoryId"), "", "and the category with it")
         XCTAssertTrue(BudgetPatch.same(try XCTUnwrap(snapshot.budget), try XCTUnwrap(before.budget)))
+    }
+
+    /// The editor's draft saved through the engine (loanSavePlan, `LoanDraft.termsEdit`). What the
+    /// list and the payment target make of saved details is Rust's (loan_views and loan_writes tests).
+    func testADraftsDetailsSaveThroughTheEngine() async throws {
+        let repository = try await TestLibrary.repository()
+        var snapshot = try await repository.create(name: "Loan target", currency: "USD", sample: true)
+        // A new category, with no target yet.
+        let category = "car-payment"
+        let group = try XCTUnwrap(snapshot.budget?.rows("categories").first { $0.text("paymentAccountId").isEmpty }).text("group")
+        snapshot = try await repository.command("workflow", ["action": CategoryActions.save(id: category, name: "Car payment", group: group)])
+        snapshot = try await repository.edit { budget in
+            try budget.upsertRecord("accounts", ["id": "car", "name": "Car loan", "kind": "tracking", "accountType": "autoLoan", "openingBalance": -1_000_000, "archived": false])
+        }
+        var draft = LoanDraft()
+        draft.rate = "5"
+        draft.payment = "500"
+        draft.category = category
+        draft.rates = [LoanRateDraft(month: Dates.addMonths(Dates.currentMonth, -1), rate: "4.25", source: ["note": "kept by another app"])]
+        let record = try draft.terms(accountId: "car", saved: nil, requireCategory: false)
+        snapshot = try await repository.command("loanSavePlan", ["accountId": "car", "terms": LoanDraft.termsEdit(record)])
+        XCTAssertEqual(snapshot.budget?.rows("loans").first { $0.text("accountId") == "car" }?.long("monthlyPayment"), 50_000)
     }
 }
 

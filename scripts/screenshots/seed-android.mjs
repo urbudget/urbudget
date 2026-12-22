@@ -16,7 +16,9 @@ import { SHOWCASE } from './showcase-data.mjs';
 export const PKG = 'app.urbudget.nativeapp';
 export const BUDGET_ID = 'b18f007a14d7fb3b45911eca1';
 export const BUDGET_REL = `files/native/v2/budgets/${BUDGET_ID}/budget.sqlite3`;
-export const BUDGET_IDENTITY = `/data/user/0/${PKG}/${BUDGET_REL}`;
+/** Where the app keeps the seeded budget: the SMS inbox and review are keyed by it. */
+export const budgetIdentity = (pkg = PKG) => `/data/user/0/${pkg}/${BUDGET_REL}`;
+export const BUDGET_IDENTITY = budgetIdentity();
 
 function amt(spec, usd) {
   const raw = usd * spec.scale;
@@ -53,8 +55,9 @@ function formatShortDate(spec, isoDate) {
   return `${dd}/${mm}`;
 }
 
-export function buildLocalizedDb(lang, outDir) {
+export function buildLocalizedDb(lang, outDir, { pkg = PKG } = {}) {
   const spec = SHOWCASE[lang] ?? SHOWCASE.en;
+  const identity = budgetIdentity(pkg);
   fs.mkdirSync(outDir, { recursive: true });
   const budgetPath = path.join(outDir, 'budget.sqlite3');
   const inboxPath = path.join(outDir, 'sms-inbox.sqlite3');
@@ -514,7 +517,7 @@ export function buildLocalizedDb(lang, outDir) {
 
   const sinceMs = Date.parse('2026-12-01T00:00:00Z');
   inbox.prepare('INSERT INTO sources (budget, sender, sender_key, since) VALUES (?, ?, ?, ?)')
-    .run(BUDGET_IDENTITY, spec.smsSender, spec.smsSender.toLowerCase(), sinceMs);
+    .run(identity, spec.smsSender, spec.smsSender.toLowerCase(), sinceMs);
 
   // Corner Coffee has the newest timestamp so it appears at the very top of Review when expanded!
   const pendingSpecs = [
@@ -538,7 +541,7 @@ export function buildLocalizedDb(lang, outDir) {
       .replace('{currency}', spec.currency)
       .replace('{payee}', s.payee)
       .replace('{shortDate}', formatShortDate(spec, s.date));
-    insMsg.run(BUDGET_IDENTITY, s.id, spec.smsSender, Date.parse(s.ts), body);
+    insMsg.run(identity, s.id, spec.smsSender, Date.parse(s.ts), body);
     items.push({
       sourceIds: [s.id],
       disposition: 'transaction',
@@ -589,19 +592,25 @@ export function buildLocalizedDb(lang, outDir) {
   ].join('\n');
   fs.writeFileSync(prefsPath, prefsXml, 'utf8');
 
-  const reviewHash = crypto.createHash('sha256').update(BUDGET_IDENTITY).digest('hex').slice(0, 32);
+  const reviewHash = crypto.createHash('sha256').update(identity).digest('hex').slice(0, 32);
   return { budgetPath, inboxPath, reviewPath, prefsPath, reviewHash };
 }
 
-export function seedEmulator({ adbBin, serial, lang }) {
+/**
+ * Seeds `pkg` (a suffixed test copy such as `app.urbudget.visual` when given). `prepare` may change
+ * the built files before they are pushed (release-seed.mjs adds its records there).
+ */
+export function seedEmulator({ adbBin, serial, lang, pkg = PKG, prepare }) {
   const adb = (args, opts = {}) =>
     execFileSync(adbBin, serial ? ['-s', serial, ...args] : args, { stdio: 'pipe', ...opts });
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), `urbudget-seed-${lang}-`));
   try {
-    const { budgetPath, inboxPath, reviewPath, prefsPath, reviewHash } = buildLocalizedDb(lang, tmpDir);
+    const built = buildLocalizedDb(lang, tmpDir, { pkg });
+    if (prepare) prepare(built);
+    const { budgetPath, inboxPath, reviewPath, prefsPath, reviewHash } = built;
 
-    adb(['shell', 'am', 'force-stop', PKG]);
+    adb(['shell', 'am', 'force-stop', pkg]);
     adb(['push', budgetPath, '/data/local/tmp/urbudget_budget.sqlite3']);
     adb(['push', inboxPath, '/data/local/tmp/urbudget_sms.sqlite3']);
     adb(['push', reviewPath, '/data/local/tmp/urbudget_review.json']);
@@ -615,7 +624,7 @@ export function seedEmulator({ adbBin, serial, lang }) {
       `cp /data/local/tmp/urbudget_review.json no_backup/sms-reviews/${reviewHash}.json`,
       `cp /data/local/tmp/urbudget_prefs.xml shared_prefs/native-preferences.xml`,
     ].join(' && ');
-    adb(['shell', `run-as ${PKG} sh -c '${installCmd}'`]);
+    adb(['shell', `run-as ${pkg} sh -c '${installCmd}'`]);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

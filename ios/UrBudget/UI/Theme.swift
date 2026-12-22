@@ -21,7 +21,6 @@ extension Color {
     /// A band across a plain list: a group in the budget, a day in the register.
     static let urBand = Color(light: 0xF5F5F7, dark: 0x1D2133)
     static let urHairline = Color(light: 0xD9D9DE, dark: 0x272B3E)
-    static let urBrand = Color(light: 0x6D4AE8, dark: 0x6D4AE8)
     /// Chevrons and other faint marks (the system's tertiary label, a navy one in dark). Fixed
     /// colours, unlike `.primary`/`.secondary`/`.tertiary`, which iOS 26 tints inside buttons.
     static let urTertiary = Color(light: 0xB4B4B9, dark: 0x565B72)

@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import app.urbudget.nativeapp.AmountPrivacy
 import app.urbudget.nativeapp.NativePreferences
 
 /**
@@ -17,6 +18,8 @@ internal class UiPreferences(private val store: NativePreferences?) {
     private var needed by mutableStateOf(store?.showNeeded ?: true)
     private var targetBars by mutableStateOf(store?.showTargetBars ?: true)
     private var upcoming by mutableStateOf(store?.showUpcoming ?: true)
+    private var moreWays by mutableStateOf(store?.monthMoreWays ?: false)
+    private var sums by mutableStateOf(store?.monthSums ?: false)
     private var start by mutableStateOf(store?.startPage ?: "budget")
     private var schedules by mutableStateOf(store?.automaticSchedules ?: true)
     private var brokerDaily by mutableStateOf(store?.ibkrDaily ?: true)
@@ -30,6 +33,7 @@ internal class UiPreferences(private val store: NativePreferences?) {
     private var lessonsDone by mutableStateOf(store?.guideLessons ?: emptySet())
     private var tasksDone by mutableStateOf(store?.guideTasks ?: emptySet())
     private var reminder by mutableStateOf(store?.guideReminder ?: false)
+    private var reminderAt by mutableStateOf(store?.guideReminderTime ?: app.urbudget.nativeapp.ReminderTime.STANDARD)
     private var formsToured by mutableStateOf(store?.guideForms ?: emptySet())
     private var practiceTaskPicked by mutableStateOf<String?>(null)
 
@@ -59,12 +63,21 @@ internal class UiPreferences(private val store: NativePreferences?) {
     fun setShowNeeded(value: Boolean) { needed = value; store?.showNeeded = value }
     fun setShowTargetBars(value: Boolean) { targetBars = value; store?.showTargetBars = value }
     fun setShowUpcoming(value: Boolean) { upcoming = value; store?.showUpcoming = value }
+    /** Unassigned's sheet keeps its two folds as they were left, on this device (Request 68). */
+    val monthMoreWays get() = moreWays
+    val monthSums get() = sums
+    fun setMonthMoreWays(value: Boolean) { moreWays = value; store?.monthMoreWays = value }
+    fun setMonthSums(value: Boolean) { sums = value; store?.monthSums = value }
     fun setStartPage(value: String) { start = value; store?.startPage = value }
     fun setAutomaticSchedules(value: Boolean) { schedules = value; store?.automaticSchedules = value }
     fun setIbkrDaily(value: Boolean) { brokerDaily = value; store?.ibkrDaily = value }
     fun setIbkrPromptHidden(value: Boolean) { brokerPromptHidden = value; store?.ibkrPromptHidden = value }
     fun setTypedValues(value: Boolean) { typed = value; store?.typedValues = value }
     fun setUsageCounts(value: Boolean) { counted = value; store?.usageCounts = value }
+
+    /** Hide amounts in the app (AmountPrivacy): this device's alone; its state is AmountPrivacy's own. */
+    val hideAmounts get() = AmountPrivacy.hidden
+    fun setHideAmounts(value: Boolean) { AmountPrivacy.setHidden(value) { store?.hideAmounts = it } }
 
     /** Tips for new budgets: a card on Budget at the moments that matter (docs/plans/learn-the-method.md). */
     val guideTips get() = tips
@@ -111,9 +124,16 @@ internal class UiPreferences(private val store: NativePreferences?) {
     private val journeys = HashMap<String, JourneyMemory>()
     fun journey(budget: String): JourneyMemory = journeys.getOrPut(budget) { JourneyMemory(budget, store) }
 
+    /** Each budget's folded subcategory rows on the budget, by its key (GuideMemory.budgetKey): read from the store the first time it's asked for. */
+    private val folds = HashMap<String, SubcategoryFolds>()
+    fun subcategoryFolds(budget: String): SubcategoryFolds = folds.getOrPut(budget) { SubcategoryFolds(budget, store) }
+
     /** The weekly check-in's reminder (WeeklyReminder.kt): off unless turned on. */
     val guideReminder get() = reminder
     fun setGuideReminder(value: Boolean) { reminder = value; store?.guideReminder = value }
+    /** When it comes, kept on this phone: Sunday at 18:00 until chosen. WeeklyReminder.choose keeps a new one. */
+    val guideReminderTime get() = reminderAt
+    fun showGuideReminderTime(value: app.urbudget.nativeapp.ReminderTime) { reminderAt = value }
 
     /** The forms whose tour has started by itself on this device (formTourStarts): it's marked as it starts, and never does again. */
     val guideForms get() = formsToured
@@ -151,4 +171,33 @@ internal class JourneyMemory(private val budget: String, private val store: Nati
         store?.setGuideTicks(budget, ticks)
     }
     fun hide() { hidden = true; store?.setGuideJourneyHidden(budget, true) }
+}
+
+/**
+ * Request 35: which of one budget's categories have their subcategory rows folded on the budget, kept
+ * on this device only (NativePreferences), never in the budget file, so folding one never asks for
+ * the newer format. Every category is open until it's folded. Read while composing, the list follows it.
+ */
+@Stable
+internal class SubcategoryFolds(private val budget: String, private val store: NativePreferences?) {
+    var closed by mutableStateOf(parse(store?.subcategoriesClosed(budget)))
+        private set
+
+    fun isOpen(category: String): Boolean = category !in closed
+    fun setOpen(category: String, open: Boolean) {
+        val next = if (open) closed - category else closed + category
+        if (next == closed) return
+        closed = next
+        store?.setSubcategoriesClosed(budget, format(next))
+    }
+    fun toggle(category: String) = setOpen(category, !isOpen(category))
+
+    companion object {
+        /** The ids as kept: a JSON list, so any id survives (commas and all). Anything else reads as none folded. */
+        fun parse(value: String?): Set<String> = runCatching {
+            val list = org.json.JSONArray(value ?: return emptySet())
+            (0 until list.length()).mapNotNull { list.optString(it).takeIf(String::isNotEmpty) }.toCollection(LinkedHashSet())
+        }.getOrDefault(emptySet())
+        fun format(ids: Set<String>): String = org.json.JSONArray(ids.filter { it.isNotEmpty() }.sorted()).toString()
+    }
 }

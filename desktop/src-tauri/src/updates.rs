@@ -14,7 +14,7 @@ pub fn use_local_server<R: tauri::Runtime>(mut context: tauri::Context<R>) -> ta
     if std::env::var_os("URBUDGET_API").is_none() {
         return context;
     }
-    let site = crate::cloud::site();
+    let site = urbudget_services::cloud::site();
     let endpoints = context
         .config_mut()
         .plugins
@@ -83,7 +83,7 @@ pub fn update_asks_password() -> bool {
 #[tauri::command(async)]
 pub async fn report_usage(
     app: AppHandle,
-    usage: tauri::State<'_, urbudget_services::usage::Usage>,
+    runtime: tauri::State<'_, urbudget_services::runtime::Runtime>,
 ) -> Result<(), String> {
     #[cfg(debug_assertions)]
     if std::env::var_os("URBUDGET_API").is_none() {
@@ -91,9 +91,10 @@ pub async fn report_usage(
     }
     let channel = if packaged()? { "store" } else { "direct" };
     let version = app.package_info().version.to_string();
-    usage
+    runtime
+        .usage
         .report(
-            &crate::cloud::site(),
+            &urbudget_services::cloud::site(),
             std::env::consts::OS,
             channel,
             &version,

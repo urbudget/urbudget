@@ -31,7 +31,8 @@ fn main() -> Result<(), String> {
     local.transactions[0].memo = "Local memo preserved in benchmark".into();
     let refresh = Instant::now();
     let incoming = ynab::import_export(&source)?;
-    let merged = import_sync::merge_local(&local, incoming)?;
+    let (merged, conflicts) = import_sync::merge_review(&local, incoming, Default::default())?;
+    assert!(conflicts.is_empty(), "No competing edits");
     assert_eq!(
         merged.transactions[0].memo,
         "Local memo preserved in benchmark"

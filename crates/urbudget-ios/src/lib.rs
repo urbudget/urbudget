@@ -1,40 +1,12 @@
 //! Native iOS transport. Swift calls the same versioned JSON requests as Android's JNI adapter,
 //! over a C ABI: every function takes and returns a NUL-terminated UTF-8 JSON string, and every
 //! returned string is released with `urbudget_free`. Financial decisions live in `urbudget-core`.
-use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::ffi::{c_char, CStr, CString};
-use std::sync::{Mutex, OnceLock};
+use urbudget_android::reply;
 use urbudget_services::t;
 
-const API_VERSION: u32 = 1;
 const MAX_REQUEST_BYTES: usize = 64 * 1024 * 1024;
-
-#[derive(Deserialize)]
-struct ServiceRequest {
-    version: u32,
-    method: String,
-    #[serde(default = "empty_object")]
-    params: Value,
-}
-
-fn empty_object() -> Value {
-    json!({})
-}
-
-// The app owns one service runtime. Keeping its executor alive preserves OAuth callbacks,
-// assistant jobs, sync keys and SQLite revision checks between individual calls.
-static INITIALIZE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-static SERVICES: OnceLock<urbudget_services::runtime::Runtime> = OnceLock::new();
-static INITIALIZING: Mutex<()> = Mutex::new(());
-
-fn reply(result: Result<Value, String>) -> String {
-    match result {
-        Ok(value) => json!({"ok":true,"value":value}),
-        Err(error) => json!({"ok":false,"error":error}),
-    }
-    .to_string()
-}
 
 /// JSON never contains a raw NUL (serde escapes it), so the conversion only fails on a bug.
 fn into_c(text: String) -> *mut c_char {
@@ -80,41 +52,30 @@ pub unsafe extern "C" fn urbudget_invoke(request: *const c_char) -> *mut c_char 
 pub unsafe extern "C" fn urbudget_initialize(directory: *const c_char) -> *mut c_char {
     let result = std::panic::catch_unwind(|| -> Result<Value, String> {
         let path = std::path::PathBuf::from(read(directory)?);
-        let _guard = INITIALIZING.lock().map_err(|_| "Initialization failed. Restart the app.")?;
-        let _initializing = INITIALIZE.lock().map_err(|_| "Initialization was interrupted.")?;
-        if let Some(runtime) = SERVICES.get() {
-            if runtime.data_dir != path {
-                return Err("The service directory cannot change while the app is running.".into());
-            }
-        } else {
-            std::fs::create_dir_all(&path).map_err(|e| format!("Unable to create the budget folder: {e}"))?;
-            let runtime = urbudget_services::runtime::Runtime::new(&path)?;
-            SERVICES.set(runtime).map_err(|_| "The runtime was already initialized.")?;
-        }
-        Ok(Value::Null)
+        urbudget_android::initialize(path.clone(), || {
+            std::fs::create_dir_all(&path).map_err(|e| format!("Unable to create the budget folder: {e}"))
+        })
     })
     .unwrap_or_else(|_| Err("Unable to initialize secure budget storage.".into()));
     into_c(reply(result))
 }
 
-/// Storage, account, sync, bank and assistant services. This blocks until the service finishes,
-/// so Swift calls it off the main thread.
+/// Storage, account, sync, bank and assistant services: the reply in its envelope
+/// (`urbudget_android::service_json`). This blocks until the service finishes, so Swift calls it
+/// off the main thread.
 ///
 /// # Safety
 /// `request` is null or a NUL-terminated UTF-8 string that stays valid for the call.
 #[no_mangle]
 pub unsafe extern "C" fn urbudget_service(request: *const c_char) -> *mut c_char {
-    let result = std::panic::catch_unwind(|| -> Result<Value, String> {
-        let input = read(request)?;
-        let request: ServiceRequest = serde_json::from_str(&input).map_err(|e| format!("Invalid service request: {e}"))?;
-        if request.version != API_VERSION {
-            return Err("Unsupported service version".into());
-        }
-        let runtime = SERVICES.get().ok_or("Initialize the native services first.")?;
-        on_service_stack(move || urbudget_services::block_on(runtime.dispatch(&request.method, request.params)))
-    })
-    .unwrap_or_else(|_| Err(t!("The service could not complete this request.")));
-    into_c(reply(result))
+    let response = match read(request) {
+        Ok(input) => urbudget_android::service_json(&input, |runtime, method, params| {
+            on_service_stack(move || Ok(runtime.answer_now(&method, params)))
+                .unwrap_or_else(|error| urbudget_services::runtime::failure(&error))
+        }),
+        Err(error) => urbudget_services::runtime::failure(&error).to_string(),
+    };
+    into_c(response)
 }
 
 /// The stack a service call runs on. Swift calls in from its concurrency threads, whose stacks

@@ -398,7 +398,7 @@ mod tests {
         let mut budget = urbudget_core::test_support::sample();
         budget.transactions.push(urbudget_core::test_support::purchase());
         let token = runtime.load().unwrap()["token"].clone();
-        crate::block_on(runtime.dispatch("save_budget", json!({ "budget": budget, "expectedToken": token }))).unwrap();
+        runtime.call("save_budget", json!({ "budget": budget, "expectedToken": token })).unwrap();
         let cards = |id: &str| -> Vec<Value> {
             view(&runtime, id)["entries"].as_array().unwrap().iter().filter(|e| e["kind"] == "proposal").map(|e| e["proposal"].clone()).collect()
         };
@@ -423,8 +423,9 @@ mod tests {
         assert_eq!((card["status"].as_str(), card["actions"][0].as_str()), (Some("proposed"), Some("apply")));
         assert_eq!(runtime.load().unwrap()["budget"]["transactions"].as_array().map(Vec::len), Some(1));
         assert_eq!((card["kind"].as_str(), card["card"]["rows"][0]["amount"].as_i64()), (Some("delete"), Some(-5000)));
-        let applied = crate::block_on(runtime.dispatch("assistant_apply_commit", json!({ "threadId": id, "proposalId": card["id"] }))).unwrap();
-        assert_eq!(applied["snapshot"]["budget"]["transactions"].as_array().map(Vec::len), Some(0));
+        let applied = runtime.call("assistant_apply_commit", json!({ "threadId": id, "proposalId": card["id"] })).unwrap();
+        assert_eq!(applied["patch"]["transactions"]["delete"], json!(["tx"]));
+        assert_eq!(runtime.load().unwrap()["budget"]["transactions"].as_array().map(Vec::len), Some(0));
     }
 
     #[test]
@@ -441,7 +442,7 @@ mod tests {
         };
         budget.transactions = vec![bought("a", -30000, Some("food")), bought("b", -1200, None)];
         let token = runtime.load().unwrap()["token"].clone();
-        crate::block_on(runtime.dispatch("save_budget", json!({ "budget": budget, "expectedToken": token }))).unwrap();
+        runtime.call("save_budget", json!({ "budget": budget, "expectedToken": token })).unwrap();
 
         script::play("script-next", vec![script::text("October looks tight.")]);
         let id = say(&runtime, None, "How is October?", screen());

@@ -2,6 +2,7 @@
 //! edits then merge against that snapshot; competing edits never silently win.
 use crate::i18n::{language, tr, Language};
 use crate::{domain::*, t, ynab};
+use crate::ynab::cents;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -98,17 +99,22 @@ fn repeat(key: &str) -> &str {
     };
     if language() == Language::English { key } else { word }
 }
-fn cents(n: i64) -> String {
-    format!("{}{}.{:02}", if n < 0 { "−" } else { "" }, n.abs() / 100, n.abs() % 100)
-}
 /// A conflict's value in words, for the records and split lists the review can't show plainly.
 fn value_text(path: &str, value: &Value, local: &Budget, remote: &Budget) -> Option<String> {
     let account = |id: &str| local.accounts.iter().chain(&remote.accounts).find(|a| a.id == id).map(|a| a.name.clone()).unwrap_or_default();
     let category = |id: &str| local.categories.iter().chain(&remote.categories).find(|c| c.id == id).map(|c| c.name.clone());
+    // Subcategories are this budget's own: YNAB has none.
+    let children = crate::subcategories::Index::new(local);
     let lines = |splits: &Value| -> Option<String> {
         let list: Vec<String> = splits.as_array()?.iter().map(|s| {
             let what = if let Some(id) = s["categoryId"].as_str() {
-                category(id).unwrap_or_else(|| t!("Unknown category"))
+                let parent = category(id).unwrap_or_else(|| t!("Unknown category"));
+                match s[crate::subcategories::REFERENCE].as_str().map(|child| children.get(child).filter(|d| d.category_id == id)) {
+                    // One localizable path, whose names `t!` isolates in right-to-left languages.
+                    Some(Some(d)) => t!("{category} › {subcategory}", category = parent, subcategory = d.name),
+                    Some(None) => t!("{category} › {subcategory}", category = parent, subcategory = t!("Subcategory unavailable")),
+                    None => parent,
+                }
             } else if let Some(id) = s["transferAccountId"].as_str() {
                 t!("Transfer: {account}", account = account(id))
             } else if s["unassigned"] == true || s["amount"].as_i64().unwrap_or(0) >= 0 {
@@ -124,12 +130,21 @@ fn value_text(path: &str, value: &Value, local: &Budget, remote: &Budget) -> Opt
     };
     let (head, field) = path.split_once('.').map_or((path, None), |(h, f)| (h, Some(f)));
     match (head.split_once(' ').map(|(kind, _)| kind), field) {
-        (Some("Transaction"), None) => {
+        (Some("Transaction" | "Reconciled"), None) => {
             let payee = value["payee"].as_str().filter(|p| !p.is_empty()).unwrap_or(tr("No payee"));
             let amount = cents(value["amount"].as_i64()?);
             Some(t!("{payee}, {date}, {account}, {amount}", payee, date = value["date"].as_str().unwrap_or(""), account = account(value["accountId"].as_str().unwrap_or("")), amount))
         }
-        (Some("Transaction"), Some("splits")) => lines(value),
+        (Some("Transaction"), Some("splits")) | (Some("Reconciled"), Some("splits")) | (Some("Schedule"), Some("transaction.splits")) => lines(value),
+        (Some("Subcategories"), None) => {
+            let names: Vec<&str> = value["subcategories"].as_array()?.iter().filter_map(Value::as_str).collect();
+            let (category, names) = (value["category"].as_str()?, names.join(", "));
+            Some(if value["keep"] == true {
+                t!("Keep {category} here, with {names}", category, names)
+            } else {
+                t!("Delete {category} and {names}", category, names)
+            })
+        }
         (Some("Schedule"), None) => {
             let t = &value["transaction"];
             let payee = t["payee"].as_str().filter(|p| !p.is_empty()).unwrap_or(tr("No payee"));
@@ -155,8 +170,12 @@ fn describe(path: &str, local: &Budget, remote: &Budget) -> (Option<String>, Opt
     };
     let about = if let Some(id) = head.strip_prefix("Transaction ") {
         transaction(id)
+    } else if let Some(id) = head.strip_prefix("Reconciled transaction ") {
+        return (transaction(id), Some(t!("reconciled entry, protected")));
     } else if let Some(id) = head.strip_prefix("Duplicate scheduled entry ") {
         transaction(id).map(|entry| t!("Scheduled entry: {entry}", entry))
+    } else if let Some(id) = head.strip_prefix("Subcategories of category ") {
+        return (category(id), Some(t!("subcategories, category deleted in YNAB")));
     } else if let Some(id) = head.strip_prefix("Category ") {
         category(id)
     } else if let Some(id) = head.strip_prefix("Account ") {
@@ -211,7 +230,52 @@ fn field(
     ) {
         let keys: BTreeSet<_> = a.keys().chain(l.keys()).chain(r.keys()).collect();
         let mut out = serde_json::Map::new();
+        // A category's target is its amount and its goal together, one choice: YNAB's new
+        // amount with this budget's weekly cadence would ask for it every week.
+        let category = path.starts_with("Category ") && !path.contains('.');
+        if category {
+            // What YNAB works out from the target and the month (how much is funded or left) changes
+            // with every refresh and is no part of the choice; YNAB's latest figures are kept.
+            const PROGRESS: [&str; 5] = ["goal_under_funded", "goal_overall_funded", "goal_overall_left",
+                "goal_percentage_complete", "goal_months_to_budget"];
+            let definition = |goal: Option<&Value>| goal.cloned().map(|mut g| {
+                if let Some(o) = g.as_object_mut() { o.retain(|k, _| !PROGRESS.contains(&k.as_str())); }
+                g
+            });
+            let pair = |o: &serde_json::Map<String, Value>| (o.get("target").cloned(), definition(o.get("goal")));
+            let (pa, pl, pr) = (pair(a), pair(l), pair(r));
+            let target = format!("{path}.target");
+            let chosen = match context.choices.get(&target).map(String::as_str) {
+                Some("local") => pl.clone(),
+                Some("remote") => pr.clone(),
+                Some(_) => return Err(t!("Choose Local or YNAB for each conflict.")),
+                None if pl == pa || pl == pr => pr.clone(),
+                None if pr == pa => pl.clone(),
+                None => {
+                    context.conflicts.push(Conflict {
+                        path: target,
+                        local: pl.0.clone(),
+                        remote: pr.0.clone(),
+                        about: None,
+                        field: None,
+                        local_text: None,
+                        remote_text: None,
+                    });
+                    pl.clone()
+                }
+            };
+            if let Some(v) = chosen.0 { out.insert("target".into(), v); }
+            if let Some(mut v) = chosen.1 {
+                if let (Some(goal), Some(theirs)) = (v.as_object_mut(), r.get("goal").and_then(Value::as_object)) {
+                    goal.extend(theirs.iter().filter(|(k, _)| PROGRESS.contains(&k.as_str())).map(|(k, n)| (k.clone(), n.clone())));
+                }
+                out.insert("goal".into(), v);
+            }
+        }
         for k in keys {
+            if category && (k == "target" || k == "goal") {
+                continue;
+            }
             if let Some(v) = field(
                 a.get(k),
                 l.get(k),
@@ -342,13 +406,6 @@ pub fn keep_name(local: &Budget, mut imported: Budget) -> Budget {
     }
     imported
 }
-pub fn merge_local(local: &Budget, remote: Budget) -> Result<Budget, String> {
-    let (budget, conflicts) = merge_review(local, remote, BTreeMap::new())?;
-    if !conflicts.is_empty() {
-        return Err(t!("IMPORT CONFLICT: {count} competing edits need review. Nothing was overwritten.", count = conflicts.len()));
-    }
-    Ok(budget)
-}
 pub fn merge_review(
     local: &Budget,
     mut remote: Budget,
@@ -420,6 +477,11 @@ pub fn merge_review(
     remote
         .transactions
         .retain(|t| !discard_remote.contains(&t.id));
+    // Subcategory labels are this budget's own and YNAB never has them: lines compare without
+    // them, so a YNAB update beside a label isn't a conflict, and they go back afterwards to the
+    // same line with the same parent (brief 01, Requests 35 and 36).
+    let labeled = local.clone();
+    let labels = Labels::take(&mut local);
     let mut merged = remote.clone();
     merged.accounts = records_with(
         &base.accounts,
@@ -541,9 +603,17 @@ pub fn merge_review(
         let records: Vec<Value> = records_with(&a, &l, &r, label, &mut context)?;
         merged.extra.insert(key.into(), json!(records));
     }
+    // F05: YNAB's change to a reconciled entry in a protected account is reviewed, never taken
+    // on its own. Accepting it is an explicit choice; keeping this budget's keeps the record.
+    protect_reconciled(&local, &mut merged, &mut context)?;
+    labels.reattach(&mut merged);
+    orphaned_subcategories(&base, &local, &mut merged, &mut context)?;
+    // The refresh keeps this file's format floor and what the merged content needs.
+    merged.schema_version = crate::format::floor(local.schema_version, merged.schema_version, crate::format::required(&merged).schema);
     if context.conflicts.is_empty() {
         validate(&merged)?;
     }
+    let local = labeled;
     let paths: std::collections::HashSet<String> = context.conflicts.iter().map(|c| c.path.clone()).collect();
     let both = |path: &str| path.starts_with("Transaction ")
         && path.strip_suffix(".amount").is_some_and(|head| paths.contains(&format!("{head}.splits")));
@@ -557,11 +627,249 @@ pub fn merge_review(
             c.local_text = side(find(&local, &c.path));
             c.remote_text = side(find(&remote, &c.path));
         } else {
+            if c.local.is_some() {
+                // This budget's side as saved, labels included.
+                c.local = labels.original(&local, &c.path).or(c.local.take());
+            }
             c.local_text = c.local.as_ref().and_then(|v| value_text(&c.path, v, &local, &remote));
             c.remote_text = c.remote.as_ref().and_then(|v| value_text(&c.path, v, &local, &remote));
         }
     }
     Ok((merged, context.conflicts))
+}
+
+/// One record's local-only labels: each labeled line's position, stable ID (YNAB's split ID or a
+/// `legId`) and child, with every line's parent as the record had it.
+struct Taken {
+    parents: Vec<Option<String>>,
+    labels: Vec<(usize, Option<String>, Value)>,
+}
+/// The labels a refresh set aside, by transaction and schedule ID.
+struct Labels {
+    transactions: BTreeMap<String, Taken>,
+    schedules: BTreeMap<String, Taken>,
+}
+/// A template's lines as the labels above read them, and back.
+fn line_values(lines: &[crate::stored::StoredLine]) -> Vec<Value> {
+    lines.iter().map(|l| json!(l)).collect()
+}
+fn stored_lines(lines: Vec<Value>) -> Option<Vec<crate::stored::StoredLine>> {
+    lines.into_iter().map(|l| serde_json::from_value(l).ok()).collect()
+}
+fn line_id(line: &Value) -> Option<String> {
+    line.get("id").or_else(|| line.get("legId")).and_then(Value::as_str).map(str::to_owned)
+}
+fn parent(line: &Value) -> Option<&str> {
+    line.get("categoryId").and_then(Value::as_str)
+}
+impl Taken {
+    fn take(lines: &mut [Value]) -> Option<Self> {
+        let parents = lines.iter().map(|l| parent(l).map(str::to_owned)).collect();
+        let labels: Vec<_> = lines
+            .iter_mut()
+            .enumerate()
+            .filter_map(|(i, l)| {
+                let child = l.as_object_mut()?.remove(crate::subcategories::REFERENCE)?;
+                Some((i, line_id(l), child))
+            })
+            .collect();
+        (!labels.is_empty()).then_some(Taken { parents, labels })
+    }
+    /// Back on the line with the same stable ID, or, without one, at the same position when the
+    /// lines' parents are unchanged; only where that line still has the label's parent.
+    fn reattach(&self, lines: &mut [Value]) {
+        let same_shape = lines.len() == self.parents.len()
+            && lines.iter().zip(&self.parents).all(|(l, p)| parent(l) == p.as_deref());
+        for (i, id, child) in &self.labels {
+            let target = match id {
+                Some(id) => lines.iter().position(|l| line_id(l).as_deref() == Some(id.as_str())),
+                None => same_shape.then_some(*i),
+            };
+            let Some(line) = target.and_then(|j| lines.get_mut(j)) else { continue };
+            if parent(line) == self.parents[*i].as_deref() && line.get(crate::subcategories::REFERENCE).is_none() {
+                line[crate::subcategories::REFERENCE] = child.clone();
+            }
+        }
+    }
+}
+impl Labels {
+    fn take(local: &mut Budget) -> Self {
+        let mut transactions = BTreeMap::new();
+        for t in &mut local.transactions {
+            let mut lines: Vec<Value> = t.splits.iter().map(|s| json!(s)).collect();
+            if let Some(taken) = Taken::take(&mut lines) {
+                t.splits = lines.into_iter().filter_map(|l| serde_json::from_value(l).ok()).collect();
+                transactions.insert(t.id.clone(), taken);
+            }
+        }
+        let mut schedules = BTreeMap::new();
+        // A list that doesn't read is left for the budget's own check to report.
+        if let Ok(Some(mut list)) = crate::stored::schedules(local) {
+            for s in &mut list {
+                let mut lines = line_values(&s.transaction.splits);
+                if let Some(taken) = Taken::take(&mut lines) {
+                    if let Some(lines) = stored_lines(lines) {
+                        s.transaction.splits = lines;
+                        schedules.insert(s.id.clone(), taken);
+                    }
+                }
+            }
+            if !schedules.is_empty() {
+                crate::stored::put_schedules(local, &list);
+            }
+        }
+        Labels { transactions, schedules }
+    }
+    fn reattach(&self, merged: &mut Budget) {
+        for t in &mut merged.transactions {
+            let Some(taken) = self.transactions.get(&t.id) else { continue };
+            let mut lines: Vec<Value> = t.splits.iter().map(|s| json!(s)).collect();
+            taken.reattach(&mut lines);
+            if let Ok(splits) = lines.into_iter().map(serde_json::from_value).collect::<Result<Vec<Split>, _>>() {
+                t.splits = splits;
+            }
+        }
+        if self.schedules.is_empty() {
+            return;
+        }
+        if let Ok(Some(mut list)) = crate::stored::schedules(merged) {
+            for s in &mut list {
+                let Some(taken) = self.schedules.get(&s.id) else { continue };
+                let mut lines = line_values(&s.transaction.splits);
+                taken.reattach(&mut lines);
+                if let Some(lines) = stored_lines(lines) {
+                    s.transaction.splits = lines;
+                }
+            }
+            crate::stored::put_schedules(merged, &list);
+        }
+    }
+    /// A conflict's local value from the budget as saved, labels included, for the review.
+    fn original(&self, local: &Budget, path: &str) -> Option<Value> {
+        let (head, field) = path.split_once('.').map_or((path, None), |(h, f)| (h, Some(f)));
+        let record = if let Some(id) = head.strip_prefix("Transaction ").or_else(|| head.strip_prefix("Reconciled transaction ")) {
+            self.transactions.contains_key(id).then(|| local.transactions.iter().find(|t| t.id == id).map(|t| json!(t)))??
+        } else if let Some(id) = head.strip_prefix("Schedule ") {
+            self.schedules.get(id)?;
+            local.extra.get("schedules")?.as_array()?.iter().find(|s| s["id"] == id)?.clone()
+        } else {
+            return None;
+        };
+        let mut value = editable(record);
+        for key in field.into_iter().flat_map(|f| f.split('.')) {
+            value = value.get(key)?.clone();
+        }
+        Some(value)
+    }
+}
+
+/// Subcategories whose category YNAB deleted (L09): one repair choice per category,
+/// `Subcategories of category {id}`, never definitions and labels left silently unavailable.
+/// "local" keeps the category here, as this budget had it and without assignments, so its
+/// subcategories and labels stay valid; "remote" deletes them with it, and clears their labels on
+/// lines, schedule templates, payees and payee rules. Answering YNAB's deletion of a category
+/// this budget changed (`Category {id}`, "remote") answers this too.
+fn orphaned_subcategories(base: &Budget, local: &Budget, merged: &mut Budget, context: &mut Context) -> Result<(), String> {
+    use crate::subcategories::{KEY, REFERENCE};
+    let definitions = local.extra.get(KEY).and_then(Value::as_array).cloned().unwrap_or_default();
+    let parents: BTreeSet<&str> = definitions.iter().filter_map(|d| d["categoryId"].as_str()).collect();
+    for id in parents {
+        let Some(category) = local.categories.iter().find(|c| c.id == id) else { continue };
+        if merged.categories.iter().any(|c| c.id == id) || !base.categories.iter().any(|c| c.id == id) {
+            continue;
+        }
+        let path = format!("Subcategories of category {id}");
+        let deleted = context.choices.get(&format!("Category {id}")).filter(|c| *c == "remote");
+        match context.choices.get(&path).or(deleted).map(String::as_str) {
+            Some("local") => {
+                // After the nearest category before it that's still here.
+                let mine = local.categories.iter().position(|c| c.id == id).unwrap_or(0);
+                let at = local.categories[..mine].iter().rev()
+                    .find_map(|before| merged.categories.iter().position(|c| c.id == before.id))
+                    .map_or(0, |i| i + 1);
+                merged.categories.insert(at, category.clone());
+            }
+            Some("remote") => {
+                let children: BTreeSet<String> = definitions.iter().filter(|d| d["categoryId"] == id)
+                    .filter_map(|d| d["id"].as_str().map(str::to_owned)).collect();
+                let named = |v: &Value| v.get(REFERENCE).and_then(Value::as_str).is_some_and(|c| children.contains(c));
+                if let Some(list) = merged.extra.get_mut(KEY).and_then(Value::as_array_mut) {
+                    list.retain(|d| d["categoryId"] != id);
+                }
+                for t in &mut merged.transactions {
+                    for s in &mut t.splits {
+                        if crate::subcategories::child_of(s).is_some_and(|c| children.contains(c)) {
+                            crate::subcategories::set_child(s, None);
+                        }
+                    }
+                }
+                if let Ok(Some(mut list)) = crate::stored::schedules(merged) {
+                    for line in list.iter_mut().flat_map(|s| &mut s.transaction.splits) {
+                        if line.child().is_some_and(|c| children.contains(c)) {
+                            line.set_child(None);
+                        }
+                    }
+                    crate::stored::put_schedules(merged, &list);
+                }
+                for key in ["payees", "payeeRules"] {
+                    let records = merged.extra.get_mut(key).and_then(Value::as_array_mut).into_iter().flatten();
+                    for record in records.filter(|r| named(r)).filter_map(Value::as_object_mut) {
+                        record.remove(REFERENCE);
+                    }
+                }
+            }
+            Some(_) => return Err(t!("Choose Local or YNAB for each conflict.")),
+            None => {
+                let names: Vec<&str> = definitions.iter().filter(|d| d["categoryId"] == id).filter_map(|d| d["name"].as_str()).collect();
+                let side = |keep: bool| Some(json!({"category": category.name, "subcategories": names, "keep": keep}));
+                context.conflicts.push(Conflict {
+                    path,
+                    local: side(true),
+                    remote: side(false),
+                    about: None,
+                    field: None,
+                    local_text: None,
+                    remote_text: None,
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+/// YNAB's changes to reconciled postings in this budget's protected accounts (F05): each such
+/// transaction is one choice, `Reconciled transaction {id}`. "local" keeps this budget's record
+/// as it is (or keeps it deleted), "remote" takes YNAB's.
+fn protect_reconciled(local: &Budget, merged: &mut Budget, context: &mut Context) -> Result<(), String> {
+    let Some(impact) = crate::reconciled::impact(local, &crate::patch::Patch::diff(local, merged)) else { return Ok(()) };
+    let ids: BTreeSet<String> = impact.changes.iter().map(|c| c.transaction_id.clone()).collect();
+    for id in ids {
+        let path = format!("Reconciled transaction {id}");
+        let mine = local.transactions.iter().find(|t| t.id == id);
+        let at = merged.transactions.iter().position(|t| t.id == id);
+        match context.choices.get(&path).map(String::as_str) {
+            Some("remote") => {}
+            Some("local") => match (mine, at) {
+                (Some(t), Some(i)) => merged.transactions[i] = t.clone(),
+                (Some(t), None) => merged.transactions.push(t.clone()),
+                (None, Some(i)) => {
+                    merged.transactions.remove(i);
+                }
+                (None, None) => {}
+            },
+            Some(_) => return Err(t!("Choose Local or YNAB for each conflict.")),
+            None => context.conflicts.push(Conflict {
+                path,
+                local: mine.map(|t| json!(t)),
+                remote: at.map(|i| json!(merged.transactions[i])),
+                about: None,
+                field: None,
+                local_text: None,
+                remote_text: None,
+            }),
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -621,6 +929,272 @@ mod tests {
             }
         }
     }
+    fn ynab_source() -> Value {
+        json!({"data":{"plan":{
+            "id":"plan", "name":"Budget", "currency_format":{"iso_code":"USD"},
+            "accounts":[{"id":"cash","name":"Cash","type":"checking","on_budget":true,
+                "balance":-30000,"cleared_balance":0,"uncleared_balance":-30000}],
+            "category_groups":[{"id":"living","name":"Living"}],
+            "categories":[{"id":"income","name":"Inflow: Ready to Assign","internal":true},
+                {"id":"food","name":"Food","category_group_id":"living"},
+                {"id":"fun","name":"Fun","category_group_id":"living"}],
+            "payees":[], "scheduled_transactions":[], "scheduled_subtransactions":[],
+            "months":[{"month":"2026-10-01","to_be_budgeted":0,"categories":[]}],
+            "subtransactions":[
+                {"id":"s1","transaction_id":"split","category_id":"food","amount":-15000,"memo":"","deleted":false},
+                {"id":"s2","transaction_id":"split","category_id":"food","amount":-5000,"memo":"","deleted":false}],
+            "transactions":[
+                {"id":"t","account_id":"cash","date":"2026-10-01","amount":-10000,"category_id":"food","memo":"Original","cleared":"cleared"},
+                {"id":"split","account_id":"cash","date":"2026-10-02","amount":-20000,"category_id":null,"memo":"","cleared":"cleared"}]
+        }}})
+    }
+    fn labeled(base: &Budget) -> Budget {
+        let mut local = base.clone();
+        local.extra.insert(crate::subcategories::KEY.into(), json!([
+            {"id":"sc-coffee","categoryId":"food","name":"Coffee"},
+            {"id":"sc-snacks","categoryId":"food","name":"Snacks"}]));
+        crate::subcategories::set_child(&mut local.transactions[0].splits[0], Some("sc-coffee".into()));
+        let split = local.transactions.iter_mut().find(|t| t.id == "split").unwrap();
+        crate::subcategories::set_child(&mut split.splits[1], Some("sc-snacks".into()));
+        crate::format::raise_to_floor(&mut local, 2);
+        local
+    }
+    fn child<'a>(b: &'a Budget, t: &str, line: usize) -> Option<&'a str> {
+        crate::subcategories::child_of(&b.transactions.iter().find(|x| x.id == t)?.splits[line])
+    }
+
+    /// A12: a YNAB refresh beside local labels is no conflict, and labels stay on their lines.
+    #[test]
+    fn a_refresh_keeps_local_labels_on_the_same_lines_without_a_conflict() {
+        let base = ynab::import_unverified(&ynab_source()).unwrap();
+        let local = labeled(&base);
+        assert_eq!(local.schema_version, 3);
+        let mut remote = base.clone();
+        // YNAB: a new amount on the labeled single line, the split's lines resized and reordered.
+        remote.transactions[0].amount = -1200;
+        remote.transactions[0].splits[0].amount = -1200;
+        remote.transactions[0].memo = "From YNAB".into();
+        let split = remote.transactions.iter_mut().find(|t| t.id == "split").unwrap();
+        split.splits.reverse();
+        split.splits[0].amount = -800;
+        split.splits[1].amount = -1200;
+        let (merged, conflicts) = merge_review(&local, remote.clone(), BTreeMap::new()).unwrap();
+        assert!(conflicts.is_empty(), "{:?}", conflicts.iter().map(|c| &c.path).collect::<Vec<_>>());
+        assert_eq!((merged.transactions[0].amount, merged.transactions[0].memo.as_str(), child(&merged, "t", 0)), (-1200, "From YNAB", Some("sc-coffee")));
+        // By YNAB's split ID, wherever the line went.
+        let lines = &merged.transactions.iter().find(|t| t.id == "split").unwrap().splits;
+        assert_eq!((lines[0].extra["id"].as_str(), crate::subcategories::child_of(&lines[0])), (Some("s2"), Some("sc-snacks")));
+        assert_eq!(crate::subcategories::child_of(&lines[1]), None);
+        // Definitions are this budget's own; the floor stays.
+        assert_eq!(merged.extra[crate::subcategories::KEY], local.extra[crate::subcategories::KEY]);
+        assert_eq!(merged.schema_version, 3);
+
+        // YNAB moved the line to another category: its label doesn't follow.
+        let mut moved = base.clone();
+        moved.transactions[0].splits[0].category_id = Some("fun".into());
+        let (merged, conflicts) = merge_review(&local, moved, BTreeMap::new()).unwrap();
+        assert!(conflicts.is_empty());
+        assert_eq!((merged.transactions[0].splits[0].category_id.as_deref(), child(&merged, "t", 0)), (Some("fun"), None));
+
+        // A plain budget stays at schema 2 after a refresh.
+        let (plain, _) = merge_review(&base, remote, BTreeMap::new()).unwrap();
+        assert_eq!(plain.schema_version, 2);
+    }
+
+    /// Request 59: a refresh that brings a new base target from YNAB keeps the changes from later
+    /// months made here, without a question, and the budget stays at schema 2.
+    #[test]
+    fn a_refresh_that_replaces_the_base_target_keeps_later_changes() {
+        use crate::target_changes::KEY;
+        let with_goal = |milliunits: i64| {
+            let mut source = ynab_source();
+            let food = &mut source["data"]["plan"]["categories"][1];
+            for (k, v) in [("goal_type", json!("NEED")), ("goal_target", json!(milliunits)), ("goal_cadence", json!(1)),
+                ("goal_cadence_frequency", json!(1)), ("goal_needs_whole_amount", json!(true)), ("goal_creation_month", json!("2026-01-01"))] {
+                food[k] = v;
+            }
+            source
+        };
+        let base = ynab::import_unverified(&with_goal(1_500_000)).unwrap();
+        let mut local = base.clone();
+        let changes = json!([{"from": "2027-01", "target": 165000, "goal": {"goal_type": "NEED", "goal_cadence": 1,
+            "goal_cadence_frequency": 1, "goal_needs_whole_amount": true, "goal_creation_month": "2027-01-01"}}]);
+        local.categories.iter_mut().find(|c| c.id == "food").unwrap().extra.insert(KEY.into(), changes.clone());
+        let remote = ynab::import_unverified(&with_goal(1_550_000)).unwrap();
+        let (merged, conflicts) = merge_review(&local, remote.clone(), BTreeMap::new()).unwrap();
+        assert!(conflicts.is_empty(), "{:?}", conflicts.iter().map(|c| &c.path).collect::<Vec<_>>());
+        let food = |b: &Budget| b.categories.iter().find(|c| c.id == "food").unwrap().clone();
+        let (merged_food, remote_food) = (food(&merged), food(&remote));
+        assert_eq!((merged_food.target, &merged_food.extra["goal"]), (155000, &remote_food.extra["goal"]));
+        assert_eq!(merged_food.extra[KEY], changes);
+        assert_eq!((crate::targets::for_month(&merged_food, "2026-12").target, crate::targets::for_month(&merged_food, "2027-01").target), (155000, 165000));
+        assert_eq!(merged.schema_version, 2);
+    }
+
+    /// A target's amount and its goal are one choice: YNAB's new monthly amount never lands on
+    /// the weekly cadence chosen here.
+    #[test]
+    fn a_target_changed_on_both_sides_is_one_choice_of_amount_and_kind() {
+        let with_goal = |milliunits: i64| {
+            let mut source = ynab_source();
+            let food = &mut source["data"]["plan"]["categories"][1];
+            for (k, v) in [("goal_type", json!("NEED")), ("goal_target", json!(milliunits)), ("goal_cadence", json!(1)),
+                ("goal_cadence_frequency", json!(1)), ("goal_needs_whole_amount", json!(true)), ("goal_creation_month", json!("2026-01-01"))] {
+                food[k] = v;
+            }
+            source
+        };
+        let base = ynab::import_unverified(&with_goal(1_500_000)).unwrap();
+        let mut local = base.clone();
+        let food = local.categories.iter_mut().find(|c| c.id == "food").unwrap();
+        food.target = 30000;
+        food.extra["goal"]["goal_cadence"] = json!(2);
+        food.extra["goal"]["goal_target"] = json!(300_000);
+        let remote = ynab::import_unverified(&with_goal(1_600_000)).unwrap();
+        let (_, conflicts) = merge_review(&local, remote.clone(), BTreeMap::new()).unwrap();
+        assert_eq!(conflicts.iter().map(|c| c.path.as_str()).collect::<Vec<_>>(), ["Category food.target"]);
+        for (choice, target, cadence) in [("remote", 160000, 1), ("local", 30000, 2)] {
+            let choices = BTreeMap::from([("Category food.target".to_string(), choice.to_string())]);
+            let (merged, conflicts) = merge_review(&local, remote.clone(), choices).unwrap();
+            assert!(conflicts.is_empty());
+            let food = merged.categories.iter().find(|c| c.id == "food").unwrap();
+            assert_eq!((food.target, food.extra["goal"]["goal_cadence"].as_i64()), (target, Some(cadence)), "{choice}");
+        }
+        // YNAB's progress on an unchanged target is no conflict, and its latest figure is kept
+        // with the target changed here.
+        let mut progress = with_goal(1_500_000);
+        progress["data"]["plan"]["categories"][1]["goal_under_funded"] = json!(0);
+        let mut before = with_goal(1_500_000);
+        before["data"]["plan"]["categories"][1]["goal_under_funded"] = json!(500_000);
+        let base = ynab::import_unverified(&before).unwrap();
+        let mut local = base.clone();
+        let food = local.categories.iter_mut().find(|c| c.id == "food").unwrap();
+        food.target = 30000;
+        food.extra["goal"]["goal_target"] = json!(300_000);
+        let (merged, conflicts) = merge_review(&local, ynab::import_unverified(&progress).unwrap(), BTreeMap::new()).unwrap();
+        assert_eq!(conflicts.iter().map(|c| c.path.as_str()).collect::<Vec<_>>(), Vec::<&str>::new());
+        let food = merged.categories.iter().find(|c| c.id == "food").unwrap();
+        assert_eq!((food.target, food.extra["goal"]["goal_under_funded"].as_i64()), (30000, Some(0)));
+    }
+
+    /// L09 (brief 01 wave 3): subcategories whose category YNAB deleted are one repair choice,
+    /// never left silently unavailable. "Keep" keeps the category here with its subcategories and
+    /// labels; "YNAB" deletes them with it and clears their labels. The upgraded format stays.
+    #[test]
+    fn subcategories_of_a_category_ynab_deleted_are_one_repair_choice() {
+        let base = ynab::import_unverified(&ynab_source()).unwrap();
+        let mut local = labeled(&base);
+        local.extra[crate::subcategories::KEY].as_array_mut().unwrap().extend([
+            json!({"id":"sc-games","categoryId":"fun","name":"Games"}),
+            json!({"id":"sc-old","categoryId":"fun","name":"Old","archived":true})]);
+        local.extra.insert("payees".into(), json!([{"id":"arcade","name":"Arcade","categoryId":"fun","subcategoryId":"sc-games"}]));
+        local.extra.insert("payeeRules".into(), json!([{"id":"r1","match":"ARCADE","payee":"Arcade","categoryId":"fun","subcategoryId":"sc-games"}]));
+        let mut remote = base.clone();
+        remote.categories.retain(|c| c.id != "fun");
+        let (merged, conflicts) = merge_review(&local, remote.clone(), BTreeMap::new()).unwrap();
+        assert_eq!(conflicts.iter().map(|c| c.path.as_str()).collect::<Vec<_>>(), ["Subcategories of category fun"]);
+        let c = &conflicts[0];
+        assert_eq!((c.about.as_deref(), c.field.as_deref()), (Some("Fun"), Some("subcategories, category deleted in YNAB")));
+        assert_eq!((c.local_text.as_deref(), c.remote_text.as_deref()), (Some("Keep Fun here, with Games, Old"), Some("Delete Fun and Games, Old")));
+        assert!(merged.categories.iter().all(|c| c.id != "fun"), "nothing is decided before the answer");
+        let path = |answer: &str| BTreeMap::from([("Subcategories of category fun".to_string(), answer.to_string())]);
+
+        // Keep: the category stays where it was, with its subcategories and labels.
+        let (kept, conflicts) = merge_review(&local, remote.clone(), path("local")).unwrap();
+        assert!(conflicts.is_empty());
+        let ids: Vec<&str> = kept.categories.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, local.categories.iter().map(|c| c.id.as_str()).collect::<Vec<_>>());
+        assert_eq!(kept.extra[crate::subcategories::KEY], local.extra[crate::subcategories::KEY]);
+        assert_eq!(kept.extra["payees"][0]["subcategoryId"], "sc-games");
+        assert_eq!(kept.schema_version, 3);
+        crate::domain::validate(&kept).unwrap();
+
+        // YNAB: deleted with it, labels cleared, the other category's untouched; still schema 3.
+        let (gone, conflicts) = merge_review(&local, remote.clone(), path("remote")).unwrap();
+        assert!(conflicts.is_empty());
+        assert!(gone.categories.iter().all(|c| c.id != "fun"));
+        let left: Vec<&str> = gone.extra[crate::subcategories::KEY].as_array().unwrap().iter().map(|d| d["id"].as_str().unwrap()).collect();
+        assert_eq!(left, ["sc-coffee", "sc-snacks"]);
+        assert_eq!((gone.extra["payees"][0].get("subcategoryId"), gone.extra["payeeRules"][0].get("subcategoryId")), (None, None));
+        assert_eq!(child(&gone, "t", 0), Some("sc-coffee"));
+        assert_eq!(gone.schema_version, 3);
+
+        // With no subcategory left at all, a refresh still keeps the upgraded format.
+        let mut only_fun = labeled(&base);
+        only_fun.extra.insert(crate::subcategories::KEY.into(), json!([{"id":"sc-games","categoryId":"fun","name":"Games"}]));
+        for t in &mut only_fun.transactions {
+            for line in &mut t.splits {
+                crate::subcategories::set_child(line, None);
+            }
+        }
+        let (gone, _) = merge_review(&only_fun, remote.clone(), path("remote")).unwrap();
+        assert_eq!((gone.extra[crate::subcategories::KEY].as_array().map(Vec::len), gone.schema_version), (Some(0), 3));
+
+        // A category this budget changed and YNAB deleted is YNAB's ordinary question; deleting
+        // it there deletes its subcategories, with no second question.
+        local.categories.iter_mut().find(|c| c.id == "fun").unwrap().name = "Fun money".into();
+        let (_, conflicts) = merge_review(&local, remote.clone(), BTreeMap::new()).unwrap();
+        assert_eq!(conflicts.iter().map(|c| c.path.as_str()).collect::<Vec<_>>(), ["Category fun"]);
+        let (gone, conflicts) = merge_review(&local, remote, BTreeMap::from([("Category fun".to_string(), "remote".to_string())])).unwrap();
+        assert!(conflicts.is_empty());
+        assert!(gone.extra[crate::subcategories::KEY].as_array().unwrap().iter().all(|d| d["categoryId"] != "fun"));
+    }
+
+    /// Genuine competing money edits are still reviewed, and the review shows this budget's
+    /// line with its subcategory.
+    #[test]
+    fn a_competing_amount_is_reviewed_with_the_local_path() {
+        let base = ynab::import_unverified(&ynab_source()).unwrap();
+        let mut local = labeled(&base);
+        local.transactions[0].amount = -11000;
+        local.transactions[0].splits[0].amount = -11000;
+        let mut remote = base.clone();
+        remote.transactions[0].amount = -12000;
+        remote.transactions[0].splits[0].amount = -12000;
+        let (_, conflicts) = merge_review(&local, remote.clone(), BTreeMap::new()).unwrap();
+        assert_eq!(conflicts.len(), 1);
+        let c = &conflicts[0];
+        assert_eq!(c.path, "Transaction t.amount");
+        assert_eq!(c.local_text.as_deref(), Some("−110.00: Food › Coffee −110.00"));
+        assert_eq!(c.remote_text.as_deref(), Some("−120.00: Food −120.00"));
+        for (choice, amount, label) in [("local", -11000, Some("sc-coffee")), ("remote", -12000, Some("sc-coffee"))] {
+            let (merged, rest) = merge_review(&local, remote.clone(), BTreeMap::from([(c.path.clone(), choice.to_string())])).unwrap();
+            assert!(rest.is_empty());
+            assert_eq!((merged.transactions[0].amount, child(&merged, "t", 0)), (amount, label));
+        }
+    }
+
+    /// F05 on import matches: YNAB's change to a reconciled entry of a protected account asks.
+    #[test]
+    fn a_refresh_asks_before_changing_a_protected_reconciled_entry() {
+        let base = ynab::import_unverified(&ynab_source()).unwrap();
+        let mut local = base.clone();
+        crate::reconciled::set(&mut local.accounts[0], true);
+        local.transactions[0].status = Cleared::Reconciled;
+        crate::format::raise_to_floor(&mut local, 2);
+        let mut remote = base.clone();
+        remote.transactions[0].amount = -2000;
+        remote.transactions[0].splits[0].amount = -2000;
+        let (_, conflicts) = merge_review(&local, remote.clone(), BTreeMap::new()).unwrap();
+        assert_eq!(conflicts.iter().map(|c| c.path.as_str()).collect::<Vec<_>>(), ["Reconciled transaction t"]);
+        assert_eq!(conflicts[0].field.as_deref(), Some("reconciled entry, protected"));
+        assert_eq!(conflicts[0].local_text.as_deref(), Some("No payee, 2026-10-01, Cash, −10.00"));
+        let choose = |side: &str| merge_review(&local, remote.clone(), BTreeMap::from([("Reconciled transaction t".to_string(), side.to_string())])).unwrap();
+        let (kept, rest) = choose("local");
+        assert!(rest.is_empty());
+        assert_eq!((kept.transactions[0].amount, kept.transactions[0].status), (-1000, Cleared::Reconciled));
+        assert!(crate::reconciled::protected(&kept.accounts[0]));
+        let (taken, _) = choose("remote");
+        assert_eq!((taken.transactions[0].amount, taken.transactions[0].status), (-2000, Cleared::Reconciled));
+        // A memo from YNAB on the same entry, or any change once protection is off, doesn't ask.
+        let mut memo = base.clone();
+        memo.transactions[0].memo = "Note".into();
+        assert!(merge_review(&local, memo, BTreeMap::new()).unwrap().1.is_empty());
+        let mut off = local.clone();
+        crate::reconciled::set(&mut off.accounts[0], false);
+        assert!(merge_review(&off, remote, BTreeMap::new()).unwrap().1.is_empty());
+    }
+
     #[test]
     fn an_import_keeps_the_name_the_user_gave_the_budget() {
         let plan = Budget { name: "Stress Test".into(), ..Budget::default() };

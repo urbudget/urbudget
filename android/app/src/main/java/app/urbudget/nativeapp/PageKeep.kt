@@ -73,13 +73,6 @@ internal class Generations {
 }
 
 /**
- * Whether a figure moves (rolls, counts) from [before] to its new value: only within one scope, as an
- * edit changes it. Across a scope change (another month) it's the new scope's figure from the first
- * frame, so nothing of the last month is drawn under the new month's name.
- */
-internal fun figureMoves(before: Any?, after: Any?): Boolean = before == after
-
-/**
  * Which way a heading's new name comes in (ui/PageLoading.kt's SlidingLabel): from the end (1) for a
  * later one, from the start (-1) for an earlier one, not at all (0) for the same; mirrored in Arabic.
  */

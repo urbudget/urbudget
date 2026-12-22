@@ -124,6 +124,17 @@ enum Dates {
 
     static func fromPicker(_ date: Date) -> String { localDay.string(from: date) }
 
+    /// The day a day's calendar starts on: its own, or for an empty one today, moved into the days
+    /// it allows. As `pickerDate` it's that day's local midnight, as a tap on a day gives, never
+    /// the time it was opened.
+    static func pickerStart(_ iso: String, earliest: String? = nil, latest: String? = nil, today: String = Dates.today) -> String {
+        guard iso.isEmpty else { return iso }
+        var day = today
+        if let earliest, !earliest.isEmpty, day < earliest { day = earliest }
+        if let latest, !latest.isEmpty, day > latest { day = latest }
+        return day
+    }
+
     static func isMonth(_ month: String) -> Bool {
         month.count == 7 && day(month + "-01") != nil
     }
@@ -224,5 +235,45 @@ enum Dates {
         case "ar", "fr", "it", "tr", "pl", "ru": return "\(dayNumber) \(name)"
         default: return monthFirst ? "\(name) \(ordinal(dayNumber))" : "\(dayNumber) \(name)"
         }
+    }
+}
+
+/// The months a month field can take (Request 65): from `earliest` through `latest`, either open,
+/// none of `taken`, and only months a budget can store. The month grid offers only these, so it
+/// never picks one the save then refuses.
+struct MonthLimits: Equatable {
+    var earliest: String?
+    var latest: String?
+    /// Months another entry has already (a target's changes, a loan's other rate changes).
+    var taken: Set<String> = []
+
+    /// The years the grid goes to: four digits, as budgets write them.
+    static let years = 1600...9999
+
+    func allows(_ month: String) -> Bool {
+        guard Dates.isMonth(month), Self.years.contains(Dates.year(month)) else { return false }
+        if let earliest, Dates.isMonth(earliest), month < earliest { return false }
+        if let latest, Dates.isMonth(latest), month > latest { return false }
+        return !taken.contains(month)
+    }
+
+    /// Whether the grid goes to `year`: inside the years the first and last months allow.
+    func reaches(_ year: Int) -> Bool {
+        guard Self.years.contains(year) else { return false }
+        if let earliest, Dates.isMonth(earliest), year < Dates.year(earliest) { return false }
+        if let latest, Dates.isMonth(latest), year > Dates.year(latest) { return false }
+        return true
+    }
+
+    /// The year the grid opens on: the field's month's, or with no month yet (or none of that
+    /// year's allowed) the nearest year that has one, counting from this month's year.
+    func openingYear(_ month: String, current: String) -> Int {
+        let start = Dates.isMonth(month) ? Dates.year(month) : Dates.isMonth(current) ? Dates.year(current) : 2026
+        func any(_ year: Int) -> Bool { (1...12).contains { allows(Dates.month(year: year, number: $0)) } }
+        for distance in 0...200 {
+            if any(start + distance) { return start + distance }
+            if any(start - distance) { return start - distance }
+        }
+        return start
     }
 }

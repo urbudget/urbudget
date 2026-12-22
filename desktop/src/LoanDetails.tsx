@@ -1,11 +1,12 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { X } from "lucide-react";
-import { CategoryPicker } from "./ui";
+import { CategoryPicker, MonthInput } from "./ui";
 import { editableAmount, evaluateAmount, monthName } from "./format";
 import { parseRate, parseRateChange, rateText } from "./Planning";
 import { today, type Budget, type LoanTerms } from "./types";
 import { t } from "./i18n";
 import "./loans.css";
+import { PrivateAmountInput } from "./ui/privacy";
 
 type Rates = NonNullable<LoanTerms["rateHistory"]>;
 /** The loan fields as typed. */
@@ -49,8 +50,15 @@ export function RateChanges({ value, onChange }: { value: Rates; onChange: (rate
   const [month, setMonth] = useState(today().slice(0, 7));
   const [rate, setRate] = useState("");
   const [error, setError] = useState("");
+  const row = useRef<HTMLDivElement>(null);
+  const rateField = useRef<HTMLInputElement>(null);
   const add = () => {
     try {
+      // Text in the month field that isn't a month leaves `month` at the last one that was: adding
+      // then would date the rate from a month other than the one shown (Request 65).
+      // Text that isn't a month, marked or not yet (it's marked once the field is left).
+      if ([...(row.current?.querySelectorAll<HTMLInputElement>(".month-input input") ?? [])].some((i) => !i.validity.valid))
+        throw new Error(t("Enter a valid month."));
       if (!month) throw new Error(t("Choose the month the rate starts."));
       const n = parseRateChange(rate);
       onChange(
@@ -68,14 +76,24 @@ export function RateChanges({ value, onChange }: { value: Rates; onChange: (rate
     <details className="rate-changes">
       <summary>{t("Rate changes ({count})", { count: value.length })}</summary>
       <p className="help">{t("For a variable rate: each one replaces the rate above from its month.")}</p>
-      <div className="rate-change-add">
-        <label>
+      <div className="rate-change-add" ref={row}>
+        <label
+          // Enter in the month goes on to the rate, whose Enter adds the change, rather than
+          // submitting the loan's form around them (Request 65). Only the month field's own: the
+          // month picker's Enter, which reaches here from its popover outside the label, picks a month.
+          onKeyDown={(e) => {
+            if (e.key !== "Enter" || !(e.target instanceof HTMLInputElement) || !e.currentTarget.contains(e.target)) return;
+            e.preventDefault();
+            rateField.current?.focus();
+          }}
+        >
           {t("From")}
-          <input aria-label={t("Rate change month")} type="month" value={month} onChange={(e) => setMonth(e.target.value)} />
+          <MonthInput label={t("Rate change month")} value={month} onChange={setMonth} />
         </label>
         <label>
           {t("New rate (%)")}
           <input
+            ref={rateField}
             aria-label={t("New annual rate")}
             inputMode="decimal"
             value={rate}
@@ -186,7 +204,7 @@ export function LoanDetailsFields({
         </label>
         <label>
           {t("Monthly payment")}
-          <input
+          <PrivateAmountInput
             aria-label={t("Monthly payment")}
             inputMode="decimal"
             placeholder={editableAmount(0)}
@@ -196,7 +214,7 @@ export function LoanDetailsFields({
         </label>
         <label>
           {monthlyFees}
-          <input
+          <PrivateAmountInput
             aria-label={monthlyFees}
             inputMode="decimal"
             placeholder={editableAmount(0)}

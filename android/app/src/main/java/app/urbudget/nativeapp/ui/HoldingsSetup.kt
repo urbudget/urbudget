@@ -16,6 +16,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.urbudget.nativeapp.BudgetViewModel
+import app.urbudget.nativeapp.AmountPrivacy
 import app.urbudget.nativeapp.Investments
 import app.urbudget.nativeapp.Money
 import app.urbudget.nativeapp.R
@@ -87,7 +88,7 @@ internal fun HoldingsSetupDialogs(setup: HoldingsSetup, budget: JSONObject, vm: 
         val id = account.text("id")
         HoldingsChoice(account, Investments.of(budget, id), typed, file = { setup.fromFile(id) }, type = { setup.type(id) },
             broker = { setup.closeChoice(); broker() },
-            unlink = { setup.closeChoice(); withCurrentBudget(budget, vm) { vm.editBudget { Investments.unlink(it, id) } } },
+            unlink = { setup.closeChoice(); withCurrentBudget(budget, vm) { vm.unlinkHoldings(id) } },
             close = setup::closeChoice)
     }
     setup.file?.let { (id, uri) ->
@@ -109,11 +110,13 @@ internal fun HoldingsSetupDialogs(setup: HoldingsSetup, budget: JSONObject, vm: 
  * way into Interactive Brokers' own connection, and the switch that offers typing a value.
  */
 @Composable
-internal fun InvestmentsPage(budget: JSONObject, openBroker: () -> Unit) {
+internal fun InvestmentsPage(budget: JSONObject, vm: BudgetViewModel, openBroker: () -> Unit) {
     val preferences = LocalPreferences.current
     val setup = LocalInvestmentActions.current?.setup
     val currency = budget.text("currency")
-    val rows = remember(budget) { Investments.rows(budget).map { it to Investments.of(budget, it.text("id")) } }
+    // Which accounts can hold investments is by their type as the engine reads it (accountView): listed once that's read.
+    val view = rememberAccountView(vm, budget) ?: return
+    val rows = remember(budget, view) { Investments.rows(budget, view).map { it to Investments.of(budget, it.text("id")) } }
     var how by rememberSaveable { mutableStateOf(false) }
     PageList(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = Gutter, end = Gutter, top = 4.dp, bottom = DockRoom), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item(key = "investments:lead") {
@@ -184,11 +187,14 @@ private fun HoldingsChoice(account: JSONObject, held: JSONObject?, typed: Boolea
     }
 }
 
-/** Records what an account holds; `failed` hears why when the engine refuses it or the save fails. */
-private fun record(vm: BudgetViewModel, accountId: String, snapshot: JSONObject, failed: (String) -> Unit, done: () -> Unit) {
+/**
+ * Records what an account holds; `failed` hears why when the engine refuses it or the save fails, and
+ * says it in the sheet, which while [onScreen] the app-wide error then doesn't say too.
+ */
+private fun record(vm: BudgetViewModel, accountId: String, snapshot: JSONObject, onScreen: () -> Boolean, failed: (String) -> Unit, done: () -> Unit) {
     val failures = vm.operationFailureEpoch
-    vm.runCommand("holdingsRecord", JSONObject().put("accountId", accountId).put("snapshot", snapshot)) { done() }
-    vm.afterPending { if (vm.operationFailureEpoch != failures) failed(vm.state.value.error ?: Words[R.string.model_action_not_saved]) }
+    vm.showingOwnFailure(onScreen) { vm.runCommand("holdingsRecord", JSONObject().put("accountId", accountId).put("snapshot", snapshot)) { done() } }
+    vm.afterPending { if (vm.operationFailureEpoch != failures) failed(vm.operationFailureMessage ?: Words[R.string.model_action_not_saved]) }
 }
 
 /**
@@ -210,6 +216,7 @@ private fun PositionsFileSheet(account: JSONObject, uri: Uri, budget: JSONObject
     var currency by remember { mutableStateOf(budgetCurrency) }
     var rate by remember { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
+    val onScreen = rememberShown()
     val requests = rememberPreviewJobs(uri)
     LaunchedEffect(uri) {
         try {
@@ -237,7 +244,7 @@ private fun PositionsFileSheet(account: JSONObject, uri: Uri, budget: JSONObject
         enabled = found != null && !saving && (code == null || Investments.rate(rate) != null),
         onConfirm = if (found == null) null else ({
             saving = true; error = null
-            record(vm, accountId, Investments.fileSnapshot(found, name, date, currency, budgetCurrency, rate), failed = { error = it; saving = false }, done = done)
+            record(vm, accountId, Investments.fileSnapshot(found, name, date, currency, budgetCurrency, rate), onScreen, failed = { error = it; saving = false }, done = done)
         })) {
         item(key = "positions:account") {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -265,6 +272,8 @@ private fun PositionsFileSheet(account: JSONObject, uri: Uri, budget: JSONObject
                         val symbol = position.text("symbol").takeIf { position.text("name").isNotBlank() && it.isNotBlank() && it.length <= 12 }
                         val quantity = position.text("quantity"); val price = position.text("price")
                         val amount = when {
+                            // Quantity times price is the holding's worth: masked while amounts are hidden, as HoldingsPage.line is.
+                            quantity.isNotBlank() && price.isNotBlank() && AmountPrivacy.hidden -> AmountPrivacy.MASK
                             quantity.isNotBlank() && price.isNotBlank() -> "${Investments.plain(quantity)} × ${Investments.plain(price)}"
                             quantity.isNotBlank() -> Investments.plain(quantity)
                             else -> null
@@ -302,20 +311,22 @@ private fun TypedValueSheet(account: JSONObject, budget: JSONObject, vm: BudgetV
     var date by remember { mutableStateOf(LocalDate.now().toString()) }
     var error by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
+    val onScreen = rememberShown()
     FormDialog(stringResource(R.string.holdings_value_title, account.text("name")), close,
         confirm = stringResource(if (saving) R.string.holdings_saving else R.string.holdings_save_value), enabled = !saving && value.isNotBlank(), onConfirm = {
         runCatching { Money.parse(value, currency) }.onFailure { error = it.message }.onSuccess { cents ->
             saving = true; error = null
-            record(vm, accountId, Investments.typedSnapshot(cents, date), failed = { error = it; saving = false }, done = done)
+            record(vm, accountId, Investments.typedSnapshot(cents, date), onScreen, failed = { error = it; saving = false }, done = done)
         }
     }) {
         Text(stringResource(R.string.holdings_value_lead), style = MaterialTheme.typography.bodyMedium, color = ur.text2)
         FormError(error)
         Field(value, { value = it }, stringResource(R.string.ibkr_value), numeric = true, ltr = true)
         DateField(date, { date = it }, stringResource(R.string.holdings_value_on))
-        if (known != null && (known.optJSONArray("values")?.length() ?: 0) > 0) Text(
-            stringResource(R.string.holdings_value_last, money(known.optLong("total"), currency), Money.date(known.text("asOf"))),
-            style = MaterialTheme.typography.bodySmall, color = ur.muted)
+        if (known != null && (known.optJSONArray("values")?.length() ?: 0) > 0) {
+            val last = stringResource(R.string.holdings_value_last, money(known.optLong("total"), currency), Money.date(known.text("asOf")))
+            Text(last, Modifier.spokenAmounts(last), style = MaterialTheme.typography.bodySmall, color = ur.muted)
+        }
         Text(stringResource(R.string.holdings_balance_help), style = MaterialTheme.typography.bodySmall, color = ur.muted)
     }
 }

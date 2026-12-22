@@ -34,7 +34,6 @@ vi.mock("./api", async (importOriginal) => {
         return () => {};
       }),
       revise: vi.fn(),
-      notes: vi.fn(),
       models: vi.fn(async () => []),
       attach: vi.fn(),
       detach: vi.fn(async () => {}),
@@ -62,9 +61,11 @@ import { AssistantSettings } from "./AssistantSettings";
 import { forgetComposers } from "./composer";
 import { following } from "./follow";
 import { printReport } from "./Report";
-import { demoBudget } from "../demo";
+import { demoBudget } from "../demo.fixture";
+import { engineSummary } from "../summary.fixture";
 import { ToastProvider } from "../ui";
 import type { Budget, Summary } from "../types";
+import { standInSaved } from "../engineSteps.fixture";
 
 const ready: Status = {
   provider: "chatgpt",
@@ -81,19 +82,13 @@ const ready: Status = {
   signingIn: false,
   mcp: { command: "UrBudget.exe", args: ["--mcp"], config: {} },
 };
-const summary = {
+const summary: Summary = engineSummary({
   readyToAssign: 115000,
-  assigned: 0,
-  activity: 0,
-  available: 0,
-  income: 0,
-  netWorth: 0,
-  accounts: [],
   categories: [
-    { id: "dining", assigned: 120000, activity: -144000, available: -24000, carried: 0 },
-    { id: "rent", assigned: 500000, activity: -500000, available: 0, carried: 0 },
+    { id: "dining", assigned: 120000, activity: -144000, available: -24000, needed: 24000, availableIndicator: "cash" },
+    { id: "rent", assigned: 500000, activity: -500000 },
   ],
-} as Summary;
+});
 const proposal: Proposal = {
   id: "p_1",
   title: "Cover dining",
@@ -1796,25 +1791,26 @@ it("offers what's waiting in the budget under the last reply, and sends its mess
 
 it("keeps the budget's notes for the assistant in its settings: each added or removed as one change", async () => {
   vi.mocked(assistant.status).mockResolvedValue(ready);
-  // The core's change for a list of notes: the list set whole, each note once, or taken away when it's empty.
-  vi.mocked(assistant.notes).mockImplementation(async (_budget, notes) => {
-    const kept = [...new Set(notes)];
-    return kept.length ? { extras: { set: { assistantNotes: kept }, delete: [] } } : { extras: { set: {}, delete: ["assistantNotes"] } };
-  });
+  // The runtime's `assistant_notes_commit`: the list set whole, each note once, or taken away when
+  // it's empty; the same list saves nothing.
+  const sentNotes: string[][] = [];
   const changes: (string[] | undefined)[] = [];
+  let refusal: string | null = null;
+  const commit = (b: Budget, { notes }: Record<string, unknown>) => {
+    sentNotes.push(notes as string[]);
+    if (refusal) throw new Error(refusal);
+    const kept = [...new Set(notes as string[])];
+    const before = b.assistantNotes ?? [];
+    if (kept.length === before.length && kept.every((n, i) => n === before[i])) return b;
+    const next = { ...b, assistantNotes: kept.length ? kept : undefined };
+    changes.push(next.assistantNotes);
+    return next;
+  };
   function Settings() {
     const [budget, setBudget] = useState<Budget>(() => ({ ...demoBudget(), assistantNotes: ["Rent is due on the 1st"] }));
     return (
       <ToastProvider>
-        <AssistantSettings
-          budget={budget}
-          transform={async (work) => {
-            // One step of the window's own, as any other edit is.
-            const next = await work(budget);
-            changes.push(next.assistantNotes);
-            setBudget(next);
-          }}
-        />
+        <AssistantSettings budget={budget} saved={standInSaved(() => budget, setBudget, { assistant_notes_commit: commit })} />
       </ToastProvider>
     );
   }
@@ -1826,28 +1822,29 @@ it("keeps the budget's notes for the assistant in its settings: each added or re
   expect(add.disabled).toBe(true);
   fireEvent.change(field, { target: { value: "  Savings come first " } });
   fireEvent.click(add);
-  // The whole list goes to the core, and what it makes of it is the change.
+  // The whole list goes to the runtime, and what it makes of it is the change.
   await waitFor(() => expect(changes).toEqual([["Rent is due on the 1st", "Savings come first"]]));
-  expect(vi.mocked(assistant.notes).mock.calls[0][1]).toEqual(["Rent is due on the 1st", "Savings come first"]);
+  expect(sentNotes[0]).toEqual(["Rent is due on the 1st", "Savings come first"]);
   expect(await screen.findByText("Savings come first")).toBeTruthy();
   await waitFor(() => expect(field.value).toBe(""));
   // Each note has its own way out.
   fireEvent.click(within(screen.getByText("Rent is due on the 1st").closest("li") as HTMLElement).getByRole("button", { name: "Remove note" }));
   await waitFor(() => expect(screen.queryByText("Rent is due on the 1st")).toBeNull());
-  expect(vi.mocked(assistant.notes).mock.calls[1][1]).toEqual(["Savings come first"]);
+  expect(sentNotes[1]).toEqual(["Savings come first"]);
   // A note that's already there changes nothing, so there is nothing to undo.
   fireEvent.change(field, { target: { value: "Savings come first" } });
   fireEvent.click(add);
-  await waitFor(() => expect(assistant.notes).toHaveBeenCalledTimes(3));
+  await waitFor(() => expect(sentNotes).toHaveLength(3));
   await waitFor(() => expect(field.value).toBe(""));
   expect(changes).toHaveLength(2);
-  // What the core refuses is said, and what was typed stays to be changed.
-  vi.mocked(assistant.notes).mockRejectedValueOnce("Keep at most 30 notes of up to 200 characters each.");
+  // What the runtime refuses is said, and what was typed stays to be changed.
+  refusal = "Keep at most 30 notes of up to 200 characters each.";
   fireEvent.change(field, { target: { value: "One too many" } });
   fireEvent.click(add);
   expect(await screen.findByText("Keep at most 30 notes of up to 200 characters each.")).toBeTruthy();
   expect(field.value).toBe("One too many");
   expect(changes).toHaveLength(2);
+  refusal = null;
   // The last one removed, there are none, and the budget keeps no empty list.
   fireEvent.click(screen.getByRole("button", { name: "Remove note" }));
   expect(await screen.findByText("No notes yet.")).toBeTruthy();
@@ -1965,5 +1962,40 @@ it("says how long a reply has been coming only once the wait is long enough to w
     expect(container.textContent).toBe("14 s");
   } finally {
     vi.useRealTimers();
+  }
+});
+
+it("keeps every reply off the page while amounts are hidden, streaming or saved, until its eye shows it", async () => {
+  const { setAmountsHidden } = await import("../privacy");
+  vi.mocked(assistant.status).mockResolvedValue(ready);
+  localStorage.setItem("lb:assistant:thread:b1", "t_h");
+  vi.mocked(assistant.thread).mockResolvedValue({
+    id: "t_h",
+    title: "Groceries",
+    running: true,
+    entries: [
+      { kind: "user", text: "Groceries since June?", attachments: [] },
+      { kind: "assistant", text: "You spent **4,070.00** on groceries." },
+    ],
+  });
+  act(() => setAmountsHidden(true));
+  try {
+    panel();
+    expect(await screen.findByText("Reply hidden while amounts are hidden")).toBeTruthy();
+    act(() => {
+      emit({ threadId: "t_h", type: "started" });
+      emit({ threadId: "t_h", type: "delta", text: "Dining out is **240.00** over." });
+    });
+    await waitFor(() => expect(screen.getAllByText("Reply hidden while amounts are hidden")).toHaveLength(2));
+    // Neither on screen nor in what a screen reader reads.
+    expect(document.body.textContent).not.toMatch(/4,070|240\.00/);
+    // The person's own words stay theirs to see.
+    expect(screen.getByText("Groceries since June?")).toBeTruthy();
+    fireEvent.click(screen.getAllByRole("button", { name: "Show reply" })[0]);
+    expect((await screen.findByText("4,070.00")).tagName).toBe("STRONG");
+    // That reply alone.
+    expect(document.body.textContent).not.toMatch(/240\.00/);
+  } finally {
+    act(() => setAmountsHidden(false));
   }
 });

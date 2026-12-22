@@ -2,9 +2,10 @@ import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { BankFixes, BankSession, Statement } from "../bridge";
 import type { BankColumns } from "../types";
-import { demoBudget } from "../demo";
+import { demoBudget } from "../demo.fixture";
 import { configureFormat } from "../format";
 import { StatementGrid } from "./StatementGrid";
+import { settled } from "../testEngine";
 
 afterEach(() => { cleanup(); configureFormat(demoBudget()); });
 
@@ -29,10 +30,11 @@ function edit(column: string, value: string) {
   return screen.getByLabelText(`${column} of line 1`);
 }
 
-it.each(["mouse", "keyboard"])("selects a known payee using %s in the mapped payee column", (method) => {
+it.each(["mouse", "keyboard"])("selects a known payee using %s in the mapped payee column", async (method) => {
   const { props, onFix } = fixture();
   render(<StatementGrid {...props} />);
   const input = edit("Counterparty", "Bank wording");
+  await settled();
   fireEvent.change(input, { target: { value: "Known" } });
   if (method === "mouse") fireEvent.click(screen.getByRole("option", { name: "Known Grocer" }));
   else fireEvent.keyDown(input, { key: "Enter" });
@@ -184,10 +186,11 @@ it("uses the parsed flow amount even when a CSV date still needs correction", ()
   expect(onFix.mock.lastCall![0].fields?.[0].to).toBe("-12.00");
 });
 
-it("selects, reopens and clears a structured transfer while retaining the bank payee", () => {
+it("selects, reopens and clears a structured transfer while retaining the bank payee", async () => {
   const { props, onFix } = fixture();
   const view = render(<StatementGrid {...props} />);
   const payee = edit("Counterparty", "Bank wording");
+  await settled();
   fireEvent.change(payee, { target: { value: "Savings" } });
   fireEvent.click(screen.getByRole("option", { name: "Transfer: Savings" }));
   fireEvent.keyDown(payee, { key: "Enter" });

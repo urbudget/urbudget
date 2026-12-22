@@ -1,12 +1,12 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
-vi.mock("./bridge", () => ({ api: {} }));
-import { categoryActivity } from "./ActivityPopover";
-import { demoBudget } from "./demo";
-import { byAdded, newestFirst } from "./order";
+// A report's lines are the engine's (reports.rs `drill`).
+vi.mock("./bridge", async () => ({ api: {}, engineRead: (await import("./testEngine")).engineApi.engineRead }));
+import { demoBudget } from "./demo.fixture";
+import { byAdded } from "./order";
 import { Register, registerEntries } from "./Register";
-import { reportLines } from "./reports/TransactionsDialog";
+import { TransactionsDialog } from "./reports/TransactionsDialog";
 import { TransactionEditor } from "./TransactionRow";
 import { ToastProvider } from "./ui";
 import type { Budget, Transaction } from "./types";
@@ -66,17 +66,18 @@ it("keeps transactions without a time in the order they always had, older than o
   expect(byAdded({ id: "z", date: "2026-10-15" }, { id: "a", date: "2026-10-15", createdAt: "2000-01-01T00:00:00.000Z" })).toBe(-1);
   expect(byAdded({ id: "a", date: "2026-10-16" }, { id: "z", date: "2026-10-15", createdAt: "2030-01-01T00:00:00.000Z" })).toBe(1);
   // Added at the same moment: the order they're saved in.
-  const list = [1, 2, 3];
   const at = { date: "2026-10-15", createdAt: "2026-10-15T08:00:00.000Z" };
-  expect(newestFirst(list, (n) => ({ id: String(4 - n), ...at }))).toEqual([3, 2, 1]);
-  expect(list).toEqual([1, 2, 3]);
+  expect(byAdded({ id: "z", ...at }, { id: "a", ...at })).toBe(0);
 });
 
-it("lists a category's activity and a report's transactions like the register", () => {
+// A report's lines come in the register's order from the engine (reports.rs `drill`).
+it("lists a report's transactions like the register", async () => {
   const b = sameDay();
-  expect(categoryActivity(b, "groceries", "2026-10").map((l) => l.payee)).toEqual(["Added second", "Added first", "Day before"]);
-  const lines = reportLines(b, { from: "2026-10-01", to: "2026-10-31", categoryIds: new Set(["groceries"]) });
-  expect(lines.map((l) => l.payee)).toEqual(["Added second", "Added first", "Day before"]);
+  render(<ToastProvider><TransactionsDialog budget={b} title="Groceries" query={{ from: "2026-10-01", to: "2026-10-31", categoryIds: new Set(["groceries"]) }}
+    onClose={() => {}} onOpenRegister={() => {}} /></ToastProvider>);
+  const table = await screen.findByRole("table", { name: "Groceries transactions" });
+  const rows = [...table.querySelectorAll("[role=row]")].map((r) => r.textContent ?? "");
+  expect(rows.map((r) => ["Added second", "Added first", "Day before"].find((p) => r.includes(p)))).toEqual(["Added second", "Added first", "Day before"]);
 });
 
 it("keeps when a transaction was added when the row editor saves an edit", async () => {

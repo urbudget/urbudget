@@ -1,9 +1,9 @@
 import Foundation
 import SwiftUI
 
-// Presentation-side helpers for the planning screens, ported from Android's PlanningMath.kt and
-// PayeeIndex.kt. Projections, payments and rules themselves run in the shared engine (loans.rs,
-// schedules.rs, workflows.rs); these only read the budget to prepare what the screens show.
+// Presentation-side helpers for the planning screens, ported from Android's PlanningMath.kt.
+// Projections, payments, rules and the payee list themselves run in the shared engine (loans.rs,
+// schedules.rs, workflows.rs, payee_list.rs); these only prepare what the screens show.
 
 // MARK: Schedules
 
@@ -26,16 +26,6 @@ enum ScheduleFrequency {
     static func repeats(_ id: String) -> Bool { !id.isEmpty && id != "never" }
 }
 
-/// The Scheduled page's figures, as the desktop's schedules list counts them: each schedule due
-/// in the next 30 days once, by its next date.
-struct ScheduleSummary: Equatable {
-    var active: Int
-    var paused: Int
-    var dueSoon: Int
-    var goingOut: Int64
-    var comingIn: Int64
-}
-
 enum ScheduleMath {
     /// Schedules still to come, soonest first with paused ones after (Register.tsx's upcoming).
     /// A finished schedule has no next date and isn't listed.
@@ -49,108 +39,19 @@ enum ScheduleMath {
             .map(\.element)
     }
 
-    /// How many schedules there are, and what's due in the next 30 days: count, money out, money in.
-    static func summary(_ upcoming: [JSON], today: String) -> ScheduleSummary {
-        let end = Dates.addDays(today, 30)
-        let paused = upcoming.count { $0.flag("paused") }
-        let due = upcoming.filter { !$0.flag("paused") && $0.text("nextDate") <= end }
-        let amounts = due.map { $0["transaction"].long("amount") }
-        return ScheduleSummary(active: upcoming.count - paused, paused: paused, dueSoon: due.count,
-                               goingOut: amounts.reduce(0) { $0 + max(0, -$1) }, comingIn: amounts.reduce(0) { $0 + max(0, $1) })
-    }
-
-    /// The occurrence after `current`, as schedules.rs's `next` works it out; nil once a one-time
-    /// schedule is done, or for a frequency the engine doesn't know. For showing the dates ahead only:
-    /// the engine moves schedules on.
-    static func next(_ current: String, anchor: String, frequency: String) -> String? {
-        guard let (year, month, day) = parts(current), let (_, _, anchorDay) = parts(anchor) else { return nil }
-        let months: Int
-        switch frequency {
-        case "monthly": months = 1
-        case "everyOtherMonth": months = 2
-        case "every3Months": months = 3
-        case "every4Months": months = 4
-        case "twiceAYear": months = 6
-        case "yearly": months = 12
-        case "everyOtherYear": months = 24
-        default: months = 0
-        }
-        let result: String
-        if months > 0 {
-            let total = year * 12 + (month - 1) + months
-            let (y, m) = (total / 12, total % 12 + 1)
-            result = iso(y, m, min(anchorDay, daysIn(y, m)))
-        } else if frequency == "twiceAMonth" {
-            let base = (anchorDay - 1) % 15 + 1
-            var candidate = Dates.addDays(iso(year, month, day), 1)
-            var guardrail = 0
-            while let (y, m, d) = parts(candidate), guardrail < 62 {
-                if d == base || d == min(base + 15, daysIn(y, m)) { break }
-                candidate = Dates.addDays(candidate, 1)
-                guardrail += 1
-            }
-            result = candidate
-        } else {
-            let days: Int
-            switch frequency {
-            case "daily": days = 1
-            case "weekly": days = 7
-            case "everyOtherWeek": days = 14
-            case "every4Weeks": days = 28
-            default: return nil
-            }
-            result = Dates.addDays(iso(year, month, day), days)
-        }
-        return Dates.day(result) == nil ? nil : result
-    }
-
-    /// Up to `count` dates from `first`, the first included.
-    static func dates(from first: String, anchor: String, frequency: String, count: Int) -> [String] {
-        guard Dates.day(first) != nil, count > 0 else { return [] }
-        var dates = [first]
-        while dates.count < count, let following = next(dates[dates.count - 1], anchor: anchor, frequency: frequency), following > dates[dates.count - 1] {
-            dates.append(following)
-        }
-        return dates
-    }
-
-    private static func parts(_ value: String) -> (Int, Int, Int)? {
-        guard Dates.day(value) != nil else { return nil }
-        let numbers = value.split(separator: "-").compactMap { Int($0) }
-        return numbers.count == 3 ? (numbers[0], numbers[1], numbers[2]) : nil
-    }
-
-    private static func iso(_ year: Int, _ month: Int, _ day: Int) -> String {
-        String(format: "%04d-%02d-%02d", year, month, day)
-    }
-
-    static func daysIn(_ year: Int, _ month: Int) -> Int {
-        switch month {
-        case 2: return (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 ? 29 : 28
-        case 4, 6, 9, 11: return 30
-        default: return 31
-        }
+    /// The three dates after `nextDate`, by the engine's rule (`scheduleDates`), from `anchor`'s
+    /// day; none for a schedule that doesn't repeat, or when they can't be read. Blocks while the
+    /// service works it out (well under a millisecond).
+    static func following(_ nextDate: String, anchor: String, frequency: String) -> [String] {
+        guard ScheduleFrequency.repeats(frequency), Dates.day(nextDate) != nil else { return [] }
+        let ask: JSON = ["nextDate": .string(nextDate), "anchorDate": .string(anchor), "frequency": .string(frequency), "count": 3]
+        return (try? NativeCore.service("scheduleDates", ask))?["following"].array.map(\.string) ?? []
     }
 }
 
 // MARK: Loans
 
 enum LoanMath {
-    /// A debt kept as a tracking account (desktop isLoanType): mortgage, auto, student, personal and
-    /// medical loans, and other debt.
-    static func isLoanType(_ type: String) -> Bool { AccountTypes.isLiability(type) && AccountTypes.kind(for: type) == "tracking" }
-
-    /// Whether an account has loan details to show or add: a tracking debt, or any account with them saved.
-    static func hasLoan(_ account: JSON, balance: Int64, saved: Set<String>) -> Bool {
-        saved.contains(account.text("id")) || account.text("kind") == "tracking" && isLoanType(AccountTypes.infer(account, balance: balance))
-    }
-
-    /// The annual rate in effect in a month, in thousandths of a percent, as loans.rs reads it.
-    static func rateIn(_ terms: JSON, month: String) -> Int64 {
-        let best = terms.rows("rateHistory").filter { $0.text("month") <= month }.max { $0.text("month") < $1.text("month") }
-        return best?.long("annualRateMilliPercent") ?? terms.long("annualRateBasisPoints") * 10
-    }
-
     /// Thousandths of a percent as someone writes the rate: 5125 as "5.125", 5000 as "5".
     static func rateText(_ milli: Int64, decimal: String = ".") -> String {
         let whole = milli.magnitude / 1000
@@ -195,57 +96,8 @@ enum LoanMath {
         return String(localized: "\(rest) months", locale: .app)
     }
 
-    /// Whether a transaction pays money into the loan account (Planning.tsx's paysInto).
-    static func paysInto(_ t: JSON, _ accountId: String) -> Bool {
-        if t.text("transferAccountId") == accountId && t.long("amount") < 0 { return true }
-        if t.rows("splits").contains(where: { $0.text("transferAccountId") == accountId && $0.long("amount") < 0 }) { return true }
-        return t.text("accountId") == accountId && t.long("amount") > 0 && !t.text("transferAccountId").isEmpty
-    }
-
-    /// When the next payment falls, for projections: the 1st of next month once this month's
-    /// payment is in (its interest is charged), else today (Planning.tsx's nextPayment).
-    static func nextPayment(_ budget: JSON, accountId: String, today: String) -> String {
-        let month = String(today.prefix(7))
-        let paid = budget.rows("transactions").contains { t in
-            let date = t.text("date")
-            return date.hasPrefix(month) && date <= today && paysInto(t, accountId)
-        }
-        return paid ? Dates.addMonths(month, 1) + "-01" : today
-    }
-
-    /// This month's payments into the loan that came without its interest: a transfer entered
-    /// before the loan had details, say. Empty once the month's interest is in.
-    static func paymentsWithoutInterest(_ budget: JSON, accountId: String, today: String) -> [JSON] {
-        let month = String(today.prefix(7))
-        let transactions = budget.rows("transactions")
-        let charged = transactions.contains { t in
-            t.text("id") == "loan-interest:\(accountId):\(month)"
-                || t.text("accountId") == accountId && t.text("date").hasPrefix(month)
-                && (t.flag("loanInterest") || t["source"].text("debt_transaction_type") == "interest"
-                    // The app's copy leaves an import's `source` in the store; YNAB's interest keeps its name.
-                    || t.flag("hasImportSource") && t.text("payee") == "Loan interest")
-        }
-        if charged { return [] }
-        return transactions.filter { t in
-            let date = t.text("date")
-            return date.hasPrefix(month) && date <= today && paysInto(t, accountId)
-        }
-    }
-
-    /// The account a loan payment comes from by default: the one that paid this loan last, else a
-    /// checking account, then the one with the most in it (LoanPayment.tsx).
-    static func defaultSource(_ budget: JSON, loanId: String, sources: [JSON], balances: [String: Int64]) -> String {
-        let ids = Set(sources.map { $0.text("id") })
-        let latest = budget.rows("transactions")
-            .filter { $0.text("transferAccountId") == loanId && $0.long("amount") < 0 && ids.contains($0.text("accountId")) }
-            .max { $0.text("date") < $1.text("date") }
-        if let latest { return latest.text("accountId") }
-        return sources.enumerated().sorted { a, b in
-            let x = (AccountTypes.infer(a.element) == "checking" ? 0 : 1, -(balances[a.element.text("id")] ?? 0), a.offset)
-            let y = (AccountTypes.infer(b.element) == "checking" ? 0 : 1, -(balances[b.element.text("id")] ?? 0), b.offset)
-            return x < y
-        }.first?.element.text("id") ?? ""
-    }
+    // When the next payment falls, and which payments came without their interest, are the
+    // engine's (loanSummary's quote and loanUncharged, brief 06), never worked out here.
 
     /// A typed planner amount: blank is 0, nil when it doesn't read.
     static func plannerAmount(_ text: String) -> Int64? {
@@ -287,6 +139,16 @@ struct LoanDraft: Equatable {
 
     var isEmpty: Bool { rate.isEmpty && payment.isEmpty && fees.isEmpty && category.isEmpty && rates.isEmpty }
 
+    /// A new rate change's month: `month`, or the first after it no other rate change has (Request
+    /// 65). Only the next month was tried, so a third change could land on a month in use, which
+    /// the save refuses.
+    static func freeMonth(from month: String, besides rates: [LoanRateDraft]) -> String {
+        let taken = Set(rates.map(\.month))
+        var next = month
+        while taken.contains(next) { next = Dates.addMonths(next, 1) }
+        return next
+    }
+
     /// The typed details as loan terms (loans.rs's Terms, with any fields kept from `saved`), or a
     /// sentence saying what doesn't read.
     func terms(accountId: String, saved: JSON?, requireCategory: Bool) throws -> JSON {
@@ -316,6 +178,14 @@ struct LoanDraft: Equatable {
         record["rateHistory"] = .array(history)
         return record
     }
+
+    /// A loan record's details as `loanSavePlan` saves them (loan_writes.rs `TermsEdit`): only
+    /// these, so the rest of the saved record, its payoff plan included, stays as it is.
+    static func termsEdit(_ record: JSON) -> JSON {
+        ["categoryId": .string(record.text("categoryId")), "annualRateBasisPoints": .int(record.long("annualRateBasisPoints")),
+         "monthlyPayment": .int(record.long("monthlyPayment")), "monthlyFees": .int(record.long("monthlyFees")),
+         "rateHistory": .array(record.rows("rateHistory").map { ["month": .string($0.text("month")), "annualRateMilliPercent": .int($0.long("annualRateMilliPercent"))] })]
+    }
 }
 
 // MARK: Card payments
@@ -326,8 +196,6 @@ enum PlanningCardMath {
         /// What the card owes, and what's set aside in its payment category; neither below zero.
         var owed: Int64
         var aside: Int64
-        /// The account it's paid from: the usual one, until the one that paid it last is found.
-        var from: String
         /// The amount it offers: what's set aside ("aside"), else the whole balance ("balance"),
         /// else one typed on the keypad ("other").
         var choice: String
@@ -335,38 +203,11 @@ enum PlanningCardMath {
 
     /// The form's figures from the published ones, without reading the transactions.
     static func opening(_ budget: JSON, summary: JSON, cardId: String) -> Opening {
-        var balances: [String: Int64] = [:]
-        for row in summary.rows("accounts") { balances[row.text("id")] = row.long("balance") }
-        let owed = max(0, -(balances[cardId] ?? 0))
+        let owed = max(0, -(summary.row("accounts", id: cardId)?.long("balance") ?? 0))
         let category = budget.rows("categories").first { $0.text("paymentAccountId") == cardId }?.text("id")
         let available = category.flatMap { id in summary.rows("categories").first { $0.text("id") == id } }?.long("available") ?? 0
         let aside = max(0, available)
-        let sources = budget.rows("accounts").filter { $0.text("kind") == "cash" && !$0.flag("archived") }
-        return Opening(owed: owed, aside: aside, from: usualSource(sources, balances: balances),
-                       choice: aside > 0 ? "aside" : owed > 0 ? "balance" : "other")
-    }
-
-    /// The account a card payment comes from by default: the one that paid this card last; else
-    /// checking, then anything but savings, then the one with the most in it (CardPayment.tsx).
-    static func defaultSource(_ budget: JSON, cardId: String, sources: [JSON], balances: [String: Int64]) -> String {
-        let ids = Set(sources.map { $0.text("id") })
-        let latest = budget.rows("transactions")
-            .filter { $0.text("transferAccountId") == cardId && $0.long("amount") < 0 && ids.contains($0.text("accountId")) }
-            .max { $0.text("date") < $1.text("date") }
-        return latest?.text("accountId") ?? usualSource(sources, balances: balances)
-    }
-
-    /// The account to pay from when none has paid the card yet: checking, then anything but
-    /// savings, then the one with the most in it.
-    static func usualSource(_ sources: [JSON], balances: [String: Int64]) -> String {
-        func rank(_ account: JSON) -> Int {
-            let type = account.text("accountType")
-            if type == "checking" { return 0 }
-            return type == "savings" || account.text("name").localizedCaseInsensitiveContains("saving") ? 2 : 1
-        }
-        return sources.enumerated().sorted { a, b in
-            (rank(a.element), -(balances[a.element.text("id")] ?? 0), a.offset) < (rank(b.element), -(balances[b.element.text("id")] ?? 0), b.offset)
-        }.first?.element.text("id") ?? ""
+        return Opening(owed: owed, aside: aside, choice: aside > 0 ? "aside" : owed > 0 ? "balance" : "other")
     }
 }
 
@@ -382,42 +223,48 @@ struct PayeeRecent: Identifiable {
     var categoryId: String
     var unassigned: Bool
     var amount: Int64
+    /// Its one line's category with any subcategory ("Groceries › Produce"), as the register names it.
+    var categoryPath: String? = nil
 }
 
-/// A payee's page: how many transactions, their total, and the latest six (PayeeIndex.kt's payeeDetail).
+/// A payee's page: how many transactions, their total, and the latest of them as the register
+/// orders them, from the engine's `payees` read with the payee (payee_list.rs).
 struct PayeeDetail {
     var count: Int
     var total: Int64
     var recent: [PayeeRecent]
 
-    init(budget: JSON, name: String, limit: Int = 6) {
-        let matching = budget.rows("transactions").filter { $0.text("payee") == name }
-        count = matching.count
-        total = matching.reduce(0) { $0 + $1.long("amount") }
-        let newest = matching.sorted { ($0.text("date"), $0.text("createdAt")) > ($1.text("date"), $1.text("createdAt")) }
-        let uncategorized = Uncategorized(budget: budget)
-        recent = newest.prefix(limit).enumerated().map { index, t in
-            let splits = t.rows("splits")
-            return PayeeRecent(id: t.text("id").isEmpty ? "\(index):\(t.text("date"))" : t.text("id"), transaction: t, date: t.text("date"),
-                               accountId: t.text("accountId"), splits: splits.count, categoryId: splits.first?.text("categoryId") ?? "",
-                               unassigned: splits.first.map { uncategorized.unassigned(t, $0) } ?? false, amount: t.long("amount"))
+    /// `detail` is the read's `detail`; `budget` is the one it was read on, for the transactions
+    /// to open and the names of the subcategories.
+    init(read detail: JSON, budget: JSON) {
+        count = Int(detail.long("count"))
+        total = detail.long("total")
+        let subcategories = SubcategoryIndex(budget: budget)
+        let lines = detail.rows("recent")
+        let ids = Set(lines.map { $0.text("transactionId") })
+        var saved: [String: JSON] = [:]
+        for t in budget["transactions"].array where ids.contains(t.text("id")) { saved[t.text("id")] = t }
+        recent = lines.compactMap { line in
+            guard let t = saved[line.text("transactionId")] else { return nil }
+            let child = line.text("subcategoryId")
+            return PayeeRecent(id: t.text("id"), transaction: t, date: line.text("date"), accountId: line.text("accountId"),
+                               splits: Int(line.long("lines")), categoryId: line.text("categoryId"), unassigned: line.flag("unassigned"),
+                               amount: line.long("amount"), categoryPath: subcategories.get(child).map(subcategories.pathText))
         }
     }
 }
 
-/// What renaming a payee would change: transactions (with split lines), schedules and rules (PayeesPage.tsx's payeeUsage).
+/// What renaming a payee would change: transactions (with split lines), schedules and rules,
+/// from the engine's payee detail.
 struct PayeeUsage: Equatable {
     var transactions: Int
     var schedules: Int
     var rules: Int
 
-    init(budget: JSON, name: String) {
-        transactions = budget.rows("transactions").count { t in t.text("payee") == name || t.rows("splits").contains { $0.text("payee") == name } }
-        schedules = budget.rows("schedules").count { s in
-            let t = s["transaction"]
-            return t.text("payee") == name || t.rows("splits").contains { $0.text("payee") == name }
-        }
-        rules = budget.rows("payeeRules").count { $0.text("payee") == name }
+    init(read usage: JSON) {
+        transactions = Int(usage.long("transactions"))
+        schedules = Int(usage.long("schedules"))
+        rules = Int(usage.long("rules"))
     }
 
     /// "12 transactions, 1 schedule, 2 rules".
@@ -428,10 +275,6 @@ struct PayeeUsage: Equatable {
 }
 
 enum PayeeText {
-    static func plural(_ n: Int, _ word: String) -> String {
-        "\(n.formatted()) \(word)\(n == 1 ? "" : "s")"
-    }
-
     /// "12 transactions", or "1,234 transactions" grouped as the number always was.
     static func transactions(_ n: Int) -> String {
         if n < 1000 { return String(localized: "\(n) transactions", locale: .app) }
@@ -453,67 +296,45 @@ func planningJoined(_ parts: [String], separator: String) -> String {
     return "\u{200F}" + parts.map { "\u{2068}" + $0 + "\u{2069}" }.joined(separator: separator)
 }
 
-/// The saved payee record for a name, as payeeIndex reads them: the first that isn't a YNAB transfer
-/// payee or deleted.
+/// The saved payee record for a name, as the engine's payee list reads them: the first that isn't a
+/// YNAB transfer payee or deleted.
 func planningPayeeRecord(_ budget: JSON, name: String) -> JSON? {
     budget.rows("payees").first { p in
         p.text("name") == name && p.text("transfer_account_id").isEmpty && !p.flag("deleted") && !name.hasPrefix("Transfer : ")
     }
 }
 
-/// What the payee rules would change, worked out by running them in the shared engine on a copy of
-/// the budget (workflows.rs's reapplyPayeeRules), so the preview is exactly what Apply does.
+/// What the payee rules would change, as the engine's `payeeRulePreview` reads it (payee_rules.rs,
+/// brief 03b): the same run that Apply makes, so the count is what Apply changes. Its key goes with
+/// Apply, which the engine refuses (`STALE_PREVIEW:`) when the transactions moved on meanwhile.
 enum PayeeRulePreview {
-    /// How many transactions running `rules` (default: the budget's) again would rename or
-    /// categorize; with `only`, just where a transaction's best rule is one of those ids.
-    static func changes(budget: JSON, rules: [JSON]? = nil, only: [String]? = nil) throws -> Int {
-        var candidate = budget
-        if let rules { candidate["payeeRules"] = .array(rules) }
-        if candidate.rows("payeeRules").allSatisfy({ $0.text("match").trimmingCharacters(in: .whitespaces).isEmpty }) { return 0 }
-        var action: JSON = ["type": "reapplyPayeeRules"]
-        if let only { action["ruleIds"] = JSON(only) }
-        let changed = try NativeCore.engine("workflow", budget: candidate, params: ["action": action])
-        return differences(before: candidate["transactions"].array, after: changed["transactions"].array)
+    struct Result: Equatable, Sendable {
+        var count: Int
+        var transactionIds: [String]
+        var key: String
+
+        /// The engine's reply.
+        init(read found: JSON) {
+            count = Int(found.long("count"))
+            transactionIds = found["transactionIds"].array.map(\.string)
+            key = found.text("previewKey")
+        }
     }
 
-    /// Transactions whose payee or categories differ, matched by id.
-    static func differences(before: [JSON], after: [JSON]) -> Int {
-        func key(_ t: JSON) -> [String] { [t.text("payee")] + t.rows("splits").map { $0.text("categoryId") } }
-        if before.count == after.count && zip(before, after).allSatisfy({ $0.text("id") == $1.text("id") }) {
-            return zip(before, after).count { key($0) != key($1) }
-        }
-        var earlier: [String: [String]] = [:]
-        for t in before { earlier[t.text("id")] = key(t) }
-        return after.count { t in earlier[t.text("id")].map { $0 != key(t) } ?? false }
+    /// Running the rules again on the store's copy of the budget it shows, with `rule` saved first
+    /// when given (a rule being edited); with `only`, just where a transaction's best rule is one
+    /// of those ids.
+    @MainActor static func read(_ store: BudgetStore, rule: JSON? = nil, only: [String]? = nil) async throws -> Result {
+        var params: JSON = [:]
+        if let rule { params["rule"] = rule }
+        if let only { params["ruleIds"] = JSON(only) }
+        return Result(read: try await store.query("payeeRulePreview", params))
     }
 }
 
 // MARK: Store
 
 extension BudgetStore {
-    /// An engine command committed in the edit queue, returning once it's saved (or throwing its
-    /// error), so a sheet can stay open with the error in place. With `original`, it's refused when
-    /// that record changed since the editor opened it.
-    func planningCommand(_ method: String, _ params: JSON, original: (collection: String, record: JSON)? = nil) async throws {
-        try await perform { repository in ((), try await repository.command(method, params, original: original)) }
-    }
-
-    /// An edit, then engine commands each on the last one's result, saved as one change (one undo).
-    func planningEdit(original: (collection: String, record: JSON)? = nil, then commands: [(String, JSON)] = [],
-                      _ transform: @escaping @Sendable (inout JSON) throws -> Void) async throws {
-        try await perform { repository in
-            ((), try await repository.edit({ budget in
-                if let original { try BudgetRepository.verify(budget, original.collection, original.record) }
-                try transform(&budget)
-            }, then: commands))
-        }
-    }
-
-    /// An engine request that needs no budget (loan projections), off the main thread.
-    nonisolated func planningPure(_ method: String, _ params: JSON) async throws -> JSON {
-        try await Task.detached(priority: .userInitiated) { try NativeCore.engine(method, params: params) }.value
-    }
-
     /// Accounts' balances from the published figures.
     var planningBalances: [String: Int64] {
         var balances: [String: Int64] = [:]
@@ -544,12 +365,15 @@ struct PlanningPickerRow: View {
     var value: String?
     var placeholder: String
     var attention = false
+    /// A category's path takes two ("Coffee & Cafés › Espresso bar"), as the transaction form's
+    /// does, so its subcategory isn't cut away at large text or in a longer language.
+    var lines = 1
 
     var body: some View {
         Label {
             VStack(alignment: .leading, spacing: 1) {
                 if value != nil { Text(label).font(.caption).foregroundStyle(Color.secondary) }
-                Text(value ?? placeholder).foregroundStyle(value != nil ? .primary : attention ? Color.urWarning : .secondary).lineLimit(1)
+                Text(value ?? placeholder).foregroundStyle(value != nil ? .primary : attention ? Color.urWarning : .secondary).lineLimit(lines)
             }
         } icon: {
             Image(systemName: icon).foregroundStyle(attention ? Color.urWarning : .secondary)

@@ -217,7 +217,7 @@ try {
     const rtl = lang === 'ar';
     if (!skipSeed) {
       console.log(`Seeding localized showcase data [${lang}]...`);
-      seedEmulator({ adbBin, serial, lang });
+      seedEmulator({ adbBin, serial, lang, pkg: PKG });
     }
     adb(adbBin, serial, ['shell', 'cmd', 'locale', 'set-app-locales', PKG, '--locales', lang]);
     adb(adbBin, serial, ['shell', 'cmd', 'uimode', 'night', 'no']);

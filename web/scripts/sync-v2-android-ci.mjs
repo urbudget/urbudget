@@ -7,6 +7,9 @@ import { startLocal, web } from "./sync-v2-local.mjs";
 
 const root = resolve(web, "..");
 const report = resolve(root, "android/app/build/reports/sync-v2");
+// Support the isolated QA suffix from the Android build without ever
+// targeting the installed release app or changing the test class name.
+const testPackage = process.argv.includes("--syncqa") ? "app.urbudget.syncqa.test" : "app.urbudget.nativeapp.test";
 const checkOnly = process.argv.includes("--check");
 const port = checkOnly ? await new Promise((done, fail) => {
   const reservation = createServer();
@@ -56,7 +59,7 @@ INSERT INTO subscriptions(id,user_id,customer_id,status,updated_at,event_at) VAL
     await device(["reverse", "tcp:8788", "tcp:8788"]);
     await device(["logcat", "-c"]);
     const output = await device(["shell", "am", "instrument", "-w", "-e", "class", "app.urbudget.nativeapp.SyncV2RuntimeTest",
-      "-e", "syncQaOrigin", local.url, "app.urbudget.nativeapp.test/androidx.test.runner.AndroidJUnitRunner"]);
+      "-e", "syncQaOrigin", local.url, testPackage + "/androidx.test.runner.AndroidJUnitRunner"]);
     await writeFile(resolve(report, "instrumentation.txt"), output);
     // `adb shell am instrument` can exit zero even when the test runner failed or skipped.
     if (!/OK \(1 test\)/.test(output) || /FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed/.test(output))

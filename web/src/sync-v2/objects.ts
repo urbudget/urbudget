@@ -1,3 +1,4 @@
+import { committed, notify } from "./live";
 import type { Env } from "../env";
 import { now, randomId } from "../util";
 import { finish, headJson, statement } from "./repository";
@@ -6,6 +7,8 @@ import { MAX_COUNTER, RETENTION_MS } from "./protocol";
 /** All publishers are fenced before a negative reference check can retire a key. */
 export const objectReferences = (key: string) => `(EXISTS(SELECT 1 FROM sync_budgets WHERE object_key=${key})
  OR EXISTS(SELECT 1 FROM sync_heads_v2 WHERE object_key=${key})
+ OR EXISTS(SELECT 1 FROM sync_conversion_backups WHERE object_key=${key})
+ OR EXISTS(SELECT 1 FROM sync_action_history WHERE object_key=${key})
  OR EXISTS(SELECT 1 FROM sync_staging_v2 s JOIN sync_objects_v2 reserved_object ON reserved_object.object_key=s.object_key
    WHERE s.object_key=${key} AND s.expires_at>$at AND reserved_object.state IN ('uploading','ready')))`;
 
@@ -34,6 +37,7 @@ export async function reclaimObjects(env: Env, keys: string[]) {
 
 export async function maintainSyncV2(env: Env) {
   const at = now();
+  await statement(env.DB, "DELETE FROM sync_conversion_backups WHERE expires_at<=$at", { at }).run();
   await statement(env.DB, "DELETE FROM sync_pairings_v2 WHERE expires_at<=$at", { at }).run();
   const pending = await statement(env.DB, "SELECT user_id,installation_id,sequence,digest FROM sync_staging_v2 WHERE expires_at<=$at LIMIT 100", { at }).all<{ user_id: string; installation_id: string; sequence: string; digest: string }>();
   for (const s of pending.results) {
@@ -43,7 +47,7 @@ export async function maintainSyncV2(env: Env) {
   for (const h of trash.results) {
     const p = { user: h.user_id, budget: h.budget_id, version: h.version, at, marker: randomId("retention"), maxCounter: MAX_COUNTER.toString() };
     const applied = "EXISTS(SELECT 1 FROM sync_heads_v2 WHERE user_id=$user AND budget_id=$budget AND applied_by=$marker)";
-    await env.DB.batch([
+    const results = await env.DB.batch([
       statement(env.DB, `UPDATE sync_heads_v2 SET state='purged',object_key=NULL,payload=NULL,size=0,retained_until=NULL,
         version=CAST(CAST(version AS INTEGER)+1 AS TEXT),updated_at=$at,applied_by=$marker
         WHERE user_id=$user AND budget_id=$budget AND version=$version AND state='trashed' AND retained_until<=$at
@@ -54,8 +58,10 @@ export async function maintainSyncV2(env: Env) {
         WHERE user_id=$user AND budget_id=$budget AND applied_by=$marker`, p),
       statement(env.DB, `INSERT INTO sync_events_v2(user_id,sequence,epoch,event,created_at)
         SELECT $user,a.catalog_sequence,a.catalog_epoch,json_object('type','budget','head',json(${headJson()})),$at
-        FROM sync_heads_v2 h JOIN sync_accounts_v2 a ON a.user_id=h.user_id WHERE h.user_id=$user AND h.budget_id=$budget AND h.applied_by=$marker`, p),
+        FROM sync_heads_v2 h JOIN sync_accounts_v2 a ON a.user_id=h.user_id WHERE h.user_id=$user AND h.budget_id=$budget AND h.applied_by=$marker RETURNING epoch AS live_epoch, sequence AS live_sequence`, p),
     ]);
+    const event = committed(results);
+    if (event) await notify(env, h.user_id, event);
   }
   const before = new Date(Date.now() - RETENTION_MS).toISOString();
   await env.DB.batch([

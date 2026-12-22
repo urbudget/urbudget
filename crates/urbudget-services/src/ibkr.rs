@@ -685,7 +685,7 @@ fn kept<R>(b: &Budget, rows: impl Fn(&str, Vec<(bank_import::BankTransaction, i6
             };
             // What it's worth in its own currency, from the budget's figure and the rate it came at.
             let rate = flex::Dec::parse(&h.rate).filter(|r| !r.is_zero());
-            let value = flex::Dec::parse(&format!("{}{}.{:02}", if h.total < 0 { "-" } else { "" }, h.total.abs() / 100, h.total.abs() % 100));
+            let value = flex::Dec::parse(&urbudget_core::domain::decimal(h.total));
             let found = Found {
                 id: h.source_account.clone(),
                 alias: String::new(),
@@ -732,21 +732,17 @@ fn review_with<R>(
         .collect()
 }
 
-/// Imports the reviewed deposits, withdrawals and transfers (`investments::import`): each is
-/// matched, joined to its other side or added, and the accounts' lines are worked out again,
-/// since money now in the budget is no longer stood in for. Needs no statement.
-pub fn ibkr_import(db: &Database, patch: Option<Patch>, account: String, choices: Vec<bank_import::Choice>) -> Result<Patch, String> {
-    db.change(patch, |b| investments::import(b, &account, choices))
-}
 /// Opens Interactive Brokers' page on making a Flex Web Service token.
 pub fn ibkr_open() -> Result<(), String> {
     crate::host::open_browser(GUIDE)
 }
 
-/// Platform-independent command surface. The token never crosses this boundary outward.
+/// Platform-independent command surface. The token never crosses this boundary outward. A review
+/// or an import is of the saved budget with `patch`, the desktop window's copy, when it sends one.
 pub async fn dispatch(method: &str, p: Value, db: &Database, state: &Ibkr) -> Result<Value, String> {
     let encode = |value| serde_json::to_value(value).map_err(|e| e.to_string());
     let text = |key: &str| p[key].as_str().unwrap_or_default().to_owned();
+    let patch = crate::window_patch(&p)?;
     match method {
         "ibkr_status" => encode(ibkr_status(state)),
         "ibkr_connect" => encode(ibkr_connect(state, text("token"), text("query")).await?),
@@ -757,15 +753,11 @@ pub async fn dispatch(method: &str, p: Value, db: &Database, state: &Ibkr) -> Re
             ibkr_open()?;
             Ok(Value::Null)
         }
-        "ibkr_review" => serde_json::to_value(ibkr_review(db, state, None)?).map_err(|e| e.to_string()),
-        "ibkr_review_compact" => serde_json::to_value(ibkr_review_compact(db, state, None)?).map_err(|e| e.to_string()),
+        "ibkr_review" => serde_json::to_value(ibkr_review(db, state, patch)?).map_err(|e| e.to_string()),
+        "ibkr_review_compact" => serde_json::to_value(ibkr_review_compact(db, state, patch)?).map_err(|e| e.to_string()),
         "ibkr_apply" => {
             let links = serde_json::from_value(p["links"].clone()).unwrap_or_default();
-            serde_json::to_value(ibkr_apply(db, state, None, links)?).map_err(|e| e.to_string())
-        }
-        "ibkr_import" => {
-            let choices = serde_json::from_value(p["choices"].clone()).map_err(|e| format!("Invalid deposit choices: {e}"))?;
-            serde_json::to_value(ibkr_import(db, None, text("account"), choices)?).map_err(|e| e.to_string())
+            serde_json::to_value(ibkr_apply(db, state, patch, links)?).map_err(|e| e.to_string())
         }
         _ => Err(format!("Unknown Interactive Brokers command: {method}")),
     }

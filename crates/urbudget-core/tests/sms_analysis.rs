@@ -35,6 +35,8 @@ fn decisions() -> Vec<Decision> {
             index,
             action: "new".into(),
             match_id: None,
+            suggested: false,
+            reviewed_subcategory: None,
         })
         .collect()
 }
@@ -307,6 +309,8 @@ fn grouping_two_transfer_alerts_uses_all_sources_and_one_ledger_transaction() {
             index: 0,
             action: "new".into(),
             match_id: None,
+            suggested: false,
+            reviewed_subcategory: None,
         }],
     )
     .unwrap();
@@ -546,7 +550,7 @@ fn matured() -> (urbudget_core::domain::Budget, Vec<Message>, Value) {
 fn a_deposit_paid_back_with_its_profit_is_one_transaction_whose_parts_are_a_transfer_and_income() {
     let (b, messages, v) = matured();
     let a = analysis(v);
-    let saved = apply_batch(b.clone(), &messages, &a, vec![Decision { index: 0, action: "new".into(), match_id: None }]).unwrap();
+    let saved = apply_batch(b.clone(), &messages, &a, vec![Decision { index: 0, action: "new".into(), match_id: None, suggested: false, reviewed_subcategory: None }]).unwrap();
     let [t] = &saved.transactions[..] else { panic!("one transaction for the one text") };
     assert_eq!((t.account_id.as_str(), t.amount, t.transfer_account_id.as_deref()), ("main", 50_190_000, None));
     let parts: Vec<_> = t.splits.iter().map(|s| (s.amount, urbudget_core::ledger::transfer(s).map(String::from), s.extra.get("memo").and_then(Value::as_str).map(String::from))).collect();
@@ -578,4 +582,182 @@ fn a_part_that_is_a_transfer_names_another_open_account_beside_a_part_that_isnt(
     for (what, change) in wrong {
         assert!(!check(change), "{what}");
     }
+}
+
+// Reviewed SMS children (Request 35) and B03 suggestions for texts (Request 44).
+
+/// A budget with Food & Drinks and its Coffee and Tea children, a Coffee rule for the café's
+/// words, and one text from the café read as a Food & Drinks purchase.
+fn cafe() -> (urbudget_core::domain::Budget, Vec<Message>, Value) {
+    let mut b = common::budget("SAR");
+    b.categories.push(urbudget_core::domain::Category { extra: Default::default(), id: "food".into(), name: "Food & Drinks".into(), group: "Living".into(), target: 0 });
+    b.categories.push(urbudget_core::domain::Category { extra: Default::default(), id: "rent".into(), name: "Rent".into(), group: "Living".into(), target: 0 });
+    b.extra.insert("subcategories".into(), json!([
+        {"id": "sc-coffee", "categoryId": "food", "name": "Coffee"},
+        {"id": "sc-tea", "categoryId": "food", "name": "Tea"},
+    ]));
+    b.extra.insert("payeeRules".into(), json!([{"id": "r1", "match": "blue bottle", "payee": "Blue Bottle", "categoryId": "food", "subcategoryId": "sc-coffee"}]));
+    let messages = vec![Message { id: "sms:cafe".into(), sender: "Bank".into(), received_date: "2026-12-01".into(), received_time: String::new(),
+        body: "Purchase SAR 18.00 at SQ *BLUE BOTTLE 12 card *1234".into() }];
+    let v = json!({"items":[
+        {"sourceIds":["sms:cafe"],"disposition":"transaction","skip":null,"note":"Purchase","evidence":[{"sourceId":"sms:cafe","quote":"SAR 18.00"}],"unsure":[],"raw":"SQ *BLUE BOTTLE 12",
+         "transaction":{"date":"2026-12-01","amount":"-18.00","currency":"SAR","writtenAmount":"18.00","payee":"Blue Bottle Coffee","memo":"","kind":"expense","accountRef":"*1234","otherRef":null,"categoryId":"food","accountId":"main","transferAccountId":null}}
+    ]});
+    (b, messages, v)
+}
+fn label(source: &str, rule: Option<&str>, category: &str, child: Option<&str>) -> Option<ReviewedSubcategory> {
+    Some(ReviewedSubcategory { source: source.into(), rule_id: rule.map(String::from), category_id: category.into(), subcategory_id: child.map(String::from) })
+}
+fn added(b: urbudget_core::domain::Budget, messages: &[Message], v: &Value, reviewed: Option<ReviewedSubcategory>) -> Result<Option<String>, String> {
+    let saved = apply_batch(b, messages, &analysis(v.clone()), vec![Decision { index: 0, action: "new".into(), match_id: None, suggested: false, reviewed_subcategory: reviewed }])?;
+    let [t] = &saved.transactions[..] else { panic!("one transaction") };
+    assert_eq!(t.splits[0].category_id.as_deref(), Some("food"), "the reviewed parent, whatever the child");
+    assert_eq!(t.payee, "Blue Bottle Coffee", "the reviewed payee, not the rule's");
+    Ok(urbudget_core::subcategories::child_of(&t.splits[0]).map(String::from))
+}
+
+#[test]
+fn a_rules_child_shows_in_the_review_and_only_the_reviewed_choice_is_saved() {
+    let (b, m, v) = cafe();
+    let review = preview(&b, &m, &analysis(v.clone())).unwrap();
+    let suggestion = review[0].suggestion.clone().unwrap();
+    assert_eq!((suggestion.rule_id.as_str(), suggestion.category_id.as_str(), suggestion.subcategory_id.as_str()), ("r1", "food", "sc-coffee"));
+    assert_eq!(serde_json::to_value(&review[0]).unwrap()["suggestion"], json!({"ruleId": "r1", "categoryId": "food", "subcategoryId": "sc-coffee"}));
+    // Confirmed, changed to another child, cleared on purpose, or left out.
+    assert_eq!(added(b.clone(), &m, &v, label("rule", Some("r1"), "food", Some("sc-coffee"))).unwrap().as_deref(), Some("sc-coffee"));
+    assert_eq!(added(b.clone(), &m, &v, label("manual", None, "food", Some("sc-tea"))).unwrap().as_deref(), Some("sc-tea"));
+    assert_eq!(added(b.clone(), &m, &v, label("none", None, "food", None)).unwrap(), None);
+    assert_eq!(added(b.clone(), &m, &v, None).unwrap(), None, "a rule is never applied after the review");
+    // A choice that doesn't hold together is refused before anything is saved.
+    assert!(added(b.clone(), &m, &v, label("magic", None, "food", Some("sc-tea"))).is_err());
+    assert!(added(b, &m, &v, label("none", None, "food", Some("sc-tea"))).is_err());
+}
+
+#[test]
+fn a_child_gone_stale_since_the_review_saves_the_parent_alone_and_never_another_child() {
+    let (b, m, v) = cafe();
+    let coffee = || label("rule", Some("r1"), "food", Some("sc-coffee"));
+    // The rule now gives Tea: the Coffee taken from it is stale, and Tea was never reviewed.
+    let mut changed = b.clone();
+    changed.extra["payeeRules"][0]["subcategoryId"] = json!("sc-tea");
+    assert_eq!(added(changed, &m, &v, coffee()).unwrap(), None);
+    // Coffee archived, or gone.
+    let mut archived = b.clone();
+    archived.extra["subcategories"][0]["archived"] = json!(true);
+    assert_eq!(added(archived.clone(), &m, &v, coffee()).unwrap(), None);
+    assert_eq!(added(archived, &m, &v, label("manual", None, "food", Some("sc-coffee"))).unwrap(), None);
+    let mut gone = b.clone();
+    gone.extra["subcategories"].as_array_mut().unwrap().remove(0);
+    assert_eq!(added(gone, &m, &v, label("manual", None, "food", Some("sc-coffee"))).unwrap(), None);
+    // A child of another category than the one reviewed.
+    assert_eq!(added(b.clone(), &m, &v, label("manual", None, "rent", Some("sc-coffee"))).unwrap(), None);
+    // The reviewed parent itself gone still fails the whole batch.
+    let mut no_parent = b;
+    no_parent.categories.retain(|c| c.id != "food");
+    no_parent.extra.remove("payeeRules");
+    no_parent.extra.remove("subcategories");
+    assert!(apply_batch(no_parent, &m, &analysis(v), vec![Decision { index: 0, action: "new".into(), match_id: None, suggested: false, reviewed_subcategory: coffee() }]).is_err());
+}
+
+#[test]
+fn only_a_whole_purchase_to_add_under_the_rules_own_category_gets_a_suggestion() {
+    let (b, m, v) = cafe();
+    let suggested = |v: Value| preview(&b, &m, &analysis(v)).unwrap()[0].suggestion.clone();
+    assert!(suggested(v.clone()).is_some());
+    let mut other = v.clone();
+    other["items"][0]["transaction"]["categoryId"] = json!("rent");
+    assert_eq!(suggested(other), None, "another category than the rule's");
+    let mut uncategorized = v.clone();
+    uncategorized["items"][0]["transaction"]["categoryId"] = Value::Null;
+    assert_eq!(suggested(uncategorized), None);
+    let mut refund = v.clone();
+    refund["items"][0]["transaction"]["kind"] = json!("refund");
+    refund["items"][0]["transaction"]["amount"] = json!("18.00");
+    assert_eq!(suggested(refund), None);
+    let mut split = v.clone();
+    split["items"][0]["transaction"]["categoryId"] = Value::Null;
+    split["items"][0]["transaction"]["splits"] = json!([{"amount": "-10.00", "categoryId": "food", "memo": ""}, {"amount": "-8.00", "categoryId": "rent", "memo": ""}]);
+    assert_eq!(suggested(split), None);
+    let mut transfer = v.clone();
+    transfer["items"][0]["transaction"]["kind"] = json!("transfer");
+    transfer["items"][0]["transaction"]["categoryId"] = Value::Null;
+    transfer["items"][0]["transaction"]["transferAccountId"] = json!("card");
+    assert_eq!(suggested(transfer), None);
+    // Already added: a duplicate gets none.
+    let saved = apply_batch(b.clone(), &m, &analysis(v.clone()), vec![Decision { index: 0, action: "new".into(), match_id: None, suggested: false, reviewed_subcategory: None }]).unwrap();
+    let again = preview(&saved, &m, &analysis(v)).unwrap();
+    assert!(again[0].row.duplicate && again[0].suggestion.is_none());
+    assert_eq!(again[0].row.suggested_action, "skip");
+}
+
+/// Two coffees at one shop on one day: each is suggested as new, and both are added as reviewed.
+/// The first one added looks like the second, which isn't the budget changing under the review.
+#[test]
+fn twin_purchases_left_to_the_review_are_both_added() {
+    let b = common::budget("SAR");
+    let two: Vec<Message> = ["sms:a", "sms:b"].iter().map(|id| Message { id: id.to_string(), ..messages()[0].clone() }).collect();
+    let mut v = value();
+    let first = v["items"][0].clone();
+    v["items"] = ["sms:a", "sms:b"].iter().map(|id| {
+        let mut item = first.clone();
+        item["sourceIds"] = json!([id]);
+        item["evidence"][0]["sourceId"] = json!(id);
+        item
+    }).collect();
+    let rows = preview(&b, &two, &analysis(v.clone())).unwrap();
+    assert!(rows.iter().all(|r| r.row.suggested_action == "new"), "{:?}", rows.iter().map(|r| &r.row.suggested_action).collect::<Vec<_>>());
+    let reviewed = decisions().into_iter().map(|d| Decision { suggested: true, ..d }).collect();
+    let before = b.transactions.len();
+    let saved = apply_batch(b, &two, &analysis(v), reviewed).unwrap();
+    assert_eq!(saved.transactions.len(), before + 2);
+}
+
+#[test]
+fn a_texts_own_words_say_which_purchase_it_is_and_two_texts_never_take_one() {
+    let (mut b, _, _) = cafe();
+    let mut entered = urbudget_core::domain::Transaction {
+        extra: Default::default(), id: "entered".into(), date: "2026-12-01".into(), account_id: "main".into(), payee: "Electricity Co".into(),
+        memo: String::new(), amount: -9_000, status: Cleared::Uncleared, transfer_account_id: None, transfer_status: None,
+        splits: vec![urbudget_core::domain::Split { extra: Default::default(), category_id: Some("rent".into()), amount: -9_000 }],
+    };
+    entered.extra.insert("approved".into(), json!(true));
+    b.transactions.push(entered);
+    let text = |id: &str, raw: &str| Message { id: id.into(), sender: "Bank".into(), received_date: "2026-12-02".into(), received_time: String::new(), body: format!("Paid SAR 90.00 to {raw}") };
+    let item = |id: &str, raw: &str| json!({"sourceIds":[id],"disposition":"transaction","skip":null,"note":"Bill","evidence":[{"sourceId":id,"quote":"SAR 90.00"}],"unsure":[],"raw":raw,
+        "transaction":{"date":"2026-12-02","amount":"-90.00","currency":"SAR","writtenAmount":"90.00","payee":"Utilities","memo":"","kind":"expense","accountRef":null,"otherRef":null,"categoryId":"rent","accountId":"main","transferAccountId":null}});
+    // The reading says "Utilities"; the text says the electricity company's name.
+    let one = vec![text("sms:a", "ELECTRICITY CO")];
+    let v = json!({"items": [item("sms:a", "ELECTRICITY CO")]});
+    let row = &preview(&b, &one, &analysis(v.clone())).unwrap()[0].row;
+    assert_eq!((row.suggested_action.as_str(), row.suggested_match_id.as_deref(), row.match_reason.as_str()), ("match", Some("entered"), "sameMerchant"));
+    // Taken as suggested, it's applied while it still is; once the purchase is gone, it isn't.
+    let took = || vec![Decision { index: 0, action: "match".into(), match_id: Some("entered".into()), suggested: true, reviewed_subcategory: None }];
+    assert_eq!(apply_batch(b.clone(), &one, &analysis(v.clone()), took()).unwrap().transactions.len(), 1);
+    let mut renamed = b.clone();
+    renamed.transactions[0].payee = "Water Board".into();
+    assert_eq!(apply_batch(renamed, &one, &analysis(v), took()).unwrap_err(), "The budget or this change is different from what you reviewed. Review it again.");
+    // Two texts that both look like it: neither is suggested it.
+    let two = vec![text("sms:a", "ELECTRICITY CO"), text("sms:b", "ELECTRICITY CO")];
+    let v = json!({"items": [item("sms:a", "ELECTRICITY CO"), item("sms:b", "ELECTRICITY CO")]});
+    let rows = preview(&b, &two, &analysis(v)).unwrap();
+    assert!(rows.iter().all(|r| r.row.suggested_action == "review" && r.row.match_reason == "sharedCandidate"));
+}
+
+/// Brief 04 wave 3: a text is decided as add, match or skip, so its row never offers a
+/// schedule's unentered occurrence (a file's own action), though a file's row would.
+#[test]
+fn a_texts_row_never_offers_a_schedules_occurrence() {
+    let (mut b, _, _) = cafe();
+    let template = json!({"id": "template", "date": "2026-12-02", "accountId": "main", "payee": "Electricity Co", "memo": "", "amount": -9_000,
+        "status": "uncleared", "splits": [{"categoryId": "rent", "amount": -9_000}]});
+    b.extra.insert("schedules".into(), json!([{"id": "power", "nextDate": "2026-12-02", "anchorDate": "2026-11-02", "frequency": "monthly", "transaction": template}]));
+    let file = urbudget_core::bank_import::review(&b, "main", vec![urbudget_core::bank_import::BankTransaction {
+        fit: "f".into(), date: "2026-12-02".into(), payee: "ELECTRICITY CO".into(), memo: String::new(), amount: -9_000, transfer_account_id: None }]).unwrap();
+    assert!(file[0].schedule_link.is_some(), "a file's row is offered it");
+    let one = vec![Message { id: "sms:a".into(), sender: "Bank".into(), received_date: "2026-12-02".into(), received_time: String::new(), body: "Paid SAR 90.00 to ELECTRICITY CO".into() }];
+    let v = json!({"items": [{"sourceIds":["sms:a"],"disposition":"transaction","skip":null,"note":"Bill","evidence":[{"sourceId":"sms:a","quote":"SAR 90.00"}],"unsure":[],"raw":"ELECTRICITY CO",
+        "transaction":{"date":"2026-12-02","amount":"-90.00","currency":"SAR","writtenAmount":"90.00","payee":"Utilities","memo":"","kind":"expense","accountRef":null,"otherRef":null,"categoryId":"rent","accountId":"main","transferAccountId":null}}]});
+    let rows = preview(&b, &one, &analysis(v)).unwrap();
+    assert_eq!(rows[0].row.schedule_link, None);
+    assert_eq!(rows[0].row.statement_charge, None);
 }

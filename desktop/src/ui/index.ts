@@ -12,7 +12,8 @@ export {
   type DateRange,
   type RangePreset,
 } from "./DatePickers";
-export { Calendar, DateInput, useFirstWeekday } from "./DateInput";
+export { Calendar, DateInput, useFirstWeekday, weekdayShort } from "./DateInput";
+export { MonthInput, parseMonth, shiftMonth } from "./MonthInput";
 export { ToastProvider, useToast, type ToastInput } from "./Toast";
 export { Tabs } from "./Tabs";
 export { TooltipLayer } from "./Tooltip";
@@ -33,6 +34,7 @@ export {
   PageProgressSlot,
   Placeholder,
   SLOW_MS,
+  TYPING_PAUSE_MS,
   SlowSpinner,
   WARM_AFTER,
   forgetPages,

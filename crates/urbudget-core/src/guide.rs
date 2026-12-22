@@ -71,18 +71,26 @@ fn moved(label: &'static str, before: i64, amount: i64, tone: Option<&'static st
 
 /// A sentence with amounts and months for the app to fill in, in its own money and month
 /// formats: `{amount}`, `{amount2}` and `{amount3}` stand for `amounts[0..3]` (cents), and
-/// `{month}` and `{month2}` for `months[0..2]` ("2026-10"). The apps show amounts in bold.
+/// `{month}` and `{month2}` for `months[0..2]` ("2026-10"), and `{date}` and `{date2}` for
+/// `dates[0..2]` ("2026-10-31", left out when there are none), in the app's deadline format. The
+/// apps show amounts in bold.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Phrase {
     pub text: String,
     pub amounts: Vec<i64>,
     pub months: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub dates: Vec<String>,
 }
 
 impl Phrase {
     pub fn new(text: String) -> Phrase {
-        Phrase { text, amounts: vec![], months: vec![] }
+        Phrase { text, amounts: vec![], months: vec![], dates: vec![] }
+    }
+    pub fn dates(mut self, dates: Vec<String>) -> Phrase {
+        self.dates = dates;
+        self
     }
     pub fn amounts(mut self, amounts: Vec<i64>) -> Phrase {
         self.amounts = amounts;
@@ -229,12 +237,6 @@ fn first_of(month: &str) -> Option<NaiveDate> {
     NaiveDate::parse_from_str(&format!("{month}-01"), "%Y-%m-%d").ok()
 }
 
-fn month_after(month: &str, n: u32) -> Option<String> {
-    first_of(month)?.checked_add_months(Months::new(n)).map(|d| d.format("%Y-%m").to_string())
-}
-fn month_before(month: &str) -> Option<String> {
-    first_of(month)?.checked_sub_months(Months::new(1)).map(|d| d.format("%Y-%m").to_string())
-}
 
 /// Whether a budget is new enough for tips: its first transaction or assignment is in this
 /// month or the two before it, or it has neither. One brought over with history never is.
@@ -285,9 +287,10 @@ pub fn tip(budget: &Budget, month: &str, today: &str, seen: &[String]) -> Result
             ..Tip::new("welcome", tr("New to envelope budgeting?"), t!("Learn the method in a minute, or take a look around this page."), action("lesson", tr("How it works")))
         }));
     }
-    let summary = engine::calculate(budget, month)?;
+    // The month shown, seen on today: the day funding, loans and occurrences use too.
+    let summary = engine::calculate_in(budget, month, &crate::calendar::CalculationContext::new(month, today)?)?;
     let assigned_now = budget.assignments.iter().any(|a| a.month == month && a.amount != 0);
-    let shown = |id: &str| budget.categories.iter().find(|c| c.id == id && !hidden(c));
+    let shown = |id: &str| budget.categories.iter().find(|c| c.id == id && !c.hidden());
     let rows = || summary.categories.iter().filter_map(|row| Some((shown(&row.id)?, row)));
     let account = |id: &str| budget.accounts.iter().find(|a| a.id == id);
     let recent = |date: &str| recently(date, today);
@@ -339,7 +342,7 @@ pub fn tip(budget: &Budget, month: &str, today: &str, seen: &[String]) -> Result
         // The first in the budget's own order, as the page lists them.
         // Not the import's holding category: what's there waits for a category (toCategorize).
         let waiting = journey::waiting_categories(budget);
-        let over = budget.categories.iter().filter(|c| !hidden(c) && !waiting.contains(c.id.as_str())).find_map(|c| {
+        let over = budget.categories.iter().filter(|c| !c.hidden() && !waiting.contains(c.id.as_str())).find_map(|c| {
             let row = summary.categories.iter().find(|s| s.id == c.id)?;
             (row.available < 0).then(|| (c, -row.available))
         });
@@ -358,7 +361,7 @@ pub fn tip(budget: &Budget, month: &str, today: &str, seen: &[String]) -> Result
         }
     }
     if open("overspendCarried") {
-        if let Some((previous, amount)) = carried_overspending(budget, month)? {
+        if let Some((previous, amount)) = carried_overspending(budget, month, today)? {
             return Ok(Some(
                 learn(
                     "overspendCarried",
@@ -373,7 +376,7 @@ pub fn tip(budget: &Budget, month: &str, today: &str, seen: &[String]) -> Result
         }
     }
     if open("toCategorize") {
-        let waiting = journey::needs_category(budget);
+        let waiting = crate::attention::needs_category(budget, today)?.count;
         if waiting >= CATEGORIZE_AFTER {
             return Ok(Some(
                 Tip::new(
@@ -535,6 +538,8 @@ pub fn tip(budget: &Budget, month: &str, today: &str, seen: &[String]) -> Result
         let most = |id: &str| budget.assignments.iter().filter(|a| a.category_id == id).map(|a| a.amount).max().unwrap_or(0);
         let big = rows().find(|(c, row)| {
             let usual = most(&c.id);
+            // No target this month: neither the base nor a change from a later month (target_changes.rs).
+            let c = crate::targets::for_month(c, month);
             c.payment_account().is_none() && c.target == 0 && c.extra.get("goal").is_none_or(serde_json::Value::is_null) && usual > 0 && -row.available >= usual * 3
         });
         if let Some((category, _)) = big {
@@ -591,7 +596,7 @@ pub fn tip(budget: &Budget, month: &str, today: &str, seen: &[String]) -> Result
             let end = first_of(month_of(today))?.checked_add_months(Months::new(1))? - chrono::Days::new(1);
             Some((end - d).num_days())
         });
-        if let (Some(days), Some(next)) = (left, month_after(month, 1)) {
+        if let (Some(days), Some(next)) = (left, crate::calendar::shift_month(month, 1)) {
             if (0..MONTH_END_DAYS).contains(&days) {
                 return Ok(Some(
                     Tip::new(
@@ -620,13 +625,13 @@ pub fn tip(budget: &Budget, month: &str, today: &str, seen: &[String]) -> Result
 
 /// What last month's uncovered overspending took from this month's Unassigned, when there was
 /// any and last month was in the budget's life.
-fn carried_overspending(budget: &Budget, month: &str) -> Result<Option<(String, i64)>, String> {
-    let Some(previous) = month_before(month) else { return Ok(None) };
+fn carried_overspending(budget: &Budget, month: &str, today: &str) -> Result<Option<(String, i64)>, String> {
+    let Some(previous) = crate::calendar::shift_month(month, -1) else { return Ok(None) };
     let started = budget.transactions.iter().map(|t| month_of(&t.date)).chain(budget.assignments.iter().map(|a| a.month.as_str())).min();
     if started.is_none_or(|first| first > previous.as_str()) {
         return Ok(None);
     }
-    let s = engine::calculate(budget, &previous)?;
+    let s = engine::calculate_in(budget, &previous, &crate::calendar::CalculationContext::new(&previous, today)?)?;
     let cash: i64 = s.categories.iter().map(|c| (-c.available - c.credit_overspending).max(0)).sum::<i64>() - (s.uncategorized + s.uncategorized_credit);
     Ok((cash > 0).then_some((previous, cash)))
 }
@@ -640,10 +645,6 @@ fn recently(date: &str, today: &str) -> bool {
     let Ok(now) = NaiveDate::parse_from_str(today, "%Y-%m-%d") else { return false };
     let from = (now - chrono::Days::new(RECENT_DAYS)).to_string();
     date > from.as_str() && date <= today
-}
-
-fn hidden(category: &crate::domain::Category) -> bool {
-    category.extra.get("hidden").and_then(serde_json::Value::as_bool).unwrap_or(false)
 }
 
 /// Whether money came into the budget (income to Unassigned) in the last two weeks.

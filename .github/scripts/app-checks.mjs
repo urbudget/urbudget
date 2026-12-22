@@ -18,6 +18,11 @@ export function selectChecks(paths, full = false) {
     } else if (path.startsWith("shared/fixtures/")) {
       // Read by desktop's shared-cases test and by core's tests alike.
       all();
+    } else if (path.startsWith("shared/strings/") || /^scripts\/strings\.[^/]+$/.test(path) ||
+               /^android\/app\/src\/main\/res\/values[^/]*\/strings\.xml$/.test(path) ||
+               path === "ios/UrBudget/Localizable.xcstrings") {
+      // Every app's words (shared/strings): desktop's shared-strings test checks every app's files against them.
+      checks.frontend = true;
     } else if (path.startsWith("desktop/")) {
       checks.frontend = true;
       if (path.startsWith("desktop/src/") || path.startsWith("desktop/public/") ||

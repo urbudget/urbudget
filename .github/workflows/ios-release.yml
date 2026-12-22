@@ -21,7 +21,11 @@ concurrency:
   group: ios-release-${{ github.ref }}
 
 jobs:
+  integrity:
+    uses: ./.github/workflows/financial-integrity.yml
+
   upload:
+    needs: integrity
     # Xcode 27.1 or later: an older one builds an app without the iPhone Duo's book and table
     # layouts (docs/FOLLOW-UPS.md, iPhone Duo). GitHub's macos-latest still has 26.x; the xcode-27
     # image (a preview) has 27.1 as its default.

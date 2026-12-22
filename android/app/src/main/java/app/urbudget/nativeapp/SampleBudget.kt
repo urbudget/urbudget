@@ -25,6 +25,12 @@ internal fun sampleExit(sample: JSONObject, library: List<JSONObject>): JSONObje
 }
 
 /** Whether a library entry can be opened here as it is: on this device, not missing, not in the trash or a kept copy. */
+/** The budgets in the library (`library_snapshot`'s entries) that aren't in the trash or on their way out of it. */
+internal fun libraryBudgets(snapshot: JSONObject): List<JSONObject> {
+    val entries = snapshot.optJSONArray("entries") ?: return emptyList()
+    return (0 until entries.length()).mapNotNull(entries::optJSONObject).filter { it.optString("lifecycle") == "active" }
+}
+
 internal fun opensFromLibrary(entry: JSONObject): Boolean = !entry.optBoolean("missing") &&
     entry.optString("lifecycle") !in setOf("trashed", "purged", "recovery") && entry.optString("availability") !in setOf("remote", "evicted")
 

@@ -1,8 +1,9 @@
 //! Statements in the banks' own exchange formats: OFX and QFX, QIF, ISO 20022 CAMT.053 (XML) and
 //! SWIFT MT940, and which format a file is in, whatever it was chosen as. Each reads as lines, one
 //! for each transaction record, saying what became of it (see `bank_statement`).
-use crate::bank_import::{dates, money, read_dates, BankTransaction, DateReading};
+use crate::bank_import::{money, read_dates, BankTransaction, DateReading};
 use crate::bank_statement::{Field, Fields, Reason, Status};
+use crate::domain::decimal as cents;
 use crate::t;
 use chrono::NaiveDate;
 use std::collections::{HashMap, HashSet};
@@ -207,9 +208,6 @@ pub(crate) struct LineOptions<'a> {
     /// The account to read in a file with several, by its label (see `Source`); else the one
     /// today's import reads, or the first in the budget's currency when that one isn't.
     pub source: Option<&'a str>,
-    /// Read as today's import does: its account, and a batch whose payments don't add up to its
-    /// entry, or can't all be read, as the one entry.
-    pub legacy: bool,
     /// Lines to import though they're left out (where that makes sense), by key.
     pub include: HashSet<String>,
     /// Values given for lines' fields, by key: a date (YYYY-MM-DD), an amount (positive for money
@@ -305,8 +303,6 @@ pub(crate) struct StatementLines {
     /// How a QIF's dates read.
     pub dates: Option<DateReading>,
     pub signs: Option<Signs>,
-    /// What today's import stops at, for the account it reads.
-    pub stop: Option<String>,
 }
 
 /// A record's parts as read, each read or not, before what the editor was told.
@@ -335,7 +331,6 @@ struct Parsed {
     batches: Vec<Batch>,
     dates: Option<DateReading>,
     signs: Option<Signs>,
-    stop: Option<String>,
     /// The date order a date given for a line is read in.
     order: String,
 }
@@ -368,25 +363,7 @@ pub(crate) fn lines(format: &str, content: &str, currency: &str, o: &LineOptions
         batches: read.batches,
         dates: read.dates,
         signs: read.signs,
-        stop: read.stop,
     })
-}
-
-/// A statement read as today's import reads it: its transactions, or what stops it.
-pub(crate) fn transactions(format: &str, content: &str, currency: &str, date_format: &str) -> Result<Vec<BankTransaction>, String> {
-    if matches!(format, "ofx" | "qfx") {
-        if let Some(code) = tag(content, "CURDEF").filter(|c| !c.is_empty()) {
-            if !code.eq_ignore_ascii_case(currency) {
-                return Err(t!("File currency {code} differs from {currency}.", code, currency));
-            }
-        }
-    }
-    let o = LineOptions { legacy: true, date_order: date_format, ..LineOptions::default() };
-    let read = lines(format, content, currency, &o)?;
-    if let Some(stop) = read.stop {
-        return Err(stop);
-    }
-    Ok(read.lines.into_iter().filter(|l| l.status == Status::Ready).filter_map(|l| l.transaction).collect())
 }
 
 /// A line with what the editor was told: values given for its fields, and whether to include it.
@@ -485,10 +462,6 @@ fn settle(batch: &mut Batch, lines: &mut [RecordLine]) {
         }
     }
 }
-/// An amount in cents as a number with a decimal point: -1240 is "-12.40".
-pub(crate) fn cents(n: i64) -> String {
-    format!("{}{}.{:02}", if n < 0 { "-" } else { "" }, n.abs() / 100, n.abs() % 100)
-}
 
 /// The account to read: the one asked for, else the one today's import reads, unless it's in
 /// another currency than the budget's and another account isn't.
@@ -509,7 +482,7 @@ fn choose(sources: &mut [Source], o: &LineOptions, today: usize, currency: &str)
         return i;
     }
     let fits = |s: &Source| s.currency.as_ref().is_none_or(|c| c.eq_ignore_ascii_case(currency));
-    if o.legacy || sources.get(today).is_none_or(fits) {
+    if sources.get(today).is_none_or(fits) {
         return today;
     }
     sources.iter().position(fits).unwrap_or(today)
@@ -567,10 +540,9 @@ fn ofx_lines(content: &str, currency: &str, o: &LineOptions) -> Parsed {
     // An investment statement lists trades and holdings this import doesn't read. Its cash rows
     // alone would come in as a bank's and leave the account's balance wrong, so none do.
     if lists.is_empty() && upper.contains("<INVSTMTRS>") {
-        let stop = t!("This file is an investment account's statement, with trades and holdings a bank import doesn't read. For Interactive Brokers, connect it in Settings › Import.");
-        return Parsed { sources, source, parts: vec![], batches: vec![], dates: None, signs: None, stop: Some(stop), order: "ymd".into() };
+        return Parsed { sources, source, parts: vec![], batches: vec![], dates: None, signs: None, order: "ymd".into() };
     }
-    let (mut parts, mut kinds, mut stop) = (vec![], vec![], None);
+    let (mut parts, mut kinds) = (vec![], vec![]);
     for (k, account) in sources.iter().enumerate() {
         let (_, (start, end)) = bounds(k);
         let starts: Vec<usize> = upper[start..end].match_indices("<STMTTRN>").map(|(i, _)| start + i).collect();
@@ -603,9 +575,6 @@ fn ofx_lines(content: &str, currency: &str, o: &LineOptions) -> Parsed {
             };
             let written = tag("TRNAMT");
             let amount = written.as_deref().ok_or_else(|| t!("Missing OFX amount")).and_then(|a| money(a, currency));
-            if k == source && !deletes && stop.is_none() {
-                stop = date.as_ref().err().or(amount.as_ref().err()).cloned();
-            }
             let (payee, memo) = (tag("NAME").unwrap_or_default(), tag("MEMO").unwrap_or_default());
             let (payee, memo) = if payee.is_empty() { (memo, String::new()) } else { (payee, memo) };
             let fit = tag("FITID").unwrap_or_default();
@@ -655,7 +624,7 @@ fn ofx_lines(content: &str, currency: &str, o: &LineOptions) -> Parsed {
             }
         }
     }
-    Parsed { sources, source, parts, batches: vec![], dates: None, signs, stop, order: "ymd".into() }
+    Parsed { sources, source, parts, batches: vec![], dates: None, signs, order: "ymd".into() }
 }
 
 /// A QIF file: the records of each account's transactions (Quicken's every-account export holds
@@ -670,7 +639,7 @@ fn qif_lines(content: &str, currency: &str, o: &LineOptions) -> Parsed {
     let mut fields: HashMap<char, String> = HashMap::new();
     // An account's own description (`!Account`) until its transactions' `!Type:` line, and lists
     // that aren't transactions (categories, classes, memorized payees).
-    let (mut describing, mut other, mut unsupported) = (false, false, false);
+    let (mut describing, mut other) = (false, false);
     // A record with something in it, at its ^, or cut short by a header or the file's end.
     let keep = |fields: &mut HashMap<char, String>, records: &mut Vec<Record>, account: usize| {
         if ['D', 'T', 'U'].iter().any(|c| fields.get(c).is_some_and(|v| !v.is_empty())) {
@@ -692,7 +661,6 @@ fn qif_lines(content: &str, currency: &str, o: &LineOptions) -> Parsed {
             } else if let Some(kind) = header.strip_prefix("type:") {
                 describing = false;
                 other = !matches!(kind.trim(), "bank" | "ccard" | "cash" | "oth a" | "oth l");
-                unsupported |= other && matches!(kind.trim(), "invst" | "port");
             }
             continue;
         }
@@ -713,15 +681,10 @@ fn qif_lines(content: &str, currency: &str, o: &LineOptions) -> Parsed {
             }
         }
     }
-    // A last record the file didn't close with ^ reads when it has its date and amount; without
-    // them, today's import stops at it.
-    let last = names.len() - 1;
-    let tail = (!describing && !other && !fields.is_empty()).then(|| {
-        let whole = fields.contains_key(&'D') && (fields.contains_key(&'T') || fields.contains_key(&'U'));
-        let kept = ['D', 'T', 'U'].iter().any(|c| fields.get(c).is_some_and(|v| !v.is_empty()));
-        keep(&mut fields, &mut records, last);
-        (!whole, kept)
-    });
+    // A last record the file didn't close with ^ is read too.
+    if !describing && !other && !fields.is_empty() {
+        keep(&mut fields, &mut records, names.len() - 1);
+    }
     let mut index: HashMap<usize, usize> = HashMap::new();
     let mut sources: Vec<Source> = vec![];
     for r in &records {
@@ -740,43 +703,18 @@ fn qif_lines(content: &str, currency: &str, o: &LineOptions) -> Parsed {
     let source = choose(&mut sources, o, today, currency);
     let ours: Vec<usize> = (0..records.len()).filter(|&i| index[&records[i].account] == source).collect();
     let counted: Vec<usize> = ours.iter().copied().filter(|&i| moves(i)).collect();
-    let (cut_short, tail_kept) = tail.unwrap_or((false, false));
-    let tail_ours = tail_kept && ours.last() == Some(&(records.len() - 1));
-    let mut stop = ours.iter().filter(|&&i| !(cut_short && tail_ours && i == records.len() - 1)).find_map(|&i| amounts[i].clone().err());
-    let tail_account_ours = ours.first().is_some_and(|&i| records[i].account == last);
-    if stop.is_none() && cut_short && (tail_account_ours || counted.is_empty()) {
-        stop = Some(t!("Incomplete QIF record (missing ^ terminator)."));
-    }
-    if stop.is_none() && counted.is_empty() && unsupported {
-        stop = Some(t!("Only bank, cash, credit-card and other asset or liability QIF files are supported."));
-    }
     let chosen = if o.date_order.is_empty() { "mdy" } else { o.date_order };
     let raw: Vec<String> = records.iter().map(|r| get(r, 'D')).collect();
-    let (dated, reading, order): (Vec<Result<String, String>>, Option<DateReading>, String) = if o.legacy {
-        // Today's import reads the dates in the chosen order, else the only one that reads them all.
-        let mut dated: Vec<Result<String, String>> = raw.iter().map(|d| crate::bank_import::date(d, chosen)).collect();
-        let days: Vec<String> = counted.iter().map(|&i| raw[i].clone()).collect();
-        match dates(&days, chosen) {
-            Ok(read) => counted.iter().zip(read).for_each(|(&i, d)| dated[i] = Ok(d)),
-            Err(e) => {
-                counted.iter().for_each(|&i| dated[i] = Err(e.clone()));
-                stop.get_or_insert(e);
-            }
-        }
-        (dated, None, chosen.to_string())
-    } else {
-        let evidence: Vec<&str> = counted.iter().map(|&i| raw[i].as_str()).filter(|d| !d.trim().is_empty()).collect();
-        let reading = read_dates(&evidence, chosen, o.confirmed);
-        let dated = raw
-            .iter()
-            .map(|d| match d.trim() {
-                "" => Err(t!("This record has no date.")),
-                d => crate::bank_import::date(d, reading.order).map_err(|_| t!("Can't read the date ‘{date}’.", date = d)),
-            })
-            .collect();
-        let order = reading.order.to_string();
-        (dated, Some(reading), order)
-    };
+    let evidence: Vec<&str> = counted.iter().map(|&i| raw[i].as_str()).filter(|d| !d.trim().is_empty()).collect();
+    let reading = read_dates(&evidence, chosen, o.confirmed);
+    let dated: Vec<Result<String, String>> = raw
+        .iter()
+        .map(|d| match d.trim() {
+            "" => Err(t!("This record has no date.")),
+            d => crate::bank_import::date(d, reading.order).map_err(|_| t!("Can't read the date ‘{date}’.", date = d)),
+        })
+        .collect();
+    let order = reading.order.to_string();
     let parts = records
         .iter()
         .enumerate()
@@ -805,7 +743,7 @@ fn qif_lines(content: &str, currency: &str, o: &LineOptions) -> Parsed {
             }
         })
         .collect();
-    Parsed { sources, source, parts, batches: vec![], dates: reading, signs: None, stop, order }
+    Parsed { sources, source, parts, batches: vec![], dates: Some(reading), signs: None, order }
 }
 
 /// A CAMT.053 bank-to-customer statement (or a camt.052 account report): each account's entries,
@@ -834,7 +772,7 @@ fn camt_lines(content: &str, currency: &str, o: &LineOptions) -> Result<Parsed, 
         }
     }
     let source = choose(&mut sources, o, 0, currency);
-    let (mut parts, mut batches, mut stop): (Vec<Parts>, Vec<Batch>, Option<String>) = (vec![], vec![], None);
+    let (mut parts, mut batches): (Vec<Parts>, Vec<Batch>) = (vec![], vec![]);
     let mut number = 0;
     for s in &statements {
         let k = ids.iter().position(|id| *id == account(s)).unwrap_or(0);
@@ -864,9 +802,6 @@ fn camt_lines(content: &str, currency: &str, o: &LineOptions) -> Result<Parsed, 
                 Some(a) => amount(a),
                 None => (Err(t!("A CAMT.053 entry has no amount.")), None),
             };
-            if k == source && booked && stop.is_none() {
-                stop = date.as_ref().err().or(total.as_ref().err()).cloned();
-            }
             let details: Vec<&Node> = entry.all("NtryDtls").flat_map(|d| d.all("TxDtls")).collect();
             let party = |tx: &Node| {
                 let side = if other_is_creditor { "Cdtr" } else { "Dbtr" };
@@ -918,7 +853,7 @@ fn camt_lines(content: &str, currency: &str, o: &LineOptions) -> Result<Parsed, 
             let read: Vec<Result<i64, String>> = amounts.iter().map(|a| amount(a.unwrap()).0).collect();
             let sum: Option<i64> = read.iter().map(|a| a.as_ref().ok().copied()).sum();
             let adds_up = total.as_ref().ok().zip(sum).map(|(t, s)| s == *t);
-            let as_one = o.whole_batches.contains(&key) || (o.legacy && adds_up != Some(true));
+            let as_one = o.whole_batches.contains(&key);
             let b = batches.len();
             let mut batch = Batch {
                 entry: key.clone(),
@@ -964,7 +899,7 @@ fn camt_lines(content: &str, currency: &str, o: &LineOptions) -> Result<Parsed, 
             batches.push(batch);
         }
     }
-    Ok(Parsed { sources, source, parts, batches, dates: None, signs: None, stop, order: "ymd".into() })
+    Ok(Parsed { sources, source, parts, batches, dates: None, signs: None, order: "ymd".into() })
 }
 /// A reference that tells transactions apart: not a placeholder for none.
 fn known(r: &str) -> bool {
@@ -1034,7 +969,7 @@ fn mt940_lines(content: &str, currency: &str, o: &LineOptions) -> Parsed {
         }
     }
     let source = choose(&mut sources, o, 0, currency);
-    let (mut parts, mut stop, mut pending): (Vec<Parts>, Option<String>, Option<usize>) = (vec![], None, None);
+    let (mut parts, mut pending): (Vec<Parts>, Option<usize>) = (vec![], None);
     current = 0;
     for (tag, value) in &fields {
         // An :86: belongs to the :61: just before it; one after the closing balance sums the day.
@@ -1043,18 +978,8 @@ fn mt940_lines(content: &str, currency: &str, o: &LineOptions) -> Parsed {
         }
         match tag.as_str() {
             "25" => current = ids.iter().position(|i| i == value.trim()).unwrap_or(0),
-            "60F" | "60M" => {
-                // Today's import stops at any statement in another currency.
-                let code = code(value);
-                if code.len() == 3 && !code.eq_ignore_ascii_case(currency) && stop.is_none() {
-                    stop = Some(t!("The file's amounts are in {code}, but this budget uses {currency}.", code, currency));
-                }
-            }
             "61" => {
                 let line = statement_line(value, currency);
-                if current == source && stop.is_none() {
-                    stop = line.date.as_ref().err().or(line.amount.as_ref().err()).cloned();
-                }
                 let left_out = if current != source {
                     Some((Reason::OtherAccount, sources[current].label.clone()))
                 } else if let Some(code) = foreign(&sources[current], currency) {
@@ -1089,7 +1014,7 @@ fn mt940_lines(content: &str, currency: &str, o: &LineOptions) -> Parsed {
             _ => {}
         }
     }
-    Parsed { sources, source, parts, batches: vec![], dates: None, signs: None, stop, order: "ymd".into() }
+    Parsed { sources, source, parts, batches: vec![], dates: None, signs: None, order: "ymd".into() }
 }
 /// A `:61:` line's parts, each read or not.
 struct StatementLine {
@@ -1269,9 +1194,13 @@ mod tests {
     fn read(format: &str, content: &str, currency: &str) -> StatementLines {
         lines(format, content, currency, &LineOptions::default()).unwrap()
     }
+    /// The transactions of the lines that read.
+    fn ready(format: &str, content: &str, currency: &str) -> Vec<BankTransaction> {
+        read(format, content, currency).lines.into_iter().filter_map(|l| l.transaction).collect()
+    }
     fn fixture(file: &str) -> String {
         let bytes = std::fs::read(format!("{}/../../shared/fixtures/bank-files/{file}", env!("CARGO_MANIFEST_DIR"))).unwrap();
-        crate::bank_csv::read_statement(&bytes).unwrap().text
+        crate::bank_csv::read_sheet(&bytes, None).unwrap().text
     }
     /// An account's number, its currency, and its transactions' type, date, amount and name.
     type Account<'a> = (&'a str, &'a str, &'a [(&'a str, &'a str, &'a str, &'a str)]);
@@ -1305,9 +1234,6 @@ mod tests {
         ]));
         assert_eq!(got.lines[4].status, Status::Attention { field: Field::Date, column: None, reason: "Invalid OFX posted date ‘2026-1O-04’".into() });
         assert_eq!(got.lines[4].written.date, "2026-1O-04");
-        // Today's import stops at the first of them.
-        assert_eq!(got.stop.as_deref(), Some("Invalid OFX posted date ‘2026-1O-04’"));
-        assert_eq!(transactions("ofx", file, "EUR", "ymd").unwrap_err(), "Invalid OFX posted date ‘2026-1O-04’");
         let qif = "!Type:Bank\nD10/01/2026\nT-3.20\nPBakery\n^\nD10/02/2026\nT0.00\nPCheck\n^\nD10/03/2026\nTn/a\nPGrocer\n^\nT-4.00\nPNo date\n^\n";
         assert_eq!(statuses(&read("qif", qif, "EUR")), want(&[
             ("r1", "ready", true), ("r2", "Zero", false), ("r3", "attention Amount", true), ("r4", "attention Date", true),
@@ -1336,19 +1262,14 @@ mod tests {
         // The savings account chosen in a USD budget: its lines are in EUR.
         let savings = lines("ofx", &file, "USD", &LineOptions { source: Some("222"), ..LineOptions::default() }).unwrap();
         assert_eq!(statuses(&savings), want(&[("t1", "OtherAccount", false), ("t2", "OtherCurrency", false), ("t3", "OtherCurrency", false)]));
-        // A EUR budget reads the EUR account, where today's import stops at the file's first currency.
+        // A EUR budget reads the EUR account.
         let eur = read("ofx", &file, "EUR");
         assert_eq!((eur.source, amounts(&eur)), (1, vec![None, Some(10000), Some(-900)]));
-        assert_eq!(transactions("ofx", &file, "EUR", "ymd").unwrap_err(), "File currency USD differs from EUR.");
-        assert_eq!(transactions("ofx", &file, "USD", "ymd").unwrap().len(), 1);
 
-        // Quicken's every-account export: today's import reads the first.
+        // Quicken's every-account export: each account can be read.
         let qif = fixture("us-quicken-all-accounts.qif");
         let all = read("qif", &qif, "USD");
         assert!(all.sources.len() >= 2, "{:?}", all.sources);
-        let today: Vec<_> = transactions("qif", &qif, "USD", "mdy").unwrap().into_iter().map(|t| (t.date, t.amount)).collect();
-        let first: Vec<_> = all.lines.iter().filter_map(|l| l.transaction.as_ref()).map(|t| (t.date.clone(), t.amount)).collect();
-        assert_eq!(first, today);
         let second = lines("qif", &qif, "USD", &LineOptions { source: Some(&all.sources[1].label), ..LineOptions::default() }).unwrap();
         assert_eq!(second.source, 1);
         assert!(second.lines.iter().any(|l| l.status == Status::Ready));
@@ -1362,13 +1283,10 @@ mod tests {
         assert_eq!(both.sources.iter().map(|s| (s.label.as_str(), s.currency.as_deref())).collect::<Vec<_>>(), [("DE00123456780000000000", Some("EUR")), ("US00999", Some("USD"))]);
         assert_eq!(both.source, 1);
         assert_eq!(both.lines.iter().filter(|l| l.status == Status::Ready).count(), 3);
-        assert!(transactions("camt053", &doc, "USD", "ymd").unwrap_err().contains("EUR"));
-        assert_eq!(transactions("camt053", &doc, "EUR", "ymd").unwrap().len(), 3);
 
-        // MT940: the second account's statements are in USD; today's import stops at them.
+        // MT940: the second account's statements are in USD.
         let sta = ":20:X\n:25:EUR-1\n:60F:C261001EUR0,00\n:61:2610011001DR3,20NMSCNONREF\n:86:Bakery\n-\n\
 :20:Y\n:25:USD-2\n:60F:C261001USD0,00\n:61:2610021002CR50,00NMSCNONREF\n:86:Refund\n-";
-        assert!(transactions("mt940", sta, "EUR", "ymd").unwrap_err().contains("USD"));
         let usd = read("mt940", sta, "USD");
         assert_eq!((usd.source, statuses(&usd)), (1, want(&[("t1", "OtherAccount", false), ("t2", "ready", true)])));
         let eur = read("mt940", sta, "EUR");
@@ -1376,16 +1294,14 @@ mod tests {
     }
 
     #[test]
-    fn an_investment_ofx_is_refused_rather_than_read_as_a_banks() {
+    fn an_investment_ofx_isnt_read_as_a_banks() {
         let trades = "OFXHEADER:100
 <OFX><INVSTMTMSGSRSV1><INVSTMTTRNRS><INVSTMTRS><DTASOF>20261113<CURDEF>USD<INVACCTFROM><BROKERID>broker.example<ACCTID>U1</INVACCTFROM><INVTRANLIST><DTSTART>20261101<DTEND>20261113<BUYSTOCK><INVBUY><INVTRAN><FITID>1<DTTRADE>20261103</INVTRAN><UNITS>10<UNITPRICE>100<TOTAL>-1000</INVBUY><BUYTYPE>BUY</BUYSTOCK><INVBANKTRAN><STMTTRN><TRNTYPE>CREDIT<DTPOSTED>20261102<TRNAMT>1500.00<FITID>2<NAME>Deposit</STMTTRN><SUBACCTFUND>CASH</INVBANKTRAN></INVTRANLIST></INVSTMTRS></INVSTMTTRNRS></INVSTMTMSGSRSV1></OFX>";
         // Its one cash row isn't brought in alone: the purchase beside it can't be.
-        let refused = transactions("ofx", trades, "USD", "ymd").unwrap_err();
-        assert!(refused.contains("investment account's statement"), "{refused}");
         assert!(read("ofx", trades, "USD").lines.is_empty());
         // A bank statement that happens to come with an investment one still reads.
         let both = trades.replace("<OFX>", "<OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS><CURDEF>USD<BANKACCTFROM><ACCTID>9</BANKACCTFROM><BANKTRANLIST><STMTTRN><TRNTYPE>DEBIT<DTPOSTED>20261104<TRNAMT>-12.00<FITID>b1<NAME>Coffee</STMTTRN></BANKTRANLIST></STMTRS></STMTTRNRS></BANKMSGSRSV1>");
-        assert!(transactions("ofx", &both, "USD", "ymd").unwrap().iter().any(|t| t.amount == -1200));
+        assert!(ready("ofx", &both, "USD").iter().any(|t| t.amount == -1200));
     }
 
     #[test]
@@ -1426,7 +1342,7 @@ mod tests {
         assert_eq!(clean.lines[2].transaction.as_ref().unwrap().fit, "2026-10-03/10000/BATCH/A");
         let batch = &clean.batches[0];
         assert_eq!((batch.entry.as_str(), batch.payments.as_slice(), batch.adds_up), ("e3", &[2, 3][..], Some(true)));
-        // The batch is named by the ID today's import gives the whole entry.
+        // The batch is named by its whole entry's ID.
         assert_eq!(batch.whole.as_ref().unwrap().fit, "2026-10-03/30000/BATCH");
         let broken = CAMT.replace(">100.00<", ">1OO.00<");
         let damaged = read("camt053", &broken, "EUR");
@@ -1434,9 +1350,6 @@ mod tests {
         assert_eq!(ids(&damaged)[3], ids(&clean)[3]);
         assert_eq!(damaged.lines[3].original, clean.lines[3].original);
         assert_eq!(damaged.batches[0].whole, clean.batches[0].whole);
-        // Today's import reads such an entry whole, as it still does.
-        let today: Vec<String> = transactions("camt053", &broken, "EUR", "ymd").unwrap().into_iter().map(|t| t.fit).collect();
-        assert_eq!(today, ["2026-10-01/-6420/REF-1", "2026-10-03/30000/BATCH"]);
         // Repaired, it reads as the clean file does.
         let given = |amount: &str| LineOptions { fields: HashMap::from([("e3.1".to_string(), vec![(Field::Amount, amount.to_string())])]), ..LineOptions::default() };
         let repaired = lines("camt053", &broken, "EUR", &given("100.00")).unwrap();
@@ -1446,7 +1359,7 @@ mod tests {
         assert_eq!(statuses(&wrong)[2..], want(&[("e3.1", "attention Amount", true), ("e3.2", "attention Amount", true)]));
         assert_eq!(wrong.lines[3].status, Status::Attention { field: Field::Amount, column: None, reason: "These payments add up to 350.00, not the entry's 300.00.".into() });
         assert_eq!(wrong.batches[0].adds_up, Some(false));
-        // Payments that don't add up in the file: imported as one entry when asked, or by today's import.
+        // Payments that don't add up in the file: imported as one entry when asked.
         let off = CAMT.replace(">200.00<", ">250.00<");
         assert_eq!(statuses(&read("camt053", &off, "EUR"))[2..], want(&[("e3.1", "attention Amount", true), ("e3.2", "attention Amount", true)]));
         assert!(read("camt053", &off, "EUR").lines[2].original.is_none());
@@ -1454,7 +1367,6 @@ mod tests {
         assert_eq!(statuses(&whole)[2..], want(&[("e3", "ready", true), ("e3.1", "InWholeBatch", false), ("e3.2", "InWholeBatch", false)]));
         assert_eq!(whole.lines[2].transaction.as_ref().unwrap().fit, "2026-10-03/30000/BATCH");
         assert_eq!(whole.batches[0].line, Some(2));
-        assert_eq!(transactions("camt053", &off, "EUR", "ymd").unwrap()[1].fit, "2026-10-03/30000/BATCH");
     }
 
     #[test]
@@ -1564,7 +1476,7 @@ mod tests {
                 }
             }
             let text = String::from_utf8_lossy(&bytes);
-            let _ = transactions(format, &text, "EUR", "dmy");
+            let _ = lines(format, &text, "EUR", &LineOptions { date_order: "dmy", ..LineOptions::default() });
             let Ok(first) = lines(format, &text, "EUR", &LineOptions::default()) else { continue };
             // Everything included, every field given, every batch whole, each account in turn.
             let mut o = LineOptions { signs_by_type: Some(run % 2 == 0), confirmed: true, date_order: "mdy", ..LineOptions::default() };
@@ -1588,7 +1500,7 @@ mod tests {
     fn reads_camt053_booked_entries_batches_and_parties() {
         let doc = CAMT;
         assert_eq!(sniff(doc), Some("camt053"));
-        let rows = transactions("camt053", doc, "EUR", "ymd").unwrap();
+        let rows = ready("camt053", doc, "EUR");
         let read: Vec<_> = rows.iter().map(|t| (t.date.as_str(), t.payee.as_str(), t.memo.as_str(), t.amount)).collect();
         assert_eq!(read, [
             ("2026-10-01", "Stadtwerke & Co", "Abschlag Strom Oktober", -6420),
@@ -1596,14 +1508,15 @@ mod tests {
             ("2026-10-03", "Ben", "", 20000),
         ]);
         assert_eq!((rows[0].fit.as_str(), rows[1].fit.as_str()), ("2026-10-01/-6420/REF-1", "2026-10-03/10000/BATCH/A"));
-        assert!(transactions("camt053", &doc.replace("Ccy=\"EUR\">64.20", "Ccy=\"USD\">64.20"), "EUR", "ymd").err().unwrap().contains("USD"));
+        // An entry in another currency isn't read as this budget's.
+        assert_eq!(ready("camt053", &doc.replace("Ccy=\"EUR\">64.20", "Ccy=\"USD\">64.20"), "EUR").len(), 2);
     }
 
     #[test]
     fn reads_mt940_with_german_structured_details_across_days() {
         let sta = STA;
         assert_eq!(sniff(sta), Some("mt940"));
-        let rows = transactions("mt940", sta, "EUR", "ymd").unwrap();
+        let rows = ready("mt940", sta, "EUR");
         let read: Vec<_> = rows.iter().map(|t| (t.date.as_str(), t.payee.as_str(), t.memo.as_str(), t.amount)).collect();
         assert_eq!(read, [
             ("2026-10-01", "Stadtwerke Beispielstadt", "Abschlag Strom Oktober", -6420),
@@ -1613,7 +1526,7 @@ mod tests {
         assert_eq!(rows[0].fit, "2026-10-01/-6420/4711");
         // A booking date in January for a value date in December belongs to the next year.
         let wrap = ":20:X\n:25:A\n:60F:C261231EUR0,00\n:61:2612310102D5,00NMSCNONREF\n:86:Fee\n";
-        assert_eq!(transactions("mt940", wrap, "EUR", "ymd").unwrap()[0].date, "2027-01-02");
+        assert_eq!(ready("mt940", wrap, "EUR")[0].date, "2027-01-02");
     }
 
     #[test]

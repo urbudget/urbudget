@@ -3,19 +3,25 @@
 // budget, whether it shows the setup card and what was chosen on the last step. The engine
 // builds the budget from the answers (setup.rs); nothing here decides what a budget holds.
 import type { FormatValue } from "./BudgetFormatFields";
-import { cardPaymentCategory } from "./accounts";
+import type { NewAccountRequest } from "./accounts";
+import type { BalanceMode } from "./accountView";
+import type { Step } from "./steps";
 import { groupNames } from "./categories";
 import { evaluateAmount, numberFormatFor, type DateFormat, type NumberFormat } from "./format";
-import { msg } from "./i18n";
-import { ar } from "./i18n/ar";
 import { localeDefaults } from "./locale";
-import { id, type Account, type Budget, type BudgetTemplate, type Category } from "./types";
+import { id, type Budget, type BudgetTemplate, type Category } from "./types";
 
 /** The account types the first step offers; the full list stays in the account form. */
 export const SETUP_ACCOUNT_TYPES = ["checking", "savings", "cash", "creditCard"] as const;
 export type SetupAccountType = (typeof SETUP_ACCOUNT_TYPES)[number];
 /** An account as typed: the balance is text until the budget is made. */
-export type AccountRow = { name: string; type: SetupAccountType; balance: string };
+export type AccountRow = {
+  name: string;
+  type: SetupAccountType;
+  balance: string;
+  /** A card's balance is owed (the default) or a positive balance: either way typed as its size. */
+  mode?: "owed" | "positive";
+};
 /** What a category costs, as typed, for a month or for a year. */
 export type AmountEntry = { amount: string; yearly?: boolean };
 /** How spending will keep arriving: typed in, from the bank's file, or from a bank connection. */
@@ -42,7 +48,8 @@ export type SetupAnswers = {
   currency: string;
   numberFormat?: NumberFormat;
   dateFormat?: DateFormat;
-  accounts: { name: string; type: SetupAccountType; balance: number }[];
+  /** `balanceMode` says what `balance` means (accounts.rs signed_opening): sent with every row. */
+  accounts: { name: string; type: SetupAccountType; balance: number; balanceMode?: BalanceMode }[];
   template?: string | null;
   leftOut?: string[];
   added?: string[];
@@ -50,14 +57,24 @@ export type SetupAnswers = {
   expectedIncome?: number | null;
 };
 
-/** What Underfunded would assign to a budget that isn't in the library yet (setup::Preview). */
-export type SetupPreview = {
-  readyToAssign: number;
-  needed: number;
-  /** The categories whose Assigned would change, with the money there is. */
-  changes: { id: string; before: number; after: number }[];
-  /** The same with money for everything, which says what went short. */
-  wanted: { id: string; before: number; after: number }[];
+/** What giving the money its jobs would do, as the engine works it out (setup/open.rs `Plan`). */
+export type SetupPlan = {
+  /** Unassigned now; what's assigned in all; and what that leaves. */
+  have: number;
+  total: number;
+  left: number;
+  /** How far the month's own categories fall short of what they cost. Cards come after them. */
+  short: number;
+  /** The cards money is set aside for or owed on: how many, and the name when it's one. */
+  cards: number;
+  card: string | null;
+  toCards: number;
+  owed: number;
+  cardsShort: number;
+  /** Where what's left can go, when everything is covered: the budget's Emergency fund, with its Assigned after the rest. */
+  spare: { id: string; name: string; assigned: number } | null;
+  /** The categories it funds, by group in the budget's order. */
+  groups: { name: string; amount: number; categories: { id: string; name: string; amount: number }[] }[];
 };
 
 export const blankRow = (): AccountRow => ({ name: "", type: "checking", balance: "" });
@@ -137,9 +154,11 @@ export function looseCents(text: string, decimal: NumberFormat["decimal"]): numb
 export function sizeCents(text: string, decimal: NumberFormat["decimal"]): number {
   return Math.abs(looseCents(text, decimal));
 }
-/** A typed account's balance: a card's is what's owed, whatever its sign; others as typed. */
+/** A typed account's balance: a card's is its size, whatever its sign; others as typed. */
 const rowBalance = (row: AccountRow, decimal: NumberFormat["decimal"]) =>
   row.type === "creditCard" ? sizeCents(row.balance, decimal) : looseCents(row.balance, decimal);
+/** What a typed balance means: a card's is owed unless said to be a positive balance; others are signed. */
+export const rowMode = (row: AccountRow): BalanceMode => (row.type === "creditCard" ? (row.mode ?? "owed") : "signed");
 
 /** A year's amount as its monthly target, rounded up so twelve months cover it (setup.rs). */
 export const monthly = (cents: number, yearly?: boolean) => (yearly ? Math.ceil(cents / 12) : cents);
@@ -158,7 +177,7 @@ export function answersOf(draft: SetupDraft, step: number = draft.step): SetupAn
     dateFormat: draft.format.dateFormat,
     accounts: draft.accounts
       .filter((row) => row.name.trim())
-      .map((row) => ({ name: row.name.trim(), type: row.type, balance: rowBalance(row, decimal) })),
+      .map((row) => ({ name: row.name.trim(), type: row.type, balance: rowBalance(row, decimal), balanceMode: rowMode(row) })),
   };
   if (step < 3) return answers;
   const income = sizeCents(draft.income, decimal);
@@ -254,7 +273,8 @@ export const ownCategories = (budget: Pick<Budget, "categories">): Category[] =>
 /**
  * The walkthrough's steps a budget doesn't answer yet, in order: no accounts (1), no categories
  * of its own (2), no targets (3), money still unassigned that the walkthrough never assigned
- * (4), no choice of how to keep it up to date (5).
+ * (4), no choice of how to keep it up to date (5). The phones ask the engine (setup/open.rs
+ * `status`); shared/fixtures/setup-status.json holds both to the same answers.
  */
 export function stepsLeft(budget: Budget, unassigned: number, mark: SetupMark | null): number[] {
   const own = ownCategories(budget);
@@ -270,27 +290,21 @@ export function stepsLeft(budget: Budget, unassigned: number, mark: SetupMark | 
 
 // ---------- The same steps on a budget that exists, as normal edits ----------
 
-/** Adds typed accounts to a budget, each card owing its balance and with its payment category. */
-export function addAccounts(draft: Budget, rows: AccountRow[], decimal: NumberFormat["decimal"]) {
-  for (const row of rows) {
-    if (!row.name.trim()) continue;
-    const card = row.type === "creditCard";
-    const typed = typedCents(row.balance, decimal) ?? 0;
-    // A card's is what's owed, whatever its sign.
-    const balance = card ? Math.abs(typed) : typed;
-    const account: Account = {
-      id: id(),
-      name: row.name.trim(),
-      kind: card ? "credit" : "cash",
-      accountType: row.type,
-      onBudget: true,
-      openingBalance: card ? -balance : balance,
-      archived: false,
-    };
-    draft.accounts.push(account);
-    if (card) draft.categories.push(cardPaymentCategory(account));
-  }
-}
+/** Typed accounts as the engine adds them (`accountCreate`, accounts.rs): a card owes its balance
+ * whatever its typed sign, and comes with its payment category. */
+export const accountSteps = (rows: AccountRow[], decimal: NumberFormat["decimal"]): Step[] =>
+  rows
+    .filter((row) => row.name.trim())
+    .map((row) => {
+      const account: NewAccountRequest = {
+        id: id(),
+        name: row.name.trim(),
+        accountType: row.type,
+        balance: typedCents(row.balance, decimal) ?? 0,
+        balanceMode: rowMode(row),
+      };
+      return { method: "accountCreate", params: account };
+    });
 
 /** Adds categories to a budget in their groups, after the ones it has. */
 export function addCategories(draft: Budget, categories: SetupCategory[]) {
@@ -305,12 +319,4 @@ export function addCategories(draft: Budget, categories: SetupCategory[]) {
   const at = draft.categories.findIndex((c) => c.paymentAccountId);
   const made = categories.map((c) => ({ id: id(), name: c.name, group: c.group, target: 0 }));
   draft.categories.splice(at < 0 ? draft.categories.length : at, 0, ...made);
-}
-
-/** The category leftover money is offered to: Emergency fund, by the name either language gives it. */
-export function leftoverCategory<C extends { name: string }>(categories: C[]): C | undefined {
-  // The engine names it when the budget is made, in the language then in use (budget_templates.rs).
-  const english = msg("Emergency fund");
-  const names: unknown[] = [english, ar[english]];
-  return categories.find((c) => names.includes(c.name));
 }

@@ -294,3 +294,128 @@ This companion to [LOCALIZATION.md](LOCALIZATION.md) defines the style rules and
 | refund | 환불 | rimborso | iade | zwrot | возврат | 退款 |
 | batch / entry | 일괄 항목 / 항목 | lotto / voce | toplu işlem / kayıt | partia / wpis | пакет / запись | 批次 / 項目 |
 | language / System | 언어 / 시스템 | lingua / Sistema | dil / Sistem | język / System | язык / Системный | 語言 / 系統 |
+
+---
+
+## December 2026 Terms — Tier 1 (`es`, `de`, `fr`, `pt-BR`, `ja`)
+
+| English | Spanish (`es`) | German (`de`) | French (`fr`) | Portuguese BR (`pt-BR`) | Japanese (`ja`) |
+| --- | --- | --- | --- | --- | --- |
+| subcategory | subcategoría | Unterkategorie | sous-catégorie | subcategoria | サブカテゴリ |
+| installment | cuota | Rate | échéance | parcela | 分割払い / 回次 |
+| waive / waived | condonar / condonado | erlassen / erlassen | annuler / annulé | isentar / isento | 免除 / 免除済み |
+| owed (still to pay) | adeudado / pendiente | offen / geschuldet | dû / restant dû | devido / em aberto | 残債 / 未払額 |
+| estimated (interest & fees) | estimado | geschätzt | estimé | estimado | 見込み / 推定 |
+| hide amounts / amount hidden | ocultar importes / importe oculto | Beträge ausblenden / Betrag ausgeblendet | masquer les montants / montant masqué | ocultar valores / valor oculto | 金額を隠す / 金額非表示 |
+| saved view | vista guardada | gespeicherte Ansicht | vue enregistrée | visualização salva | 保存済みビュー |
+| check-in / weekly check-in | revisión / revisión semanal | Check-in / Wochen-Check-in | point / point hebdomadaire | revisão / revisão semanal | チェックイン / 毎週のチェックイン |
+| extra principal | abono adicional a capital | Sondertilgung | remboursement anticipé du capital | amortização extra | 追加元金返済 |
+| minimum payment | pago mínimo | Mindestrate | paiement minimum | pagamento mínimo | 最低支払額 |
+| shopping run | salida de compras | Einkauf | séance d'achats | ida às compras | 買い物モード |
+| past due / overdue | vencido / atrasado | überfällig | en retard | em atraso / atrasada | 期限超過 |
+| unpaid | impago / sin pagar | unbezahlt | impayé | não pago | 未払い |
+| import rule | regla de importación | Importregel | règle d'importation | regra de importação | インポートルール |
+| Search UrBudget | Buscar en UrBudget | UrBudget durchsuchen | Rechercher dans UrBudget | Pesquisar no UrBudget | UrBudgetを検索 |
+| All / Go to (search tabs) | Todo / Ir a | Alle / Gehe zu | Tout / Aller à | Tudo / Ir para | すべて / 移動 |
+| Related / Did you mean | Relacionado / ¿Quisiste decir | Verwandt / Meintest du | Associé / Vouliez-vous dire | Relacionado / Você quis dizer | 関連 / もしかして |
+| Matched memo | Concepto coincidente | Passender Verwendungszweck | Mémo correspondant | Descrição correspondente | メモが一致 |
+| Show amounts in this answer | Mostrar importes en esta respuesta | Beträge in dieser Antwort anzeigen | Afficher les montants dans cette réponse | Mostrar valores nesta resposta | この回答の金額を表示 |
+| Overdue bills | Facturas vencidas | Überfällige Rechnungen | Factures en retard | Contas atrasadas | 期限超過の請求 |
+| Underfunded categories | Categorías con fondos insuficientes | Unterfinanzierte Kategorien | Catégories sous-financées | Categorias subfinanciadas | 資金不足のカテゴリ |
+| Bills to fund | Facturas por financiar | Zu finanzierende Rechnungen | Factures à financer | Contas a financiar | 資金が必要な請求 |
+| Forecast gaps | Vacíos en la proyección | Prognoselücken | Écarts de prévision | Lacunas na previsão | 予測の空白 |
+| Imports to review | Importaciones por revisar | Zu prüfende Importe | Importations à vérifier | Importações para revisar | 要確認のインポート |
+| Saved views to repair | Vistas guardadas por reparar | Zu reparierende Ansichten | Vues enregistrées à réparer | Visualizações salvas a reparar | 要修復の保存済みビュー |
+| needs attention | requiere atención | erfordert Aufmerksamkeit | requiert votre attention | requer atenção | 要確認 |
+| change from a later month | cambiar desde un mes posterior | ab einem späteren Monat ändern | modifier à partir d'un mois ultérieur | alterar a partir de um mês posterior | 以降の月から変更 |
+| changes ahead | cambios programados | geplante Änderungen | changements à venir | alterações futuras | 今後の変更 |
+
+---
+
+## December 2026 Terms — Tier 2 (`ko`, `it`, `tr`, `pl`, `ru`, `zh-Hant`)
+
+| English | Korean (`ko`) | Italian (`it`) | Turkish (`tr`) | Polish (`pl`) | Russian (`ru`) | Traditional Chinese (`zh-Hant`) |
+| --- | --- | --- | --- | --- | --- | --- |
+| subcategory | 하위 카테고리 | sottocategoria | alt kategori | podkategoria | подкатегория | 子類別 |
+| installment | 할부금 / 회차 | rata | taksit | rata | платёж / взнос | 分期付款 / 期數 |
+| waive / waived | 면제 / 면제됨 | abbuona / abbuonato | muaf tut / muaf tutuldu | umórz / umorzone | списать / списано | 免除 / 已免除 |
+| owed (still to pay) | 남은 부채 / 미납액 | dovuto | kalan borç | do spłaty | к оплате / долг | 尚欠金額 |
+| estimated (interest & fees) | 예상 | stimato | tahmini | szacowane | расчётные | 預估 |
+| hide amounts / amount hidden | 금액 숨기기 / 금액 숨김 | nascondi importi / importo nascosto | tutarları gizle / tutar gizli | ukryj kwoty / kwota ukryta | скрыть суммы / сумма скрыта | 隱藏金額 / 金額已隱藏 |
+| saved view | 저장된 보기 | vista salvata | kayıtlı görünüm | zapisany widok | сохранённый вид | 已儲存檢視 |
+| check-in / weekly check-in | 점검 / 주간 점검 | controllo / controllo settimanale | kontrol / haftalık kontrol | przegląd / tygodniowy przegląd | проверка / еженедельная проверка | 檢視 / 每週檢視 |
+| extra principal | 추가 원금 상환 | capitale aggiuntivo | ek anapara | nadpłata kapitału | досрочное погашение | 額外本金 |
+| minimum payment | 최소 납부액 | rata minima | asgari ödeme | płatność minimalna | минимальный платёж | 最低還款額 |
+| shopping run | 쇼핑 모드 | sessione di spesa | alışveriş turu | wyjście na zakupy | покупки | 購物行程 |
+| past due / overdue | 기한 초과 / 연체 | scaduta / in ritardo | gecikmiş | zaległe | просрочено | 已逾期 |
+| unpaid | 미납 | non pagato | ödenmemiş | nieopłacone | не оплачено | 未付款 |
+| import rule | 가져오기 규칙 | regola di importazione | içe aktarma kuralı | reguła importu | правило импорта | 匯入規則 |
+| Search UrBudget | UrBudget 검색 | Cerca in UrBudget | UrBudget'ta ara | Szukaj w UrBudget | Поиск по UrBudget | 搜尋 UrBudget |
+| All / Go to (search tabs) | 전체 / 이동 | Tutto / Vai a | Tümü / Git | Wszystko / Przejdź do | Все / Перейти | 全部 / 前往 |
+| Related / Did you mean | 관련 항목 / 혹시 이것을 찾으셨나요 | Correlati / Forse cercavi | İlgili / Bunu mu demek istediniz | Powiązane / Czy chodziło o | Похожее / Возможно, вы имели в виду | 相關項目 / 您是不是要找 |
+| Matched memo | 메모 일치 | Descrizione corrispondente | Eşleşen açıklama | Pasujący opis | Совпадение в примечании | 符合的備註 |
+| Show amounts in this answer | 이 답변의 금액 표시 | Mostra importi in questa risposta | Bu yanıtta tutarları göster | Pokaż kwoty w tej odpowiedzi | Показать суммы в этом ответе | 在此回答中顯示金額 |
+| Overdue bills | 연체된 청구서 | Scadenze in ritardo | Gecikmiş faturalar | Zaległe rachunki | Просроченные счета | 已逾期帳單 |
+| Underfunded categories | 부족 배정 카테고리 | Categorie sottofinanziate | Eksik fonlanmış kategoriler | Niedofinansowane kategorie | Недофинансированные категории | 資金不足的類別 |
+| Bills to fund | 배정이 필요한 청구서 | Scadenze da finanziare | Fonlanacak faturalar | Rachunki do opłacenia | Счета к оплате | 待撥款帳單 |
+| Forecast gaps | 예측 공백 | Lacune nella previsione | Tahmin boşlukları | Luki w prognozie | Пробелы в прогнозе | 預測缺口 |
+| Imports to review | 검토할 가져오기 | Importazioni da rivedere | İncelenecek içe aktarmalar | Importy do przejrzenia | Импорты на проверку | 待檢視的匯入 |
+| Saved views to repair | 복구할 저장된 보기 | Viste salvate da riparare | Onarılacak kayıtlı görünümler | Zapisane widoki do naprawy | Сохранённые виды к исправлению | 待修復的已儲存檢視 |
+| needs attention | 확인 필요 | richiede attenzione | dikkat gerektiriyor | wymaga uwagi | требует внимания | 需要留意 |
+| change from a later month | 이후 달부터 변경 | modifica da un mese successivo | sonraki bir aydan itibaren değiştir | zmień od późniejszego miesiąca | изменить с более позднего месяца | 從較晚月份起變更 |
+| changes ahead | 예정된 변경 | modifiche future | gelecek değişiklikler | planowane zmiany | предстоящие изменения | 後續變更 |
+
+---
+
+## Simplified Chinese (`zh-Hans`) Style & Financial Glossary
+
+### Style (`zh-Hans`)
+- **Variant**: Standard Mainland Simplified Chinese (`zh-CN` / `zh-Hans`). Use concise modern Mainland Chinese UI terms (`预算`, `账户`, `信用卡`, `导入`, `备份`, `设置`, `文件`, `同步`, `交易`, `分类`, `分组`, `计划交易`).
+- **Register**: Clear, natural, polite Simplified Chinese; concise 2–4 character commands (`保存`, `取消`, `删除`, `编辑`, `添加`, `导入`).
+- **Punctuation**: Full-width `。` matching English trailing `.` habit, `、` for list commas, `“”` for quotes, Western digits `0–9`.
+- **Plurals**: Single form (`other` only). Always include the count placeholder with appropriate measure word (`{count} 笔交易`, `{count} 个月`, `{count} 天`, `{count} 个分类`).
+- **Reimbursements**: Consistently use `报销` / `已报销` across all apps, the Reimburse sheet, and Search (never `归还`).
+
+### Financial & December 2026 Glossary (`zh-Hans`)
+
+| English | Simplified Chinese (`zh-Hans`) | Notes |
+| --- | --- | --- |
+| budget / budget library | 预算 / 预算库 | |
+| envelope budgeting | 信封预算法 | |
+| category / group | 分类 / 分组 | |
+| subcategory | 子分类 | |
+| assign / Assigned / Unassigned | 分配 / 已分配 / 未分配 | |
+| Ready to Assign | 可分配金额 | YNAB comparisons only |
+| Available / Activity | 可用余额 / 动态 | |
+| spending / spent | 支出 / 已支出 | |
+| income / inflow / outflow | 收入 / 流入 / 流出 | |
+| overspent / overspending | 超支 | |
+| underfunded / overfunded | 资金不足 / 资金超额 | |
+| cover overspending / move money | 补足超支 / 转移资金 | |
+| quick assign | 快速分配 | |
+| target / needed / snooze | 目标 / 尚需 / 暂缓 | |
+| set aside / carried over / refill up to | 预留 / 结转 / 补足至 | |
+| funded / fully spent | 资金充足 / 已全额支出 | |
+| account / checking / savings | 账户 / 活期账户 / 储蓄账户 | |
+| credit card / tracking / loan / debts | 信用卡 / 追踪账户 / 贷款 / 负债 | |
+| paid off / owed | 已还清 / 尚欠金额 | |
+| installment / waive / estimated | 分期付款 / 免除 / 预估 | |
+| extra principal / minimum payment | 额外本金 / 最低还款额 | |
+| transaction / register / payee / memo | 交易 / 交易明细 / 收款人 / 备注 | |
+| cleared / reconcile / split / transfer | 已入账 / 对账 / 拆分 / 转账 | |
+| scheduled transaction / enter / skip | 计划交易 / 记入 / 跳过 | |
+| forecast / report / cash age / surplus | 预测 / 报表 / 资金留存天数 / 预算盈余 | |
+| reimburse / reimbursement / reimbursed | 报销 / 报销 / 已报销 | unified across sheet, rows & search |
+| refund | 退款 | |
+| import rule | 导入规则 | |
+| hide amounts / amount hidden | 隐藏金额 / 金额已隐藏 | |
+| saved view / weekly check-in / shopping run | 已保存视图 / 每周复盘 / 购物行程 | |
+| past due / overdue / unpaid | 已逾期 / 已逾期 / 未付款 | |
+| Search UrBudget / All / Go to | 搜索 UrBudget / 全部 / 前往 | |
+| Related / Did you mean / Matched memo | 相关项 / 您是不是要找 / 匹配的备注 | |
+| Show amounts in this answer | 在此回答中显示金额 | |
+| Overdue bills / Bills to fund | 逾期账单 / 待拨款账单 | |
+| Underfunded categories / Forecast gaps | 资金不足的分类 / 预测缺口 | |
+| Imports to review / Saved views to repair | 待审核的导入 / 待修复的已保存视图 | |
+| needs attention | 需要留意 | |
+| change from a later month / changes ahead | 从之后月份起变更 / 后续变更 | |

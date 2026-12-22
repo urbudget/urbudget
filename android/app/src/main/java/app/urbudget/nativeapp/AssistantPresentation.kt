@@ -528,35 +528,18 @@ internal object AssistantStart {
     data class Imported(val added: Int = 0, val ids: List<String> = emptyList(), val accounts: List<String> = emptyList())
 
     /**
-     * The transactions in [after] that weren't in [before], and of them those that still have no
-     * category: none at all, or the Uncategorized placeholder (the desktop's uncategorizedImports).
-     * Payee rules may have categorized the rest. Tracking accounts use no categories, and
-     * transfers need none; nor does income, which is Unassigned's.
+     * The transactions in [after] that weren't in [before], and of them those that need a category:
+     * the engine's set ([needs], `needsCategory` read on [after]; the desktop's uncategorizedImports),
+     * with the names of the budget accounts whose money they spend. Payee rules may have categorized
+     * the rest. Null [needs] (it couldn't be read) offers none.
      */
-    fun uncategorized(before: JSONObject, after: JSONObject): Imported {
+    fun uncategorized(before: JSONObject, after: JSONObject, needs: Uncategorized.Counts?): Imported {
         val known = before.records("transactions").mapTo(HashSet()) { it.optString("id") }
-        val budgeted = after.records("accounts").filter { it.optString("kind") != "tracking" && it.optBoolean("onBudget", true) }
-            .associate { it.optString("id") to it.optString("name") }
-        val placeholders = after.records("categories").filter { it.optString("name") in setOf("Uncategorized", "Uncategorized Transactions") }
-            .mapTo(hashSetOf("local-uncategorized")) { it.optString("id") }
-        fun JSONObject.none(key: String) = isNull(key) || optString(key).isEmpty()
-        val lines = Uncategorized(after)
-        var added = 0
-        val ids = mutableListOf<String>()
-        val accounts = LinkedHashSet<String>()
-        for (transaction in after.records("transactions")) {
-            if (transaction.optString("id") in known) continue
-            added++
-            val name = budgeted[transaction.optString("accountId")] ?: continue
-            if (!transaction.none("transferAccountId")) continue
-            val open = transaction.records("splits").all { part ->
-                part.none("transferAccountId") && (if (part.none("categoryId")) !lines.unassigned(transaction, part) else part.optString("categoryId") in placeholders)
-            }
-            if (!open) continue
-            ids += transaction.optString("id")
-            accounts += name
-        }
-        return Imported(added, ids, accounts.toList())
+        val fresh = after.records("transactions").map { it.optString("id") }.filterTo(HashSet()) { it !in known }
+        val names = after.records("accounts").associate { it.optString("id") to it.optString("name") }
+        val ids = needs?.ids.orEmpty().filter { it in fresh }
+        val accounts = ids.flatMapTo(LinkedHashSet()) { needs?.accounts?.get(it).orEmpty() }.map { names[it] ?: it }
+        return Imported(fresh.size, ids, accounts)
     }
 
     /**

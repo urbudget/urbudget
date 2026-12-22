@@ -54,6 +54,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.urbudget.nativeapp.AmountPrivacy
 import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.ColumnModel
 import app.urbudget.nativeapp.ColumnSeries
@@ -141,14 +142,14 @@ private fun dayTicks(days: List<String>): List<XTick?> {
         val date = runCatching { LocalDate.parse(day) }.getOrNull() ?: return@mapIndexed null
         plainTick(when (mark) {
             HoldingsPage.Tick.Day -> date.format(Money.pattern("d MMM"))
-            HoldingsPage.Tick.Month -> date.format(Money.pattern("MMM"))
+            HoldingsPage.Tick.Month -> Money.monthName(java.time.YearMonth.from(date), short = true)
             HoldingsPage.Tick.Year -> date.year.toString()
         })
     }
 }
 
 /** The currency named beside the axis, when amounts are written with a sign or code of their own. */
-private fun axisUnit(currency: String) = Money.format(0, currency).takeIf { text -> text.any { !it.isDigit() && it !in ".,' - " } }?.let { currency }
+private fun axisUnit(currency: String) = Money.exact(0, currency).takeIf { text -> text.any { !it.isDigit() && it !in ".,' - " } }?.let { currency }
 
 /**
  * What the account is worth, over what it would be worth with no gain or loss since the period
@@ -241,14 +242,12 @@ private fun buildView(page: JSONObject, period: String, sort: String, currency: 
 
     // What it's made of, among the parts worth something: a short option isn't a share of it.
     val sums = page.optJSONObject("totals") ?: JSONObject()
-    fun JSONObject.weight() = optLong("positive", optLong("value"))
+    fun JSONObject.weight() = optLong("positive")
     val byKind = sums.rows("byKind")
     fun kindColor(key: String) = byKind.indexOfFirst { it.optString("key") == key }.let { if (it in 0..7) it else ReportColors.OTHER }
     val kinds = byKind.filter { it.weight() > 0 }.map { part ->
         SliceModel(part.optString("key"), kindName(part.optString("key")), part.weight(), kindColor(part.optString("key")), money(part.weight()), percent(maxOf(0.0, part.optDouble("share"))))
     }
-    val positive = byKind.sumOf { maxOf(0L, it.weight()) }
-    val cashWeight = byKind.firstOrNull { it.optString("key") == "Cash" }?.weight() ?: sums.optLong("cash")
     val byCurrency = sums.rows("byCurrency").filter { it.weight() > 0 }
     val currencies = if (byCurrency.size > 1) Money.ltr(byCurrency.joinToString(" · ") { "${it.optString("key")} ${HoldingsPage.percent(maxOf(0.0, it.optDouble("share")))}" }) else null
 
@@ -258,7 +257,7 @@ private fun buildView(page: JSONObject, period: String, sort: String, currency: 
                 Words[R.string.ibkr_rate_on_cost, HoldingsPage.rate(sums, "unrealisedRate")?.let { percent(it, true) } ?: "—", money(sums.optLong("cost"))], toned(unrealised)))
         }
         val cash = sums.optLong("cash")
-        add(Stat(Words[R.string.ibkr_cash], money(cash), if (positive > 0) ofAccount(percent(maxOf(0L, cashWeight).toDouble() / positive)) else null))
+        add(Stat(Words[R.string.ibkr_cash], money(cash), HoldingsPage.rate(page, "cashShare")?.let { ofAccount(percent(it)) }))
         page.optJSONObject("biggest")?.let { add(Stat(Words[R.string.ibkr_largest_holding], percent(it.optDouble("rate")), Money.own(it.optString("name")))) }
         page.optJSONObject("best")?.let { add(Stat(Words[R.string.ibkr_best_performer], percent(it.optDouble("rate"), true), Money.own(it.optString("name")), toned(Math.round(it.optDouble("rate") * 1e6)))) }
         page.optJSONObject("worst")?.let { add(Stat(Words[R.string.ibkr_worst_performer], percent(it.optDouble("rate"), true), Money.own(it.optString("name")), toned(Math.round(it.optDouble("rate") * 1e6)))) }
@@ -285,28 +284,30 @@ private fun buildView(page: JSONObject, period: String, sort: String, currency: 
                 what = Money.joined(listOfNotNull(HoldingsPage.shownSymbol(row.text("symbol"), title)?.let { Money.ltr(it) }, what.ifBlank { null }?.let(HoldingsPage::instrumentName))),
                 value = money(row.optLong("value")), asOf = page.text("asOf").ifEmpty { null }?.let { Words[R.string.ibkr_prices_from_date, Money.date(it)] },
                 mark = HoldingsPage.mark(row.optString("symbol"), row.optString("name")), color = kindColor(row.optString("group")),
-                note = Money.joined(listOfNotNull(HoldingsPage.rate(row, "share")?.let { ofAccount(percent(it)) }, Money.ltr("${Investments.plain(row.optString("quantity"))} × ${Investments.plain(row.optString("price"))} ${row.optString("currency")}"))).ifEmpty { null }),
+                note = Money.joined(listOfNotNull(HoldingsPage.rate(row, "share")?.let { ofAccount(percent(it)) }, if (AmountPrivacy.hidden) AmountPrivacy.MASK else Money.ltr("${Investments.plain(row.optString("quantity"))} × ${Investments.plain(row.optString("price"))} ${row.optString("currency")}"))).ifEmpty { null }),
             // Under the same keys as the ring's parts (the totals' byKind, byInstrument and byCurrency), so picking a part finds its rows.
             groups = mapOf("kind" to row.text("group"), "type" to row.text("instrument").trim().ifEmpty { row.text("group") }, "currency" to row.text("currency")))
     }
     val others = page.rows("cash").map { row ->
-        HoldingLine("cash:${row.optString("currency")}", Words[R.string.ibkr_cash], Money.ltr("${Investments.plain(row.optString("amount"), 2)} ${row.optString("currency")}"),
+        HoldingLine("cash:${row.optString("currency")}", Words[R.string.ibkr_cash],
+            if (AmountPrivacy.hidden) AmountPrivacy.MASK else Money.ltr("${Investments.plain(row.optString("amount"), 2)} ${row.optString("currency")}"),
             money(row.optLong("value")), null, null, 0L, HoldingsPage.rate(row, "share")?.let { percent(it) }, bar(row.optLong("value")), kindColor("Cash"),
             row.optString("currency").uppercase(Locale.ROOT), groups = mapOf("kind" to "Cash", "type" to "Cash", "currency" to row.text("currency")))
     } + listOfNotNull(page.optLong("accrued").takeIf { it != 0L }?.let { accrued ->
         HoldingLine("accrued", Words[R.string.ibkr_accrued], Words[R.string.ibkr_accrued_detail], money(accrued), null, null, 0L,
-            if (positive > 0 && accrued > 0) percent(accrued.toDouble() / positive) else null, bar(accrued), kindColor("Accrued"), null, groups = mapOf("kind" to "Accrued", "type" to "Accrued", "currency" to page.optString("currency", currency)))
+            HoldingsPage.rate(page, "accruedShare")?.let { percent(it) }, bar(accrued), kindColor("Accrued"), null, groups = mapOf("kind" to "Accrued", "type" to "Accrued", "currency" to page.optString("currency", currency)))
     })
 
     // What it earned and was charged.
     val paid = page.optJSONObject("earned")
     val commissions = paid?.optJSONObject("commissions")
     val incomeStats = if (paid == null) emptyList() else {
-        val income = paid.optLong("dividends") + paid.optLong("interest")
-        val costs = paid.optLong("fees") + paid.optLong("tax") + (commissions?.optLong("amount") ?: 0L)
-        fun share(amount: Long) = if (total > 0 && amount != 0L) ofAccount(figure(HoldingsPage.tenths(amount.toDouble() / total))) else null
-        listOf(Stat(Words[R.string.ibkr_dividends_interest], signed(income), share(income), toned(income)),
-            Stat(Words[R.string.ibkr_fees_tax_commissions], signed(costs), share(costs), if (costs < 0) Tone.Negative else Tone.None))
+        val income = paid.optLong("income")
+        val costs = paid.optLong("costs")
+        // Each as a share of the account's value, which the engine leaves out when there's nothing to say.
+        fun share(key: String) = HoldingsPage.rate(paid, key)?.let { ofAccount(figure(HoldingsPage.tenths(it))) }
+        listOf(Stat(Words[R.string.ibkr_dividends_interest], signed(income), share("incomeShare"), toned(income)),
+            Stat(Words[R.string.ibkr_fees_tax_commissions], signed(costs), share("costsShare"), if (costs < 0) Tone.Negative else Tone.None))
     }
     val income = if (paid == null) emptyList() else listOf(
         Triple(R.string.ibkr_dividends, "dividends", null), Triple(R.string.ibkr_interest, "interest", null), Triple(R.string.ibkr_tax_withheld, "tax", null),
@@ -488,7 +489,7 @@ private val BarHeight = 64.dp
 
 /** Room under a list with no dock over its foot: the navigation bar, and a little more. */
 @Composable
-private fun footRoom(): Dp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp
+internal fun footRoom(): Dp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp
 
 private fun LazyListScope.status(error: String?, waiting: Boolean, retry: () -> Unit) {
     error?.let { item(key = "holdings:error") { PageError(it, retry, Modifier.animateItem()) } }
@@ -517,7 +518,7 @@ private fun LazyListScope.notices(view: PageView, choices: PageChoices) {
                 view.estimatedDays.forEachIndexed { i, (day, amount) ->
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 9.dp)) {
                         Text(day, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = ur.text)
-                        Text(amount, style = MaterialTheme.typography.bodyMedium.merge(Tabular), color = ur.text, fontWeight = FontWeight.SemiBold)
+                        Text(amount, Modifier.spokenAmounts(amount), style = MaterialTheme.typography.bodyMedium.merge(Tabular), color = ur.text, fontWeight = FontWeight.SemiBold)
                     }
                     if (i < view.estimatedDays.lastIndex) Hairline(start = 16.dp)
                 }
@@ -569,9 +570,9 @@ private fun LazyListScope.income(view: PageView) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(line.label, style = MaterialTheme.typography.bodyMedium, color = ur.text)
-                        line.note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = ur.muted) }
+                        line.note?.let { Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall, color = ur.muted) }
                     }
-                    Text(line.amount, Modifier.padding(start = 10.dp), style = MaterialTheme.typography.bodyMedium.merge(Tabular), color = toneColor(line.tone), fontWeight = FontWeight.SemiBold)
+                    Text(line.amount, Modifier.padding(start = 10.dp).spokenAmounts(line.amount), style = MaterialTheme.typography.bodyMedium.merge(Tabular), color = toneColor(line.tone), fontWeight = FontWeight.SemiBold)
                 }
             }
             Hairline(start = 16.dp)
@@ -651,21 +652,12 @@ private fun Metric(label: String, value: String, tone: Tone, chosen: Boolean, on
             maxLines = 1, overflow = TextOverflow.Ellipsis) }
         Rolling(value to tone) { (figure, ink) ->
             val style = MaterialTheme.typography.titleLarge
-            BasicText(figure, style = style.merge(Tabular).merge(TextStyle(color = toneColor(ink), fontWeight = FontWeight.Bold)), maxLines = 1,
+            BasicText(figure, Modifier.spokenAmounts(figure), style = style.merge(Tabular).merge(TextStyle(color = toneColor(ink), fontWeight = FontWeight.Bold)), maxLines = 1,
                 autoSize = TextAutoSize.StepBased(minFontSize = 14.sp, maxFontSize = style.fontSize.takeIf { it.isSp } ?: 22.sp, stepSize = 1.sp))
         }
-        note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = noteColor, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        note?.let { Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall, color = noteColor, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         pill?.let { Rolling(it to tone) { (rate, ink) -> RatePill(rate, ink) } }
     }
-}
-
-/** What a figure says, rolling up into place when it changes (a new period), the old one rising away. */
-@Composable
-private fun <T> Rolling(target: T, content: @Composable (T) -> Unit) {
-    AnimatedContent(target, transitionSpec = {
-        (fadeIn(tween(220, delayMillis = 50)) + slideInVertically(tween(300, easing = FastOutSlowInEasing)) { it / 2 }) togetherWith
-            (fadeOut(tween(130)) + slideOutVertically(tween(220, easing = FastOutSlowInEasing)) { -it / 2 }) using SizeTransform(clip = false)
-    }, contentAlignment = Alignment.CenterStart, label = "rolling") { content(it) }
 }
 
 /** A return as a small tinted pill: green up, red down. */
@@ -686,9 +678,9 @@ internal fun StatGrid(stats: List<Stat>, modifier: Modifier = Modifier) {
                 pair.forEach { stat ->
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(stat.label, style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(stat.value, style = MaterialTheme.typography.titleMedium.merge(Tabular), color = toneColor(stat.tone), fontWeight = FontWeight.SemiBold,
+                        Text(stat.value, Modifier.spokenAmounts(stat.value), style = MaterialTheme.typography.titleMedium.merge(Tabular), color = toneColor(stat.tone), fontWeight = FontWeight.SemiBold,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        stat.note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                        stat.note?.let { Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = 2, overflow = TextOverflow.Ellipsis) }
                     }
                 }
                 if (pair.size == 1) Spacer(Modifier.weight(1f))
@@ -734,7 +726,7 @@ private fun MadeOf(view: PageView, choices: PageChoices, modifier: Modifier = Mo
                                         Box(Modifier.size(10.dp).clip(CircleShape).background(palette.color(part.color)))
                                         Column(Modifier.padding(start = 8.dp).weight(1f)) {
                                             Text(part.label, style = MaterialTheme.typography.bodyMedium, color = ur.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text(part.valueText, style = MaterialTheme.typography.bodySmall.merge(Tabular), color = ur.muted, maxLines = 1)
+                                            Text(part.valueText, Modifier.spokenAmounts(part.valueText), style = MaterialTheme.typography.bodySmall.merge(Tabular), color = ur.muted, maxLines = 1)
                                         }
                                         Text(part.share, style = MaterialTheme.typography.bodyMedium.merge(Tabular), color = ur.text2, fontWeight = FontWeight.SemiBold)
                                     }
@@ -846,13 +838,13 @@ internal fun HoldingRow(row: app.urbudget.nativeapp.HoldingRowModel, divider: Bo
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(Money.own(row.name), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = ur.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     // Up to four lines, for an account's row in the reports: how it's kept up to date, two figures and how old its prices are.
-                    row.line?.let { Text(it, style = MaterialTheme.typography.bodySmall.merge(Tabular), color = ur.muted, maxLines = 4, overflow = TextOverflow.Ellipsis) }
+                    row.line?.let { Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall.merge(Tabular), color = ur.muted, maxLines = 4, overflow = TextOverflow.Ellipsis) }
                 }
                 Column(Modifier.padding(start = 10.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(row.value, style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold, color = ur.text, maxLines = 1)
+                    Text(row.value, Modifier.spokenAmounts(row.value), style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold, color = ur.text, maxLines = 1)
                     if (row.gain != null || row.rate != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         val tone = toned(row.sign)
-                        row.gain?.let { Text(it, style = MaterialTheme.typography.bodySmall.merge(Tabular), color = if (tone == Tone.None) ur.muted else toneColor(tone), maxLines = 1) }
+                        row.gain?.let { Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall.merge(Tabular), color = if (tone == Tone.None) ur.muted else toneColor(tone), maxLines = 1) }
                         row.rate?.let { RatePill(it, tone) }
                     }
                 }

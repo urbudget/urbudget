@@ -144,12 +144,17 @@ fn unrelated_library_actions_keep_the_active_draft_and_light_snapshot() {
     let opened=call(&runtime,"library_open",json!({"id":first}));
     assert!(opened["budget"].get("sourceExport").is_none());
     let second=call(&runtime,"create_budget",json!({"budget":urbudget_core::test_support::sample()}));
-    let mut draft=opened["budget"].clone(); draft["name"]=json!("Unsaved working name");
-    call(&runtime,"replace_draft",json!({"budget":draft}));
+    call(&runtime, "editor_checkpoint", json!({
+        "budgetId": first, "id": "rename", "epoch": "one", "target": {},
+        "baseline": {"name": opened["budget"]["name"]}, "values": {"name": "Unsaved working name"}
+    }));
     let outcome=call(&runtime,"library_trash",json!({"id":second}));
-    assert_eq!(outcome["active"]["budget"]["name"],"Unsaved working name");
-    assert_eq!(call(&runtime,"snapshot_budget",json!({}))["name"],"Unsaved working name");
-    assert_eq!(call(&runtime,"snapshot_budget",json!({}))["sourceExport"]["large"],"original");
+    assert_eq!(outcome["active"]["budget"], opened["budget"]);
+    let drafts = call(&runtime, "editor_recovery", json!({"budgetId": first}));
+    assert_eq!(drafts[0]["draft"]["name"], "Unsaved working name");
+    let draft = serde_json::to_value(runtime.db.store().unwrap().full_draft(None).unwrap()).unwrap();
+    assert_eq!(draft["name"],opened["budget"]["name"]);
+    assert_eq!(draft["sourceExport"]["large"],"original");
 }
 
 #[test]

@@ -128,26 +128,27 @@ pub(crate) fn normalize_import_metadata(b: &mut Budget) {
             if let Some(role) = role { s.extra.insert("unassigned".into(), json!(role)); }
         }
     }
-    if let Some(schedules) = b.extra.get_mut("schedules").and_then(Value::as_array_mut) {
-        for schedule in schedules {
-            let Some(id) = schedule["id"].as_str().map(str::to_owned) else { continue };
-            let Some(splits) = schedule.get_mut("transaction").and_then(|t| t.get_mut("splits")).and_then(Value::as_array_mut) else { continue };
-            let single = splits.len() == 1;
-            for s in splits {
-                let Some(s) = s.as_object_mut() else { continue };
-                if s.get("categoryId").is_some_and(|v| !v.is_null()) || s.get("unassigned").is_some_and(Value::is_boolean) { continue; }
-                let role = s.get("id").and_then(Value::as_str).and_then(|child| children.get(&(id.clone(), child.to_owned())))
-                    .or_else(|| single.then(|| parents.get(&id)).flatten());
-                if let Some(role) = role { s.insert("unassigned".into(), json!(role)); }
+    // A list that doesn't read is left for the budget's own check to report.
+    if let Ok(Some(mut schedules)) = crate::stored::schedules(b) {
+        let mut marked = false;
+        for schedule in &mut schedules {
+            let single = schedule.transaction.splits.len() == 1;
+            for s in &mut schedule.transaction.splits {
+                if s.category().is_some() || s.extra.get("unassigned").is_some_and(Value::is_boolean) { continue; }
+                let role = s.extra.get("id").and_then(Value::as_str).and_then(|child| children.get(&(schedule.id.clone(), child.to_owned())))
+                    .or_else(|| single.then(|| parents.get(&schedule.id)).flatten());
+                if let Some(role) = role {
+                    s.extra.insert("unassigned".into(), json!(role));
+                    marked = true;
+                }
             }
+        }
+        if marked {
+            crate::stored::put_schedules(b, &schedules);
         }
     }
 }
 
-fn month_after(month: &str) -> String {
-    let (y, m) = (month[..4].parse::<i32>().unwrap_or(0), month[5..7].parse::<u32>().unwrap_or(1));
-    if m == 12 { format!("{:04}-01", y + 1) } else { format!("{y:04}-{:02}", m + 1) }
-}
 /// YNAB adds a loan's interest to its balance every month without a transaction: a twelfth of
 /// the annual rate on what's owed as the month starts (a starting balance dated in the month
 /// counts), with the current month's estimate already included. It works in milliunits (a
@@ -157,7 +158,7 @@ fn month_after(month: &str) -> String {
 /// uncleared monthly entries, as recording a loan payment adds them. A month that has an interest
 /// transaction of its own keeps it. Any other difference is left for the account check.
 fn add_loan_interest(b: &mut Budget, accounts: &[Value]) -> Result<(), String> {
-    let last = month_after(&chrono::Local::now().format("%Y-%m").to_string());
+    let last = crate::calendar::shift_month(&chrono::Local::now().format("%Y-%m").to_string(), 1).unwrap_or_default();
     for a in accounts.iter().filter(live).filter(|a| a["on_budget"] == false) {
         let Some(rates) = a["debt_interest_rates"].as_object() else { continue };
         let mut rates: Vec<(&str, i64)> =
@@ -173,9 +174,12 @@ fn add_loan_interest(b: &mut Budget, accounts: &[Value]) -> Result<(), String> {
                 else { return None };
             Some((t.date.as_str(), amount, t.account_id == id && t.payee == "Starting Balance"))
         }).collect();
-        let charged: HashSet<&str> = ledger.iter()
-            .filter(|t| t.account_id == id && crate::fresh_start::is_interest(t))
-            .map(|t| &t.date[..7]).collect();
+        // The month each charge covers (`loan_charges`): a moved legacy charge counts for the
+        // month its ID names.
+        let charged: HashSet<String> = ledger.iter()
+            .filter(|t| t.account_id == id)
+            .flat_map(|t| crate::loan_charges::classify(t))
+            .filter_map(|f| f.period.month().map(str::to_owned)).collect();
         let owed_more = moves.iter().map(|m| m.1).sum::<i64>() - shown_money(&a["balance"]);
         let Some(mut month) = moves.iter().map(|m| m.0[..7].to_owned()).min() else { continue };
         // Interest so far in milliunits, and in the cents charged for it.
@@ -194,7 +198,8 @@ fn add_loan_interest(b: &mut Budget, accounts: &[Value]) -> Result<(), String> {
                 charges.push((month.clone(), charge));
                 total += charge;
             }
-            month = month_after(&month);
+            let Some(next) = crate::calendar::shift_month(&month, 1) else { break };
+            month = next;
         }
         drop(ledger);
         if owed_more <= 0 || total != owed_more { continue }
@@ -218,13 +223,17 @@ fn add_loan_interest(b: &mut Budget, accounts: &[Value]) -> Result<(), String> {
     }
     Ok(())
 }
-fn cents(n: i64) -> String {
-    format!("{}{}.{:02}", if n < 0 { "−" } else { "" }, n.abs() / 100, n.abs() % 100)
+/// An amount in hundredths as words show it, with a minus sign: −12.40.
+pub(crate) fn cents(n: i64) -> String {
+    crate::domain::decimal(n).replacen('-', "−", 1)
 }
 
-/// The budget a YNAB export describes, refused when an account's totals differ from YNAB's.
+/// The budget a YNAB export describes, refused when an account's totals differ from YNAB's. A new
+/// budget, so it starts at `NEW_BUDGET_SCHEMA` (Request 35). A refresh of an existing budget
+/// merges `import_unverified`'s instead, and keeps that budget's own schema.
 pub fn import_export(export: &Value) -> Result<Budget, String> {
-    let b = import_unverified(export)?;
+    let mut b = import_unverified(export)?;
+    b.schema_version = crate::domain::NEW_BUDGET_SCHEMA;
     // Never compensate for import mismatches by inventing adjustment entries.
     if let Some(diffs) = b.extra.get("importAudit").and_then(|a| a["accountDifferences"].as_array()).filter(|a| !a.is_empty()) {
         let each: Vec<String> = diffs.iter().map(|d| {
@@ -288,7 +297,7 @@ pub fn import_unverified(export: &Value) -> Result<Budget, String> {
         return Err(t!("Could not identify YNAB’s Ready to Assign category."));
     }
     let mut b = Budget {
-        schema_version: SCHEMA_VERSION,
+        schema_version: crate::format::DEFAULT_BUDGET_SCHEMA,
         name: text(p, "name")?.into(),
         currency: text(&p["currency_format"], "iso_code")?.into(),
         ..Budget::default()
@@ -751,7 +760,7 @@ pub fn export_register_for(
         "Cleared",
     ])
     .map_err(|e| e.to_string())?;
-    let amount = |n: i64| format!("{}.{:02}", n / 100, n.abs() % 100);
+    let amount = crate::domain::decimal;
     let mut txs = crate::ledger::transactions(b);
     if newest_first {
         sort_newest_first(&mut txs);
@@ -891,14 +900,7 @@ pub fn export_plan(b: &Budget) -> Result<String, String> {
         "Available",
     ])
     .map_err(|e| e.to_string())?;
-    let amount = |n: i64| {
-        format!(
-            "{}{}.{:02}",
-            if n < 0 { "-" } else { "" },
-            n.abs() / 100,
-            n.abs() % 100
-        )
-    };
+    let amount = crate::domain::decimal;
     // Every month's category values are already in this history. Recalculating each prefix
     // makes a long-history export repeat the same accounting work once per output month.
     let history = crate::engine::calculate_history(b, months.last().expect("current month included"))?;
@@ -938,7 +940,7 @@ mod tests {
         b.assignments.push(Assignment { extra: Default::default(), month: "2027-01".into(), category_id: "food".into(), amount: 4000 });
         let exported = export_plan(&b).unwrap();
         let mut reader = csv::Reader::from_reader(exported.as_bytes());
-        let money = |n: i64| format!("{}{}.{:02}", if n < 0 {"-"} else {""}, n.abs()/100, n.abs()%100);
+        let money = crate::domain::decimal;
         for row in reader.records() {
             let row = row.unwrap();
             let day = chrono::NaiveDate::parse_from_str(&format!("01 {}", &row[0]), "%d %b %Y").unwrap();
@@ -1292,7 +1294,7 @@ mod tests {
     #[test]
     fn loan_interest_ynab_adds_without_transactions_is_imported_month_by_month() {
         let b = import_export(&loan_fixture(6000)).unwrap();
-        let interest: Vec<_> = b.transactions.iter().filter(|t| crate::fresh_start::is_interest(t))
+        let interest: Vec<_> = b.transactions.iter().filter(|t| crate::loan_charges::is_charge(t))
             .map(|t| (t.date.as_str(), t.amount, t.status.clone())).collect();
         assert_eq!(interest, [
             ("2026-07-01", -6000, Cleared::Uncleared), ("2026-08-01", -5855, Cleared::Uncleared),
@@ -1343,7 +1345,7 @@ mod tests {
             loan["balance"] = json!(balance);
             loan["uncleared_balance"] = json!(balance + 12000000);
             let b = import_export(&source).unwrap();
-            let interest: Vec<_> = b.transactions.iter().filter(|t| crate::fresh_start::is_interest(t)).map(|t| t.amount).collect();
+            let interest: Vec<_> = b.transactions.iter().filter(|t| crate::loan_charges::is_charge(t)).map(|t| t.amount).collect();
             assert_eq!(interest, [-5000, -4875, -4750, -4623], "{balance}");
             let loan = calculate(&b, "2026-10").unwrap().accounts.into_iter().find(|a| a.id == "loan").unwrap();
             assert_eq!((loan.balance, loan.uncleared), (-1079248, 120752));

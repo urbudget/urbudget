@@ -16,6 +16,16 @@ on:
       - "!crates/urbudget-ios/**"
       - "!desktop/**/*.md"
       - "shared/fixtures/**"
+      # Every app's words (shared/strings): desktop's shared-strings test checks every app's files.
+      - "shared/strings/**"
+      - "scripts/strings.*"
+      - "android/app/src/main/res/values*/strings.xml"
+      - "ios/UrBudget/Localizable.xcstrings"
+      # Each app's version, which scripts/versions.test.mjs checks (the Select checks job runs it).
+      - "scripts/versions.*"
+      - "android/app/build.gradle.kts"
+      - "ios/project.yml"
+      - "ios/UrBudget.xcodeproj/project.pbxproj"
       - ".github/workflows/app.yml"
       - ".github/workflows/release.yml"
       - ".github/scripts/**"
@@ -27,6 +37,14 @@ on:
       - "!crates/urbudget-ios/**"
       - "!desktop/**/*.md"
       - "shared/fixtures/**"
+      - "shared/strings/**"
+      - "scripts/strings.*"
+      - "android/app/src/main/res/values*/strings.xml"
+      - "ios/UrBudget/Localizable.xcstrings"
+      - "scripts/versions.*"
+      - "android/app/build.gradle.kts"
+      - "ios/project.yml"
+      - "ios/UrBudget.xcodeproj/project.pbxproj"
       - ".github/workflows/app.yml"
       - ".github/workflows/release.yml"
       - ".github/scripts/**"
@@ -57,7 +75,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node --test .github/scripts/app-checks.test.mjs
+      - run: node --test .github/scripts/app-checks.test.mjs scripts/versions.test.mjs scripts/strings.test.mjs
       - id: checks
         run: node .github/scripts/app-checks.mjs
         env:
@@ -68,7 +86,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: desktop
@@ -79,6 +97,13 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: desktop/package-lock.json
+      # The tests ask the real engine (crates/urbudget-core/examples/test_engine.rs), which
+      # vitest's globalSetup builds.
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: crates -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: npm ci
       - run: npm run build
       - run: npm run test:ui -- --maxWorkers 2
@@ -132,3 +157,15 @@ jobs:
       - name: Build the desktop application
         run: npm run tauri -- build --debug --no-bundle --ci
 
+      - name: Verify the Windows app declares Common Controls v6
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $mt = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\mt.exe" |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          $exe = (Resolve-Path 'src-tauri/target/debug/urbudget.exe').Path
+          $manifest = Join-Path $env:RUNNER_TEMP 'desktop.manifest'
+          & $mt.FullName -nologo "-inputresource:$exe;#1" "-out:$manifest"
+          if ($LASTEXITCODE -ne 0) { throw "Cannot read the desktop manifest" }
+          $dependency = "//*[local-name()='assemblyIdentity' and @name='Microsoft.Windows.Common-Controls' and @version='6.0.0.0']"
+          if (!(Select-Xml -Path $manifest -XPath $dependency)) { throw "Common Controls v6 is missing" }

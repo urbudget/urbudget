@@ -135,10 +135,10 @@ private fun glassRoom(key: Any, scroll: () -> Int): Dp {
  * blurred and tinted with the page's colour. Before Android 12 nothing can blur, so the tint is all
  * but solid. On a phone the glass runs from edge to edge and ends in a hairline. On a large screen
  * it starts beside the rail, where a line would stop in mid-air, so it thins out over its last
- * stretch instead and the content goes from blurred to sharp with no edge drawn at all.
+ * stretch instead and the content goes from blurred to sharp with no edge drawn at all ([soft]).
  */
 @Composable
-internal fun GlassTop(modifier: Modifier = Modifier, padded: Boolean = false, bar: Dp = 64.dp, tint: Color = ur.bg,
+internal fun GlassTop(modifier: Modifier = Modifier, padded: Boolean = false, bar: Dp = 64.dp, tint: Color = ur.bg, soft: Boolean = wideWindow(),
                       top: @Composable ColumnScope.() -> Unit, content: @Composable () -> Unit) {
     val density = LocalDensity.current
     val page = remember { GlassPage() }
@@ -161,7 +161,6 @@ internal fun GlassTop(modifier: Modifier = Modifier, padded: Boolean = false, ba
     val edge = ur.border
     val blurs = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val radius = with(density) { 18.dp.toPx() }
-    val soft = wideWindow()
     val feather = with(density) { 20.dp.toPx() }
     Box(modifier) {
         Box(Modifier.fillMaxSize().then(if (padded) Modifier.padding(top = page.room) else Modifier).drawWithContent {

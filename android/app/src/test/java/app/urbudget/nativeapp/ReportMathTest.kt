@@ -39,30 +39,35 @@ class ReportMathTest {
             .put("categories", JSONArray(categories.map { (id, name, group) -> JSONObject().put("id", id).put("name", name).put("group", group) }))
             .put("accounts", JSONArray(accounts)).put("transactions", JSONArray(transactions)).put("groupOrder", JSONArray(groupOrder))
 
+    /** A month as the engine sends it; [groups] and [rate] are its figures (rates in thousandths of a percent). */
     private fun month(m: String, income: Long = 0, spending: Long = 0, categories: Map<String, Long> = emptyMap(), accounts: Map<String, Long> = emptyMap(),
-                      assets: Long = 0, debt: Long = 0, sources: Map<String, Long> = emptyMap()) =
-        ReportMonth(m, income, spending, income - spending, assets, debt, assets - debt, 0, 0, categories, sources, accounts)
+                      assets: Long = 0, debt: Long = 0, sources: Map<String, Long> = emptyMap(), groups: Map<String, Long> = emptyMap(),
+                      rate: Long? = null, runningNetIncome: Long = 0) =
+        ReportMonth(m, income, spending, income - spending, assets, debt, assets - debt, 0, 0, categories, sources, accounts,
+            groups = groups, surplusRate = rate, runningNetIncome = runningNetIncome)
 
-    private fun data(months: List<ReportMonth>, opening: Map<String, Long>? = null, days: Map<String, Long> = emptyMap(), age: Long? = null) = ReportData(
+    /** A report as the engine sends it, with the [figures] it would work out beside its totals. */
+    private fun data(months: List<ReportMonth>, opening: Map<String, Long> = emptyMap(), days: Map<String, Long> = emptyMap(), age: Long? = null, count: Long = 0,
+                     figures: ReportFigures = ReportFigures(), folds: ReportFolds = ReportFolds()) = ReportData(
         months, months.flatMap { it.categories.entries }.groupBy({ it.key }, { it.value }).mapValues { it.value.sum() },
         months.flatMap { it.incomeSources.entries }.groupBy({ it.key }, { it.value }).mapValues { it.value.sum() }, emptyList(), days,
-        months.sumOf { it.income }, months.sumOf { it.spending }, null, age, opening, months.associate { it.month to null })
+        months.sumOf { it.income }, months.sumOf { it.spending }, count, age, opening, months.associate { it.month to null }, figures = figures, folds = folds)
 
-    @Test fun presetsCoverTheDesktopsMonths() {
+    /** The engine's fold of spending groups, as it sends it: [slotted] groups each with its colour in order, then any folded into Other. */
+    private fun groupFold(months: List<ReportMonth>, slotted: List<String>, folded: List<String> = emptyList()): ReportFolds {
+        fun monthly(g: String) = months.map { it.groups[g] ?: 0L }
+        val parts = slotted.mapIndexed { i, g -> FoldPart(g, i, monthly(g).sum(), monthly(g)) } + folded.map { g -> FoldPart(g, null, monthly(g).sum(), monthly(g)) }
+        val other = folded.takeIf { it.isNotEmpty() }?.let { keys -> FoldOther(keys.toSet(), keys.sumOf { monthly(it).sum() }, months.indices.map { i -> keys.sumOf { monthly(it)[i] } }) }
+        return ReportFolds(Fold(parts, other))
+    }
+
+    /** The register's presets are the engine's (`date_presets`); a report's ranges are its periods. */
+    @Test fun aReportOpensOnTheLastTwelveMonthsOrAllDates() {
         val now = YearMonth.of(2026, 10)
-        assertEquals(MonthRange(RangePreset.ThisMonth, "2026-10", "2026-10"), rangeFor(RangePreset.ThisMonth, now, ""))
-        assertEquals(MonthRange(RangePreset.LastMonth, "2026-09", "2026-09"), rangeFor(RangePreset.LastMonth, now, ""))
-        assertEquals(MonthRange(RangePreset.Last3, "2026-08", "2026-10"), rangeFor(RangePreset.Last3, now, ""))
-        assertEquals(MonthRange(RangePreset.Last6, "2026-05", "2026-10"), rangeFor(RangePreset.Last6, now, ""))
-        assertEquals(MonthRange(RangePreset.Last12, "2025-11", "2026-10"), rangeFor(RangePreset.Last12, now, ""))
-        assertEquals(MonthRange(RangePreset.Ytd, "2026-01", "2026-10"), rangeFor(RangePreset.Ytd, now, ""))
-        assertEquals(MonthRange(RangePreset.LastYear, "2025-01", "2025-12"), rangeFor(RangePreset.LastYear, now, ""))
-        assertEquals(MonthRange(RangePreset.All, "2024-03", "2026-10"), rangeFor(RangePreset.All, now, "2024-03-15"))
+        assertEquals(MonthRange(RangePreset.All, "2024-03", "2026-10"), allDates(now, "2024-03-15"))
         assertEquals(MonthRange(RangePreset.Custom, "2026-01", "2026-09"), customRange("2026-09", "2026-01"))
-        assertEquals(rangeFor(RangePreset.Last12, now, ""), defaultRange("2026-10", now))
+        assertEquals(MonthRange(RangePreset.Last12, "2025-11", "2026-10"), defaultRange("2026-10", now))
         assertEquals(MonthRange(RangePreset.Custom, "2025-04", "2026-03"), defaultRange("2026-03", now))
-        assertEquals("Last 6 months", describeRange(rangeFor(RangePreset.Last6, now, "")))
-        assertEquals("Apr 2025 – Mar 2026", describeRange(customRange("2025-04", "2026-03")))
     }
 
     /** A report's months are a period the arrows step: a month, a calendar quarter or year, or a run of months that slides one month at a time. */
@@ -104,10 +109,9 @@ class ReportMathTest {
         assertEquals(MonthRange(RangePreset.Custom, "2025-11", "2026-10"), stepPeriod(twelve, -1, now, ""))
         assertNull(stepPeriod(twelve, 1, now, ""))
         assertEquals(PeriodKind.Month, periodKind(customRange("2026-03", "2026-03")))
-        assertEquals(PeriodKind.Year, periodKind(rangeFor(RangePreset.Ytd, YearMonth.of(2026, 11), "")))
 
         // All dates has no before or after; nothing steps back past the first month with anything in it.
-        val all = rangeFor(RangePreset.All, YearMonth.of(2026, 11), "2024-03-15")
+        val all = allDates(YearMonth.of(2026, 11), "2024-03-15")
         assertEquals(PeriodKind.All, periodKind(all))
         assertEquals("All dates", periodLabel(all))
         assertNull(stepPeriod(all, -1, now, "2024-03"))
@@ -124,10 +128,6 @@ class ReportMathTest {
         assertEquals(MonthRange(RangePreset.Custom, "2025-04", "2026-03"), periodAt(twelve, "2026-03", now))
         assertEquals(twelve, periodAt(twelve, "2027-02", now))
         assertEquals(MonthRange(RangePreset.Month, "2025-01", "2025-01"), periodAt(all, "2025-01", now))
-        // A month is averaged over its days; this month over the days so far.
-        assertEquals(30, daysSoFar("2026-09", LocalDate.of(2026, 11, 30)))
-        assertEquals(29, daysSoFar("2028-02", LocalDate.of(2026, 11, 30)))
-        assertEquals(7, daysSoFar("2026-11", LocalDate.of(2026, 11, 7)))
 
         // The views that say where a period's spending went open on the budget's month; the rest on twelve.
         assertEquals(MonthRange(RangePreset.Month, "2026-09", "2026-09"), defaultRange("2026-09", YearMonth.of(2026, 11), single = true))
@@ -169,7 +169,8 @@ class ReportMathTest {
         assertNull(stripModel(months, ctx, "2025-01", "2025-01", now).selected)
         // While a group is open, its columns are that group's spending.
         val food = parseReportBudget(budget(listOf(Triple("c1", "Groceries", "Food"), Triple("c2", "Rent", "Bills"))), today)
-        val grouped = listOf(month("2026-10", spending = 1_500, categories = mapOf("c1" to 400L, "c2" to 1_100L)), month("2026-11", spending = 700, categories = mapOf("c1" to 700L)))
+        val grouped = listOf(month("2026-10", spending = 1_500, categories = mapOf("c1" to 400L, "c2" to 1_100L), groups = mapOf("Bills" to 1_100L, "Food" to 400L)),
+            month("2026-11", spending = 700, categories = mapOf("c1" to 700L), groups = mapOf("Food" to 700L)))
         val inFood = stripModel(grouped, food, now, now, now, group = "Food")
         assertEquals(listOf(400L, 700L), inFood.values)
         assertEquals("3.00 more than October 2026 so far", inFood.note)
@@ -183,10 +184,15 @@ class ReportMathTest {
     @Test fun categoriesShareOneRingInTheirGroupsColours() {
         val ctx = parseReportBudget(budget(listOf(Triple("c1", "Groceries", "Food"), Triple("c2", "Takeaway", "Food"), Triple("c3", "Rent", "Bills"), Triple("c4", "Power", "Bills")),
             groupOrder = listOf("Bills", "Food")), today)
-        val report = data(listOf(
+        // October against September, as the engine compares them (by group and by category).
+        val changes = MonthChanges("2026-10", 1, mapOf("Bills" to MonthChange(-250, 1000), "Food" to MonthChange(50, 450)),
+            mapOf("c1" to MonthChange(-100, 400), "c2" to MonthChange(150, 50), "c4" to MonthChange(-250, 100)))
+        val months = listOf(
             month("2026-09", spending = 1450, categories = mapOf("c1" to 400L, "c2" to 50L, "c3" to 900L, "c4" to 100L)),
             month("2026-10", spending = 1250, categories = mapOf("c1" to 300L, "c2" to 200L, "c3" to 900L, "c4" to -150L)),
-        ))
+        )
+        val report = data(months, figures = ReportFigures(spendingPerMonth = 1350, categoriesWithSpending = 3, biggestCategory = "c3", changes = changes),
+            folds = groupFold(months, listOf("Bills", "Food")))
         val view = flatCategoryView(report, ctx, today)
         assertTrue(view.flat)
         assertNull(view.group)
@@ -205,10 +211,12 @@ class ReportMathTest {
         assertEquals(0f, categoryTint(0, 1))
         assertEquals("27.00", view.centerValue)
         assertEquals(listOf("Spending", "Monthly average", "Biggest category", "Categories with spending"), view.tiles.map { it.label })
-        assertEquals("Rent", view.tiles[2].value)
+        assertEquals("13.50", view.tiles[1].value)
+        assertEquals("Rent" to "18.00 · 66.7%", view.tiles[2].value to view.tiles[2].note)
         assertEquals("3", view.tiles[3].value)
         // The month against the average is by category too.
-        assertEquals(listOf("Power", "Takeaway", "Groceries"), changesView(report, ctx, null, "2026-11", flat = true).rows.map { it.label })
+        assertEquals(listOf("Power", "Takeaway", "Groceries"), view.changes!!.rows.map { it.label })
+        assertEquals(listOf("Bills", "Food"), changesView(report, ctx, null, "2026-11")!!.rows.map { it.label })
         // The report asks for it only where no group is open.
         val scope = ReportScope("2026-09", "2026-10", emptySet(), false, today, 1)
         assertTrue((reportView("categories", report, ctx, scope, ReportOptions(flat = true)) as CategoryView).flat)
@@ -233,133 +241,178 @@ class ReportMathTest {
         assertEquals(3, foldPayees(listOf(5L, 3L, 1L)) { it }.first.size)
     }
 
-    @Test fun trendComparesTheLaterHalfWithTheEarlier() {
-        val up = trendTile(listOf(100, 100, 200, 200))
+    @Test fun trendSaysTheEnginesLaterHalfAgainstTheEarlier() {
+        // The engine's change is in thousandths of a percent.
+        val up = trendTile(SpendingTrend(2, 200, 100, 100_000, "up"))
         assertEquals("+100%", up.value)
         assertEquals(Tone.Negative, up.tone)
         assertEquals("last 2 months against the 2 before", up.note)
-        val down = trendTile(listOf(300, 100))
+        val down = trendTile(SpendingTrend(1, 100, 300, -66_667, "down"))
         assertEquals("-67%", down.value)
         assertEquals(Tone.Positive, down.tone)
-        assertEquals("+100%", trendTile(listOf(100, 999, 200)).value)
-        val single = trendTile(listOf(500))
+        val single = trendTile(null)
         assertEquals("—", single.value)
         assertEquals("needs two months or more", single.note)
-        assertEquals("—", trendTile(listOf(0, 0, 50, 50)).value)
+        assertEquals("—" to Tone.None, trendTile(SpendingTrend(2, 50, 0, null, "up")).let { it.value to it.tone })
+        // The tone is the engine's direction, never the change's sign: spending up from refunds' negative earlier half is red.
+        assertEquals(Tone.Negative, trendTile(SpendingTrend(2, 100, -50, -300_000, "up")).tone)
     }
 
     @Test fun changesSetTheLastFullMonthAgainstTheAverageBefore() {
         val ctx = parseReportBudget(budget(listOf(Triple("c1", "Groceries", "Food"), Triple("c2", "Takeaway", "Food"), Triple("c3", "Rent", "Bills")),
             groupOrder = listOf("Bills", "Food")), today)
-        assertEquals(listOf("Bills", "Food", NEEDS_CATEGORY), ctx.spendingGroups)
+        assertEquals(listOf("Bills", "Food", UNCATEGORIZED_BUCKET), ctx.spendingGroups)
+        // October is still going: the engine compares September with the two months before it.
         val report = data(listOf(
             month("2026-07", categories = mapOf("c1" to 100L, "c3" to 300L)),
             month("2026-08", categories = mapOf("c1" to 200L, "c3" to 300L)),
             month("2026-09", categories = mapOf("c1" to 600L, "c2" to 50L, "c3" to 300L)),
             month("2026-10", categories = mapOf("c1" to 10L)),
-        ))
-        val groups = changesView(report, ctx, null, "2026-10")
+        ), figures = ReportFigures(changes = MonthChanges("2026-09", 2, mapOf("Food" to MonthChange(500, 150)),
+            mapOf("c1" to MonthChange(450, 150), "c2" to MonthChange(50, 0)))))
+        val groups = changesView(report, ctx, null, "2026-10")!!
         assertEquals("September 2026 against your average", groups.title)
         assertEquals("the 2-month average before it", groups.aside)
         assertEquals(listOf("Food"), groups.rows.map { it.label })
         assertEquals("+5.00", groups.rows[0].valueText)
         assertEquals("avg 1.50", groups.rows[0].detail)
         assertEquals(ReportColors.DIVERGING_NEGATIVE, groups.rows[0].color)
-        val food = changesView(report, ctx, "Food", "2026-10")
+        val food = changesView(report, ctx, "Food", "2026-10")!!
         assertEquals(listOf("Groceries" to "+4.50", "Takeaway" to "+0.50"), food.rows.map { it.label to it.valueText })
-        val partial = changesView(data(listOf(month("2026-09", categories = mapOf("c1" to 100L)), month("2026-10", categories = mapOf("c1" to 40L)))), ctx, null, "2026-10")
+        assertTrue(changesView(report, ctx, "Bills", "2026-10")!!.rows.isEmpty())
+        val partial = changesView(data(listOf(month("2026-09", categories = mapOf("c1" to 100L)), month("2026-10", categories = mapOf("c1" to 40L))),
+            figures = ReportFigures(changes = MonthChanges("2026-10", 1, mapOf("Food" to MonthChange(-60, 100)), mapOf("c1" to MonthChange(-60, 100))))), ctx, null, "2026-10")!!
         assertEquals("October 2026 so far against your average", partial.title)
         assertEquals("-0.60", partial.rows.single().valueText)
         assertEquals(ReportColors.DIVERGING_POSITIVE, partial.rows.single().color)
+        // Fewer than two months to compare: none.
+        assertNull(changesView(data(listOf(month("2026-10"))), ctx, null, "2026-10"))
     }
 
     @Test fun groupsPastTheSeventhShareTheOtherColour() {
         val categories = (1..8).map { Triple("c$it", "Cat $it", "G$it") }
         val ctx = parseReportBudget(budget(categories), today)
-        assertEquals(6, ctx.colorOf("G7"))
-        assertEquals(ReportColors.OTHER, ctx.colorOf("G8"))
-        val view = categoryView(data(listOf(month("2026-09", spending = 1500, categories = mapOf("c8" to 1000L, "c1" to 500L)))), ctx, null, today)
+        val september = month("2026-09", spending = 1500, categories = mapOf("c8" to 1000L, "c1" to 500L), groups = mapOf("G1" to 500L, "G8" to 1000L))
+        // The engine colours the first seven groups and folds the rest into Other.
+        val folds = groupFold(listOf(september), (1..7).map { "G$it" }, listOf("G8"))
+        assertEquals(6, folds.groups.color("G7"))
+        assertEquals(ReportColors.OTHER, folds.groups.color("G8"))
+        val view = categoryView(data(listOf(september), figures = ReportFigures(groups = september.groups, spendingPerDay = 50, groupsWithSpending = 2, biggestGroup = "G8"), folds = folds), ctx, null, today)
         assertEquals(listOf("G8", "G1"), view.rows.map { it.label })
         assertEquals(listOf("G1", "Other"), view.slices.map { it.label })
         assertEquals("G8", view.tiles[2].value)
         assertEquals("10.00 · 66.7%", view.tiles[2].note)
-        // One month's average is a day's: September's 15.00 over its 30 days. Its total says nothing of how many months.
+        assertEquals("2", view.tiles[3].value)
+        // One month's average is a day's: the engine's, September's 15.00 over its 30 days. Its total says nothing of how many months.
         assertNull(view.tiles[0].note)
         assertEquals("Average a day" to "0.50", view.tiles[1].label to view.tiles[1].value)
-        val trends = overTimeView(data(listOf(month("2026-09", spending = 1500, categories = mapOf("c8" to 1000L, "c1" to 500L)))), ctx, byGroup = true)
+        // A month with no days yet has no average a day.
+        assertEquals("—", categoryView(data(listOf(september)), ctx, null, today).tiles[1].value)
+        val trends = overTimeView(data(listOf(september), folds = folds), ctx, byGroup = true)
         assertEquals(listOf("G1", "Other"), trends.chart.series.map { it.label })
     }
 
-    @Test fun lowestMonthIsAFinishedOne() {
-        // The month in progress and one still to come have spent little or nothing yet: neither is the lowest.
+    @Test fun aPinnedMonthOnOverTimeListsItsCategoriesEachOpeningThatMonth() {
+        // As the desktop's Over time: the pinned month's categories, largest first, each opening its transactions that month alone.
+        val ctx = parseReportBudget(budget(listOf(Triple("c1", "Groceries", "Food"), Triple("c2", "Takeaway", "Food"), Triple("c3", "Rent", "Bills"))), today)
+        val trends = overTimeView(data(listOf(month("2026-09", spending = 1500, categories = mapOf("c1" to 500L, "c3" to 1000L)),
+            month("2026-10", spending = 300, categories = mapOf("c2" to 400L, "c1" to -100L, "c3" to 0L)))), ctx, byGroup = true)
+        val september = trends.monthCategories.getValue("2026-09")
+        assertEquals(listOf("Rent", "Groceries"), september.map { it.title })
+        assertEquals(listOf("10.00", "5.00"), september.map { it.value })
+        assertEquals("Bills · 66.7%", september[0].subtitle)
+        assertEquals(DrillTarget("Rent", "category", "c3", "2026-09-01", "2026-09-30"), september[0].drill)
+        assertEquals("2026-09" to "2026-09", drillMonths(september[0].drill!!))
+        // A refund makes the month's figures signed: no shares, and no zero rows.
+        val october = trends.monthCategories.getValue("2026-10")
+        assertEquals(listOf("c2", "c1"), october.map { it.key })
+        assertEquals("Food", october[1].subtitle)
+        assertEquals(Tone.Positive, october[1].tone)
+        // A category opened from the report's own list reads the report's months.
+        assertNull(drillMonths(DrillTarget("Rent", "category", "c3")))
+        assertNull(drillMonths(DrillTarget("1 Sep", "day", "2026-09-01", "2026-09-01", "2026-09-01")))
+    }
+
+    @Test fun overTimesHighestAndLowestMonthsAreTheEngines() {
         val ctx = parseReportBudget(budget(), today)
-        val months = listOf(month("2026-09", spending = 900), month("2026-10", spending = 400), month("2026-11"), month("2026-12"))
-        val trends = overTimeView(data(months), ctx, byGroup = false, today = LocalDate.of(2026, 11, 2))
+        val months = listOf(month("2026-09", spending = 900), month("2026-10", spending = 400), month("2026-11"))
+        val trends = overTimeView(data(months, figures = ReportFigures(highestMonth = "2026-09", lowestMonth = "2026-10")), ctx, byGroup = false)
+        assertEquals("9.00" to reportMonthName("2026-09"), trends.tiles[1].value to trends.tiles[1].note)
         assertEquals("4.00" to reportMonthName("2026-10"), trends.tiles[2].value to trends.tiles[2].note)
-        // With no finished month, the only one there is still says what it has.
-        val alone = overTimeView(data(listOf(month("2026-11", spending = 250))), ctx, byGroup = false, today = LocalDate.of(2026, 11, 2))
-        assertEquals("2.50", alone.tiles[2].value)
+        // None from the engine: nothing to show.
+        assertEquals("—" to null, overTimeView(data(months), ctx, byGroup = false).tiles[2].let { it.value to it.note })
     }
 
     @Test fun calendarCountsDaysUpToTodayAndAveragesWeekdays() {
-        val days = calendarDays("2026-10", "2026-10", LocalDate.of(2026, 10, 5))
+        val days = calendarDays("2026-10-01", "2026-10-05")
         assertEquals(listOf("2026-10-01", "2026-10-02", "2026-10-03", "2026-10-04", "2026-10-05"), days)
         val values = mapOf("2026-10-01" to 1000L, "2026-10-03" to 500L, "2026-10-05" to 301L)
-        assertEquals(listOf(301L, 0, 0, 1000, 0, 500, 0), weekdayAverages(days, values, 1))
-        assertEquals(listOf(0L, 301, 0, 0, 1000, 0, 500), weekdayAverages(days, values, 0))
+        // The engine's calendar through today, its weekdays Sunday first; the chart starts the week on Monday here.
+        val calendar = CalendarFigures(5, 360, 2, "2026-10-01", 1000, listOf(0L, 301, 0, 0, 1000, 0, 500),
+            listOf("2026-10-01" to 1000L, "2026-10-03" to 500L, "2026-10-05" to 301L), "2026-10-01", "2026-10-05")
         val ctx = parseReportBudget(budget(), today)
-        val view = calendarView(data(listOf(month("2026-10")), days = values), ctx, ReportScope("2026-10", "2026-10", emptySet(), false, LocalDate.of(2026, 10, 5), 1))
+        val view = calendarView(data(listOf(month("2026-10")), days = values, figures = ReportFigures(calendar = calendar)), ctx,
+            ReportScope("2026-10", "2026-10", emptySet(), false, LocalDate.of(2026, 10, 5), 1))
+        assertEquals(listOf(301.0, 0.0, 0.0, 1000.0, 0.0, 500.0, 0.0), view.weekdays.series.single().values)
         assertEquals(listOf("3.60", "2", "10.00", "Thursday"), view.tiles.map { it.value })
         assertEquals("of 5 days · 40.0%", view.tiles[1].note)
         assertEquals("2026-10-01", view.tiles[2].note)
         assertEquals("10.00 on average", view.tiles[3].note)
         val heat = view.heat!!
         assertEquals(3, heat.lead)
-        assertEquals(2, heat.weeks)
         assertEquals(listOf(4, 0, 2, 0, 1), heat.levels)
-        assertEquals(listOf("Tue", "Thu", "Sat"), heat.weekdayLabels)
         assertEquals(listOf("2026-10-01", "2026-10-03", "2026-10-05"), view.biggest.map { it.key })
         assertEquals(DrillTarget("Thursday 2026-10-01", "day", "2026-10-01", "2026-10-01", "2026-10-01"), view.biggest[0].drill)
     }
 
-    @Test fun balanceSheetSidesFollowTheBalance() {
-        val ctx = parseReportBudget(budget(accounts = listOf(
-            account("a1", "Checking", "cash", "checking"), account("a2", "Savings", "cash", "savings"), account("a3", "Visa", "credit"),
-            account("a4", "Amex", "credit"), account("a5", "Invest", "tracking", "investment", netWorth = false),
-            account("a6", "Old", "tracking", archived = true), account("a7", "Spare", "tracking"),
-        )), today)
-        val last = mapOf("a1" to 5000L, "a2" to -200L, "a3" to -1500L, "a4" to 300L, "a5" to 10000L, "a6" to 0L, "a7" to 0L)
-        val opening = mapOf("a1" to 4000L, "a2" to 100L, "a3" to -1000L, "a4" to 0L, "a5" to 9000L, "a6" to 0L, "a7" to 0L)
-        val report = data(listOf(month("2026-10", spending = 2000, accounts = last)), opening = opening)
-        val lines = balanceSheetLines(report, ctx, emptySet())
-        assertEquals(listOf("a1" to "Cash and bank", "a2" to "Overdrawn accounts", "a3" to "Credit cards", "a4" to "Accounts in credit",
-            "a5" to "Other investments", "a7" to "Other assets"), lines.map { it.account.id to it.section })
-        assertEquals(SheetLine(lines[1].account, "Overdrawn accounts", true, -100, 200), lines[1])
-        val view = balanceSheetView(report, ctx, emptySet())
+    private fun line(key: String, section: String, start: Long, end: Long) = JSONObject().put("key", key).put("accountId", key).put("section", section)
+        .put("part", "whole").put("asOf", JSONObject.NULL).put("start", start).put("end", end)
+    private fun total(section: String, start: Long, end: Long) = JSONObject().put("section", section).put("start", start).put("end", end)
+    private fun span(start: Long, end: Long) = JSONObject().put("start", start).put("end", end)
+
+    private val sideAccounts = listOf(account("a1", "Checking", "cash", "checking"), account("a2", "Savings", "cash", "savings"), account("a3", "Visa", "credit"),
+        account("a4", "Amex", "credit"), account("a5", "Invest", "tracking", "investment", netWorth = false), account("a7", "Spare", "tracking"))
+
+    /**
+     * The engine's statement (`balanceSheet`) over [sideAccounts]: the side follows the balance, so an overdrawn bank
+     * account is owed and a card in credit owned, and the account left out of net worth is apart.
+     */
+    private fun sides() = parseBalanceSheet(JSONObject().put("from", "2026-10").put("to", "2026-10")
+        .put("assets", JSONArray(listOf(line("a1", "cash", 4000, 5000), line("a4", "inCredit", 0, 300), line("a7", "otherAssets", 0, 0))))
+        .put("debts", JSONArray(listOf(line("a2", "overdrawn", -100, 200), line("a3", "creditCards", 1000, 1500))))
+        .put("apart", JSONArray(listOf(line("a5", "Other investments", 9000, 10000))))
+        .put("sections", JSONObject().put("assets", JSONArray(listOf(total("cash", 4000, 5000), total("otherAssets", 0, 0), total("inCredit", 0, 300))))
+            .put("debts", JSONArray(listOf(total("creditCards", 1000, 1500), total("overdrawn", -100, 200)))))
+        .put("totals", JSONObject().put("assets", span(4000, 5300)).put("debts", span(900, 1700)).put("netWorth", span(3100, 3600)))
+        .put("startUnknown", JSONArray()).put("unsplit", JSONArray()).put("crossed", true)
+        .put("cash", JSONObject().put("liquid", 5000).put("budget", 5000).put("broker", 0).put("other", 0).put("showBroker", false)
+            .put("covered", JSONObject().put("tenths", 25).put("months", 3).put("moreThanTenYears", false)))
+        .put("held", JSONObject()))
+
+    @Test fun balanceSheetSaysTheEnginesStatement() {
+        val ctx = parseReportBudget(budget(accounts = sideAccounts), today)
+        val view = balanceSheetView(sides(), ctx, today)
         // Net worth leads, its change its note; what's owed says its share of what's owned.
         assertEquals(listOf("Net worth", "Total assets", "Total liabilities"), view.tiles.map { it.label })
         assertEquals(listOf("36.00", "53.00", "17.00"), view.tiles.map { it.value })
         assertEquals(listOf("+5.00 in this period", null, "32.1% of assets"), view.tiles.map { it.note })
         // The cash, part by part: nothing at a broker without investments, and no other cash where there's none.
         assertEquals(SheetCash("50.00", listOf(FigureRow("cash:budget", "Budget cash", "50.00")), "Budget cash covers 2.5 months of budget spending."), view.cash)
-        assertEquals(listOf("Cash and bank", "Accounts in credit"), view.own.map { it.label })
-        assertEquals(listOf("94.3%", "5.7%"), view.own.map { it.detail })
-        assertEquals(listOf("Credit cards", "Overdrawn accounts"), view.owe.map { it.label })
         assertTrue(view.statement.any { it.title == "Invest · other investments" })
         assertTrue(view.help.endsWith("whatever their type."))
+        assertTrue(view.help.startsWith("Balances at the start of October 2026 and the end of October 2026."))
     }
 
     @Test fun cashCoverageSaysTenthsUnderTenMonthsWholeMonthsToTenYearsAndNoMore() {
-        assertEquals("Budget cash covers 2.5 months of budget spending.", cashCoverage(2.46))
-        assertEquals("Budget cash covers 1 month of budget spending.", cashCoverage(.96))
-        assertEquals("Budget cash covers 0.4 months of budget spending.", cashCoverage(.4))
-        assertEquals("Budget cash covers 10 months of budget spending.", cashCoverage(9.97))
-        assertEquals("Budget cash covers 37 months of budget spending.", cashCoverage(36.6))
-        assertEquals("Budget cash covers 120 months of budget spending.", cashCoverage(120.0))
-        assertEquals("Budget cash covers more than 10 years of budget spending.", cashCoverage(1676.0))
-        assertNull(cashCoverage(0.02))
-        assertNull(cashCoverage(0.0))
-        assertNull(cashCoverage(Double.NaN))
+        // The engine's rounding: 2.46 months, 0.96, 0.4, 9.97, 36.6, 120 and 1,676.
+        assertEquals("Budget cash covers 2.5 months of budget spending.", cashCoverage(Coverage(25, 2, false)))
+        assertEquals("Budget cash covers 1 month of budget spending.", cashCoverage(Coverage(10, 1, false)))
+        assertEquals("Budget cash covers 0.4 months of budget spending.", cashCoverage(Coverage(4, 0, false)))
+        assertEquals("Budget cash covers 10 months of budget spending.", cashCoverage(Coverage(100, 10, false)))
+        assertEquals("Budget cash covers 37 months of budget spending.", cashCoverage(Coverage(366, 37, false)))
+        assertEquals("Budget cash covers 120 months of budget spending.", cashCoverage(Coverage(1200, 120, false)))
+        assertEquals("Budget cash covers more than 10 years of budget spending.", cashCoverage(Coverage(16760, 1676, true)))
+        assertNull(cashCoverage(null))
     }
 
     @Test fun signedBarsUseEachListsFullExtentAndAnIndependentZero() {
@@ -372,11 +425,8 @@ class ReportMathTest {
     }
 
     @Test fun eachAccountsBarIsAShareOfTheLargestBalanceAndStaysInItsRow() {
-        val ctx = parseReportBudget(budget(accounts = listOf(
-            account("a1", "Checking", "cash", "checking"), account("a2", "Savings", "cash", "savings"), account("a4", "Amex", "credit"), account("a7", "Spare", "tracking"),
-        )), today)
-        val last = mapOf("a1" to 5000L, "a2" to -200L, "a4" to 300L, "a7" to 0L)
-        val view = balanceSheetView(data(listOf(month("2026-10", accounts = last)), opening = last), ctx, emptySet())
+        val ctx = parseReportBudget(budget(accounts = sideAccounts), today)
+        val view = balanceSheetView(sides(), ctx, today)
         val bars = view.bars.filterKeys { it.startsWith("group:") }.mapValues { it.value.end - it.value.zero }
         // An account below zero is owed, on the other side: no asset's bar runs backwards, and none past its row.
         assertEquals(setOf("group:a1", "group:a4", "group:a7"), bars.keys)
@@ -393,19 +443,23 @@ class ReportMathTest {
             "ahead":{"everyday":36500,"suggested":36500,"everydaySource":"both","everydayTyped":false,"historyMonths":2,"historySpending":40000,"covered":0,
               "income":400000,"incomeMonthly":400000,"incomeSource":"expected","payday":22,"paydayTyped":true,"wholeBudget":true,
               "planned":[{"date":"2026-10-22","amount":400000},{"date":"2026-10-24","amount":-20000,"categoryId":"c1"}],
-              "change":[0,398800,397600,376400,375200]}}"""))
+              "change":[0,398800,397600,376400,375200]},
+            "opening":100000,"knownIn":0,"knownOut":63000,"known":[100000,97000,97000,97000,37000],"line":[100000,495800,494600,473400,412200],
+            "lowest":{"date":"2026-10-21","balance":100000},"end":412200,"monthEnds":[{"date":"2026-10-25","balance":412200}],
+            "comingUp":[{"date":"2026-10-22","amount":400000,"planned":0,"balance":500000},{"date":"2026-10-22","amount":-3000,"event":0,"balance":497000},
+              {"date":"2026-10-24","amount":-20000,"planned":1,"balance":477000},{"date":"2026-10-25","amount":-60000,"event":1,"balance":417000}]}"""))
         assertEquals(listOf(false, true), data.events.map { it.invested })
         assertEquals(22, data.ahead.payday)
-        val plan = forecastPlan(data, emptySet(), today, LocalDate.parse("2026-10-25"))
-        // Known and planned in date order, money in first on a day.
-        assertEquals(listOf(400000L, -3000L, -20000L, -60000L), plan.items.map { it.amount })
-        assertEquals(listOf(500000L, 497000L, 477000L, 417000L), plan.balances)
-        assertEquals(listOf(100000L, 97000L, 97000L, 97000L, 37000L), plan.knownLine)
-        assertEquals(listOf(100000L, 495800L, 494600L, 473400L, 412200L), forecastLine(plan))
-        // Typed, the difference shows at once: 365.00 more a month is 12.00 a day.
-        assertEquals(listOf(100000L, 494600L, 492200L, 469800L, 407400L), forecastLine(plan, 73000))
-        val view = forecastView(data, parseReportBudget(budget(listOf(Triple("c1", "Rent", "Bills"))), today), emptySet(), 3, today)
+        // The engine's lines and Coming up, each line naming its event or planned bill.
+        assertEquals(listOf(100000L, 495800L, 494600L, 473400L, 412200L), data.line)
+        assertEquals(listOf("Gym", "Broker"), data.comingUp.mapNotNull { it.event?.payee })
+        assertEquals(listOf(400000L, -20000L), data.comingUp.mapNotNull { it.planned?.amount })
+        val view = forecastView(data, parseReportBudget(budget(listOf(Triple("c1", "Rent", "Bills"))), today), 3, today)
         assertEquals(listOf("Income · expected", "Gym", "Rent · target", "Broker"), view.rows.take(4).map { it.title })
+        assertEquals(listOf("5,000.00", "4,970.00", "4,770.00", "4,170.00"), view.rows.map { it.balance })
+        assertEquals(listOf("2026-10-21", "2026-10-25"), view.chart.keys.let { listOf(it.first(), it.last()) })
+        assertEquals(listOf("1,000.00", "1,000.00", "4,122.00", "0.00", "630.00"), view.tiles.map { it.value })
+        assertEquals("today", view.tiles[1].note)
         assertTrue(view.rows[2].detail.endsWith("From your target"))
         assertEquals("365.00", view.everydayText)
         assertEquals("From your monthly targets and your last 2 months of spending (400.00 a month). Each month you record counts for more, until three.", view.help)
@@ -422,34 +476,36 @@ class ReportMathTest {
         val data = parseForecast(JSONObject("""{"balances":{"b1":100000},"recentSpending":30000,"events":[
             {"date":"2026-10-22","amount":-6000,"payee":"Gym","accountId":"b1","scheduleId":"s1","spending":6000,"needsCategory":true},
             {"date":"2026-10-23","amount":90000,"payee":"Employer","accountId":"b1","scheduleId":"s2","spending":0},
-            {"date":"2026-10-24","amount":-2000,"payee":"Fix","accountId":"b1","scheduleId":"s3","spending":0}]}"""))
-        val rows = forecastView(data, parseReportBudget(budget(), today), emptySet(), 3, today).rows
+            {"date":"2026-10-24","amount":-2000,"payee":"Fix","accountId":"b1","scheduleId":"s3","spending":0}],
+            "comingUp":[{"date":"2026-10-22","amount":-6000,"event":0,"balance":94000},{"date":"2026-10-23","amount":90000,"event":1,"balance":184000},
+              {"date":"2026-10-24","amount":-2000,"event":2,"balance":182000}]}"""))
+        val rows = forecastView(data, parseReportBudget(budget(), today), 3, today).rows
         assertEquals(listOf(true, false, false), rows.map { it.detail.endsWith(Words[R.string.category_needed]) })
         assertEquals(listOf(false, true, true), rows.map { it.detail.endsWith(Words[R.string.category_unassigned]) })
     }
 
-    @Test fun forecastDropsTransfersInsideTheChosenAccounts() {
+    /** Review 6 (A6-F51): a scheduled transfer with no payee is named as the register names it, in Coming up and Due now alike. */
+    @Test fun aScheduledTransferIsNamedAsTheRegisterNamesIt() {
+        val accounts = listOf(JSONObject().put("id", "b1").put("name", "Checking").put("kind", "cash"),
+            JSONObject().put("id", "loan").put("name", "Auto Loan").put("kind", "tracking").put("onBudget", false))
+        val b = budget(listOf(Triple("c1", "Car Payment", "Bills")), accounts).put("schedules", JSONArray().put(JSONObject().put("id", "s1")
+            .put("transaction", JSONObject().put("accountId", "b1").put("transferAccountId", "loan").put("payee", ""))))
+        val transfer = ForecastEvent("2026-10-22", -32000, "", "b1", null, "c1", "s1")
+        val data = ForecastData(mapOf("b1" to 100000L), listOf(transfer),
+            dueNow = listOf(ForecastDue("schedule", "s1", null, "", "b1", "c1", -32000, "2026-10-05", "2026-10-05", 1, null)),
+            opening = 100000, comingUp = listOf(ForecastItem("2026-10-22", -32000, transfer, null, 68000)))
+        val view = forecastView(data, parseReportBudget(b, today), 3, today)
+        assertEquals("Transfer: Auto Loan", view.rows.first().title)
+        assertEquals("Transfer: Auto Loan", view.dueNow.single().title)
+    }
+
+    @Test fun theForecastSaysTheChosenAccountsAndWhatItAssumes() {
+        // What the engine sends for two of three accounts: how many, their opening balance, the move between them left out.
         val data = ForecastData(mapOf("b1" to 100000L, "b2" to 50000L, "b3" to 20000L), listOf(
             ForecastEvent("2026-10-22", -3000, "Rent", "b1", null, "c1", "s1", spending = 3000),
-            ForecastEvent("2026-10-23", -1000, "Shop", "b3", null, "c2", null, spending = 1000),
-            ForecastEvent("2026-10-25", -5000, "Move", "b1", "b2", null, "s2"),
-            ForecastEvent("2026-10-25", 5000, "Move", "b2", "b1", null, "s2"),
             ForecastEvent("2026-11-01", 200000, "Salary", "b1", null, null, "s3"),
-        ), 30000, ForecastAhead(everyday = 29000, suggested = 29000, everydaySource = "history", historyMonths = 3))
-        val plan = forecastPlan(data, setOf("b1", "b2"), today, today.plusMonths(3))
-        assertEquals(listOf("Rent", "Salary"), plan.events.map { it.payee })
-        assertEquals(150000L, plan.opening)
-        assertEquals(93, plan.days.size)
-        assertEquals(listOf(150000L, 147000L), plan.knownLine.take(2))
-        assertEquals(347000L, plan.knownLine.last())
-        assertEquals(listOf(147000L, 347000L), plan.balances)
-        // With nothing else assumed, everyday spending is taken off evenly: 365.00 a month is 12.00 a day.
-        val line = forecastLine(plan.copy(ahead = ForecastAhead()), 36500)
-        assertEquals(listOf(150000L, 145800L), line.take(2))
-        assertEquals(236600L, line.last())
-        val all = forecastPlan(data, emptySet(), today, today.plusMonths(3))
-        assertEquals(listOf("Rent", "Shop", "Salary"), all.events.map { it.payee })
-        val view = forecastView(data, parseReportBudget(budget(), today), setOf("b1", "b2"), 3, today)
+        ), ForecastAhead(everyday = 29000, suggested = 29000, everydaySource = "history", historyMonths = 3), accountCount = 2, opening = 150000, knownIn = 200000, knownOut = 3000)
+        val view = forecastView(data, parseReportBudget(budget(), today), 3, today)
         assertEquals("1,500.00", view.tiles[0].value)
         assertEquals("in 2 budget accounts", view.tiles[0].note)
         assertEquals("290.00", view.everydayText)
@@ -457,16 +513,19 @@ class ReportMathTest {
         assertEquals("Balances here count known transactions only.", view.footnote)
         assertNull("it goes by what came in: nothing typed to change", view.expected)
         val typed = data.copy(ahead = data.ahead.copy(everyday = 100, everydayTyped = true))
-        val edited = forecastView(typed, parseReportBudget(budget(), today), setOf("b1", "b2"), 3, today)
+        val edited = forecastView(typed, parseReportBudget(budget(), today), 3, today)
         assertEquals("Use the suggested 290.00" to "Typed by you, and kept with the budget.", edited.suggestion to edited.help)
     }
 
     @Test fun incomeAgainstExpenseMatchesTheDesktopTiles() {
         val ctx = parseReportBudget(budget(listOf(Triple("c1", "Groceries", "Food"))), today)
         val view = incomeExpenseView(data(listOf(
-            month("2026-09", income = 100000, spending = 80000, categories = mapOf("c1" to 80000L), sources = mapOf("Employer" to 100000L)),
-            month("2026-10", spending = 30000, categories = mapOf("c1" to 30000L)),
-        )), ctx, someCategories = false)
+            month("2026-09", income = 100000, spending = 80000, categories = mapOf("c1" to 80000L), sources = mapOf("Employer" to 100000L),
+                groups = mapOf("Food" to 80000L), rate = 20_000, runningNetIncome = 20000),
+            month("2026-10", spending = 30000, categories = mapOf("c1" to 30000L), groups = mapOf("Food" to 30000L), runningNetIncome = -10000),
+        ), figures = ReportFigures(netIncome = -10000, surplusRate = -10_000, surplusMonths = 1, bestMonth = "2026-09", spendingPerMonth = 55000,
+            incomePerMonth = 50000, surplusPerMonth = -5000, averages = ReportAverages(groups = mapOf("Food" to 55000L)))),
+            ctx, someCategories = false)
         assertEquals(listOf("1,000.00", "1,100.00", "-100.00", "-10.0%", "1 of 2"), view.tiles.map { it.value })
         assertEquals("500.00 a month", view.tiles[0].note)
         assertEquals("-50.00 a month", view.tiles[2].note)
@@ -479,6 +538,7 @@ class ReportMathTest {
         assertEquals(Tone.Negative, view.months[1].tone)
         assertEquals(listOf("Income", "Employer", "Total income", "Spending", "Food", "Total spending", "Budget surplus", "Budget surplus rate"), view.table.map { it.title })
         assertEquals(listOf("Groceries"), view.children["Food"]?.map { it.title })
+        assertEquals("1,100.00" to "avg 550.00 a month", view.table.single { it.key == "g:Food" }.let { it.value to it.subtitle })
     }
 
     @Test fun axisLabelsAreShort() {
@@ -533,10 +593,11 @@ class ReportMathTest {
     @Test fun payeeTilesTakeTheirGroupsColour() {
         val ctx = parseReportBudget(budget(listOf(Triple("c1", "Groceries", "Food"), Triple("c2", "Rent", "Bills")), groupOrder = listOf("Bills", "Food")), today)
         val payees = listOf(PayeeSpend("Landlord", 10_000, 1, "c2"), PayeeSpend("Market", 4_000, 6, "c1")) + (1..8).map { PayeeSpend("Shop $it", 500, 1, null) }
-        val view = payeeView(data(listOf(month("2026-10", spending = 16_000))).copy(payees = payees), ctx)
+        val october = listOf(month("2026-10", spending = 16_000, groups = mapOf("Bills" to 10_000L, "Food" to 4_000L)))
+        val view = payeeView(data(october, folds = groupFold(october, listOf("Bills", "Food"))).copy(payees = payees), ctx)
         val colors = view.map.associate { it.key to it.color }
-        assertEquals(ctx.colorOf("Bills"), colors["Landlord"])
-        assertEquals(ctx.colorOf("Food"), colors["Market"])
+        assertEquals(0, colors["Landlord"])
+        assertEquals(1, colors["Market"])
         assertEquals(ReportColors.OTHER, colors["Shop 1"])
         assertEquals(listOf("Bills", "Food"), view.legend.map { it.label })
     }
@@ -580,17 +641,6 @@ class ReportMathTest {
         assertTrue(!filterIsOn(setOf(""), "a"))
     }
 
-    @Test fun accountTypesFallBackLikeTheDesktop() {
-        assertEquals("checking", accountType("", "", "cash", 0))
-        assertEquals("creditCard", accountType("", "", "credit", 0))
-        assertEquals("otherDebt", accountType("", "otherLiability", "tracking", 5))
-        assertEquals("otherDebt", accountType("", "", "tracking", -5))
-        assertEquals("otherAsset", accountType("", "", "tracking", 5))
-        assertEquals("mortgage", accountType("mortgage", "investment", "tracking", 5))
-        assertEquals("Loans", sectionOf("autoLoan"))
-        assertEquals("Other assets", sectionOf("somethingElse"))
-    }
-
     @Test fun reportsParseInEngineOrder() {
         val json = JSONObject().put("months", JSONArray().put(JSONObject().put("month", "2026-10").put("income", 5).put("spending", 3)
             .put("categories", JSONObject().put("b", 2).put("a", 1))))
@@ -603,7 +653,7 @@ class ReportMathTest {
         assertNull(report.ageOfMoney)
         assertEquals(mapOf("2026-09" to 12L, "2026-10" to null), report.ageOfMoneyByMonth)
         assertEquals(3L, report.transactionCount)
-        assertNull(report.openingAccounts)
+        assertEquals(emptyMap<String, Long>(), report.openingAccounts)
         // An engine from before money moved into investments was left out says nothing of it: none.
         assertEquals(0L, report.invested)
         assertEquals(0L, report.months.single().invested)
@@ -611,6 +661,42 @@ class ReportMathTest {
             .put(JSONObject().put("month", "2026-09").put("invested", 300000)).put(JSONObject().put("month", "2026-10").put("invested", -50000))))
         assertEquals(250000L, invested.invested)
         assertEquals(listOf(300000L, -50000L), invested.months.map { it.invested })
+    }
+
+    /** The engine's figures beside the totals (reports/figures.rs): spending that needs a category is a group of its own, by the engine's key. */
+    @Test fun reportFiguresParseAsTheEngineSendsThem() {
+        val report = parseReport(JSONObject("""{"months":[{"month":"2026-10","groups":{"Food":700,"__uncategorized":300},"netFlow":-50,"runningNetFlow":-50,
+              "runningNetIncome":200,"surplusRate":null,"netWorthChange":40,"otherChange":10}],
+            "groups":{"Food":700,"__uncategorized":300},"biggestGroup":"Food","netIncome":200,"surplusRate":16667,"bestMonth":null,
+            "accountsRange":[{"accountId":"a1","start":10,"end":50,"change":40,"low":20,"high":60,"idle":false}],"biggestMover":"a1",
+            "biggestSource":"","spendingPerDay":null,"averagePerTransaction":250,"trend":null,"incomePerMonth":600,"surplusPerMonth":200,"netFlowPerMonth":-50,
+            "inflowPerMonth":650,"outflowPerMonth":700,"highestMonth":"2026-10","lowestMonth":null,"netWorthChangeRate":400000,"marketShare":null,
+            "averages":{"groups":{"Food":700,"__uncategorized":300},"categories":{"c1":700},"incomeSources":{"":600},"groupsPerDay":{"Food":33}},
+            "calendar":{"days":21,"average":48,"noSpendDays":20,"biggestDay":{"date":"2026-10-03","amount":1000},"weekdays":[0,1,2,3,4,5,6],
+              "biggestDays":[{"date":"2026-10-03","amount":1000},{"date":"2026-10-01","amount":5}],"from":"2026-10-01","to":"2026-10-21"},
+            "changes":{"month":"2026-09","months":2,"groups":{"__uncategorized":{"change":-5,"average":20}},"categories":{"c1":{"change":7,"average":3}}},
+            "cashAge":{"change":null,"highest":12,"lowest":12},"incomeLead":"spendingMore"}"""))
+        val m = report.months.single()
+        assertEquals(mapOf("Food" to 700L, UNCATEGORIZED_BUCKET to 300L), m.groups)
+        assertEquals(listOf(-50L, -50L, 200L, 40L, 10L), listOf(m.netFlow, m.runningNetFlow, m.runningNetIncome, m.netWorthChange, m.otherChange))
+        assertNull(m.surplusRate)
+        val f = report.figures
+        assertEquals(mapOf("Food" to 700L, UNCATEGORIZED_BUCKET to 300L), f.groups)
+        assertEquals(listOf<Any?>("Food", 200L, 16667L, null), listOf(f.biggestGroup, f.netIncome, f.surplusRate, f.bestMonth))
+        assertEquals(listOf(AccountRange("a1", 10, 50, 40, 20, 60)), f.accountsRange)
+        // A blank payee is a source like any other; none is none.
+        assertEquals("", f.biggestSource)
+        assertNull(f.spendingPerDay)
+        assertEquals(250L, f.averagePerTransaction)
+        assertEquals(listOf(600L, 200L, -50L, 650L, 700L), listOf(f.incomePerMonth, f.surplusPerMonth, f.netFlowPerMonth, f.inflowPerMonth, f.outflowPerMonth))
+        assertEquals(ReportAverages(mapOf("Food" to 700L, UNCATEGORIZED_BUCKET to 300L), mapOf("c1" to 700L), mapOf("" to 600L), mapOf("Food" to 33L)), f.averages)
+        assertEquals(listOf<Any?>("2026-10", null, 400000L, null), listOf(f.highestMonth, f.lowestMonth, f.netWorthChangeRate, f.marketShare))
+        assertNull(f.trend)
+        assertEquals(CalendarFigures(21, 48, 20, "2026-10-03", 1000, listOf(0L, 1, 2, 3, 4, 5, 6), listOf("2026-10-03" to 1000L, "2026-10-01" to 5L),
+            "2026-10-01", "2026-10-21"), f.calendar)
+        assertEquals(MonthChanges("2026-09", 2, mapOf(UNCATEGORIZED_BUCKET to MonthChange(-5, 20)), mapOf("c1" to MonthChange(7, 3))), f.changes)
+        assertEquals(listOf(null, 12L, 12L), listOf(f.cashAgeChange, f.cashAgeHighest, f.cashAgeLowest))
+        assertEquals("spendingMore", f.incomeLead)
     }
 
     @Test fun spendingAndIncomeSayWhatMovedIntoInvestments() {
@@ -627,26 +713,14 @@ class ReportMathTest {
         assertNull(investedNote("unknown", 250000, "USD"))
     }
 
-    /** The store writes `unassigned` from `source` on every read, so a copy without `source` answers the same. */
-    @Test fun incomeLinesOfALightCopyAreThoseOfTheWholeOne() {
-        val accounts = listOf(account("chk", "Checking", "cash"))
-        val categories = listOf(Triple("c1", "Food", "Everyday"))
-        val whole = budget(categories, accounts, listOf(
-            transaction("t1", "2026-10-05", "chk", "Employer", split(500000)).put("source", JSONObject().put("category_name", "Inflow: Ready to Assign")),
-            transaction("t2", "2026-10-06", "chk", "Employer", split(-400)).put("source", JSONObject().put("category_name", "Inflow: To be Budgeted")),
-        ))
-        val light = budget(categories, accounts, listOf(
-            transaction("t1", "2026-10-05", "chk", "Employer", split(500000, unassigned = true)).put("hasImportSource", true),
-            transaction("t2", "2026-10-06", "chk", "Employer", split(-400, unassigned = true)).put("hasImportSource", true),
-        ))
-        val a = incomeDrill(whole, parseReportBudget(whole, today), "Employer", "2026-10", "2026-10", emptySet())
-        val b = incomeDrill(light, parseReportBudget(light, today), "Employer", "2026-10", "2026-10", emptySet())
-        assertEquals(setOf("t1", "t2"), a.lines.map { it.transactionId }.toSet())
-        assertEquals(a.lines, b.lines)
-        assertEquals(a.figure, b.figure)
-    }
+    /** A line of the engine's drill-down (`reportDrill`'s items). */
+    private fun drillLine(id: String, date: String, account: String, payee: String, amount: Long, category: String = "") = JSONObject().put("transactionId", id)
+        .put("date", date).put("accountId", account).put("categoryId", category).put("payee", payee).put("memo", "").put("amount", amount).put("lineKey", "$id:0")
 
-    @Test fun incomeLinesFollowTheBudgetSideOfTransfers() {
+    private fun drillAnswer(total: Long, count: Int, average: Long?, vararg items: JSONObject) = JSONObject().put("items", JSONArray(items.toList()))
+        .put("total", total).put("transactionCount", count).put("average", average ?: JSONObject.NULL)
+
+    @Test fun incomeLinesShowTheEnginesFiguresFromTheBudgetSide() {
         val budget = budget(listOf(Triple("c1", "Food", "Everyday")), listOf(account("chk", "Checking", "cash"), account("inv", "Investments", "tracking")), listOf(
             transaction("t1", "2026-10-05", "chk", "Employer", split(500000, unassigned = true)),
             transaction("t2", "2026-10-10", "chk", "Employer", split(100000)),
@@ -657,26 +731,26 @@ class ReportMathTest {
             transaction("t7", "2026-10-21", "chk", "Employer", split(-400)),
         ))
         val ctx = parseReportBudget(budget, today)
-        val model = incomeDrill(budget, ctx, "Employer", "2026-10", "2026-10", emptySet())
+        // The engine's income lines, newest first: money received positive, a transfer in from outside the budget on its budget side.
+        val answer = drillAnswer(607000, 3, 202333, drillLine("t6", "2026-10-20", "chk", "Employer", 7000),
+            drillLine("t2", "2026-10-10", "chk", "Employer", 100000), drillLine("t1", "2026-10-05", "chk", "Employer", 500000))
+        val model = drillFrom(answer, "income", budget, ctx, "2026-10-01", "2026-10-31", emptySet())
         assertEquals(listOf("t6", "t2", "t1"), model.lines.map { it.transactionId })
         assertEquals("Transfer: Investments", model.lines[0].payee)
         assertEquals("70.00", model.lines[0].amount)
+        assertEquals("2026-10-20 · Checking · Unassigned", model.lines[0].detail)
         assertEquals("Received", model.figureLabel)
         assertEquals("6,070.00", model.figure)
         assertEquals("3", model.count)
         assertEquals("2,023.33", model.average)
         assertEquals("2026-10-01 – 2026-10-31", model.range)
-        val chosen = incomeDrill(budget, ctx, "Employer", "2026-10", "2026-10", setOf("inv"))
+        val chosen = drillFrom(drillAnswer(0, 0, null), "income", budget, ctx, "2026-10-01", "2026-10-31", setOf("inv"))
         assertTrue(chosen.lines.isEmpty())
-        assertEquals("—", chosen.average)
+        assertEquals("0.00" to "—", chosen.figure to chosen.average)
         assertTrue(chosen.range.endsWith(" · chosen accounts"))
-        // Typed an investment account, what's taken out of it is invested, not income, as in the figure.
-        budget.getJSONArray("accounts").getJSONObject(1).put("accountType", "investment")
-        val invested = incomeDrill(budget, parseReportBudget(budget, today), "Employer", "2026-10", "2026-10", emptySet())
-        assertEquals(listOf("t2", "t1"), invested.lines.map { it.transactionId })
 
-        val details = drillFromDetails(listOf(JSONObject().put("transactionId", "t3").put("date", "2026-10-12").put("accountId", "chk")
-            .put("categoryId", "c1").put("payee", "Employer").put("memo", "").put("amount", 2000)), budget, ctx, "2026-10-01", "2026-10-31", emptySet())
+        val details = drillFrom(drillAnswer(2000, 1, 2000, drillLine("t3", "2026-10-12", "chk", "Employer", 2000, "c1")), "category", budget, ctx,
+            "2026-10-01", "2026-10-31", emptySet())
         assertEquals("-20.00", details.lines.single().amount)
         assertEquals("2026-10-12 · Checking · Food", details.lines.single().detail)
         assertEquals("Spent", details.figureLabel)
@@ -685,13 +759,18 @@ class ReportMathTest {
     }
 
     @Test fun theOverviewHasACardForEachReport() {
-        val ctx = parseReportBudget(budget(listOf(Triple("c1", "Groceries", "Food"))), today)
+        val ctx = parseReportBudget(budget(listOf(Triple("c1", "Groceries", "Food")), listOf(account("b1", "Checking", "cash"))), today)
+        // Net worth before the range: the engine's balances just before it.
         val report = data(listOf(
             month("2026-09", income = 100, spending = 100, assets = 700, debt = 300),
             month("2026-10", income = 100, spending = 9000, assets = 1000, debt = 500),
-        ))
+        ), opening = mapOf("b1" to 400L), figures = ReportFigures(netIncome = -8900, spendingPerMonth = 4550, openingNetWorth = 400, netWorthChange = 100, incomeLead = "spendingMore"))
+        // The engine's forecast six months ahead: its lowest day and the balance at each month's end.
+        val ends = listOf("2026-10-31" to 100000L, "2026-11-30" to -50000L, "2026-12-31" to 150000L, "2027-01-31" to 150000L, "2027-02-28" to 150000L,
+            "2027-03-31" to 150000L, "2027-04-21" to 150000L).map { (date, balance) -> ForecastPoint(date, balance) }
         val forecast = ForecastData(mapOf("b1" to 100000L), listOf(
-            ForecastEvent("2026-11-05", -150000, "Rent", "b1", null, "c1", "s1", spending = 150000), ForecastEvent("2026-12-01", 200000, "Salary", "b1", null, null, "s2")), 0)
+            ForecastEvent("2026-11-05", -150000, "Rent", "b1", null, "c1", "s1", spending = 150000), ForecastEvent("2026-12-01", 200000, "Salary", "b1", null, null, "s2")),
+            opening = 100000, lowest = ForecastPoint("2026-11-05", -50000), end = 150000, monthEnds = ends)
         val model = overviewModel(report, ctx, forecast = forecast, today = today)!!
         // Five cards without holdings, in the reports' order; each opens its report.
         assertEquals(listOf("spending", "income", "networth", "balance", "forecast"), model.cards.map { it.report })
@@ -717,21 +796,18 @@ class ReportMathTest {
         assertEquals(7, ahead.bars!!.labels.size)
         assertEquals("2026-10-31", ahead.bars!!.titles[0])
         // Today is the lowest point when nothing ahead takes the balance lower; with no forecast read there is no card for it.
-        assertEquals("Lowest balance ahead · today", forecastCard(ForecastData(mapOf("b1" to 100L), emptyList(), 0), ctx, today)!!.note)
+        assertEquals("Lowest balance ahead · today", forecastCard(ForecastData(mapOf("b1" to 100L), emptyList()), ctx, today)!!.note)
         assertEquals(listOf("spending", "income", "networth", "balance"), overviewModel(report, ctx)!!.cards.map { it.report })
         assertNull(overviewModel(data(emptyList()), ctx))
-        assertEquals("Nothing earned or spent in these months.", incomeLead(listOf(month("2026-10"))))
-        assertEquals("On average, you're spending about what you make.", incomeLead(listOf(month("2026-10", income = 1000, spending = 990))))
-        assertEquals("On average, you're spending less than you make.", incomeLead(listOf(month("2026-10", income = 1000, spending = 500))))
+        assertEquals("Nothing earned or spent in these months.", incomeLead("nothing"))
+        assertEquals("On average, you're spending about what you make.", incomeLead("about"))
+        assertEquals("On average, you're spending less than you make.", incomeLead("spendingLess"))
     }
 
     @Test fun sixReportsHoldTheReportsThereWereAsViews() {
         assertEquals(listOf("spending", "income", "networth", "balance", "investments", "forecast"), ReportPlaces.map { it.id })
         assertEquals(listOf(4, 3, 2, 1, 3, 2), ReportPlaces.map { it.views.size })
         assertEquals(15, ReportPlaces.flatMap { it.views }.toSet().size)
-        // Investments is there only with holdings.
-        assertEquals(listOf("spending", "income", "networth", "balance", "forecast"), shownReports(false).map { it.id })
-        assertEquals(ReportPlaces, shownReports(true))
         // A report opens on its first view, and afterwards on the one it was last on.
         assertEquals(listOf("categories", "incomeExpense", "networth", "balance", "performance", "forecast"), ReportPlaces.map { viewToOpen(it.id, "") })
         val saved = rememberView(rememberView(rememberView("", "payees"), "cashflow"), "calendar")
@@ -786,16 +862,69 @@ class ReportMathTest {
 
     @Test fun chartAccountsTakeTheFirstFreeSlot() {
         val ctx = parseReportBudget(budget(accounts = (1..9).map { account("a$it", "A$it", "cash") }), today)
-        val report = data(listOf(month("2026-10", accounts = (1..9).associate { "a$it" to it * 100L })))
-        val eligible = balanceAccounts(report, ctx, emptySet())
+        val balances = (1..9).associate { "a$it" to it * 100L }
+        // A closed account that held nothing all through the range is idle: it isn't offered.
+        val ranges = balances.map { (id, n) -> AccountRange(id, 0, n, n, n, n) } + AccountRange("gone", 0, 0, 0, 0, 0, idle = true)
+        val report = data(listOf(month("2026-10", accounts = balances)), figures = ReportFigures(accountsRange = ranges, biggestMover = "a9"))
+        val eligible = balanceAccounts(report, ctx)
+        assertEquals(9, eligible.size)
         val chosen = defaultChartAccounts(report, eligible)
         assertEquals(mapOf("a5" to 0, "a6" to 1, "a7" to 2, "a8" to 3, "a9" to 4), chosen)
         val fewer = toggleChartAccount(chosen, eligible, "a6")
         assertEquals(mapOf("a5" to 0, "a7" to 2, "a8" to 3, "a9" to 4, "a1" to 1), toggleChartAccount(fewer, eligible, "a1"))
         val full = (1..8).associate { "a$it" to it - 1 }
         assertEquals(full, toggleChartAccount(full, eligible, "a9"))
-        val view = balancesView(report, ctx, emptySet(), null)
+        val view = balancesView(report, ctx, null)
         assertEquals("5 of 9", view.tiles[0].value)
         assertEquals(5, view.chart?.series?.size)
+        assertEquals("A9" to "+9.00 since October 2026 began", view.tiles[2].let { it.value to it.note })
+        assertEquals("Start 0.00 · Change 9.00 · Lowest 9.00 · Highest 9.00", view.rows.last().subtitle)
+    }
+
+    /** The shared A4 receipt: what `reportDetails` and `subcategoryBreakdown` give for Food (the Rust tests check them against the expected file). */
+    @Test fun a4FoodsLinesShowTheirPathsAndARowNarrowsThem() {
+        val fixture = JSONObject(javaClass.classLoader!!.getResourceAsStream("subcategories.json")!!.bufferedReader().use { it.readText() })
+        val budget = JSONObject(fixture.getJSONObject("budget").toString()).put("transactions", fixture.getJSONObject("cases").getJSONObject("A4").getJSONArray("transactions"))
+        val ctx = parseReportBudget(budget, today)
+        fun line(id: String, at: Int, account: String, payee: String, amount: Long, child: String?) = JSONObject().put("transactionId", id).put("date", "2026-10-0${at + 1}")
+            .put("accountId", account).put("categoryId", "food").put("payee", payee).put("memo", "").put("amount", amount).put("lineKey", "$id:$at")
+            .apply { child?.let { put("subcategoryId", it) } }
+        val items = listOf(line("a4-receipt", 0, "card", "Market", 4500, "sc-groceries"), line("a4-receipt", 1, "card", "Market", 500, "sc-coffee"),
+            line("a4-cash", 0, "cash", "Kiosk", 1000, null), line("a4-refund", 0, "card", "Market", -500, "sc-groceries"))
+        val all = drillFrom(drillAnswer(5500, 3, 1833, *items.toTypedArray()), "category", budget, ctx, "2026-10-01", "2026-10-31", emptySet())
+        assertEquals("55.00", all.figure)
+        assertEquals("3" to "18.33", all.count to all.average)
+        assertTrue(all.lines.any { it.detail.endsWith(subcategoryPath("Food & Drinks", "Coffee")) })
+        assertTrue(all.lines.any { it.detail.endsWith("Food & Drinks") })
+        // A row narrows the lines in the engine (`reportDrill` with the choice's selector); they show as it sends them.
+        val coffee = drillFrom(drillAnswer(500, 1, 500, items[1]), "category", budget, ctx, "2026-10-01", "2026-10-31", emptySet())
+        assertEquals(listOf("5.00", "a4-receipt"), listOf(coffee.figure, coffee.lines.single().transactionId))
+        assertEquals("-5.00", coffee.lines.single().amount)
+        // The rows as the engine answers them: plain last, archived marked, a shared name numbered.
+        val answer = JSONObject("""{"rows":[{"subcategoryId":"sc-groceries","name":"Groceries","amount":4000,"transactionCount":2,"lineCount":2},
+            {"subcategoryId":"sc-old","name":"Old label","archived":true,"amount":0,"transactionCount":1,"lineCount":2},
+            {"subcategoryId":"sc-coffee","name":"Coffee","ordinal":2,"amount":-500,"transactionCount":1,"lineCount":1},
+            {"subcategoryId":null,"amount":1000,"transactionCount":1,"lineCount":1}]}""")
+        val rows = subcategoryRows(answer, ctx)
+        assertEquals(listOf("sc-groceries", "sc-old", "sc-coffee", null), rows.map { it.id })
+        assertEquals(listOf("Groceries", "Old label", "Coffee (2)", "No subcategory"), rows.map { it.name })
+        assertEquals(listOf(false, true, false, false), rows.map { it.archived })
+        assertEquals(listOf("40.00", "0.00", "-5.00", "10.00"), rows.map { it.amount })
+        assertEquals(listOf(false, false, true, false), rows.map { it.negative })
+        // The request is the report's own scope; a choice adds its selector.
+        val request = subcategoryRequest("2026-10", "2026-10", listOf("card"), emptyList(), "food", "sc-coffee")
+        assertEquals(listOf("2026-10", "2026-10", "[\"card\"]", "[]", "food", "id", "sc-coffee"), listOf(request.getString("from"), request.getString("to"),
+            request.getJSONArray("accountIds").toString(), request.getJSONArray("categoryIds").toString(), request.getString("parentCategoryId"),
+            request.getJSONObject("subcategory").getString("mode"), request.getJSONObject("subcategory").getString("id")))
+        assertEquals(setOf("from", "to", "accountIds", "categoryIds", "parentCategoryId", "subcategory"), request.keys().asSequence().toSet())
+        assertEquals("""{"mode":"none"}""", subcategoryRequest("2026-10", "2026-10", emptyList(), emptyList(), "food", SubcategoryChoice.PLAIN).getJSONObject("subcategory").toString())
+        assertTrue(!subcategoryRequest("2026-10", "2026-10", emptyList(), emptyList(), "food").has("subcategory"))
+        // A child gone or another category's falls back to the whole category; Dining's own child is Dining's.
+        assertEquals("sc-coffee", SubcategoryChoice.current(budget, "food", "sc-coffee"))
+        assertEquals(SubcategoryChoice.ALL, SubcategoryChoice.current(budget, "food", "sc-lunch"))
+        assertEquals(SubcategoryChoice.ALL, SubcategoryChoice.current(budget, "food", "sc-gone"))
+        assertEquals(SubcategoryChoice.PLAIN, SubcategoryChoice.current(budget, "food", SubcategoryChoice.PLAIN))
+        assertTrue(SubcategoryChoice.has(budget, "food"))
+        assertTrue(!SubcategoryChoice.has(budget, "card-payment"))
     }
 }

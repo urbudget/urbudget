@@ -15,7 +15,10 @@ import { downloads, files, releases, TEAM_COOKIE } from "./releases";
 import { visits } from "./visits";
 import { usage } from "./usage";
 import { fetchAppStore, fetchAppStoreRatings, fetchPlay, fetchPlayPageRating, fetchStore, snapshotGitHub } from "./channels";
-import { cleanupSyncObjects, sync, syncActive, syncUsage } from "./sync";
+import { cleanupSyncObjects, syncActive, syncUsage } from "./sync";
+export { SyncLive } from "./sync-v2/live";
+import { notify } from "./sync-v2/live";
+import { syncV1 } from "./sync-v1";
 import { syncV2 } from "./sync-v2";
 import { maintainSyncV2, reclaimObjects } from "./sync-v2/objects";
 import { ApiError, countEvent, jsonBody, now, randomId } from "./util";
@@ -101,6 +104,7 @@ api.delete("/me", requireUser, async (c) => {
         AND EXISTS (SELECT 1 FROM account_deletions WHERE user_id = ?1 AND token = ?2)`)
         .bind(user.id, token),
     ]);
+    if (results[1].meta.changes && c.env.SYNC_LIVE_ENABLED === "1") c.executionCtx.waitUntil(notify(c.env, user.id));
     if (!results[1].meta.changes)
       throw new ApiError(409, "account_deleting", "Another account deletion attempt is in progress. Try again shortly.");
     // Deletion triggers queued every removed object durably; a cleanup outage
@@ -119,7 +123,7 @@ api.route("/billing/google/notifications", googleNotifications);
 api.route("/billing/google", googleBilling);
 api.route("/billing/apple/notifications", appleNotifications);
 api.route("/billing/apple", appleBilling);
-api.route("/sync", sync);
+api.route("/sync", syncV1);
 api.route("/releases", releases);
 api.route("/visits", visits);
 api.route("/usage", usage);
@@ -131,6 +135,7 @@ export const app = new Hono<AppEnv>();
 // public/_headers covers static files; responses made here get the same basics.
 app.use("*", async (c, next) => {
   await next();
+  if (c.res.status === 101) return;
   c.header("X-Content-Type-Options", "nosniff");
   c.header("Referrer-Policy", "strict-origin-when-cross-origin");
   c.header("Strict-Transport-Security", "max-age=63072000; includeSubDomains; preload");

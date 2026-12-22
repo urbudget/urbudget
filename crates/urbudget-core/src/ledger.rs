@@ -3,6 +3,50 @@ use crate::domain::*;
 use serde_json::{json, Value};
 use std::borrow::Cow;
 use std::collections::HashMap;
+
+/// Signed account postings of an expanded ledger entry. Clearing applies
+/// independently to each leg of a transfer.
+pub(crate) fn postings(t: &Transaction) -> impl Iterator<Item = (&str, i64, bool)> {
+    std::iter::once((t.account_id.as_str(), t.amount, t.status != Cleared::Uncleared))
+        .chain(t.transfer_account_id.as_deref().map(|id|
+            (id, -t.amount, t.transfer_status != Some(Cleared::Uncleared))))
+}
+
+// Reconciliation locks both sides independently. Include the receiving sides
+// of splits just as the account summary does, and ignore later cleared history.
+pub(crate) fn cleared_through(b: &Budget, dates: &HashMap<&str, &str>) -> HashMap<String, i64> {
+    let mut totals: HashMap<_, _> = b
+        .accounts
+        .iter()
+        .filter(|a| dates.contains_key(a.id.as_str()))
+        .map(|a| (a.id.clone(), a.opening_balance))
+        .collect();
+    for t in transactions(b) {
+        for (id, amount, cleared) in postings(&t) {
+            if cleared && dates.get(id).is_some_and(|cutoff| t.date.as_str() <= *cutoff) {
+                *totals.entry(id.to_owned()).or_default() += amount;
+            }
+        }
+    }
+    totals
+}
+
+/// Each account's reconciled balance: its opening balance and every posting reconciled on its
+/// side. A reconciliation marks these rows; they are the record of what a statement confirmed.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn reconciled(b: &Budget) -> HashMap<String, i64> {
+    let mut totals: HashMap<_, _> = b.accounts.iter().map(|a| (a.id.clone(), a.opening_balance)).collect();
+    for t in transactions(b) {
+        if t.status == Cleared::Reconciled {
+            *totals.entry(t.account_id.clone()).or_default() += t.amount;
+        }
+        if let (Some(peer), Some(Cleared::Reconciled)) = (&t.transfer_account_id, t.transfer_status) {
+            *totals.entry(peer.clone()).or_default() -= t.amount;
+        }
+    }
+    totals
+}
+
 pub const UNCATEGORIZED_CATEGORY: &str = "__uncategorized";
 
 /// A split's budget-side role. Missing categorization is not a deliberate RTA adjustment.
@@ -78,6 +122,10 @@ pub fn needs_category(b: &Budget, t: &Transaction, s: &Split) -> bool {
 pub fn split_payee<'a>(t: &'a Transaction, s: &'a Split) -> &'a str {
     s.extra.get("payee").and_then(Value::as_str).filter(|p| !p.is_empty()).unwrap_or(&t.payee)
 }
+/// A line's memo: its own when it has one, even an empty one, else the transaction's.
+pub fn split_memo<'a>(t: &'a Transaction, s: &'a Split) -> &'a str {
+    s.extra.get("memo").and_then(Value::as_str).unwrap_or(&t.memo)
+}
 pub fn parent_id(t: &Transaction) -> &str {
     t.extra.get("parentId").and_then(Value::as_str).unwrap_or(&t.id)
 }
@@ -100,12 +148,32 @@ pub fn status(s: &Split) -> Cleared {
 }
 /// Saved transactions are borrowed; only split-transfer legs are built.
 pub fn transactions(b: &Budget) -> Vec<Cow<'_, Transaction>> {
+    expand(b, |transaction, _| transaction)
+}
+/// A ledger entry, and where its splits sit in the saved record: a saved transaction's splits keep
+/// their positions, and an expanded leg's one split is the saved record's split at `first_split`.
+/// Persisted records are untouched; the position names a line only within this revision.
+pub struct Entry<'a> {
+    pub transaction: Cow<'a, Transaction>,
+    pub first_split: usize,
+}
+impl Entry<'_> {
+    /// The position, in the saved record, of this entry's split at `index`.
+    pub fn ordinal(&self, index: usize) -> usize {
+        self.first_split + index
+    }
+}
+/// `transactions`, with each entry's original split positions (`Entry`).
+pub fn entries(b: &Budget) -> Vec<Entry<'_>> {
+    expand(b, |transaction, first_split| Entry { transaction, first_split })
+}
+fn expand<'a, T>(b: &'a Budget, entry: impl Fn(Cow<'a, Transaction>, usize) -> T) -> Vec<T> {
     let mut out = Vec::with_capacity(b.transactions.len());
     // Most transactions are borrowed, so build the account index only if expansion needs it.
     let mut accounts: Option<HashMap<&str, bool>> = None;
     for t in &b.transactions {
         if !t.splits.iter().any(|s| transfer(s).is_some()) {
-            out.push(Cow::Borrowed(t));
+            out.push(entry(Cow::Borrowed(t), 0));
             continue;
         }
         let accounts = accounts.get_or_insert_with(|| b.accounts.iter()
@@ -136,19 +204,19 @@ pub fn transactions(b: &Budget) -> Vec<Cow<'_, Transaction>> {
             extra.insert("transferSource".into(),
                 s.extra.get("transferSource").cloned().unwrap_or(Value::Null));
             // Construct only this leg: cloning the parent would copy all S splits S times.
-            out.push(Cow::Owned(Transaction {
+            out.push(entry(Cow::Owned(Transaction {
                 id: format!("{}:leg:{i}", t.id),
                 date: t.date.clone(),
                 account_id: t.account_id.clone(),
                 payee: split_payee(t, s).into(),
-                memo: s.extra.get("memo").and_then(Value::as_str).unwrap_or(&t.memo).into(),
+                memo: split_memo(t, s).into(),
                 amount: s.amount,
                 status: t.status,
                 splits,
                 transfer_account_id: peer.map(String::from),
                 transfer_status: peer.map(|_| status(s)),
                 extra,
-            }));
+            }), i));
         }
     }
     out
@@ -191,6 +259,37 @@ mod tests {
         assert_eq!(payment.extra["transferSource"], json!({"id":"destination"}));
         assert!(payment.splits.is_empty());
         assert_eq!(b, before, "expansion must never alter stored transactions or metadata");
+    }
+    #[test]
+    fn entries_carry_each_splits_position_in_the_saved_record_without_changing_it() {
+        let mut b = sample();
+        b.transactions.push(purchase());
+        let mut t = purchase();
+        t.id = "split".into();
+        t.account_id = "cash".into();
+        t.splits = serde_json::from_value(json!([
+            {"categoryId":null, "amount":-2000, "transferAccountId":"card"},
+            {"categoryId":"food", "amount":-3000, "subcategoryId":"sc-coffee"},
+            {"categoryId":"food", "amount":-1000}
+        ])).unwrap();
+        // A leg-shaped id and provider metadata on a saved record name nothing.
+        t.extra.insert("parentId".into(), json!("other"));
+        b.transactions.push(t);
+        let before = b.clone();
+        let entries = entries(&b);
+        let plain = transactions(&b);
+        assert_eq!(entries.len(), plain.len());
+        for (entry, leg) in entries.iter().zip(&plain) {
+            assert_eq!(*entry.transaction, **leg, "entries are the same ledger as transactions");
+        }
+        let at = |i: usize| (entries[i].transaction.id.as_str(), entries[i].first_split, entries[i].ordinal(0));
+        assert_eq!(at(0), ("tx", 0, 0));
+        assert_eq!(at(1), ("split:leg:0", 0, 0));
+        assert_eq!(at(2), ("split:leg:1", 1, 1));
+        assert_eq!(at(3), ("split:leg:2", 2, 2));
+        assert_eq!(entries[2].transaction.splits[0].extra["subcategoryId"], json!("sc-coffee"));
+        assert_eq!(saved_id(&entries[3].transaction), "split");
+        assert_eq!(b, before, "positions are carried beside the entries, never written into records");
     }
     #[test]
     fn needs_category_follows_the_budget_side_and_unassigned_on_purpose() {

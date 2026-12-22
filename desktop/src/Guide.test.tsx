@@ -40,6 +40,8 @@ const learnContent: Learn = {
   ],
   tours: [{ page: "transactions", title: "Tour of Transactions", stops: [{ id: "add", text: "Add what you spend here." }] }],
   forms: [],
+  // The engine's list for the page (guide/content.rs PAGE_HELP): shown in its order, only the ids Learn has.
+  pageHelp: [{ page: "transactions", lessons: ["adding", "importing"], terms: ["payee", "memo", "split", "cleared", "transfer"] }],
   tasks: [
     { id: "cardBuy", title: "Buy dinner by card", hint: "Add a purchase on the card.", done: "Dining out went down." },
     { id: "cardPay", title: "Pay the card", hint: "Add a transfer.", done: "The payment category went down." },
@@ -72,7 +74,7 @@ vi.mock("./cloud", async (original) => {
 import { api } from "./bridge";
 import { cloud } from "./cloud";
 import { GuideHost, GuideRows, GuideTipCard } from "./Guide";
-import { addToList, checkinReturn, fillPhrase, fillTip, GuideActionsContext, guideList, markSeen, movedBetweenCategories, tipsSeen, openCheckin, openExplain, openLearn, openPageHelp, practice, seenTips, startTour, TOUR_STOPS, type GuideActions, type Journey, type Learn, type Tip } from "./guideState";
+import { addToList, checkinReturn, fillPhrase, GuideActionsContext, guideList, markSeen, movedBetweenCategories, tipsSeen, openCheckin, openExplain, openLearn, openPageHelp, practice, seenTips, startTour, TOUR_STOPS, type GuideActions, type Journey, type Learn, type Tip } from "./guideState";
 import { JourneyCard, PracticeBar } from "./GuideHabit";
 import { LearnPage } from "./GuideLearn";
 import { money } from "./format";
@@ -106,7 +108,7 @@ afterEach(() => {
 });
 
 it("fills a tip's amount and month in, the amount marked to stand out", () => {
-  expect(fillTip("It's {month}. {amount} is waiting.", "$40.00", "December")).toEqual([
+  expect(fillPhrase({ text: "It's {month}. {amount} is waiting.", amounts: [0], months: ["-"] }, () => "$40.00", () => "December")).toEqual([
     { text: "It's ", bold: false },
     { text: "December", bold: false },
     { text: ". ", bold: false },
@@ -388,7 +390,7 @@ it("Try it makes the practice budget, keeps it apart, and opens it on the task",
   fireEvent.click(within(dialog).getByRole("button", { name: "Try it" }));
   await vi.waitFor(() => expect(a.openBudget).toHaveBeenCalledWith("practice-1"));
   // Local only: never synced.
-  expect(api.createBudget).toHaveBeenCalledWith(practiceBudget, undefined, true);
+  expect(api.createBudget).toHaveBeenCalledWith(practiceBudget, true);
   expect(practice.id()).toBe("practice-1");
   expect(practice.from()).toBe("mine");
   expect(practice.task()).toBe("cardBuy");

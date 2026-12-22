@@ -3,7 +3,7 @@ use crate::{domain::*, engine};
 use chrono::{Months, NaiveDate};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
-fn assign(b: &mut Budget, month: &str, id: &str, amount: i64) {
+pub(crate) fn assign(b: &mut Budget, month: &str, id: &str, amount: i64) {
     if let Some(a) = b
         .assignments
         .iter_mut()
@@ -19,7 +19,7 @@ fn assign(b: &mut Budget, month: &str, id: &str, amount: i64) {
     }
 }
 /// Each category's Assigned in `month`, to tell afterwards what an action changed.
-fn assigned_in(b: &Budget, month: &str) -> HashMap<String, i64> {
+pub(crate) fn assigned_in(b: &Budget, month: &str) -> HashMap<String, i64> {
     b.assignments
         .iter()
         .filter(|a| a.month == month)
@@ -37,7 +37,12 @@ fn movement(
     kind: &str,
     detail: Option<&str>,
     before: &HashMap<String, i64>,
+    approval: Option<Value>,
 ) {
+    movement_at(b, month, description, kind, detail, before, approval, &chrono::Utc::now().to_rfc3339())
+}
+
+pub(crate) fn movement_changes(b: &Budget, month: &str, before: &HashMap<String, i64>) -> Vec<Value> {
     let after = assigned_in(b, month);
     let ids: HashSet<&String> = before.keys().chain(after.keys()).collect();
     let mut changes: Vec<(String, i64)> = ids
@@ -53,14 +58,51 @@ fn movement(
         .into_iter()
         .map(|(id, amount)| json!({"categoryId":id,"amount":amount}))
         .collect();
-    let mut row = json!({"at":chrono::Utc::now().to_rfc3339(),"month":month,"description":description,"kind":kind,"changes":changes});
+    changes
+}
+
+fn movement_at(
+    b: &mut Budget, month: &str, description: String, kind: &str,
+    detail: Option<&str>, before: &HashMap<String, i64>, approval: Option<Value>, at: &str,
+) {
+    let changes = movement_changes(b, month, before);
+    let mut row = json!({"at":at,"month":month,"description":description,"kind":kind,"changes":changes});
     if let Some(detail) = detail {
         row["detail"] = json!(detail);
     }
+    if let Some(approval) = approval {
+        row["approval"] = approval;
+    }
+    // A movement and its original approval travel together in the month's history.
+    // Compute once at creation, never from a client-supplied ID during a later merge.
     let v = b.extra.entry("moneyMoves").or_insert(json!([]));
     if let Some(rows) = v.as_array_mut() {
+        // Replaying an approved preview generates a new timestamp. Its identity
+        // depends only on the prior history and the financial facts.
+        row["operationId"] = json!(crate::financial::operation_id(&json!([
+            rows.len(), month, kind, before.iter().collect::<BTreeMap<_,_>>(),
+            row["changes"], row["approval"]
+        ])));
+        // Independent identical moves are separate instructions. A retry
+        // reuses the persisted command and history ID.
+        if kind == "move" { row["operationId"] = json!(crate::budgets::new_id()); }
         rows.push(row);
     }
+}
+/// Moves a deleted category's assignments to its replacement (or drops them for Unassigned),
+/// logging each month's change (`category_replace`).
+pub(crate) fn merge_assignments(b: &mut Budget, id: &str, replacement: Option<&str>, source_name: &str, at: &str) -> Result<(), String> {
+    let removed: Vec<_> = b.assignments.iter().filter(|a| a.category_id == id).cloned().collect();
+    let before: Vec<_> = removed.iter().map(|a| (a.month.clone(), assigned_in(b, &a.month))).collect();
+    b.assignments.retain(|a| a.category_id != id);
+    if let Some(replacement) = replacement {
+        for mut assignment in removed {
+            if let Some(existing) = b.assignments.iter_mut().find(|a| a.category_id == replacement && a.month == assignment.month) { existing.amount = existing.amount.checked_add(assignment.amount).ok_or_else(|| t!("Merged assignments exceed the supported range."))?; for (key,value) in assignment.extra { existing.extra.entry(key).or_insert(value); } }
+            else { assignment.category_id = replacement.into(); b.assignments.push(assignment); }
+        }
+    }
+    for (month, before) in before { movement_at(b, &month, format!("Moved history from {source_name}"), "merge", Some(source_name), &before, None, at); }
+    Ok(())
 }
 fn strarg<'a>(v: &'a Value, k: &str) -> Result<&'a str, String> {
     v[k].as_str().ok_or(format!("Missing {k}"))
@@ -109,51 +151,13 @@ fn auto_assign_plan(
         return underfunded_plan(b, month, selected, limit, history);
     }
     let mut plan = vec![];
-    let assignment_index = crate::targets::AssignmentIndex::new(b);
     for c in b.categories.iter().filter(|c| selected.contains(c.id.as_str())) {
         let s = row(summary, &c.id)?;
         let value = match mode {
             "underfunded" => s.assigned + s.needed.max((-s.available).max(0)),
             "resetAssigned" => 0,
             "resetAvailable" => s.assigned - s.available,
-            "reduceOverfunding" => {
-                let explicit = c.target > 0 || c.extra.get("goal").is_some_and(|g| !g.is_null());
-                if c.payment_account().is_some() && !explicit {
-                    // Without a target a card payment needs what its card owes (the engine's
-                    // target_funding_required) and its scheduled payments, as in YNAB.
-                    let keep = s.target_funding_required.max(s.upcoming).max(0);
-                    s.assigned - (s.available - keep).max(0)
-                } else if c.target == 0 || c.payment_account().is_some() {
-                    s.assigned
-                } else {
-                    // Solve for the smallest assignment meeting the same goal and scheduled obligations.
-                    let mut low = 0;
-                    let mut high = s.assigned.max(0);
-                    let mut unsnoozed = c.clone();
-                    if let Some(g) = unsnoozed
-                        .extra
-                        .get_mut("goal")
-                        .and_then(Value::as_object_mut)
-                    {
-                        g.remove("goal_snoozed_at");
-                    }
-                    while low < high {
-                        let mid = (low + high) / 2;
-                        let available = s.available - s.assigned + mid;
-                        let needed = crate::targets::needed_indexed(
-                            &b, &unsnoozed, month, mid, available, s.carried, &history, &assignment_index,
-                        )
-                        .max(s.upcoming - available)
-                        .max(-available);
-                        if needed > 0 {
-                            low = mid + 1
-                        } else {
-                            high = mid
-                        }
-                    }
-                    s.assigned - (s.assigned - low).max(0).min(s.available.max(0))
-                }
-            }
+            "reduceOverfunding" => s.assigned - s.removable_surplus,
             // A card payment category's activity is payments and moved reserves, not spending,
             // so YNAB's spending options leave it out.
             "spentLastMonth" | "averageSpent" if c.payment_account().is_some() => s.assigned,
@@ -197,6 +201,25 @@ fn auto_assign_plan(
         };
         plan.push((c.id.clone(), value));
     }
+    // Resetting a category's card spending changes what its card's payment category holds (card
+    // purchases a category covers move there): reset the payment categories from the figures after
+    // the others, so one pass leaves every selected Available at 0.
+    if mode == "resetAvailable" {
+        let card = |id: &str| b.categories.iter().any(|c| c.id == id && c.payment_account().is_some());
+        if plan.iter().any(|(id, _)| card(id)) {
+            let mut working = b.clone();
+            for (id, n) in plan.iter().filter(|(id, _)| !card(id)) {
+                assign(&mut working, month, id, *n);
+            }
+            let after = engine::calculate(&working, month)?;
+            for (id, n) in plan.iter_mut().filter(|(id, _)| card(id)) {
+                let r = row(&after, id)?;
+                *n = r.assigned - r.available;
+            }
+            // The cards after the categories they pay for, in the order they're worked out.
+            plan.sort_by_key(|(id, _)| card(id));
+        }
+    }
     Ok(plan)
 }
 /// Global Underfunded funds overspending, dated obligations, end-of-month targets,
@@ -210,7 +233,10 @@ fn underfunded_plan(
     history: &BTreeMap<String, Summary>,
 ) -> Result<Vec<(String, i64)>, String> {
     struct Request { category: usize, stage: u8, due: String, amount: i64 }
-    let chosen: Vec<&Category> = b.categories.iter().filter(|c| selected.contains(c.id.as_str())).collect();
+    // Each category's target in this month: the base, or a change from a later month.
+    let versions: Vec<std::borrow::Cow<Category>> = b.categories.iter().filter(|c| selected.contains(c.id.as_str()))
+        .map(|c| crate::targets::for_month(c, month)).collect();
+    let chosen: Vec<&Category> = versions.iter().map(|c| &**c).collect();
     let first = engine::calculate(b, month)?;
     let capacity = engine::assignment_capacity(b, month, &first);
     let schedules = crate::schedules::upcoming_details(b, month)?;
@@ -218,7 +244,7 @@ fn underfunded_plan(
     let as_of = b.extra.get("calculationAsOfMonth").and_then(Value::as_str).map(String::from)
         .unwrap_or_else(|| chrono::Local::now().format("%Y-%m").to_string());
     let target_need = |c: &Category, r: &CategorySummary| crate::targets::needed_indexed_at(
-        c, month, r.assigned, r.available, r.carried, history, &assignments, &as_of);
+        c, month, r.assigned, crate::targets::target_balance(c, r.available, r.earlier_scheduled), r.carried, history, &assignments, &as_of);
     let target_priority = |c: &Category| {
         let due = crate::targets::due_date(c, month);
         let goal = c.extra.get("goal");
@@ -232,12 +258,30 @@ fn underfunded_plan(
     };
     let mut requests = vec![];
     let mut payment_requests = vec![];
+    let mut extras = vec![];
     for (index, c) in chosen.iter().enumerate() {
         let r = row(&first, &c.id)?;
+        let first = schedules.get(&c.id).map(|s| s.first_due.as_str());
+        if let Some((checkpoints, whole)) = crate::funding::underfunded_requests(r, first).filter(|_| limit) {
+            // Linked loans only: stage 0 is the deficit alone and the category stays in later
+            // stages; minimums, scheduled payments and the category's other bills go by due date;
+            // the voluntary extra waits for the pass after card payments, so it never jumps ahead
+            // of a bill (funding.rs).
+            for (stage, due, amount) in checkpoints {
+                requests.push(Request { category: index, stage, due, amount });
+            }
+            extras.push((index, whole));
+            continue;
+        }
         if c.payment_account().is_some() {
             if !limit {
                 payment_requests.push(Request { category: index, stage: 0, due: String::new(), amount: 0 });
                 continue;
+            }
+            if r.available < 0 {
+                // A card paid past what its payment category holds is overspending like any
+                // other: covered first, before bills and saving for later.
+                requests.push(Request { category: index, stage: 0, due: String::new(), amount: -r.available });
             }
             if let Some(scheduled) = schedules.get(&c.id) {
                 payment_requests.push(Request { category: index, stage: 4, due: scheduled.first_due.clone(), amount: 0 });
@@ -252,7 +296,8 @@ fn underfunded_plan(
             continue;
         }
         let target = if crate::targets::undated_balance(c) { 0 } else { target_need(c, r) };
-        let scheduled = (r.upcoming - r.available).max(0);
+        // Earlier months' bills not entered yet come out of the carry first (engine.rs).
+        let scheduled = (r.upcoming + r.earlier_scheduled - r.available).max(0);
         if r.available < 0 {
             // Overspending gets the category's entire target and scheduled shortfall
             // before other categories, rather than only its first weekly installment.
@@ -260,10 +305,16 @@ fn underfunded_plan(
                 amount: target.max(scheduled).max(-r.available) });
             continue;
         }
-        if let Some(due) = schedules.get(&c.id).filter(|_| scheduled > 0) {
-            // Keep a category's whole monthly scheduled total together. Earliest due
-            // is our category deadline; exact YNAB tie behavior still needs a fixture.
-            requests.push(Request { category: index, stage: 1, due: due.first_due.clone(), amount: scheduled });
+        if scheduled > 0 {
+            // Only a shortfall on the earlier reservation is immediately due. The
+            // current month's cumulative request keeps its own first deadline.
+            if r.earlier_scheduled > r.available {
+                requests.push(Request { category: index, stage: 1, due: format!("{month}-01"),
+                    amount: r.earlier_scheduled - r.available });
+            }
+            if let Some(due) = schedules.get(&c.id).map(|s| s.first_due.clone()) {
+                requests.push(Request { category: index, stage: 1, due, amount: scheduled });
+            }
         }
         if let Some(checkpoints) = crate::targets::weekly_funding_checkpoints(c, month, r.assigned, r.carried, &as_of) {
             for (due, amount) in checkpoints {
@@ -274,11 +325,28 @@ fn underfunded_plan(
             requests.push(Request { category: index, stage, due, amount: target });
         }
     }
-    requests.sort_by(|a, b| (a.stage, &a.due, a.category).cmp(&(b.stage, &b.due, b.category)));
+    // Within overspending, cover purchases before their payments. The reserve
+    // released by these purchases can settle some or all of a negative payment.
+    requests.sort_by(|a, b| {
+        let priority = |r: &Request| (r.stage, chosen[r.category].payment_account().is_some());
+        (priority(a), &a.due, a.category).cmp(&(priority(b), &b.due, b.category))
+    });
+    let mut after_purchases = None;
     let mut increases = vec![0; chosen.len()];
     let mut given = 0;
     for request in requests {
-        let mut n = (request.amount - increases[request.category]).max(0);
+        let c = chosen[request.category];
+        let amount = if request.stage == 0 && c.payment_account().is_some() {
+            let current = if let Some(ref current) = after_purchases { current } else {
+                let mut working = b.clone();
+                for (i, category) in chosen.iter().enumerate().filter(|(i, _)| increases[*i] > 0) {
+                    assign(&mut working, month, &category.id, row(&first, &category.id)?.assigned + increases[i]);
+                }
+                after_purchases.insert(engine::calculate(&working, month)?)
+            };
+            -row(current, &c.id)?.available
+        } else { request.amount };
+        let mut n = (amount - increases[request.category]).max(0);
         if limit { n = n.min((capacity - given).max(0)); }
         given += n;
         increases[request.category] += n;
@@ -287,10 +355,15 @@ fn underfunded_plan(
     for (index, c) in chosen.iter().enumerate().filter(|(_, c)| c.payment_account().is_none()) {
         plan.push((c.id.clone(), row(&first, &c.id)?.assigned + increases[index]));
     }
+    // What can still be assigned safely, for linked loans' voluntary extras at the end.
+    let mut room = (capacity - given).max(0);
     if !payment_requests.is_empty() {
         let mut working = b.clone();
         for (id, n) in &plan {
             assign(&mut working, month, id, *n);
+        }
+        for (index, c) in chosen.iter().enumerate().filter(|(i, c)| c.payment_account().is_some() && increases[*i] > 0) {
+            assign(&mut working, month, &c.id, row(&first, &c.id)?.assigned + increases[index]);
         }
         payment_requests.sort_by(|a, b| (a.stage, &a.due, a.category).cmp(&(b.stage, &b.due, b.category)));
         for request in payment_requests {
@@ -300,14 +373,18 @@ fn underfunded_plan(
             let current = engine::calculate(&working, month)?;
             let r = row(&current, &c.id)?;
             let mut n = match request.stage {
-                4 => (r.upcoming - r.available).max(0),
+                4 => (r.upcoming + r.earlier_scheduled - r.available).max(0),
                 5 => (if crate::targets::undated_balance(c) { 0 } else {
-                    crate::targets::needed_indexed(&working, c, month, r.assigned, r.available, r.carried,
+                    crate::targets::needed_indexed(&working, c, month, r.assigned, crate::targets::target_balance(c, r.available, r.earlier_scheduled), r.carried,
                         history, &crate::targets::AssignmentIndex::new(&working))
                 }).max(-r.available).max(0),
                 _ => r.needed.max(-r.available).max(0),
             };
-            if limit { n = n.min(engine::assignment_capacity(&working, month, &current)); }
+            if limit {
+                let now = engine::assignment_capacity(&working, month, &current);
+                n = n.min(now);
+                room = (now - n).max(0);
+            }
             assign(&mut working, month, &c.id, r.assigned + n);
         }
         // Each category appears once in previews and money-movement records even if
@@ -317,6 +394,15 @@ fn underfunded_plan(
                 .map(|a| a.amount).unwrap_or(0);
             plan.push((c.id.clone(), amount));
         }
+    }
+    // Linked loans' voluntary extras come last, after card payments, from what is left.
+    for (index, whole) in extras {
+        let id = &chosen[index].id;
+        let start = row(&first, id)?.assigned;
+        let Some(entry) = plan.iter_mut().find(|(c, _)| c == id) else { continue };
+        let n = (whole - (entry.1 - start)).max(0).min(room);
+        room -= n;
+        entry.1 += n;
     }
     Ok(plan)
 }
@@ -357,21 +443,121 @@ pub fn auto_assign_preview(
         })
         .collect())
 }
-pub fn apply(mut b: Budget, action: &Value) -> Result<Budget, String> {
+/// Runs a budget action. Choices of a subcategory it leaves behind are checked against the ones
+/// before it, and children it carried into a category or line where they no longer hold are
+/// cleared (`subcategories::settle`).
+pub fn apply(b: Budget, action: &Value) -> Result<Budget, String> {
+    record(b, action, &mut Default::default())
+}
+
+pub(crate) fn record(b: Budget, action: &Value, writes: &mut crate::commands::CommandWrites) -> Result<Budget, String> {
+    let touched = crate::subcategories::Touched::all();
+    let before = crate::subcategories::Before::capture(&b, &touched);
+    let mut b = run(b, action, writes)?;
+    crate::subcategories::settle(&before, &mut b, &touched)?;
+    Ok(b)
+}
+// A workflow cannot be added to the command handler without declaring
+// its writer family. Both matches are exhaustive over the same input.
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Workflow {
+    CreateSubcategory,
+    RenameSubcategory,
+    SetSubcategoryArchived,
+    AssignAmount,
+    SetBudgetPlanning,
+    SetForecast,
+    SetExpectedIncome,
+    SetForecastTreatment,
+    SetTarget,
+    RemoveTarget,
+    SetTargetChange,
+    RemoveTargetChange,
+    SetReconciledProtection,
+    OrganizeCategory,
+    ArrangeCategories,
+    RenameGroup,
+    AddGroup,
+    DeleteGroup,
+    MoveAccount,
+    SetBudgetSettings,
+    SetBankLink,
+    UnlinkBank,
+    UnlinkHoldings,
+    DeleteCategory,
+    SaveCategory,
+    SaveSchedule,
+    ChangeSchedule,
+    SetSchedulePaused,
+    DeleteSchedule,
+    AutoAssign,
+    MoveMoney,
+    RenamePayee,
+    SavePayee,
+    ReorderPayeeRule,
+    ReapplyPayeeRules,
+    SavePayeeRule,
+    DeletePayeeRule,
+    Bulk,
+}
+
+impl Workflow {
+    fn writer(self) -> crate::commands::CommandWrites {
+        use crate::commands::CommandWrites as W;
+        use Workflow::*;
+        match self {
+            AssignAmount | AutoAssign | MoveMoney => W::Funding(Vec::new()),
+            CreateSubcategory
+            | RenameSubcategory
+            | SetSubcategoryArchived
+            | OrganizeCategory
+            | ArrangeCategories
+            | RenameGroup
+            | AddGroup
+            | DeleteGroup
+            | SaveCategory => W::Categories,
+            SetTarget | RemoveTarget | SetTargetChange | RemoveTargetChange | SetForecast
+            | SetExpectedIncome | SetBudgetPlanning | SetForecastTreatment => W::Planning,
+            MoveAccount | SetReconciledProtection | SetBankLink | UnlinkBank | UnlinkHoldings => {
+                W::Account
+            }
+            SaveSchedule | ChangeSchedule | SetSchedulePaused | DeleteSchedule => W::Schedule,
+            RenamePayee | SavePayee | ReorderPayeeRule | ReapplyPayeeRules | SavePayeeRule
+            | DeletePayeeRule => W::Payees,
+            SetBudgetSettings => W::Settings,
+            Bulk => W::Posting,
+            // The command must supply the actual replacement request.
+            DeleteCategory => W::Unclassified,
+        }
+    }
+}
+
+fn run(mut b: Budget, action: &Value, writes: &mut crate::commands::CommandWrites) -> Result<Budget, String> {
+    use crate::commands::Funding;
     validate(&b)?;
-    match strarg(action, "type")? {
-        "assignAmount" => {
+    let kind: Workflow = serde_json::from_value(json!(strarg(action, "type")?))
+        .map_err(|_| t!("Unknown operation"))?;
+    *writes = kind.writer();
+    match kind {
+        Workflow::CreateSubcategory => crate::subcategories::create(&mut b, action)?,
+        Workflow::RenameSubcategory => crate::subcategories::rename(&mut b, action)?,
+        Workflow::SetSubcategoryArchived => crate::subcategories::set_archived(&mut b, action)?,
+        Workflow::AssignAmount => {
             let month = strarg(action, "month")?; let id = strarg(action, "categoryId")?;
             if !valid_month(month) || !b.categories.iter().any(|c| c.id == id) { return Err(t!("Choose a valid category and month.")); }
             let amount = action["amount"].as_i64().ok_or_else(|| t!("Enter an assigned amount."))?;
             let before = assigned_in(&b, month);
             assign(&mut b, month, id, amount);
+            writes.fund(Funding::Set { month: month.into(), category: id.into(), amount })?;
+            // Each change is a move of its own: a move rewritten after it synced would no longer extend
+            // the history the devices share, and sync would keep one device's month whole.
             if before.get(id).copied().unwrap_or_default() != amount {
                 let name = b.categories.iter().find(|c| c.id == id).unwrap().name.clone();
-                movement(&mut b, month, format!("Updated assigned amount for {name}"), "assign", None, &before);
+                movement(&mut b, month, format!("Updated assigned amount for {name}"), "assign", None, &before, None);
             }
         }
-        "setBudgetPlanning" => {
+        Workflow::SetBudgetPlanning => {
             let month = strarg(action, "month")?;
             if !valid_month(month) { return Err(t!("Choose a valid month.")); }
             let note = strarg(action, "note")?;
@@ -383,7 +569,7 @@ pub fn apply(mut b: Budget, action: &Value) -> Result<Budget, String> {
         }
         // What the Forecast assumes: everyday spending a month, the income expected each month and
         // the day it comes. Only the ones given change; null clears one.
-        "setForecast" => {
+        Workflow::SetForecast => {
             for (key, field) in [("everyday", "forecastEveryday"), ("expectedIncome", "expectedIncome"), ("payday", "payday")] {
                 match action.get(key) {
                     None => {}
@@ -392,7 +578,17 @@ pub fn apply(mut b: Budget, action: &Value) -> Result<Budget, String> {
                 }
             }
         }
-        "organizeCategory" => {
+        // The income expected each month, or from a later month on (ahead.rs).
+        Workflow::SetExpectedIncome => crate::ahead::set_expected_income(&mut b, action)?,
+        // How the Forecast counts a category's target (forecast_treatment.rs).
+        Workflow::SetForecastTreatment => crate::forecast_treatment::set(&mut b, action)?,
+        // A category's target from a later month on (target_changes.rs, Request 59).
+        Workflow::SetTarget => crate::target_changes::set_base(&mut b, action, false)?,
+        Workflow::RemoveTarget => crate::target_changes::set_base(&mut b, action, true)?,
+        Workflow::SetTargetChange => crate::target_changes::set(&mut b, action)?,
+        Workflow::RemoveTargetChange => crate::target_changes::remove(&mut b, action)?,
+        Workflow::SetReconciledProtection => crate::reconciled::apply_action(&mut b, action)?,
+        Workflow::OrganizeCategory => {
             let id = strarg(action, "id")?;
             let group = strarg(action, "group")?.trim();
             if group.is_empty() || group.len() > 200 { return Err(t!("Enter a category group name.")); }
@@ -419,7 +615,7 @@ pub fn apply(mut b: Budget, action: &Value) -> Result<Budget, String> {
         // order with its categories in theirs. A category it doesn't list (a hidden one, or one
         // another device added meanwhile) keeps its group and stays after the one it followed; a
         // group it doesn't list keeps its place after the listed ones.
-        "arrangeCategories" => {
+        Workflow::ArrangeCategories => {
             let listed = action["groups"].as_array().ok_or_else(|| t!("Choose how to arrange the categories."))?;
             let mut names: Vec<String> = Vec::new();
             let mut placed: Vec<String> = Vec::new();
@@ -428,6 +624,7 @@ pub fn apply(mut b: Budget, action: &Value) -> Result<Budget, String> {
                 let name = group["name"].as_str().unwrap_or_default().trim();
                 if name.is_empty() || name.len() > 200 { return Err(t!("Enter a category group name.")); }
                 if names.iter().any(|n| n == name) { return Err(t!("Two groups have the same name.")); }
+                if !b.categories.iter().any(|c| c.group == name) { refuse_reserved_group(name)?; }
                 names.push(name.into());
                 for id in group["categories"].as_array().into_iter().flatten().filter_map(Value::as_str) {
                     let Some(category) = b.categories.iter_mut().find(|c| c.id == id) else { continue };
@@ -450,46 +647,102 @@ pub fn apply(mut b: Budget, action: &Value) -> Result<Budget, String> {
             for g in previous.chain(b.categories.iter().map(|c| c.group.clone())) { if !groups.contains(&g) { groups.push(g); } }
             b.extra.insert("groupOrder".into(), json!(groups));
         }
-        "renameGroup" => {
+        Workflow::RenameGroup => {
             let from = strarg(action, "from")?;
             let to = strarg(action, "to")?.trim();
             if to.is_empty() || to.len() > 200 { return Err(t!("Enter a group name.")); }
+            // A group that has the hidden categories' name already can keep it.
+            if to != from { refuse_reserved_group(to)?; }
             for c in &mut b.categories { if c.group == from { c.group = to.into(); } }
             let mut groups: Vec<String> = b.extra.get("groupOrder").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(|g| if g == from { to.to_owned() } else { g.to_owned() }).collect();
             for c in &b.categories { if !groups.contains(&c.group) { groups.push(c.group.clone()); } }
             let mut seen = HashSet::new(); groups.retain(|g| seen.insert(g.clone()));
             b.extra.insert("groupOrder".into(), json!(groups));
         }
-        "deleteCategory" => {
-            let id = strarg(action, "id")?;
-            let replacement = action["replacement"].as_str().filter(|id| *id != "__rta");
-            let category = b.categories.iter().find(|c| c.id == id).ok_or_else(|| t!("Category not found."))?;
-            if category.payment_account().is_some() { return Err(t!("Credit payment categories belong to their accounts and cannot be deleted.")); }
-            if replacement == Some(id) || replacement.is_some_and(|r| !b.categories.iter().any(|c| c.id == r && c.payment_account().is_none())) { return Err(t!("Choose another ordinary category or Ready to assign.")); }
-            for transaction in &mut b.transactions {
-                for split in &mut transaction.splits { if split.category_id.as_deref() == Some(id) { split.category_id = replacement.map(str::to_owned); split.extra.insert("unassigned".into(), json!(replacement.is_none())); } }
-            }
-            for schedule in b.extra.get_mut("schedules").and_then(Value::as_array_mut).into_iter().flatten() {
-                for split in schedule["transaction"]["splits"].as_array_mut().into_iter().flatten() { if split["categoryId"] == id { split["categoryId"] = json!(replacement); split["unassigned"] = json!(replacement.is_none()); } }
-            }
-            for collection in ["payees", "payeeRules", "loans"] {
-                for record in b.extra.get_mut(collection).and_then(Value::as_array_mut).into_iter().flatten() { if record["categoryId"] == id { record["categoryId"] = if collection == "loans" { json!(replacement.unwrap_or("")) } else { json!(replacement) }; } }
-            }
-            let source_name = category.name.clone();
-            let removed: Vec<_> = b.assignments.iter().filter(|a| a.category_id == id).cloned().collect();
-            let before: Vec<_> = removed.iter().map(|a| (a.month.clone(), assigned_in(&b, &a.month))).collect();
-            b.assignments.retain(|a| a.category_id != id);
-            if let Some(replacement) = replacement {
-                for mut assignment in removed {
-                    if let Some(existing) = b.assignments.iter_mut().find(|a| a.category_id == replacement && a.month == assignment.month) { existing.amount = existing.amount.checked_add(assignment.amount).ok_or_else(|| t!("Merged assignments exceed the supported range."))?; for (key,value) in assignment.extra { existing.extra.entry(key).or_insert(value); } }
-                    else { assignment.category_id = replacement.into(); b.assignments.push(assignment); }
-                }
-            }
-            b.categories.retain(|c| c.id != id);
-            if let Some(order) = b.extra.get_mut("categoryOrder").and_then(Value::as_array_mut) { order.retain(|v| v != id); }
-            for (month, before) in before { movement(&mut b, &month, format!("Moved history from {source_name}"), "merge", Some(&source_name), &before); }
+        // A new, empty group, last in the order, waiting for its first category.
+        Workflow::AddGroup => {
+            let name = strarg(action, "name")?.trim();
+            if name.is_empty() || name.len() > 200 { return Err(t!("Enter a group name.")); }
+            refuse_reserved_group(name)?;
+            let mut groups = full_group_order(&b);
+            if groups.iter().any(|g| g == name) { return Err(t!("There is already a group called {name}.", name)); }
+            groups.push(name.into());
+            b.extra.insert("groupOrder".into(), json!(groups));
         }
-        "autoAssign" => {
+        // A group taken out of the order. Its categories, hidden ones too, move to `moveTo`, another
+        // group, first: none is left in a group that no longer shows. A group already gone is left so.
+        Workflow::DeleteGroup => {
+            let name = strarg(action, "name")?;
+            let mut groups = full_group_order(&b);
+            if b.categories.iter().any(|c| c.group == name) {
+                let to = action.get("moveTo").and_then(Value::as_str).map(str::trim)
+                    .filter(|to| *to != name && groups.iter().any(|g| g == to))
+                    .ok_or_else(|| t!("Choose a group to move its categories to."))?;
+                for c in &mut b.categories { if c.group == name { c.group = to.into(); } }
+            }
+            groups.retain(|g| g != name);
+            b.extra.insert("groupOrder".into(), json!(groups));
+        }
+        // An account moved next to another in its section (accounts.rs `move_account`).
+        Workflow::MoveAccount => crate::accounts::move_account(&mut b, action)?,
+        // The budget's name, currency, formats and flag names (budget_settings.rs).
+        Workflow::SetBudgetSettings => crate::budget_settings::set(&mut b, action)?,
+        // A budget account linked to a SimpleFIN account, and every budget account linked to one
+        // unlinked (budget_settings.rs).
+        Workflow::SetBankLink => crate::budget_settings::set_bank_link(&mut b, action)?,
+        Workflow::UnlinkBank => {
+            let bank = strarg(action, "bankId")?;
+            if bank.is_empty() { return Err(t!("Invalid bank identifiers")); }
+            crate::budget_settings::unlink_bank(&mut b, bank);
+        }
+        // An investment account that stops following its broker: its holdings go, its transactions stay.
+        Workflow::UnlinkHoldings => {
+            let id = strarg(action, "accountId")?;
+            if !b.accounts.iter().any(|a| a.id == id) { return Err(t!("Account not found.")); }
+            crate::investments::unlink(&mut b, id);
+        }
+        Workflow::DeleteCategory => *writes = crate::commands::CommandWrites::ReplaceCategory(crate::category_replace::delete_recorded(&mut b, action)?),
+        // A category's name, group, note and whether it's hidden, as the apps and the assistant
+        // change them: only what's given changes. A new one (name and group given) goes last in its
+        // group, and so does one moved to another group.
+        Workflow::SaveCategory => {
+            let id = strarg(action, "id")?;
+            let given = |key: &str, missing: fn() -> String| match action.get(key) {
+                None | Some(Value::Null) => Ok(None),
+                Some(value) => value.as_str().map(str::trim).filter(|text| crate::domain::valid_text(text)).map(Some).ok_or_else(missing),
+            };
+            let name = given("name", || t!("Enter a category name (up to 200 characters)."))?;
+            let group = given("group", || t!("Enter a category group name."))?;
+            // A new group can't take the hidden categories' heading; one a budget already has keeps it.
+            if let Some(group) = group.filter(|g| !b.categories.iter().any(|c| c.group == *g)) { refuse_reserved_group(group)?; }
+            let moved = match b.categories.iter_mut().find(|c| c.id == id) {
+                Some(c) => {
+                    if let Some(name) = name { c.name = name.into(); }
+                    group.is_some_and(|group| group != c.group)
+                }
+                None => {
+                    let (Some(name), Some(group)) = (name, group) else { return Err(t!("Category not found.")) };
+                    b.categories.push(Category { extra: Default::default(), id: id.into(), name: name.into(), group: group.into(), target: 0 });
+                    true
+                }
+            };
+            let c = b.categories.iter_mut().find(|c| c.id == id).expect("saved above");
+            if let Some(hidden) = action.get("hidden").and_then(Value::as_bool) {
+                if hidden { c.extra.insert("hidden".into(), json!(true)); } else { c.extra.remove("hidden"); }
+            }
+            // Its note: an empty one is none.
+            if let Some(note) = action.get("note").and_then(Value::as_str) {
+                if note.len() > 100_000 { return Err(t!("The note is too long.")); }
+                if note.trim().is_empty() { c.extra.remove("note"); } else { c.extra.insert("note".into(), json!(note)); }
+            }
+            if moved { b = run(b, &json!({"type":"organizeCategory","id":id,"group":group}), writes)?; }
+        }
+        // A schedule saved from its editor, changed in part, paused or deleted (schedule_edits.rs).
+        Workflow::SaveSchedule => crate::schedule_edits::save(&mut b, action)?,
+        Workflow::ChangeSchedule => crate::schedule_edits::change(&mut b, action)?,
+        Workflow::SetSchedulePaused => crate::schedule_edits::set_paused(&mut b, action)?,
+        Workflow::DeleteSchedule => crate::schedule_edits::delete(&mut b, action)?,
+        Workflow::AutoAssign => {
             let month = strarg(action, "month")?;
             let mode = strarg(action, "mode")?;
             // A confirmed preview may wait behind a save until after midnight. Recalculate
@@ -502,6 +755,7 @@ pub fn apply(mut b: Budget, action: &Value) -> Result<Budget, String> {
                 // wall clock rolls over during a large plan. Restore the original metadata below.
                 Some(b.extra.insert("calculationAsOfMonth".into(), expected.clone()))
             } else { None };
+            let original_day = crate::quick_assign::accept_day(&mut b, action)?;
             let selected: HashSet<_> = action["categories"]
                 .as_array()
                 .ok_or_else(|| t!("Select categories"))?
@@ -514,9 +768,29 @@ pub fn apply(mut b: Budget, action: &Value) -> Result<Budget, String> {
             let history = engine::calculate_history(&b, month)?;
             let before = assigned_in(&b, month);
             let limit = action["limitToAvailable"] == true;
-            for (id, n) in auto_assign_plan(&b, month, mode, &selected, limit, &history)? {
+            let plan = auto_assign_plan(&b, month, mode, &selected, limit, &history)?;
+            // A confirmed preview applies only as shown (quick_assign.rs).
+            crate::quick_assign::check_commit(&b, month, action, &selected, &plan)?;
+            for (id, n) in plan {
                 assign(&mut b, month, &id, n);
+                writes.fund(Funding::Set { month: month.into(), category: id, amount: n })?;
             }
+            let approval = if action.get("expectedUnassignedAfter").is_some() {
+                let after = engine::calculate(&b, month)?;
+                crate::quick_assign::check_result(action, &after)?;
+                // Keep only verified facts. Neither the command nor its arbitrary JSON
+                // fields are replayed when this movement arrives on another device.
+                let as_of = engine::calculation_month(&b);
+                Some(json!({
+                    "version": 1, "mode": mode, "limitToAvailable": limit,
+                    "asOfMonth": as_of, "asOfDate": engine::calculation_day(&b, &as_of),
+                    "capacity": action.pointer("/expectedFunding/capacity").and_then(Value::as_i64)
+                        .filter(|_| action["expectedChanges"].is_array()),
+                    "unassignedAfter": after.ready_to_assign,
+                    "futureReadyToAssign": after.future_ready_to_assign,
+                    "futureShortfalls": after.future_shortfalls,
+                }))
+            } else { None };
             let label = quick_assign_label(mode);
             movement(
                 &mut b,
@@ -525,7 +799,9 @@ pub fn apply(mut b: Budget, action: &Value) -> Result<Budget, String> {
                 "quickAssign",
                 Some(label),
                 &before,
+                approval,
             );
+            crate::quick_assign::restore_day(&mut b, original_day);
             if let Some(original) = original_reference {
                 match original {
                     Some(value) => { b.extra.insert("calculationAsOfMonth".into(), value); }
@@ -533,7 +809,7 @@ pub fn apply(mut b: Budget, action: &Value) -> Result<Budget, String> {
                 }
             }
         }
-        "moveMoney" => {
+        Workflow::MoveMoney => {
             let month = strarg(action, "month")?;
             let from = strarg(action, "from")?;
             let to = strarg(action, "to")?;
@@ -546,7 +822,9 @@ pub fn apply(mut b: Budget, action: &Value) -> Result<Budget, String> {
             }
             let s = engine::calculate(&b, month)?;
             let available = if from == "__rta" {
-                s.ready_to_assign
+                // What later months' assignments leave, as Quick assign has it: a later month that
+                // gives money back can't lend it to an earlier one that's already short.
+                engine::assignment_capacity(&b, month, &s)
             } else {
                 s.categories
                     .iter()
@@ -558,6 +836,7 @@ pub fn apply(mut b: Budget, action: &Value) -> Result<Budget, String> {
                 return Err(t!("The source does not have that much available."));
             }
             let before = assigned_in(&b, month);
+            writes.fund(Funding::Move { month: month.into(), from: from.into(), to: to.into(), amount })?;
             for (id, delta) in [(from, -amount), (to, amount)] {
                 if id != "__rta" {
                     let old = s
@@ -577,16 +856,15 @@ pub fn apply(mut b: Budget, action: &Value) -> Result<Budget, String> {
                     .unwrap_or("Unassigned".into())
             };
             let description = format!(
-                "{}.{:02} {}: {} → {}",
-                amount / 100,
-                amount % 100,
+                "{} {}: {} → {}",
+                crate::domain::decimal(amount),
                 b.currency,
                 name(from),
                 name(to)
             );
-            movement(&mut b, month, description, "move", None, &before);
+            movement(&mut b, month, description, "move", None, &before, None);
         }
-        "renamePayee" => {
+        Workflow::RenamePayee => {
             let from = strarg(action, "from")?;
             let to = strarg(action, "to")?.trim();
             if to.is_empty() || to.len() > 200 {
@@ -608,8 +886,8 @@ pub fn apply(mut b: Budget, action: &Value) -> Result<Budget, String> {
                         p["name"] = json!(to)
                     }
                 }
-                // A rename into an existing name is a merge. Preserve the default-category
-                // entry, matching desktop's tidyPayees, across every native caller.
+                // A rename into an existing name is a merge: keep the entry that has a default
+                // category, so the merged payee keeps it whichever app renamed it.
                 let keep = payees.iter().position(|p| p["name"] == to && p["categoryId"].as_str().is_some_and(|s| !s.is_empty()))
                     .or_else(|| payees.iter().position(|p| p["name"] == to));
                 if let Some(keep) = keep {
@@ -617,19 +895,18 @@ pub fn apply(mut b: Budget, action: &Value) -> Result<Budget, String> {
                     payees.retain(|p| { let retain = p["name"] != to || index == keep; index += 1; retain });
                 }
             }
-            if let Some(schedules) = b.extra.get_mut("schedules").and_then(Value::as_array_mut) {
-                for s in schedules {
-                    if s["transaction"]["payee"] == from {
-                        s["transaction"]["payee"] = json!(to)
-                    };
-                    if let Some(parts) = s["transaction"]["splits"].as_array_mut() {
-                        for p in parts {
-                            if p["payee"] == from {
-                                p["payee"] = json!(to)
-                            }
+            if let Some(mut schedules) = crate::stored::schedules(&b)? {
+                for s in &mut schedules {
+                    if s.transaction.payee == from {
+                        s.transaction.payee = to.into();
+                    }
+                    for p in &mut s.transaction.splits {
+                        if p.extra.get("payee").and_then(Value::as_str) == Some(from) {
+                            p.extra.insert("payee".into(), json!(to));
                         }
                     }
                 }
+                crate::stored::put_schedules(&mut b, &schedules);
             }
             if let Some(rules) = b.extra.get_mut("payeeRules").and_then(Value::as_array_mut) {
                 for r in rules {
@@ -639,22 +916,11 @@ pub fn apply(mut b: Budget, action: &Value) -> Result<Budget, String> {
                 }
             }
         }
-        "savePayee" => {
-            let mut record = action["record"].as_object().cloned().ok_or_else(|| t!("Invalid payee."))?;
-            let id = record.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()).ok_or_else(|| t!("Every payee needs an ID."))?.to_owned();
-            let name = record.get("name").and_then(Value::as_str).unwrap_or_default().trim().to_owned();
-            if name.is_empty() || name.len() > 200 { return Err(t!("Enter a payee name (up to 200 characters).")); }
-            if let Some(category) = record.get("categoryId").and_then(Value::as_str).filter(|s| !s.is_empty()) {
-                if category != "__rta" && !b.categories.iter().any(|c| c.id == category && c.payment_account().is_none()) { return Err(t!("Choose an ordinary category or Ready to assign.")); }
-            }
-            let payees = b.extra.entry("payees").or_insert(json!([])).as_array_mut().ok_or_else(|| t!("Invalid saved payees."))?;
-            let index = payees.iter().position(|p| p["id"] == id);
-            let from = index.and_then(|i| payees[i]["name"].as_str()).or_else(|| action["from"].as_str()).unwrap_or(&name).to_owned();
-            record.insert("name".into(), json!(from));
-            if let Some(index) = index { payees[index] = json!(record); } else { payees.push(json!(record)); }
-            b = apply(b, &json!({"type":"renamePayee","from":from,"to":name}))?;
+        Workflow::SavePayee => {
+            let (from, name) = crate::payee_rules::save_payee(&mut b, action)?;
+            b = run(b, &json!({"type":"renamePayee","from":from,"to":name}), writes)?;
         }
-        "reorderPayeeRule" => {
+        Workflow::ReorderPayeeRule => {
             let id = strarg(action, "id")?;
             let direction = strarg(action, "direction")?;
             if !matches!(direction, "up" | "down") { return Err(t!("Choose up or down.")); }
@@ -663,14 +929,10 @@ pub fn apply(mut b: Budget, action: &Value) -> Result<Budget, String> {
             let next = if direction == "up" { index.saturating_sub(1) } else { (index + 1).min(rules.len() - 1) };
             rules.swap(index, next);
         }
-        "reapplyPayeeRules" => {
-            let ids: Option<Vec<String>> = action.get("ruleIds").and_then(Value::as_array).map(|ids| {
-                ids.iter().filter_map(Value::as_str).map(String::from).collect()
-            });
-            let only: Option<HashSet<&str>> = ids.as_ref().map(|ids| ids.iter().map(String::as_str).collect());
-            reapply_payee_rules(&mut b, only.as_ref());
-        }
-        "bulk" => {
+        Workflow::ReapplyPayeeRules => { crate::payee_rules::reapply_action(&mut b, action)?; }
+        Workflow::SavePayeeRule => { crate::payee_rules::save_rule_action(&mut b, action)?; }
+        Workflow::DeletePayeeRule => crate::payee_rules::delete_rule(&mut b, action)?,
+        Workflow::Bulk => {
             let ids: HashSet<_> = action["ids"]
                 .as_array()
                 .ok_or_else(|| t!("Select transactions"))?
@@ -681,10 +943,14 @@ pub fn apply(mut b: Budget, action: &Value) -> Result<Budget, String> {
             let account = action["accountId"].as_str().unwrap_or("all");
             if op == "delete" {
                 b.transactions.retain(|t| !ids.contains(t.id.as_str()));
+            } else if op == "category" {
+                bulk_category(&mut b, &ids, action)?;
             } else if op == "duplicate" {
                 let now = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
                 // A copy is added now, after the transaction it copies.
                 let added = stamp_now();
+                let index = crate::subcategories::Index::new(&b);
+                let lines = crate::subcategories::Lines::new(&b);
                 let copies: Vec<_> = b
                     .transactions
                     .iter()
@@ -697,24 +963,26 @@ pub fn apply(mut b: Budget, action: &Value) -> Result<Budget, String> {
                         t.transfer_status =
                             t.transfer_account_id.as_ref().map(|_| Cleared::Uncleared);
                         t.extra.remove("source");
-                        t.extra.remove("scheduleId");
+                        // No installment match, charge or schedule occurrence (plan 9.6).
+                        crate::split_identity::forget_match(&mut t);
                         t.extra.remove("bankImportIds");
+                        t.extra.remove("bankImportRows");
                         t.extra.remove("bankImportMatches");
                         t.extra.remove("transferSource");
                         t.extra.insert("approved".into(), json!(true));
                         t.set_created_at(&added);
                         for s in &mut t.splits {
-                            s.extra.remove("bankImportIds");
-                            // A copy pays nothing back: the money came back once.
-                            s.extra.remove(crate::reimburse::LINK);
-                            s.extra.remove(crate::reimburse::NEW_DEPOSIT);
-                            s.extra.remove("id");
+                            // A copy is a new line: none of the original's identity, bank rows or
+                            // loan facts, and it pays nothing back: the money came back once.
+                            crate::split_identity::forget(s);
                             s.extra.remove("source");
                             s.extra.remove("transferSource");
                             if crate::ledger::transfer(s).is_some() {
                                 s.extra.insert("transferStatus".into(), json!("uncleared"));
                             }
                         }
+                        // A new entry can't pick an archived child, nor keep one that doesn't hold.
+                        crate::subcategories::keep_active(&index, &lines, &mut t);
                         t
                     })
                     .collect();
@@ -753,24 +1021,13 @@ pub fn apply(mut b: Budget, action: &Value) -> Result<Budget, String> {
                         }
                         "payee" => t.payee = strarg(action, "value")?.into(),
                         "memo" => t.memo = strarg(action, "value")?.into(),
-                        "category" => {
-                            if t.transfer_account_id.is_some()
-                                || t.splits.len() != 1
-                                || t.splits
-                                    .iter()
-                                    .any(|s| crate::ledger::transfer(s).is_some())
-                            {
-                                return Err(t!("Bulk categorization only supports ordinary, unsplit transactions. Select those entries separately."));
-                            }
-                            let category = action["value"].as_str().filter(|x| *x != "__rta").map(String::from);
-                            crate::ledger::set_category(&mut t.splits[0], category);
-                        }
                         "status" => {
                             let status: Cleared = serde_json::from_value(action["value"].clone())
                                 .map_err(|_| t!("Invalid status"))?;
                             if status == Cleared::Reconciled {
                                 return Err(t!("Use Reconcile to lock a balance."));
                             }
+                            crate::posting_facts::manual(t, account, status, b.schema_version)?;
                             if account == "all" || account == t.account_id {
                                 if t.status != Cleared::Reconciled {
                                     t.status = status;
@@ -794,11 +1051,35 @@ pub fn apply(mut b: Budget, action: &Value) -> Result<Budget, String> {
                 }
             }
         }
-        _ => return Err(t!("Unknown operation")),
     }
     validate(&b)?;
     Ok(b)
 }
+/// The groups in the order the budget shows them: the saved order, then any group a category has
+/// that it doesn't name. The hidden categories' heading is no group of its own: left out of the
+/// saved order unless a category has that name.
+pub(crate) fn full_group_order(b: &Budget) -> Vec<String> {
+    let used: HashSet<&str> = b.categories.iter().map(|c| c.group.as_str()).collect();
+    let saved = b.extra.get("groupOrder").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str)
+        .filter(|g| *g != HIDDEN_GROUP || used.contains(g));
+    let mut groups: Vec<String> = Vec::new();
+    for g in saved.chain(b.categories.iter().map(|c| c.group.as_str())) {
+        if !groups.iter().any(|known| known == g) { groups.push(g.to_owned()); }
+    }
+    groups
+}
+
+/// The heading the phones list hidden categories under, and the key their group totals keep them by.
+const HIDDEN_GROUP: &str = "Hidden categories";
+
+/// A group can't take the hidden categories' heading for its name.
+fn refuse_reserved_group(name: &str) -> Result<(), String> {
+    if name == HIDDEN_GROUP {
+        return Err(t!("The name {name} is kept for the list of hidden categories. Choose another name.", name));
+    }
+    Ok(())
+}
+
 /// Bank text as rules read it: lower case, with punctuation and runs of spaces as one space,
 /// so "SQ *BLUE-BOTTLE  #12" reads "sq blue bottle 12".
 pub fn normalize_payee(text: &str) -> String {
@@ -1042,105 +1323,133 @@ impl BankNames {
 }
 /// A category id a bank import uses for rows that still need one.
 pub fn placeholder(b: &Budget, id: &str) -> bool {
-    id == "local-uncategorized"
-        || b.categories.iter().any(|c| {
-            c.id == id && (c.name == "Uncategorized" || c.name == "Uncategorized Transactions")
-        })
+    id == crate::domain::PLACEHOLDER_ID || b.categories.iter().any(|c| c.id == id && c.placeholder())
 }
 /// Renames a payee by the best rule for its bank text and fills in a missing category: the
-/// rule's, or else the default category of the payee it ends up with, when it came from a bank
-/// file or a rule named it. `fresh` is a transaction being added; on one already in the budget,
-/// an inflow without a category is left in Ready to Assign. `only` limits it to transactions
-/// whose best rule is one of these. Returns whether anything changed.
-fn apply_rule(b: &Budget, t: &mut Transaction, fresh: bool, only: Option<&HashSet<&str>>) -> bool {
-    if t.transfer_account_id.is_some() {
-        return false;
-    }
-    let rule = payee_rule(b, bank_text(t));
-    if only.is_some_and(|ids| !rule.and_then(|r| r["id"].as_str()).is_some_and(|id| ids.contains(id))) {
-        return false;
-    }
-    let mut changed = false;
-    // A rule may only set a category: an empty "rename to" keeps the payee.
-    let name = rule.and_then(|r| r["payee"].as_str()).map(str::trim).filter(|n| !n.is_empty());
-    if let Some(name) = name {
-        if t.payee != name {
-            t.payee = name.into();
-            changed = true;
-        }
-    }
-    let default = name.is_some() || t.extra.contains_key("importedPayee");
-    fill_category(b, t, fresh, rule.and_then(|r| r["categoryId"].as_str()), default) || changed
-}
-fn fill_category(b: &Budget, t: &mut Transaction, fresh: bool, rule: Option<&str>, default: bool) -> bool {
-    let on_budget = b.accounts.iter().any(|a| a.id == t.account_id && a.on_budget());
-    let [split] = t.splits.as_slice() else { return false };
-    // Money out left to Unassigned on purpose is a choice, not a gap for a rule to fill, new or
-    // not. Money in with no category is Unassigned's anyway: a rule fills it only as it's added.
-    let empty = match split.category_id.as_deref() {
-        None if t.amount < 0 => !crate::ledger::explicitly_unassigned(t, split),
-        None => fresh,
-        Some(id) => placeholder(b, id),
-    };
-    if !on_budget || !empty || crate::ledger::transfer(split).is_some() {
-        return false;
-    }
-    let payee_default = || {
-        let payees = b.extra.get("payees")?.as_array()?;
-        payees.iter().find(|p| p["name"] == t.payee.as_str())?["categoryId"].as_str()
-    };
-    let category = rule
-        .or_else(|| default.then(payee_default).flatten())
-        .filter(|id| !placeholder(b, id) && b.categories.iter().any(|c| c.id == *id));
-    match category {
-        Some(id) if split.category_id.as_deref() != Some(id) => {
-            crate::ledger::set_category(&mut t.splits[0], Some(id.into()));
-            true
-        }
-        _ => false,
-    }
-}
-/// Rules for a transaction being added (see `apply_rule`).
+/// winning rule's pair, or else the saved default pair of the payee it ends up with, when it
+/// came from a bank file or a rule named it (`payee_rules::run`, Request 35). `fresh` is a
+/// transaction being added; on one already in the budget, an inflow without a category is left
+/// in Ready to Assign. This is for a transaction being added.
 pub fn apply_payee_rules(b: &Budget, t: &mut Transaction) {
-    apply_rule(b, t, true, None);
-}
-/// Runs the rules again over the budget's transactions, or only where the best rule is one of
-/// `only`; returns how many changed.
-pub fn reapply_payee_rules(b: &mut Budget, only: Option<&HashSet<&str>>) -> usize {
-    let mut list = std::mem::take(&mut b.transactions);
-    let changed = list.iter_mut().map(|t| apply_rule(b, t, false, only)).filter(|c| *c).count();
-    b.transactions = list;
-    changed
+    crate::payee_rules::apply_new(b, t);
 }
 /// Adds `transaction`, or puts it in place of the one with its id.
-pub fn upsert_transaction(mut budget: Budget, mut transaction: Transaction) -> Result<Budget, String> {
+pub fn upsert_transaction(budget: Budget, transaction: Transaction) -> Result<Budget, String> {
+    upsert_transaction_through(budget, transaction, None)
+}
+
+/// `upsert_transaction` for a save whose today is `through` (the local day when None): a new
+/// loan payment that becomes a one-time schedule posts no charge before it is entered.
+pub fn upsert_transaction_through(mut budget: Budget, mut transaction: Transaction, through: Option<&str>) -> Result<Budget, String> {
+    let Some(index) = budget.transactions.iter().position(|t| t.id == transaction.id) else {
+        return add_transactions(budget, vec![transaction], through);
+    };
+    // Loan evidence must still agree with the saved cents, whatever the editor kept (A3-3).
+    let loans = crate::loan_records::Baseline::of(&budget);
     crate::reimburse::clean_links(&budget, &mut transaction);
-    let is_new = !budget.transactions.iter().any(|t| t.id == transaction.id);
-    if is_new {
-        apply_payee_rules(&budget, &mut transaction);
+    // An editor that copied a line's object to its new lines leaves the identity on the first.
+    crate::split_identity::keep_unique(&mut transaction);
+    let touched = crate::subcategories::Touched::transaction(&transaction);
+    let before = crate::subcategories::Before::capture(&budget, &touched);
+    transaction.extra.remove(crate::payee_rules::KEEP_CATEGORY);
+    let existing = &mut budget.transactions[index];
+    // Loan evidence stays with its owner: reshaping a loan payment's lines needs a remap.
+    crate::split_identity::check_loan_lines(existing, &transaction)?;
+    // An edit never changes when the transaction was added, whatever the window sends
+    // (an editor that rebuilds the record leaves it out).
+    match existing.created_at() {
+        Some(at) => transaction.set_created_at(at),
+        None => {
+            transaction.extra.remove("createdAt");
+        }
     }
-    let id = transaction.id.clone();
-    if let Some(existing) = budget.transactions.iter_mut().find(|t| t.id == id) {
-        // An edit never changes when the transaction was added, whatever the window sends
-        // (an editor that rebuilds the record leaves it out).
-        match existing.created_at() {
-            Some(at) => transaction.set_created_at(at),
-            None => {
-                transaction.extra.remove("createdAt");
+    crate::posting_facts::edited(existing, &mut transaction)?;
+    *existing = transaction;
+    crate::subcategories::settle(&before, &mut budget, &touched)?;
+    validate(&budget)?;
+    loans.check(&budget)?;
+    Ok(budget)
+}
+
+/// New transactions, each added as an app's save adds one: payee rules fill what it leaves
+/// without a category, it's stamped with the time it was added (the patch back gives the window
+/// the same time), a loan payment among them is applied, and subcategory choices that don't hold
+/// are settled. The budget is checked once, after all of them. `through`: the save's today (the
+/// local day when None), so a new loan payment that becomes a one-time schedule posts no charge
+/// before it is entered.
+pub fn add_transactions(mut budget: Budget, mut transactions: Vec<Transaction>, through: Option<&str>) -> Result<Budget, String> {
+    // Loan evidence must still agree with the saved cents, whatever the editor kept (A3-3).
+    let loans = crate::loan_records::Baseline::of(&budget);
+    let mut ids = HashSet::new();
+    for t in &mut transactions {
+        if !ids.insert(t.id.clone()) || budget.transactions.iter().any(|x| x.id == t.id) {
+            return Err(t!("A transaction has an invalid date, amount, account, or duplicate ID."));
+        }
+        crate::reimburse::clean_links(&budget, t);
+        // An editor that copied a line's object to its new lines leaves the identity on the first.
+        crate::split_identity::keep_unique(t);
+    }
+    let touched = crate::subcategories::Touched::transactions(&transactions);
+    let before = crate::subcategories::Before::capture(&budget, &touched);
+    let added = stamp_now();
+    for mut t in transactions {
+        apply_payee_rules(&budget, &mut t);
+        t.set_created_at(&added);
+        budget.transactions.push(t);
+    }
+    // The loan helper validates the assembled input before any derived ledger work.
+    let today = crate::calendar::local_today();
+    crate::loans::apply_new_payments_through(&mut budget, &ids, through.unwrap_or(&today))?;
+    crate::subcategories::settle(&before, &mut budget, &touched)?;
+    validate(&budget)?;
+    loans.check(&budget)?;
+    Ok(budget)
+}
+
+/// `bulk` with `operation: "category"`: `value` is the category (or `__rta`/null for
+/// Unassigned) and `subcategoryId` an optional child of it; without one, the lines become the
+/// parent's own spending. Every selected entry is checked before any changes, and an entry
+/// already so is left alone, so the patch counts only real changes. Returns how many changed.
+pub fn bulk_category(b: &mut Budget, ids: &HashSet<&str>, action: &Value) -> Result<usize, String> {
+    use crate::subcategories::{Choice, Index, Lines, Resolution, Unavailable};
+    let category = action["value"].as_str().filter(|x| *x != "__rta").map(String::from);
+    let child = match Choice::read(action, crate::subcategories::REFERENCE)? {
+        Choice::Set(id) => Some(id),
+        Choice::Unchanged | Choice::Clear => None,
+    };
+    {
+        let index = Index::new(b);
+        let lines = Lines::new(b);
+        for t in b.transactions.iter().filter(|t| ids.contains(t.id.as_str())) {
+            if t.transfer_account_id.is_some()
+                || t.splits.len() != 1
+                || t.splits.iter().any(|s| crate::ledger::transfer(s).is_some())
+            {
+                return Err(t!("Bulk categorization only supports ordinary, unsplit transactions. Select those entries separately."));
+            }
+            let Some(child) = child.as_deref() else { continue };
+            let kept = t.splits[0].category_id == category && crate::subcategories::child_of(&t.splits[0]) == Some(child);
+            match index.resolve(category.as_deref(), Some(child), || lines.eligible_at(&t.account_id, None, category.as_deref())) {
+                Resolution::Valid(d) if !d.archived || kept => {}
+                Resolution::Valid(_) => return Err(t!("This subcategory is archived. Restore it or choose another.")),
+                Resolution::Unavailable(Unavailable::Ineligible) => return Err(t!("Only spending from a budget account can have a subcategory.")),
+                _ => return Err(t!("This subcategory isn't available here. Choose another or clear it.")),
             }
         }
-        *existing = transaction;
-    } else {
-        // Added now; the patch back gives the window the same time.
-        transaction.set_created_at(&stamp_now());
-        budget.transactions.push(transaction);
     }
-    if is_new {
-        // The loan helper validates the assembled input before any derived ledger work.
-        crate::loans::apply_new_payments(&mut budget, &std::collections::HashSet::from([id]))?;
+    let mut changed = 0;
+    for t in b.transactions.iter_mut().filter(|t| ids.contains(t.id.as_str())) {
+        let s = &t.splits[0];
+        let unassigned = s.extra.get("unassigned").and_then(Value::as_bool);
+        let same = s.category_id == category
+            && crate::subcategories::child_of(s) == child.as_deref()
+            && if category.is_some() { unassigned.is_none() } else { unassigned == Some(true) };
+        if !same {
+            crate::subcategories::set_pair(&mut t.splits[0], category.clone(), child.clone());
+            changed += 1;
+        }
     }
-    validate(&budget)?;
-    Ok(budget)
+    Ok(changed)
 }
 
 #[cfg(test)]
@@ -1232,6 +1541,30 @@ mod tests {
     }
 
     #[test]
+    fn save_category_adds_renames_moves_and_hides_only_what_is_given() {
+        let b = sample();
+        let b = apply(b, &json!({"type":"saveCategory","id":"rent","name":"  Rent ","group":"Bills"})).unwrap();
+        let rent = b.categories.iter().find(|c| c.id == "rent").unwrap();
+        assert_eq!((rent.name.as_str(), rent.group.as_str(), rent.target), ("Rent", "Bills", 0));
+        assert_eq!(b.extra["categoryOrder"].as_array().unwrap().last().unwrap(), "rent", "a new one goes last");
+        assert!(b.extra["groupOrder"].as_array().unwrap().contains(&json!("Bills")));
+        let b = apply(b, &json!({"type":"saveCategory","id":"food","hidden":true})).unwrap();
+        let food = b.categories.iter().find(|c| c.id == "food").unwrap();
+        assert_eq!(food.extra["hidden"], true);
+        assert_eq!(food.name, sample().categories.iter().find(|c| c.id == "food").unwrap().name, "a hide keeps its name");
+        let b = apply(b, &json!({"type":"saveCategory","id":"food","hidden":false,"name":"Groceries","group":"Bills"})).unwrap();
+        let food = b.categories.iter().find(|c| c.id == "food").unwrap();
+        assert!(!food.extra.contains_key("hidden"));
+        assert_eq!((food.name.as_str(), food.group.as_str()), ("Groceries", "Bills"));
+        let b = apply(b, &json!({"type":"saveCategory","id":"food","note":"Weekly shop"})).unwrap();
+        assert_eq!(b.categories.iter().find(|c| c.id == "food").unwrap().extra["note"], "Weekly shop");
+        let b = apply(b, &json!({"type":"saveCategory","id":"food","note":""})).unwrap();
+        assert!(!b.categories.iter().find(|c| c.id == "food").unwrap().extra.contains_key("note"));
+        assert!(apply(b.clone(), &json!({"type":"saveCategory","id":"food","name":"   "})).is_err());
+        assert!(apply(b.clone(), &json!({"type":"saveCategory","id":"new","name":"No group"})).is_err(), "a new one needs a group");
+    }
+
+    #[test]
     fn category_and_group_order_preserve_existing_members_and_merge_group_names() {
         let mut b = sample();
         b.extra.insert("categoryOrder".into(), json!(["payment", "food"]));
@@ -1268,6 +1601,8 @@ mod tests {
         assert_eq!(arranged.extra["groupOrder"], json!(["Wants", "Kids", "Bills", "Everyday", "Old", "Credit Card Payments"]));
         assert!(apply(arranged.clone(), &json!({"type":"arrangeCategories","groups":[{"name":"A","categories":[]},{"name":"A","categories":[]}]})).is_err());
         assert!(apply(arranged.clone(), &json!({"type":"arrangeCategories","groups":[{"name":"  ","categories":[]}]})).is_err());
+        assert!(apply(arranged.clone(), &json!({"type":"arrangeCategories","groups":[{"name":"Hidden categories","categories":[]}]})).is_err(), "the hidden heading is no new group");
+        assert!(apply(arranged.clone(), &json!({"type":"saveCategory","id":"new","name":"Gym","group":"Hidden categories"})).is_err(), "nor a new category's group");
         assert!(apply(arranged, &json!({"type":"arrangeCategories"})).is_err());
     }
     #[test]
@@ -1465,6 +1800,33 @@ mod tests {
         assert_eq!((s.categories[0].available, s.categories[2].available), (0, 11_400));
     }
     #[test]
+    fn moving_from_ready_to_assign_keeps_later_months_funded() {
+        // November assigns 300.00 and December gives 250.00 back: October can't move more than
+        // the 500.00 left once November is covered, though it shows 750.00.
+        let mut b = sample();
+        b.extra.insert("calculationAsOfMonth".into(), json!("2026-10"));
+        for (month, amount) in [("2026-11", 30_000), ("2026-12", -25_000)] {
+            b.assignments.push(Assignment { extra: Default::default(), month: month.into(), category_id: "food".into(), amount });
+        }
+        assert_eq!(engine::calculate(&b, "2026-10").unwrap().ready_to_assign, 75_000);
+        let action = |amount: i64| json!({"type":"moveMoney","month":"2026-10","from":"__rta","to":"food","amount":amount});
+        assert_eq!(apply(b.clone(), &action(60_000)).unwrap_err(), "The source does not have that much available.");
+        apply(b, &action(50_000)).unwrap();
+    }
+    #[test]
+    fn reduce_overfunding_leaves_a_category_whose_target_asks_nothing_this_month() {
+        // A target starting in December, and a balance due in September: October's 200.00 isn't
+        // more than either asks; it's money the target doesn't cover.
+        for goal in [json!({"goal_type":"NEED","goal_cadence":1,"goal_creation_month":"2026-12-01"}),
+                     json!({"goal_type":"TBD","goal_target_date":"2026-09-30","goal_creation_month":"2026-08-01"})] {
+            let mut b = sample();
+            b.categories[0].extra.insert("goal".into(), goal.clone());
+            let action = json!({"type":"autoAssign","month":"2026-10","mode":"reduceOverfunding","categories":["food"]});
+            let reduced = apply(b, &action).unwrap();
+            assert_eq!(reduced.assignments.iter().find(|a| a.category_id == "food").map(|a| a.amount), Some(20_000), "{goal}");
+        }
+    }
+    #[test]
     fn first_matching_payee_rule_renames_and_fills_only_an_empty_category() {
         let mut b = sample();
         b.extra.insert(
@@ -1605,10 +1967,10 @@ mod tests {
             imported("5", "SOMEWHERE ELSE", -100, Some("treats")),
         ];
         let mut only_b = b.clone();
-        assert_eq!(reapply_payee_rules(&mut only_b, Some(&HashSet::from(["b"]))), 1);
+        assert_eq!(crate::payee_rules::reapply(&mut only_b, Some(&HashSet::from(["b"]))).len(), 1);
         assert_eq!(only_b.transactions[0].payee, "SQ *BLUE BOTTLE 0042");
         assert_eq!(only_b.transactions[3].payee, "Corner Shop");
-        assert_eq!(reapply_payee_rules(&mut b.clone(), None), 4);
+        assert_eq!(crate::payee_rules::reapply(&mut b.clone(), None).len(), 4);
         let b = apply(b, &json!({"type":"reapplyPayeeRules"})).unwrap();
         let got: Vec<_> = b.transactions.iter().map(|t| (t.payee.as_str(), t.splits[0].category_id.as_deref())).collect();
         assert_eq!(
@@ -1625,7 +1987,7 @@ mod tests {
         let t = &b.transactions;
         // The bank's text is kept, so running them again changes nothing.
         assert_eq!(t[0].extra["importedPayee"], "SQ *BLUE BOTTLE 0042");
-        assert_eq!(reapply_payee_rules(&mut b.clone(), None), 0);
+        assert_eq!(crate::payee_rules::reapply(&mut b.clone(), None).len(), 0);
     }
     #[test]
     fn money_moves_conserve_total_assignments_and_reject_overdraw() {
@@ -1950,6 +2312,28 @@ mod tests {
         let result = planned_underfunded(b, &["payment", "debt", "scheduled-payment"], true);
         let assigned = assigned_in(&result, "2026-10");
         assert_eq!((assigned["scheduled-payment"], assigned["payment"], assigned["debt"]), (10000, 15000, 0));
+    }
+    #[test]
+    fn an_overspent_card_payment_category_comes_before_saving_for_later() {
+        // The card owes 500.00 from before the budget; 200.00 paid from cash in October with
+        // nothing in its payment category leaves the category 200.00 overspent.
+        let mut b = planning_budget(30000);
+        b.accounts[1].opening_balance = -50000;
+        b.categories[0] = planning_category("food", 120000, json!({"goal_type":"TBD","goal_target_date":"2027-03-31",
+            "goal_creation_month":"2026-10-01"}));
+        let mut payment = scheduled_spend("pay", "food", "2026-10-05", 20000).transaction;
+        payment.id = "pay".into();
+        payment.transfer_account_id = Some("card".into());
+        payment.transfer_status = Some(Cleared::Uncleared);
+        payment.splits.clear();
+        b.transactions.push(payment);
+        let before = crate::engine::calculate(&b, "2026-10").unwrap();
+        let row = |s: &crate::domain::Summary, id: &str| s.categories.iter().find(|r| r.id == id).unwrap().available;
+        assert_eq!(row(&before, "payment"), -20000);
+        let result = planned_underfunded(b, &["food", "payment"], true);
+        let assigned = assigned_in(&result, "2026-10");
+        let after = crate::engine::calculate(&result, "2026-10").unwrap();
+        assert_eq!((assigned.get("payment").copied().unwrap_or(0), row(&after, "payment")), (20000, 0));
     }
     #[test]
     fn global_underfunded_preserves_intermediate_future_month_assignments() {

@@ -293,10 +293,6 @@ internal class SmsInbox private constructor(private val context: Context) : SQLi
         } finally { db.endTransaction() }
     }
 
-    /** When the first and last waiting texts came, or null when none wait. */
-    fun waitingRange(budget: String): Pair<Long, Long>? = readableDatabase.rawQuery("SELECT MIN(received), MAX(received) FROM messages WHERE budget=? AND done=0", arrayOf(budget))
-        .use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) to it.getLong(1) else null }
-
     fun pendingCount(budget: String): Int = readableDatabase.rawQuery("SELECT COUNT(*) FROM messages WHERE budget=? AND done=0", arrayOf(budget)).use { it.moveToFirst(); it.getInt(0) }
 
     /** When the newest text this budget finished with (added, matched, cleared or dismissed) came: where collecting has caught up to. */

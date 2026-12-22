@@ -26,7 +26,7 @@ import org.json.JSONObject
  * quieter: a page has one main action.
  */
 internal fun LazyListScope.smsSetupSection(candidates: List<SmsSetupCandidate>, plans: Map<String, SmsSetupPlan>, budget: JSONObject, accounts: List<Pair<String, String>>,
-                                           typeNames: Map<String, String>, enabled: Boolean, adds: (SmsItem) -> Boolean, answer: (String, SmsSetupPlan) -> Unit,
+                                           typeNames: Map<String, String>, view: AccountView, enabled: Boolean, adds: (SmsItem) -> Boolean, answer: (String, SmsSetupPlan) -> Unit,
                                            edit: (String) -> Unit, apply: (() -> Unit)?) {
     item(key = "setup") { Box(pageItem()) {
         if (accounts.isEmpty()) SectionTitle(stringResource(R.string.sms_setup_title), stringResource(R.string.sms_setup_detail))
@@ -35,8 +35,8 @@ internal fun LazyListScope.smsSetupSection(candidates: List<SmsSetupCandidate>, 
     candidates.forEach { c ->
         item(key = "setup:${c.key}") { Box(pageItem()) {
             val plan = plans.getValue(c.key)
-            val opening = smsOpening(smsSetupMembers(c.key, candidates, plans), adds, smsPlanLimit(plan))
-            SmsSetupRow(c, plan, opening, candidates, plans, budget, accounts, typeNames[plan.type].orEmpty(), enabled, { answer(c.key, it) }) { edit(c.key) }
+            val opening = smsOpening(smsSetupMembers(c.key, candidates, plans), adds, smsPlanLimit(plan, view))
+            SmsSetupRow(c, plan, opening, candidates, plans, budget, accounts, typeNames[plan.type].orEmpty(), view, enabled, { answer(c.key, it) }) { edit(c.key) }
         } }
     }
     if (apply != null) item(key = "setup-apply") { Box(pageItem()) {
@@ -58,12 +58,12 @@ internal fun smsSetupStart(members: List<SmsSetupCandidate>): String =
 /** One card or account: what its texts are, and what to do with it. */
 @Composable
 private fun SmsSetupRow(c: SmsSetupCandidate, plan: SmsSetupPlan, opening: SmsOpening?, candidates: List<SmsSetupCandidate>, plans: Map<String, SmsSetupPlan>, budget: JSONObject,
-                        accounts: List<Pair<String, String>>, typeName: String, enabled: Boolean, choose: (SmsSetupPlan) -> Unit, edit: () -> Unit) {
+                        accounts: List<Pair<String, String>>, typeName: String, view: AccountView, enabled: Boolean, choose: (SmsSetupPlan) -> Unit, edit: () -> Unit) {
     val currency = budget.text("currency")
     val tag = c.ref?.let(::smsRefKey) ?: SmsAnyCard
     ListCard(Modifier.testTag("sms-setup:$tag")) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(iconForType(plan.type, AccountTypes.kindFor(plan.type)), null, Modifier.size(20.dp), tint = ur.accent)
+            Icon(iconForType(plan.type, view.kindOf(plan.type).orEmpty()), null, Modifier.size(20.dp), tint = ur.accent)
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(if (c.refs.size > 1) countText(R.plurals.sms_setup_numbers, c.refs.size) else c.ref?.let { smsRefLabel(it) } ?: stringResource(R.string.sms_setup_no_card),
@@ -92,15 +92,15 @@ private fun SmsSetupRow(c: SmsSetupCandidate, plan: SmsSetupPlan, opening: SmsOp
                     Text(Money.own(plan.name) + " · " + typeName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = ur.text,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                     val start = smsSetupStart(smsSetupMembers(c.key, candidates, plans))
-                    Text(stringResource(R.string.sms_setup_opening, Money.date(start), money(smsSetupBalance(plan, opening), currency)),
-                        Modifier.testTag("sms-setup-opening:$tag"), style = MaterialTheme.typography.bodySmall.merge(Tabular), color = ur.text2)
+                    val starts = stringResource(R.string.sms_setup_opening, Money.date(start), money(smsSetupBalance(plan, opening, view), currency))
+                    Text(starts, Modifier.testTag("sms-setup-opening:$tag").spokenAmounts(starts), style = MaterialTheme.typography.bodySmall.merge(Tabular), color = ur.text2)
                     val how = when {
                         plan.opening != null -> null
-                        AccountTypes.isLiability(plan.type) -> stringResource(R.string.sms_setup_owed_help)
+                        view.liability(plan.type) -> stringResource(R.string.sms_setup_owed_help)
                         opening != null -> stringResource(R.string.sms_setup_opening_from, Money.date(opening.date), money(opening.given, currency))
                         else -> stringResource(R.string.sms_setup_opening_none)
                     }
-                    how?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = ur.muted) }
+                    how?.let { Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall, color = ur.muted) }
                 }
                 Text(stringResource(R.string.sms_setup_change), Modifier.padding(start = 10.dp), color = ur.accent, fontWeight = FontWeight.SemiBold)
             }
@@ -115,7 +115,7 @@ private fun SmsSetupRow(c: SmsSetupCandidate, plan: SmsSetupPlan, opening: SmsOp
 
 /** An account to make, as the user wants it: its name, type, and balance before the texts. */
 @Composable
-internal fun SmsSetupDialog(plan: SmsSetupPlan, shown: Long, currency: String, close: () -> Unit, save: (SmsSetupPlan) -> Unit) {
+internal fun SmsSetupDialog(plan: SmsSetupPlan, shown: Long, currency: String, view: AccountView, close: () -> Unit, save: (SmsSetupPlan) -> Unit) {
     var name by remember { mutableStateOf(plan.name) }
     var type by remember { mutableStateOf(plan.type) }
     val initial = remember { amountText(shown) }
@@ -123,7 +123,7 @@ internal fun SmsSetupDialog(plan: SmsSetupPlan, shown: Long, currency: String, c
     var limit by remember { mutableStateOf(plan.limit?.let(::amountText) ?: "") }
     var error by remember { mutableStateOf<String?>(null) }
     val types = remember(languageKey()) { accountTypes() }
-    val credit = AccountTypes.kindFor(type) == "credit"
+    val credit = view.kindOf(type) == "credit"
     FormDialog(stringResource(R.string.sms_setup_edit_title), close, enabled = name.isNotBlank(), onConfirm = {
         runCatching {
             val creditLimit = if (credit && limit.isNotBlank()) amountValue(limit).also { require(it > 0) { Words[R.string.account_credit_limit_positive] } } else null
@@ -134,10 +134,11 @@ internal fun SmsSetupDialog(plan: SmsSetupPlan, shown: Long, currency: String, c
     }) {
         Field(name, { name = it }, stringResource(R.string.account_name))
         Choice(stringResource(R.string.account_type), type, types) { type = it }
-        Field(balance, { balance = it }, stringResource(R.string.sms_new_account_balance, currency), numeric = true)
-        Text(stringResource(if (AccountTypes.isLiability(type)) R.string.account_owed_negative else R.string.sms_new_account_help), style = MaterialTheme.typography.bodySmall, color = ur.muted)
+        // The balance the texts give and a saved limit are the budget's figures: masked until shown while amounts are hidden.
+        PrivateAmountField(balance, { balance = it }, stringResource(R.string.sms_new_account_balance, currency), ltr = false)
+        Text(stringResource(if (view.liability(type)) R.string.account_owed_negative else R.string.sms_new_account_help), style = MaterialTheme.typography.bodySmall, color = ur.muted)
         if (credit) {
-            Field(limit, { limit = it }, stringResource(R.string.account_credit_limit, currency), numeric = true)
+            PrivateAmountField(limit, { limit = it }, stringResource(R.string.account_credit_limit, currency), ltr = false)
             Text(stringResource(R.string.sms_setup_limit_help), style = MaterialTheme.typography.bodySmall, color = ur.muted)
         }
         FormError(error)

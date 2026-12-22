@@ -1,9 +1,10 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import { Popover } from "./Popover";
 import { DateInput } from "./DateInput";
+import { MonthInput } from "./MonthInput";
 import { formatDate, monthName } from "../format";
-import { monthNames, msg, t } from "../i18n";
+import { getDirection, monthNames, msg, t } from "../i18n";
 
 const SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -31,7 +32,6 @@ export function MonthPicker({
   const button = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const [year, setYear] = useState(Number(value.slice(0, 4)));
-  const current = thisMonth();
   return (
     <>
       <button
@@ -54,44 +54,91 @@ export function MonthPicker({
         )}
       </button>
       <Popover open={open} onClose={() => setOpen(false)} anchor={button} label={label} className="month-grid">
-        <div className="month-grid-head">
-          <button className="icon-button" aria-label={t("Previous year")} onClick={() => setYear(year - 1)}>
-            <ChevronLeft size={15} />
-          </button>
-          <strong>{year}</strong>
-          <button className="icon-button" aria-label={t("Next year")} onClick={() => setYear(year + 1)}>
-            <ChevronRight size={15} />
-          </button>
-        </div>
-        <div className="month-grid-body">
-          {(monthNames() ?? SHORT).map((name, i) => {
-            const month = `${year}-${pad(i + 1)}`;
-            return (
-              <button
-                key={month}
-                className={`${month === value ? "selected" : ""}${month === current ? " today" : ""}`}
-                aria-pressed={month === value}
-                data-autofocus={month === value || undefined}
-                onClick={() => {
-                  onChange(month);
-                  setOpen(false);
-                }}
-              >
-                {name}
-              </button>
-            );
-          })}
-        </div>
-        <button
-          className="link-button"
-          onClick={() => {
-            onChange(current);
+        <MonthGrid
+          value={value}
+          year={year}
+          setYear={setYear}
+          onPick={(month) => {
+            onChange(month);
             setOpen(false);
           }}
-        >
-          {t("This month")}
-        </button>
+        />
       </Popover>
+    </>
+  );
+}
+
+/**
+ * A year of months to pick from, with the year's arrows and This month: the inside of
+ * MonthPicker's popover, and of MonthInput's (Request 58).
+ */
+export function MonthGrid({
+  value,
+  year,
+  setYear,
+  onPick,
+}: {
+  value: string;
+  year: number;
+  setYear: (year: number) => void;
+  onPick: (month: string) => void;
+}) {
+  const current = thisMonth();
+  // The arrow keys move between months as a calendar's move between days, into the next or last
+  // year past either end (Request 65: they did nothing, so only Tab went from month to month).
+  const body = useRef<HTMLDivElement>(null);
+  const focusAfterYear = useRef<number | null>(null);
+  useEffect(() => {
+    if (focusAfterYear.current === null) return;
+    body.current?.querySelectorAll("button")[focusAfterYear.current]?.focus();
+    focusAfterYear.current = null;
+  }, [year]);
+  const keys = (e: KeyboardEvent<HTMLDivElement>) => {
+    const months = [...e.currentTarget.querySelectorAll("button")];
+    const at = months.indexOf(document.activeElement as HTMLButtonElement);
+    // Right to left the months run leftwards, so the left arrow is the next one.
+    const rtl = getDirection() === "rtl";
+    const step = ({ ArrowLeft: rtl ? 1 : -1, ArrowRight: rtl ? -1 : 1, ArrowUp: -3, ArrowDown: 3 } as Record<string, number>)[e.key];
+    if (at < 0 || !step) return;
+    e.preventDefault();
+    const next = at + step;
+    if (next >= 0 && next < 12) return months[next].focus();
+    focusAfterYear.current = (next + 12) % 12;
+    setYear(year + (next < 0 ? -1 : 1));
+  };
+  return (
+    <>
+      <div className="month-grid-head">
+        <button type="button" className="icon-button" aria-label={t("Previous year")} onClick={() => setYear(year - 1)}>
+          <ChevronLeft size={15} />
+        </button>
+        <strong>{year}</strong>
+        <button type="button" className="icon-button" aria-label={t("Next year")} onClick={() => setYear(year + 1)}>
+          <ChevronRight size={15} />
+        </button>
+      </div>
+      <div className="month-grid-body" ref={body} onKeyDown={keys}>
+        {(monthNames() ?? SHORT).map((name, i) => {
+          const month = `${year}-${pad(i + 1)}`;
+          return (
+            <button
+              type="button"
+              key={month}
+              className={`${month === value ? "selected" : ""}${month === current ? " today" : ""}`}
+              aria-pressed={month === value}
+              // The chosen month takes focus; with none (an empty field), this month does, as the
+              // date field's calendar focuses today, rather than the previous year's arrow.
+              data-autofocus={month === (value || current) || undefined}
+              onClick={() => onPick(month)}
+            >
+              {name}
+            </button>
+          );
+        })}
+      </div>
+      <button type="button" className="link-button" onClick={() => onPick(current)}>
+        {t("This month")}
+      </button>
     </>
   );
 }
@@ -121,7 +168,9 @@ export const presetLabels: Record<RangePreset, string> = {
   custom: msg("Custom range"),
 };
 
-/** The dates a preset covers, at day or month granularity, relative to `today`. */
+/** The dates a preset covers, at day or month granularity, relative to `today`: the engine's
+ * `date_presets` (search::query::presets), which the phones ask, read here as the window renders
+ * and checked against it (engineParity.test.ts). "All dates" by month runs through this month. */
 export function rangeFor(
   preset: Exclude<RangePreset, "custom">,
   granularity: "day" | "month" = "day",
@@ -176,7 +225,6 @@ export function DateRangePicker({
   const [open, setOpen] = useState(false);
   const [from, setFrom] = useState(value.from);
   const [to, setTo] = useState(value.to);
-  const type = granularity === "month" ? "month" : "date";
   return (
     <>
       <button
@@ -224,19 +272,12 @@ export function DateRangePicker({
           <strong>{t("Custom range")}</strong>
           <label>
             {t("From")}
-            {type === "date" ? (
-              <DateInput label={t("From")} value={from} onChange={setFrom} />
-            ) : (
-              <input type={type} value={from} onChange={(e) => setFrom(e.target.value)} />
-            )}
+            {/* Not <input type=month>: the Mac's window shows it as text and rewrote it as typed (Request 58). */}
+            {granularity === "day" ? <DateInput label={t("From")} value={from} onChange={setFrom} /> : <MonthInput label={t("From")} value={from} onChange={setFrom} />}
           </label>
           <label>
             {t("To")}
-            {type === "date" ? (
-              <DateInput label={t("To")} value={to} onChange={setTo} />
-            ) : (
-              <input type={type} value={to} onChange={(e) => setTo(e.target.value)} />
-            )}
+            {granularity === "day" ? <DateInput label={t("To")} value={to} onChange={setTo} /> : <MonthInput label={t("To")} value={to} onChange={setTo} />}
           </label>
           <button className="primary">{t("Apply")}</button>
         </form>

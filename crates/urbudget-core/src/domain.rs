@@ -8,8 +8,7 @@ use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 use crate::t;
 
-pub const SCHEMA_VERSION: u32 = 2;
-const MAX_AMOUNT: i64 = 1_000_000_000_000;
+pub(crate) const MAX_AMOUNT: i64 = 1_000_000_000_000;
 pub(crate) const MAX_SAFE_TOTAL: i64 = 9_000_000_000_000_000;
 pub(crate) const MAX_LEDGER_ENTRIES: usize = 500_000;
 pub(crate) const MAX_TRANSACTION_SPLITS: usize = 1_000_000;
@@ -27,10 +26,26 @@ pub struct Budget {
     pub transactions: Vec<Transaction>,
     pub assignments: Vec<Assignment>,
 }
+/// The schema of a budget the app makes from nothing: a blank or template budget, setup's, an
+/// import from YNAB, a fresh start (Request 35, the owner's decision of 19 December 2026).
+pub const NEW_BUDGET_SCHEMA: u32 = crate::format::NEW_BUDGET_SCHEMA;
+/// The schema of a budget whose file or copy doesn't say one: what every budget had before.
+pub const ABSENT_BUDGET_SCHEMA: u32 = crate::format::DEFAULT_BUDGET_SCHEMA;
+
+impl Budget {
+    /// An empty budget the app is making from nothing, at [`NEW_BUDGET_SCHEMA`]: its file is at
+    /// schema 3 / storage protocol 4 from its first save. Not for a copy of an existing budget,
+    /// which keeps the schema it says.
+    pub fn brand_new() -> Self {
+        Self { schema_version: NEW_BUDGET_SCHEMA, ..Self::default() }
+    }
+}
+/// An empty budget value at [`ABSENT_BUDGET_SCHEMA`], as one that doesn't say its schema is read.
+/// A budget the app makes from nothing starts from [`Budget::brand_new`] instead.
 impl Default for Budget {
     fn default() -> Self {
         Self {
-            schema_version: SCHEMA_VERSION,
+            schema_version: ABSENT_BUDGET_SCHEMA,
             extra: Map::new(),
             name: "My budget".into(),
             currency: "SAR".into(),
@@ -154,10 +169,22 @@ pub(crate) fn valid_date(value: &str) -> bool {
 pub fn valid_month(value: &str) -> bool {
     value.len() == 7 && valid_date(&format!("{value}-01"))
 }
-fn valid_id(value: &str) -> bool {
+/// Currencies written without decimals (the desktop's `usesWholeUnits` has the same). Amounts in
+/// them are still kept in hundredths.
+pub const WHOLE_UNIT_CURRENCIES: [&str; 16] =
+    ["BIF", "CLP", "DJF", "GNF", "ISK", "JPY", "KMF", "KRW", "PYG", "RWF", "UGX", "VND", "VUV", "XAF", "XOF", "XPF"];
+/// Whether `currency` is written without decimals (`WHOLE_UNIT_CURRENCIES`).
+pub fn whole_units(currency: &str) -> bool {
+    WHOLE_UNIT_CURRENCIES.contains(&currency)
+}
+/// A currency code as budgets keep one: three capital letters ("USD").
+pub fn currency_code(value: &str) -> bool {
+    value.len() == 3 && value.bytes().all(|b| b.is_ascii_uppercase())
+}
+pub(crate) fn valid_id(value: &str) -> bool {
     !value.is_empty() && value.len() <= 100
 }
-fn valid_text(value: &str) -> bool {
+pub(crate) fn valid_text(value: &str) -> bool {
     !value.trim().is_empty() && value.len() <= 200
 }
 pub(crate) fn valid_money(value: i64) -> bool {
@@ -175,12 +202,17 @@ pub(crate) fn validate_history_workload(months: usize, categories: usize, accoun
     Ok(())
 }
 
+pub(crate) fn valid_posting_text(row:&Transaction) -> bool {
+    row.payee.len() <= 200 && row.memo.len() <= 5000
+}
+
 pub fn validate(b: &Budget) -> Result<(), String> {
-    if !(1..=SCHEMA_VERSION).contains(&b.schema_version) {
+    // A newer app's budget is refused as such, never read as an old one.
+    crate::format::check_schema(b.schema_version)?;
+    if b.schema_version == 0 {
         return Err(t!("Unsupported backup format."));
     }
-    let currency = b.currency.as_bytes();
-    if !valid_text(&b.name) || currency.len() != 3 || !currency.iter().all(u8::is_ascii_uppercase) {
+    if !valid_text(&b.name) || !currency_code(&b.currency) {
         return Err(t!("Invalid budget name or currency."));
     }
     if b.accounts.len() > 1000
@@ -200,6 +232,13 @@ pub fn validate(b: &Budget) -> Result<(), String> {
         .is_some_and(|v| !v.as_i64().is_some_and(|n| (0..=MAX_AMOUNT).contains(&n)))
     {
         return Err(t!("Invalid expected income."));
+    }
+    // The income expected from a later month on (ahead.rs): `[{from, amount}]`.
+    if let Some(changes) = b.extra.get(crate::ahead::INCOME_CHANGES).filter(|v| !v.is_null()) {
+        let fine = changes.as_array().is_some_and(|list| list.iter().all(|e|
+            e.get("from").and_then(Value::as_str).is_some_and(valid_month)
+                && e.get("amount").and_then(Value::as_i64).is_some_and(|n| (0..=MAX_AMOUNT).contains(&n))));
+        if !fine { return Err(t!("Invalid expected income.")); }
     }
     // What the Forecast assumes, when someone types it there (ahead.rs).
     if b.extra.get("forecastEveryday").filter(|v| !v.is_null())
@@ -232,6 +271,7 @@ pub fn validate(b: &Budget) -> Result<(), String> {
         }
         absolute_total += i128::from(a.opening_balance).abs();
     }
+    let mut target_deltas = std::collections::BTreeMap::<String, i128>::new();
     for c in &b.categories {
         if !valid_id(&c.id)
             || !valid_text(&c.name)
@@ -244,9 +284,17 @@ pub fn validate(b: &Budget) -> Result<(), String> {
         crate::targets::validate_goal(c)?;
         // A weekly target can request its amount five times in one month. Include
         // obligations in the same numeric allowance as the recorded budget money.
-        let occurrences = if c.extra.get("goal").is_some_and(|g|
-            g["goal_type"] == "NEED" && g["goal_cadence"].as_i64() == Some(2)) { 5 } else { 1 };
-        absolute_total += i128::from(c.target) * occurrences;
+        let bound = |target, goal: Option<&Value>| {
+            let weekly = goal.is_some_and(|g| g["goal_type"] == "NEED" && g["goal_cadence"].as_i64() == Some(2));
+            i128::from(target) * if weekly { 5 } else { 1 }
+        };
+        let mut previous = bound(c.target, c.extra.get("goal"));
+        absolute_total += previous;
+        for change in crate::target_changes::changes(c) {
+            let next = bound(change.target, change.goal.as_ref());
+            *target_deltas.entry(change.from).or_default() += next - previous;
+            previous = next;
+        }
         if let Some(link) = c.extra.get("paymentAccountId").filter(|v| !v.is_null()) {
             let id = link.as_str().ok_or_else(|| t!("Invalid credit card payment category link."))?;
             if !accounts.get(id).is_some_and(|a| a.on_budget() && a.kind == AccountKind::Credit)
@@ -263,6 +311,7 @@ pub fn validate(b: &Budget) -> Result<(), String> {
         return Err(t!("Credit account '{name}' ({account}) needs one linked payment category. Its payment category is missing from this budget.", name = a.name, account = a.id));
     }
     for t in &b.transactions {
+        crate::posting_facts::validate(t)?;
         split_count = split_count.saturating_add(t.splits.len());
         ledger_entries = ledger_entries.saturating_add(if t.splits.iter().any(|s| crate::ledger::transfer(s).is_some()) { t.splits.len() } else { 1 });
         if ledger_entries > MAX_LEDGER_ENTRIES || split_count > MAX_TRANSACTION_SPLITS {
@@ -272,8 +321,7 @@ pub fn validate(b: &Budget) -> Result<(), String> {
             || !ids.insert(&t.id)
             || !accounts.contains_key(t.account_id.as_str())
             || !valid_date(&t.date)
-            || t.payee.len() > 200
-            || t.memo.len() > 5000
+            || !valid_posting_text(t)
             || !valid_money(t.amount)
         {
             return Err(t!("A transaction has an invalid date, amount, account, or duplicate ID."));
@@ -306,6 +354,7 @@ pub fn validate(b: &Budget) -> Result<(), String> {
                 if s.category_id.as_ref().is_some_and(|id| payment_categories.contains(id)) {
                     return Err(t!("Card payments must be recorded as transfers, not expense categories."));
                 }
+                crate::subcategories::check_line(s)?;
                 if let Some(other) = crate::ledger::transfer(s) {
                     if t.transfer_account_id.is_some()
                         || other == t.account_id
@@ -336,9 +385,17 @@ pub fn validate(b: &Budget) -> Result<(), String> {
         }
         absolute_total += i128::from(a.amount).abs();
     }
+    // Apply changes starting in the same month together. Targets that never
+    // coexist must not count against each other's allowance.
+    let mut running = absolute_total;
+    for delta in target_deltas.values() {
+        running += delta;
+        absolute_total = absolute_total.max(running);
+    }
     if absolute_total > i128::from(MAX_SAFE_TOTAL) {
         return Err(t!("Budget totals exceed the safe numeric range."));
     }
+    crate::subcategories::validate_lists(b)?;
     crate::schedules::validate_schedules(b)?;
     Ok(())
 }
@@ -349,7 +406,42 @@ pub struct AccountSummary {
     pub id: String,
     pub balance: i64,
     pub cleared: i64,
+    /// Initial statement balance when later cleared entries are present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cleared_through_today: Option<i64>,
     pub uncleared: i64,
+    /// A credit account's credit left: its limit plus its balance (`creditLimit + balance`, below
+    /// zero when over the limit); null without a limit.
+    #[serde(default)]
+    pub credit_left: Option<i64>,
+}
+
+/// The Accounts page's section totals: each section's balances, counting only accounts in net
+/// worth (`Account::in_net_worth`). Open accounts by kind; closed (archived) ones on their own.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountTotals {
+    pub cash: i64,
+    pub credit: i64,
+    pub tracking: i64,
+    pub closed: i64,
+}
+
+impl AccountTotals {
+    pub(crate) fn of(b: &Budget, accounts: &[AccountSummary]) -> Self {
+        let mut totals = Self::default();
+        for (account, summary) in b.accounts.iter().zip(accounts).filter(|(a, _)| a.in_net_worth()) {
+            let section = if account.archived { &mut totals.closed } else {
+                match account.kind {
+                    AccountKind::Cash => &mut totals.cash,
+                    AccountKind::Credit => &mut totals.credit,
+                    AccountKind::Tracking => &mut totals.tracking,
+                }
+            };
+            *section += summary.balance;
+        }
+        totals
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -357,6 +449,11 @@ pub struct CategorySummary {
     pub id: String,
     pub assigned: i64,
     pub activity: i64,
+    /// What a card payment category paid toward its card this month: payments from budget
+    /// accounts, each up to what the card owed then (engine.rs). Part of `activity`; the rest is
+    /// card spending moved in and refunds moved out. For the explanation only.
+    #[serde(skip)]
+    pub paid: i64,
     pub available: i64,
     pub carried: i64,
     #[serde(default)]
@@ -365,6 +462,15 @@ pub struct CategorySummary {
     pub needed: i64,
     #[serde(default)]
     pub upcoming: i64,
+    /// In a later month than the calculation's: what of its carried-in money earlier months'
+    /// bills (scheduled from the calculation month on, not entered yet) will still take. It's
+    /// part of Available but not this month's to spend, so Needed and Quick Assign count it with
+    /// `upcoming`. 0 otherwise.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub earlier_scheduled: i64,
+    /// Exact reduction offered by Reduce Overfunding, including snoozed goals.
+    #[serde(default)]
+    pub removable_surplus: i64,
     /// Like-for-like amounts for monthly funding and quick assign (or TB balance).
     #[serde(default)]
     pub target_funding_required: i64,
@@ -386,7 +492,121 @@ pub struct CategorySummary {
     /// When this month's target funding is due, for the target text ("needed by the 31st").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_due: Option<TargetDue>,
+    /// The target when the stored amount can't say it: a linked loan goal (funding.rs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effective_target: Option<crate::funding::EffectiveTarget>,
+    /// The change from a later month this month's target comes from, when it does (Request 59,
+    /// `target_changes.rs`): its month, amount and goal, so the apps show this month's target.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_change: Option<crate::targets::TargetChange>,
+    /// The category's changes as the engine counts them (target_changes::changes): in month order,
+    /// each goal counted from its month. The apps' target editors list these and never read the
+    /// stored list. Only on the month asked for, and only when the category stores a list; empty
+    /// when none of its entries counts. Never written back into a category.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_versions: Option<Vec<crate::targets::TargetChange>>,
+    /// The Available pill's state: what the row's colour says (also the widgets' status).
+    #[serde(default)]
+    pub status: CategoryStatus,
+    /// An undated balance target's amount still to save, beyond this month ("needed eventually"):
+    /// what it asks less what Available holds of it. 0 for other targets, or while snoozed.
+    #[serde(default)]
+    pub eventually: i64,
+    /// What the row still needs this month, overspending included: `max(0, needed, −available)`,
+    /// as the month's Needed adds rows up (`MonthFunding::include`).
+    #[serde(default)]
+    pub still_needed: i64,
+    /// What the scheduled payments still to come (`upcoming + earlier_scheduled`) take beyond
+    /// Available, when they do: the "scheduled, not covered" amount. 0 otherwise.
+    #[serde(default)]
+    pub scheduled_gap: i64,
+    /// The month's target is snoozed: a linked loan goal's while nothing it protects is left
+    /// uncovered, another target's when it asks for an amount and its snooze is in this month.
+    /// Left out when not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub snoozed: bool,
+    /// The month's target asks for something: an amount, or a linked loan goal.
+    #[serde(default)]
+    pub has_target: bool,
+    /// On the month asked for: how many of the month's money moves changed this category's
+    /// Assigned, and whether one moved money between it and another category (a move between
+    /// two, or a merge), which the row marks. 0 and false on earlier months.
+    #[serde(default)]
+    pub move_count: u32,
+    #[serde(default)]
+    pub moved: bool,
+    /// On the month asked for: the target in words, for the row and the category's details
+    /// (funding/row_words.rs). None for overspending, which the apps word from `status`, and for
+    /// a row whose target has nothing to say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_line: Option<TargetLine>,
 }
+
+/// A row's target in words (`CategorySummary::target_line`).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TargetLine {
+    pub kind: TargetLineKind,
+    /// In the engine's language, with `{amount}` for `amount` and `{date}` for `date` left for the
+    /// app to fill in its own money and deadline formats, as `guide::Phrase`'s. A monthly due day
+    /// ("by the 31st") is filled in already.
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub amount: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub date: Option<String>,
+}
+
+/// What a target line says: money still needed this month (by a day, a date, or past due), an
+/// undated balance's rest, money beyond what the target needs, or how a funded target stands.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum TargetLineKind {
+    Needed,
+    Eventually,
+    MoreThanNeeded,
+    OnTrack,
+    Funded,
+    FullySpent,
+}
+
+/// The Available pill's state, in this order: card overspending, cash overspending, money still
+/// needed this month (Needed, or what overspending leaves to cover), then positive or zero.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum CategoryStatus {
+    Credit,
+    Negative,
+    Underfunded,
+    Positive,
+    #[default]
+    Zero,
+}
+
+impl CategoryStatus {
+    /// `available`, what card spending overspent of it, and the row's Needed.
+    pub fn of(available: i64, credit_overspending: i64, needed: i64) -> Self {
+        if available < 0 {
+            if credit_overspending >= -available { Self::Credit } else { Self::Negative }
+        } else if needed > 0 {
+            Self::Underfunded
+        } else if available > 0 {
+            Self::Positive
+        } else {
+            Self::Zero
+        }
+    }
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Credit => "credit",
+            Self::Negative => "negative",
+            Self::Underfunded => "underfunded",
+            Self::Positive => "positive",
+            Self::Zero => "zero",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TargetPeriod {
     pub funded: i64,
@@ -430,9 +650,69 @@ pub struct FutureShortfall {
     pub amount: i64,
 }
 
+/// Month overview across visible rows, using the same progress and safe
+/// reduction as the category detail and Quick Assign.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct MonthFunding {
+    pub required: i64,
+    pub funded: i64,
+    pub targets: usize,
+    pub met: usize,
+    pub needed: i64,
+    pub overspent: i64,
+    pub overspent_count: usize,
+    pub extra: i64,
+    pub extra_count: usize,
+    pub month_targets: i64,
+    /// How much of what the targets ask is funded, rounded down: `funded × 100 ÷ required`, and
+    /// 100 when they ask nothing.
+    #[serde(default)]
+    pub percent: u8,
+    /// The income expected in this month (`ahead::expected_income_in`: the month's change, else
+    /// the budget's `expectedIncome`); null when none is set.
+    #[serde(default)]
+    pub expected_income: Option<i64>,
+    /// What expected income leaves after the month's targets: `expected_income − month_targets`
+    /// (below zero when the targets ask for more); null without expected income.
+    #[serde(default)]
+    pub left_after_targets: Option<i64>,
+}
+
+impl MonthFunding {
+    /// Sets the figures from the totals once every row is included.
+    pub(crate) fn finish(&mut self, expected_income: Option<i64>) {
+        self.expected_income = expected_income;
+        self.left_after_targets = expected_income.map(|income| income - self.month_targets);
+        self.percent = if self.required > 0 {
+            (i128::from(self.funded.clamp(0, self.required)) * 100 / i128::from(self.required)) as u8
+        } else { 100 };
+    }
+    pub(crate) fn include(&mut self, row: &CategorySummary) {
+        self.month_targets += row.month_target;
+        self.needed += row.still_needed;
+        if row.available < 0 {
+            self.overspent -= row.available;
+            self.overspent_count += 1;
+        }
+        if let Some(progress) = row.target_progress.filter(|_| row.target_funding_required > 0) {
+            self.targets += 1;
+            self.met += usize::from(progress >= 100);
+            self.required += row.target_funding_required;
+            self.funded += row.target_funding_funded.clamp(0, row.target_funding_required);
+        }
+        if row.removable_surplus > 0 {
+            self.extra += row.removable_surplus;
+            self.extra_count += 1;
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Summary {
+    #[serde(default)]
+    pub month_funding: MonthFunding,
     pub ready_to_assign: i64,
     #[serde(default)]
     pub future_assigned: i64,
@@ -457,6 +737,74 @@ pub struct Summary {
     pub imported_snapshot: bool,
     pub accounts: Vec<AccountSummary>,
     pub categories: Vec<CategorySummary>,
+    /// What every category carried in from the month before, hidden ones too, so Carried over,
+    /// Income-less-assignments and Activity add up to `available` as the month's sums show it.
+    #[serde(default)]
+    pub carried: i64,
+    /// Available with the spending that still needs a category (`available + uncategorized`):
+    /// the month's whole Available, as "How Available adds up" ends.
+    #[serde(default)]
+    pub available_with_uncategorized: i64,
+    /// Activity with the spending that still needs a category (`activity + uncategorized`).
+    #[serde(default)]
+    pub activity_with_uncategorized: i64,
+    /// Each category group's totals over its categories that aren't hidden, in Budget's group
+    /// order (`groupOrder`, then any other group in category order); a last entry marked
+    /// `hidden` totals the hidden categories, when there are any.
+    #[serde(default)]
+    pub groups: Vec<GroupSummary>,
+    /// The Accounts page's section totals (`AccountTotals`).
+    #[serde(default)]
+    pub account_totals: AccountTotals,
+}
+
+/// A category group's Assigned, Activity and Available: the sum of its rows'.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupSummary {
+    /// The group's name; empty for the hidden categories' entry.
+    pub name: String,
+    /// The entry for hidden categories, whatever their groups.
+    #[serde(default)]
+    pub hidden: bool,
+    pub assigned: i64,
+    pub activity: i64,
+    pub available: i64,
+}
+
+impl GroupSummary {
+    /// `rows`' totals by group, as `Summary.groups` lists them.
+    pub(crate) fn of(b: &Budget, rows: &[CategorySummary]) -> Vec<Self> {
+        let mut groups: Vec<Self> = vec![];
+        let mut hidden = Self { hidden: true, ..Self::default() };
+        let order = b.extra.get("groupOrder").and_then(serde_json::Value::as_array).into_iter().flatten()
+            .filter_map(serde_json::Value::as_str).filter(|g| !g.trim().is_empty());
+        for name in order {
+            if !groups.iter().any(|g| g.name == name) {
+                groups.push(Self { name: name.to_owned(), ..Self::default() });
+            }
+        }
+        let mut any_hidden = false;
+        for (cat, row) in b.categories.iter().zip(rows) {
+            let total = if cat.hidden() {
+                any_hidden = true;
+                &mut hidden
+            } else {
+                match groups.iter().position(|g| g.name == cat.group) {
+                    Some(i) => &mut groups[i],
+                    None => {
+                        groups.push(Self { name: cat.group.clone(), ..Self::default() });
+                        groups.last_mut().expect("just pushed")
+                    }
+                }
+            };
+            total.assigned += row.assigned;
+            total.activity += row.activity;
+            total.available += row.available;
+        }
+        if any_hidden { groups.push(hidden); }
+        groups
+    }
 }
 
 impl Summary {
@@ -464,16 +812,20 @@ impl Summary {
     /// alone cannot guarantee that every value sent to JavaScript is a safe integer.
     pub(crate) fn validate_numeric_range(&self) -> Result<(), String> {
         let safe = |n: i64| i128::from(n).abs() <= i128::from(MAX_SAFE_TOTAL);
-        let totals_safe = [self.ready_to_assign, self.future_assigned, self.future_ready_to_assign,
-            self.assigned, self.activity, self.available, self.income, self.uncategorized, self.uncategorized_credit, self.net_worth].into_iter().all(safe);
-        let accounts_safe = self.accounts.iter().all(|a| [a.balance, a.cleared, a.uncleared].into_iter().all(safe));
+        let totals_safe = [self.month_funding.needed, self.month_funding.overspent, self.ready_to_assign, self.future_assigned, self.future_ready_to_assign,
+            self.assigned, self.activity, self.available, self.income, self.uncategorized, self.uncategorized_credit, self.net_worth,
+            self.carried, self.available_with_uncategorized, self.activity_with_uncategorized].into_iter().all(safe)
+            && self.groups.iter().all(|g| [g.assigned, g.activity, g.available].into_iter().all(safe))
+            && [self.account_totals.cash, self.account_totals.credit, self.account_totals.tracking, self.account_totals.closed].into_iter().all(safe);
+        let accounts_safe = self.accounts.iter().all(|a| [a.balance, a.cleared, a.uncleared, a.credit_left.unwrap_or(0)].into_iter().all(safe));
         let categories_safe = self.categories.iter().all(|c| [c.assigned, c.activity, c.available, c.carried,
-            c.credit_overspending, c.needed, c.upcoming, c.target_funding_required, c.target_funding_funded,
-            c.month_target].into_iter().all(safe)
+            c.credit_overspending, c.needed, c.upcoming, c.earlier_scheduled, c.removable_surplus, c.target_funding_required, c.target_funding_funded,
+            c.month_target, c.eventually, c.still_needed, c.scheduled_gap].into_iter().all(safe)
             && c.target_period.is_none_or(|p| safe(p.funded) && safe(p.total)));
         // These columns are also summed in the inspector. Individually safe rows are
         // insufficient when several large obligations share a month.
         let columns_safe = [
+            self.categories.iter().map(|c| i128::from(c.removable_surplus)).sum::<i128>(),
             self.categories.iter().map(|c| i128::from(c.needed).abs()).sum::<i128>(),
             self.categories.iter().map(|c| i128::from(c.upcoming).abs()).sum::<i128>(),
             self.categories.iter().map(|c| i128::from(c.target_funding_required).abs()).sum::<i128>(),
@@ -514,9 +866,23 @@ impl Account {
                 .unwrap_or(true)
     }
 }
+/// The id of the placeholder category bank imports make, and the names a budget's own placeholder
+/// goes by: where spending waits until it's given a category.
+pub const PLACEHOLDER_ID: &str = "local-uncategorized";
+pub const PLACEHOLDER_NAMES: [&str; 2] = ["Uncategorized", "Uncategorized Transactions"];
+
 impl Category {
     pub fn payment_account(&self) -> Option<&str> {
         self.extra.get("paymentAccountId").and_then(Value::as_str)
+    }
+    /// Kept out of sight (`hidden`): it keeps its money and its history.
+    pub fn hidden(&self) -> bool {
+        self.extra.get("hidden").and_then(Value::as_bool).unwrap_or(false)
+    }
+    /// A placeholder, not a category: spending in it still needs one (`PLACEHOLDER_ID`, or one of
+    /// `PLACEHOLDER_NAMES`).
+    pub fn placeholder(&self) -> bool {
+        self.id == PLACEHOLDER_ID || PLACEHOLDER_NAMES.contains(&self.name.as_str())
     }
 }
 impl Transaction {
@@ -538,6 +904,11 @@ impl Transaction {
 /// every time, so the text sorts in time order.
 pub fn stamp(at: DateTime<Utc>) -> String {
     at.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
+}
+/// An amount in hundredths as a plain decimal, whatever the currency: two decimals, minus first
+/// (-1240 is "-12.40"), as files, previews and the engine's own words write money.
+pub fn decimal(cents: i64) -> String {
+    format!("{}{}.{:02}", if cents < 0 { "-" } else { "" }, cents.unsigned_abs() / 100, cents.unsigned_abs() % 100)
 }
 /// Now, as a `createdAt`.
 pub fn stamp_now() -> String {
@@ -574,23 +945,25 @@ pub fn reconcile(
     {
         return Err(t!("Invalid reconciliation balance or date."));
     }
-    let summary = calculate(&budget, &date[..7])?;
-    let account = summary
-        .accounts
-        .iter()
-        .find(|a| a.id == account_id)
-        .ok_or_else(|| t!("Account not found."))?;
-    let difference = balance - account.cleared;
+    validate(&budget)?;
+    let cleared = crate::ledger::cleared_through(&budget, &HashMap::from([(account_id, date)]))
+        .get(account_id).copied().ok_or_else(|| t!("Account not found."))?;
+    let difference = balance - cleared;
     if difference != 0 {
         budget.transactions.push(Transaction {
-            extra: Map::from_iter([("createdAt".to_string(), Value::String(stamp_now()))]).into(),
+            extra: Map::from_iter([
+                ("createdAt".to_string(), Value::String(stamp_now())),
+                ("reconciliation".to_string(), serde_json::json!({
+                    "accountId": account_id, "date": date, "before": cleared, "balance": balance,
+                })),
+            ]).into(),
             id: adjustment_id.into(),
             date: date.into(),
             account_id: account_id.into(),
             payee: "Reconciliation adjustment".into(),
             memo: format!(
                 "Explicit balance adjustment: cleared balance {} → {} (minor units).",
-                account.cleared, balance
+                cleared, balance
             ),
             amount: difference,
             status: Cleared::Cleared,
@@ -603,7 +976,10 @@ pub fn reconcile(
             transfer_status: None,
         });
     }
-    for t in &mut budget.transactions {
+    for t in budget.transactions.iter_mut().filter(|t| t.date.as_str() <= date) {
+        if crate::posting_facts::enabled(budget.schema_version) {
+            crate::posting_facts::reconcile(t, account_id, date)?;
+        }
         for s in &mut t.splits {
             if crate::ledger::transfer(s) == Some(account_id)
                 && crate::ledger::status(s) == Cleared::Cleared
@@ -1021,7 +1397,8 @@ pub(crate) mod tests {
         b.transactions.push(purchase());
         let s = calculate(&b, "2026-10").unwrap();
         assert_eq!(s.accounts[1].balance, 5000);
-        assert_eq!(s.categories[1].activity, -20000);
+        // Only the 100.00 the card owed comes out of its payment category; the rest is cash.
+        assert_eq!(s.categories[1].activity, -10000);
         assert_eq!(s.categories[0].activity, -5000);
     }
     #[test]
@@ -1043,4 +1420,8 @@ pub(crate) mod tests {
         assert_eq!(s.categories[1].activity, 5000);
         assert_eq!(s.categories[0].activity, -5000);
     }
+}
+
+fn is_zero(n: &i64) -> bool {
+    *n == 0
 }

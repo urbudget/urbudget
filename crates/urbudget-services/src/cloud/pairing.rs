@@ -14,8 +14,9 @@
 //!
 //! See docs/plans/2026-11-24-sync-device-approval.md.
 use super::codes::{self, Code, Entry};
+use super::told::{offline, told};
 use super::{crypto, v2, Cloud};
-use crate::{t, Library};
+use crate::{t, Database, Library};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as BASE64, Engine as _};
 use reqwest::Method;
 use serde_json::{json, Value};
@@ -40,27 +41,11 @@ fn context(account: &str, id: &str, generation: &str) -> Vec<u8> {
     v2::canonical(&json!({"purpose":"pairing","accountId":account,"id":id,"keyGeneration":generation})).into_bytes()
 }
 
-pub(super) fn offline() -> String {
-    t!("Couldn't reach urbudget.app. Check your internet connection and try again.")
-}
 fn used() -> String {
     t!("That code has expired or was already used. Make a new one on the other device.")
 }
 pub(super) fn belongs_on_a_syncing_device() -> String {
     t!("That code is shown by a device waiting to be added. Scan it from Add a device, on a device that already syncs.")
-}
-
-/// What the server said, in the app's language, without the code it leads with.
-pub fn told(error: String) -> String {
-    if error.starts_with("OFFLINE:") {
-        return offline();
-    }
-    match error.split_once(": ") {
-        Some((code, message)) if !code.is_empty() && code.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') => {
-            crate::i18n::translate(message)
-        }
-        _ => error,
-    }
 }
 
 async fn account(cloud: &Cloud, library: &Library) -> Result<(String, Value, String), String> {
@@ -180,13 +165,13 @@ pub(super) async fn accept(cloud: &Cloud, library: &Library, code: &Code) -> Res
 
 /// On the new device, while it shows the code it made with `request`: `{ready: false}` until a
 /// device that syncs has approved it, then `{ready: true}` with sync unlocked here.
-pub async fn wait(cloud: &Cloud, library: &Library, text: &str) -> Result<Value, String> {
+pub async fn wait(cloud: &Cloud, db: &Database, library: &Library, text: &str) -> Result<Value, String> {
     let (Entry::Device(code) | Entry::Request(code)) = codes::read(text)? else {
         return Err(used());
     };
     Ok(match collect(cloud, library, &code).await? {
         Some(key) => {
-            let mut unlocked = super::sync::install(cloud, library, key).await?;
+            let mut unlocked = super::sync::install(cloud, db, library, key).await?;
             unlocked["ready"] = json!(true);
             unlocked
         }
@@ -219,14 +204,5 @@ mod tests {
         assert!(open(&code, "another-account", &id, "3").is_err());
         assert!(open(&code, "account", &id, "4").is_err());
         assert!(open(&code, "account", &message_id(&other), "3").is_err());
-    }
-
-    #[test]
-    fn server_messages_lose_their_code_and_follow_the_language() {
-        assert_eq!(told("pairing_not_found: That code has expired or was already used. Make a new one on the other device.".into()),
-            "That code has expired or was already used. Make a new one on the other device.");
-        assert_eq!(told("OFFLINE: Sync will retry when a connection is available.".into()),
-            "Couldn't reach urbudget.app. Check your internet connection and try again.");
-        assert_eq!(told("Something without a code".into()), "Something without a code");
     }
 }

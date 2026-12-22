@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { TransactionForm } from "./forms";
-import { demoBudget } from "./demo";
+import { demoBudget } from "./demo.fixture";
 import { splitRole } from "./accounting";
 import type { Transaction } from "./types";
 

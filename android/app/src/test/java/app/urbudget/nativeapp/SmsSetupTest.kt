@@ -16,11 +16,14 @@ class SmsSetupTest {
             .put("categoryId", JSONObject.NULL).put("balance", balance ?: JSONObject.NULL))
     private fun review(vararg rows: Pair<BankSms, JSONObject>) = SmsBatch(rows.map { it.first }, JSONObject().put("items", JSONArray(rows.map { it.second })))
     private fun budget(vararg accounts: Triple<String, String, String>) = JSONObject().put("currency", "USD").put("transactions", JSONArray())
-        .put("accounts", JSONArray(accounts.map { (id, name, type) -> JSONObject().put("id", id).put("name", name).put("kind", AccountTypes.kindFor(type)).put("accountType", type).put("archived", false) }))
+        .put("accounts", JSONArray(accounts.map { (id, name, type) -> JSONObject().put("id", id).put("name", name).put("kind", view.kindOf(type)).put("accountType", type).put("archived", false) }))
     private val types = mapOf("creditCard" to "Credit card", "savings" to "Savings")
+    /** The engine's types, and the budget's accounts' types as it reads them (accountView). */
+    private val view = testAccountView()
+    private fun viewOf(budget: JSONObject) = testAccountView(budget.rows("accounts").associate { it.getString("id") to it.getString("accountType") })
     private fun candidates(batch: SmsBatch, budget: JSONObject = budget(), mappings: JSONArray = JSONArray()) =
         smsSetupCandidates(batch, batch.items(SmsAccounts.of(budget, mappings, batch.starts(budget))))
-    private fun suggest(batch: SmsBatch, budget: JSONObject = budget()) = candidates(batch, budget).let { it to smsSetupSuggestions(it, budget) { t -> types[t] ?: t } }
+    private fun suggest(batch: SmsBatch, budget: JSONObject = budget()) = candidates(batch, budget).let { it to smsSetupSuggestions(it, budget, viewOf(budget)) { t -> types[t] ?: t } }
     /** What one text's card reads as. */
     private fun kind(body: String, ref: String, kind: String = "expense", amount: String = "-12.00", sender: String = "Bank") =
         smsSetupKind(candidates(review(row(sms(body, sender), amount, ref, kind))).single())
@@ -63,15 +66,19 @@ class SmsSetupTest {
         assertEquals(listOf(key("3301"), key("7788")), smsSetupMembers(key("3301"), found, plans).map { it.key })
 
         var next = 0
-        val changes = smsSetupChanges(found, plans, adds) { "n${++next}" }
-        assertEquals(listOf("n1" to 130_000L, "n2" to 0L, "n3" to 0L), changes.accounts.map { it.getString("id") to it.getLong("openingBalance") })
-        assertEquals(listOf("cash", "credit", "cash"), changes.accounts.map { it.getString("kind") })
+        val changes = smsSetupChanges(found, plans, view, adds) { "n${++next}" }
+        assertEquals(listOf("n1" to 130_000L, "n2" to 0L, "n3" to 0L), changes.accounts.map { it.getString("id") to it.getLong("balance") })
+        // Each the engine's `accountCreate`: a type it takes, and the balance as signed.
+        assertEquals(listOf("checking", "creditCard", "savings"), changes.accounts.map { it.getString("accountType") })
+        assertTrue(changes.accounts.all { it.getString("balanceMode") == "signed" && !it.has("kind") })
         assertEquals(listOf("3301" to "n1", "7788" to "n1", "4512" to "n2", "9900" to "n3"), changes.remember.map { it.ref to it.account })
         assertTrue(changes.spending.isEmpty())
 
         // Once made and remembered, every text has its account and transfer, and the checking
         // account ends where the bank's alert puts it, less what came after it.
-        val made = budget().put("accounts", JSONArray(changes.accounts))
+        // The accounts as `accountCreate` makes them.
+        val made = budget().put("accounts", JSONArray(changes.accounts.map { a -> JSONObject().put("id", a.getString("id")).put("name", a.getString("name"))
+            .put("kind", view.kindOf(a.getString("accountType"))).put("accountType", a.getString("accountType")).put("openingBalance", a.getLong("balance")) }))
         val mappings = changes.remember.fold(JSONArray()) { kept, r -> smsRememberCard(kept, r.sender, r.ref, r.account, r.kind) }
         val after = batch.copy(fresh = changes.accounts.map { it.getString("id") }.toSet()).items(SmsAccounts.of(made, mappings, emptyMap()))
         assertTrue(after.all { it.needs == null })
@@ -91,15 +98,15 @@ class SmsSetupTest {
         assertEquals(SmsSetupPlan.Create, plans.getValue(key("7788")).action)
         // Savings not tracked: the transfer to it is spending from checking.
         val untracked = smsSetupPlans(found, mapOf(key("9900") to suggested.getValue(key("9900")).copy(action = SmsSetupPlan.Skip)), suggested, emptySet())
-        val changes = smsSetupChanges(found, untracked, { true }) { "id" }
+        val changes = smsSetupChanges(found, untracked, view, { true }) { "id" }
         assertEquals(listOf(5), changes.spending)
         assertEquals(SmsSkipCard, changes.remember.single { it.ref == "9900" }.account)
         val edited = batch.edit(5, ::smsUntracked).analysis.rows("items")[5].getJSONObject("transaction")
         assertEquals("expense", edited.getString("kind")); assertTrue(edited.isNull("otherRef"))
         // A balance the user entered stands; a credit card starts at nothing owed.
         val entered = smsSetupPlans(found, mapOf(key("3301") to suggested.getValue(key("3301")).copy(opening = 99_00L)), suggested, emptySet())
-        assertEquals(99_00L, smsSetupChanges(found, entered, { true }) { "id" }.accounts.first().getLong("openingBalance"))
-        assertEquals(0L, smsSetupBalance(SmsSetupPlan(SmsSetupPlan.Create, type = "creditCard"), SmsOpening(5_000_00L, 5_000_00L, "2026-11-01")))
+        assertEquals(99_00L, smsSetupChanges(found, entered, view, { true }) { "id" }.accounts.first().getLong("balance"))
+        assertEquals(0L, smsSetupBalance(SmsSetupPlan(SmsSetupPlan.Create, type = "creditCard"), SmsOpening(5_000_00L, 5_000_00L, "2026-11-01"), view))
         // The answers are kept with the review's draft.
         val answered = batch.copy(setup = entered)
         val restored = SmsBatch.restore(answered.saved()) { ids -> batch.messages.filter { it.id in ids } }!!
@@ -156,7 +163,7 @@ class SmsSetupTest {
         assertEquals(SmsSetupPlan(SmsSetupPlan.Create, "CHASE Savings", "savings"), suggested.getValue(deposits.key))
         // The card's account: the one with most of the sender's texts on it, not the deposits'.
         assertEquals(smsCardKey("Chase", "0026"), suggested.getValue(smsCardKey("Chase", "6875")).joins)
-        val changes = smsSetupChanges(found, smsSetupPlans(found, emptyMap(), suggested, emptySet()), { true }) { java.util.UUID.randomUUID().toString() }
+        val changes = smsSetupChanges(found, smsSetupPlans(found, emptyMap(), suggested, emptySet()), view, { true }) { java.util.UUID.randomUUID().toString() }
         assertEquals(5, changes.remember.count { r -> r.ref in deposits.refs })
         assertEquals("Transfer to your investment account From: # Amount: # SAR To: # On: #", smsShape("Transfer to your investment account\nFrom: 0026\nAmount: 500,000.00 SAR\nTo: 0055\nOn: 15/09/26"))
     }
@@ -198,8 +205,8 @@ class SmsSetupTest {
         val wallet = found.single()
         assertNull(wallet.ref); assertEquals(smsCardKey("MPESA", SmsAnyCard), wallet.key)
         assertEquals(SmsSetupPlan(SmsSetupPlan.Create, "MPESA", "cash"), suggested.getValue(wallet.key))
-        val changes = smsSetupChanges(found, suggested, { true }) { "w" }
-        assertEquals(1_734_00L, changes.accounts.single().getLong("openingBalance"))
+        val changes = smsSetupChanges(found, suggested, view, { true }) { "w" }
+        assertEquals(1_734_00L, changes.accounts.single().getLong("balance"))
         // Remembered for the sender's texts that name no card, whatever else the budget has.
         val mappings = smsRememberCard(JSONArray(), "MPESA", SmsAnyCard, "w")
         val accounts = SmsAccounts(listOf("w" to "MPESA", "bank" to "Bank"), mappings)
@@ -229,24 +236,24 @@ class SmsSetupTest {
         val card = suggested.getValue(key)
         val plans = smsSetupPlans(found, emptyMap(), suggested, emptySet())
         // Without its limit the credit left says nothing of what's owed: the card starts at nothing owed.
-        assertNull(smsPlanLimit(card))
-        assertEquals(0L, smsSetupBalance(card, smsOpening(smsSetupMembers(key, found, plans), adds, smsPlanLimit(card))))
+        assertNull(smsPlanLimit(card, view))
+        assertEquals(0L, smsSetupBalance(card, smsOpening(smsSetupMembers(key, found, plans), adds, smsPlanLimit(card, view)), view))
         // With 5,000.00, 4,734.38 left after the 25.62 purchase means 240.00 was owed before it; the payment after doesn't count.
         val limited = card.copy(limit = 500_000L)
         val withLimit = plans + (key to limited)
-        val opening = smsOpening(smsSetupMembers(key, found, withLimit), adds, smsPlanLimit(limited))!!
-        assertEquals(-24_000L, smsSetupBalance(limited, opening))
+        val opening = smsOpening(smsSetupMembers(key, found, withLimit), adds, smsPlanLimit(limited, view))!!
+        assertEquals(-24_000L, smsSetupBalance(limited, opening, view))
         var next = 0
-        val made = smsSetupChanges(found, withLimit, adds) { "n${++next}" }.accounts.single { it.getString("kind") == "credit" }
-        assertEquals(-24_000L, made.getLong("openingBalance"))
+        val made = smsSetupChanges(found, withLimit, view, adds) { "n${++next}" }.accounts.single { it.getString("accountType") == "creditCard" }
+        assertEquals(-24_000L, made.getLong("balance"))
         assertEquals(500_000L, made.getLong("creditLimit"))
         // ANB texts the credit left as "Balance": with the limit it reads the same.
         val anb = plain.copy(analysis = JSONObject(plain.analysis.toString()).also { it.getJSONArray("items").getJSONObject(2).getJSONObject("transaction").put("balance", "4734.38") })
         val anbFound = suggest(anb).first
-        assertEquals(-24_000L, smsSetupBalance(limited, smsOpening(smsSetupMembers(key, anbFound, withLimit), { item: SmsItem -> item.tickedIn(anb) }, smsPlanLimit(limited))))
+        assertEquals(-24_000L, smsSetupBalance(limited, smsOpening(smsSetupMembers(key, anbFound, withLimit), { item: SmsItem -> item.tickedIn(anb) }, smsPlanLimit(limited, view)), view))
         // A limit is kept with the plan, and is only a limit on a credit account.
         assertEquals(limited, SmsSetupPlan.of(limited.json()))
-        assertNull(smsPlanLimit(limited.copy(type = "checking")))
+        assertNull(smsPlanLimit(limited.copy(type = "checking"), view))
     }
 
     @Test fun twoAccountsMadeFromTextsNeverShareAName() {

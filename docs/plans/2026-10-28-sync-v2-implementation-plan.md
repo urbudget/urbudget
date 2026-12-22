@@ -1,6 +1,6 @@
 # Sync v2 — implementation and verification plan
 
-**Status:** implementation authorized and carried out; see the [execution and validation record](2026-10-28-sync-v2-execution.md). Production deployment, account activation and tagging remain separate release work.
+**Status:** implementation authorized and carried out; see the [execution and validation record](../archive/2026-10-28-sync-v2-execution.md). Production deployment, account activation and tagging remain separate release work.
 **Baseline:** main `068a347`, 28 October 2026, plus the 40 preserved concurrent import/transfer files recorded in the execution baseline.
 **Read first:** [design specification](2026-10-28-sync-v2-design.md), [13 findings with evidence](../reviews/2026-10-28-sync-review.md).
 

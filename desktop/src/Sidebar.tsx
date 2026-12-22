@@ -1,15 +1,17 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { Archive, ArchiveRestore, ArrowDown, ArrowLeftRight, ArrowUp, ChartColumn, Check, CheckCheck, ChevronDown, ChevronRight, ChevronsUpDown, Download, FileUp, FolderOpen, GraduationCap, Info, Landmark, LayoutGrid, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pencil, Plus, RefreshCw, Settings2, Tags } from "lucide-react";
 import { Menu, Reveal, startEdge, useChanged, useContextMenu, usePageData, useToast, type MenuItem } from "./ui";
-import { accountType, inNetWorth, typeName } from "./accounts";
-import { uncategorizedCounts } from "./uncategorized";
+import { inNetWorth, typeName } from "./accounts";
+import { accountIn, SECTION_NAMES, useAccountView, type AccountSection } from "./accountView";
+import { workflow, type Step } from "./steps";
+import { useNeedsCategory } from "./needsCategory";
 import { api, type BudgetListing } from "./bridge";
-import { formatDate, money, tone } from "./format";
+import { errorText, formatDate, money, tone } from "./format";
 import { staleSync } from "./BankSync";
-import { hasLoan } from "./Planning";
 import { keyLabel } from "./platform";
 import { getDirection, t, tn } from "./i18n";
 import type { Account, Budget, Summary } from "./types";
+import { SearchLauncher } from "./search/SearchHost";
 
 export type Page =
   | "budget"
@@ -21,6 +23,7 @@ export type Page =
   | "learn"
   | "import";
 type Edit = (update: (draft: Budget) => void) => void;
+type Transform = (steps: Step[]) => Promise<unknown>;
 
 const WIDTH = { min: 200, max: 360, default: 248, collapsed: 52 };
 const store = {
@@ -183,6 +186,7 @@ function NavItem({
   count,
   collapsed,
   onClick,
+  long,
 }: {
   active: boolean;
   icon: ReactNode;
@@ -190,12 +194,14 @@ function NavItem({
   count?: number;
   collapsed: boolean;
   onClick: () => void;
+  /** Text that may not fit the sidebar (an account's name in it): cut with "…", whole in the tooltip. */
+  long?: boolean;
 }) {
   return (
     <button
       className={`nav-item${active ? " active" : ""}`}
       onClick={onClick}
-      title={collapsed ? children : undefined}
+      title={collapsed || long ? children : undefined}
       data-tooltip-side="right"
       aria-label={collapsed ? children : undefined}
       aria-current={active ? "page" : undefined}
@@ -207,16 +213,32 @@ function NavItem({
   );
 }
 
-type Section = { key: "budget" | "tracking" | "closed"; name: string; accounts: Account[] };
+type Section = { key: AccountSection; name: string; accounts: Account[] };
+
+/**
+ * The sections folded away, by budget. The first read of a budget folded under the old single
+ * Budget section folds both Cash and Credit, once; from then on only the new key is read.
+ */
+export function foldedSections(budgetId: string): Set<string> {
+  const key = `lb:sidebar:sections:v2:${budgetId}`;
+  const saved = store.get(key);
+  if (saved) return new Set(JSON.parse(saved) as string[]);
+  const old = JSON.parse(store.get(`lb:sidebar:sections:${budgetId}`) ?? '["closed"]') as string[];
+  const folded = old.flatMap((k) => (k === "budget" ? ["cash", "credit"] : [k]));
+  store.set(key, JSON.stringify(folded));
+  return new Set(folded);
+}
 
 export function Sidebar({
   budget,
   budgetId,
   balances,
+  totals,
   page,
   accountId,
   layout,
   edit,
+  transform,
   onNavigate,
   onAccount,
   onAddAccount,
@@ -226,6 +248,7 @@ export function Sidebar({
   onSync,
   onSyncDetails,
   onLoan,
+  onSetArchived,
   onSwitchBudget,
   onNewBudget,
   onManageBudgets,
@@ -234,10 +257,14 @@ export function Sidebar({
   budget: Budget;
   budgetId: string;
   balances: Map<string, Summary["accounts"][number]>;
+  /** Each section's total, counting only accounts in net worth (the engine's `accountTotals`). */
+  totals?: Summary["accountTotals"];
   page: Page;
   accountId: string;
   layout: ReturnType<typeof useSidebarLayout>;
   edit: Edit;
+  /** Saves engine steps as one edit (useBudget's `transform`): a move within a section. */
+  transform: Transform;
   onNavigate: (page: Page) => void;
   onAccount: (id: string) => void;
   onAddAccount: () => void;
@@ -251,6 +278,9 @@ export function Sidebar({
   onSyncDetails?: (a: Account) => void;
   /** A debt's loan details and payoff planner (LoanHeader.tsx). */
   onLoan?: (a: Account) => void;
+  /** Closes or reopens an account as one change (accounts.rs `update`); left out, a plain edit.
+   * False when it didn't (canceled at what it touches, or refused). */
+  onSetArchived?: (a: Account, archived: boolean) => Promise<boolean | void>;
   onSwitchBudget: (id: string) => void;
   onNewBudget: () => void;
   /** An import in progress, by the account it's into: a way back to it. */
@@ -259,13 +289,11 @@ export function Sidebar({
 }) {
   const toast = useToast();
   const { collapsed } = layout;
-  const sectionKey = `lb:sidebar:sections:${budgetId}`;
-  const [closedSections, setClosedSections] = useState<Set<string>>(
-    () => new Set(JSON.parse(store.get(sectionKey) ?? '["closed"]') as string[]),
-  );
+  const sectionKey = `lb:sidebar:sections:v2:${budgetId}`;
+  const [closedSections, setClosedSections] = useState<Set<string>>(() => foldedSections(budgetId));
   useEffect(() => {
-    setClosedSections(new Set(JSON.parse(store.get(sectionKey) ?? '["closed"]') as string[]));
-  }, [sectionKey]);
+    setClosedSections(foldedSections(budgetId));
+  }, [budgetId]);
   const toggleSection = (key: string) =>
     setClosedSections((s) => {
       const next = new Set(s);
@@ -279,37 +307,40 @@ export function Sidebar({
       if (t.approved === false) counts.set(t.accountId, (counts.get(t.accountId) ?? 0) + 1);
     return counts;
   }, [budget.transactions]);
-  // Spending that needs a category, by the account it spends (uncategorized.ts).
-  const uncategorized = useMemo(
-    () => uncategorizedCounts(budget).byAccount,
-    [budget.transactions, budget.accounts, budget.categories],
-  );
-  const sections: Section[] = [
-    { key: "budget", name: t("Budget"), accounts: budget.accounts.filter((a) => !a.archived && a.kind !== "tracking") },
-    { key: "tracking", name: t("Tracking"), accounts: budget.accounts.filter((a) => !a.archived && a.kind === "tracking") },
-    { key: "closed", name: t("Closed"), accounts: budget.accounts.filter((a) => a.archived) },
-  ];
+  // Spending that needs a category, by the account it spends: the one set (needsCategory.ts).
+  const byAccount = useNeedsCategory(budget)?.byAccount;
+  const uncategorized = useMemo(() => new Map(Object.entries(byAccount ?? {})), [byAccount]);
+  // Cash, Credit, Tracking, then Closed, each in the one saved order, as the engine lists them.
+  const view = useAccountView(budget);
+  const byId = useMemo(() => new Map(budget.accounts.map((a) => [a.id, a])), [budget.accounts]);
+  const sections: Section[] = (view?.sections ?? []).map((s) => ({
+    key: s.section,
+    name: t(SECTION_NAMES[s.section]),
+    accounts: s.accountIds.flatMap((id) => byId.get(id) ?? []),
+  }));
 
-  const [drag, setDrag] = useState<{ id: string; section: string } | null>(null);
+  // A drag remembers its section's order as it began, so a drop onto an order changed since
+  // (by sync, or another window) is refused rather than applied to the wrong places.
+  const [drag, setDrag] = useState<{ id: string; section: string; shown: string[] } | null>(null);
   const [drop, setDrop] = useState<{ id: string; after: boolean } | null>(null);
-  const move = (id: string, target: string, after: boolean) => {
-    if (id === target) return;
-    edit((d) => {
-      const moving = d.accounts.find((a) => a.id === id)!;
-      const rest = d.accounts.filter((a) => a.id !== id);
-      const index = rest.findIndex((a) => a.id === target) + (after ? 1 : 0);
-      rest.splice(index, 0, moving);
-      d.accounts = rest;
-    });
-  };
+  // Only the section's own places change (accounts.rs `move_within_section`); a move to another
+  // section, or onto an order changed since, changes nothing.
+  const move = (id: string, target: string, after: boolean, shown?: string[]) =>
+    void transform([workflow({ type: "moveAccount", id, neighbour: target, after, ...(shown ? { shown } : {}) })]).catch((e: unknown) =>
+      toast({ message: errorText(e) }),
+    );
   const step = (a: Account, list: Account[], delta: number) => {
     const neighbour = list[list.indexOf(a) + delta];
-    if (neighbour) move(a.id, neighbour.id, delta > 0);
+    if (neighbour) move(a.id, neighbour.id, delta > 0, list.map((x) => x.id));
   };
-  const setClosed = (a: Account, archived: boolean) => {
-    edit((d) => {
-      d.accounts.find((x) => x.id === a.id)!.archived = archived;
-    });
+  const setClosed = async (a: Account, archived: boolean) => {
+    // Said only once it's done: one that touches more first asks, and can be canceled.
+    if (onSetArchived) {
+      if ((await onSetArchived(a, archived)) === false) return;
+    } else
+      edit((d) => {
+        d.accounts.find((x) => x.id === a.id)!.archived = archived;
+      });
     const balance = balances.get(a.id)?.balance ?? 0;
     toast({
       message: archived
@@ -320,9 +351,11 @@ export function Sidebar({
       action: {
         label: t("Undo"),
         onClick: () =>
-          edit((d) => {
-            d.accounts.find((x) => x.id === a.id)!.archived = !archived;
-          }),
+          onSetArchived
+            ? void onSetArchived(a, !archived)
+            : edit((d) => {
+                d.accounts.find((x) => x.id === a.id)!.archived = !archived;
+              }),
       },
     });
   };
@@ -331,7 +364,7 @@ export function Sidebar({
   const menuItems = (a: Account, list: Account[]): MenuItem[] => [
     { label: t("Edit account…"), icon: <Pencil size={14} />, onSelect: () => onEditAccount(a) },
     { label: t("Reconcile…"), icon: <CheckCheck size={14} />, disabled: a.archived, onSelect: () => onReconcile(a) },
-    ...(onLoan && hasLoan(budget, a, balances.get(a.id)?.balance)
+    ...(onLoan && accountIn(view, a.id)?.loanCapable
       ? [{ label: t("Loan details & payoff…"), icon: <Landmark size={14} />, onSelect: () => onLoan(a) }]
       : []),
     ...(onSync && a.simplefin && !a.archived
@@ -357,7 +390,7 @@ export function Sidebar({
     onDragStart: (e: DragEvent) => {
       e.dataTransfer.effectAllowed = "move";
       e.dataTransfer.setData("text/plain", a.id);
-      setDrag({ id: a.id, section: section.key });
+      setDrag({ id: a.id, section: section.key, shown: section.accounts.map((x) => x.id) });
     },
     onDragOver: (e: DragEvent) => {
       if (!drag || drag.section !== section.key || drag.id === a.id) return;
@@ -367,7 +400,7 @@ export function Sidebar({
     },
     onDrop: (e: DragEvent) => {
       e.preventDefault();
-      if (drag && drop) move(drag.id, drop.id, drop.after);
+      if (drag && drop) move(drag.id, drop.id, drop.after, drag.shown);
       setDrag(null);
       setDrop(null);
     },
@@ -402,6 +435,8 @@ export function Sidebar({
       </div>
       {/* Collapsed, the band has room for the budget mark only. */}
       {collapsed && collapseButton}
+      {/* Search UrBudget (Request 57): a field with its shortcut, or the magnifier in the rail. */}
+      <SearchLauncher variant={collapsed ? "icon" : "field"} />
       <div className="sidebar-scroll">
         <nav aria-label={t("Main navigation")}>
           <NavItem collapsed={collapsed} active={page === "budget"} icon={<LayoutGrid size={16} strokeWidth={1.75} />} onClick={() => onNavigate("budget")}>
@@ -419,7 +454,7 @@ export function Sidebar({
           </NavItem>
           {/* It opens and folds as an import starts and ends, rather than shoving the rest down. */}
           <Reveal open={importing !== undefined} className="nav-reveal">
-            <NavItem collapsed={collapsed} active={page === "import"} icon={<FileUp size={16} strokeWidth={1.75} />} onClick={() => onNavigate("import")}>
+            <NavItem collapsed={collapsed} long active={page === "import"} icon={<FileUp size={16} strokeWidth={1.75} />} onClick={() => onNavigate("import")}>
               {importing ? t("Importing into {account}", { account: importing }) : t("Importing a file")}
             </NavItem>
           </Reveal>
@@ -447,10 +482,7 @@ export function Sidebar({
               .map((section) => {
                 const open = !closedSections.has(section.key);
                 // Accounts left out of net worth are left out of the section total too.
-                const total = section.accounts.reduce(
-                  (n, a) => n + (inNetWorth(a) ? (balances.get(a.id)?.balance ?? 0) : 0),
-                  0,
-                );
+                const total = totals?.[section.key] ?? 0;
                 return (
                   <div key={section.key} className="account-section">
                     <button
@@ -465,6 +497,7 @@ export function Sidebar({
                     {open &&
                       section.accounts.map((a) => {
                         const balance = balances.get(a.id)?.balance ?? 0;
+                        const type = accountIn(view, a.id)?.accountType;
                         const pending = approvals.get(a.id);
                         const needs = uncategorized.get(a.id);
                         const current = page === "transactions" && accountId === a.id;
@@ -496,7 +529,7 @@ export function Sidebar({
                               onClick={() => onAccount(a.id)}
                               title={[
                                 a.name,
-                                typeName(accountType(a, balance)),
+                                ...(type ? [typeName(type)] : []),
                                 ...(inNetWorth(a) ? [] : [t("not counted in net worth")]),
                                 ...(link ? [t("syncs with its bank")] : []),
                               ].join(" · ")}

@@ -4,24 +4,36 @@ import { produce } from "immer";
 import { useState } from "react";
 import type { Budget, Transaction } from "./types";
 
-vi.mock("./bridge", () => ({
-  api: {
-    upsertTransaction: vi.fn(async (b: Budget, t: Transaction) => ({
-      ...b,
-      transactions: [...b.transactions.filter((x) => x.id !== t.id), t],
-    })),
-    action: vi.fn(async (b: Budget, a: { operation: string; ids: string[] }) =>
-      a.operation === "delete" ? { ...b, transactions: b.transactions.filter((t) => !a.ids.includes(t.id)) } : b,
-    ),
-    previewSchedules: vi.fn(async (b: Budget) => b),
-  },
-}));
-import { api } from "./bridge";
-import { demoBudget } from "./demo";
+vi.mock("./bridge", async () => ({ api: (await import("./testEngine")).withEngine({}) }));
+import { demoBudget } from "./demo.fixture";
 import { money } from "./format";
 import { Register, registerEntries, saveSchedule, saveTransaction, scheduledMessage } from "./Register";
 import { ToastProvider } from "./ui";
 import { today } from "./types";
+import { transactionStep } from "./steps";
+import { byMethod, runSteps, stepsOf, savedTransaction } from "./engineSteps.fixture";
+import type { Work } from "./useBudget";
+import { settled } from "./testEngine";
+
+// The engine's commands the register's edits send, as spies given what each step carries.
+const engine = {
+  saveTransaction: vi.fn(async (b: Budget, t: Transaction) => ({
+    ...b,
+    transactions: [...b.transactions.filter((x) => x.id !== t.id), t],
+  })),
+  // Watched; the engine makes them.
+  workflow: vi.fn(async (_b: Budget, _a: { operation?: string; ids?: string[] }): Promise<Budget | null> => null),
+  applySchedules: vi.fn(async (b: Budget, _through: string, _selected: string | null, _skip: boolean) => b),
+};
+const standIn = byMethod({
+  saveTransaction: (b, p) => engine.saveTransaction(b, savedTransaction(b, p)),
+  workflow: (b, p) => engine.workflow(b, p.action as { operation?: string; ids?: string[] }),
+  applySchedules: (b, p) => engine.applySchedules(b, p.through as string, p.selected as string | null, p.skip as boolean),
+});
+/** An edit's work on `b`, as the engine would commit it. */
+const run = async (b: Budget, work: Work) => runSteps(b, await stepsOf(b, work), standIn);
+/** Saving `t` from a form (Register's saveTransaction), committed. */
+const saving = async (b: Budget, t: Transaction, repeat?: string) => runSteps(b, saveTransaction(t, repeat), standIn);
 
 afterEach(() => {
   cleanup();
@@ -49,9 +61,10 @@ function setup(accountId = "all", initial: Budget = demoBudget(), props: Partial
           current = produce(current, fn);
           setBudget(current);
         }}
-        transform={async (fn) => {
-          current = await fn(current);
+        transform={async (work) => {
+          current = await run(current, work);
           setBudget(current);
+          return current;
         }}
         onEdit={onEdit}
         undo={undo}
@@ -128,6 +141,7 @@ it("keeps selection summaries correct across scrolling, approval changes and rem
 it("adds a transaction inline, filling in the payee's last category", async () => {
   setup("checking");
   fireEvent.click(screen.getByRole("button", { name: "Add transaction" }));
+  await settled();
   const row = screen.getByRole("row", { name: "New transaction" });
   fireEvent.change(within(row).getByRole("combobox", { name: "Payee" }), { target: { value: "Electr" } });
   fireEvent.click(screen.getByRole("option", { name: "Electricity" }));
@@ -136,7 +150,7 @@ it("adds a transaction inline, filling in the payee's last category", async () =
   fireEvent.change(outflow, { target: { value: "12.50+3" } });
   fireEvent.keyDown(outflow, { key: "Enter" });
   await waitFor(() => expect(screen.queryByRole("row", { name: "New transaction" })).toBeNull());
-  expect(api.upsertTransaction).toHaveBeenCalledWith(
+  expect(engine.saveTransaction).toHaveBeenCalledWith(
     expect.anything(),
     expect.objectContaining({
       accountId: "checking",
@@ -153,8 +167,8 @@ it("saves an outflow with no category, as one that needs a category", async () =
   const row = screen.getByRole("row", { name: "New transaction" });
   fireEvent.change(within(row).getByLabelText("Outflow"), { target: { value: "5" } });
   fireEvent.click(within(row).getByRole("button", { name: "Save" }));
-  await waitFor(() => expect(api.upsertTransaction).toHaveBeenCalled());
-  const saved = vi.mocked(api.upsertTransaction).mock.calls[0][1] as Transaction;
+  await waitFor(() => expect(engine.saveTransaction).toHaveBeenCalled());
+  const saved = vi.mocked(engine.saveTransaction).mock.calls[0][1] as Transaction;
   expect(saved.splits).toEqual([expect.objectContaining({ categoryId: null, amount: -500 })]);
   expect(saved.splits[0].unassigned).toBe(false);
 });
@@ -162,6 +176,7 @@ it("saves an outflow with no category, as one that needs a category", async () =
 it("clears a category emptied by hand instead of putting it back", async () => {
   setup("checking");
   fireEvent.click(screen.getByRole("button", { name: "Add transaction" }));
+  await settled();
   const row = screen.getByRole("row", { name: "New transaction" });
   fireEvent.change(within(row).getByRole("combobox", { name: "Payee" }), { target: { value: "Electr" } });
   fireEvent.click(screen.getByRole("option", { name: "Electricity" }));
@@ -175,8 +190,8 @@ it("clears a category emptied by hand instead of putting it back", async () => {
   const outflow = within(row).getByLabelText("Outflow");
   fireEvent.change(outflow, { target: { value: "8" } });
   fireEvent.keyDown(outflow, { key: "Enter" });
-  await waitFor(() => expect(api.upsertTransaction).toHaveBeenCalled());
-  const saved = vi.mocked(api.upsertTransaction).mock.calls[0][1] as Transaction;
+  await waitFor(() => expect(engine.saveTransaction).toHaveBeenCalled());
+  const saved = vi.mocked(engine.saveTransaction).mock.calls[0][1] as Transaction;
   expect(saved.splits).toEqual([expect.objectContaining({ categoryId: null, amount: -800 })]);
 });
 
@@ -190,7 +205,7 @@ it("edits a row in place and keeps its id", async () => {
   fireEvent.change(memo, { target: { value: "October rent" } });
   fireEvent.keyDown(memo, { key: "Enter" });
   await waitFor(() => expect(screen.queryByRole("row", { name: "Edit transaction" })).toBeNull());
-  expect(api.upsertTransaction).toHaveBeenCalledWith(
+  expect(engine.saveTransaction).toHaveBeenCalledWith(
     expect.anything(),
     expect.objectContaining({ id: "t1", memo: "October rent", amount: -500000 }),
   );
@@ -231,8 +246,8 @@ it("chooses a transfer from the payee field", async () => {
   expect(within(row).queryByRole("combobox", { name: "Category" })).toBeNull();
   fireEvent.change(within(row).getByLabelText("Outflow"), { target: { value: "100" } });
   fireEvent.keyDown(within(row).getByLabelText("Outflow"), { key: "Enter" });
-  await waitFor(() => expect(api.upsertTransaction).toHaveBeenCalled());
-  expect(api.upsertTransaction).toHaveBeenCalledWith(
+  await waitFor(() => expect(engine.saveTransaction).toHaveBeenCalled());
+  expect(engine.saveTransaction).toHaveBeenCalledWith(
     expect.anything(),
     expect.objectContaining({
       accountId: "checking",
@@ -356,7 +371,7 @@ it("creates a category from the category field and uses it", async () => {
   fireEvent.change(within(row).getByLabelText("Outflow"), { target: { value: "38.20" } });
   fireEvent.keyDown(within(row).getByLabelText("Outflow"), { key: "Enter" });
   await waitFor(() =>
-    expect(api.upsertTransaction).toHaveBeenCalledWith(
+    expect(engine.saveTransaction).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ payee: "Petco", splits: [expect.objectContaining({ categoryId: created!.id, amount: -3820 })] }),
     ),
@@ -375,8 +390,8 @@ it("asks for a category on a transfer that leaves the budget", async () => {
   fireEvent.click(screen.getByRole("option", { name: /^Gifts/ }));
   fireEvent.change(within(row).getByLabelText("Outflow"), { target: { value: "20" } });
   fireEvent.click(within(row).getByRole("button", { name: "Save" }));
-  await waitFor(() => expect(api.upsertTransaction).toHaveBeenCalled());
-  expect(api.upsertTransaction).toHaveBeenCalledWith(
+  await waitFor(() => expect(engine.saveTransaction).toHaveBeenCalled());
+  expect(engine.saveTransaction).toHaveBeenCalledWith(
     expect.anything(),
     expect.objectContaining({
       transferAccountId: "asset",
@@ -415,8 +430,8 @@ it("edits a transfer from the receiving account without flipping it", async () =
   fireEvent.change(within(editor).getByLabelText("Inflow"), { target: { value: "150" } });
   fireEvent.click(within(editor).getByRole("button", { name: "Cleared" }));
   fireEvent.keyDown(within(editor).getByLabelText("Memo"), { key: "Enter" });
-  await waitFor(() => expect(api.upsertTransaction).toHaveBeenCalled());
-  expect(api.upsertTransaction).toHaveBeenCalledWith(
+  await waitFor(() => expect(engine.saveTransaction).toHaveBeenCalled());
+  expect(engine.saveTransaction).toHaveBeenCalledWith(
     expect.anything(),
     expect.objectContaining({
       id: "move",
@@ -450,8 +465,8 @@ it("splits a new transaction into lines that must add up", async () => {
   fireEvent.click(screen.getByRole("option", { name: /^Gifts/ }));
   fireEvent.change(within(line(2)).getByLabelText("Line 2 Outflow"), { target: { value: "40" } });
   fireEvent.click(within(row).getByRole("button", { name: "Save" }));
-  await waitFor(() => expect(api.upsertTransaction).toHaveBeenCalled());
-  expect(api.upsertTransaction).toHaveBeenCalledWith(
+  await waitFor(() => expect(engine.saveTransaction).toHaveBeenCalled());
+  expect(engine.saveTransaction).toHaveBeenCalledWith(
     expect.anything(),
     expect.objectContaining({
       amount: -10000,
@@ -500,7 +515,7 @@ it("selects a range with Shift and deletes it with an Undo", async () => {
   expect(dataRows().filter((r) => r.getAttribute("aria-selected") === "true")).toHaveLength(4);
   fireEvent.keyDown(rows[0].closest(".register-scroll")!, { key: "Delete" });
   expect(await screen.findByText("4 transactions deleted.")).toBeTruthy();
-  expect(api.action).toHaveBeenCalledWith(
+  expect(engine.workflow).toHaveBeenCalledWith(
     expect.anything(),
     expect.objectContaining({ operation: "delete", ids: ["t7", "t6", "t5", "t4"] }),
   );
@@ -584,44 +599,56 @@ it("lists upcoming scheduled transactions and enters one now", async () => {
   expect(within(upcoming).getByText("Monthly")).toBeTruthy();
   fireEvent.click(within(upcoming).getByRole("button", { name: "Enter" }));
   await screen.findByText("Entered Gym.");
-  expect(api.previewSchedules).toHaveBeenCalledWith(expect.anything(), today(), "gym", false);
+  expect(engine.applySchedules).toHaveBeenCalledWith(expect.anything(), today(), "gym", false);
 });
 
 it("saving with Repeat enters this occurrence and schedules the next", async () => {
   const b = demoBudget();
   const t = { ...b.transactions[0], id: "new", date: "2020-01-15" };
-  await saveTransaction(b, t, "monthly");
-  const [scheduled] = vi.mocked(api.upsertTransaction).mock.calls[0];
+  await saving(b, t, "monthly");
+  const [scheduled] = vi.mocked(engine.saveTransaction).mock.calls[0];
   expect(scheduled.schedules).toEqual([
     expect.objectContaining({ frequency: "monthly", nextDate: "2020-01-15", anchorDate: "2020-01-15" }),
   ]);
   const id = scheduled.schedules![0].id;
-  expect(api.previewSchedules).toHaveBeenCalledWith(expect.anything(), "2020-01-15", id, true);
+  expect(engine.applySchedules).toHaveBeenCalledWith(expect.anything(), "2020-01-15", id, true);
 
   vi.clearAllMocks();
-  const later = await saveTransaction(b, { ...t, status: "uncleared", date: "2999-01-01" }, "yearly");
-  expect(api.upsertTransaction).not.toHaveBeenCalled();
+  const later = await saving(b, { ...t, status: "uncleared", date: "2999-01-01" }, "yearly");
+  expect(engine.saveTransaction).not.toHaveBeenCalled();
   expect(later.transactions).toHaveLength(b.transactions.length);
   expect(later.schedules?.[0].frequency).toBe("yearly");
 });
 
-it("retrying a recurring transaction reuses its schedule without skipping another occurrence", async () => {
+it("a category cleared on purpose is said for the save, never kept in a schedule's template (brief 03b)", async () => {
+  const b = demoBudget();
+  const t = { ...b.transactions[0], id: "kept-clear", date: "2020-01-15", splits: [{ categoryId: null, amount: b.transactions[0].amount }], keepCategory: true } as Transaction;
+  await saving(b, t, "monthly");
+  const [scheduled, entered] = vi.mocked(engine.saveTransaction).mock.calls[0];
+  // The entered occurrence carries the hint to the engine, which reads it once.
+  expect(entered).toHaveProperty("keepCategory", true);
+  expect(scheduled.schedules![0].transaction).not.toHaveProperty("keepCategory");
+  vi.clearAllMocks();
+  const ahead = await saving(b, { ...t, id: "kept-ahead", status: "uncleared", date: "2999-01-01" }, "monthly");
+  expect(engine.saveTransaction).not.toHaveBeenCalled();
+  expect(ahead.schedules!.at(-1)!.transaction).not.toHaveProperty("keepCategory");
+});
+
+it("retrying a recurring transaction saves its one schedule again, moved on past it once", async () => {
   const b = demoBudget();
   const t = { ...b.transactions[0], id: "stable-draft", date: "2020-01-15" };
-  vi.mocked(api.previewSchedules).mockImplementationOnce(async (budget) => ({
-    ...budget,
-    schedules: budget.schedules!.map((s) => ({ ...s, nextDate: "2020-02-15" })),
-  }));
-  const first = await saveTransaction(b, t, "monthly");
-  const retry = await saveTransaction(first, t, "monthly");
-  expect(retry.schedules).toHaveLength(1);
-  expect(retry.schedules![0]).toMatchObject({ id: "stable-draft", nextDate: "2020-02-15", transaction: { id: "stable-draft" } });
+  // The engine skips the occurrence just entered: the schedule's next date is a month on.
+  const skip = async (budget: Budget) => ({ ...budget, schedules: budget.schedules!.map((s) => ({ ...s, nextDate: "2020-02-15" })) });
+  vi.mocked(engine.applySchedules).mockImplementationOnce(skip).mockImplementationOnce(skip);
+  const first = await saving(b, t, "monthly");
+  const retry = await saving(first, t, "monthly");
+  expect(retry).toEqual(first);
+  expect(retry.schedules).toEqual([expect.objectContaining({ id: "stable-draft", nextDate: "2020-02-15", transaction: expect.objectContaining({ id: "stable-draft" }) })]);
   expect(retry.transactions.filter((entry) => entry.id === t.id)).toHaveLength(1);
-  expect(api.previewSchedules).toHaveBeenCalledTimes(1);
 
   const future = { ...t, id: "future-draft", date: "2999-01-01" };
-  const scheduled = await saveTransaction(b, future, "yearly");
-  const scheduledAgain = await saveTransaction(scheduled, future, "yearly");
+  const scheduled = await saving(b, future, "yearly");
+  const scheduledAgain = await saving(scheduled, future, "yearly");
   expect(scheduledAgain.schedules).toHaveLength(1);
   expect(scheduledAgain.schedules![0].id).toBe(scheduled.schedules![0].id);
 });
@@ -636,7 +663,7 @@ it.each([false, true])("C clears the receiving side of a transfer (split: %s)", 
   setup("savings", b);
   fireEvent.click(screen.getByLabelText("Select all filtered transactions"));
   fireEvent.keyDown(screen.getByRole("grid"), { key: "c" });
-  await waitFor(() => expect(api.action).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ operation: "status", value: "cleared", accountId: "savings", ids: ["incoming"] })));
+  await waitFor(() => expect(engine.workflow).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ operation: "status", value: "cleared", accountId: "savings", ids: ["incoming"] })));
 });
 
 it("clears the selection with Esc, from a row's checkbox or anywhere on the page", () => {
@@ -660,11 +687,11 @@ it("clears, approves and adds with single keys, with no delete button on each ro
   fireEvent.click(dataRows()[0]);
   fireEvent.keyDown(grid, { key: "c" });
   await waitFor(() =>
-    expect(api.action).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ operation: "status" })),
+    expect(engine.workflow).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ operation: "status" })),
   );
   fireEvent.keyDown(grid, { key: "a" });
   await waitFor(() =>
-    expect(api.action).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ operation: "approve" })),
+    expect(engine.workflow).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ operation: "approve" })),
   );
   fireEvent.keyDown(grid, { key: "n" });
   expect(screen.getByRole("row", { name: "New transaction" })).toBeTruthy();
@@ -695,7 +722,8 @@ it("names the flags from the Flag menu, and a blank name goes back to the color"
   fireEvent.change(within(dialog).getByLabelText("Red flag's name"), { target: { value: " Reimburse " } });
   fireEvent.change(within(dialog).getByLabelText("Blue flag's name"), { target: { value: "" } });
   fireEvent.click(within(dialog).getByRole("button", { name: "Save names" }));
-  expect(budget().flagNames).toEqual({ red: "Reimburse" });
+  await waitFor(() => expect(budget().flagNames).toEqual({ red: "Reimburse" }));
+  expect(engine.workflow).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ type: "setBudgetSettings", flagNames: expect.objectContaining({ red: "Reimburse", blue: "" }) }));
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
@@ -711,8 +739,8 @@ it("sets a flag in the row editor and leaves unflagged transactions without one"
   expect([...select.options].map((o) => o.textContent)).toContain("Shared");
   fireEvent.change(select, { target: { value: "green" } });
   fireEvent.keyDown(within(editor).getByLabelText("Memo"), { key: "Enter" });
-  await waitFor(() => expect(api.upsertTransaction).toHaveBeenCalled());
-  expect(vi.mocked(api.upsertTransaction).mock.calls[0][1]).toMatchObject({ flag: "green" });
+  await waitFor(() => expect(engine.saveTransaction).toHaveBeenCalled());
+  expect(vi.mocked(engine.saveTransaction).mock.calls[0][1]).toMatchObject({ flag: "green" });
 });
 
 it("leaves the Flag column out when it's turned off in Settings", () => {
@@ -800,16 +828,18 @@ it("keeps schedules in the register: a heading folds them, and each has its menu
 
   // Paused schedules stay listed, so they can be resumed.
   menu();
+  // Paused and resumed by the engine (schedule_edits.rs).
   fireEvent.click(screen.getByRole("menuitem", { name: "Pause" }));
-  expect(budget().schedules![0].paused).toBe(true);
+  await waitFor(() => expect(budget().schedules![0].paused).toBe(true));
+  expect(engine.workflow).toHaveBeenLastCalledWith(expect.anything(), { type: "setSchedulePaused", id: "rent", paused: true });
   expect(within(row()).getByText("Paused")).toBeTruthy();
   menu();
   fireEvent.click(screen.getByRole("menuitem", { name: "Resume" }));
-  expect(budget().schedules![0].paused).toBe(false);
+  await waitFor(() => expect(budget().schedules![0].paused).toBe(false));
 
   menu();
   fireEvent.click(screen.getByRole("menuitem", { name: "Enter now" }));
-  await waitFor(() => expect(api.previewSchedules).toHaveBeenCalledWith(expect.anything(), today(), "rent", false));
+  await waitFor(() => expect(engine.applySchedules).toHaveBeenCalledWith(expect.anything(), today(), "rent", false));
 
   // Edit opens the schedule's editor, from its menu or a double-click on the row.
   menu();
@@ -822,7 +852,8 @@ it("keeps schedules in the register: a heading folds them, and each has its menu
 
   menu();
   fireEvent.click(screen.getByRole("menuitem", { name: "Delete schedule" }));
-  expect(budget().schedules).toEqual([]);
+  await waitFor(() => expect(budget().schedules).toEqual([]));
+  expect(engine.workflow).toHaveBeenLastCalledWith(expect.anything(), { type: "deleteSchedule", id: "rent" });
   expect(document.querySelector(".schedules-toggle")).toBeNull();
   fireEvent.click(screen.getAllByRole("button", { name: "Undo" }).at(-1)!);
   expect(undo).toHaveBeenCalled();
@@ -831,6 +862,7 @@ it("keeps schedules in the register: a heading folds them, and each has its menu
 it("schedules a repeating transaction from the row editor, entering nothing dated ahead", async () => {
   const { budget } = setup("checking");
   fireEvent.click(screen.getByRole("button", { name: "Add transaction" }));
+  await settled();
   const row = screen.getByRole("row", { name: "New transaction" });
   const date = within(row).getByLabelText("Date");
   fireEvent.focus(date);
@@ -842,7 +874,7 @@ it("schedules a repeating transaction from the row editor, entering nothing date
   fireEvent.change(outflow, { target: { value: "90" } });
   fireEvent.keyDown(outflow, { key: "Enter" });
   await screen.findByText("Scheduled monthly from 2999-01-15.");
-  expect(api.upsertTransaction).not.toHaveBeenCalled();
+  expect(engine.saveTransaction).not.toHaveBeenCalled();
   expect(budget().schedules).toEqual([
     expect.objectContaining({ frequency: "monthly", nextDate: "2999-01-15", anchorDate: "2999-01-15" }),
   ]);
@@ -850,56 +882,28 @@ it("schedules a repeating transaction from the row editor, entering nothing date
   expect(screen.getByRole("button", { name: "Schedule options: Electricity" })).toBeTruthy();
 });
 
-it("saves a transaction dated ahead as a scheduled one, moving an existing one out of the register", async () => {
+// Which saves become scheduled transactions is the engine's (schedules.rs `schedule_future`).
+it("saves a transaction dated ahead for the engine to schedule, and says so", async () => {
   onTheFifteenth();
   const b = demoBudget();
-  b.transactions[0].status = "uncleared";
-  const t = b.transactions[0];
-  // A new one dated ahead waits in Scheduled, once; nothing is entered.
-  const fresh = await saveTransaction(b, { ...t, id: "new", date: "2999-01-01" });
-  expect(api.upsertTransaction).not.toHaveBeenCalled();
-  expect(fresh.transactions).toEqual(b.transactions);
-  expect(fresh.schedules).toEqual([expect.objectContaining({ id: "new", frequency: "never", nextDate: "2999-01-01" })]);
-  expect(scheduledMessage({ ...t, date: "2999-01-01" })).toBe("Scheduled for 2999-01-01. It's entered on that day.");
-  // An existing one moved ahead leaves the register, and the repeating schedule it was entered
-  // with (same ID) is left alone.
-  const repeating = { id: t.id, nextDate: "2999-02-01", anchorDate: "2026-01-01", frequency: "monthly", paused: false, transaction: t };
-  b.schedules = [repeating];
-  const moved = await saveTransaction(b, { ...t, date: "2999-01-15" });
-  expect(moved.transactions.some((x) => x.id === t.id)).toBe(false);
-  expect(moved.schedules).toEqual([
-    repeating,
-    expect.objectContaining({ id: `${t.id}:ahead`, frequency: "never", nextDate: "2999-01-15" }),
-  ]);
+  const t = { ...b.transactions[0], status: "uncleared" as const };
+  const ahead = { ...t, date: "2999-01-01" };
+  expect(saveTransaction(ahead)).toEqual([transactionStep(ahead)]);
+  expect(scheduledMessage(ahead)).toBe("Scheduled for 2999-01-01. It's entered on that day.");
   // Today or earlier, it's simply saved; so is one the bank has cleared, whatever its date.
-  await saveTransaction(b, { ...t, memo: "Changed" });
-  expect(api.upsertTransaction).toHaveBeenCalledWith(b, expect.objectContaining({ memo: "Changed" }));
   expect(scheduledMessage(t)).toBe("");
-  await saveTransaction(b, { ...t, status: "cleared", date: "2999-01-01" });
-  expect(api.upsertTransaction).toHaveBeenLastCalledWith(b, expect.objectContaining({ status: "cleared", date: "2999-01-01" }));
+  expect(scheduledMessage({ ...ahead, status: "cleared" })).toBe("");
 });
 
 it("enters a schedule saved with a date that's due, and keeps one dated ahead", async () => {
   const b = demoBudget();
   const s = { id: "s", nextDate: today(), anchorDate: today(), frequency: "never", paused: false, transaction: b.transactions[0] };
-  await saveSchedule(b, s);
-  expect(api.previewSchedules).toHaveBeenCalledWith(expect.objectContaining({ schedules: [s] }), today(), null, false);
-  vi.mocked(api.previewSchedules).mockClear();
-  const ahead = await saveSchedule(b, { ...s, nextDate: "2999-01-01" });
-  expect(api.previewSchedules).not.toHaveBeenCalled();
+  await runSteps(b, saveSchedule(s), standIn);
+  expect(engine.applySchedules).toHaveBeenCalledWith(expect.objectContaining({ schedules: [s] }), today(), null, false);
+  vi.mocked(engine.applySchedules).mockClear();
+  const ahead = await runSteps(b, saveSchedule({ ...s, nextDate: "2999-01-01" }), standIn);
+  expect(engine.applySchedules).not.toHaveBeenCalled();
   expect(ahead.schedules).toEqual([expect.objectContaining({ nextDate: "2999-01-01" })]);
-});
-
-it("retrying a moved transaction preserves its original repeating schedule", async () => {
-  const b = demoBudget();
-  const t = { ...b.transactions[0], status: "uncleared" as const };
-  const repeating = { id: t.id, nextDate: "2999-02-01", anchorDate: "2026-01-01", frequency: "monthly", paused: false, transaction: t };
-  b.schedules = [repeating];
-  const moved = { ...t, date: "2999-01-15" };
-  const first = await saveTransaction(b, moved);
-  const retry = await saveTransaction(first, moved);
-  expect(retry).toEqual(first);
-  expect(retry.schedules![0]).toEqual(repeating);
 });
 
 it("editing a future import or generated entry keeps it in the ledger", async () => {
@@ -912,7 +916,7 @@ it("editing a future import or generated entry keeps it in the ledger", async ()
     const t = { ...b.transactions[0], date: "2999-01-01", status: "uncleared" as const, ...details };
     b.transactions = [t];
     const edited = { ...t, memo: "Updated note" };
-    const saved = await saveTransaction(b, edited);
+    const saved = await saving(b, edited);
     expect(saved.transactions).toEqual([edited]);
     expect(saved.schedules ?? []).toHaveLength(0);
     expect(scheduledMessage(edited)).toBe("");
@@ -920,8 +924,14 @@ it("editing a future import or generated entry keeps it in the ledger", async ()
 });
 
 it("schedules a transaction added with a later date, saying so before and after", async () => {
+  // The engine makes it a one-time schedule, entered on its date (schedules.rs schedule_future).
+  vi.mocked(engine.saveTransaction).mockImplementationOnce(async (b, t) => ({
+    ...b,
+    schedules: [...(b.schedules ?? []), { id: t.id, nextDate: t.date, anchorDate: t.date, frequency: "never", paused: false, transaction: t }],
+  }));
   const { budget } = setup("checking");
   fireEvent.click(screen.getByRole("button", { name: "Add transaction" }));
+  await settled();
   const row = screen.getByRole("row", { name: "New transaction" });
   const date = within(row).getByLabelText("Date");
   fireEvent.focus(date);
@@ -932,7 +942,7 @@ it("schedules a transaction added with a later date, saying so before and after"
   expect(within(row).getByRole("option", { name: "Once" })).toBeTruthy();
   fireEvent.click(within(row).getByRole("button", { name: "Schedule" }));
   await screen.findByText("Scheduled for 2999-01-15. It's entered on that day.");
-  expect(api.upsertTransaction).not.toHaveBeenCalled();
+  expect(engine.saveTransaction).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ date: "2999-01-15", status: "uncleared" }));
   expect(budget().schedules).toEqual([expect.objectContaining({ frequency: "never", nextDate: "2999-01-15" })]);
   const scheduled = screen.getByText("Electricity", { selector: "[role=row].upcoming *" }).closest("[role=row]") as HTMLElement;
   expect(within(scheduled).getByText("Once")).toBeTruthy();
@@ -955,11 +965,11 @@ it("lists every schedule from the Scheduled button, and adds and acts on them th
   const list = screen.getByRole("dialog", { name: "Scheduled · Everyday account" });
   expect(within(list).getByText("Landlord")).toBeTruthy();
   fireEvent.click(within(list).getByRole("button", { name: "Pause Landlord" }));
-  expect(budget().schedules![0].paused).toBe(true);
+  await waitFor(() => expect(budget().schedules![0].paused).toBe(true));
   fireEvent.click(within(list).getByRole("button", { name: "Resume Landlord" }));
-  expect(budget().schedules![0].paused).toBe(false);
+  await waitFor(() => expect(budget().schedules![0].paused).toBe(false));
   fireEvent.click(within(list).getByRole("button", { name: "Delete Landlord" }));
-  expect(budget().schedules).toEqual([]);
+  await waitFor(() => expect(budget().schedules).toEqual([]));
   expect(within(list).getByText("Nothing scheduled")).toBeTruthy();
 
   // New: the editor opens over the list, in this account, and the new one is listed.
@@ -1007,6 +1017,47 @@ it("says which spending needs a category, and lists just those", () => {
   cleanup();
   setup("checking", b, { initialFilter: { uncategorized: true } });
   expect(payees()).toEqual(["Mystery shop"]);
+});
+
+it("opens a Needs-a-category count on exactly what it counts: entered through the day, no upcoming entries", () => {
+  onTheFifteenth();
+  const day = today();
+  const b = produce(demoBudget(), (d) => {
+    const base = d.transactions.find((t) => t.accountId === "checking")!;
+    d.transactions.push(
+      { ...base, id: "now", date: day, payee: "Mystery shop", memo: "", amount: -5000, splits: [{ categoryId: null, amount: -5000 }] },
+      { ...base, id: "later", date: "2999-01-01", payee: "Later shop", memo: "", amount: -5000, splits: [{ categoryId: null, amount: -5000 }] },
+    );
+    d.schedules = [{
+      id: "gym", nextDate: day, anchorDate: day, frequency: "monthly", paused: false,
+      transaction: { ...base, id: "gym-t", payee: "Gym", amount: -3000, splits: [{ categoryId: null, amount: -3000 }] },
+    }] as typeof d.schedules;
+  });
+  setup("all", b, { initialFilter: { needsCategoryOn: day } });
+  expect(payees()).toEqual(["Mystery shop"]);
+  expect(screen.queryByText("Gym")).toBeNull();
+  expect(screen.queryByText("Later shop")).toBeNull();
+  // Searching for it still finds what's dated later or scheduled.
+  cleanup();
+  setup("all", b, { initialFilter: { uncategorized: true } });
+  expect(payees()).toEqual(expect.arrayContaining(["Mystery shop", "Later shop"]));
+  expect(screen.getByText("Gym")).toBeTruthy();
+});
+
+it("opens on a category's child chosen in the budget's Activity (Request 35)", () => {
+  const b = produce(demoBudget(), (d) => {
+    d.subcategories = [{ id: "sc-market", categoryId: "groceries", name: "Market", archived: false }];
+    const bought = d.transactions.find((t) => t.splits.some((s) => s.categoryId === "groceries"))!;
+    (bought.splits.find((s) => s.categoryId === "groceries") as { subcategoryId?: string }).subcategoryId = "sc-market";
+  });
+  const bought = b.transactions.find((t) => t.splits.some((s) => (s as { subcategoryId?: string }).subcategoryId === "sc-market"))!;
+  setup("all", b, { initialFilter: { category: "groceries", subcategory: { mode: "id", id: "sc-market" } } });
+  expect(screen.getByText(/Category: .*Groceries.* › .*Market/)).toBeTruthy();
+  expect(dataRows().map((r) => r.getAttribute("data-id") ?? r.textContent)).toHaveLength(1);
+  expect(dataRows()[0].textContent).toContain(bought.payee);
+  cleanup();
+  setup("all", b, { initialFilter: { category: "groceries", subcategory: { mode: "none" } } });
+  expect(dataRows().some((r) => r.textContent?.includes(bought.payee) && r.textContent.includes("Market"))).toBe(false);
 });
 
 it("includes uncategorized spending posted after midnight without remounting the register", () => {
@@ -1058,7 +1109,7 @@ it("keeps spending already taken from Unassigned as that when edited", async () 
   fireEvent.change(memo, { target: { value: "Paid back" } });
   fireEvent.keyDown(memo, { key: "Enter" });
   await waitFor(() => expect(screen.queryByRole("row", { name: "Edit transaction" })).toBeNull());
-  const saved = vi.mocked(api.upsertTransaction).mock.calls.at(-1)![1] as Transaction;
+  const saved = vi.mocked(engine.saveTransaction).mock.calls.at(-1)![1] as Transaction;
   expect(saved.splits).toEqual([expect.objectContaining({ categoryId: null, unassigned: true })]);
 });
 
@@ -1074,7 +1125,37 @@ it("edits spending that needs a category without making it choose one", async ()
   fireEvent.change(memo, { target: { value: "Still to sort out" } });
   fireEvent.keyDown(memo, { key: "Enter" });
   await waitFor(() => expect(screen.queryByRole("row", { name: "Edit transaction" })).toBeNull());
-  const saved = vi.mocked(api.upsertTransaction).mock.calls.at(-1)![1] as Transaction;
+  const saved = vi.mocked(engine.saveTransaction).mock.calls.at(-1)![1] as Transaction;
   expect(saved.splits).toEqual([expect.objectContaining({ categoryId: null })]);
   expect(saved.splits[0].unassigned).toBe(false);
+});
+
+it("opens search's dated Unapproved on exactly what it counts: entered through the day, no scheduled entries (Request 57)", () => {
+  onTheFifteenth();
+  const day = today();
+  const b = produce(demoBudget(), (d) => {
+    const base = d.transactions.find((t) => t.accountId === "checking")!;
+    d.transactions.push(
+      { ...base, id: "now", date: day, payee: "Mystery shop", memo: "", approved: false } as typeof base,
+      { ...base, id: "later", date: "2999-01-01", payee: "Later shop", memo: "", approved: false } as typeof base,
+    );
+    d.schedules = [{
+      id: "gym", nextDate: day, anchorDate: day, frequency: "monthly", paused: false,
+      transaction: { ...base, id: "gym-t", payee: "Gym", amount: -3000, splits: [{ categoryId: null, amount: -3000 }] },
+    }] as typeof d.schedules;
+  });
+  const chips = [{ kind: "unapproved" as const }, { kind: "dateRange" as const, from: "", to: day }];
+  setup("all", b, { initialFilter: { transient: { text: "", chips, lines: [], entered: true } } });
+  expect(payees()).toEqual(["Mystery shop"]);
+  expect(screen.queryByText("Gym")).toBeNull();
+  expect(screen.queryByText("Later shop")).toBeNull();
+});
+
+it("lets go of what search said about its list once the list is removed", () => {
+  const b = demoBudget();
+  const id = b.transactions[0].id;
+  setup("all", b, { initialFilter: { transient: { text: "", chips: [], ids: [id, "gone"], lines: [] } } });
+  expect(screen.getByText("1 of these transactions is no longer in the budget.")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Remove search results" }));
+  expect(screen.queryByText("1 of these transactions is no longer in the budget.")).toBeNull();
 });

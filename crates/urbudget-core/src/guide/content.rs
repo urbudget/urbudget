@@ -16,6 +16,64 @@ pub struct Learn {
     /// The tours of the transaction, account and target forms (`forms`).
     pub forms: Vec<Tour>,
     pub tasks: Vec<TaskWords>,
+    /// What each page's help (the ? beside its title) lists besides its tour (`PAGE_HELP`).
+    pub page_help: Vec<PageHelp>,
+}
+
+/// A page's help: its lessons and its words, by the ids of this reply's lessons and glossary.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageHelp {
+    pub page: &'static str,
+    pub lessons: Vec<&'static str>,
+    pub terms: Vec<&'static str>,
+}
+
+/// An entry of a page's help, for every platform or only some.
+struct HelpEntry {
+    id: &'static str,
+    only: Option<&'static [Platform]>,
+}
+const fn shared(id: &'static str) -> HelpEntry {
+    HelpEntry { id, only: None }
+}
+/// Each page's help (Budget, Transactions, Accounts, Reports): the union of what the three apps listed (Budget's
+/// lessons were 5 on the desktop, 6 on Android and 7 on iPhone; Reports' words 1, 4 and 3), in the
+/// apps' order where they agreed. An entry a platform's Learn doesn't have is left out of its list;
+/// `only` marks one meant for some platforms alone (none today).
+const PAGE_HELP: [(&str, &[HelpEntry], &[HelpEntry]); 4] = [
+    (
+        "budget",
+        &[shared("minute"), shared("numbers"), shared("unassigned"), shared("overspend"), shared("bills"), shared("targets"), shared("weekly")],
+        &[
+            shared("unassigned"), shared("assigned"), shared("activity"), shared("available"), shared("carried"), shared("overspent"), shared("overspentCard"),
+            shared("payment"), shared("target"), shared("needed"), shared("underfunded"), shared("quickAssign"), shared("hidden"),
+        ],
+    ),
+    (
+        "transactions",
+        &[shared("adding"), shared("importing"), shared("income"), shared("future"), shared("repeating")],
+        &[shared("payee"), shared("memo"), shared("split"), shared("cleared"), shared("transfer"), shared("income"), shared("refund"), shared("scheduled"), shared("needsCategory")],
+    ),
+    (
+        "accounts",
+        &[shared("accounts"), shared("tracking"), shared("starting"), shared("reconcile"), shared("cardDebt"), shared("loans")],
+        &[shared("budgetAccount"), shared("trackingAccount"), shared("transfer"), shared("cleared"), shared("reconciled"), shared("adjustment")],
+    ),
+    (
+        "reports",
+        &[shared("reports"), shared("ahead")],
+        &[shared("cashAge"), shared("income"), shared("activity"), shared("budgetAccount"), shared("trackingAccount")],
+    ),
+];
+
+fn page_help(platform: Platform, tracks: &[Track], glossary: &[Term]) -> Vec<PageHelp> {
+    let shown = |entries: &[HelpEntry], has: &dyn Fn(&str) -> bool| -> Vec<&'static str> {
+        entries.iter().filter(|e| e.only.is_none_or(|o| o.contains(&platform)) && has(e.id)).map(|e| e.id).collect()
+    };
+    let lesson = |id: &str| tracks.iter().flat_map(|t| &t.lessons).any(|l| l.id == id);
+    let term = |id: &str| glossary.iter().any(|t| t.id == id);
+    PAGE_HELP.iter().map(|(page, lessons, terms)| PageHelp { page, lessons: shown(lessons, &lesson), terms: shown(terms, &term) }).collect()
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -120,7 +178,9 @@ impl Platform {
 }
 
 pub fn learn(platform: Platform) -> Learn {
-    Learn { tracks: tracks(platform), glossary: glossary(), tours: tours(platform), forms: forms(platform), tasks: task_words() }
+    let (tracks, glossary) = (tracks(platform), glossary());
+    let page_help = page_help(platform, &tracks, &glossary);
+    Learn { tracks, glossary, tours: tours(platform), forms: forms(platform), tasks: task_words(), page_help }
 }
 
 fn card(id: &'static str, title: &'static str, text: &'static str, rows: Vec<ExampleRow>, total: Option<ExampleRow>) -> LessonCard {
@@ -144,11 +204,6 @@ impl Lesson {
         self.tour = Some(page);
         self
     }
-}
-
-/// Every lesson id, in order, for links from tips, explanations and the glossary.
-pub fn lesson_ids() -> Vec<&'static str> {
-    tracks(Platform::Android).into_iter().flat_map(|t| t.lessons).map(|l| l.id).collect()
 }
 
 fn tracks(platform: Platform) -> Vec<Track> {
@@ -587,6 +642,83 @@ fn cards() -> Vec<Lesson> {
                 tr("Planning the payment like any other bill means its money is there before it's due."),
             ),
         ),
+        // Request 36: the payoff screens' examples, with the engine's figures. A 12,000.00 car
+        // loan at 6% with a 350.00 minimum due on the 20th from January 2027
+        // (shared/fixtures/loan-payoff.json: its minimum, extra and deadline cases); the missed
+        // month is X14 on that loan's 450.00 plan (shared/fixtures/loan-funding-x14.json), and
+        // the comparison adds a 3,000.00 bike loan at 5% from 600.00 a month.
+        lesson_of(
+            "payoff",
+            tr("Paying a loan off"),
+            tr("A payoff plan, paying more, and a missed payment."),
+            vec![
+                words("plan", tr("A plan asks for each payment"), tr("Set up payoff plan on a loan: when the first payment is due and how much to pay each month. Its payment category's target then comes from the plan, so Budget asks for each payment in time.")),
+                card(
+                    "split",
+                    tr("Interest first, then what you owe"),
+                    tr("Each payment first pays the month's interest, and the rest lowers what you owe. Here, the first payment on a loan at 6%."),
+                    vec![row(tr("Interest"), 6_000), row(tr("Principal"), 29_000)],
+                    Some(row(tr("Payment"), 35_000)),
+                ),
+                card(
+                    "more",
+                    tr("Paying more costs less"),
+                    tr("The payoff planner shows what Extra each month would do before anything changes. Here, paying more ends the loan 9 payments sooner. Use as my plan makes it yours."),
+                    vec![moved(tr("Monthly payment"), 35_000, 45_000, None), moved(tr("Interest until paid off"), 119_675, 91_147, Some("positive"))],
+                    None,
+                ),
+                card(
+                    "date",
+                    tr("Or choose when it's paid off"),
+                    tr("Pay off by works the other way: choose a date, and the planner works out what each month takes. Here, paid off in 24 payments instead of 38."),
+                    vec![row(tr("Monthly payment"), 53_185), row(tr("Interest until paid off"), 76_437)],
+                    None,
+                ),
+                card(
+                    "missed",
+                    tr("A missed minimum comes first"),
+                    tr("Miss January's payment and its minimum is still owed: February asks for it first, then for February's own. An extra with no scheduled transfer isn't carried over, since only a minimum can be past due."),
+                    vec![
+                        row(tr("Unpaid from earlier months"), 35_000),
+                        row(tr("Minimum payment"), 35_000),
+                        row(tr("Extra payment"), 10_000),
+                        row(tr("Set aside so far"), -20_000),
+                    ],
+                    Some(toned(tr("Needed"), 60_000, "attention")),
+                ),
+                words("late", tr("Paid late, it still counts"), tr("Record a late payment on the day you make it. It pays the oldest installment still open, and the next one is due as usual.")),
+            ],
+            ask(
+                tr("You missed January's loan payment. What does February ask for first?"),
+                [tr("January's minimum"), tr("February's extra"), tr("Nothing, until the lender writes")],
+                0,
+                tr("A minimum that wasn't paid is still owed, so it comes first. A planned extra with no scheduled transfer is simply dropped."),
+            ),
+        ),
+        lesson_of(
+            "debts",
+            tr("Several debts"),
+            tr("Comparing debts, payment lines, and paying off."),
+            vec![
+                card(
+                    "compare",
+                    tr("Which debt first?"),
+                    tr("Compare debts pays several debts from one amount a month: every minimum first, then the rest to one debt at a time. Here, a car loan and a smaller bike loan, and the interest each way costs."),
+                    vec![row(tr("Minimums only"), 133_570), row(tr("Highest rate first"), 103_344), row(tr("Smallest balance first"), 104_531)],
+                    None,
+                ),
+                words("only", tr("A comparison changes nothing"), tr("Compare debts saves nothing. To pay a debt that way, open its plan and change it there.")),
+                words("shared", tr("Two loans, one category"), tr("Two loans can set money aside in the same category. Saving the second plan names the category and every loan it would pay, for you to confirm first.")),
+                words("lines", tr("Interest and fees on their own lines"), tr("A payment can include the interest and fees paid with it. Review payment lines, on a loan payment in the register, splits them out or puts them back together.")),
+                words("done", tr("Paid off"), tr("When nothing is owed, choose Confirm paid off: the plan ends and its transfers stop. If you paid more than you owed, the credit stays on the loan, where you can see it.")),
+            ],
+            ask(
+                tr("Compare debts shows that highest rate first costs least. What has it changed?"),
+                [tr("Each debt's plan"), tr("Your categories' targets"), tr("Nothing: it only compares")],
+                2,
+                tr("It shows the choices side by side. To pay that way, open a debt's plan and change it there."),
+            ),
+        ),
     ]
 }
 
@@ -770,6 +902,94 @@ fn app(platform: Platform) -> Vec<Lesson> {
             ),
         )
         .tour("transactions"),
+        // Request 35: the plan's A4 example. Food has 500 assigned; one card receipt has 45 of
+        // groceries and a 5 coffee, 10 of cash spending has no detail, and 5 of groceries comes
+        // back as a refund. Food spends 55 and has 445 left; Groceries 40, Coffee 5, plain 10.
+        lesson_of(
+            "subcategories",
+            tr("Subcategories"),
+            tr("More detail inside a category, with one pot of money."),
+            vec![
+                card(
+                    "labels",
+                    tr("Labels inside a category"),
+                    tr("Food can have subcategories such as Groceries and Coffee. They say what the spending was for, while the money, the target and Available stay Food's."),
+                    vec![row(tr("Assigned"), 50_000), row(tr("Activity"), -5_500)],
+                    Some(toned(tr("Available"), 44_500, "positive")),
+                ),
+                // Request 35 (owner's decision, 18 Dec 2026): the budget shows them as rows.
+                words(
+                    "budget",
+                    tr("On the budget, under their category"),
+                    if platform == Platform::Desktop {
+                        tr("On Budget, a category's subcategories are rows under it, each with what it spent this month, then No subcategory for the rest. The arrow before the category's name shows or hides them. To add one, click Add subcategory under them, or right-click the category and choose Add subcategory….")
+                    } else {
+                        tr("On Budget, a category's subcategories are rows under it, each with what it spent this month, then No subcategory for the rest. The arrow before the category's name shows or hides them. To add one, tap Add subcategory under them, or long-press the category and choose Add subcategory….")
+                    },
+                ),
+                card(
+                    "receipt",
+                    tr("One receipt, two subcategories"),
+                    tr("Groceries and a coffee on one card receipt: split it into Food › Groceries and Food › Coffee. Both parts come out of Food."),
+                    vec![row(tr("Groceries"), -4_500), row(tr("Coffee"), -500)],
+                    Some(row(tr("Paid"), -5_000)),
+                ),
+                card(
+                    "plain",
+                    tr("No subcategory is fine"),
+                    tr("Spending in Food without a subcategory is still Food's. Reports show it as No subcategory, beside the others, and a refund to Groceries counts back there."),
+                    vec![row(tr("Groceries"), -4_000), row(tr("Coffee"), -500), row(tr("No subcategory"), -1_000)],
+                    Some(row(tr("Activity"), -5_500)),
+                ),
+                card(
+                    "change",
+                    tr("Changing a subcategory moves no money"),
+                    tr("Move the coffee to Groceries and only the breakdown changes. Food's Available stays where it was, so there's nothing to cover."),
+                    vec![moved(tr("Coffee"), -500, 0, None), moved(tr("Groceries"), -4_000, -4_500, None), row(tr("Available"), 44_500)],
+                    None,
+                ),
+                words("archive", tr("Archive what you stop using"), tr("An archived subcategory leaves the lists you pick from, but past spending keeps it, and reports still show it. Restore it to use it again.")),
+            ],
+            ask(
+                tr("You label a coffee Food › Coffee. Where does the money come from?"),
+                [tr("A balance of its own for Coffee"), tr("Food's Available"), tr("Unassigned")],
+                1,
+                tr("A subcategory is detail inside Food. Its spending comes out of Food's money, and Food's Available shows what's left."),
+            ),
+        ),
+        lesson_of(
+            "subcategoriesMore",
+            tr("More on subcategories"),
+            tr("Folding a category in, rules, devices and files."),
+            vec![
+                card(
+                    "replace",
+                    tr("Fold a category into another"),
+                    tr("Delete Coffee and move its history into Food: its transactions, scheduled transactions and assigned money go to Food, so Food's Available takes on what Coffee had, even below 0."),
+                    vec![row(tr("Food, before"), 47_500), row(tr("Coffee"), -1_500)],
+                    Some(toned(tr("Food, after"), 46_000, "positive")),
+                ),
+                words("keep", tr("Keep it as a subcategory"), tr("Choose to keep Coffee as a subcategory of Food, and the moved spending reads Food › Coffee. Otherwise it's Food's own spending, with no subcategory. The money is the same either way.")),
+                words(
+                    "suggest",
+                    tr("Payees and rules can fill it in"),
+                    if platform == Platform::Android {
+                        tr("A payee's default subcategory, or a rule's, fills in with the category. Bank texts show a rule's subcategory in the row's editor: keep it, pick another, or choose No subcategory.")
+                    } else {
+                        tr("A payee's default subcategory, or a rule's, fills in with the category. Change it like any other field.")
+                    },
+                ),
+                words("sync", tr("Two devices, two choices"), tr("If two devices give the same purchase different subcategories, sync keeps one and saves the other device's version in a backup you can open from Backups.")),
+                words("files", tr("Files and subcategories"), tr("A full backup keeps subcategories. The register's CSV export leaves them out; a category's breakdown in the Spending report has its own Export CSV with them.")),
+                words("ynab", tr("Refreshing from YNAB"), tr("YNAB has no subcategories. Merging with YNAB keeps yours where the category is unchanged; replacing the budget starts from YNAB's version, without them, and keeps the budget before in a backup.")),
+            ],
+            ask(
+                tr("You delete Coffee and move its history into Food. Where does Coffee's assigned money go?"),
+                [tr("Back to Unassigned"), tr("Nowhere: it's deleted with Coffee"), tr("To Food, with Coffee's spending")],
+                2,
+                tr("Its money and its spending move together, so Food's Available is what the two had between them."),
+            ),
+        ),
         lesson_of(
             "importing",
             tr("Bringing in your bank's file"),
@@ -819,6 +1039,7 @@ fn app(platform: Platform) -> Vec<Lesson> {
             None,
         )
         .tour("reports"),
+        search_lesson(platform),
         lesson_of(
             "accounts",
             tr("Your accounts"),
@@ -877,6 +1098,45 @@ fn app(platform: Platform) -> Vec<Lesson> {
     lessons
 }
 
+/// Search UrBudget (Request 57): where each app opens it, what it finds, questions, what stays on
+/// the device, and coming back. The iPhone's words name no other app.
+fn search_lesson(platform: Platform) -> Lesson {
+    let open = match platform {
+        Platform::Desktop => tr("Click Search UrBudget at the top of the sidebar, or press Ctrl+K (⌘K on a Mac), on any page. The field is ready to type in."),
+        Platform::Iphone => tr("Tap the magnifier at the top of any page, and type. On iPad with a keyboard, ⌘K opens it too."),
+        Platform::Android => tr("Tap the magnifier at the top of any page, and type. With a keyboard, Ctrl+K opens it too."),
+    };
+    let (stays, stays_text) = if platform.desktop() {
+        (
+            tr("It stays on this computer"),
+            tr("Search reads only the budget open on this computer. What you type isn't sent anywhere, not even to the assistant, and no history of it is kept. With Hide amounts on, amounts in the results stay hidden until you show one."),
+        )
+    } else {
+        (
+            tr("It stays on this device"),
+            tr("Search reads only the budget open on this device. What you type isn't sent anywhere, not even to the assistant, and no history of it is kept. With Hide amounts on, amounts in the results stay hidden until you show one."),
+        )
+    };
+    let back = if platform.desktop() {
+        tr("Open a result, then go back with Alt+Left (⌘[ on a Mac): search is as you left it, words and all. Escape closes it and returns you to the page you started on.")
+    } else {
+        tr("Open a result, then go back: search is as you left it, words and all. Closing it returns you to the page you started on.")
+    };
+    lesson_of(
+        "search",
+        tr("Search UrBudget"),
+        tr("Find anything, or ask about your budget."),
+        vec![
+            words("open", tr("One step from any page"), open),
+            words("finds", tr("What it finds"), tr("Purchases by payee, memo or amount; payees, categories, accounts, bills, loans and saved views; pages, settings and forms; and Learn's lessons and words. A form opens for you to check: searching never changes your budget.")),
+            words("ask", tr("Ask a question"), tr("Type a question, such as how much you spent on eating out last month or what's due this week. The answer comes first, with its dates and a link to the transactions behind it. If a name fits two things, it asks which one you mean.")),
+            words("private", stays, stays_text),
+            words("back", tr("Back to where you were"), back),
+        ],
+        None,
+    )
+}
+
 fn glossary() -> Vec<Term> {
     let term = |id, term, text, lesson| Term { id, term, text, lesson };
     vec![
@@ -905,6 +1165,8 @@ fn glossary() -> Vec<Term> {
         term("scheduled", tr("Scheduled transaction"), tr("One that repeats, or one dated in the future. It's entered on its day."), Some("future")),
         term("cashAge", tr("Cash age"), tr("How many days, on average, your money waited between coming in and being spent."), Some("ahead")),
         term("needsCategory", tr("Needs a category"), tr("Spending that hasn't been given a category yet. Until it has one, it counts as overspending."), Some("importing")),
+        term("subcategory", tr("Subcategory"), tr("Detail inside a category, such as Food › Coffee. Its spending comes out of the category's money."), Some("subcategories")),
+        term("payoffPlan", tr("Payoff plan"), tr("A loan's plan: when each payment is due and how much. Its payment category's target comes from it."), Some("payoff")),
         term("hidden", tr("Hidden category"), tr("A category kept out of sight. It keeps its money and its history."), None),
         term("quickAssign", tr("Quick assign"), tr("Fills several categories in one step, for example with what their targets need."), Some("targets")),
     ]
@@ -992,6 +1254,8 @@ fn forms(platform: Platform) -> Vec<Tour> {
                 stop("amount", tr("How much each period, or the total to reach.")),
                 stop("repeat", tr("How often it comes round. For a yearly bill, each month asks for its share, so it's all there when the bill comes.")),
                 stop("due", tr("When it's due. What it still needs this month shows on the category, and Quick assign can fill it.")),
+                // Request 59: "Change from a later month…" and the changes ahead.
+                stop("changes", tr("A change from a later month gives the target a new amount from that month on; earlier months keep the target they had. An older UrBudget shows the earlier target in those months.")),
             ],
         },
     ]
@@ -1024,7 +1288,7 @@ mod tests {
 
     #[test]
     fn lessons_are_unique_and_links_point_at_real_ones() {
-        let ids = lesson_ids();
+        let ids: Vec<&str> = all(Platform::Android).iter().map(|l| l.id).collect();
         assert_eq!(ids.len(), ids.iter().collect::<HashSet<_>>().len(), "a lesson id is used twice");
         for term in glossary() {
             if let Some(lesson) = term.lesson {
@@ -1059,6 +1323,9 @@ mod tests {
             assert_eq!(ids.len(), form.stops.len(), "{} repeats a stop", form.page);
             assert!(!form.stops.is_empty() && form.stops.len() <= 6, "{} has {} stops", form.page, form.stops.len());
         }
+        // Request 59: the target form's tour explains a change from a later month.
+        let target = forms.iter().find(|f| f.page == "target").unwrap();
+        assert_eq!(target.stops.iter().map(|s| s.id).collect::<Vec<_>>(), ["behavior", "amount", "repeat", "due", "changes"]);
         let learn = learn(Platform::Iphone);
         assert_eq!(learn.forms, forms);
         assert!(learn.glossary.iter().any(|t| t.id == "payee") && learn.glossary.iter().any(|t| t.id == "memo"));
@@ -1079,6 +1346,43 @@ mod tests {
         }
     }
 
+    /// The payoff lessons quote the engine: shared/fixtures/loan-payoff.json (checked against the
+    /// engine by `loan_views` tests) and the X14 missed month (loan-funding-x14.json, by `funding`).
+    #[test]
+    fn the_payoff_lessons_quote_the_engines_fixtures() {
+        let payoff: serde_json::Value = serde_json::from_str(include_str!("../../../../shared/fixtures/loan-payoff.json")).unwrap();
+        let x14: serde_json::Value = serde_json::from_str(include_str!("../../../../shared/fixtures/loan-funding-x14.json")).unwrap();
+        let expect = |name: &str, pointer: &str| {
+            let case = payoff["cases"].as_array().unwrap().iter().find(|c| c["name"].as_str().unwrap().starts_with(name)).unwrap();
+            case["expect"][pointer].as_i64().unwrap_or_else(|| panic!("{name} {pointer}"))
+        };
+        let lessons = all(Platform::Desktop);
+        let card = |lesson: &str, card: &str| lessons.iter().find(|l| l.id == lesson).unwrap().cards.iter().find(|c| c.id == card).unwrap().clone();
+        let amounts = |c: LessonCard| c.rows.iter().map(|r| (r.before, r.amount)).collect::<Vec<_>>();
+        let split = card("payoff", "split");
+        assert_eq!(amounts(split.clone()), [(None, expect("Minimum", "/current/schedule/0/interest")), (None, expect("Minimum", "/current/schedule/0/principal"))]);
+        assert_eq!(split.total.unwrap().amount, expect("Minimum", "/quote/firstOpen/required"));
+        assert_eq!(amounts(card("payoff", "more")), [
+            (Some(expect("Minimum", "/quote/estimate/regularMonthly")), 45_000),
+            (Some(expect("Minimum", "/quote/estimate/remainingInterest")), expect("Extra", "/quote/projected/remainingInterest")),
+        ]);
+        assert_eq!(expect("Minimum", "/current/months") - expect("Extra", "/projected/months"), 9, "the card says 9 payments sooner");
+        assert_eq!(amounts(card("payoff", "date")), [(None, expect("Deadline:", "/quote/estimate/solvedMonthly")), (None, expect("Deadline:", "/quote/estimate/remainingInterest"))]);
+        assert_eq!((expect("Deadline:", "/quote/estimate/paymentsLeft"), expect("Minimum", "/quote/estimate/paymentsLeft")), (24, 38), "the card says 24 instead of 38");
+        let missed = x14["variants"].as_array().unwrap().iter().find(|v| v["name"] == "unscheduled").unwrap();
+        let e = &missed["row"]["effectiveTarget"];
+        assert_eq!(amounts(card("payoff", "missed")), [
+            (None, e["arrears"].as_i64().unwrap()),
+            (None, e["required"].as_i64().unwrap()),
+            (None, e["unscheduledExtra"].as_i64().unwrap()),
+            (None, -missed["row"]["available"].as_i64().unwrap()),
+        ]);
+        assert_eq!(card("payoff", "missed").total.unwrap().amount, missed["expected"]["needed"].as_i64().unwrap());
+        let total = |name: &str| expect(name, "/total/interest");
+        let only = payoff["cases"].as_array().unwrap().iter().find(|c| c["name"] == "Two debts, highest rate first").unwrap()["expect"]["/minimumsOnly/interest"].as_i64().unwrap();
+        assert_eq!(amounts(card("debts", "compare")), [(None, only), (None, total("Two debts, highest")), (None, total("Two debts, smallest"))]);
+    }
+
     #[test]
     fn the_right_answer_isnt_always_in_the_same_place() {
         let places: HashSet<_> = all(Platform::Desktop).iter().filter_map(|l| l.question.as_ref()).map(|q| q.right).collect();
@@ -1093,6 +1397,14 @@ mod tests {
         let row = |p| tours(p)[0].stops.iter().find(|s| s.id == "row").unwrap().text;
         assert!(row(Platform::Desktop).starts_with("Click"));
         assert!(row(Platform::Iphone).starts_with("Tap"));
+        // Subcategory suggestions from bank texts are Android's too.
+        let suggest = |p| all(p).into_iter().find(|l| l.id == "subcategoriesMore").unwrap().cards.into_iter().find(|c| c.id == "suggest").unwrap().text;
+        assert!(suggest(Platform::Android).contains("Bank texts"));
+        assert!(!suggest(Platform::Iphone).contains("Bank texts") && !suggest(Platform::Desktop).contains("Bank texts"));
+        // Request 35: the budget's subcategory rows, added by a click on desktop and a tap on phones.
+        let budget = |p| all(p).into_iter().find(|l| l.id == "subcategories").unwrap().cards.into_iter().find(|c| c.id == "budget").unwrap().text;
+        assert!(budget(Platform::Desktop).contains("right-click"));
+        assert!(budget(Platform::Iphone).contains("long-press") && budget(Platform::Android).contains("long-press"));
     }
 
     #[test]
@@ -1102,7 +1414,7 @@ mod tests {
             lessons.iter().find(|l| l.id == lesson).unwrap().cards.iter().find(|c| c.id == card).unwrap().clone()
         };
         let sums = |c: LessonCard| (c.rows.iter().map(|r| r.amount).sum::<i64>(), c.total.unwrap().amount);
-        for (lesson, id) in [("numbers", "activity"), ("numbers", "available"), ("numbers", "fresh"), ("unassigned", "rest"), ("unassigned", "below"), ("unassigned", "later"), ("adding", "split")] {
+        for (lesson, id) in [("numbers", "activity"), ("numbers", "available"), ("numbers", "fresh"), ("unassigned", "rest"), ("unassigned", "below"), ("unassigned", "later"), ("adding", "split"), ("subcategories", "labels"), ("subcategories", "receipt"), ("subcategories", "plain"), ("subcategoriesMore", "replace"), ("payoff", "split"), ("payoff", "missed")] {
             let (rows, total) = sums(card(lesson, id));
             assert_eq!(rows, total, "{lesson}/{id}");
         }
@@ -1111,6 +1423,9 @@ mod tests {
         let change = |c: LessonCard| c.rows.iter().map(|r| r.amount - r.before.unwrap_or(r.amount)).sum::<i64>();
         assert_eq!(change(card("overspend", "cover")), 0);
         assert_eq!(change(card("cardPay", "moves")), 0);
+        // A4: changing a subcategory moves no money, and the breakdown adds up to Food's spending.
+        assert_eq!(change(card("subcategories", "change")), 0);
+        assert_eq!(card("subcategories", "plain").total.unwrap().amount, card("subcategories", "labels").rows[1].amount);
         // Covering a card overspend: what the category gets moves on to the payment category.
         let cover = card("cardOver", "cover");
         let moved = |r: &ExampleRow| r.amount - r.before.unwrap_or(r.amount);
@@ -1118,5 +1433,34 @@ mod tests {
         // A dated target's share: what's left over the months to go.
         let t = card("bills", "target");
         assert_eq!((t.rows[0].amount - t.rows[1].amount) / 4, t.rows[2].amount);
+    }
+
+    #[test]
+    fn each_pages_help_lists_only_lessons_and_words_its_platform_has() {
+        for platform in [Platform::Desktop, Platform::Iphone, Platform::Android] {
+            let learn = learn(platform);
+            assert_eq!(learn.page_help.iter().map(|h| h.page).collect::<Vec<_>>(), ["budget", "transactions", "accounts", "reports"]);
+            let lessons: HashSet<&str> = learn.tracks.iter().flat_map(|t| &t.lessons).map(|l| l.id).collect();
+            let terms: HashSet<&str> = learn.glossary.iter().map(|t| t.id).collect();
+            for help in &learn.page_help {
+                assert!(help.lessons.iter().all(|id| lessons.contains(id)) && help.terms.iter().all(|id| terms.contains(id)), "{}", help.page);
+            }
+            // Every entry of the lists is on every platform today: none is lost.
+            for (page, lessons, terms) in PAGE_HELP {
+                let help = learn.page_help.iter().find(|h| h.page == page).unwrap();
+                assert_eq!((help.lessons.len(), help.terms.len()), (lessons.len(), terms.len()), "{page}");
+            }
+        }
+        let budget = &learn(Platform::Desktop).page_help[0];
+        assert_eq!(budget.lessons, ["minute", "numbers", "unassigned", "overspend", "bills", "targets", "weekly"]);
+        // An entry for some platforms only, or one a platform lacks, is left out of the others'.
+        let only: &[HelpEntry] = &[HelpEntry { id: "texts", only: Some(&[Platform::Android]) }, shared("texts"), shared("minute")];
+        let probe = |platform| {
+            let learn = learn(platform);
+            let has = |id: &str| learn.tracks.iter().flat_map(|t| &t.lessons).any(|l| l.id == id);
+            only.iter().filter(|e| e.only.is_none_or(|o| o.contains(&platform)) && has(e.id)).map(|e| e.id).collect::<Vec<_>>()
+        };
+        assert_eq!(probe(Platform::Android), ["texts", "texts", "minute"]);
+        assert_eq!(probe(Platform::Iphone), ["minute"]);
     }
 }

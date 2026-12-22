@@ -1,7 +1,6 @@
 import {
   cloneElement,
   useCallback,
-  useDeferredValue,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -12,23 +11,33 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react";
-import { ArrowDown, ArrowLeftRight, ArrowUp, CalendarClock, CheckCheck, ChevronDown, ChevronRight, CircleCheck, Copy, CornerDownLeft, CreditCard, HandCoins, Info, Pause, Pencil, Play, SkipForward, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowLeftRight, ArrowUp, CalendarClock, CheckCheck, ChevronDown, ChevronRight, CircleCheck, Copy, CornerDownLeft, CreditCard, HandCoins, Info, Landmark, Pause, Pencil, Play, SkipForward, Trash2 } from "lucide-react";
 import { transferView, type TransferView } from "./transfers";
 import { api } from "./bridge";
-import { errorText, formatDate, money, tone } from "./format";
-import { Menu, READY_TO_ASSIGN, Tabs, startEdge, useExit, useFlip, usePinned, useToast, type MenuItem } from "./ui";
+import { schedulesStep, step, transactionStep, workflow, type Step } from "./steps";
+import type { Transform } from "./useBudget";
+import { errorText, exactMoney, formatDate, money, tone } from "./format";
+import { Menu, SlowSpinner, Tabs, startEdge, useExit, useFlip, usePinned, useToast, type MenuItem } from "./ui";
 import { useLearnPayee } from "./useLearnPayee";
 import { useCategoryCreator } from "./NewCategory";
 import { textWidth, useColumns } from "./ui/columns";
-import { compile, type Term } from "./search";
+import { useAmountsHidden } from "./ui/privacy";
+import { useRegisterMatch } from "./useRegisterMatch";
+import type { RegisterQuery } from "./registerReads";
 import { byAdded } from "./order";
 import { getPref, usePref } from "./prefs";
-import { frequencies } from "./Planning";
+import { frequencies, useLoanActions } from "./Planning";
+import { isLoanEstimate, plannedLoanPaid } from "./loanQuote";
 import { LoanHeader } from "./LoanHeader";
 import { HoldingsHeader, holdingsOf } from "./Investments";
-import { creditLeft } from "./accounts";
-import { reportTransactionIds, type LineQuery } from "./reports/TransactionsDialog";
+import { accountIn, useAccountView } from "./accountView";
+import { lineCategoryName, subcategoryIndex, subcategoryName, type SubcategorySelector } from "./categories";
+import { useReportTransactionIds, type LineQuery } from "./reports/TransactionsDialog";
 import { BulkBar, RegisterToolbar, anyFilter, emptyFilters, type Filters } from "./RegisterToolbar";
+import { SavedViewsButton, useToday } from "./SavedViewsButton";
+import { relativePreset, type ViewScope, type ViewState } from "./savedViews";
+import { handoffFilters, type HandoffChip } from "./registerHandoff";
+import { rangeFor } from "./ui/DatePickers";
 import {
   ClearedMark,
   FlagIcon,
@@ -39,14 +48,14 @@ import {
   inlineEditable,
   type EditorField,
 } from "./TransactionRow";
-import { FlagNamesDialog, setFlagNames } from "./FlagNames";
+import { FlagNamesDialog } from "./FlagNames";
 import { ScheduleDialog } from "./forms";
-import { SchedulesModal } from "./SchedulesModal";
-import { scheduleId as resolveScheduleId } from "./scheduleId";
+import { SchedulesModal, useScheduledFigures } from "./SchedulesModal";
+import { withoutHint } from "./payeeChoice";
 import { NEEDS_CATEGORY, uncategorizedTest } from "./uncategorized";
-import { lineBudgetAmount, unassignedLine } from "./accounting";
+import { lineBudgetAmount } from "./accounting";
 import { ReimburseForm } from "./Reimburse";
-import { paysBack, reimbursable, reimbursedOf } from "./reimbursements";
+import { paysBack, reimbursable, reimbursedOf, useReimbursementMarks } from "./reimbursements";
 import { keyLabel } from "./platform";
 import {
   scheduledAhead,
@@ -61,11 +70,17 @@ import {
 } from "./types";
 import { formatCount, msg, t, tn, useLanguage } from "./i18n";
 import "./register.css";
+
+/** A report scope whose transactions aren't in yet shows none. */
+const NO_REPORT_IDS: ReadonlySet<string> = new Set();
+
 /** What the register opens on when another page sends you there (dates are ISO days). */
 export type RegisterFilter = {
   reportQuery?: LineQuery;
   accountIds?: string[];
   category?: string;
+  /** With `category`: only its lines with this detail (the budget's Activity by subcategory). */
+  subcategory?: SubcategorySelector;
   payee?: string;
   from?: string;
   to?: string;
@@ -73,11 +88,35 @@ export type RegisterFilter = {
   focus?: string;
   /** Transactions to select, the first of them in the register's order scrolled to: the ones an assistant's card names. */
   select?: string[];
-  /** Only spending that needs a category (the budget page's count). */
+  /** Only spending that needs a category (the budget page's month row): dated later or scheduled too. */
   uncategorized?: boolean;
+  /**
+   * Exactly what a Needs-a-category count counts on this local day (needsCategory.ts): the chip,
+   * dated through the day, entered only.
+   */
+  needsCategoryOn?: string;
+  /** A saved view opened from another account's register (savedViews.ts). */
+  view?: { id: string; state: ViewState };
+  /**
+   * Search's Transaction row (registerHandoff.ts): scroll to it, highlight it for a moment and
+   * expand these lines (`{id}:{ordinal}`). Never selects it or opens an editor.
+   */
+  inspect?: { id: string; lines: string[]; revision?: string };
+  /**
+   * Search's temporary view (registerHandoff.ts), never restored or saved. With `ids` (`[]`: an
+   * empty view), those of them `text` and `chips` match; without, what `text` and `chips` match.
+   */
+  transient?: {
+    text: string;
+    chips: HandoffChip[];
+    ids?: string[];
+    lines: string[];
+    revision?: string;
+    /** Entered transactions only, no scheduled ones: a count's list (search's dated Unapproved and Flagged). */
+    entered?: boolean;
+  };
 };
 type Edit = (fn: (b: Budget) => void) => void;
-type Transform = (fn: (b: Budget) => Promise<Budget>) => Promise<void>;
 const ROW = 34;
 /** Height of the sticky column header. */
 const HEAD = 36;
@@ -140,60 +179,28 @@ export function registerEntries(b: Budget, account: string) {
 }
 
 /**
- * Saves a transaction. Scheduled transactions are one system with the rest: one dated ahead
- * waits in Scheduled (once, or repeating with `repeat`) and is entered on its date, so an
- * existing transaction moved ahead leaves the register until then. Otherwise it's entered, and
- * with `repeat` it's also scheduled from there.
+ * Saves a transaction. Scheduled transactions are one system with the rest: the engine makes one
+ * dated ahead a scheduled transaction, entered on its date (schedules.rs `schedule_future`), so an
+ * existing one moved ahead leaves the register until then. With `repeat` it's also a schedule
+ * from its date, in the same edit, as the phones save one: when that date has come, this occurrence
+ * is entered and the schedule moves on past it.
  */
-export async function saveTransaction(b: Budget, t: Transaction, repeat?: string) {
-  const ahead = scheduledAhead(t);
-  if (!repeat && !ahead) return api.upsertTransaction(b, t);
-  // A draft keeps its transaction ID across retries. Schedules have a separate ID
-  // namespace, so reuse that ID instead of creating a second recurrence after an
-  // ambiguous save failure. Preserve an occurrence already advanced by that save.
-  // A transaction moved ahead may share its ID with the schedule it was entered with
-  // (Repeat), which it must leave alone.
-  const moving = ahead && b.transactions.some((x) => x.id === t.id);
-  const originalId = await resolveScheduleId(b, t.id);
-  const movedId = ahead ? await resolveScheduleId(b, t.id, `${t.id}:ahead`) : "";
-  const movedBefore = b.schedules?.some((s) => s.id === movedId && s.transaction.id === t.id);
-  const scheduleId = ahead && (movedBefore || (moving && b.schedules?.some((s) => s.id === originalId))) ? movedId : originalId;
-  const previous = b.schedules?.find((s) => s.id === scheduleId);
-  const frequency = repeat ?? "never";
-  const advanced = previous?.anchorDate === t.date && previous.frequency === frequency && previous.nextDate !== t.date;
-  const schedule: Schedule = {
-    ...previous,
-    id: scheduleId,
-    transaction: { ...t },
-    nextDate: advanced ? previous.nextDate : t.date,
-    anchorDate: t.date,
-    paused: previous?.paused ?? false,
-    frequency,
-  };
-  const scheduled = {
-    ...b,
-    transactions: moving ? b.transactions.filter((x) => x.id !== t.id) : b.transactions,
-    schedules: previous ? b.schedules!.map((s) => s.id === schedule.id ? schedule : s) : [...(b.schedules ?? []), schedule],
-  };
-  if (ahead) return scheduled;
-  const entered = await api.upsertTransaction(scheduled, t);
-  if (advanced) return entered;
-  // This occurrence was just entered; the schedule continues from the next one.
-  return api.previewSchedules(entered, t.date, schedule.id, true);
+export function saveTransaction(t: Transaction, repeat?: string, original?: Transaction): Step[] {
+  if (!repeat) return [transactionStep(t, original)];
+  // The save-time hint (`keepCategory`) is for this save only, never a schedule's template.
+  const schedule: Schedule = { id: t.id, transaction: withoutHint({ ...t }), nextDate: t.date, anchorDate: t.date, frequency: repeat, paused: false };
+  const saved = workflow({ type: "saveSchedule", schedule });
+  if (scheduledAhead(t)) return [saved];
+  return [saved, transactionStep(t), schedulesStep(t.date, schedule.id, true)];
 }
 /**
  * Saves a schedule (ScheduleDialog). One that's due, dated today or earlier, is entered at
  * once, as the app would within the minute; a one-time one is then done.
  */
-export async function saveSchedule(b: Budget, s: Schedule) {
-  const saved = {
-    ...b,
-    schedules: b.schedules?.some((x) => x.id === s.id)
-      ? b.schedules.map((x) => (x.id === s.id ? s : x))
-      : [...(b.schedules ?? []), s],
-  };
-  if (s.paused || !s.nextDate || s.nextDate > today()) return saved;
-  return api.previewSchedules(saved, today(), null, false);
+export function saveSchedule(s: Schedule): Step[] {
+  const saved = workflow({ type: "saveSchedule", schedule: s });
+  if (s.paused || !s.nextDate || s.nextDate > today()) return [saved];
+  return [saved, schedulesStep(today(), null, false)];
 }
 /** A scheduled transaction's toast: when it's entered, and how often (`repeat`). */
 const scheduledFor = (date: string, repeat?: string) => {
@@ -288,14 +295,16 @@ const NeedsCategory = () => (
     {t(NEEDS_CATEGORY)}
   </span>
 );
-const categoryLabel = (tx: Transaction, names: Map<string, string>, none: string) =>
+/** A line's category as the register shows it: "Food & Drinks › Coffee" with a subcategory. */
+type LineName = (tx: Transaction, s: Split) => string | undefined;
+const categoryLabel = (tx: Transaction, nameOf: LineName, none: string) =>
   tx.transferAccountId && !tx.splits.length
     ? t("Transfer")
     : tx.splits.length > 1
       ? t("Split ({count})", { count: tx.splits.length })
       : tx.splits[0]?.transferAccountId
         ? t("Transfer")
-        : (names.get(tx.splits[0]?.categoryId ?? "") ?? none);
+        : ((tx.splits[0] && nameOf(tx, tx.splits[0])) ?? none);
 /** The editor field for a clicked cell. */
 const fieldOf = (target: HTMLElement) =>
   (target.closest("[data-field]")?.getAttribute("data-field") as EditorField | null) ?? undefined;
@@ -304,7 +313,15 @@ const filterRange = (filters: Filters) => {
   // Month-granularity bounds never reach the register, but accept them anyway.
   return { from: r.from.length === 7 ? `${r.from}-01` : r.from, to: r.to.length === 7 ? `${r.to}-31` : r.to };
 };
-const fromInitial = (initial: RegisterFilter | undefined, b: Budget): Filters => ({
+/** A child's name as lists show it (archived ones too), or its id when it's gone. */
+const childName = (b: Budget, id: string) => {
+  const index = subcategoryIndex(b);
+  const child = index.get(id);
+  return child ? subcategoryName(index, child) : id;
+};
+const fromInitial = (initial: RegisterFilter | undefined, b: Budget): Filters => initial?.view ? {
+  ...emptyFilters(), text: initial.view.state.text, terms: initial.view.state.terms, range: initial.view.state.range,
+} : initial?.transient ? fromSearch(initial.transient, b) : ({
   ...emptyFilters(),
   reportQuery: initial?.reportQuery,
   terms: [
@@ -315,17 +332,56 @@ const fromInitial = (initial: RegisterFilter | undefined, b: Budget): Filters =>
             field: "category" as const,
             id: initial.category,
             value: b.categories.find((c) => c.id === initial.category)?.name ?? "Unassigned",
+            // A child chosen in the budget's Activity: the chip names it, as search's does.
+            ...(initial.subcategory
+              ? { subcategory: initial.subcategory, ...(initial.subcategory.mode === "id" ? { detail: childName(b, initial.subcategory.id) } : {}) }
+              : {}),
           },
         ]
       : []),
     ...(initial?.payee ? [{ field: "payee" as const, value: initial.payee }] : []),
-    ...(initial?.uncategorized ? [{ field: "categorization" as const, value: "needed" as const }] : []),
+    ...(initial?.uncategorized || initial?.needsCategoryOn ? [{ field: "categorization" as const, value: "needed" as const }] : []),
   ],
   range:
-    initial?.from || initial?.to
-      ? { preset: "custom", from: initial.from ?? "", to: initial.to ?? "" }
-      : emptyFilters().range,
+    initial?.needsCategoryOn
+      ? { preset: "custom", from: "", to: initial.needsCategoryOn }
+      : initial?.from || initial?.to
+        ? { preset: "custom", from: initial.from ?? "", to: initial.to ?? "" }
+        : emptyFilters().range,
+  ...(initial?.needsCategoryOn ? { entered: true } : {}),
 });
+
+/** Search's temporary view (registerHandoff.ts) as the register's own text, chips and days. */
+const fromSearch = (view: NonNullable<RegisterFilter["transient"]>, b: Budget): Filters => {
+  const { terms, from, to } = handoffFilters(view.chips, b);
+  return {
+    ...emptyFilters(),
+    text: view.text,
+    terms,
+    range: from || to ? { preset: "custom", from: from ?? "", to: to ?? "" } : emptyFilters().range,
+    ...(view.entered ? { entered: true } : {}),
+  };
+};
+/** Line keys (`{id}:{ordinal}`) by transaction. */
+const linesById = (keys: string[]) => {
+  const out = new Map<string, number[]>();
+  for (const key of keys) {
+    const at = key.lastIndexOf(":");
+    const ordinal = Number(key.slice(at + 1));
+    if (at > 0 && Number.isInteger(ordinal)) out.set(key.slice(0, at), [...(out.get(key.slice(0, at)) ?? []), ordinal]);
+  }
+  return out;
+};
+/** Each row's place in a prepared index's ids, kept per rows and index: clearing the search and
+ * typing again finds them here instead of looking every row up by id again. */
+const rowPlaces = new WeakMap<readonly { t: Transaction }[], { of: Map<string, number>; at: Int32Array }>();
+const placesOf = (rows: readonly { t: Transaction }[], of: Map<string, number>) => {
+  const kept = rowPlaces.get(rows);
+  if (kept?.of === of) return kept.at;
+  const at = Int32Array.from(rows, (r) => of.get(r.t.id) ?? -1);
+  rowPlaces.set(rows, { of, at });
+  return at;
+};
 
 export function TransactionsPage({
   budget,
@@ -364,10 +420,14 @@ export function TransactionsPage({
   onEditorChange?: (open: boolean) => void;
   /** Opens the assistant with these transactions attached. */
   onAsk?: (ids: string[]) => void;
+  views?: ViewScope | null;
+  onOpenView?: (accountId: string, filter: RegisterFilter) => void;
 }) {
   const balance = summary?.balance ?? netWorth;
-  // A card with a limit: what's left to spend, from its working balance.
-  const left = account && creditLeft(account, summary?.balance ?? account.openingBalance);
+  // A card with a limit: what's left to spend, from its working balance (the engine's `creditLeft`).
+  const left = summary?.creditLeft ?? undefined;
+  // A card the Make payment shortcut pays: open, in the budget and with its payment category (the engine's).
+  const payable = !!accountIn(useAccountView(budget), account?.id)?.cardDestination;
   // An account a broker fills opens on what it holds, in a view of its own that scrolls; its
   // transactions are a tab away. Coming here for particular transactions opens on them.
   const held = !!account && !!holdingsOf(budget, account.id);
@@ -419,7 +479,7 @@ export function TransactionsPage({
               <div className="spacer" />
               {account && (
                 <>
-                  {account.kind === "credit" && !account.archived && onPayCard && (
+                  {payable && onPayCard && (
                     <button className="primary" onClick={() => onPayCard(account)}>
                       <CreditCard size={15} /> {t("Make payment")}
                     </button>
@@ -461,7 +521,7 @@ export function TransactionsPage({
             {balances}
             {views}
             {/* A loan's figures and payoff planner (LoanHeader.tsx), or a debt's prompt to add them. */}
-            {account && <LoanHeader budget={budget} account={account} balance={summary?.balance ?? account.openingBalance} />}
+            {account && <LoanHeader budget={budget} account={account} />}
             {/* An investment account nothing fills yet is offered the connection (Investments.tsx). */}
             {account && !held && <HoldingsHeader budget={budget} account={account} balance={summary?.balance ?? account.openingBalance} />}
           </>
@@ -509,6 +569,8 @@ export function Register({
   onAsk,
   lead,
   onOpenTransfer,
+  views,
+  onOpenView,
 }: {
   budget: Budget;
   accountId: string;
@@ -529,14 +591,20 @@ export function Register({
   lead?: ReactNode;
   /** Opens the other account's register on this transfer (see `RegisterFilter.focus`). */
   onOpenTransfer?: (accountId: string, transactionId: string) => void;
+  /** Where saved views are kept: the open budget and profile (null until the profile is known). */
+  views?: ViewScope | null;
+  /** Opens another account's register on a saved view. */
+  onOpenView?: (accountId: string, filter: RegisterFilter) => void;
 }) {
   const toast = useToast();
   // Rows' labels (Transfer, Split, No payee) are worked out ahead, in the language in use.
   const language = useLanguage();
+  // Hide amounts: columns fit what they show, the mask or the figures.
+  const hidden = useAmountsHidden();
   const learn = useLearnPayee(transform, undo);
-  const categories = useCategoryCreator(budget, edit);
+  const categories = useCategoryCreator(budget, transform);
   const [filters, setFilters] = useState(() => fromInitial(initialFilter, budget));
-  const [sort, setSort] = useState<Sort>({ key: "date", desc: true });
+  const [sort, setSort] = useState<Sort>(() => (initialFilter?.view?.state.order as Sort | undefined) ?? { key: "date", desc: true });
   const [showUpcoming, setShowUpcoming] = useState(() => getPref("showUpcoming"));
   const [runningBalance] = usePref("runningBalance");
   const [flagColumn] = usePref("flagColumn");
@@ -552,6 +620,7 @@ export function Register({
   // The expense whose Reimburse dialog is open, and a row's right-click menu.
   const [reimbursing, setReimbursing] = useState<string | null>(null);
   const [rowMenu, setRowMenu] = useState<{ key: string; x: number; y: number } | null>(null);
+  const loanActions = useLoanActions();
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [cursor, setCursor] = useState<string | null>(null);
@@ -578,11 +647,30 @@ export function Register({
   // once they apply: see the focus effect below.
   const reset = useRef<Filters | null>(null);
   const focus = useRef<string[] | null>(null);
+  // Search's handoffs (registerHandoff.ts): a receipt to show without selecting it, and the ids a
+  // temporary view is limited to. Neither is saved or restored.
+  const inspect = useRef<{ id: string; lines: number[] } | null>(null);
+  const [inspected, setInspected] = useState<{ key: string; lines: Set<number> } | null>(null);
+  const [scope, setScope] = useState<{ ids: Set<string>; lines: Map<string, number[]> } | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   // These and the scroll below are put back before the frame is drawn: another account showed a
   // frame of the last one's filters and scroll (often an empty register) first.
   useLayoutEffect(() => {
     reset.current = fromInitial(initialFilter, budget);
+    if (initialFilter?.view) setSort(initialFilter.view.state.order as Sort);
     focus.current = initialFilter?.select?.length ? initialFilter.select : initialFilter?.focus ? [initialFilter.focus] : null;
+    inspect.current = initialFilter?.inspect
+      ? { id: initialFilter.inspect.id, lines: linesById(initialFilter.inspect.lines).get(initialFilter.inspect.id) ?? [] }
+      : null;
+    const view = initialFilter?.transient;
+    setScope(view?.ids ? { ids: new Set(view.ids), lines: linesById(view.lines) } : null);
+    const gone = view?.ids ? view.ids.filter((id) => !budget.transactions.some((t) => t.id === id)).length : 0;
+    setNotice(
+      gone
+        ? tn(gone, "{count} of these transactions is no longer in the budget.", "{count} of these transactions are no longer in the budget.", { count: formatCount(gone) })
+        : null,
+    );
+    setInspected(null);
     setFilters(reset.current);
     setSelected(new Set());
     setEditing(null);
@@ -590,13 +678,36 @@ export function Register({
     setCursor(null);
     setExpanded(new Set());
   }, [accountId, initialFilter]);
-  const query = useDeferredValue(filters.text.trim().toLowerCase());
+  // A relative range (this month, the last 3 months) moves on as the date does: after midnight
+  // on the 1st, or on coming back to the window, as a saved view's would on opening.
+  const day = useToday();
+  useEffect(() => {
+    setFilters((f) => {
+      if (!relativePreset(f.range.preset)) return f;
+      const range = rangeFor(f.range.preset as Exclude<typeof f.range.preset, "custom">, "day", new Date());
+      return range.from === f.range.from && range.to === f.range.to ? f : { ...f, range };
+    });
+  }, [day]);
   const { from, to } = filterRange(filters);
+  // Which receipts and lines the text, chips and days match: the shared matcher's answer
+  // (useRegisterMatch.ts), the same as the phones' and global search's. The field's text is asked
+  // as it changes; the list changes once the answer is in (the hook keeps the last one till then).
+  const matcherQuery = useMemo(
+    (): RegisterQuery | null =>
+      !filters.text.trim() && !filters.terms.length && !from && !to
+        ? null
+        : { text: filters.text, terms: filters.terms, ...(from || to ? { dates: { preset: "custom", ...(from ? { from } : {}), ...(to ? { to } : {}) } } : {}) },
+    [filters.text, filters.terms, from, to],
+  );
+  // Today as of this render, so spending posted after midnight needs a category straight away.
+  const match = useRegisterMatch(budget, accountId, matcherQuery, today());
+  const stale = match.state === "stale" || match.state === "loading" || !match.current;
+  // Another list of rows (another query's matches) starts at the top with nothing selected.
   useLayoutEffect(() => {
-    setSelected(new Set());
+    setSelected((s) => (s.size ? new Set() : s));
     scroller.current?.scrollTo?.({ top: 0 });
     setScrollTop(0);
-  }, [query, filters.terms, from, to, accountId, sort]);
+  }, [match.key, accountId, sort]);
   useEffect(() => {
     onEditorChange?.(adding || !!editing || !!scheduleEditor || namingFlags || !!reimbursing);
   }, [adding, !!editing, !!scheduleEditor, namingFlags, !!reimbursing, onEditorChange]);
@@ -625,6 +736,11 @@ export function Register({
     () => new Map(budget.categories.map((c) => [c.id, c.name])),
     [budget.categories],
   );
+  // What it reads (categories, accounts, subcategories) is what it changes with.
+  const lineName = useCallback<LineName>(
+    (tx, s) => lineCategoryName(budget, tx, s, categoryNames),
+    [budget.categories, budget.accounts, budget.subcategories, categoryNames],
+  );
   // Spending with no category yet (uncategorized.ts): it says "Needs a category", dated later or
   // scheduled too (the counts wait until it's happened; what it is doesn't).
   const needsCategory = useMemo(() => uncategorizedTest(budget, "9999-12-31"), [budget.accounts, budget.categories]);
@@ -646,7 +762,9 @@ export function Register({
     [budget.transactions, budget.accounts, accountId],
   );
   // Display text and a lowercase search string, computed once per budget change.
-  const sampleMoney = money(-123456789);
+  const sampleMoney = exactMoney(-123456789);
+  // Which expenses have had money back and which deposits pay one back: the engine's.
+  const marks = useReimbursementMarks(budget);
   const indexed = useMemo(
     () =>
       entries.map((r) => {
@@ -654,28 +772,23 @@ export function Register({
         const part = r.part === undefined ? undefined : tx.splits[r.part];
         const source = r.reverse ? (part?.transferSource ?? tx.transferSource) : undefined;
         const memo = String(source?.memo ?? tx.memo ?? "");
-        const searchMemo = r.reverse
-          ? String((part ? part.transferSource : tx.transferSource)?.memo ?? tx.memo)
-          : tx.memo;
         const peer = r.reverse ? tx.accountId : tx.transferAccountId;
         const self = r.reverse ? (part?.transferAccountId ?? tx.transferAccountId) : tx.accountId;
         const budgetAmount = onBudget(self) ? r.amount : onBudget(peer) ? -r.amount : null;
         const uncategorized = needsCategory(tx);
         // One line with no category that needs one says so; a split says so on the line.
         const categoryName =
-          uncategorized && tx.splits.length < 2 ? t(NEEDS_CATEGORY) : categoryLabel(tx, categoryNames, noCategory(budgetAmount));
+          uncategorized && tx.splits.length < 2 ? t(NEEDS_CATEGORY) : categoryLabel(tx, lineName, noCategory(budgetAmount));
         const flag = r.reverse ? source?.flag_color : tx.flag;
         const payee = peer ? t("Transfer: {account}", { account: accountNames.get(peer) ?? "" }) : tx.payee || t("No payee");
         const account = accountNames.get(r.reverse ? accountId : tx.accountId) ?? "";
-        const lines = tx.splits.filter((s) => !s.transferAccountId);
-        const splitMemos = tx.splits.map((s) => s.memo ?? "").join(" ");
         // A transfer names the other account from this row's side ("To: Savings"); one between
         // budget accounts needs no category and says so quietly.
         const transfer = transferView(accountsById, self, peer, r.amount);
         const isTransfer = !!part || categoryName === t("Transfer");
-        // Money that came back for it, or what it pays back (reimbursements.ts), on its own side only.
-        const reimbursed = r.reverse ? null : reimbursedOf(budget, tx);
-        const pays = r.reverse ? [] : paysBack(budget, tx);
+        // Money that came back for it, or what it pays back (the engine's marks), on its own side only.
+        const reimbursed = r.reverse ? null : reimbursedOf(marks, tx);
+        const pays = r.reverse ? [] : paysBack(marks, tx);
         return {
           ...r,
           memo,
@@ -688,47 +801,33 @@ export function Register({
           transfer,
           payee,
           account,
-          // Lower-case fields for search chips (see search.ts).
           approved: tx.approved !== false,
-          searchPayee: payee.toLowerCase(),
-          searchMemo: `${searchMemo} ${splitMemos}`.toLowerCase(),
-          // Unassigned is a line's only when the money says so: income, or money out taken from it on purpose.
-          categoryIds: new Set<string | null>(lines.map((s) => s.categoryId ?? (unassignedLine(tx, s, onBudget) ? READY_TO_ASSIGN : null))),
-          categories: lines.map((s) => categoryNames.get(s.categoryId ?? "") ?? (unassignedLine(tx, s, onBudget) ? "unassigned" : "")).join(" ").toLowerCase(),
-          accountIds: new Set<string | null>([tx.accountId, tx.transferAccountId, ...tx.splits.map((s) => s.transferAccountId ?? null)]),
-          searchAccount: `${account} ${peer ? (accountNames.get(peer) ?? "") : ""}`.toLowerCase(),
-          text: `${tx.payee} ${searchMemo} ${categoryName} ${splitMemos} ${tx.date} ${money(Math.abs(r.amount))}${reimbursed ? ` ${t("Reimbursed")}` : ""}${pays.length ? ` ${t("Reimbursement")}` : ""}`.toLowerCase(),
         };
       }),
-    [entries, categoryNames, accountNames, accountsById, accountId, onBudget, needsCategory, sampleMoney, language],
+    [entries, categoryNames, lineName, accountNames, accountsById, accountId, onBudget, needsCategory, language, marks],
   );
   type Row = (typeof indexed)[number];
-  // Chips plus whatever is being typed (which searches everything as you type).
-  const test = useMemo(() => {
-    const terms: Term[] = query ? [...filters.terms, { field: "text", value: query }] : filters.terms;
-    const match = compile(terms);
-    return (r: Row) =>
-      match({
-        text: r.text,
-        payee: r.searchPayee,
-        memo: r.searchMemo,
-        categoryIds: r.categoryIds,
-        categories: r.categories,
-        accountIds: r.accountIds,
-        account: r.searchAccount,
-        amount: r.amount,
-        flag: r.flag,
-        status: r.status,
-        approved: r.approved,
-        uncategorized: r.uncategorized,
-      });
-  }, [filters.terms, query]);
-  const reportIds = useMemo(() => filters.reportQuery ? reportTransactionIds(budget, {
-    ...filters.reportQuery, from: from || "0000-01-01", to: to || "9999-12-31",
-  }) : null, [budget.transactions, budget.accounts, budget.categories, filters.reportQuery, from, to]);
+  // A report figure's transactions within the register's dates (the engine's reportDetails): none
+  // until they're in.
+  const reportScope = useReportTransactionIds(budget, filters.reportQuery, from, to);
+  const reportIds = filters.reportQuery ? (reportScope ?? NO_REPORT_IDS) : null;
+  // Each row's place in the matcher's answers, worked out once per prepare rather than looked up
+  // by id on every keystroke (placesOf keeps them while the search is empty).
+  const places = useMemo(() => (match.places ? placesOf(indexed, match.places) : null), [indexed, match.places]);
+  // A receiving leg's row shows when its own line matched; other rows when their receipt did.
   const rows = useMemo(
-    () => indexed.filter((r) => (!reportIds || reportIds.has(r.t.id)) && (!from || r.t.date >= from) && (!to || r.t.date <= to) && test(r)),
-    [indexed, from, to, test, reportIds],
+    () =>
+      indexed.filter((r, i) => {
+        if (reportIds && !reportIds.has(r.t.id)) return false;
+        if (scope && (!scope.ids.has(r.t.id) || (r.part !== undefined && scope.lines.has(r.t.id) && !scope.lines.get(r.t.id)!.includes(r.part))))
+          return false;
+        if ((from && r.t.date < from) || (to && r.t.date > to)) return false;
+        if (match.state === "off") return true;
+        const lines = places ? match.receipts.at(places[i]) : undefined;
+        return lines !== undefined && (r.part === undefined || lines === null || lines.includes(r.part));
+      }),
+    // The matches' parts, not the object: it changes when they stop being current, and the rows don't.
+    [indexed, from, to, match.state, match.receipts, places, reportIds, scope],
   );
   const sorted = useMemo(() => {
     if (sort.key === "date") return sort.desc ? rows : [...rows].reverse();
@@ -762,7 +861,7 @@ export function Register({
       const transfer = transferView(accountsById, self, peer, value);
       const budgetAmount = onBudget(self) ? value : onBudget(peer) ? -value : null;
       // Spending with no category posts needing one; only taken from Unassigned on purpose is its.
-      const category = tx.splits.length < 2 && needsCategory(tx) ? t(NEEDS_CATEGORY) : categoryLabel(tx, categoryNames, noCategory(budgetAmount));
+      const category = tx.splits.length < 2 && needsCategory(tx) ? t(NEEDS_CATEGORY) : categoryLabel(tx, lineName, noCategory(budgetAmount));
       const isTransfer = !!transfer && category === t("Transfer");
       list.push({
         s,
@@ -777,7 +876,7 @@ export function Register({
       });
     }
     return list.sort((a, b) => b.date.localeCompare(a.date));
-  }, [budget.schedules, accountId, all, accountNames, accountsById, categoryNames, onBudget, needsCategory, language]);
+  }, [budget.schedules, accountId, all, accountNames, accountsById, lineName, onBudget, needsCategory, language]);
   // What the date and amount columns need, without their padding: their widest value (over the
   // whole register, so filtering doesn't change them) or their heading, whichever is wider.
   const sampleDate = formatDate("2026-12-28");
@@ -813,7 +912,7 @@ export function Register({
       balance: Math.max(figures(high), figures(low), headingWidth(t("Balance"))),
     };
     // Samples change with the date and currency display formats, headings with the language.
-  }, [entries, upcoming, all, accountId, accountsById, sampleDate, sampleMoney, language]);
+  }, [entries, upcoming, all, accountId, accountsById, sampleDate, sampleMoney, language, hidden]);
   // Its padding and the 1px line on its left.
   const fittedWidth = (k: Fitted, compact = false) => Math.ceil(fitted[k]) + 2 * pad(compact) + 1;
   const columns = useColumns(
@@ -836,51 +935,24 @@ export function Register({
   // Upcoming entries follow the same search chips as the rows below them, and sit above them
   // while the list is newest first.
   const matchingUpcoming = useMemo(() => {
-    if (filters.reportQuery) return [];
+    if (filters.reportQuery || filters.entered || scope) return [];
     if (sort.key !== "date" || !sort.desc) return [];
-    const match = compile(query ? [...filters.terms, { field: "text", value: query }] : filters.terms);
-    return upcoming.filter((u) => {
-      const t = u.s.transaction;
-      const lines = t.splits.filter((s) => !s.transferAccountId);
-      return (
-        (!to || u.date <= to) &&
-        (!from || u.date >= from) &&
-        match({
-          text: `${u.payee} ${u.memo} ${u.category} ${u.date} ${money(Math.abs(u.amount))}`.toLowerCase(),
-          payee: u.payee.toLowerCase(),
-          memo: u.memo.toLowerCase(),
-          categoryIds: new Set(lines.map((s) => s.categoryId ?? (unassignedLine(t, s, onBudget) ? READY_TO_ASSIGN : null))),
-          categories: u.category.toLowerCase(),
-          accountIds: new Set([t.accountId, t.transferAccountId]),
-          account: u.account.toLowerCase(),
-          amount: u.amount,
-          flag: typeof t.flag === "string" ? t.flag : "",
-          status: "uncleared",
-          approved: false,
-          uncategorized: needsCategory(t),
-        })
-      );
-    });
-  }, [upcoming, sort, from, to, query, filters.terms, filters.reportQuery, needsCategory, onBudget, sampleMoney]);
+    return upcoming.filter(
+      (u) => (!to || u.date <= to) && (!from || u.date >= from) && (match.state === "off" || match.schedules.has(u.s.id)),
+    );
+  }, [upcoming, sort, from, to, match.state, match.schedules, filters.reportQuery, filters.entered, scope]);
   // They're listed under a heading that folds them away (Settings › Transactions sets whether they
   // start open).
   const visibleUpcoming = showUpcoming ? matchingUpcoming : [];
-  // The heading's figures, as the old Scheduled page had them: what's due in the next 30 days.
-  const dueSoon = useMemo(() => {
-    const limit = new Date();
-    limit.setDate(limit.getDate() + 30);
-    const end = limit.toLocaleDateString("en-CA");
-    const due = matchingUpcoming.filter((u) => !u.s.paused && u.date <= end);
-    return {
-      in: due.reduce((n, u) => n + Math.max(0, u.amount), 0),
-      out: due.reduce((n, u) => n + Math.max(0, -u.amount), 0),
-    };
-  }, [matchingUpcoming]);
+  // The heading's figures, the engine's: what's due in the next 30 days for this register's
+  // account(s), every occurrence. Shown only while no search narrows the schedules listed.
+  const scheduled = useScheduledFigures(budget, accountId);
+  const dueSoon = matchingUpcoming.length === upcoming.length ? { in: scheduled?.comingIn ?? 0, out: scheduled?.goingOut ?? 0 } : { in: 0, out: 0 };
   // An account's register starts from its opening balance, so that's listed too (as YNAB's
   // "Starting Balance"), oldest, when the list is in date order and nothing is filtered out.
   const opening = useMemo(
-    () => (all || sort.key !== "date" || anyFilter(filters) ? 0 : (budget.accounts.find((a) => a.id === accountId)?.openingBalance ?? 0)),
-    [all, sort.key, filters, budget.accounts, accountId],
+    () => (all || sort.key !== "date" || anyFilter(filters) || scope ? 0 : (budget.accounts.find((a) => a.id === accountId)?.openingBalance ?? 0)),
+    [all, sort.key, filters, budget.accounts, accountId, scope],
   );
   const items = useMemo(() => {
     const list: Item<Row>[] = [];
@@ -900,6 +972,11 @@ export function Register({
   }, [visibleUpcoming, matchingUpcoming, sorted, expanded, opening, sort.desc]);
 
   const ids = useMemo(() => [...new Set(sorted.map((r) => r.t.id))], [sorted]);
+  // A split's line search matched on its own, or the one search's row pointed at.
+  const litLine = (key: string, id: string, part: number) =>
+    (inspected?.key === key && inspected.lines.has(part)) || !!match.receipts.get(id)?.includes(part);
+  // A transfer's legs into this account, listed as rows of their own (registerEntries).
+  const receivingRows = useMemo(() => sorted.filter((r) => r.part !== undefined).length, [sorted]);
   const existing = useMemo(
     () => new Map(budget.transactions.map((t) => [t.id, t])),
     [budget.transactions],
@@ -909,6 +986,14 @@ export function Register({
   const chosen = useMemo(() => [...selected].filter((id) => existing.has(id)), [selected, existing]);
   const isChosen = (id: string) => selected.has(id) && existing.has(id);
   const needsApproval = useMemo(() => chosen.some((id) => existing.get(id)?.approved === false), [chosen, existing]);
+  // Whether every entry chosen can take a subcategory: unsplit spending from a budget account.
+  const chosenCarry = useMemo(() => {
+    const index = subcategoryIndex(budget);
+    return chosen.length > 0 && chosen.every((id) => {
+      const tx = existing.get(id);
+      return !!tx && tx.splits.length === 1 && !tx.splits[0].transferAccountId && index.carries(tx);
+    });
+  }, [chosen, existing, budget.accounts]);
   // What the selection adds up to, as this register's Outflow and Inflow columns show it.
   const chosenTotals = useMemo(() => {
     let outflow = 0;
@@ -933,9 +1018,9 @@ export function Register({
   const fail = (e: unknown) => toast({ message: errorText(e), tone: "error" });
   const undoable = (message: string) =>
     toast({ message, action: undo ? { label: t("Undo"), onClick: undo } : undefined });
-  const run = async (operation: string, value: string | null, message: string) => {
+  const run = async (operation: string, value: string | null, message: string, subcategoryId?: string | null) => {
     try {
-      await transform((b) => api.action(b, { type: "bulk", ids: chosen, operation, value, accountId }));
+      await transform([workflow({ type: "bulk", ids: chosen, operation, value, accountId, ...(subcategoryId ? { subcategoryId } : {}) })]);
       undoable(message);
       if (operation === "duplicate") setSelected(new Set());
     } catch (e) {
@@ -943,8 +1028,10 @@ export function Register({
     }
   };
   const exportListed = async () => {
+    if (stale) return;
     try {
-      const filtered = anyFilter(filters);
+      // Filtered, or search's list of transactions: just what's listed.
+      const filtered = anyFilter(filters) || !!scope;
       const listed = filtered ? [...new Set(rows.map((r) => r.t.id))] : null;
       const path = await api.exportTransactions(budget, all ? null : accountId, listed);
       if (!path) return;
@@ -962,8 +1049,14 @@ export function Register({
   };
   const remove = async (list: string[]) => {
     if (!list.length) return;
+    // One planned loan's estimated charge asks first, and is waived when still needed (brief 06).
+    const only = list.length === 1 ? budget.transactions.find((x) => x.id === list[0]) : undefined;
+    if (only && isLoanEstimate(budget, only) && loanActions?.removeEstimate) {
+      loanActions.removeEstimate(only.id, only.accountId);
+      return;
+    }
     try {
-      await transform((b) => api.action(b, { type: "bulk", ids: list, operation: "delete", value: "", accountId }));
+      await transform([workflow({ type: "bulk", ids: list, operation: "delete", value: "", accountId })]);
       setSelected(new Set());
       setEditing(null);
       undoable(
@@ -979,25 +1072,22 @@ export function Register({
     let before: Budget | undefined;
     await transform((b) => {
       before = b;
-      return saveTransaction(b, t, repeat);
+      return saveTransaction(t, repeat, budget.transactions.find(row => row.id === t.id));
     });
     if (before) learn(before, t);
     const message = scheduledMessage(t, repeat);
     if (message) undoable(message);
   };
+  // Paused, resumed or deleted by the engine (schedule_edits.rs), each one Undo step.
   const pauseSchedule = (s: Schedule, paused: boolean) =>
-    edit((b) => {
-      const found = b.schedules?.find((x) => x.id === s.id);
-      if (found) found.paused = paused;
-    });
-  const deleteSchedule = (u: Upcoming) => {
-    edit((b) => {
-      b.schedules = (b.schedules ?? []).filter((x) => x.id !== u.s.id);
-    });
-    undoable(t("Deleted the schedule for {payee}.", { payee: u.payee }));
-  };
+    void transform([workflow({ type: "setSchedulePaused", id: s.id, paused })]).catch(fail);
+  const deleteSchedule = (u: Upcoming) =>
+    void transform([workflow({ type: "deleteSchedule", id: u.s.id })]).then(
+      () => undoable(t("Deleted the schedule for {payee}.", { payee: u.payee })),
+      fail,
+    );
   const storeSchedule = async (s: Schedule, isNew: boolean) => {
-    await transform((b) => saveSchedule(b, s));
+    await transform(saveSchedule(s));
     const tx = s.transaction;
     const name =
       tx.payee ||
@@ -1015,7 +1105,7 @@ export function Register({
   };
   const schedule = async (u: Upcoming, skip: boolean) => {
     try {
-      await transform((b) => api.previewSchedules(b, today(), u.s.id, skip));
+      await transform([schedulesStep(today(), u.s.id, skip)]);
       undoable(
         !skip
           ? t("Entered {name}.", { name: u.payee })
@@ -1097,8 +1187,8 @@ export function Register({
   // A transfer's link from the other account opens this register on its transaction, selected and
   // mid-screen; an assistant's card opens it on the transactions it names, all selected, the
   // first of them mid-screen. The account change resets the filters and scroll a render or two
-  // later (the search is deferred), so they're shown again each time until those have settled.
-  const settled = filters === reset.current && query === filters.text.trim().toLowerCase();
+  // later (the matches come from the engine), so they're shown again each time until those have settled.
+  const settled = filters === reset.current && match.current;
   useEffect(() => {
     const ids = focus.current;
     const el = scroller.current;
@@ -1113,10 +1203,37 @@ export function Register({
     el.scrollTop = Math.max(0, rowsTop + topOf(index) - viewport / 2);
     if (settled) focus.current = null;
   }, [items, settled]);
+  // Search's Transaction row: shown mid-screen with its lines open and lit for a moment, and
+  // nothing selected or opened (registerHandoff.ts). One that isn't here any more says so.
+  useEffect(() => {
+    const want = inspect.current;
+    const el = scroller.current;
+    if (!want || !el) return;
+    const index = items.findIndex(
+      (i) => i.kind === "row" && i.r.t.id === want.id && (i.r.part === undefined || !want.lines.length || want.lines.includes(i.r.part)),
+    );
+    if (index < 0) {
+      if (settled) {
+        inspect.current = null;
+        setNotice(t("This transaction is no longer in this register."));
+      }
+      return;
+    }
+    const item = items[index] as Extract<(typeof items)[number], { kind: "row" }>;
+    if (!item.r.reverse && item.r.t.splits.length > 1 && !expanded.has(item.key)) setExpanded((x) => new Set(x).add(item.key));
+    el.scrollTop = Math.max(0, rowsTop + topOf(index) - viewport / 2);
+    setInspected({ key: item.key, lines: new Set(want.lines) });
+    if (settled) inspect.current = null;
+  }, [items, settled]);
+  useEffect(() => {
+    if (!inspected) return;
+    const timer = setTimeout(() => setInspected(null), 2400);
+    return () => clearTimeout(timer);
+  }, [inspected]);
   const keys = (e: KeyboardEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement;
     // A focused action owns Enter/Space; grid shortcuts must not swallow its native click.
-    if (target.closest("button,a")) return;
+    if (stale || target.closest("button,a")) return;
     // Keys belong to the field being typed in; a row's checkbox lets them through.
     const checkbox = target instanceof HTMLInputElement && target.type === "checkbox";
     if (target.closest(".reg-editor, select, textarea") || (target.closest("input") && !checkbox)) return;
@@ -1447,7 +1564,8 @@ export function Register({
       totals={chosenTotals}
       needsApproval={needsApproval}
       available={available}
-      onRun={(operation, value, message) => void run(operation, value, message)}
+      onRun={(operation, value, message, subcategoryId) => void run(operation, value, message, subcategoryId)}
+      subcategories={chosenCarry}
       onDelete={() => void remove(chosen)}
       onClear={() => setSelected(new Set())}
       onAsk={onAsk && (() => onAsk(chosen))}
@@ -1469,9 +1587,10 @@ export function Register({
     seen.current = { transactions: budget.transactions, schedules: budget.schedules, filters, sort, accountId };
   });
   // When the selection ends, the bar as it last was drops away rather than vanishing.
-  const barShown = useExit(chosen.length > 0);
+  // Bulk actions wait while the matches are read again after an edit.
+  const barShown = useExit(chosen.length > 0 && !stale);
   const lastBar = useRef<typeof bulkBar | null>(null);
-  if (chosen.length) lastBar.current = bulkBar;
+  if (chosen.length && !stale) lastBar.current = bulkBar;
   return (
     <section
       className={`register${all ? " all" : ""}${chosen.length ? " has-selection" : ""}${showMemo ? "" : " no-memo"}${showFlag ? "" : " no-flag"}${compact ? " compact" : ""}${!all && !shownColumns.includes("balance") ? " no-balance" : ""}`}
@@ -1484,7 +1603,12 @@ export function Register({
           filters={filters}
           onChange={change}
           earliest={earliest}
-          count={rows.length}
+          count={ids.length}
+          receivingRows={receivingRows}
+          pending={stale}
+          // Search's list and what it said about it go together.
+          scope={scope ? { onClear: () => (setScope(null), setNotice(null)) } : undefined}
+          exportable={!stale}
           canAdd={canAdd}
           onAdd={add}
           onImport={onImport}
@@ -1494,6 +1618,30 @@ export function Register({
           onSchedules={() => setSchedulesOpen(true)}
           showUpcoming={showUpcoming}
           onShowUpcoming={setShowUpcoming}
+          notice={notice}
+          views={views !== undefined && (
+            <SavedViewsButton
+              scope={views}
+              budget={budget}
+              state={{ account: accountId, text: filters.text, terms: filters.terms, range: filters.range, order: sort }}
+              savable={!filters.reportQuery}
+              refusal={scope ? t("A view keeps filters, not a list of transactions from search.") : undefined}
+              opened={initialFilter?.view?.id}
+              elsewhere={!!onOpenView}
+              onApply={(id, state) => {
+                if (state.account !== accountId) {
+                  onOpenView?.(state.account, { view: { id, state } });
+                  return;
+                }
+                // A view opens whole, as from another account: not within search's list, which a
+                // report's transactions aren't either (emptyFilters).
+                setScope(null);
+                setNotice(null);
+                setFilters({ ...emptyFilters(), text: state.text, terms: state.terms, range: state.range });
+                setSort(state.order as Sort);
+              }}
+            />
+          )}
         />
       </div>
       {/* The scroll area runs from the top of the page to the window's edge, under the pinned
@@ -1579,7 +1727,7 @@ export function Register({
                     {paused > 0 && <span className="schedules-note">{tn(paused, "{count} paused", "{count} paused")}</span>}
                     <span className="spacer" />
                     {(dueSoon.out > 0 || dueSoon.in > 0) && (
-                      <span className="schedules-note" title={t("Due in the next 30 days (each schedule's next date)")}>
+                      <span className="schedules-note" title={t("Due in 30 days")}>
                         {t("Next 30 days")}
                         {dueSoon.out > 0 && <strong>{t("{amount} out", { amount: money(dueSoon.out) })}</strong>}
                         {dueSoon.in > 0 && <strong className="positive">{t("{amount} in", { amount: money(dueSoon.in) })}</strong>}
@@ -1710,9 +1858,9 @@ export function Register({
                 ? t("Transfer: {account}", { account: accountNames.get(s.transferAccountId) ?? "" })
                 : uncategorized
                   ? t(NEEDS_CATEGORY)
-                  : (categoryNames.get(s.categoryId ?? "") ?? noCategory(lineBudgetAmount(item.r.t, s, onBudget)));
+                  : (lineName(item.r.t, s) ?? noCategory(lineBudgetAmount(item.r.t, s, onBudget)));
               return (
-                <div key={item.key} data-flip={item.key} role="row" className="reg-row split-line">
+                <div key={item.key} data-flip={item.key} role="row" className={`reg-row split-line${litLine(item.r.key, item.r.t.id, item.part) ? " matched" : ""}`}>
                   <span role="cell" />
                   <span role="cell" className="flag-cell" />
                   <span role="cell" />
@@ -1751,7 +1899,7 @@ export function Register({
                 data-flip={r.key}
                 role="row"
                 aria-selected={picked}
-                className={`reg-row${picked ? " selected" : ""}${cursor === r.key ? " cursor" : ""}${tx.approved === false ? " unapproved" : ""}${future ? " future" : ""}`}
+                className={`reg-row${picked ? " selected" : ""}${inspected?.key === r.key ? " inspected" : ""}${cursor === r.key ? " cursor" : ""}${tx.approved === false ? " unapproved" : ""}${future ? " future" : ""}`}
                 onClick={rowClick(r)}
                 onDoubleClick={(e) => {
                   const target = e.target as HTMLElement;
@@ -1891,9 +2039,13 @@ export function Register({
           ) : (
             !items.length && (
               <div className="register-empty">
-                <h3>{t("No transactions match these filters.")}</h3>
-                {anyFilter(filters) && (
-                  <button className="secondary" onClick={() => setFilters(emptyFilters())}>
+                {match.state === "loading" ? (
+                  <SlowSpinner>{t("Finding matching transactions…")}</SlowSpinner>
+                ) : (
+                  <h3>{t("No transactions match these filters.")}</h3>
+                )}
+                {(anyFilter(filters) || scope) && (
+                  <button className="secondary" onClick={() => (setScope(null), setNotice(null), setFilters(emptyFilters()))}>
                     {t("Clear filters")}
                   </button>
                 )}
@@ -1906,6 +2058,7 @@ export function Register({
         <SchedulesModal
           title={all ? t("Scheduled transactions") : t("Scheduled · {account}", { account: accountNames.get(accountId) ?? "" })}
           items={upcoming}
+          figures={scheduled}
           showAccount={all}
           close={() => setSchedulesOpen(false)}
           onEdit={onEditSchedule}
@@ -1992,6 +2145,10 @@ export function Register({
           const items: MenuItem[] = [{ label: t("Edit"), icon: <Pencil size={14} />, hint: "Enter", onSelect: () => startEdit(r) }];
           if (!r.reverse && reimbursable(budget, tx))
             items.push({ label: t("Reimburse…"), icon: <HandCoins size={14} />, onSelect: () => setReimbursing(tx.id) });
+          // A planned loan payment's lines change shape only in the payment-lines review (brief 06).
+          const paidLoan = plannedLoanPaid(budget, tx);
+          if (paidLoan && loanActions?.reshape)
+            items.push({ label: t("Review payment lines…"), icon: <Landmark size={14} />, onSelect: () => loanActions.reshape!(tx.id, paidLoan) });
           for (const expense of r.pays) {
             const payee = payeeOf(expense);
             if (payee !== null && onOpenTransfer)
@@ -2021,14 +2178,15 @@ export function Register({
               budget={budget}
               expense={expense}
               load={(signal) => api.reimbursement(budget, expense.id, signal)}
+              preview={(request) => api.reimbursementPreview(budget, request)}
               record={async (request) => {
-                await transform((b) => api.reimburse(b, request));
+                await transform([step("reimburse", request)]);
                 setReimbursing(null);
                 const amount = money(request.amount);
                 undoable(expense.payee ? t("Recorded {amount} back for {payee}.", { amount, payee: expense.payee }) : t("Recorded {amount} back.", { amount }));
               }}
               reverse={async (transactionId, deleteTransaction) => {
-                await transform((b) => api.unreimburse(b, transactionId, expense.id, deleteTransaction));
+                await transform([step("unreimburse", { transactionId, expenseId: expense.id, deleteTransaction })]);
                 undoable(deleteTransaction ? t("Transaction deleted.") : t("Unlinked the reimbursement."));
               }}
               close={() => setReimbursing(null)}
@@ -2039,10 +2197,10 @@ export function Register({
         <FlagNamesDialog
           budget={budget}
           close={() => setNamingFlags(false)}
-          save={(names) => edit((b) => setFlagNames(b, names))}
+          save={(flagNames) => void transform([workflow({ type: "setBudgetSettings", flagNames })]).catch(fail)}
         />
       )}
-      {barShown && (chosen.length > 0 ? bulkBar : lastBar.current && cloneElement(lastBar.current, { leaving: true }))}
+      {barShown && (chosen.length > 0 && !stale ? bulkBar : lastBar.current && cloneElement(lastBar.current, { leaving: true }))}
       {categories.dialog}
     </section>
   );

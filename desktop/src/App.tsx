@@ -12,16 +12,24 @@ import {
   TriangleAlert,
   Undo2,
 } from "lucide-react";
-import { AppliedChangeError, useBudget, type SyncState } from "./useBudget";
-import { api } from "./bridge";
-import { apply as applyPatch, type Patch } from "./patch";
+import { useBudget, type SyncState } from "./useBudget";
+import { api, desktop } from "./bridge";
+import { schedulesStep, step, workflow, type Step } from "./steps";
+import { forgetRemovedBudgets, loadViews, problemsOf, profileKey, stateOf } from "./savedViews";
+import { useToday } from "./SavedViewsButton";
+import { SearchHost, SearchLauncher, type SearchBranch } from "./search/SearchHost";
+import { desktopCapabilities, HANDLERS, type ReportOpen, type SearchNav } from "./search/routes";
+import { holdingAccounts } from "./reports/portfolio";
+import type { Names } from "./search/answers";
 import { AssistantBoundary, AssistantPanel, useAssistantWidth, type Request as AssistantRequest } from "./assistant/Assistant";
 import { assistant, type Card, type Proposal } from "./assistant/api";
 import { hasUnsent } from "./assistant/composer";
-import { LoanActionsContext, hasLoan, loanTerms, type LoanActions } from "./Planning";
+import { LoanActionsContext, loanTerms, type LoanActions } from "./Planning";
 import { InvestmentActionsContext, useDailyIbkrSync, type InvestmentActions } from "./Investments";
 import { LoanPlanner } from "./LoanPlanner";
 import { LoanPaymentForm } from "./LoanPayment";
+import { LoanCompare } from "./LoanCompare";
+import { LoanEstimateRemove, LoanReshape, LoanStatement } from "./LoanReshape";
 import { ATTACH_LIMIT, categorizeText, fixImportText, importHelpText, type Uncategorized } from "./BankImport";
 import { ImportPage, type ImportState } from "./import/ImportPage";
 import { applyToLatest, fixesNote } from "./import/model";
@@ -29,6 +37,7 @@ import { BankSync, BankSyncDetails, syncHelpText } from "./BankSync";
 import { Payees } from "./PayeesPage";
 import { Reports, warmReports } from "./Reports";
 import { BudgetPage } from "./BudgetPage";
+import type { PlannerDrafts } from "./Planner";
 import { SettingsPage, type Tab as SettingsTab } from "./SettingsPage";
 import { useCloud } from "./cloud";
 import { SyncChip } from "./CloudBadges";
@@ -42,28 +51,33 @@ import { Sidebar, useSidebarLayout, type Page } from "./Sidebar";
 import { ManageBudgetsDialog, NewBudgetDialog } from "./BudgetDialogs";
 import { SampleBanner, Welcome, FirstRunWelcome, isUntouched } from "./Welcome";
 import { SetupWalkthrough, type SetupSession } from "./SetupWalkthrough";
-import { cardPaymentCategory } from "./accounts";
+import { accountChange, type AccountUpdateRequest } from "./accounts";
+import { accountIn, useAccountView } from "./accountView";
+import { EditReviewDialog, impactLines, ReviewDeclined, useNotSavedMessage } from "./EditReview";
 import { localeDefaults } from "./locale";
 import { AccountForm, CategoryForm, Modal, ReconcileForm, TransactionForm } from "./forms";
 import { configureFormat, errorText, formatDate, money, monthName, shiftMonth } from "./format";
-import { groupNames } from "./categories";
+import { childPath, groupNames } from "./categories";
 import { HeaderSlotElements, Menu, MonthPicker, PageProgressSlot, SlowSpinner, backShortcut, keepPagesFor, useBack, useToast } from "./ui";
 import { useTheme } from "./theme";
 import { useLearnPayee } from "./useLearnPayee";
 import { useSteady } from "./useSteady";
 import { useCategoryCreator } from "./NewCategory";
 import { CardPaymentForm } from "./CardPayment";
-import { GuideHost } from "./Guide";
+import { GuideHost, requestBudgetAction, type BudgetPageState } from "./Guide";
 import { LearnPage } from "./GuideLearn";
 import { PracticeBar } from "./GuideHabit";
-import { checkinReturn, GuideActionsContext, usePracticeId, type GuideActions, type PageTour } from "./guideState";
-import { uncategorizedCounts } from "./uncategorized";
+import { checkinReturn, GuideActionsContext, openLesson, usePracticeId, type GuideActions, type PageTour } from "./guideState";
+import { useNeedsCategory } from "./needsCategory";
 import { getPref, resetLayout, usePref } from "./prefs";
 import { TitleBar, customTitleBar } from "./WindowControls";
-import { keyLabel } from "./platform";
+import { keyLabel, os } from "./platform";
 import { getDirection, list, msg, t, tn, useLanguage } from "./i18n";
 import { id, today, type Account, type Budget, type Category, type Transaction } from "./types";
 import type { RegisterFilter } from "./Register";
+import { HideAmountsButton, useAmountsHidden, useHidAmountsNotice } from "./ui/privacy";
+import { remaskForBudget } from "./privacy";
+import { PrivacyPrompt } from "./PrivacyPrompt";
 import "./shell.css";
 
 /** How long after the last change the window counts as quiet, for work done ahead. */
@@ -72,11 +86,17 @@ const QUIET_AFTER = 3000;
 // `guided`: opened from the guide (its first month, the check-in, a tip), so the form's tour
 // starts by itself the first time (GuideTour.tsx).
 type Dialog =
-  | { type: "account"; account?: Account; focusLoan?: boolean; guided?: boolean }
+  | { type: "account"; account?: Account; focusLoan?: boolean; focusNote?: boolean; guided?: boolean }
   | { type: "loanPayment"; account: Account }
-  | { type: "planner"; account: Account }
+  | { type: "planner"; account: Account; initial?: "plan" }
+  // A loan's planner asked for while the month's totals are worked out, opened once they're in.
+  | { type: "loanWaiting"; account: Account; action: "plan" | "setup" }
+  | { type: "loanCompare" }
+  | { type: "loanReshape"; transactionId: string; loanAccountId: string }
+  | { type: "loanStatement"; transactionId: string; loanAccountId: string }
+  | { type: "loanEstimate"; transactionId: string; loanAccountId: string }
   | { type: "category"; category?: Category }
-  | { type: "transaction"; transaction?: Transaction; isNew?: boolean; repeat?: string; guided?: boolean }
+  | { type: "transaction"; transaction?: Transaction; prefill?: { accountId?: string; categoryId?: string; payee?: string; transfer?: boolean }; isNew?: boolean; repeat?: string; guided?: boolean }
   | { type: "reconcile"; account: Account }
   | { type: "payment"; account: Account }
   | { type: "bankSync"; account?: Account }
@@ -110,6 +130,15 @@ const titles: Record<Page, string> = {
   settings: msg("Settings & data"),
   import: msg("Import a bank file"),
 };
+/** A register filter's identity, for search to tell a new one from the one it opened (Request 57). */
+const filterIds = new WeakMap<object, number>();
+let filterCount = 0;
+const filterKey = (filter: object | undefined) => {
+  if (!filter) return 0;
+  let n = filterIds.get(filter);
+  if (n === undefined) filterIds.set(filter, (n = ++filterCount));
+  return n;
+};
 const kindLabel = (a: Account) =>
   a.kind === "credit" ? t("Credit card") : a.kind === "tracking" ? t("Tracking account") : t("Cash account");
 
@@ -128,7 +157,8 @@ function CalculationRecovery({ month, currentMonth, changeMonth, model, exportDr
     <section className="calculation-recovery" aria-label={t("Calculation recovery")}>
       <div className="modal-actions">
         <button className="secondary" aria-label={t("Previous month")} onClick={() => navigate(shiftMonth(month, -1))}><ChevronLeft size={15} /></button>
-        <MonthPicker value={month} onChange={navigate} text={monthName(month, "short")} label={t("Choose budget month")} />
+        {/* A button as the ones beside it ("month-button" has no style of its own). */}
+        <MonthPicker className="secondary" value={month} onChange={navigate} text={monthName(month, "short")} label={t("Choose budget month")} />
         <button className="secondary" aria-label={t("Next month")} onClick={() => navigate(shiftMonth(month, 1))}><ChevronRight size={15} /></button>
         <button className="secondary" onClick={() => navigate(currentMonth)} disabled={month === currentMonth}>{t("Current month")}</button>
       </div>
@@ -149,6 +179,31 @@ function CalculationRecovery({ month, currentMonth, changeMonth, model, exportDr
       {budgets && <ManageBudgetsDialog close={() => setBudgets(false)} open={openBudget} />}
     </section>
   );
+}
+
+/** Runs `run` once, as it's shown: for a request kept until what it decides from is in. */
+function RunOnce({ run }: { run: () => void }) {
+  const ran = useRef(false);
+  useEffect(() => {
+    if (ran.current) return;
+    ran.current = true;
+    run();
+  });
+  return null;
+}
+
+/**
+ * A form that opens once the totals it starts from are in, then stays open, inert, while the
+ * budget recalculates: its own save sets the budget, and a refused save must find the form still
+ * there with its answer.
+ */
+function OnceReady({ ready, children }: { ready: boolean; children: ReactNode }) {
+  const [opened, setOpened] = useState(ready);
+  useEffect(() => {
+    if (ready) setOpened(true);
+  }, [ready]);
+  if (!opened && !ready) return null;
+  return <div inert={!ready || undefined} aria-busy={!ready || undefined} style={{ display: "contents" }}>{children}</div>;
 }
 
 /** A dialog the user cannot dismiss: it waits for an operation or a decision. */
@@ -215,19 +270,40 @@ export default function App() {
   // The setup walkthrough, when it has the window: on answers for a budget not made yet, or on the open budget.
   const [setup, setSetup] = useState<SetupSession | null>(null);
   const [planningEditor, setPlanningEditor] = useState(false);
+  // The Budget calendar or a category's plan in place of the budget's table: its months are its own,
+  // so the month header steps aside for the page's name while it's open.
+  const [plannerOpen, setPlannerOpen] = useState(false);
+  // The sidebar unmounts Budget. Keep unapplied changes in this window,
+  // partitioned by budget, until explicitly applied or discarded.
+  const [plans, setPlans] = useState(() => new Map<string, PlannerDrafts["steps"]>());
   const [importing, setImporting] = useState<ImportState | null>(null);
   const toast = useToast();
   const model = useBudget(
     month,
     !!importing?.session || planningEditor ||
-      (!!dialog && !["confirm", "newBudget", "manageBudgets", "planner"].includes(dialog.type)),
+      (!!dialog && !["confirm", "newBudget", "manageBudgets", "planner", "loanWaiting"].includes(dialog.type)),
   );
   const { budget, summary: currentSummary, edit, sync, metadata, budgetId } = model;
   // What pages keep of what they showed is of the budget open: opening another forgets it, here,
   // before any page renders, so none can show the last budget's figures even for a frame.
   keepPagesFor(budgetId);
+  const planDrafts: PlannerDrafts = {
+    steps: plans.get(budgetId) ?? [],
+    setSteps: (update) => setPlans((prev) => {
+      const next = new Map(prev);
+      const steps = typeof update === "function" ? update(prev.get(budgetId) ?? []) : update;
+      if (steps.length) next.set(budgetId, steps);
+      else next.delete(budgetId);
+      return next;
+    }),
+  };
+  // Hide amounts (F16): the window renders again when it changes, and another budget ends every reveal.
+  useAmountsHidden();
+  remaskForBudget(budgetId);
+  // Hiding them says so, with a button that shows them again (Request 64).
+  useHidAmountsNotice();
   // The budget's Interactive Brokers accounts sync once a day, shortly after the app opens.
-  useDailyIbkrSync(budget, model.transform);
+  useDailyIbkrSync(budget, model.saved);
   const summary = currentSummary ?? model.displaySummary;
   // The month the Budget page shows: the one asked for once its figures are in, the last one until then.
   const shownMonth = currentSummary ? month : model.displayMonth;
@@ -250,7 +326,7 @@ export default function App() {
   const calculating = useSteady(!currentSummary, (c) => c);
   const learn = useLearnPayee(model.transform, model.undo);
   // "Create category" in the transaction dialog's category field.
-  const newCategory = useCategoryCreator(budget, edit);
+  const newCategory = useCategoryCreator(budget, model.transform);
   const cloud = useCloud({
     dirty: model.dirty,
     sync,
@@ -260,6 +336,9 @@ export default function App() {
     canAdoptIncoming: model.canAdoptIncoming,
     budgetId,
   });
+  // Saved views are the open budget's for the signed-in profile; a budget removed for good takes its own along.
+  const viewsProfile = desktop ? (cloud.status ? profileKey(cloud.status.email) : null) : "local";
+  useEffect(() => { if (cloud.status?.library) forgetRemovedBudgets(cloud.status.library); }, [cloud.status?.library]);
   const flushEditor = useEditorCheckpoint(budgetId,
     dialog && ["account", "category", "transaction", "reconcile", "payment", "loanPayment", "planner"].includes(dialog.type) ? dialog.type : planningEditor ? "inline" : null,
     {revision: metadata?.token, record: dialog, month, assignments: budget?.assignments}, error => toast({ message: errorText(error), tone: "error" }), undefined,
@@ -312,9 +391,21 @@ export default function App() {
    */
   const [fromReport, setFromReport] = useState<{ accountId: string; back: string; budget: Budget } | null>(null);
   const childOfReport = fromReport && page === "transactions" && accountId === fromReport.accountId ? fromReport : null;
+  // A trip from search to a result (Request 57): what was open stays as it was, to go back to.
+  const [searchTrip, setSearchTrip] = useState<{ reports: boolean } | null>(null);
+  const [reportOpen, setReportOpen] = useState<(ReportOpen & { key: number }) | undefined>();
+  // Search's day, kept current (a timer, and coming back to the window): past midnight, an open
+  // search asks again as of the new day (plan section 4, "Refresh at local midnight and on resume").
+  const searchDay = useToday();
   useEffect(() => {
-    if (fromReport && !childOfReport) setFromReport(null);
-  }, [fromReport, childOfReport]);
+    if (fromReport && !childOfReport && !searchTrip) setFromReport(null);
+  }, [fromReport, childOfReport, searchTrip]);
+  // What search opened Reports on applies once: Reports opened again later starts as it usually
+  // does, not on that search's period and category.
+  const reportsShown = page === "reports" || !!fromReport || !!searchTrip?.reports;
+  useEffect(() => {
+    if (!reportsShown) setReportOpen(undefined);
+  }, [reportsShown]);
   const backToReport = () => {
     // Keep handling Back while editing so the webview can't navigate away from the draft.
     if (planningEditor) return;
@@ -329,7 +420,10 @@ export default function App() {
   const [headerActions, setHeaderActions] = useState<HTMLElement | null>(null);
   const headerSlots = useMemo(() => ({ title: headerSlot, actions: headerActions }), [headerSlot, headerActions]);
   const [theme, setTheme] = useTheme();
-  const fail = (e: unknown, prefix = "") => toast({ message: prefix + errorText(e), tone: "error" });
+  // A change whose review was declined (EditReview.tsx) saved nothing, and isn't an error to show:
+  // its own message says so and offers Try again.
+  const fail = (e: unknown, prefix = "") => { if (!(e instanceof ReviewDeclined)) toast({ message: prefix + errorText(e), tone: "error" }); };
+  useNotSavedMessage(model.notSaved, model.tryAgain);
   const [assistantOpen, setAssistantOpen] = useState(() => {
     try {
       return localStorage.getItem("lb:assistant:open") === "1";
@@ -350,6 +444,8 @@ export default function App() {
   }, [assistantOpen]);
   /** The one category selected on the Budget page, which a message to the assistant says is in view. */
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  /** Budget's view and selection as it last showed them: what search's Back brings back. */
+  const budgetState = useRef<BudgetPageState | null>(null);
   const [highlight, setHighlight] = useState<Card["highlight"] | null>(null);
   /** The categories a card's "Show in the budget" went to, marked on the Budget page in that month until it's left. */
   const [shown, setShown] = useState<{ month: string; categories: string[] } | null>(null);
@@ -361,23 +457,23 @@ export default function App() {
   /** The tour points at Budget's controls, so it starts there. */
   // Never so wide that the page between it and the sidebar has no room left.
   const assistantWidth = useAssistantWidth(layout.width);
-  // The assistant's changes applied in this window, each with the budget as it was just before
-  // and just after. Budgets share what they don't change and are never altered in place, so the
-  // budget being one of these very objects again says the window's Undo took the change back, or
+  // The assistant's changes applied in this window, each with the number of its edit. The history
+  // moving that edit to undone says the window's Undo took the change back, and back to done that
   // its Redo made it again: the card is marked to match, whichever button or key did it. A card's
-  // own Undo shows only while the budget is the one its change left.
-  const appliedCards = useRef<{ threadId: string; id: string; before: Budget; after: Budget; undone: boolean }[]>([]);
+  // own Undo shows only while its edit is the latest.
+  const appliedCards = useRef<{ threadId: string; id: string; edit: number; undone: boolean }[]>([]);
   const budgetNow = useRef(budget);
   budgetNow.current = budget;
+  const latestEdit = model.edits.done.at(-1);
   useEffect(() => {
     for (const card of appliedCards.current) {
-      if (budget !== (card.undone ? card.after : card.before)) continue;
+      if (!(card.undone ? model.edits.done : model.edits.undone).includes(card.edit)) continue;
       card.undone = !card.undone;
       // The panel hears of it from the mark itself. A card that can't take the step (its
       // conversation was deleted, it was set aside since) stays as it is.
       void assistant.mark(card.threadId, card.id, card.undone ? "undone" : "applied").catch(() => {});
     }
-  }, [budget]);
+  }, [model.edits]);
   const showAssistant = (open: boolean) => {
     setAssistantOpen(open);
     if (open) setAssistantByUser(true);
@@ -437,6 +533,9 @@ export default function App() {
   const close = () => setDialog(null);
   const editCategory = useCallback((category: Category) => setDialog({ type: "category", category }), []);
   const balances = useMemo(() => new Map((summary?.accounts ?? []).map((a) => [a.id, a])), [summary?.accounts]);
+  // The accounts as the engine reads them: where a purchase or a bank's file starts, which have loans.
+  const accountView = useAccountView(budget);
+  const registerView = useAccountView(budget, { scope: accountId !== "all" ? accountId : undefined });
   // This month's available amounts, shown beside categories when picking one.
   const available = useMemo(
     () => new Map((summary?.categories ?? []).map((c) => [c.id, c.available])),
@@ -444,9 +543,13 @@ export default function App() {
   );
   // Real group names only: "Hidden categories" is a display group, never a category's group.
   const groups = useMemo(() => (budget ? groupNames(budget) : []), [budget?.categories, budget?.groupOrder]);
-  // A first launch's empty budget starts in the system's currency and formats, not the built-in ones.
+  // A first launch's empty budget starts in the system's currency and formats, not the built-in
+  // ones: once per budget, with no Undo (nobody made it by hand), so the first Undo isn't of it.
+  const localized = useRef(new Set<string>());
   useEffect(() => {
-    if (budget && model.ready && isUntouched(budget)) model.settle((d) => void Object.assign(d, localeDefaults()));
+    if (!budget || !model.ready || !isUntouched(budget) || localized.current.has(budgetId)) return;
+    localized.current.add(budgetId);
+    model.settle((d) => void Object.assign(d, localeDefaults()));
   }, [budget, model.ready]);
   // A different budget starts on the start page (Settings › General).
   useEffect(() => {
@@ -460,17 +563,47 @@ export default function App() {
   // Loans live on their accounts now; the old Loan planner page opens the first loan's register
   // (one with details first), else the budget.
   useEffect(() => {
-    if (page !== "loans" || !budget) return;
+    if (page !== "loans" || !budget || !accountView) return;
     const open = budget.accounts.filter((a) => !a.archived);
     const loan =
-      open.find((a) => loanTerms(budget, a.id)) ?? open.find((a) => hasLoan(budget, a, balances.get(a.id)?.balance));
+      open.find((a) => loanTerms(budget, a.id)) ?? open.find((a) => accountIn(accountView, a.id)?.loanCapable);
     setRegisterFilter(undefined);
     if (loan) setAccountId(loan.id);
     setPage(loan ? "transactions" : "budget");
-  }, [page, budget]);
+  }, [page, budget, accountView]);
 
   const confirm = (title: string, text: string, label: string, action: () => void | Promise<void>) =>
     setDialog({ type: "confirm", title, text, label, action });
+  // Brief 01: what an account's close, reopen or type change touches beyond the account, asked
+  // over whatever is open (the account form stays open beneath it). Resolves whether to go ahead.
+  const [impactQuestion, setImpactQuestion] = useState<{ title: string; lines: string[]; label: string; answer: (go: boolean) => void } | null>(null);
+  const askImpact = (title: string, lines: string[], label: string) =>
+    new Promise<boolean>((resolve) => setImpactQuestion({ title, lines, label, answer: (go) => { setImpactQuestion(null); resolve(go); } }));
+  /** Whether to go ahead with an account edit that closes, reopens or retypes it: said first when
+   * it touches anything beyond the account (accounts.rs `update_impact`), at once otherwise. */
+  const accountImpactAllows = async (b: Budget, change: AccountUpdateRequest, name: string) => {
+    if (change.archived === undefined && change.accountType === undefined) return true;
+    const lines = impactLines(await api.accountUpdatePreview(b, change), b);
+    if (!lines.length) return true;
+    const [title, label] = change.archived === true
+      ? [t("Close {account}?", { account: name }), t("Close account")]
+      : change.archived === false
+        ? [t("Reopen {account}?", { account: name }), t("Reopen account")]
+        : [t("Change the type of {account}?", { account: name }), t("Change type")];
+    return askImpact(title, lines, label);
+  };
+  /** Closes or reopens an account as one change, once what it touches is said. Whether it did. */
+  const setAccountArchived = async (account: Account, archived: boolean) => {
+    const change = { id: account.id, archived };
+    try {
+      if (!budgetNow.current || !(await accountImpactAllows(budgetNow.current, change, account.name))) return false;
+      await model.transform([step("accountUpdate", change)]);
+      return true;
+    } catch (e) {
+      fail(e);
+      return false;
+    }
+  };
   const exportDraft = async (value: Budget | null = budget, recovery = false) => {
     if (!value) return;
     try {
@@ -509,6 +642,10 @@ export default function App() {
   };
   // Saves the budget (and makes the on-close backup) before the installer replaces the app.
   const installUpdate = (automatic = false) => {
+    if (plans.size) {
+      if (!automatic) fail(new Error(t("Changes not applied yet")));
+      return;
+    }
     if (importing?.file || importing?.session || assistantWorking.current || hasUnsent(budgetId)) {
       if (!automatic) fail(new Error(t("Finish your import or assistant work before installing an update.")));
       return;
@@ -523,7 +660,7 @@ export default function App() {
   const { channel: updateChannel, installOnExit } = updates;
   const automaticUpdate = autoUpdate && updates.automatic;
   useEffect(() => {
-    model.setExitTask(automaticUpdate && updateChannel === "microsoftStore" ? installOnExit : null);
+    model.setExitTask(!plans.size && automaticUpdate && updateChannel === "microsoftStore" ? installOnExit : null);
   });
   // or any once UrBudget has sat unused in the background with nothing to lose: no unsaved
   // change, no dialog or form open, no import under way (on its page or not) and nothing unsent
@@ -536,6 +673,7 @@ export default function App() {
       !cloud.syncing &&
       !dialog &&
       !planningEditor &&
+      !plans.size &&
       !(importing?.file || importing?.session) &&
       !assistantWorking.current &&
       !hasUnsent(budgetId) &&
@@ -553,20 +691,20 @@ export default function App() {
   const guideActions: GuideActions = {
     categorize: () => {
       setAccountId("all");
-      setRegisterFilter({ uncategorized: true });
+      setRegisterFilter({ needsCategoryOn: today() });
       setPage("transactions");
       categorizing.current = true;
     },
     reconcile: (id) => {
       const account = budget?.accounts.find((a) => a.id === id);
-      if (account && currentSummary) setDialog({ type: "reconcile", account });
+      // Kept while the month's totals are worked out: the form shows once they're in (below).
+      if (account) setDialog({ type: "reconcile", account });
     },
     add: () => setDialog({ type: "transaction", isNew: true, guided: true }),
     import: () => {
-      // A bank's file goes into an account the money is spent from: the first that isn't a card.
-      const open = budget?.accounts.filter((a) => !a.archived && a.kind !== "tracking") ?? [];
-      const account = open.find((a) => a.kind === "cash") ?? open[0];
-      if (account) openImport({ account: account.id });
+      // A bank's file goes into an account the money is spent from: the first budget account, Cash then Credit.
+      const account = accountView?.purchaseDefault;
+      if (account) openImport({ account });
       else openSettings("import");
     },
     addAccount: () => setDialog({ type: "account", guided: true }),
@@ -583,9 +721,10 @@ export default function App() {
   }, [dialog?.type]);
   // Its Categorize: back once nothing needs a category, or on leaving the list of what does.
   const categorizing = useRef(false);
-  const waiting = useMemo(() => (budget ? uncategorizedCounts(budget).total : 0), [budget?.transactions, budget?.accounts, budget?.categories]);
+  // The one Needs-a-category set (needsCategory.ts); while it isn't known yet, nothing is done.
+  const waiting = useNeedsCategory(budget)?.count;
   useEffect(() => {
-    if (!categorizing.current || (page === "transactions" && accountId === "all" && waiting > 0)) return;
+    if (!categorizing.current || (page === "transactions" && accountId === "all" && (waiting ?? 1) > 0)) return;
     categorizing.current = false;
     checkinReturn.done();
   }, [page, accountId, waiting]);
@@ -649,10 +788,63 @@ export default function App() {
       </div>
     );
   }
-  const syncSettings = <SyncSettings cloud={cloud} budgetId="" isClean={() => true} openBudget={switchBudget} manageBudgets={() => setDialog({ type: "manageBudgets" })} />;
+  const syncSettings = <SyncSettings cloud={cloud} budgetId="" isClean={() => true} manageBudgets={() => setDialog({ type: "manageBudgets" })} />;
+  // Search without a budget (Request 57): the library, setup and guidance only.
+  const searchCapabilities = desktopCapabilities({
+    cloud: desktop, billing: desktop && !!cloud.status?.email, updates: desktop, assistant: desktop, bankSync: desktop, ibkr: desktop,
+  });
+  const searchNames: Names = {
+    category: (id) => budget?.categories.find((c) => c.id === id)?.name,
+    subcategory: (categoryId, id) => (budget ? childPath(budget, categoryId, id) : undefined),
+    account: (id) => budget?.accounts.find((a) => a.id === id)?.name,
+    crumb: (key) => HANDLERS[key]?.breadcrumb?.map((b) => t(b)).join(" › "),
+  };
+  const searchProps = (branch: SearchBranch, nav: SearchNav, origin: () => unknown, restore: (o: unknown) => void, location: string) => ({
+    branch, nav, budget, budgetId, token: metadata?.token ?? "", practice: !!practiceId && budgetId === practiceId,
+    profile: viewsProfile ?? "local", views: budgetId && viewsProfile ? { profile: viewsProfile, budget: budgetId } : null,
+    page, accountId, categoryId: page === "budget" ? (selectedCategory ?? undefined) : undefined, month, today: searchDay,
+    capabilities: searchCapabilities, guard: searchGuard, location, origin, restore,
+    onTrip: (active: boolean) => setSearchTrip(active ? { reports: page === "reports" } : null), names: searchNames,
+  });
+  const searchGuard = () => {
+    if (planningEditor || (dialog && ["account", "category", "transaction", "reconcile", "payment", "loanPayment", "planner"].includes(dialog.type)))
+      return t("Save or cancel the edit first, then search.");
+    if (dialog?.type === "confirm" || model.reviewing) return t("Answer the question on screen first, then search.");
+    if (document.querySelector(".guide-tour")) return t("Finish or close the tour first, then search.");
+    if (document.querySelector(".bulk-bar") || document.querySelectorAll(".budget-row.selected").length > 1) return t("Clear the selection first, then search.");
+    if ([...document.querySelectorAll(".modal, [aria-modal='true']")].some((m) => !m.closest("[hidden]"))) return t("Close the open dialog first, then search.");
+    return null;
+  };
+  /** Where there's no sidebar: the launcher in the macOS title bar, else a row of its own at the top. */
+  const searchTopRow = (bar: ReactNode) => (
+    <>
+      {customTitleBar && <div className="empty-library-titlebar"><TitleBar>{os === "macos" && <SearchLauncher variant="top" />}</TitleBar></div>}
+      {!(customTitleBar && os === "macos") && <div className="search-top-row">{bar}<SearchLauncher variant="top" /></div>}
+    </>
+  );
+  const libraryNav: SearchNav = {
+    hasBudget: false,
+    page: () => {},
+    budget: () => {},
+    register: () => {},
+    settings: () => {},
+    report: () => {},
+    dialog: (d) => {
+      if (d.kind === "newBudget") setDialog({ type: "newBudget" });
+      else if (d.kind === "manageBudgets") setDialog({ type: "manageBudgets" });
+    },
+    learnPage: () => openLesson(),
+    importFile: () => {},
+    assistant: () => {},
+    accounts: () => [],
+    savedView: () => false,
+    attention: () => false,
+    helpPage: () => "budget",
+  };
   if (model.ready && !budget) return (
+    <SearchHost {...searchProps(cloud.status?.library?.firstRun ? "firstRun" : "library", libraryNav, () => null, () => {}, `library|${dialog?.type ?? ""}`)}>
     <div className="empty-library-page">
-      {customTitleBar && <div className="empty-library-titlebar"><TitleBar /></div>}
+      {searchTopRow(null)}
       {cloud.status?.library?.firstRun ? <FirstRunWelcome openBudget={switchBudget} onSetup={() => setSetup({ mode: "draft" })} sync={syncSettings} /> : <><div className="settings-page">
       <h1>{t("Budget library")}</h1>
       <p>{t("Create a budget or open one from your account library.")}</p>
@@ -661,8 +853,10 @@ export default function App() {
       </div>
       <div className="settings-page">{syncSettings}</div></>}
       {dialog?.type === "newBudget" && <NewBudgetDialog close={close} open={switchBudget} />}
-      {dialog?.type === "manageBudgets" && <ManageBudgetsDialog close={close} open={switchBudget} changed={model.refreshDatabase} review={async (id) => { await flushAllEditorDrafts(); await model.switchBudget(id, true); }} onNew={() => setDialog({ type: "newBudget" })} />}
+      {dialog?.type === "manageBudgets" && <ManageBudgetsDialog close={close} open={switchBudget} changed={model.refreshDatabase} onNew={() => setDialog({ type: "newBudget" })} />}
+      <GuideHost toPage={() => {}} />
     </div>
+    </SearchHost>
   );
   if (!budget || !summary)
     return (
@@ -683,6 +877,7 @@ export default function App() {
         ) : (
           <SlowSpinner size={24} />
         )}
+        <PrivacyPrompt />
         {budget && model.calculationError && <CalculationRecovery
           month={month} currentMonth={model.calculationMonth ?? today().slice(0, 7)} changeMonth={setMonth}
           model={model} exportDraft={() => exportDraft(budget, true)} openBudget={switchBudget} closeEditor={close}
@@ -713,10 +908,12 @@ export default function App() {
     ? model.transform(work) : Promise.reject(new Error(t("Wait for the budget calculation to finish before changing these amounts.")));
   // A loan's actions, from its register, its payment category and its account menus. Without
   // details saved, each opens the account form at them.
+  // A press while the month's totals are worked out is never lost (V-record-wait): the payment
+  // form opens at once, busy until they're in (below); the planner, which decides from them, waits.
   const loanActions: LoanActions = {
-    record: (a) => { if (currentSummary) setDialog(loanTerms(budget, a.id) ? { type: "loanPayment", account: a } : { type: "account", account: a, focusLoan: true }); },
+    record: (a) => setDialog(loanTerms(budget, a.id) ? { type: "loanPayment", account: a } : { type: "account", account: a, focusLoan: true }),
     plan: (a) => {
-      if (!currentSummary) return;
+      if (!currentSummary) return setDialog({ type: "loanWaiting", account: a, action: "plan" });
       // Nothing to plan without details, or once it's paid off.
       const owed = -(balances.get(a.id)?.balance ?? a.openingBalance);
       if (!loanTerms(budget, a.id) || owed <= 0) return setDialog({ type: "account", account: a, focusLoan: true });
@@ -724,9 +921,117 @@ export default function App() {
       setDialog({ type: "planner", account: a });
     },
     details: (a) => setDialog({ type: "account", account: a, focusLoan: true }),
+    // Brief 06: the plan, typed loan writes with brief 01's review, the comparison and the
+    // payment-lines review.
+    setup: (a) => {
+      if (!currentSummary) return setDialog({ type: "loanWaiting", account: a, action: "setup" });
+      const owed = -(balances.get(a.id)?.balance ?? a.openingBalance);
+      if (!loanTerms(budget, a.id) || owed <= 0) return setDialog({ type: "account", account: a, focusLoan: true });
+      setDialog({ type: "planner", account: a, initial: "plan" });
+    },
+    change: async (method, params, done) => {
+      await transformCalculated([step(method, params)]);
+      toast({ message: done, action: { label: t("Undo"), onClick: model.undo } });
+    },
+    compare: () => setDialog({ type: "loanCompare" }),
+    reshape: (transactionId, loanAccountId) => setDialog({ type: "loanReshape", transactionId, loanAccountId }),
+    statement: (transactionId, loanAccountId) => setDialog({ type: "loanStatement", transactionId, loanAccountId }),
+    writes: async (writes, done) => {
+      await transformCalculated(writes.map((w) => step(w.method, w.params)));
+      toast({ message: done, action: { label: t("Undo"), onClick: model.undo } });
+    },
+    removeEstimate: (transactionId, loanAccountId) => setDialog({ type: "loanEstimate", transactionId, loanAccountId }),
+    skipOccurrence: async (scheduleId, scheduledDate) => {
+      await transformCalculated([schedulesStep(scheduledDate, scheduleId, true)]);
+      toast({ message: t("Skipped the scheduled transfer due {date}.", { date: formatDate(scheduledDate) }), action: { label: t("Undo"), onClick: model.undo } });
+    },
   };
+  // Where search's results go (Request 57, search/routes.ts): pages, dialogs and controls, never a change.
+  const searchNav: SearchNav = {
+    hasBudget: true,
+    page: (next) => setPage(next),
+    budget: ({ month: m, action }) => {
+      if (m) setMonth(m);
+      setPage("budget");
+      if (action) requestBudgetAction(action);
+    },
+    register: (account, filter) => {
+      setAccountId(account);
+      setRegisterFilter(filter);
+      setPage("transactions");
+    },
+    settings: (tab) => openSettings(tab),
+    report: (open) => {
+      setReportOpen({ ...open, key: Date.now() });
+      setPage("reports");
+    },
+    dialog: (d) => {
+      const account = "accountId" in d && d.accountId ? budget.accounts.find((a) => a.id === d.accountId) : undefined;
+      if (d.kind === "account") setDialog(account ? { type: "account", account, focusLoan: d.loan, focusNote: d.note } : { type: "account" });
+      else if (d.kind === "transaction") setDialog({ type: "transaction", isNew: true, prefill: d });
+      else if (d.kind === "reconcile" && account) setDialog({ type: "reconcile", account });
+      else if (d.kind === "payment" && account) setDialog({ type: "payment", account });
+      else if (d.kind === "loan" && account) {
+        if (d.action === "record") loanActions.record(account);
+        else if (d.action === "setup") (loanActions.setup ?? loanActions.plan)(account);
+        else if (d.action === "plan") loanActions.plan(account);
+        else loanActions.details(account);
+      } else if (d.kind === "loanCompare") setDialog({ type: "loanCompare" });
+      else if (d.kind === "newBudget") setDialog({ type: "newBudget" });
+      else if (d.kind === "manageBudgets") setDialog({ type: "manageBudgets" });
+      else if (d.kind === "bankSync") setDialog({ type: "bankSync" });
+    },
+    learnPage: (anchor) => toLearnPage(!!anchor?.startsWith("term:")),
+    importFile: (account) => {
+      const target = account ?? accountView?.purchaseDefault;
+      if (target) openImport({ account: target });
+      else openSettings("import");
+    },
+    assistant: (settings) => (settings ? openSettings("assistant") : showAssistant(true)),
+    accounts: (need) =>
+      budget.accounts
+        .filter((a) => !a.archived)
+        .filter((a) =>
+          need === "loan" ? !!accountIn(accountView, a.id)?.loanCapable
+          : need === "card" ? a.kind === "credit"
+          : need === "budget" ? a.kind !== "tracking"
+          : need === "investment" ? holdingAccounts(budget).some((h) => h.id === a.id)
+          : true,
+        )
+        .map((a) => ({ id: a.id, name: a.name })),
+    savedView: (viewId, repair) => {
+      const views = budgetId && viewsProfile ? loadViews({ profile: viewsProfile, budget: budgetId }) : [];
+      const view = views.find((v) => v.id === viewId);
+      if (!view) return false;
+      const account = view.account && budget.accounts.some((a) => a.id === view.account) ? view.account : "all";
+      setAccountId(account);
+      // A view with a problem opens its register, where the saved views button offers the repair.
+      setRegisterFilter(repair || problemsOf(view, budget).length ? undefined : { view: { id: view.id, state: stateOf(view, budget) } });
+      setPage("transactions");
+      return true;
+    },
+    attention: (key, handle) => {
+      if (key === "imports.review" && handle === "import" && importing) return void setPage("import"), true;
+      if (key === "savedViews.repair" && handle === "saved-views") return void setPage("transactions"), true;
+      return false;
+    },
+    helpPage: () => (page === "transactions" ? "transactions" : page === "reports" ? "reports" : "budget"),
+  };
+  // Budget's own view and selection come back with it, as the register's filters do.
+  const searchOrigin = () => ({ page, accountId, registerFilter, month, fromReport, budget: page === "budget" ? budgetState.current : null });
+  const searchRestore = (o: unknown) => {
+    const at = o as ReturnType<typeof searchOrigin> | null;
+    if (!at) return;
+    setMonth(at.month);
+    setAccountId(at.accountId);
+    setRegisterFilter(at.registerFilter);
+    setFromReport(at.fromReport);
+    setPage(at.page);
+    if (at.page === "budget" && at.budget) requestBudgetAction({ kind: "restore", state: at.budget });
+  };
+  const searchLocation = `${page}|${accountId}|${month}|${filterKey(registerFilter)}|${settingsTab?.key ?? ""}`;
   // An investment account's header syncs it and opens where its connection is set up.
-  const investmentActions: InvestmentActions = { transform: model.transform, settings: () => openSettings("import"), ask: (request) => ask(request) };
+  const investmentActions: InvestmentActions = { transform: model.transform, saved: model.saved, settings: () => openSettings("import"), ask: (request) => ask(request) };
   const dialogLoan = dialog && (dialog.type === "planner" || dialog.type === "loanPayment") ? loanTerms(budget, dialog.account.id) : undefined;
 
   /** The import in progress, when it's the one a card's fixes are for. */
@@ -763,34 +1068,27 @@ export default function App() {
     return assistant.mark(threadId, p.id, "applied");
   };
   /**
-   * Applies an assistant proposal as one undoable change. The core makes the change as a patch
-   * without marking the card; the card is marked applied only once the change is in the window's
-   * budget, so one that couldn't be made stays as it was. When the budget moved in the moment
-   * between, the card comes back changed instead, and says why.
+   * Applies an assistant proposal as one undoable change, its card marked applied with it (the
+   * runtime's `assistant_apply_commit`), so one that couldn't be made stays as it was. When the
+   * budget moved past the card, the card comes back changed instead, and says why.
    */
   const applyProposal = async (threadId: string, p: Proposal): Promise<Proposal> => {
     if (p.kind === "fix") return applyFix(threadId, p);
     if (!currentSummary) throw new Error(t("Wait for the budget calculation to finish before applying these changes."));
-    let outcome = null as { patch: Patch | null; proposal: Proposal } | null;
-    let made = null as { before: Budget; after: Budget } | null;
+    let reply: Awaited<ReturnType<typeof assistant.apply>>;
     try {
-      await model.transform(async (b) => {
-        outcome = await assistant.apply(b, threadId, p.id);
-        if (!outcome.patch) throw new Error("refreshed");
-        made = { before: b, after: applyPatch(b, outcome.patch) };
-        return made.after;
-      });
+      reply = await assistant.apply(model.saved, threadId, p.id);
     } catch (e) {
-      if (outcome && !outcome.patch) return outcome.proposal;
-      // In the window's budget though not saved yet: the card is applied, and what couldn't be
-      // saved is said as it is for any other change.
-      if (!(e instanceof AppliedChangeError) || !made) throw e;
-      fail(e);
+      // Its review was declined (EditReview.tsx): nothing was saved, and the card stays to apply later.
+      if (e instanceof ReviewDeclined) return p;
+      throw e;
     }
-    const card = { threadId, id: p.id, ...made!, undone: false };
+    const marked = reply.proposal;
+    const edit = model.lastEdit();
+    if (!reply.patch || edit === null) return marked;
+    const card = { threadId, id: p.id, edit, undone: false };
     // As many as the window's Undo goes back.
     appliedCards.current = [...appliedCards.current.filter((c) => c.id !== p.id), card].slice(-30);
-    const marked = await assistant.mark(threadId, p.id, "applied");
     toast({
       message: t("Applied: {proposal}", { proposal: p.title }),
       // As the card's Undo: only while its change is still the budget's latest.
@@ -805,8 +1103,13 @@ export default function App() {
    */
   const undoProposal = async (threadId: string, p: Proposal): Promise<Proposal> => {
     const card = appliedCards.current.find((c) => c.id === p.id && c.threadId === threadId && !c.undone);
-    if (!card || card.after !== budgetNow.current) throw new Error(t("Not undone: the budget has changed since it was applied."));
-    if (!model.undo()) throw new Error(t("Finish the current operation or recovery first."));
+    if (!card || card.edit !== model.lastEdit()) throw new Error(t("Not undone: the budget has changed since it was applied."));
+    // One that could change a protected reconciled entry is reviewed first; marked once it's saved.
+    const undone = await model.travelNow();
+    // Declined at its review: the change stays, and so does the card.
+    if (undone === "declined") return p;
+    if (undone === "busy") throw new Error(t("Finish the current operation or recovery first."));
+    if (undone === "failed") throw new Error(t("Not undone: the budget has changed since it was applied."));
     card.undone = true;
     return assistant.mark(threadId, p.id, "undone");
   };
@@ -891,7 +1194,9 @@ export default function App() {
   })();
 
   const title =
-    page === "budget" ? (
+    page === "budget" && plannerOpen ? (
+      <h1>{t("Budget")}</h1>
+    ) : page === "budget" ? (
       <div className="month-nav" data-tour="month">
         <button className="icon-button" aria-label={t("Previous month")} onClick={() => setMonth(shiftMonth(month, -1))}>
           <ChevronLeft size={16} />
@@ -965,6 +1270,18 @@ export default function App() {
   );
 
   return (
+    <SearchHost
+      {...searchProps("app", searchNav, searchOrigin, searchRestore, searchLocation)}
+      readAttention={() => api.attention(budget, today(), { budgetId: budgetId ?? undefined })}
+      attention={() => {
+        // This window's own attention groups: an unfinished import, saved views that can't run as saved.
+        const brokenViews = budgetId && viewsProfile ? loadViews({ profile: viewsProfile, budget: budgetId }).filter((v) => problemsOf(v, budget).length).length : 0;
+        return [
+        ...(importing?.session ? [{ kind: "importReview" as const, availability: "complete" as const, destination: "imports.review", handle: "import" }] : []),
+        ...(brokenViews ? [{ kind: "savedViewRepair" as const, availability: "complete" as const, count: brokenViews, destination: "savedViews.repair", handle: "saved-views" }] : []),
+        ];
+      }}
+    >
     <HeaderSlotElements.Provider value={headerSlots}>
     <GuideActionsContext.Provider value={guideActions}>
     <LoanActionsContext.Provider value={loanActions}>
@@ -985,21 +1302,29 @@ export default function App() {
         budget={budget}
         budgetId={budgetId}
         balances={balances}
+        totals={summary?.accountTotals}
         // A page opened from a report is inside Reports.
         page={childOfReport ? "reports" : page}
         accountId={accountId}
         layout={layout}
         edit={edit}
-        onNavigate={setPage}
+        transform={model.transform}
+        onNavigate={(next) => {
+          // Budget, with its calendar or a plan open over it: back to the table.
+          if (next === "budget" && page === "budget" && plannerOpen) requestBudgetAction({ kind: "table" });
+          setPage(next);
+        }}
         importing={importing ? (budget.accounts.find((a) => a.id === importing.account)?.name ?? "") : undefined}
         onAccount={navigateAccount}
         onAddAccount={() => setDialog({ type: "account" })}
         onEditAccount={(account) => setDialog({ type: "account", account })}
-        onReconcile={(account) => { if (currentSummary) setDialog({ type: "reconcile", account }); }}
+        // Kept while the month's totals are worked out, as the register's: the form shows once they're in.
+        onReconcile={(account) => setDialog({ type: "reconcile", account })}
         onExportAccount={exportAccount}
         onSync={(account) => setDialog({ type: "bankSync", account })}
         onSyncDetails={(account) => setDialog({ type: "bankSyncDetails", account })}
         onLoan={loanActions.plan}
+        onSetArchived={setAccountArchived}
         onSwitchBudget={(id) => void switchBudget(id).catch(() => {})}
         onNewBudget={() => setDialog({ type: "newBudget" })}
         onManageBudgets={() => setDialog({ type: "manageBudgets" })}
@@ -1013,8 +1338,10 @@ export default function App() {
             {!customTitleBar && cloudChips}
             {!customTitleBar && saveStatus}
             <div className="header-page-actions" ref={setHeaderActions} />
+            <HideAmountsButton />
             <button
               className="icon-button"
+              data-search-anchor="undo"
               aria-label={t("Undo")}
               title={keyLabel(t("Undo (Ctrl+Z)"))}
               disabled={!model.canUndo || !!operation || sync === "conflict"}
@@ -1024,6 +1351,7 @@ export default function App() {
             </button>
             <button
               className="icon-button"
+              data-search-anchor="redo"
               aria-label={t("Redo")}
               title={keyLabel(t("Redo (Ctrl+Shift+Z)"))}
               disabled={!model.canRedo || !!operation || sync === "conflict"}
@@ -1087,6 +1415,9 @@ export default function App() {
           )}
           {page === "budget" && budget.accounts.length > 0 && (
             <BudgetPage
+              planDrafts={planDrafts}
+              onPlanner={setPlannerOpen}
+              onMonth={setMonth}
               budget={budget}
               budgetId={budgetId}
               undo={model.undo}
@@ -1097,6 +1428,7 @@ export default function App() {
               onEditorChange={setPlanningEditor}
               onEditCategory={editCategory}
               onSelection={setSelectedCategory}
+              onState={(state) => (budgetState.current = state)}
               onAsk={(names) =>
                 ask({ text: t("Help me with {categories} this month.", { categories: names.length === 1 ? names[0] : list(names) }) })
               }
@@ -1107,11 +1439,10 @@ export default function App() {
               }}
               onSetup={(step) => setSetup({ mode: "budget", step })}
               onKeepUp={(route) => {
-                // A bank's file goes into an account the money is spent from: the first that isn't a card.
-                const open = budget.accounts.filter((a) => !a.archived && a.kind !== "tracking");
-                const account = open.find((a) => a.kind === "cash") ?? open[0];
+                // A bank's file goes into an account the money is spent from: the first budget account, Cash then Credit.
+                const account = accountView?.purchaseDefault;
                 if (route === "type") setDialog({ type: "transaction", isNew: true });
-                else if (route === "file" && account) openImport({ account: account.id });
+                else if (route === "file" && account) openImport({ account });
                 else openSettings("import");
               }}
               onPayCard={(id) => {
@@ -1122,6 +1453,7 @@ export default function App() {
           )}
           {page === "transactions" && (
             <TransactionsPage
+              key={budgetId}
               budget={budget}
               accountId={accountId}
               account={currentAccount}
@@ -1141,14 +1473,20 @@ export default function App() {
                 setAccountId(account);
                 setRegisterFilter({ focus: id });
               }}
+              views={budgetId && viewsProfile ? { profile: viewsProfile, budget: budgetId } : null}
+              onOpenView={(account, filter) => {
+                setAccountId(account);
+                setRegisterFilter(filter);
+              }}
               onImport={(account) => openImport({ account: account.id })}
               onSync={(account) => setDialog({ type: "bankSync", account })}
               onEdit={(transaction) => setDialog({ type: "transaction", transaction })}
               onAddDialog={(transaction, repeat) => setDialog({ type: "transaction", transaction, isNew: true, repeat })}
             />
           )}
-          {(page === "reports" || fromReport) && (
+          {(page === "reports" || fromReport || searchTrip?.reports) && (
             <Reports
+              open={reportOpen}
               budget={page !== "reports" && fromReport ? fromReport.budget : budget}
               budgetId={budgetId}
               month={month}
@@ -1206,6 +1544,7 @@ export default function App() {
               metadata={metadata}
               edit={edit}
               transform={model.transform}
+              saved={model.saved}
               flush={model.flush}
               onReload={reload}
               onExport={() => void exportDraft()}
@@ -1216,7 +1555,7 @@ export default function App() {
               onAsk={(text) => ask({ text })}
               openBudget={switchBudget}
               onBankSync={() => setDialog({ type: "bankSync" })}
-              onBankImport={() => openImport({ account: accountId !== "all" && budget.accounts.some((a) => a.id === accountId && !a.archived) ? accountId : (budget.accounts.find((a) => !a.archived)?.id ?? "") })}
+              onBankImport={() => openImport({ account: registerView?.purchaseDefault ?? "" })}
               theme={theme}
               setTheme={setTheme}
               cloud={cloud}
@@ -1264,7 +1603,7 @@ export default function App() {
             onOpenSettings={() => openSettings("assistant")}
             onApply={applyProposal}
             onUndo={undoProposal}
-            canUndo={(p) => appliedCards.current.some((c) => c.id === p.id && !c.undone && c.after === budget)}
+            canUndo={(p) => appliedCards.current.some((c) => c.id === p.id && !c.undone && c.edit === latestEdit)}
             canApplyFix={(p) => !!importFor(p)}
             onReviewImport={(threadId, p) => void reviewImport(threadId, p)}
             onHighlight={setHighlight}
@@ -1306,37 +1645,58 @@ export default function App() {
         </Blocking>
       )}
       {currentSummary && dialog?.type === "newBudget" && (
-        <NewBudgetDialog current={{ budget, summary, token: metadata?.token ?? "" }} close={close} open={switchBudget} />
+        <NewBudgetDialog current={{ budget, freshStart: model.freshStart }} close={close} open={switchBudget} />
       )}
       {dialog?.type === "manageBudgets" && (
         <ManageBudgetsDialog
           close={close}
           open={switchBudget}
-          changed={model.refreshDatabase} review={async (id) => { await flushAllEditorDrafts(); await model.switchBudget(id, true); }}
+          changed={model.refreshDatabase}
           onNew={() => setTimeout(() => setDialog({ type: "newBudget" }))}
         />
       )}
       {dialog?.type === "account" && (
         <AccountForm
           initial={dialog.account}
-          balance={dialog.account && balances.get(dialog.account.id)?.balance}
           budget={budget}
           focusLoan={dialog.focusLoan}
+          focusNote={dialog.focusNote}
           guided={dialog.guided}
           close={close}
-          save={(account, loan) => {
-            edit((d) => {
-              const index = d.accounts.findIndex((a) => a.id === account.id);
-              if (index < 0) d.accounts.push(account);
-              else d.accounts[index] = account;
-              // A loan's details, by account (null removes them).
-              if (loan !== undefined && (loan || d.loans?.some((l) => l.accountId === account.id)))
-                d.loans = [...(d.loans ?? []).filter((l) => l.accountId !== account.id), ...(loan ? [loan] : [])];
-              if (account.kind !== "credit" || account.onBudget === false) return;
-              // A card's payment category follows the card's name, as in YNAB.
-              const payment = d.categories.find((c) => c.paymentAccountId === account.id);
-              if (payment) payment.name = account.name;
-              else d.categories.push(cardPaymentCategory(account));
+          save={async (account, loan, opening) => {
+            const initial = dialog.account;
+            // A close, reopen or type change says first what else it touches (brief 01).
+            const before = initial && budgetNow.current?.accounts.find((a) => a.id === account.id);
+            if (before && budgetNow.current && !(await accountImpactAllows(budgetNow.current, accountChange(before, account), before.name))) return;
+            // One change in the engine (accounts.rs): the account with its payment category (a card's
+            // follows its name, by id), and with the loan's details when they changed.
+            await model.transform((b) => {
+              const existing = initial && b.accounts.find((a) => a.id === account.id);
+              const steps: Step[] = [existing
+                ? step("accountUpdate", accountChange(existing, account))
+                : step("accountCreate", {
+                    id: account.id,
+                    name: account.name,
+                    accountType: account.accountType ?? "checking",
+                    balance: opening?.balance ?? account.openingBalance,
+                    balanceMode: opening?.balanceMode ?? "signed",
+                    note: account.note || null,
+                    netWorth: account.netWorth,
+                    creditLimit: account.creditLimit ?? null,
+                  })];
+              // A loan's details (loan_writes.rs): saved with its plan kept, or (null) taken away with
+              // its plan. Saving the account alone leaves them as they were.
+              if (loan)
+                steps.push(step("loanSavePlan", {
+                  accountId: account.id,
+                  terms: { categoryId: loan.categoryId, annualRateBasisPoints: loan.annualRateBasisPoints, monthlyPayment: loan.monthlyPayment, monthlyFees: loan.monthlyFees, rateHistory: loan.rateHistory ?? [] },
+                }));
+              else if (loan === null) steps.push(step("loanRemoveTerms", { accountId: account.id }));
+              // F05: asking before its reconciled entries change.
+              const protect = account.confirmReconciledChanges === true;
+              if (existing && protect !== (existing.confirmReconciledChanges === true))
+                steps.push(workflow({ type: "setReconciledProtection", accountId: account.id, enabled: protect }));
+              return steps;
             });
             close();
           }}
@@ -1345,18 +1705,14 @@ export default function App() {
       {dialog?.type === "category" && (
         <CategoryForm
           initial={dialog.category}
+          // The list is the same in every month, so the figures shown until this month's come will do.
+          versions={summary?.categories.find(row => row.id === dialog.category?.id)?.targetVersions}
           groups={groups}
+          budget={budget}
+          transform={model.transform}
           month={month}
           currentMonth={thisMonth}
           close={close}
-          save={(category) => {
-            edit((d) => {
-              const index = d.categories.findIndex((c) => c.id === category.id);
-              if (index < 0) d.categories.push(category);
-              else d.categories[index] = category;
-            });
-            close();
-          }}
         />
       )}
       {/* The guide's dialogs and tours, opened from a tip, Settings, a page's help or the welcome page. */}
@@ -1365,6 +1721,7 @@ export default function App() {
         <TransactionForm
           budget={budget}
           initial={dialog.transaction}
+          prefill={dialog.prefill}
           isNew={dialog.isNew ?? !dialog.transaction}
           repeatable={dialog.isNew ?? !dialog.transaction}
           initialRepeat={dialog.repeat}
@@ -1376,7 +1733,7 @@ export default function App() {
             let before: Budget | undefined;
             await model.transform((b) => {
               before = b;
-              return saveTransaction(b, transaction, repeat);
+              return saveTransaction(transaction, repeat);
             });
             close();
             if (before) learn(before, transaction);
@@ -1393,6 +1750,7 @@ export default function App() {
             balances={balances}
             first={dialog.account?.id}
             transform={model.transform}
+            saved={model.saved}
             close={close}
             onAsk={(account, problem) => {
               close();
@@ -1408,7 +1766,8 @@ export default function App() {
             budget={budget}
             account={budget.accounts.find((a) => a.id === dialog.account.id) ?? dialog.account}
             balances={balances}
-            edit={edit}
+            transform={model.transform}
+            undo={model.undo}
             onSync={() => setDialog({ type: "bankSync", account: dialog.account })}
             onSettings={() => {
               close();
@@ -1422,29 +1781,51 @@ export default function App() {
           />
         </Modal>
       )}
-      {currentSummary && dialog?.type === "reconcile" && (
+      {dialog?.type === "reconcile" && (
+        <OnceReady ready={!!currentSummary}>
         <ReconcileForm
           account={dialog.account}
-          cleared={balances.get(dialog.account.id)?.cleared ?? dialog.account.openingBalance}
+          cleared={balances.get(dialog.account.id)?.clearedThroughToday ?? balances.get(dialog.account.id)?.cleared ?? dialog.account.openingBalance}
           money={money}
           close={close}
           save={async (balance) => {
-            const reconciled = await api.reconcile(budget, dialog.account.id, balance, today(), id());
-            edit((d) => Object.assign(d, reconciled));
+            const cutoff = today();
+            const adjustmentId = id();
+            await transformCalculated((current) => {
+              if (current !== budget) throw new Error(t("Wait for the budget calculation to finish before changing these amounts."));
+              return [step("reconcile", { accountId: dialog.account.id, balance, date: cutoff, adjustmentId })];
+            });
             close();
           }}
         />
+        </OnceReady>
       )}
       {dialog?.type === "payment" && (
         <div inert={!currentSummary || undefined} aria-busy={!currentSummary || undefined} style={{ display: "contents" }}>
         <CardPaymentForm
+          preview={api.cardPaymentPreview}
           budget={budget}
           card={dialog.account}
           balances={balances}
-          available={available}
           close={close}
-          pay={async (payment) => {
-            await transformCalculated((b) => saveTransaction(b, payment));
+          onAddAccount={() => setDialog({ type: "account" })}
+          pay={async (payment, revision, choice) => {
+            // Checked and recorded in the engine (accounts.rs card_payment); dated ahead, it waits as a scheduled payment.
+            // `revision` is what the form was shown: a card, source or payment category changed since is refused.
+            await transformCalculated([
+              step("cardPayment", {
+                choice,
+                revision,
+                id: payment.id,
+                cardId: payment.transferAccountId!,
+                fromId: payment.accountId,
+                amount: -payment.amount,
+                date: payment.date,
+                memo: payment.memo,
+                status: payment.status,
+                through: today(),
+              }),
+            ]);
             close();
             const from = budget.accounts.find((a) => a.id === payment.accountId)?.name ?? "";
             const paid = { amount: money(-payment.amount), card: dialog.account.name, account: from };
@@ -1468,14 +1849,23 @@ export default function App() {
           balances={balances}
           close={close}
           record={async (p) => {
-            await transformCalculated(async (b) => {
-              const paid = await api.recordLoanPayment(b, p.terms, p.from, p.amount, p.date, p.id);
-              // A category chosen here becomes the loan's payment category when it had none.
-              const missing = !paid.categories.some((c) => c.id === dialogLoan.categoryId);
-              return missing
-                ? { ...paid, loans: paid.loans?.map((l) => (l.accountId === p.terms.accountId ? { ...l, categoryId: p.terms.categoryId } : l)) }
-                : paid;
-            });
+            await transformCalculated([
+              // loan_writes.rs's loanRecordPayment. Without a plan, a category chosen here becomes the
+              // loan's payment category when its own is empty or gone (`relink`); a plan's category is
+              // never relinked by one payment.
+              step("loanRecordPayment", {
+                id: p.id,
+                loanAccountId: p.terms.accountId,
+                fromAccountId: p.from,
+                amount: p.amount,
+                date: p.date,
+                asOfDate: today(),
+                categoryId: p.categoryId,
+                ...(p.match ? { match: p.match } : {}),
+                ...(p.costs ? { costs: p.costs } : {}),
+                relink: true,
+              }),
+            ]);
             close();
             toast({
               message: p.date > today()
@@ -1487,14 +1877,51 @@ export default function App() {
         />
         </div>
       )}
+      {/* The planner asked for before the totals were in: decided now, from them (loanActions). */}
+      {currentSummary && dialog?.type === "loanWaiting" && (
+        <RunOnce run={() => {
+          const account = budget.accounts.find((a) => a.id === dialog.account.id);
+          if (account) loanActions[dialog.action]?.(account);
+          else close();
+        }} />
+      )}
       {currentSummary && dialog?.type === "planner" && dialogLoan && (
         <LoanPlanner
           budget={budget}
           account={dialog.account}
           terms={dialogLoan}
-          balance={balances.get(dialog.account.id)?.balance ?? dialog.account.openingBalance}
           close={close}
+          initial={dialog.initial}
         />
+      )}
+      {currentSummary && dialog?.type === "loanCompare" && <LoanCompare budget={budget} close={close} />}
+      {currentSummary && dialog?.type === "loanReshape" && (
+        <LoanReshape budget={budget} transactionId={dialog.transactionId} loanAccountId={dialog.loanAccountId} close={close} />
+      )}
+      {currentSummary && dialog?.type === "loanStatement" && (
+        <LoanStatement budget={budget} transactionId={dialog.transactionId} loanAccountId={dialog.loanAccountId} close={close} />
+      )}
+      {currentSummary && dialog?.type === "loanEstimate" && (
+        <LoanEstimateRemove budget={budget} transactionId={dialog.transactionId} loanAccountId={dialog.loanAccountId} close={close} />
+      )}
+      <PrivacyPrompt />
+      {impactQuestion && (
+        <Modal title={impactQuestion.title} close={() => impactQuestion.answer(false)}>
+          <ul className="edit-review-other">
+            {impactQuestion.lines.map((line) => <li key={line}>{line}</li>)}
+          </ul>
+          <div className="modal-actions">
+            <button className="secondary" onClick={() => impactQuestion.answer(false)}>
+              {t("Cancel")}
+            </button>
+            <button className="primary" onClick={() => impactQuestion.answer(true)}>
+              {impactQuestion.label}
+            </button>
+          </div>
+        </Modal>
+      )}
+      {model.reviewing && (
+        <EditReviewDialog review={model.reviewing.review} answer={(answer) => model.reviewing?.answer(answer)} />
       )}
       {dialog?.type === "confirm" && (
         <Modal title={dialog.title} close={close}>
@@ -1524,5 +1951,6 @@ export default function App() {
     </LoanActionsContext.Provider>
     </GuideActionsContext.Provider>
     </HeaderSlotElements.Provider>
+    </SearchHost>
   );
 }

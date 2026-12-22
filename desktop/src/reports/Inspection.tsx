@@ -54,14 +54,12 @@ export function PointControls({ point, children, daily = false, links }: {
   );
 }
 
-export function positionIn(h: PortfolioHolding, accountId: string, total: number): PortfolioHolding | null {
-  const rows = h.byAccount?.filter(x => x.accountId === accountId);
-  if (!rows?.length) return h.accounts.length === 1 && h.accounts[0] === accountId ? h : null;
-  const value = rows.reduce((v,r) => v + r.value, 0);
-  const cost = rows.every(r => r.cost != null) ? rows.reduce((v,r) => v + r.cost!, 0) : null;
-  const gain = cost != null && rows.every(r => r.gain != null) ? rows.reduce((v,r) => v + r.gain!, 0) : null;
-  return { ...h, value, cost, gain, byAccount: rows, accounts: [accountId], amount: rows.length === 1 ? rows[0].amount : null,
-    currency: rows[0].currency, rate: cost && gain != null ? gain / Math.abs(cost) : null, share: total > 0 && value > 0 ? value / total : 0 };
+/** A holding as one account holds it: the engine's row for that account, with its own return and share. */
+export function positionIn(h: PortfolioHolding, accountId: string): PortfolioHolding | null {
+  const row = h.byAccount?.find(x => x.accountId === accountId);
+  if (!row) return h.accounts.length === 1 && h.accounts[0] === accountId ? h : null;
+  return { ...h, value: row.value, cost: row.cost, gain: row.gain, byAccount: [row], accounts: [accountId], amount: row.amount,
+    currency: row.currency, rate: row.rate, share: row.share };
 }
 
 export function HoldingDetails({ h, budget, portfolio, basis, denominator, close, onOpenAccount, month }: {

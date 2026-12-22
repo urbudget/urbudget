@@ -422,7 +422,10 @@ struct BankFileImportView: View {
                     }
                     Spacer(minLength: 8)
                     // The amount as the file writes it, kept left to right ("-12.00", never "12.00-").
-                    Text(AppLanguage.leftToRight(line.fields["amount"] ?? "")).font(.body.weight(.semibold)).monospacedDigit().foregroundStyle(Color.primary).lineLimit(1)
+                    // Hidden amounts (AmountPrivacy): the figure shows in the line's own sheet.
+                    Text(AmountPrivacy.shared.hidden ? AmountPrivacy.mask : AppLanguage.leftToRight(line.fields["amount"] ?? ""))
+                        .accessibilityLabel(AmountPrivacy.shared.hidden ? Text("Amount hidden") : Text(AppLanguage.leftToRight(line.fields["amount"] ?? "")))
+                        .font(.body.weight(.semibold)).monospacedDigit().foregroundStyle(Color.primary).lineLimit(1)
                     if edit != nil { Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(Color.secondary) }
                 }
             }
@@ -517,7 +520,7 @@ struct BankFileImportView: View {
             // A workbook opens at the sheet the account's last one was read from.
             let kept = budget.row("accounts", id: account)?["fileImport"].text("sheet") ?? ""
             open(picked, sheet: kept.isEmpty ? nil : kept)
-        case .failure(let failure): error = BudgetStore.readable(failure)
+        case .failure(let failure): error = failure.localizedDescription
         }
     }
 
@@ -553,7 +556,7 @@ struct BankFileImportView: View {
                 refresh()
             } catch {
                 guard current == generation else { return }
-                self.error = BudgetStore.readable(error)
+                self.error = error.localizedDescription
             }
             loading = false
         }
@@ -576,7 +579,7 @@ struct BankFileImportView: View {
                 if stage == .review { runPreview(notice: next) }
             } catch {
                 guard current == generation else { return }
-                self.error = BudgetStore.readable(error)
+                self.error = error.localizedDescription
                 // A file that never read goes back to choosing one, with why.
                 if statement == nil { self.session = nil }
             }
@@ -613,7 +616,7 @@ struct BankFileImportView: View {
             } catch {
                 // Nor does such a reply's error show for the import that replaced it.
                 guard asked == request else { return }
-                self.error = BudgetStore.readable(error)
+                self.error = error.localizedDescription
             }
         }
     }
@@ -647,7 +650,7 @@ struct BankFileImportView: View {
                 refresh()
             } catch {
                 guard generation == was else { return }
-                self.error = BudgetStore.readable(error)
+                self.error = error.localizedDescription
             }
             loading = false
         }
@@ -714,7 +717,7 @@ struct BankFileImportView: View {
                 refresh()
                 notice = outcome.notice
             } catch {
-                AssistantController.shared.notice = BudgetStore.readable(error)
+                AssistantController.shared.notice = error.localizedDescription
             }
         }
     }
@@ -749,7 +752,7 @@ struct BankFileImportView: View {
                 if store.revision != preview.revision {
                     runPreview(notice: changedAgain)
                 } else {
-                    self.error = BudgetStore.readable(error)
+                    self.error = error.localizedDescription
                 }
             }
         }

@@ -5,6 +5,7 @@
 // any of them.
 import { createContext, useContext, useEffect, useState } from "react";
 import { msg } from "./i18n";
+import { deadline } from "./format";
 import type { Budget } from "./types";
 
 /** A line of a lesson card's example, in cents. */
@@ -27,8 +28,8 @@ export type ActionKind =
   | "guide"
   | "done";
 export type TipAction = { kind: ActionKind; label: string };
-/** A sentence with `{amount}`, `{amount2}`, `{amount3}` and `{month}`, `{month2}` to fill in (fillPhrase). */
-export type Phrase = { text: string; amounts: number[]; months: string[] };
+/** A sentence with `{amount}`, `{amount2}`, `{amount3}`, `{month}`, `{month2}` and `{date}`, `{date2}` to fill in (fillPhrase). */
+export type Phrase = { text: string; amounts: number[]; months: string[]; dates?: string[] };
 export type Tip = {
   id: string;
   title: string;
@@ -54,7 +55,10 @@ export type EngineTour = { page: PageTour; title: string; stops: { id: string; t
 export type FormTour = "transaction" | "account" | "target";
 export type EngineFormTour = { page: FormTour; title: string; stops: { id: string; text: string }[] };
 export type TaskWords = { id: string; title: string; hint: string; done: string };
-export type Learn = { tracks: Track[]; glossary: Term[]; tours: EngineTour[]; forms: EngineFormTour[]; tasks: TaskWords[] };
+/** A page's lessons and words, for its help (the ? beside its title): the engine's list for this
+ * platform (guide/content.rs `PAGE_HELP`), by the ids of `tracks`' lessons and `glossary`. */
+export type PageHelp = { page: PageTour; lessons: string[]; terms: string[] };
+export type Learn = { tracks: Track[]; glossary: Term[]; tours: EngineTour[]; forms: EngineFormTour[]; tasks: TaskWords[]; pageHelp: PageHelp[] };
 export type ExplainSubject = { kind: "unassigned" } | { kind: "category"; id: string };
 export type Explanation = {
   title: string;
@@ -215,31 +219,29 @@ export function useJourneyHidden(budgetId: string): boolean {
 }
 
 /**
- * A sentence with its amounts and months written in, in pieces so the amounts can be bold.
- * `amount` formats cents and `month` names a "2026-10" month, each in the app's own way.
+ * A sentence with its amounts, months and dates written in, in pieces so the amounts can be bold.
+ * `amount` formats cents and `month` names a "2026-10" month, each in the app's own way; a date is
+ * a deadline ("1 October").
  */
 export function fillPhrase(
-  phrase: Pick<Phrase, "text"> & Partial<Pick<Phrase, "amounts" | "months">>,
+  phrase: Pick<Phrase, "text"> & Partial<Pick<Phrase, "amounts" | "months" | "dates">>,
   amount: (cents: number) => string,
   month: (yearMonth: string) => string,
 ): { text: string; bold: boolean }[] {
   const amounts = phrase.amounts ?? [];
   const months = phrase.months ?? [];
+  const dates = phrase.dates ?? [];
   return phrase.text
-    .split(/(\{amount[23]?\}|\{month2?\})/)
+    .split(/(\{amount[23]?\}|\{month2?\}|\{date2?\})/)
     .filter(Boolean)
     .map((part) => {
-      const slot = /^\{(amount|month)([23]?)\}$/.exec(part);
+      const slot = /^\{(amount|month|date)([23]?)\}$/.exec(part);
       if (!slot) return { text: part, bold: false };
       const index = slot[2] ? Number(slot[2]) - 1 : 0;
       if (slot[1] === "amount") return { text: amounts[index] === undefined ? "" : amount(amounts[index]), bold: true };
+      if (slot[1] === "date") return { text: dates[index] === undefined ? "" : deadline(dates[index]), bold: false };
       return { text: months[index] === undefined ? "" : month(months[index]), bold: false };
     });
-}
-
-/** The first version's tip sentence: its amount and the month shown. */
-export function fillTip(text: string, amount: string, month: string): { text: string; bold: boolean }[] {
-  return fillPhrase({ text, amounts: [0], months: ["-"] }, () => amount, () => month);
 }
 
 /** Where How it works was opened, which decides its last button. */
@@ -390,11 +392,13 @@ export function presentStops(root: ParentNode = document, stops: TourStop[] = TO
  * The engine's form stops desktop has a field for. Each form marks the field with
  * `data-form-stop`; "transfer" is the Transfer button at the top of the transaction form, and
  * "due" is the target's due date, or its day of the week or month for a weekly or monthly one.
+ * "changes" is the target's changes from later months (Request 59): the list and its button, or
+ * a new change's From month.
  */
 const FORM_FIELDS: Record<FormTour, string[]> = {
   transaction: ["amount", "payee", "category", "transfer", "split", "cleared"],
   account: ["type", "balance", "netWorth"],
-  target: ["behavior", "amount", "repeat", "due"],
+  target: ["behavior", "amount", "repeat", "due", "changes"],
 };
 /** A form's stops: the engine's, each pointing at the field marked with its id. */
 export function formStops(form: FormTour, forms: EngineFormTour[] = []): TourStop[] {
@@ -419,11 +423,3 @@ export const markFormToured = (form: FormTour) => addToList("forms", form);
 export function formTourStartsItself(form: FormTour, { guided, practicing, tips }: { guided: boolean; practicing: boolean; tips: boolean }) {
   return (guided || practicing) && tips && !guideList("forms").includes(form);
 }
-
-/** Each page's lessons and words, for its help (the ? beside its title). */
-export const PAGE_HELP: Record<PageTour, { lessons: string[]; terms: string[] }> = {
-  budget: { lessons: ["minute", "numbers", "unassigned", "overspend", "bills"], terms: ["unassigned", "assigned", "activity", "available", "carried", "overspent", "overspentCard", "payment", "target", "needed"] },
-  transactions: { lessons: ["adding", "importing", "income", "repeating", "future"], terms: ["payee", "memo", "split", "cleared", "transfer", "refund", "income", "needsCategory", "scheduled"] },
-  accounts: { lessons: ["accounts", "tracking", "cardDebt", "reconcile", "starting"], terms: ["budgetAccount", "trackingAccount", "reconciled", "adjustment"] },
-  reports: { lessons: ["reports", "ahead"], terms: ["cashAge"] },
-};

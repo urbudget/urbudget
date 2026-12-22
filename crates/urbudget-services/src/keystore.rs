@@ -1,4 +1,4 @@
-//! Android's credential store: `app.urbudget.SecretStore` in shared/android, which seals each secret
+//! Android's credential store: `app.urbudget.SecretStore` (android/app/src/main/java/app/urbudget/SecretStore.kt), which seals each secret
 //! under a key kept in the Android Keystore. It's called over JNI from whichever thread asks, so
 //! it needs neither the window nor Android's main thread, and works before either exists.
 use jni::objects::{GlobalRef, JByteArray, JClass, JObject, JValue};

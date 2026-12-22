@@ -573,6 +573,18 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         let mut browser = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
         browser.write_all(b"GET /auth/callback?code=late&state=s2 HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+        // A successful client write can precede accept readiness on macOS.
+        // Observe the listener without consuming the queued callback. The
+        // expired-deadline behavior below must still work on its first poll.
+        {
+            listener.set_nonblocking(true).unwrap();
+            let mut probe = mio::net::TcpListener::from_std(listener.try_clone().unwrap());
+            let mut poll = mio::Poll::new().unwrap();
+            poll.registry().register(&mut probe, mio::Token(0), mio::Interest::READABLE).unwrap();
+            let mut ready = mio::Events::with_capacity(1);
+            poll.poll(&mut ready, Some(Duration::from_secs(3))).unwrap();
+            assert!(ready.iter().any(|event| event.is_readable()), "callback never reached the listener");
+        }
         let cb = wait_for_callback(listener, "s2", &AtomicBool::new(false), Duration::ZERO, None).unwrap();
         assert_eq!(cb.code, "late");
         let empty = TcpListener::bind(("127.0.0.1", 0)).unwrap();

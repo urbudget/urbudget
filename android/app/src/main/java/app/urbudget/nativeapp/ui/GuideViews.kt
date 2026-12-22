@@ -121,13 +121,13 @@ private fun minuteLesson(): LearnLesson? = guideLearn()?.lesson("minute")
 /**
  * How budgeting works, from the first screen or a budget's welcome tip: the minute lesson in the player,
  * its question last. Each card draws its example in [currency], written as the open budget writes
- * amounts; on the first screen, with no budget yet, as the one it makes will ([Money.starting]). The
+ * amounts; on the first screen, with no budget yet, as the one it makes will ([format]). The
  * last step's button is [end]'s, and [finish] does what it says once the page has closed.
  */
 @Composable
-internal fun LessonScreen(end: LessonEnd, currency: String, close: () -> Unit, finish: () -> Unit) {
-    val format = remember(end, currency) { if (end == LessonEnd.Create) Money.starting(currency) else null }
-    val amount: (Long) -> String = { if (format != null) Money.format(it, currency, format) else money(it, currency) }
+internal fun LessonScreen(end: LessonEnd, currency: String, format: Money.Format? = null, close: () -> Unit, finish: () -> Unit) {
+    // A lesson's figures are made up, not the budget's: shown even while amounts are hidden (AmountPrivacy).
+    val amount: (Long) -> String = { if (format != null) Money.format(it, currency, format) else Money.exact(it, currency) }
     val prefs = LocalPreferences.current
     // The engine is told the app's language with the configuration, so a change asks again.
     val language = LocalConfiguration.current.locales[0].toLanguageTag()
@@ -300,7 +300,7 @@ internal fun TipCard(tip: GuideTip, currency: String, month: String, modifier: M
                 }
                 Column(Modifier.weight(1f).padding(start = 12.dp, top = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(tip.title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = ur.text)
-                    Text(text, style = MaterialTheme.typography.bodyMedium, color = ur.text2)
+                    Text(text, Modifier.spokenAmounts(text), style = MaterialTheme.typography.bodyMedium, color = ur.text2)
                 }
                 IconButton(hide, Modifier.size(44.dp).testTag("guide-tip-hide")) {
                     Icon(Icons.Outlined.Close, stringResource(R.string.guide_hide_tip), Modifier.size(18.dp), tint = ur.muted)

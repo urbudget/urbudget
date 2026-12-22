@@ -19,6 +19,26 @@ aligned with [../LOCALIZATION.md](../LOCALIZATION.md) and
 
 ---
 
+## What's New: Search UrBudget (draft, version not set)
+
+Draft English for Search UrBudget (Request 57), from `lead/search`. Nothing here is submitted or
+published: the version is set when the release is planned, and Gemini writes the other
+localizations from this text. 1,085 characters of 4,000; names no other platform.
+
+**English (U.S.)**
+
+```text
+Search UrBudget: tap the magnifier at the top of any page, or press ⌘K on iPad with a keyboard. One field finds purchases by payee, memo or amount; payees, categories, accounts, bills, loans and saved views; settings and forms; and Learn's lessons and words.
+
+Ask in plain words, such as "How much did I spend on groceries last month?", "What's due in the next 7 days?" or "What needs attention?". The answer comes first, with the dates it covers and a link to the transactions behind it.
+
+Search stays on your device: it sends nothing over the network or to the assistant, keeps no history, and keeps amounts hidden while Hide amounts is on. A form opened from search waits for you to check it, and going back returns to your search.
+
+Also new: on Transactions, the search field and filters sit in one bar under the sliders button. The search matches words in any order and ignores accents, and quotes find an exact phrase. Needs a category now counts the same on Budget, Accounts, the weekly check-in and widgets, leaving out future-dated entries and transfers between your accounts.
+```
+
+---
+
 ## What's New: iOS 1.0.10
 
 1.0.10 adds the twelve new languages and nothing else. Every localization added to the version needs its

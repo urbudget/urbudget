@@ -1,7 +1,7 @@
 // Device approval and the recovery code, end to end: real Rust service processes with their
 // own data folders and vaults, and a local workerd D1/R2. See
 // docs/plans/2026-11-24-sync-device-approval.md.
-// Run after: cargo build --manifest-path ../crates/Cargo.toml -p urbudget-services --example sync_qa
+// Run after: cargo build --manifest-path ../crates/Cargo.toml -p urbudget-services --example sync_qa --features keyring
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -13,7 +13,7 @@ import { startLocal, web } from "./sync-v2-local.mjs";
 
 const root = resolve(web, "../crates/target/sync-v2-approval", Date.now().toString());
 await mkdir(root, { recursive: true });
-const local = await startLocal({ port: Number(process.env.SYNC_V2_QA_PORT ?? 8791) });
+const local = await startLocal({ legacyFixtures: true, port: Number(process.env.SYNC_V2_QA_PORT ?? 8791) });
 const binary = resolve(web, `../crates/target/debug/examples/sync_qa${process.platform === "win32" ? ".exe" : ""}`);
 const devices = [], passed = [];
 const CODE = /^[0-9A-HJKMNP-TV-Z]{4}(-[0-9A-HJKMNP-TV-Z]{4}){5}$/;
@@ -338,36 +338,45 @@ try {
     assert.deepEqual(await e.call("sync_key_info"), { exists: true, secret: "passphrase", recovery: true, protocol: 2 });
   });
 
-  await test("on protocol 1, approval and the passphrase both unlock, and a setup makes a code", async () => {
+  await test("on protocol 1, nothing unlocks or changes while the new sync is off, and approval moves the account once it's on", async () => {
     const [, v1Email] = await account(); const d = await signedIn("v1-first", v1Email), e = await signedIn("v1-second", v1Email);
     for (const each of [d, e]) each.fault.legacy = true;
+    // What an app on protocol 1 left: the account's key, saved on the first device (`cloud::legacy`).
     const passphrase = "a passphrase from protocol 1";
-    assert.deepEqual(await d.call("sync_setup", { passphrase }), { created: true });
+    assert.deepEqual(await d.call("qa_legacy_setup", { passphrase }), { created: true, generation: 0 });
     assert.deepEqual(await e.call("sync_key_info"), { exists: true, secret: "passphrase", recovery: false, protocol: 1 });
+    // The new sync is off on the server: there is no protocol-1 fallback, and nothing changes.
+    const unavailable = /isn't available/;
     const offered = await d.call("sync_pair_offer");
-    assert.deepEqual(await e.call("sync_unlock", { secret: offered.code }), { created: false });
-    let status = await sync(e); assert.equal(status.unlocked, true); assert.equal(status.protocol, 1);
-    await e.call("sync_lock");
-    assert.deepEqual(await e.call("sync_unlock", { secret: passphrase }), { created: false });
+    await assert.rejects(e.call("sync_unlock", { secret: offered.code }), unavailable);
+    await assert.rejects(e.call("sync_unlock", { secret: passphrase }), unavailable);
+    await assert.rejects(e.call("sync_setup", { passphrase }), unavailable);
+    await assert.rejects(d.call("sync_reset", { passphrase: "another passphrase entirely" }), unavailable);
+    let status = await sync(e); assert.equal(status.unlocked, false); assert.equal(status.protocol, 1);
+    const pass = await wake(d); assert.equal(pass.state, "error"); assert.match(pass.message, unavailable);
+    assert.deepEqual(await e.call("sync_key_info"), { exists: true, secret: "passphrase", recovery: false, protocol: 1 }, "the key is as it was");
     // The recovery copy lives with protocol 2's account.
     await assert.rejects(d.call("sync_recovery_create"), /new sync first/);
     // Once the server offers protocol 2, a device given the key by approval moves the account
     // there, exactly as one that typed the passphrase would.
-    await e.call("sync_lock"); e.fault.legacy = false; d.fault.legacy = false;
+    e.fault.legacy = false; d.fault.legacy = false;
     const again = await d.call("sync_pair_offer");
     assert.deepEqual(await e.call("sync_unlock", { secret: again.code }), { created: false, protocol: 2 });
     assert.equal((await bootstrap(e)).protocol, 2);
     await wake(d); status = await sync(d); assert.equal(status.unlocked, true, "the first device keeps its key through the move"); assert.equal(status.protocol, 2);
 
+    // An account with no key yet, while the new sync is off: turning sync on changes nothing.
     const [, freshEmail] = await account(); const f = await signedIn("v1-fresh", freshEmail), g = await signedIn("v1-fresh-second", freshEmail);
     for (const each of [f, g]) each.fault.legacy = true;
+    await assert.rejects(f.call("sync_setup"), unavailable);
+    assert.deepEqual(await g.call("sync_key_info"), { exists: false, secret: null, recovery: false, protocol: 1 });
+    assert.equal((await sync(f)).recoveryUnsaved, false);
+    // Once it's on, the first setup makes a recovery code, which unlocks the next device.
+    for (const each of [f, g]) each.fault.legacy = false;
     const turned = await f.call("sync_setup");
-    assert.equal(turned.created, true); assert.match(turned.recoveryCode, CODE);
-    // Kept until saved here too, once this device has heard the account's key details back.
-    await f.call("sync_key_info");
-    assert.equal((await sync(f)).recoveryUnsaved, true); assert.deepEqual(await f.call("sync_recovery_unsaved"), { recoveryCode: turned.recoveryCode });
-    await f.call("sync_recovery_saved"); assert.equal((await sync(f)).recoveryUnsaved, false);
-    assert.deepEqual(await g.call("sync_unlock", { secret: turned.recoveryCode }), { created: false });
+    assert.equal(turned.created, true); assert.equal(turned.protocol, 2); assert.match(turned.recoveryCode, CODE);
+    await f.call("sync_recovery_saved");
+    assert.deepEqual(await g.call("sync_unlock", { secret: turned.recoveryCode }), { created: false, protocol: 2 });
     assert.equal((await sync(g)).unlocked, true);
   });
 

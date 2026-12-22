@@ -1,5 +1,6 @@
 // Accounts without passwords: a six-digit code sent by email signs a browser in (cookie) or the
 // desktop app in (bearer token). Only hashes of codes and session secrets are stored.
+import { notify } from "./sync-v2/live";
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { AppEnv, Env, Session, User } from "./env";
@@ -229,7 +230,10 @@ auth.post("/verify", async (c) => {
 auth.post("/logout", async (c) => {
   const bearer = c.req.header("Authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1];
   const token = bearer ?? getCookie(c, COOKIE);
-  if (token) await c.env.DB.prepare("DELETE FROM sessions WHERE id = ?1").bind(await sha256(token)).run();
+  if (token) {
+    const row = await c.env.DB.prepare("DELETE FROM sessions WHERE id = ?1 RETURNING user_id").bind(await sha256(token)).first<{ user_id: string }>();
+    if (row && c.env.SYNC_LIVE_ENABLED === "1") c.executionCtx.waitUntil(notify(c.env, row.user_id));
+  }
   if (!bearer) deleteCookie(c, COOKIE, { path: "/", secure: true });
   return c.json({ ok: true });
 });

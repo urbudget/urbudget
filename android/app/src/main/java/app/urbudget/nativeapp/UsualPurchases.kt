@@ -52,12 +52,29 @@ internal object UsualPurchases {
     /** The purchase last added here, and when its save finished on [tap]'s clock. */
     private var last: Last? = null
 
-    /** The purchase as the editor would save it: dated [today], uncleared, money out of [accountId], all of it in [categoryId]. */
-    fun record(id: String, payee: String, amount: Long, accountId: String, categoryId: String, today: LocalDate): JSONObject =
+    /**
+     * The purchase as the editor would save it: dated [today], uncleared, money out of [accountId], all of it in [categoryId],
+     * under [subcategoryId] when it has one.
+     */
+    fun record(id: String, payee: String, amount: Long, accountId: String, categoryId: String, today: LocalDate,
+               subcategoryId: String? = null): JSONObject =
         JSONObject().put("id", id).put("date", today.toString()).put("accountId", accountId).put("payee", payee).put("memo", "")
             .put("amount", -amount).put("status", "uncleared").put("approved", true).put("flag", JSONObject.NULL)
             .put("transferAccountId", JSONObject.NULL).put("transferStatus", JSONObject.NULL)
-            .put("splits", JSONArray().put(JSONObject().put("categoryId", categoryId).put("unassigned", false).put("amount", -amount)))
+            .put("splits", JSONArray().put(JSONObject().put("categoryId", categoryId).put("unassigned", false).put("amount", -amount)
+                .apply { subcategoryId?.let { put("subcategoryId", it) } }))
+
+    /**
+     * The subcategory to save (plan 3.6, A22): [intended], the one the widget showed, while the engine says the payee's own rule
+     * or saved default still gives exactly it under [categoryId] (`widgetUsualChild`); changed, archived or gone since, none,
+     * so the purchase is saved under the category alone and never under another subcategory. A read that fails gives none too.
+     */
+    fun child(repository: BudgetRepository, intended: String?, payee: String, accountId: String, categoryId: String): String? {
+        if (intended.isNullOrEmpty()) return null
+        val asked = JSONObject().put("payee", payee).put("categoryId", categoryId).put("accountId", accountId).put("subcategoryId", intended)
+        val answer = runCatching { repository.querySnapshot("widgetUsualChild", asked) as? JSONObject }.getOrNull()
+        return answer?.optString("subcategoryId")?.takeIf { it == intended }
+    }
 
     /** Whether [budget] can still take the purchase as it was: its account open, its category there and shown. */
     fun fits(budget: JSONObject, payee: String, amount: Long, accountId: String, categoryId: String): Boolean {
@@ -67,13 +84,14 @@ internal object UsualPurchases {
         return !account.optBoolean("archived") && !category.optBoolean("hidden")
     }
 
-    /** Adds the purchase to what [repository] stores. The new transaction's id, or null when nothing was added. */
+    /** Adds the purchase to what [repository] stores, under [subcategoryId] while [child] says it holds. The new transaction's id, or null when nothing was added. */
     suspend fun add(repository: BudgetRepository, payee: String, amount: Long, accountId: String, categoryId: String,
-                    today: LocalDate = LocalDate.now(), id: String = UUID.randomUUID().toString()): String? {
+                    today: LocalDate = LocalDate.now(), id: String = UUID.randomUUID().toString(), subcategoryId: String? = null): String? {
         val budget = repository.load().budget ?: return null
         if (!fits(budget, payee, amount, accountId, categoryId)) return null
+        val child = child(repository, subcategoryId, payee, accountId, categoryId)
         val saved = try {
-            repository.saveTransaction(transactionToSave(record(id, payee, amount, accountId, categoryId, today)))
+            repository.saveTransaction(transactionToSave(record(id, payee, amount, accountId, categoryId, today, child)))
         } catch (_: SavedNotShown) {
             return id // It's in the store: saying otherwise would have the person enter it twice.
         }
@@ -84,7 +102,7 @@ internal object UsualPurchases {
     suspend fun remove(repository: BudgetRepository, id: String): Boolean {
         val budget = repository.load().budget ?: return false
         if (budget.records("transactions").none { it.optString("id") == id }) return false
-        repository.edit { it.removeRecord("transactions", id) }
+        repository.command("workflow", JSONObject().put("action", JSONObject().put("type", "bulk").put("ids", JSONArray().put(id)).put("operation", "delete")))
         return true
     }
 
@@ -93,10 +111,10 @@ internal object UsualPurchases {
      * again within [AGAIN] of that save finishing ([now], in ms, is the clock both are read on).
      */
     suspend fun tap(repository: BudgetRepository, payee: String, amount: Long, accountId: String, categoryId: String,
-                    today: LocalDate = LocalDate.now(), now: () -> Long = SystemClock::elapsedRealtime): Tap = lane.withLock {
+                    today: LocalDate = LocalDate.now(), subcategoryId: String? = null, now: () -> Long = SystemClock::elapsedRealtime): Tap = lane.withLock {
         val usual = listOf<Any>(payee, amount, accountId, categoryId)
         if (last?.let { it.usual == usual && now() - it.at in 0 until AGAIN } == true) return@withLock Tap.Repeated
-        val id = add(repository, payee, amount, accountId, categoryId, today) ?: return@withLock Tap.Failed
+        val id = add(repository, payee, amount, accountId, categoryId, today, subcategoryId = subcategoryId) ?: return@withLock Tap.Failed
         // Timed from the save finishing, not from the tap: a slow start is the very case this is for.
         last = Last(id, usual, now())
         Tap.Added(id)
@@ -108,8 +126,8 @@ internal object UsualPurchases {
     }
 
     /** [tap] on the open budget. Never throws: any failure adds nothing. */
-    suspend fun tap(context: Context, payee: String, amount: Long, accountId: String, categoryId: String): Tap =
-        (onStore(context) { tap(it, payee, amount, accountId, categoryId) } ?: Tap.Failed).also { if (it is Tap.Added) changedSource.tryEmit(Unit) }
+    suspend fun tap(context: Context, payee: String, amount: Long, accountId: String, categoryId: String, subcategoryId: String? = null): Tap =
+        (onStore(context) { tap(it, payee, amount, accountId, categoryId, subcategoryId = subcategoryId) } ?: Tap.Failed).also { if (it is Tap.Added) changedSource.tryEmit(Unit) }
 
     /** [undo] on the open budget. Never throws: null when the store couldn't be read or changed, so the purchase is still in it. */
     suspend fun undo(context: Context, id: String): Boolean? =

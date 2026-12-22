@@ -85,13 +85,13 @@ internal fun HoldingDetails(detail: SecurityInfo, account: String?, open: ((Stri
     DetailScreen(detail.title, detail.what.ifEmpty { null }, close, spaced = 12.dp) {
         item(key = "holding:summary") { HoldingSummary(detail, part) }
         if (positions.isNotEmpty()) {
-            item(key = "holding:accounts:title") { SectionTitle(stringResource(if (positions.size > 1) R.string.reports_by_account else R.string.account_label)) }
+            item(key = "holding:accounts:title") { CardHeading(stringResource(if (positions.size > 1) R.string.reports_by_account else R.string.account_label)) }
             item(key = "holding:accounts") {
                 ListCard { positions.forEachIndexed { i, row -> DetailRow(row, i < positions.lastIndex, open?.let { action -> { action(row.key) } }) } }
             }
         }
         if (payments.isNotEmpty()) {
-            item(key = "holding:dividends:title") { SectionTitle(stringResource(R.string.ibkr_dividends)) }
+            item(key = "holding:dividends:title") { CardHeading(stringResource(R.string.ibkr_dividends)) }
             item(key = "holding:dividends") { ListCard { payments.forEachIndexed { i, row -> DetailRow(row, i < payments.lastIndex, null) } } }
         }
     }
@@ -99,7 +99,7 @@ internal fun HoldingDetails(detail: SecurityInfo, account: String?, open: ((Stri
 
 /** A heading over a page's card, as an investment page's "What it holds". */
 @Composable
-internal fun SectionTitle(text: String, modifier: Modifier = Modifier) {
+internal fun CardHeading(text: String, modifier: Modifier = Modifier) {
     Text(text, modifier.padding(start = 4.dp, top = 8.dp), style = MaterialTheme.typography.titleMedium, color = ur.text)
 }
 
@@ -113,9 +113,10 @@ private fun HoldingSummary(detail: SecurityInfo, part: FigureRow?) {
                 Text(part?.title?.let(Money::own) ?: stringResource(R.string.ibkr_value), style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = 1,
                     overflow = TextOverflow.Ellipsis)
                 val style = MaterialTheme.typography.headlineMedium
-                BasicText(part?.value ?: detail.value, style = style.merge(Tabular).merge(TextStyle(color = ur.text, fontWeight = FontWeight.Bold)), maxLines = 1,
+                val figure = part?.value ?: detail.value
+                BasicText(figure, Modifier.spokenAmounts(figure), style = style.merge(Tabular).merge(TextStyle(color = ur.text, fontWeight = FontWeight.Bold)), maxLines = 1,
                     autoSize = TextAutoSize.StepBased(minFontSize = 18.sp, maxFontSize = style.fontSize.takeIf { it.isSp } ?: 28.sp, stepSize = 1.sp))
-                (part?.subtitle ?: detail.note)?.let { Text(it, style = MaterialTheme.typography.bodySmall.merge(Tabular), color = ur.muted, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+                (part?.subtitle ?: detail.note)?.let { Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall.merge(Tabular), color = ur.muted, maxLines = 3, overflow = TextOverflow.Ellipsis) }
             }
             HoldingTile(detail.mark, tint, Modifier.padding(start = 12.dp), size = 52.dp)
         }

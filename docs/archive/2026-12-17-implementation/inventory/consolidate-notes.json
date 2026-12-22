@@ -1,0 +1,1610 @@
+{
+  "about": "The lead's notes for consolidate.mjs: meanings for strings no agent inventory lists (keyed by entry id, or \"*:\" and the English for the same text on every platform), verdicts on the reconciliation buckets, lead-found cases for (e), and English decisions. English interface text only.",
+  "meanings": {
+    "*:A change due once can't be due before the month it starts.": {
+      "meaning": "Saving a target change from a later month (Request 59) whose kind is due once (a balance by a date, or an amount once by a date) with a due date before the month the change starts: refused, since such a change would never ask for anything.",
+      "constraints": "Inline error in the target editor; keep it short."
+    },
+    "*:Choose a due date in {month} or later.": {
+      "meaning": "The same check in the desktop target editor before it asks the engine: the change's due date has to be in its own start month or later. {month} is that month's name and year.",
+      "constraints": "Inline error under the due date field; keep {month}."
+    },
+    "*:A loan's payoff plan sets this target. Change the plan instead.": {
+      "meaning": "Applying an assistant proposal that changes or removes the target of a category whose target comes from a linked loan's payoff plan: refused, since the plan says what the category asks for. Shown on the proposal card.",
+      "constraints": "Error line on an assistant proposal card; keep it short."
+    },
+    "*:A backup of this budget couldn't be made, so it wasn't restored. Check the space on this device and try again.": {
+      "meaning": "Restoring a backup: the checked copy of the budget as it is, made first, couldn't be made or read back, so nothing was restored and the budget is as it was.",
+      "constraints": "Error after choosing a backup to restore; must say nothing changed. Worded as \"…so it wasn't upgraded…\", with restored for upgraded."
+    },
+    "*:Back to {name}": {
+      "meaning": "Tooltip of the header's Back button on a page opened from a report: goes back to that report. {name} is the report's name (\"Back to Net worth\"); the keyboard shortcut follows in brackets.",
+      "constraints": "Tooltip; keep short."
+    },
+    "*:Target {percent}% funded": {
+      "meaning": "How much of a category's target this period is funded, as a percentage: the small label under the target in the inspector, and the row's progress label (\"Target 40% funded\").",
+      "constraints": "{percent} is a whole number; keep the percent sign with it as the language writes percentages."
+    },
+    "android:target_progress_percent": {
+      "meaning": "How much of a category's target this period is funded, as a percentage: said in the Budget row's spoken description and shown in the category sheet (\"Target 40% funded\"). %% is a literal percent sign.",
+      "constraints": "%1$s is a whole number; keep %% after it (Android's escaped percent sign) or move it as the language writes percentages."
+    },
+    "*:Hide target progress bars": {
+      "meaning": "Tooltip of the Budget toolbar's bar-chart toggle while the bars are on: turns off the progress bar under each category's target."
+    },
+    "*:Show target progress bars": {
+      "meaning": "The setting that shows a progress bar for each category's target on the Budget page: a switch title in Settings (Preferences on the phones) and, on desktop, also the Budget toolbar toggle's tooltip and accessible name.",
+      "constraints": "Switch title; an instruction-like label, not a sentence."
+    },
+    "*:Status icons stay visible in Available.": {
+      "meaning": "Help line under that switch: turning the bars on doesn't hide the status icons in the Available column.",
+      "constraints": "\"Available\" is the Budget column's name; use its translation."
+    },
+    "*:On track": {
+      "meaning": "A category's status when its target isn't fully funded yet but nothing more is needed this period (desktop row status; iPhone and Android category status reuse the widget's words).",
+      "constraints": "Status label; keep short."
+    },
+    "*:Positive balances": {
+      "meaning": "The whole a holding's share is measured against: the sum of the holdings with a positive value. Shown as the note under Share in a holding's details.",
+      "constraints": "Noun phrase; short."
+    },
+    "ios:Localizable:Positive balances %@": {
+      "meaning": "A note on the iPhone's holdings allocation when net value differs: the total of positive balances (\"Positive balances $12,000\").",
+      "constraints": "%@ is an amount."
+    },
+    "*:All holdings": {
+      "meaning": "Link in the holdings allocation: clears the chosen kind or type and lists every holding again.",
+      "constraints": "Link label; short."
+    },
+    "*:Balance only": {
+      "meaning": "A kind of holding, from the engine's kind names: an account that has only a balance, with no positions, cash or accrued interest behind it.",
+      "constraints": "Short label in allocation lists and slices."
+    },
+    "*:Difference": {
+      "meaning": "A kind of holding: the part of an account's balance its positions, cash and accrued interest don't account for. Also, after an account's statement and register balances under the allocation, the gap between them (\"Difference +$12\").",
+      "constraints": "Short label."
+    },
+    "ios:Localizable:Difference %@": {
+      "meaning": "In the iPhone allocation's reconciliation note: the gap between the account balance and the holdings' net (\"Account balance $5,000 · 12/01/2026 · Difference +$12\").",
+      "constraints": "%@ is a signed amount."
+    },
+    "android:inspect_difference": {
+      "meaning": "A kind of holding (the part of an account's balance its positions, cash and accrued interest don't account for), and in the allocation's reconciliation note the gap between account balance and holdings' net (\"Difference +$12\")."
+    },
+    "desktop:Add the loan's details to see when it's paid off.": {
+      "meaning": "Why a loan shows no payoff estimate: its loan details (balance, rate, payment) haven't been entered.",
+      "constraints": "A sentence where the estimate would be (loanQuote.ts unavailableText); same English as Android's payoff_unavailable_* names.",
+      "brief": "06"
+    },
+    "desktop:This loan has no payoff plan.": {
+      "meaning": "Why no payoff estimate: the loan has no payoff plan set up.",
+      "constraints": "A sentence shown where the payoff estimate would be (loanQuote.ts unavailableText); same English as Android's payoff_unavailable_* names.",
+      "brief": "06"
+    },
+    "desktop:This loan's details need repair before anything is worked out from them.": {
+      "meaning": "Why no payoff estimate: the loan's saved details don't agree with each other and must be fixed first.",
+      "constraints": "A sentence shown where the payoff estimate would be (loanQuote.ts unavailableText); same English as Android's payoff_unavailable_* names.",
+      "brief": "06"
+    },
+    "desktop:This loan was set up in a newer version of UrBudget. Update the app to see its plan.": {
+      "meaning": "Why no payoff estimate: the loan was saved by a newer UrBudget than this one.",
+      "constraints": "A sentence shown where the payoff estimate would be; same English as Android's payoff_unavailable_newer_version. UrBudget stays in Latin letters.",
+      "brief": "06"
+    },
+    "desktop:Check the loan's dates: one of them isn't valid.": {
+      "meaning": "Why no payoff estimate: one of the loan's dates can't be used.",
+      "constraints": "A sentence shown where the payoff estimate would be (loanQuote.ts unavailableText); same English as Android's payoff_unavailable_* names.",
+      "brief": "06"
+    },
+    "desktop:This payment doesn't cover the interest, so the loan is never paid off.": {
+      "meaning": "Why no payoff estimate: the planned monthly payment is smaller than the interest charged each month.",
+      "constraints": "A sentence shown where the payoff estimate would be (loanQuote.ts unavailableText); same English as Android's payoff_unavailable_* names.",
+      "brief": "06"
+    },
+    "desktop:No payment pays it off by that date.": {
+      "meaning": "Why no payoff estimate: the chosen pay-off-by date can't be reached with any payment.",
+      "constraints": "A sentence shown where the payoff estimate would be (loanQuote.ts unavailableText); same English as Android's payoff_unavailable_* names.",
+      "brief": "06"
+    },
+    "desktop:Paid off.": {
+      "meaning": "Why no payoff estimate: the loan is already paid off. A whole sentence, not the status label \"Paid off\".",
+      "constraints": "A sentence shown where the payoff estimate would be; keep the full stop. Same English as Android's payoff_unavailable_paid_off.",
+      "brief": "06"
+    },
+    "desktop:Some of this loan's history couldn't be read, so these figures may be off.": {
+      "meaning": "Shown with an estimate when part of the loan's history couldn't be read.",
+      "constraints": "A sentence shown where the payoff estimate would be (loanQuote.ts unavailableText); same English as Android's payoff_unavailable_* names.",
+      "brief": "06"
+    },
+    "desktop:interest": {
+      "meaning": "A loan charge part's name, lower case, placed into sentences such as \"Waived: {amount} of {part} for the installment due {date}.\" and \"Waived the {part} for {date}.\" (loanQuote.ts partName, LoanHeader.tsx:71-94).",
+      "constraints": "A noun used mid-sentence; new on desktop in this range (06.md says it was already translated: only capitalised \"Interest\" was). Same English as Android payoff_part_interest.",
+      "brief": "06"
+    },
+    "desktop:fees": {
+      "meaning": "A charge part's name, lower case, placed into the same waive and restore sentences.",
+      "constraints": "A lower-case noun used mid-sentence (loanQuote.ts partName); same English as Android's payoff_part_* names.",
+      "brief": "06"
+    },
+    "desktop:escrow": {
+      "meaning": "A charge part's name, lower case: the escrow (taxes and insurance) part of a payment, placed into the same sentences.",
+      "constraints": "A lower-case noun used mid-sentence (loanQuote.ts partName); same English as Android's payoff_part_* names.",
+      "brief": "06"
+    },
+    "desktop:other charges": {
+      "meaning": "A charge part's name, lower case: what the lender charged that isn't classified as interest, fees or escrow, placed into the same sentences.",
+      "constraints": "A lower-case noun used mid-sentence (loanQuote.ts partName); same English as Android's payoff_part_* names.",
+      "brief": "06"
+    },
+    "*:Transfers to investment accounts leave budget surplus unchanged. Categorized loan payments can reduce it.": {
+      "meaning": "Help line under the Income and spending report's budget surplus: money moved to an investment account isn't spending, but loan payments given a category count as spending.",
+      "constraints": "Replaces \"Budget surplus compares income with spending…\"; \"budget surplus\" as the report names it."
+    },
+    "desktop:Previous": {
+      "meaning": "Accessible name of the left arrow in a chart's point controls: picks the chart's previous month or point (\"Next\" is reused for the right arrow).",
+      "constraints": "Screen-reader label only."
+    },
+    "*:Whole range": {
+      "meaning": "Link next to a chart's chosen month: clears the choice so the figures cover the whole date range again (Android: also the chart's click label while a month is pinned).",
+      "constraints": "Link label; short."
+    },
+    "desktop:Not every account gives a cost and gain, so they aren't added up here.": {
+      "meaning": "In a holding's details, when it's held in several accounts and some don't report what it cost: why no total cost and gain are shown.",
+      "constraints": "Sentence; same idea as Android report_cost_incomplete and the iPhone's own wording (see the decisions)."
+    },
+    "*:Cost unavailable": {
+      "meaning": "In a holding's details on desktop, when its one account doesn't report what it cost. The iPhone catalog has it too, but no Swift code shows it.",
+      "constraints": "Short note."
+    },
+    "*:Cumulative": {
+      "meaning": "Start of the Performance chart's readout for a chosen month: the gain and return that follow are totals from the start of the range to that month, not that month alone (\"Cumulative · Gain +$120 · Return 3.2%\").",
+      "constraints": "One word or a short adjective; on Android and iPhone a heading-like label."
+    },
+    "desktop:{share} of {parent}": {
+      "meaning": "An investment type's share of its parent kind in the holdings allocation: \"80% of Funds\". {share} is a percentage; {parent} is the kind's name.",
+      "constraints": "Same as Android report_share_of_group and iPhone reports.shareOfGroup."
+    },
+    "desktop:{share} of {parent} · {whole}": {
+      "meaning": "A type's button in the allocation while a kind is chosen: its share of that kind, then its share of all holdings (\"80% of Funds · 32%\").",
+      "constraints": "{share} and {whole} are percentages; {parent} is a kind's name."
+    },
+    "*:Net at statement dates": {
+      "meaning": "Label in the middle of the holdings donut: the holdings' net value at each account's latest statement date, shown instead of \"Value\" when the engine gives a net.",
+      "constraints": "Short; sits under an amount in a ring."
+    },
+    "*:Account balance": {
+      "meaning": "Under the holdings allocation, the start of a disclosure comparing the account's balance with the holdings: \"Account balance · $5,000 · 12/01/2026\". The iPhone catalog has the bare key too, but the iPhone shows \"Account balance %@\".",
+      "constraints": "Short label before an amount."
+    },
+    "ios:Localizable:Account balance %@": {
+      "meaning": "Start of the iPhone allocation's reconciliation note: \"Account balance $5,000 · 12/01/2026 · Difference +$12\".",
+      "constraints": "%@ is an amount."
+    },
+    "android:inspect_account_balance": {
+      "meaning": "Start of the allocation's reconciliation note: \"Account balance $5,000 · 12/01/2026 · Difference +$12\"."
+    },
+    "*:Unattributed dividends": {
+      "meaning": "Per account, under the investment income table: dividends the statement reports that aren't tied to any holding.",
+      "constraints": "Label before an amount."
+    },
+    "*:Not among current holdings": {
+      "meaning": "Said of a holding in the history that the account no longer holds: under its name in the holdings table, and on Balance sheet when the holding picked isn't held any more.",
+      "constraints": "Short note."
+    },
+    "*:View performance": {
+      "meaning": "Link that opens the Performance report for the accounts and months on screen (a dialog on desktop, a page on the phones).",
+      "constraints": "Link label."
+    },
+    "*:Use report settings": {
+      "meaning": "Link in that Performance view: switch to the Performance report's own account choice, which includes accounts left out of net worth.",
+      "constraints": "Link label."
+    },
+    "desktop:From {report}": {
+      "meaning": "Where the Performance or Balance sheet dialog was opened from, before its months: \"From Net worth · Jan 2026 – Dec 2026\". {report} is a report's name.",
+      "constraints": "Android has one name per report (inspect_from_balance, inspect_from_net_worth); the iPhone reuses \"From %@\" (see the decisions)."
+    },
+    "*:View balance sheet": {
+      "meaning": "Link next to a chosen month on the Net worth chart: opens that month's Balance sheet.",
+      "constraints": "Link label; \"Balance sheet\" is the report's name."
+    },
+    "desktop:First valued in this period, with that value counted as money put in: {accounts}.": {
+      "meaning": "Footnote under Balance sheet's Investment change card: investment accounts first valued during the range, each \"name (date)\"; their first value counts as money put in.",
+      "constraints": "{accounts} is a list of \"name (date)\". The iPhone words it differently (see the decisions)."
+    },
+    "android:report_change_first_tracked": {
+      "meaning": "Footnote under Balance sheet's Investment change card: investment accounts first valued during the range, each \"name (date)\"; their first value counts as money put in."
+    },
+    "ios:Localizable:First tracked in this period, so the value that day counts as money added: %@.": {
+      "meaning": "The iPhone's footnote under the Investment change rows: accounts first tracked in the range; their value that day counts as money added.",
+      "constraints": "%@ is a list of account names. Desktop and Android say \"First valued in this period, with that value counted as money put in\" (see the decisions)."
+    },
+    "desktop:In the statement their balances changed by {change}, a difference of {difference}.": {
+      "meaning": "Footnote under the Investment change card: how much those accounts' balances in the statement above changed, and how far that is from this card's change.",
+      "constraints": "{change} and {difference} are signed amounts."
+    },
+    "*:Budget cash": {
+      "meaning": "Row of Balance sheet's Cash card: cash in the budget's own cash and bank accounts.",
+      "constraints": "Row label."
+    },
+    "*:Broker cash": {
+      "meaning": "Row of the Cash card: cash held inside investment (broker) accounts.",
+      "constraints": "Row label."
+    },
+    "*:Other cash": {
+      "meaning": "Row of the Cash card: the rest of the cash and liquid assets, neither budget accounts nor broker cash. Replaces \"Cash on hand\".",
+      "constraints": "Row label."
+    },
+    "*:Budget cash covers more than 10 years of budget spending.": {
+      "meaning": "Footnote under the Cash card when budget cash would cover more than 120 months of the range's average monthly budget spending.",
+      "constraints": "Sentence."
+    },
+    "desktop:Budget cash covers {count} months of budget spending.": {
+      "meaning": "Footnote under the Cash card: how many months of the range's average monthly budget spending the budget's cash would cover.",
+      "constraints": "{count} has one decimal under ten months (\"2.4\"), whole numbers above; tn picks the form, so a decimal count takes the language's form for fractions."
+    },
+    "*:Asset class": {
+      "meaning": "Tab of Balance sheet's \"What you own\" switch: group what you own by asset class (stocks, bonds, cash…), the other tab being Account.",
+      "constraints": "Tab label; short."
+    },
+    "*:View rows": {
+      "meaning": "Link shown on desktop when a slice of Balance sheet's chart is picked: moves focus to the picked rows in the table. The iPhone catalog has it too, but no Swift code shows it.",
+      "constraints": "Link label."
+    },
+    "*:Stocks and funds together fell {amount}": {
+      "meaning": "Help line on Balance sheet when an account's holdings were split into stocks and funds at only one end of the range: the combined fall of stocks and funds, since each alone can't be compared.",
+      "constraints": "{amount} is a positive amount; no full stop."
+    },
+    "*:Stocks and funds together rose {amount}": {
+      "meaning": "Help line on Balance sheet when an account's holdings were split into stocks and funds at only one end of the range: the combined rise of stocks and funds, since each alone can't be compared.",
+      "constraints": "{amount} is a positive amount; no full stop."
+    },
+    "ios:Localizable:Stocks and funds together fell %@": {
+      "meaning": "Added to the iPhone Balance sheet's help when an account's holdings were split into stocks and funds at only one end of the range: the combined fall.",
+      "constraints": "%@ is a positive amount."
+    },
+    "ios:Localizable:Stocks and funds together rose %@": {
+      "meaning": "Added to the iPhone Balance sheet's help when an account's holdings were split into stocks and funds at only one end of the range: the combined rise.",
+      "constraints": "%@ is a positive amount."
+    },
+    "*:Investment change": {
+      "meaning": "Title of Balance sheet's card on how tracked investments changed over the range: Start, Money put in, Gain, End.",
+      "constraints": "Card title."
+    },
+    "*:From Balance sheet": {
+      "meaning": "Where the Performance view was opened from: Balance sheet's Investment change card (desktop dialog line; Android page subtitle; iPhone origin).",
+      "constraints": "\"Balance sheet\" is the report's name."
+    },
+    "android:inspect_from_net_worth": {
+      "meaning": "Subtitle of the Performance page opened from the Net worth report.",
+      "constraints": "\"Net worth\" is the report's name."
+    },
+    "android:holdings_cost_label": {
+      "meaning": "Label before a holding's cost in its details (\"Cost $1,200\"); with \"—\" and the cost-incomplete note when no cost is known.",
+      "constraints": "Noun: what was paid."
+    },
+    "android:holdings_share_label": {
+      "meaning": "Row title in a holding's details: its share of a whole, as a percentage, with the whole named under it (\"Positive balances $12,000\").",
+      "constraints": "Noun (a portion), not the verb \"share\"."
+    },
+    "android:inspect_details": {
+      "meaning": "Added with translations by the reports work, but no Kotlin code uses it.",
+      "constraints": "Nothing shows it."
+    },
+    "*:Type": {
+      "meaning": "Tab of the holdings allocation switch: group by instrument type (ETF, common stock…), between By kind and By currency.",
+      "constraints": "Tab label; noun."
+    },
+    "android:report_end": {
+      "meaning": "Last row of Balance sheet's Investment change card: the investments' value at the end of the range, after Start, Money put in and Gain.",
+      "constraints": "Noun (the end value), not the verb."
+    },
+    "android:report_cash_covers": {
+      "meaning": "Footnote under the Cash card: how many whole months of average monthly budget spending the budget's cash would cover.",
+      "constraints": "Plural on the month count."
+    },
+    "android:report_cash_covers_part": {
+      "meaning": "As report_cash_covers, for a count with a decimal (\"2.4\"): the form a fraction takes.",
+      "constraints": "%1$s is a decimal number."
+    },
+    "android:report_account_on_date": {
+      "meaning": "An account and a date in a list: \"Trading (08/03/2026)\", inside report_change_first_tracked.",
+      "constraints": "Kept on one line."
+    },
+    "android:report_change_ledger": {
+      "meaning": "Footnote under the Investment change card: how much those accounts' balances in the statement changed, and how far that is from this card's change.",
+      "constraints": "%1$s and %2$s are signed amounts."
+    },
+    "android:report_cost_incomplete": {
+      "meaning": "Note in a holding's details when an account holding it doesn't report what it paid: why cost, gain and return aren't shown.",
+      "constraints": "Desktop and iPhone say this in their own words (see the decisions)."
+    },
+    "android:report_costs_only": {
+      "meaning": "Row note in investment income for an account whose statement reports no dividends or interest, only trading costs.",
+      "constraints": "Short note."
+    },
+    "android:report_share_of_group": {
+      "meaning": "An investment type's share of its parent kind: \"80% of Funds\". %1$s is a percentage, %2$s a kind's name.",
+      "constraints": "Same as desktop \"{share} of {parent}\"."
+    },
+    "ios:Localizable:What it cost isn't known for every account holding it, so its gain and return aren't shown.": {
+      "meaning": "A muted row in a holding's details on iPhone when an account holding it doesn't report what it cost.",
+      "constraints": "Desktop and Android say this in their own words (see the decisions)."
+    },
+    "ios:Localizable:Cost": {
+      "meaning": "Row title in a holding's details: what the holding cost.",
+      "constraints": "Noun."
+    },
+    "ios:Localizable:Cost %@": {
+      "meaning": "Part of a holding's per-account note: \"Cost $1,200\".",
+      "constraints": "%@ is an amount."
+    },
+    "ios:Localizable:Gain %@": {
+      "meaning": "Part of an account's or holding's note in Net worth and Performance: \"Start $10,000 · Money put in +$500 · Gain +$300\".",
+      "constraints": "%@ is a signed amount."
+    },
+    "ios:Localizable:Money put in %@": {
+      "meaning": "Part of the same note: the money added to the account in the period.",
+      "constraints": "%@ is a signed amount."
+    },
+    "ios:Localizable:Start %@": {
+      "meaning": "Part of the same note: the account's value at the start of the period.",
+      "constraints": "%@ is an amount."
+    },
+    "ios:Localizable:Tax withheld %@": {
+      "meaning": "Subtitle of a dividend payment's row: the tax withheld from it.",
+      "constraints": "%@ is a signed amount."
+    },
+    "ios:Localizable:Next day": {
+      "meaning": "VoiceOver name of the right arrow when a report chart's points are days: picks the next day. \"Next month\" is used when they are months.",
+      "constraints": "Screen-reader label."
+    },
+    "ios:Localizable:Previous day": {
+      "meaning": "VoiceOver name of the left arrow when a report chart's points are days: picks the previous day.",
+      "constraints": "Screen-reader label."
+    },
+    "ios:Localizable:Starting value": {
+      "meaning": "First row of a chosen month's Net worth breakdown on iPhone: net worth at the start of the month, before From markets and Everything else.",
+      "constraints": "Desktop and Android call the same row \"Start\" (see the decisions)."
+    },
+    "ios:Localizable:reports.shareOfGroup": {
+      "meaning": "An investment type's share of its parent kind: \"80% of Funds\".",
+      "constraints": "First %@ is a percentage, second a kind's name."
+    },
+    "ios:Localizable:reports.age.change": {
+      "meaning": "How many days the cash age moved since the month before: \"Change +3\".",
+      "constraints": "%@ is a signed whole number of days."
+    },
+    "ios:Localizable:${show}": {
+      "meaning": "The widget's configuration summary when nothing else is chosen: only the Show parameter's value (an App Intents parameterSummary, written by the system from metadata).",
+      "constraints": "Preserve the literal ${show} as translated in every locale."
+    },
+    "ios:Localizable:${show} ${categories}": {
+      "meaning": "The widget's configuration summary: the Show parameter's value, then the chosen categories (App Intents parameterSummary).",
+      "constraints": "Preserve the literal ${show} ${categories} as translated in every locale."
+    },
+    "ios:Localizable:${show} ${group}": {
+      "meaning": "The widget's configuration summary: the Show parameter's value, then the chosen category group (App Intents parameterSummary).",
+      "constraints": "Preserve the literal ${show} ${group} as translated in every locale."
+    },
+    "ios:Localizable:%lld already imported": {
+      "meaning": "Part of a bank file's review summary (\"120 rows, 4 already imported, 3 renamed by your payee rules\"): rows found to be imported before.",
+      "constraints": "Plural on the count; one of the 13 existing entries whose English gained plural forms in this range."
+    },
+    "ios:Localizable:%lld budget, %lld credit, %lld tracking": {
+      "meaning": "How many accounts of each kind a budget has: budget (cash) accounts, credit accounts and tracking accounts (\"4 budget, 1 credit, 2 tracking\").",
+      "constraints": "Three counts, each with its own plural; the words are account kinds."
+    },
+    "ios:Localizable:%lld of %lld requests used today": {
+      "meaning": "A bank connection's daily allowance: requests made today out of the provider's daily limit.",
+      "constraints": "Plural on the limit."
+    },
+    "ios:Localizable:%lld renamed by your payee rules": {
+      "meaning": "Part of a bank file's review summary: rows whose payee a payee rule renamed.",
+      "constraints": "Plural on the count."
+    },
+    "ios:Localizable:%lld selected": {
+      "meaning": "How many items are selected while choosing categories or transactions (\"3 selected\").",
+      "constraints": "Plural on the count; short."
+    },
+    "ios:Localizable:%lld · %lld paused": {
+      "meaning": "Scheduled transactions count: active ones, then how many are paused (\"12 · 2 paused\").",
+      "constraints": "Plural on the paused count."
+    },
+    "ios:Localizable:Checked %lld category months against YNAB's plan: every amount matches.": {
+      "meaning": "After a YNAB import: how many category-months were compared with YNAB's assigned amounts, all matching.",
+      "constraints": "Plural on the count; YNAB stays in Latin letters."
+    },
+    "ios:Localizable:Enter all %lld due": {
+      "meaning": "Button on Scheduled: enter every scheduled transaction that's due now (\"Enter all 3 due\"); one due uses \"Enter the one that's due\".",
+      "constraints": "Plural on the count; button label."
+    },
+    "ios:Localizable:Entered the %lld schedules that were due.": {
+      "meaning": "Toast after entering every due scheduled transaction at once.",
+      "constraints": "Plural on the count; one uses \"Entered %@.\"."
+    },
+    "ios:Localizable:Through %@ · %lld of %lld requests today": {
+      "meaning": "Footer of a bank connection's Downloaded activity: the date activity was downloaded through, then today's requests out of the daily limit.",
+      "constraints": "%@ is a date; plural on the limit."
+    },
+    "ios:Localizable:Only the first 200 of %lld selected transactions are attached.": {
+      "meaning": "Assistant note when more than 200 transactions were selected to attach: only the first 200 go with the question.",
+      "constraints": "Plural on the count (always over 200)."
+    },
+    "ios:Localizable:%lld of %lld tasks done": {
+      "meaning": "A Learn lesson row's detail: how many of its practice tasks are done.",
+      "constraints": "Plural on the total."
+    },
+    "ios:Localizable:%lld. %@": {
+      "meaning": "A numbered item in a ranked list: the order a payoff strategy pays debts off in (\"1. Credit card\").",
+      "constraints": "Number, full stop, name; keep the order unless the language numbers differently."
+    },
+    "ios:Localizable:Confirm %@ is paid off?": {
+      "meaning": "Title of the dialog that confirms a loan is paid off and stops its scheduled payment. %@ is the loan account's name.",
+      "constraints": "Question; dialog title."
+    },
+    "ios:Localizable:Opens the loan's register": {
+      "meaning": "VoiceOver hint on the loan's row in a report: opening it shows the loan account's transactions.",
+      "constraints": "Hint: describes the result, no full stop."
+    },
+    "ios:Localizable:Remove the payoff plan?": {
+      "meaning": "Title of the dialog that removes a loan's payoff plan.",
+      "constraints": "Question; dialog title."
+    },
+    "ios:Localizable:Unsaved changes. The plan and the planner below use the saved details until you save.": {
+      "meaning": "Notice on the loan details form while it has unsaved edits: the plan and the planner still use the saved details.",
+      "constraints": "Replaces \"Unsaved changes. The planner below already tries them; Save keeps them.\"."
+    },
+    "ios:Localizable:Budget cash covers %@ months of budget spending.": {
+      "meaning": "Footnote under Balance sheet's Cash card for a count with a decimal (\"2.4\"): how many months of average monthly budget spending the budget's cash would cover.",
+      "constraints": "%@ is a decimal number; the form a fraction takes."
+    },
+    "ios:Localizable:Budget cash covers %lld months of budget spending.": {
+      "meaning": "Footnote under the Cash card for a whole number of months (ten and over): how many months of average monthly budget spending the budget's cash would cover.",
+      "constraints": "Plural on the count."
+    },
+    "ios:Localizable:The accounts' balances changed by %@, a difference of %@.": {
+      "meaning": "Footnote under the iPhone's Investment change rows: how much the tracked accounts' balances changed, and how far that is from the investment change shown.",
+      "constraints": "Both %@ are signed amounts. Desktop and Android word it \"In the statement their balances changed by …\" (see the decisions)."
+    },
+    "desktop:Welcome to UrBudget": {
+      "meaning": "Development only: the heading of the capture harness's first-run view (desktop/src/search/capture.tsx, loaded by search-capture.html, which no build includes), standing in for the first-run page. No shipped screen shows it. Translate it plainly as a welcome heading; the harness should stop wrapping it in t() (reported as a defect).",
+      "constraints": "Not shown in any release build."
+    },
+    "*:Targets": {
+      "meaning": "Request 68: in This month's Targets card (desktop's panel with no category selected; the phones' Unassigned sheet): its title. The card says how much of the month's targets is funded.",
+      "constraints": "Short section title; a noun, plural."
+    },
+    "*:Targets funded": {
+      "meaning": "Request 68: in This month's Targets card (desktop's panel with no category selected; the phones' Unassigned sheet): the progress bar's spoken name (screen readers), read before its value (\"73% funded\").",
+      "constraints": "Accessibility label; a short noun phrase."
+    },
+    "desktop:{met} of {count} funded": {
+      "meaning": "Request 68: in This month's Targets card (desktop's panel with no category selected; the phones' Unassigned sheet): beside the title, how many of the month's targets ({count}) are fully funded ({met}).",
+      "constraints": "Keep both placeholders; short, it sits on the title's line. Read as \"targets funded\": the word targets is in the title."
+    },
+    "android:funding_met": {
+      "meaning": "Request 68: in This month's Targets card (desktop's panel with no category selected; the phones' Unassigned sheet): beside the title, how many of the month's targets ({count}) are fully funded ({met}).",
+      "constraints": "Keep both placeholders; short, it sits on the title's line. Read as \"targets funded\": the word targets is in the title."
+    },
+    "ios:Localizable:%lld of %lld funded": {
+      "meaning": "Request 68: in This month's Targets card (desktop's panel with no category selected; the phones' Unassigned sheet): beside the title, how many of the month's targets ({count}) are fully funded ({met}).",
+      "constraints": "Keep both placeholders; short, it sits on the title's line. Read as \"targets funded\": the word targets is in the title."
+    },
+    "desktop:{percent}% funded": {
+      "meaning": "Request 68: in This month's Targets card (desktop's panel with no category selected; the phones' Unassigned sheet): the progress bar's spoken value, the share of the month's target money that's funded.",
+      "constraints": "Keep the placeholder and the percent sign as the language writes percentages."
+    },
+    "android:funding_percent": {
+      "meaning": "Request 68: in This month's Targets card (desktop's panel with no category selected; the phones' Unassigned sheet): the progress bar's spoken value, the share of the month's target money that's funded.",
+      "constraints": "Keep the placeholder and the percent sign as the language writes percentages."
+    },
+    "ios:Localizable:%lld%% funded": {
+      "meaning": "Request 68: in This month's Targets card (desktop's panel with no category selected; the phones' Unassigned sheet): the progress bar's spoken value, the share of the month's target money that's funded.",
+      "constraints": "Keep the placeholder and the percent sign as the language writes percentages."
+    },
+    "*:still needed this month": {
+      "meaning": "Request 68: in This month's Targets card (desktop's panel with no category selected; the phones' Unassigned sheet): the line under the amount the month's targets still need, shown large just above it (\"$400.00\" / \"still needed this month\").",
+      "constraints": "Lower case: it continues the amount above it. Keep it short; it sits beside the Fund targets button."
+    },
+    "desktop:Unassigned covers {amount} of it.": {
+      "meaning": "Request 68: in This month's Targets card (desktop's panel with no category selected; the phones' Unassigned sheet): under what's still needed, when Unassigned has less than that: how much of it Fund targets would assign. \"it\" is the amount still needed.",
+      "constraints": "Keep the placeholder (an amount). Unassigned is the app's name for money not yet given to a category: use the catalog's word for it."
+    },
+    "android:funding_covers": {
+      "meaning": "Request 68: in This month's Targets card (desktop's panel with no category selected; the phones' Unassigned sheet): under what's still needed, when Unassigned has less than that: how much of it Fund targets would assign. \"it\" is the amount still needed.",
+      "constraints": "Keep the placeholder (an amount). Unassigned is the app's name for money not yet given to a category: use the catalog's word for it."
+    },
+    "ios:Localizable:Unassigned covers %@ of it.": {
+      "meaning": "Request 68: in This month's Targets card (desktop's panel with no category selected; the phones' Unassigned sheet): under what's still needed, when Unassigned has less than that: how much of it Fund targets would assign. \"it\" is the amount still needed.",
+      "constraints": "Keep the placeholder (an amount). Unassigned is the app's name for money not yet given to a category: use the catalog's word for it."
+    },
+    "*:Unassigned has nothing left to fund them. Move money from a category that has more than it needs.": {
+      "meaning": "Request 68: in This month's Targets card (desktop's panel with no category selected; the phones' Unassigned sheet): under what's still needed, when Unassigned has no money for it (Fund targets is then disabled). \"them\" is the targets.",
+      "constraints": "Two sentences; Unassigned as the catalog names it."
+    },
+    "desktop:Includes {amount} overspent in {count} categories.": {
+      "meaning": "Request 68: in This month's Targets card (desktop's panel with no category selected; the phones' Unassigned sheet): under what's still needed, in red: how much of it is overspending, and in how many categories. A Show button beside it lists those categories.",
+      "constraints": "Plural on the count; keep both placeholders."
+    },
+    "android:funding_overspent": {
+      "meaning": "Request 68: in This month's Targets card (desktop's panel with no category selected; the phones' Unassigned sheet): under what's still needed, in red: how much of it is overspending, and in how many categories. A Show button beside it lists those categories.",
+      "constraints": "Plural on the count; keep both placeholders."
+    },
+    "ios:Localizable:Includes %@ overspent in %lld categories.": {
+      "meaning": "Request 68: in This month's Targets card (desktop's panel with no category selected; the phones' Unassigned sheet): under what's still needed, in red: how much of it is overspending, and in how many categories. A Show button beside it lists those categories.",
+      "constraints": "Plural on the count; keep both placeholders."
+    },
+    "*:No targets yet. Give a category a target, and this shows how much of the month's targets is funded.": {
+      "meaning": "Request 68: in This month's Targets card (desktop's panel with no category selected; the phones' Unassigned sheet): instead of the figures, when no category has a target. \"this\" is the card.",
+      "constraints": "Two sentences."
+    },
+    "desktop:{count} categories have {amount} more than needed.": {
+      "meaning": "Request 68: in This month's Targets card (desktop's panel with no category selected; the phones' Unassigned sheet): how many categories hold more than their targets need this month, and how much in all (the amount in bold). Show lists them; Return to Unassigned opens Reduce overfunding.",
+      "constraints": "Plural on the count; keep both placeholders."
+    },
+    "android:funding_extra": {
+      "meaning": "Request 68: in This month's Targets card (desktop's panel with no category selected; the phones' Unassigned sheet): how many categories hold more than their targets need this month, and how much in all (the amount in bold). Show lists them; Return to Unassigned opens Reduce overfunding.",
+      "constraints": "Plural on the count; keep both placeholders."
+    },
+    "ios:Localizable:%lld categories have %@ more than needed.": {
+      "meaning": "Request 68: in This month's Targets card (desktop's panel with no category selected; the phones' Unassigned sheet): how many categories hold more than their targets need this month, and how much in all (the amount in bold). Show lists them; Return to Unassigned opens Reduce overfunding.",
+      "constraints": "Plural on the count; keep both placeholders."
+    },
+    "*:Return to Unassigned": {
+      "meaning": "Request 68: in This month's Targets card (desktop's panel with no category selected; the phones' Unassigned sheet): a button beside the line about money held beyond targets; it opens Reduce overfunding, which gives that money back to Unassigned after showing each change.",
+      "constraints": "Short button text; a verb phrase. Unassigned as the catalog names it."
+    },
+    "*:More ways to assign": {
+      "meaning": "Request 68: the heading of a fold in This month (desktop) and the Unassigned sheet (phones) holding Quick assign's other options: repeat past months, and clean-ups.",
+      "constraints": "Short heading; it opens and closes the fold."
+    },
+    "*:How Available adds up": {
+      "meaning": "Request 68: the heading of a fold in This month (desktop) and the Unassigned sheet (phones) with the month's sum: carried over, assigned and activity, which make Available. Closed, it shows Available's amount beside it. On desktop it also names that list for screen readers.",
+      "constraints": "Short heading. Available is the budget's column name: use the catalog's word."
+    },
+    "*:Each option shows its changes before anything is assigned.": {
+      "meaning": "Request 68: the first line inside More ways to assign on the phones: choosing an option shows every change first, and nothing changes until it's applied.",
+      "constraints": "One sentence."
+    },
+    "desktop:Each option shows its changes before anything is assigned. Select categories to use them for just those.": {
+      "meaning": "Request 68: the first line inside More ways to assign on desktop: choosing an option shows every change first; selecting categories in the budget gives these options for just those.",
+      "constraints": "Two sentences."
+    },
+    "desktop:{amount} to categories": {
+      "meaning": "Request 68: under a Quick assign option's name, what it would do: the amount (in bold) it would assign from Unassigned to categories.",
+      "constraints": "Keep the placeholder; short. Its pair says the amount goes back to Unassigned."
+    },
+    "android:quick_to_categories": {
+      "meaning": "Request 68: under a Quick assign option's name, what it would do: the amount (in bold) it would assign from Unassigned to categories.",
+      "constraints": "Keep the placeholder; short. Its pair says the amount goes back to Unassigned."
+    },
+    "ios:Localizable:%@ to categories": {
+      "meaning": "Request 68: under a Quick assign option's name, what it would do: the amount (in bold) it would assign from Unassigned to categories.",
+      "constraints": "Keep the placeholder; short. Its pair says the amount goes back to Unassigned."
+    },
+    "desktop:{amount} back to Unassigned": {
+      "meaning": "Request 68: under a Quick assign option's name, what it would do: the amount (in bold) it would take from categories and give back to Unassigned.",
+      "constraints": "Keep the placeholder; short. Unassigned as the catalog names it."
+    },
+    "android:quick_back_to_unassigned": {
+      "meaning": "Request 68: under a Quick assign option's name, what it would do: the amount (in bold) it would take from categories and give back to Unassigned.",
+      "constraints": "Keep the placeholder; short. Unassigned as the catalog names it."
+    },
+    "ios:Localizable:%@ back to Unassigned": {
+      "meaning": "Request 68: under a Quick assign option's name, what it would do: the amount (in bold) it would take from categories and give back to Unassigned.",
+      "constraints": "Keep the placeholder; short. Unassigned as the catalog names it."
+    },
+    "desktop:{amount} more than needed": {
+      "meaning": "Request 69: under a budget category's name (and in its details), when it holds more this month than its target needs: the amount Reduce overfunding would give back to Unassigned. Information, not a warning.",
+      "constraints": "Keep the placeholder (an amount, in bold on desktop); short, it shares a line with the category's name on desktop."
+    },
+    "android:category_more_than_needed": {
+      "meaning": "Request 69: under a budget category's name (and in its details), when it holds more this month than its target needs: the amount Reduce overfunding would give back to Unassigned. Information, not a warning.",
+      "constraints": "Keep the placeholder (an amount, in bold on desktop); short, it shares a line with the category's name on desktop."
+    },
+    "ios:Localizable:%@ more than needed": {
+      "meaning": "Request 69: under a budget category's name (and in its details), when it holds more this month than its target needs: the amount Reduce overfunding would give back to Unassigned. Information, not a warning.",
+      "constraints": "Keep the placeholder (an amount, in bold on desktop); short, it shares a line with the category's name on desktop."
+    },
+    "desktop:Amounts are hidden on this device.": {
+      "meaning": "Request 64: the message that appears after amounts are hidden (from the page menu or Settings), with Show amounts beside it to show them again. The setting is kept on this device only.",
+      "constraints": "One sentence; a short toast."
+    },
+    "android:privacy_amounts_hidden_toast": {
+      "meaning": "Request 64: the message that appears after amounts are hidden (from the page menu or Settings), with Show amounts beside it to show them again. The setting is kept on this device only.",
+      "constraints": "One sentence; a short toast."
+    },
+    "ios:Localizable:Amounts are hidden on this device.": {
+      "meaning": "Request 64: the message that appears after amounts are hidden (from the page menu or Settings), with Show amounts beside it to show them again. The setting is kept on this device only.",
+      "constraints": "One sentence; a short toast."
+    },
+    "desktop:A card's payment category follows the card.": {
+      "meaning": "Category Plan page (Request 72): a category's months over a chosen period, later months planned from its target.",
+      "constraints": "Shown instead of the target line for a credit card's payment category, which can't be planned."
+    },
+    "desktop:A one-off adds to a target that asks for an amount each month.": {
+      "meaning": "Category Plan page (Request 72): a category's months over a chosen period, later months planned from its target.",
+      "constraints": "Inline error: a one-off can only be added to a target that asks for an amount each month."
+    },
+    "desktop:Add a one-off": {
+      "meaning": "Category Plan page (Request 72): a category's months over a chosen period, later months planned from its target.",
+      "constraints": "Button: raise one month's target by an amount, then back the month after."
+    },
+    "desktop:Back to the budget": {
+      "meaning": "Category Plan page (Request 72): a category's months over a chosen period, later months planned from its target.",
+      "constraints": "Close button's label: leave the planner for the budget table."
+    },
+    "desktop:Balance {amount}": {
+      "meaning": "Budget calendar's day-by-day view of one month (Request 73).",
+      "constraints": "The projected balance of the budget accounts at the end of the day; keep very short."
+    },
+    "desktop:Bill": {
+      "meaning": "Budget calendar's day-by-day view of one month (Request 73).",
+      "constraints": "An expected bill from a target on its due day, when its category has no name to show; keep very short."
+    },
+    "desktop:Bill from its target": {
+      "meaning": "Category Plan page (Request 72): a category's months over a chosen period, later months planned from its target.",
+      "constraints": "Kind of expected spending: a bill a target expects on its due date."
+    },
+    "desktop:Budget calendar": {
+      "meaning": "Budget calendar (Request 73): every category's months as coloured squares.",
+      "constraints": "The page's title, and the back link from a category's plan."
+    },
+    "desktop:Change the target from a month": {
+      "meaning": "Category Plan page (Request 72): a category's months over a chosen period, later months planned from its target.",
+      "constraints": "Button: change the target's amount from a chosen month on."
+    },
+    "desktop:Changes ahead": {
+      "meaning": "Category Plan page (Request 72): a category's months over a chosen period, later months planned from its target.",
+      "constraints": "Heading over the target's saved changes from later months (same as in the target editor)."
+    },
+    "desktop:Choose a month after {month}.": {
+      "meaning": "Category Plan page (Request 72): a category's months over a chosen period, later months planned from its target.",
+      "constraints": "Inline error: changes start after the current month; {month} is the current month and year."
+    },
+    "desktop:Enter an amount.": {
+      "meaning": "Category Plan page (Request 72): a category's months over a chosen period, later months planned from its target.",
+      "constraints": "Inline error when the amount field is empty or not a number."
+    },
+    "desktop:Every category's targets and money, month by month": {
+      "meaning": "Budget calendar (Request 73): every category's months as coloured squares.",
+      "constraints": "Subtitle of the page and tooltip of its button on the budget toolbar."
+    },
+    "desktop:Everyday spending": {
+      "meaning": "Category Plan page (Request 72): a category's months over a chosen period, later months planned from its target.",
+      "constraints": "Kind of expected spending: the Forecast's everyday spending for a month."
+    },
+    "desktop:Expected from today": {
+      "meaning": "Category Plan page (Request 72): a category's months over a chosen period, later months planned from its target.",
+      "constraints": "Heading over the list of what is expected to be spent from the category from today."
+    },
+    "desktop:Extra in that month": {
+      "meaning": "Category Plan page (Request 72): a category's months over a chosen period, later months planned from its target.",
+      "constraints": "Field label: the amount a one-off adds to that month's target."
+    },
+    "desktop:Figure": {
+      "meaning": "Category Plan page (Request 72): a category's months over a chosen period, later months planned from its target.",
+      "constraints": "Screen-reader-only header of the column naming each row (Target, Assigned, Spending, Available)."
+    },
+    "desktop:From today: what's scheduled, bills from targets, paydays and your budget accounts' balance at the end of each day.": {
+      "meaning": "Budget calendar's day-by-day view of one month (Request 73).",
+      "constraints": "Hint over a current or later month."
+    },
+    "desktop:From {month}: {target}": {
+      "meaning": "Category Plan page (Request 72): a category's months over a chosen period, later months planned from its target.",
+      "constraints": "A target change in the Changes ahead list; {target} is a target described in words."
+    },
+    "desktop:In {month}, Available would be {amount} short.": {
+      "meaning": "Category Plan page (Request 72): a category's months over a chosen period, later months planned from its target. Also in the editor that opens on a month's square or Target cell, while a change is typed: the first later month it would run short with that change.",
+      "constraints": "Notice: the first planned month whose Available goes below zero. 'Available' is the budget column's name."
+    },
+    "desktop:Its kind of target stays the same; the amount changes from that month on.": {
+      "meaning": "Category Plan page (Request 72): a category's months over a chosen period, later months planned from its target.",
+      "constraints": "Hint under the Change the target form."
+    },
+    "desktop:Its target covers everything expected through {month}.": {
+      "meaning": "Category Plan page (Request 72): a category's months over a chosen period, later months planned from its target.",
+      "constraints": "Notice when no planned month goes below zero; {month} is the period's last month."
+    },
+    "desktop:Later months, in italics, are planned: each target funded, with what's scheduled, bills from targets and everyday spending as the Forecast expects them.": {
+      "meaning": "Category Plan page (Request 72): a category's months over a chosen period, later months planned from its target.",
+      "constraints": "Explains the planned months under the table. 'Forecast' is the report's name."
+    },
+    "desktop:Later months: planned from the targets": {
+      "meaning": "Budget calendar (Request 73): every category's months as coloured squares.",
+      "constraints": "Legend entry for the pale squares of later months."
+    },
+    "desktop:Loan payment": {
+      "meaning": "Category Plan page (Request 72): a category's months over a chosen period, later months planned from its target.",
+      "constraints": "Kind of expected spending: a planned loan payment."
+    },
+    "desktop:New target": {
+      "meaning": "Category Plan page (Request 72): a category's months over a chosen period, later months planned from its target.",
+      "constraints": "Field label: the target's amount from the chosen month."
+    },
+    "desktop:No target": {
+      "meaning": "Budget calendar (Request 73): every category's months as coloured squares.",
+      "constraints": "Legend and square state: the category has no target."
+    },
+    "desktop:Not in the budget yet": {
+      "meaning": "Budget calendar (Request 73): every category's months as coloured squares.",
+      "constraints": "A month before the category existed: no figures."
+    },
+    "desktop:Plan {amount} a month from {month}": {
+      "meaning": "Category Plan page (Request 72): a category's months over a chosen period, later months planned from its target.",
+      "constraints": "Button: saves a target change of {amount} each month from {month} (short month name), covering the shortfall."
+    },
+    "desktop:Planned: funded": {
+      "meaning": "Budget calendar (Request 73): every category's months as coloured squares.",
+      "constraints": "Square state of a later month: its target is funded as planned."
+    },
+    "desktop:Raise its target before then to cover it.": {
+      "meaning": "Category Plan page (Request 72): a category's months over a chosen period, later months planned from its target.",
+      "constraints": "Follows the shortfall notice when the target isn't an amount each month, so no one-tap fix is offered."
+    },
+    "desktop:Save change": {
+      "meaning": "Category Plan page (Request 72): a category's months over a chosen period, later months planned from its target.",
+      "constraints": "Button that saves the target change."
+    },
+    "desktop:Show {month} day by day": {
+      "meaning": "Budget calendar (Request 73): every category's months as coloured squares.",
+      "constraints": "Tooltip of a month heading: opens that month's day-by-day view."
+    },
+    "desktop:Spent {amount}": {
+      "meaning": "Budget calendar's day-by-day view of one month (Request 73).",
+      "constraints": "What was spent on a past day; keep very short."
+    },
+    "desktop:Target now: {target}": {
+      "meaning": "Category Plan page (Request 72): a category's months over a chosen period, later months planned from its target.",
+      "constraints": "The target in force this month, in words (e.g. '$150.00 each month')."
+    },
+    "desktop:That month's target goes up by this much, and back the month after.": {
+      "meaning": "Category Plan page (Request 72): a category's months over a chosen period, later months planned from its target.",
+      "constraints": "Hint under the one-off form."
+    },
+    "desktop:The target changes from this month": {
+      "meaning": "Category Plan page (Request 72): a category's months over a chosen period, later months planned from its target.",
+      "constraints": "Tooltip and label of the dot on a month where a target change starts."
+    },
+    "desktop:This category has no target. Give it one to plan its months.": {
+      "meaning": "Category Plan page (Request 72): a category's months over a chosen period, later months planned from its target.",
+      "constraints": "Shown for a category with no target."
+    },
+    "desktop:Through": {
+      "meaning": "Category Plan page (Request 72): a category's months over a chosen period, later months planned from its target.",
+      "constraints": "Field label: the period's last month (the first is 'From')."
+    },
+    "desktop:What was spent each day.": {
+      "meaning": "Budget calendar's day-by-day view of one month (Request 73).",
+      "constraints": "Hint over a past month."
+    },
+    "desktop:{amount} more a month from {from} covers it.": {
+      "meaning": "Category Plan page (Request 72): a category's months over a chosen period, later months planned from its target.",
+      "constraints": "Follows the shortfall notice; {from} is the first planned month."
+    },
+    "desktop:{month} day by day": {
+      "meaning": "Budget calendar's day-by-day view of one month (Request 73).",
+      "constraints": "Heading of the day-by-day view of a month."
+    },
+    "desktop:{name}, {month}: {state}.": {
+      "meaning": "Budget calendar (Request 73): every category's months as coloured squares.",
+      "constraints": "Screen-reader label and tooltip of a square with no figures; {state} is one of the square states."
+    },
+    "desktop:{name}, {month}: {state}. Available {amount}.": {
+      "meaning": "Budget calendar (Request 73): every category's months as coloured squares.",
+      "constraints": "Screen-reader label and tooltip of a square; {state} is one of the square states."
+    },
+    "desktop:{name}: plan": {
+      "meaning": "Category Plan page (Request 72): a category's months over a chosen period, later months planned from its target.",
+      "constraints": "Page title; {name} is the category's name."
+    },
+    "desktop:Calendar": {
+      "meaning": "Budget calendar (Request 73): every category's months as coloured squares.",
+      "constraints": "Button on the budget page's toolbar that opens the Budget calendar."
+    },
+    "desktop:Added {amount} to the target for {name} in {month}.": {
+      "meaning": "Category Plan page (Request 72): a category's months over a chosen period, later months planned from its target.",
+      "constraints": "Toast after a one-off is saved, with Undo. {name} is a category, {month} a month and year."
+    },
+    "desktop:Each month": {
+      "meaning": "Category Plan page (Request 72): in the Expected from today list, the date column of everyday spending planned the same each month.",
+      "constraints": "Short; sits where a date would."
+    },
+    "desktop:{amount}, was {was}": {
+      "meaning": "Budget calendar (Request 73): hover text on a total at the bottom that the changes not applied yet move: the new total, then the saved one.",
+      "constraints": "Both are money amounts."
+    },
+    "desktop:{name}, {month}: {state}. Target {target}, assigned {assigned}, spending {spending}, Available {available}.": {
+      "meaning": "Budget calendar (Request 73): what a screen reader says for one category's square in one month, and its hover text. {state} is a phrase such as \"Planned: funded\".",
+      "constraints": "\"Available\" is the budget's Available column: keep the app's word."
+    },
+    "desktop:Balance at the end": {
+      "meaning": "Budget calendar's day view (Request 73), a month day by day: figure for the budget accounts' balance on the month's last day, as the Forecast expects it.",
+      "constraints": "Figure label: short."
+    },
+    "desktop:In {amount}": {
+      "meaning": "Budget calendar's day view (Request 73), a month day by day: inside a day's box, money that came into the budget accounts that day.",
+      "constraints": "Very short: a small chip."
+    },
+    "desktop:In so far": {
+      "meaning": "Budget calendar's day view (Request 73), a month day by day: figure for money that came into the budget accounts this month before today.",
+      "constraints": "Figure label: short."
+    },
+    "desktop:No category has a target in this period.": {
+      "meaning": "Budget calendar (Request 73): shown in place of the table when the \"With targets\" filter leaves nothing."
+    },
+    "desktop:Out {amount}": {
+      "meaning": "Budget calendar's day view (Request 73), a month day by day: inside a day's box, money that went out of the budget accounts that day.",
+      "constraints": "Very short: a small chip."
+    },
+    "desktop:Out so far": {
+      "meaning": "Budget calendar's day view (Request 73), a month day by day: figure for money that went out of the budget accounts this month before today.",
+      "constraints": "Figure label: short."
+    },
+    "desktop:Each square shows the month's target.": {
+      "meaning": "Budget calendar (Request 73): the line under the switch 'Show in each square', when Target is picked: every square in the grid shows that category's target for that month (what it asks to have set aside)."
+    },
+    "desktop:Each square shows Available at the end of the month.": {
+      "meaning": "Budget calendar (Request 73): the line under the switch 'Show in each square', when Available is picked: every square shows the category's Available (what's left in it) at the end of that month."
+    },
+    "desktop:Each square shows what's assigned in the month.": {
+      "meaning": "Budget calendar (Request 73): the line under the switch 'Show in each square', when Assigned is picked: every square shows what's assigned to the category in that month (for later months, what the plan assigns)."
+    },
+    "desktop:Each square shows the spending in the month.": {
+      "meaning": "Budget calendar (Request 73): the line under the switch 'Show in each square', when Spending is picked: every square shows the category's spending in that month."
+    },
+    "desktop:Each square shows only how the month stands, by its colour.": {
+      "meaning": "Budget calendar (Request 73): the line under the switch 'Show in each square', when Status is picked: the squares show no figures, only a colour saying how the month stands (funded, short, overspent…), as the key under the grid explains."
+    },
+    "desktop:Rest of {month}": {
+      "meaning": "A category's Plan page (Request 73), the list \"Expected from today\": the row for the everyday spending the plan expects in what's left of the current month, before the row \"Each month\" for the months after it. {month} is the month and year, e.g. \"December 2026\"."
+    },
+    "desktop:Show in each square": {
+      "meaning": "Budget calendar (Request 73): small label shown over the tabs that choose what each square shows (Target, Available, Assigned, Spending, Status), and their accessible name."
+    },
+    "desktop:Status": {
+      "meaning": "Budget calendar (Request 73): tab that shows each month's state as a coloured square (funded, short, overspent, more than needed, no target) rather than a figure.",
+      "constraints": "Tab: one word."
+    },
+    "desktop:What came in and went out each day.": {
+      "meaning": "Budget calendar's day view (Request 73), a month day by day: line above the days of a month that's over: it shows only what happened."
+    },
+    "desktop:With targets": {
+      "meaning": "Budget calendar (Request 73): filter tab that shows only categories with a target.",
+      "constraints": "Tab: short; a count follows it."
+    },
+    "desktop:Your budget accounts' balance would be below zero on {count} days.": {
+      "meaning": "Budget calendar's day view (Request 73), a month day by day: warning above the days when the expected end-of-day balance goes below zero on some days.",
+      "constraints": "Plural by {count}."
+    },
+    "desktop:{amount} more a month from {from} through {month}, then back.": {
+      "meaning": "Category Plan page (Request 72), \"Save up for something\": what saving up the cost by the month it's needed takes: an extra amount on the target each month, then the target goes back to what it was.",
+      "constraints": "{from} and {month} are short month names."
+    },
+    "desktop:{change} with the changes": {
+      "meaning": "Category Plan page (Request 72): under a figure, how much the changes not applied yet would move it, with its sign (\"+$300.00 with the changes\").",
+      "constraints": "Short; sits under a figure."
+    },
+    "desktop:A card's payment category follows the card, so it can't be planned here.": {
+      "meaning": "Category Plan page (Request 72): shown for a credit card's payment category, whose money is set by the card's spending, not a target."
+    },
+    "desktop:Available at the end": {
+      "meaning": "Category Plan page (Request 72): figure for Available in the period's last month, as planned.",
+      "constraints": "\"Available\" is the budget column's name. Figure label: short."
+    },
+    "desktop:Available at the end of each month, with the month's target as a line": {
+      "meaning": "Category Plan page (Request 72): accessible name of the chart: a column per month for Available and a dashed line for the target."
+    },
+    "desktop:Available each month": {
+      "meaning": "Category Plan page (Request 72): heading of the chart of Available month by month.",
+      "constraints": "Short heading."
+    },
+    "desktop:Cover it, {from} to {month}": {
+      "meaning": "Category Plan page (Request 72): button on a warning that Available would run short in {month}: raises the target from {from} through {month} by enough to cover it, then it goes back. A change not applied yet.",
+      "constraints": "Button: short. Month names."
+    },
+    "desktop:Follows the card": {
+      "meaning": "Category Plan page (Request 72): in place of a target for a credit card's payment category.",
+      "constraints": "Short."
+    },
+    "desktop:From {month} on": {
+      "meaning": "Category Plan page (Request 72), a month's target editor: choice that changes the target from that month onwards (not only that month).",
+      "constraints": "Radio choice: short. Short month name."
+    },
+    "desktop:Lowest Available": {
+      "meaning": "Category Plan page (Request 72): figure for the lowest Available in the planned months, when there are none to name a month.",
+      "constraints": "Figure label: short."
+    },
+    "desktop:Lowest Available: {month}": {
+      "meaning": "Category Plan page (Request 72): figure for the lowest Available in the planned months, with its month.",
+      "constraints": "Figure label: short. Short month name."
+    },
+    "desktop:Needed by": {
+      "meaning": "Category Plan page (Request 72), \"Save up for something\": the month the money is needed.",
+      "constraints": "Field label: short."
+    },
+    "desktop:Not applied": {
+      "meaning": "Category Plan page (Request 72): small tag on a target change in Changes ahead that's a draft, not saved until Apply.",
+      "constraints": "Tag: one or two words."
+    },
+    "desktop:Raise it from {from} on": {
+      "meaning": "Category Plan page (Request 72): button on a warning that Available would run short: raises the target from {from} onwards, for good. A change not applied yet.",
+      "constraints": "Button: short. Month name."
+    },
+    "desktop:Remove this month's change": {
+      "meaning": "Category Plan page (Request 72), a month's target editor: removes the target change that starts that month.",
+      "constraints": "Link: short."
+    },
+    "desktop:Save up for something": {
+      "meaning": "Category Plan page (Request 72): tool that spreads a cost over the months until it's needed, as extra on the target.",
+      "constraints": "Button: short."
+    },
+    "desktop:Select a later month to change it": {
+      "meaning": "Category Plan page (Request 72): hint under the table's Target row: a later month's target is a button that opens its editor.",
+      "constraints": "Short hint."
+    },
+    "desktop:Spread over the months until then, and back after.": {
+      "meaning": "Category Plan page (Request 72), \"Save up for something\": how the cost is set aside, before an amount is typed."
+    },
+    "desktop:Target for {month}": {
+      "meaning": "Category Plan page (Request 72): title of a month's target editor.",
+      "constraints": "Month name."
+    },
+    "desktop:Target for {month}: {amount}. Change it": {
+      "meaning": "Category Plan page (Request 72): accessible name of a later month's target figure, a button that opens its editor."
+    },
+    "desktop:Target now": {
+      "meaning": "Category Plan page (Request 72): figure for this month's target, in words (\"$1,800.00 each month\").",
+      "constraints": "Figure label: short."
+    },
+    "desktop:Was {amount}": {
+      "meaning": "Category Plan page (Request 72): hover text on a figure the changes not applied yet move: the saved figure.",
+      "constraints": "Short."
+    },
+    "desktop:What it costs": {
+      "meaning": "Category Plan page (Request 72), \"Save up for something\": the amount to save.",
+      "constraints": "Field label: short."
+    },
+    "desktop:Which months": {
+      "meaning": "Category Plan page (Request 72), a month's target editor: the label of the choice between that month only and from that month on.",
+      "constraints": "Short."
+    },
+    "desktop:Last 3 months and the next 12": {
+      "meaning": "Plan page and Budget calendar (Requests 72, 73): a choice of period: three months back to twelve ahead (no earlier than the budget began).",
+      "constraints": "Menu item: short."
+    },
+    "desktop:Next 12 months": {
+      "meaning": "Plan page and Budget calendar (Requests 72, 73): a choice of period.",
+      "constraints": "Menu item: short."
+    },
+    "desktop:This year": {
+      "meaning": "Plan page and Budget calendar (Requests 72, 73): a choice of period: January to December of this year.",
+      "constraints": "Menu item: short."
+    },
+    "desktop:{count} changes not applied yet": {
+      "meaning": "Plan page and Budget calendar (Requests 72, 73): heading of the bar at the bottom while there are drafted changes; Apply saves them all as one step.",
+      "constraints": "Plural by {count}."
+    },
+    "desktop:{count} changes to the plan aren't applied yet.": {
+      "meaning": "Plan page and Budget calendar (Requests 72, 73): dialog asked when leaving with changes not saved.",
+      "constraints": "Plural by {count}."
+    },
+    "desktop:Applied the plan's changes to {count} categories.": {
+      "meaning": "Plan page and Budget calendar (Requests 72, 73): message after Apply saved changes to several categories, with Undo.",
+      "constraints": "Plural by {count}."
+    },
+    "desktop:Applied the plan's changes to {name}.": {
+      "meaning": "Plan page and Budget calendar (Requests 72, 73): message after Apply saved changes to one category, with Undo."
+    },
+    "desktop:Apply your changes?": {
+      "meaning": "Plan page and Budget calendar (Requests 72, 73): title of the dialog asked when leaving with changes not saved.",
+      "constraints": "Dialog title."
+    },
+    "desktop:Changes not applied yet": {
+      "meaning": "Plan page and Budget calendar (Requests 72, 73): accessible name of the bar at the bottom that lists the drafted changes."
+    },
+    "desktop:Keep planning": {
+      "meaning": "Plan page and Budget calendar (Requests 72, 73): dialog button that stays on the page with the changes.",
+      "constraints": "Button: short."
+    },
+    "desktop:Months you chose": {
+      "meaning": "Plan page and Budget calendar (Requests 72, 73): shown in the period menu after the months were typed by hand.",
+      "constraints": "Menu item: short."
+    },
+    "desktop:Next category": {
+      "meaning": "Category Plan page (Request 72): button that opens the next category's Plan page."
+    },
+    "desktop:Plan for {name}": {
+      "meaning": "Category Plan page (Request 72): the page's title.",
+      "constraints": "Title."
+    },
+    "desktop:Previous category": {
+      "meaning": "Category Plan page (Request 72): button that opens the previous category's Plan page."
+    },
+    "desktop:Take back the last change": {
+      "meaning": "Plan page and Budget calendar (Requests 72, 73): hover text on \"Take back the last one\"."
+    },
+    "desktop:Take back the last one": {
+      "meaning": "Plan page and Budget calendar (Requests 72, 73): button in the bar that drops the last drafted change (one step: a cover can be several target changes).",
+      "constraints": "Button: short."
+    },
+    "desktop:This can't be applied: {reason}": {
+      "meaning": "Plan page and Budget calendar (Requests 72, 73): in the bar when the engine refuses the drafted changes; {reason} is its message."
+    },
+    "desktop:Show overspent categories": {
+      "meaning": "This month's Targets card (Request 68): the accessible name of the \"Show\" link after \"Includes {amount} overspent in {count} categories.\"; it shows the budget's Overspent filter tab. Read aloud by screen readers only."
+    },
+    "desktop:Show categories": {
+      "meaning": "Which categories a list shows. Budget page: accessible name of its filter tabs. Budget calendar (Request 73): also a small label shown over the tabs that choose which categories are listed (All, With targets, Needs attention)."
+    },
+    "desktop:Show categories with more than needed": {
+      "meaning": "This month's Targets card (Request 68): the accessible name of the \"Show\" link after \"{count} categories have {amount} more than needed.\"; it shows the budget's Overfunded filter tab. Read aloud by screen readers only."
+    },
+    "desktop:No matches with these filters.": {
+      "meaning": "Search UrBudget (Request 57): under the field when a search with only filters (chips such as a date range or an account) and nothing typed finds nothing. With text typed it says \"No matches for “{text}”.\" instead."
+    },
+    "desktop:Available at the end of {month}": {
+      "meaning": "Budget calendar and a category's Plan page (Request 73): the editor that opens on a month's square or Target cell, what the change being typed does: the category's Available at the end of the last month shown, before and after it.",
+      "constraints": "Followed by two amounts with an arrow between."
+    },
+    "desktop:Click a later month to change it, or drag across several": {
+      "meaning": "A category's Plan page (Request 72): small hint under the Target row's name in the table, saying its later months can be clicked to change the target, or dragged across to change several at once.",
+      "constraints": "Small hint text in a table's first column: keep it short."
+    },
+    "desktop:Click a square to see its month and change its target. Drag across later months, or Shift-click, to change several at once.": {
+      "meaning": "Budget calendar (Request 73): hint above the grid of squares (one per category and month), saying how to open a month and change its target, and how to change several months together."
+    },
+    "desktop:Its target saves up by a date, so it changes from a month on: open one month.": {
+      "meaning": "Budget calendar and a category's Plan page (Request 73): the editor that opens on a month's square or Target cell, when several months are chosen for a category whose target saves up a total by a date: such a target can only change from one month on, so one month should be opened instead."
+    },
+    "desktop:Keep this change": {
+      "meaning": "Budget calendar and Plan page (Requests 72, 73): button that keeps the change being typed (a target, a one-off, saving up) among the changes not applied yet; Apply saves them all later.",
+      "constraints": "Button."
+    },
+    "desktop:Now from {low} to {high}": {
+      "meaning": "Budget calendar and a category's Plan page (Request 73): the editor that opens on a month's square or Target cell, with several months chosen whose targets differ: the lowest and highest target among them now."
+    },
+    "desktop:Quick amounts": {
+      "meaning": "Budget calendar and a category's Plan page (Request 73): the editor that opens on a month's square or Target cell, accessible name of the row of quick choices (+10%, −10%, same as last month, skip this month)."
+    },
+    "desktop:Same as {month}": {
+      "meaning": "Budget calendar and a category's Plan page (Request 73): the editor that opens on a month's square or Target cell, quick choice that sets the target to the one in the month before (named, short form).",
+      "constraints": "Small pill button: short."
+    },
+    "desktop:Skip these months": {
+      "meaning": "Budget calendar and a category's Plan page (Request 73): the editor that opens on a month's square or Target cell, quick choice with several months chosen: sets their target to zero, so nothing is asked for in them.",
+      "constraints": "Small pill button: short."
+    },
+    "desktop:Skip this month": {
+      "meaning": "Budget calendar and a category's Plan page (Request 73): the editor that opens on a month's square or Target cell, quick choice that sets this month's target to zero, so nothing is asked for in it.",
+      "constraints": "Small pill button: short."
+    },
+    "desktop:Target each month": {
+      "meaning": "Budget calendar and a category's Plan page (Request 73): the editor that opens on a month's square or Target cell, label of the amount field when several months are chosen: the target each of them asks for.",
+      "constraints": "Field label."
+    },
+    "desktop:The plan shows it as you type.": {
+      "meaning": "A category's Plan page (Request 72): added after a tool's hint (change the target, a one-off, saving up) once an amount is typed: the figures, chart and table already show the plan with it."
+    },
+    "desktop:Type a target: the plan behind shows it as you type.": {
+      "meaning": "Budget calendar and a category's Plan page (Request 73): the editor that opens on a month's square or Target cell, shown before anything is typed: typing a new target shows the plan with it in the calendar or table behind the editor at once."
+    },
+    "desktop:What happened, or is happening now. Targets can change from {month}.": {
+      "meaning": "Budget calendar and a category's Plan page (Request 73): the editor that opens on a month's square or Target cell, opened on this month or an earlier one: its figures can't be changed here; targets can change from the next month (named)."
+    },
+    "desktop:{name}, {months}": {
+      "meaning": "Budget calendar and a category's Plan page (Request 73): the editor that opens on a month's square or Target cell, its accessible title: the category's name, then the month or the span of months chosen (\"Mar 2027 to Jun 2027\")."
+    },
+    "desktop:Needs attention": {
+      "meaning": "Budget calendar (Request 73): a filter tab showing only the categories that run short or are overspent in some month of the period, with their count.",
+      "constraints": "Tab label: short."
+    },
+    "desktop:That covers the shortfall in {month}.": {
+      "meaning": "Budget calendar and a category's Plan page (Request 73): the editor that opens on a month's square or Target cell, with the change being typed: the category would have run short in that month (named in full) before the change, and with it no later month runs short."
+    },
+    "desktop:Recent months": {
+      "meaning": "A category's Plan page: the heading over its last full months (up to six), each with what it spent against what its target asked."
+    },
+    "desktop:Usually spends": {
+      "meaning": "A category's Plan page, under \"Recent months\": the label before the amount the category usually spends in a month (the average of its last full months, up to three)."
+    },
+    "desktop:The average of its last full months, up to three.": {
+      "meaning": "A category's Plan page: the tooltip on \"Usually spends\", saying how that amount is worked out: the average of the category's last complete months, three at most."
+    },
+    "desktop:Over its target {count} months running": {
+      "meaning": "A category's Plan page, under \"Recent months\": a warning that the category spent more than its target asked in each of the last {count} full months in a row. The singular form says \"last month\"."
+    },
+    "desktop:Raise the target to {amount}": {
+      "meaning": "A category's Plan page, under \"Recent months\": a button that raises the category's target, from next month on, to {amount}, what it usually spends (a change tried first, saved with Apply)."
+    },
+    "desktop:Income expected in {month}": {
+      "meaning": "The Budget calendar: the title of the small editor opened from a later month's cell in the Income row, where you change the income you expect in that month. {month} is the month and year, e.g. \"March 2027\"."
+    },
+    "desktop:Planned: underfunded": {
+      "meaning": "Budget calendar (Request 73): every category's months as coloured squares.",
+      "constraints": "Square state of a later month, in the Budget page's word Underfunded: the plan leaves its target not fully funded."
+    },
+    "desktop:Planned: runs short": {
+      "meaning": "Budget calendar (Request 73): every category's months as coloured squares.",
+      "constraints": "Square state of a later month: the plan expects Available to go below zero. Not Overspent, which is spending that happened."
+    },
+    "desktop:For {names}. The calendar and each category's plan show them.": {
+      "meaning": "Plan page and Budget calendar (Requests 72, 73): under the bar's heading: the categories the changes not applied yet are for; the Budget calendar and every category's Plan page already show the plan as if they were applied.",
+      "constraints": "{names} is a list of category names."
+    },
+    "desktop:No category is underfunded or overspent in this period.": {
+      "meaning": "Budget calendar (Request 73): shown in place of the table when the \"Needs attention\" filter leaves nothing; that filter counts categories Underfunded or Overspent (the Budget page's words) in some month."
+    },
+    "desktop:{name}, {month}: {state}. Target {target}, assigned {assigned}, activity {activity}, Available {available}.": {
+      "meaning": "Budget calendar (Request 73): what a screen reader says for a card payment category's square: its state, then the month's target, assigned, Activity (money the card's spending moves into it) and Available.",
+      "constraints": "{state} is a square state such as Funded; amounts are formatted money."
+    },
+    "desktop:Changed, not applied yet": {
+      "meaning": "Budget calendar and Plan page (Requests 72, 73): legend entry for the corner mark on squares, totals and figures that the changes not applied yet (saved only by Apply) would change.",
+      "constraints": "Legend: short."
+    },
+    "desktop:Your budget starts in {month}, so the months before it are empty.": {
+      "meaning": "Budget calendar and Plan page (Requests 72, 73): note under the grid when the period shown begins before the budget's first month, saying why those months have nothing in them.",
+      "constraints": "{month} is a month and year, such as March 2026."
+    },
+    "desktop:Balance at the start": {
+      "meaning": "Budget calendar's day view (Request 73), a later month day by day: figure for the budget accounts' balance at the end of the day before the month's first day, as the Forecast expects it.",
+      "constraints": "Figure label: short. Pairs with \"Balance at the end\"."
+    },
+    "desktop:Bills and income from your plan": {
+      "meaning": "Budget calendar's day view (Request 73), a month day by day: figure for the dated amounts the plan adds: bills from targets and paydays from expected income, in less out.",
+      "constraints": "Figure label: short."
+    },
+    "desktop:Expected income less everyday spending": {
+      "meaning": "Budget calendar's day view (Request 73): figure for the net of expected income and everyday spending that the Forecast spreads over the days rather than dating; with the other figures it makes up the change in balance.",
+      "constraints": "Figure label: short."
+    },
+    "desktop:spread evenly over the days": {
+      "meaning": "Budget calendar's day view (Request 73): small note under the figure \"Expected income less everyday spending\": the amount is counted a little each day, not on a date.",
+      "constraints": "Note under a figure, lower case: short."
+    },
+    "desktop:Runs short": {
+      "meaning": "Category Plan page (Request 72): chart legend for later (planned) months where Available goes below zero, in a lighter red than Overspent, which is for months that have happened.",
+      "constraints": "Legend: short."
+    },
+    "desktop:Assigned in later months": {
+      "meaning": "Category Plan page (Request 72): figure for what the planned months after this one assign to the category, as the table's Assigned row has it.",
+      "constraints": "Figure label: short."
+    },
+    "desktop:Spending in later months": {
+      "meaning": "Category Plan page (Request 72): figure for the spending expected in the planned months after this one: scheduled, bills from targets and everyday spending, as the table's Spending row has it.",
+      "constraints": "Figure label: short."
+    },
+    "desktop:Activity in later months": {
+      "meaning": "Category Plan page (Request 72), for a card's payment category: figure for the Activity expected in the planned months after this one (money the card's spending moves into it), as the table's Activity row has it.",
+      "constraints": "Figure label: short."
+    },
+    "desktop:Plan everyday spending": {
+      "meaning": "The planner's header (Budget calendar and a category's Plan page): the label over a switch choosing how later months count everyday spending: as the targets ask, or as recent months went."
+    },
+    "desktop:As targets ask": {
+      "meaning": "The planner's switch \"Plan everyday spending\": the option that counts each later month's everyday spending as what the category's target asks for."
+    },
+    "desktop:As recent months went": {
+      "meaning": "The planner's switch \"Plan everyday spending\": the option that counts each later month's everyday spending as what the category usually spent in recent months, where that's more than its target asks."
+    },
+    "desktop:Everyday spending, as recent months went": {
+      "meaning": "A category's Plan page, the list \"Expected from today\": a row for everyday spending counted from what the category usually spent recently rather than from its target."
+    },
+    "desktop:Entered for a later date": {
+      "meaning": "A category's Plan page, the list \"Expected from today\": a row for a transaction already entered with a later date (shown when it has no payee)."
+    },
+    "desktop:What it's saving up for": {
+      "meaning": "A category's Plan page, the list \"Expected from today\": the row for the purchase a \"Save up for something\" change saves for, spent at the end of the month it's needed."
+    },
+    "desktop:Click this month's Income to add what you expect to earn each month.": {
+      "meaning": "The Budget calendar: a hint under the table while the budget expects no income. \"Income\" is the name of the row at the foot of the table; clicking the current month's figure in it opens the editor for the income expected each month."
+    }
+  },
+  "verdicts": {
+    "b:03a-part1.md:38": "Superseded: the engine's message is now longer (split_identity.rs:137, \"…can't be split or combined here. Use Review payment lines on the payment in the loan's register.\"), which is in the Rust table.",
+    "b:03b.md:21": "Not a t! message: format!(\"Invalid reimbursement: {error}\") in commands.rs:219 and :465 reports a malformed request (a developer error) and isn't translated. No action.",
+    "b:06.md:16": "Reworded in wave 2: now \"A payment may be for the next installment, due {date}. It counts as extra principal until you choose.\" (loanQuote.ts:246), in the desktop table.",
+    "b:06.md:17": "Reworded in wave 2: now \"A scheduled transfer for the installment due {date} came after it, with more than it needed.\" (loanQuote.ts:252).",
+    "b:06.md:126": "Reworded in wave 2: now \"Count it toward the installment due {date}\" (LoanHeader.tsx:156).",
+    "b:06.md:127": "Reworded in wave 2: now \"Counted it toward the installment due {date}.\" (LoanHeader.tsx:155).",
+    "b:06.md:187": "Reworded on iPhone too: \"Count it toward the installment due %@\" (LoanPayoffViews.swift:369).",
+    "b:06.md:219": "No \"%@. %@\" key in the catalog or the Swift code at head. Nothing to translate.",
+    "b:08.md:109": "Misnamed in 08.md: the string is subcategory_path (strings.xml:3889, \"%1$s › %2$s\"), shared with 03a and in the Android table.",
+    "name:reports_subcategory_path": "Misnamed in 08.md: the string is subcategory_path (strings.xml:3889).",
+    "b:08.md:60": "\"Views\" existed before this range (BudgetView.swift:912); 08 reuses it for the saved views menu (SavedViewsMenu.swift:76). See the reuse check.",
+    "d:desktop:To pay it off by {month}, pay {amount} a month: {more} more than now, tried below as the extra.": "Reworded; the 13 old catalog entries are what the desktop test reports as unused. Drop them when the new English is translated.",
+    "d:desktop:Only a sandbox: nothing here changes your budget or the loan's details. Interest compounds monthly and each charge is rounded to the cent, so a lender's own figures may differ a little.": "Reworded to the \"A what-if…\" sentence; the 13 old entries are unused. Drop them.",
+    "d:desktop:Budget accounts": "The desktop no longer calls t(\"Budget accounts\"); the only hit is the engine's own tr(\"Budget accounts\") in guide/content.rs:740, translated in the Rust catalogs. The 13 desktop entries are unused: drop them.",
+    "d:android:guide_reminder_detail": "No Kotlin code uses it; 13 translations remain. Remove from every values*/ file, or leave (the test doesn't fail on unused names).",
+    "d:android:category_delete_confirm_required": "No Kotlin code uses it (03b.md says so too); 13 translations remain. Remove or leave.",
+    "d:android:account_exists": "No Kotlin code uses it; 13 translations remain. Remove or leave.",
+    "d:android:loan_pay_by_needed": "No Kotlin code uses it since the 06 planner changes; 13 translations remain. Remove or leave.",
+    "d:android:loan_planner_note": "No Kotlin code uses it since the 06 planner changes; 13 translations remain. Remove or leave.",
+    "d:android:widget_all_clear_detail": "No Kotlin code uses it since the widget's bill window changed; 13 translations remain. Remove or leave.",
+    "d:android:inspect_details": "Added with translations in the reports work, never used. Nothing to translate.",
+    "d:ios:Localizable:Account balance": "Added with translations in the reports work; the iPhone shows \"Account balance %@\" instead. Stale on arrival.",
+    "d:ios:Localizable:Cost unavailable": "Added with translations in the reports work; nothing on iPhone shows it. Stale on arrival.",
+    "d:ios:Localizable:View rows": "Added with translations in the reports work; nothing on iPhone shows it. Stale on arrival.",
+    "e:desktop:Archived": "Same meaning: both describe an archived subcategory. One translation, agreeing with \"subcategory\".",
+    "e:desktop:Before and after, {month}": "Same meaning; visual-fixes only changed which month fills it.",
+    "e:desktop:Before": "Same meaning in both: the state before a change (an edit's review, the figures table). One translation.",
+    "e:desktop:After": "Same meaning in both: the state after a change. One translation.",
+    "e:desktop:No subcategory": "Same meaning: the category's own spending or lines with no subcategory. One translation.",
+    "e:desktop:Subcategories": "Same meaning (the feature, the section, the group of rows). One translation.",
+    "e:ios:Localizable:%@ › %@": "Same meaning: a category and its subcategory. One translation.",
+    "e:ios:Localizable:Archived": "Same meaning: an archived subcategory. One translation.",
+    "e:ios:Localizable:Before and after, %@": "Same meaning; visual-fixes only changed which month fills it.",
+    "e:ios:Localizable:No subcategory": "Same meaning: the category alone. One translation.",
+    "e:ios:Localizable:Subcategories": "Same meaning. One translation.",
+    "e:android:Restore": "Same verb; common_restore restores a trashed budget, payoff_restore restores a waived charge. Translate both as the verb.",
+    "e:android:Due %1$s": "Same meaning (a due date). One wording for both.",
+    "e:android:All transactions": "Same words; settings_all_transactions names the Transactions page as a start page, reports_subcategory_all is a category's lines with every subcategory. Fits both in most languages.",
+    "e:android:%1$s of %2$s": "Separate names on purpose: guide_step_of and report_x_of_y are counts, widget_of and payoff_set_aside_of amounts, report_share_of_group a percentage of a kind. Word order may differ per use.",
+    "e:android:No payee": "Same meaning. One wording.",
+    "e:android:Export": "Same verb. One wording.",
+    "e:android:Views": "Same meaning (saved views): a button and a sheet title.",
+    "e:android:Clear": "Same verb in all three (clear an arrangement, the conversation, a field).",
+    "e:android:Set aside": "Different senses: target_kind_set_aside names a kind of target (an action, as desktop and iPhone translate it); widget_funded is a status (money is set aside); payoff_set_aside labels an amount already set aside. Translate each in its own sense.",
+    "e:android:First due date": "Same meaning (a target's or a plan's first due date).",
+    "e:android:Loan details & payoff": "Same page name.",
+    "e:android:None": "Different subjects: filter_none (no categories chosen), widget_key_none (a day with nothing), review_none (no entry before or after an edit). Languages with gender may need different forms.",
+    "e:android:Everyday spending": "Same term.",
+    "e:android:Pay from": "Same meaning (the account a payment comes from).",
+    "e:android:Copy": "Same verb.",
+    "e:android:Deleted": "Same status (a record that was deleted).",
+    "e:android:%1$s (%2$s)": "A format only: a name with a detail, an account with a date, a numbered subcategory. Keep the brackets' order per language.",
+    "e:android:Change %1$s": "Same verb: change a proposal's field; change a category's target to the loan's plan.",
+    "e:android:Share": "Different parts of speech: assistant_share and privacy_share are the verb (send to another app); holdings_share_label is the noun (a holding's portion of a whole). Translate each in its own sense.",
+    "e:android:Ready to Assign": "Same fixed term.",
+    "e:android:Later": "Same meaning (put off a choice).",
+    "e:android:Overspending": "Same noun: the widget's switch and the delete review's choice both mean overspent money.",
+    "e:android:Automatic": "Same word, different nouns it qualifies (a widget's category choice, a forecast treatment); languages with gender may need different forms.",
+    "e:android:End": "Different parts of speech: widget_shopping_end is the verb on a notification button (end the shopping run); report_end is the noun (the value at the end). Translate each in its own sense.",
+    "e:android:Time": "Different senses: guide_reminder_time is a time of day; payoff_time is how long the loan takes to pay off. Translate each in its own sense (the iPhone has one key for both: see the decisions). Fixed in 3d7d92af: the iPhone has payoff.time for the duration and \"Time\" for the time of day.",
+    "e:android:Save view": "Same words: a row that saves the view and the dialog's title. A language may want a noun phrase for the title.",
+    "e:android:Subcategory": "Same field label.",
+    "e:android:Ask before reconciled entries change": "Same setting, named where it's switched and where a sync conflict shows it.",
+    "e:android:Subcategories": "Same noun.",
+    "e:android:No subcategory": "Same meaning; sms_label_none is a chip that files a bank text under its category alone.",
+    "e:android:Archived": "Same status of a subcategory.",
+    "r:desktop:Set aside": "Doesn't fit: translated as the target kind, a verb (de \"Zurücklegen\"); LoanPlanner.tsx:204 now labels money already set aside (\"Set aside: $300 of $1,200\"). Fixed in 3d7d92af: its own key, \"Set aside (amount)\".",
+    "r:ios:Pay": "Doesn't fit, and the old uses don't either: 12 of 13 translations mean salary (de \"Gehalt\", es \"Sueldo\", ja \"給料\"); every use is the verb (CardPaymentSheet.swift:174, LoanPlannerView.swift:1217, LoanPayoffViews.swift:683).",
+    "r:ios:From %@": "Needs a look: comment and translations are for a date filter (\"from a day\"); ReportBodies.swift:756 names the report a page was opened from (\"From Net worth\"). Fixed in 3d7d92af: its own key, \"From Net worth\".",
+    "r:ios:Day": "Check: was a chart's day; GuideLearn.swift:158 picks a day of the week for the reminder. Fixed in 3d7d92af: the reminder's day is its own key, reminder.day; \"Day\" stays a chart's day.",
+    "r:desktop:Restore": "Fits (restore a subcategory, a waived charge). WindowControls already used it for a window's size before this range.",
+    "r:desktop:{done} of {total}": "Fits: amounts here (\"$50 of $200\") where the guide had counts.",
+    "f:⟨⟩ of ⟨⟩ tasks done": "Real: only the iPhone varies \"tasks\" by count. Desktop (\"{done} of {total} tasks done\") and Android guide_tasks_done have one form, wrong for some totals in Polish, Russian and Arabic. A code change (tn, <plurals>) fixes it; until then they're translated for the general count. Fixed in 3d7d92af: desktop tn, Android guide_tasks_done_count.",
+    "f:only the first 200 of ⟨⟩ selected transactions are attached": "Real, minor: desktop isn't plural. The count is always over 200, but Polish, Russian and Arabic still change form by the last digits. Fixed in 3d7d92af: desktop tn.",
+    "f:⟨⟩ · ⟨⟩ paused": "Real: Android schedules_active_paused has one form; the iPhone varies \"paused\" by count. Fixed in 3d7d92af: schedules_active_paused_count.",
+    "f:⟨⟩ of ⟨⟩ requests used today": "Real: Android bank_requests_used has one form; the iPhone varies \"requests\" by count. Fixed in 3d7d92af: bank_requests_used_count.",
+    "f:through ⟨⟩ · ⟨⟩ of ⟨⟩ requests today": "Real: Android bank_downloaded_detail has one form; the iPhone varies \"requests\" by count. Fixed in 3d7d92af: bank_downloaded_detail_count.",
+    "f:monthly amount for debts": "Fine: Android shows the currency code in the label's brackets; desktop shows it elsewhere. Keep (%1$s).",
+    "f:of which interest and fees": "Fine: Android adds the currency code in brackets; desktop and iPhone show it elsewhere.",
+    "f:charge amount": "Fine: Android adds the currency code in brackets.",
+    "f:confirm and record": "Fine: desktop puts the amount in the button; the phones show it above.",
+    "f:due date": "Fine: Android's conflict_due_date is a \"label: value\" line; desktop and iPhone show label and value apart.",
+    "f:planned loan payment": "Fine: Android puts the amount before it; desktop and iPhone show it apart.",
+    "f:enter all due": "Fine: the Android button has no count; the iPhone's does (one of the 13 entries whose translations are stale, see (c)).",
+    "b:06.md:417": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:418": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:419": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:420": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:423": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:424": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:435": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:437": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:438": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:447": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:452": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:453": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:454": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:456": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:457": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:458": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:461": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:462": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:473": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:474": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:478": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:489": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:490": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:491": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:492": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:493": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:494": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:497": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:498": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:499": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:502": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:503": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:513": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:514": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:517": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:ios-catalog.md:282": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:ios-catalog.md:283": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:ios-catalog.md:284": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:ios-catalog.md:285": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:ios-catalog.md:286": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:ios-catalog.md:296": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:ios-catalog.md:297": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:ios-catalog.md:309": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:ios-catalog.md:310": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:ios-catalog.md:313": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:ios-catalog.md:314": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:ios-catalog.md:328": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:ios-catalog.md:329": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:ios-catalog.md:332": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:l10n-fixes.md:35": "Expected: the removal row itself (3d7d92af); these keys were added and removed within this range.",
+    "b:l10n-fixes.md:44": "Expected: the removal row itself (3d7d92af); these keys were added and removed within this range.",
+    "b:l10n-fixes.md:53": "Expected: the removal row itself (3d7d92af); these keys were added and removed within this range.",
+    "name:payoff_part_interest": "Expected: removed in 3d7d92af (l10n-fixes.md §1).",
+    "name:payoff_part_fees": "Expected: removed in 3d7d92af (l10n-fixes.md §1).",
+    "name:payoff_part_escrow": "Expected: removed in 3d7d92af (l10n-fixes.md §1).",
+    "name:payoff_part_other": "Expected: removed in 3d7d92af (l10n-fixes.md §1).",
+    "name:payoff_part_installment": "Expected: removed in 3d7d92af (l10n-fixes.md §1).",
+    "b:06.md:69": "Expected: replaced in the visual fixes by \"The {amount} transfer on {date}\" (A6-F43, visual-fixes-desktop.md), which is in the desktop table. The old key was new in this range and never translated, so no catalog entry is left behind.",
+    "b:10.md:12": "Expected: reworded in the visual fixes (A6-F27, visual-fixes-desktop.md): the desktop help no longer promises an eye beside every hidden amount. The old sentence was new in this range and never translated; the new one is in the desktop table.",
+    "b:visual-fixes-desktop.md:19": "Expected: the desktop no longer shows \"A minimum payment is past due.\" (A6-F38). It was new in this range and never translated on the desktop, so no catalog entry is left. The iPhone (CategorySheet.swift) and Android (target_loan_past_due) still show it.",
+    "e:desktop:Subcategory unavailable": "Same meaning: the line's saved subcategory can't be used here any more. Since A6-F24 it is also the text of the select's chosen, disabled option, so it must work as a short label as well as the note under the field. One translation.",
+    "e:desktop:{funded} set aside · {remaining} still needed": "Same meaning: what the payment category has set aside and what it still needs for the installment named just before it. When the two make up the month's larger planned transfer, \"{amount} planned this month: {funded} set aside · {remaining} still needed\" is shown instead (A6-F41). One translation; keep its two halves worded as in the new key.",
+    "e:desktop:Your plan: {amount} a month, due on the {day} from {date}.": "Same meaning. Since A6-F42 {day} is an English ordinal (\"5th\") only when the app is in English; in every other language it is the bare day number (\"5\"), so the translation writes a day of the month around a plain number the way the language does.",
+    "e:desktop:Subcategory": "Same meaning: the noun as a label, for a record's kind and a field in the sync conflict view (01) and, since A6-F23, the rule editor's visible field label. One translation.",
+    "e:desktop:Rule subcategory": "Same meaning: the subcategory select of an import rule. Since A6-F23 it is only that select's accessible name, read by screen readers beside \"Rule category\"; the visible label is \"Subcategory\". One translation.",
+    "e:ios:Localizable:The %@ transfer on the %@": "No longer used: the plan form says \"The %@ transfer on %@\" since A6-F43 (visual-fixes-ios.md). English only and never translated: remove it with the other unused keys in (d). Nothing to translate.",
+    "d:android:target_open_planner_for": "New in this range, never translated, unused since A6-F39 (the linked target page lists each loan by name). visual-fixes-android.md says leave it untranslated, but StringResourcesTest counts it as missing while it stays in values/strings.xml: remove it after a consumer check (R-unused-keys).",
+    "d:android:category_delete_ready_to_assign": "New in this range, never translated, unused since A6-F11 (the row uses category_unassigned). StringResourcesTest counts it as missing while it stays: remove it after a consumer check (R-unused-keys).",
+    "d:android:payoff_loan_details_payoff": "New in this range, never translated, unused since A6-F72 (the balance sheet's loan item uses loan_planner). StringResourcesTest counts it as missing while it stays: remove it after a consumer check (R-unused-keys).",
+    "d:ios:Localizable:Add as the scheduled %@ due %@": "English only and unused since A6-F26 (\"Add as the scheduled transaction\" with the payee and due date as a subtitle). check-translations.mjs reports it missing in all 13: remove it (R-unused-keys).",
+    "d:ios:Localizable:Add as the scheduled transaction due %@": "English only (an empty entry) and unused since A6-F26. check-translations.mjs reports it missing in all 13: remove it (R-unused-keys).",
+    "d:ios:Localizable:The %@ transfer on the %@": "English only and unused since A6-F43 (\"The %@ transfer on %@\"). check-translations.mjs reports it missing in all 13: remove it (R-unused-keys).",
+    "f:more needed past due since": "Fine, as the phones' other target lines: Android (target_more_needed_past_due) and the iPhone (\"more needed, overdue since %@\") put the amount before the phrase in code, as their \"more needed by …\" lines always have; the desktop's whole line carries {amount}. On the phones the phrase must read after an amount, in lower case. The words differ: desktop and Android say \"past due since\", the iPhone \"overdue since\" (see the English decisions).",
+    "f:needed past due since": "Fine, as \"more needed past due since\": the phones put the amount before the phrase; the desktop's line carries it. Desktop and Android say \"past due since\", the iPhone \"overdue since\".",
+    "f:each month for all of them": "Fine: Android adds the budget's currency code in brackets (\"(USD)\"); desktop and iPhone show it elsewhere. A6-F99 changed Android's English from \"Monthly amount for debts (%1$s)\" to match the others.",
+    "r:desktop:Unassigned": "Fits: the first row of Delete category's before-and-after table is the money not given a job, as the sheet's sentence and the rest of the app call it (A6-F11; it was \"Ready to Assign\").",
+    "r:desktop:To: {account}": "Fits: a scheduled transfer with no payee is named in the Forecast as the register names it (A6-F51).",
+    "r:desktop:From: {account}": "Fits: a scheduled transfer with no payee is named in the Forecast as the register names it (A6-F51).",
+    "r:android:loan_planner": "Fits: the balance sheet's loan item opens the payoff planner (A6-F72; it was \"Loan details & payoff\").",
+    "e:ios:Localizable:Time": "Settled in 3d7d92af: \"Time\" is now only the weekly check-in reminder's time of day (09.md:12 and l10n-fixes.md:84 agree, with a catalog comment). l10n-fixes.md:83 describes the new key payoff.time (English \"Time\"), the debt comparison's duration, which has its own entry. One translation each.",
+    "b:04.md:49": "Added in this range, then removed in 05376cf9: the import review now shows \"Add as the scheduled transaction\" with \"due %@\" (or the payee · \"due %@\") as its detail line, both in the iOS table (ImportsSupport.swift:210–212). Nothing to translate under the old keys.",
+    "b:04.md:50": "Added in this range, then removed in 05376cf9: the import review now shows \"Add as the scheduled transaction\" with \"due %@\" (or the payee · \"due %@\") as its detail line, both in the iOS table (ImportsSupport.swift:210–212). Nothing to translate under the old keys.",
+    "b:ios-catalog.md:260": "Added in this range, then removed in 05376cf9: the import review now shows \"Add as the scheduled transaction\" with \"due %@\" (or the payee · \"due %@\") as its detail line, both in the iOS table (ImportsSupport.swift:210–212). Nothing to translate under the old keys.",
+    "b:ios-catalog.md:261": "Added in this range, then removed in 05376cf9: the import review now shows \"Add as the scheduled transaction\" with \"due %@\" (or the payee · \"due %@\") as its detail line, both in the iOS table (ImportsSupport.swift:210–212). Nothing to translate under the old keys.",
+    "b:06.md:224": "Added in this range, then removed in 05376cf9 when loans and Forecast were made to say one thing (b2d43558); no code uses it. Nothing to translate.",
+    "b:ios-catalog.md:355": "Added in this range, then removed in 05376cf9 when loans and Forecast were made to say one thing (b2d43558); no code uses it. Nothing to translate.",
+    "b:06.md:274": "Added in this range with no consumer and removed in 05376cf9 (\"dead English-only keys removed\"); never in a translated catalog. Nothing to translate. The app reads payoff_funding_of, which is in the Android table.",
+    "b:06.md:391": "Added in this range with no consumer and removed in 05376cf9 (\"dead English-only keys removed\"); never in a translated catalog. Nothing to translate.",
+    "b:visual-fixes-android.md:32": "Added in this range with no consumer and removed in 05376cf9 (\"dead English-only keys removed\"); never in a translated catalog. Nothing to translate.",
+    "b:visual-fixes-android.md:33": "Added in this range with no consumer and removed in 05376cf9 (\"dead English-only keys removed\"); never in a translated catalog. Nothing to translate.",
+    "b:subcategory-rows-desktop.md:25": "Not a catalog: the assistant's guide (crates/urbudget-services/src/assistant/guide.md) is English the assistant reads, kept in step with each app's own labels by the test every_quoted_label_is_in_that_apps_own_text. Review the English in §6 if you like; nothing to translate.",
+    "name:category_delete_ready_to_assign": "Added in this range with no consumer and removed in 05376cf9 (\"dead English-only keys removed\"); never in a translated catalog. Nothing to translate. The row uses category_unassigned.",
+    "name:payoff_loan_details_payoff": "Added in this range with no consumer and removed in 05376cf9 (\"dead English-only keys removed\"); never in a translated catalog. Nothing to translate. The item uses loan_planner.",
+    "name:target_open_planner_for": "Added in this range with no consumer and removed in 05376cf9 (\"dead English-only keys removed\"); never in a translated catalog. Nothing to translate.",
+    "b:engine.md:19": "Not catalog strings: plain errors after a machine prefix (SEARCH_STALE_REQUEST: and the others), handled silently by every client and never shown. The row says No translation. No action.",
+    "b:help.md:27": "English only by design: the assistant's guide has no catalog (the row says No translation). No action.",
+    "b:ios.md:12": "Reused: the key existed before Search's range (amount privacy) and is unchanged; the row lists it as new. Its translations are older. No action.",
+    "b:ios.md:29": "Reused: the key existed before Search's range (the widgets' Due within) and is unchanged. No action.",
+    "b:ios.md:30": "Reused: the key existed before Search's range (the loan planner) and is unchanged. No action.",
+    "b:ios.md:39": "Reused: the key existed before Search's range (the target's forecast treatment) and is unchanged. No action.",
+    "b:ios.md:42": "Reused: the setting's existing name, unchanged. No action.",
+    "b:ios.md:111": "Reused: the key existed before Search's range and is unchanged; search uses it for what it understood. Its comment and translations are for the same idea (a list of what's shown). No action.",
+    "b:ios.md:118": "Reused: the existing key, unchanged (December's subcategories). No action.",
+    "b:ios.md:119": "Reused: the existing key, unchanged (December's subcategories). No action.",
+    "b:ios.md:142": "Reused: December's key, unchanged; it's in December's inventory and still waiting for December's pass. No action here.",
+    "d:ios:Localizable:Category: %@": "Replaced by the register's new search bar (its Category chip). The catalog entry is unused; remove it with the other stale keys (§7.1), nothing to translate.",
+    "d:ios:Localizable:Filters and actions": "The register's old filter menu is gone (the sliders button opens the search bar now). Nothing to translate.",
+    "d:help:Ten minutes a week is enough. Sync, import or enter what you spent, check that each transaction has the right category, assign any money that came in, and cover anything that went red. At the start of a month, assign the new month's money.": "Not removed: the same paragraph gained a last sentence about Search UrBudget (help.md). The page is English only.",
+    "e:desktop:Search results": "Fits: both are Search UrBudget's results, the dialog's list (its accessible name) and the register limited to them (the pill). A plural noun phrase works for both.",
+    "e:desktop:Split transactions": "Fits if translated as a noun phrase (transactions that are split), never the verb: one is a destination's title, the other the is:split chip.",
+    "e:android:Clear search": "Same meaning (clear the field's words). One wording for both.",
+    "e:android:Budget": "Same word; search_scope_budget is a scope tab that narrows search to the budget. Fits as the page name.",
+    "e:android:Transactions": "Same word; scope tab, group heading and related link all name transactions. Fits.",
+    "e:android:Accounts": "Same word: the tab, and search's group heading. Fits.",
+    "e:android:Categories": "Same word, a plural noun; search_group_categories is a group heading. Fits.",
+    "e:android:Scheduled transaction": "Same meaning: a scheduled transaction (search's related link opens one). Fits.",
+    "e:android:Learn": "Same word: the Learn page's name, as a scope tab and a group heading. Fits; keep the page's own name.",
+    "e:android:How it adds up": "Same meaning: the category explanation. Fits.",
+    "e:android:Show fewer": "Same meaning: collapse a longer list. Fits.",
+    "e:android:All": "Same word; search_scope_all is the scope tab for everything. Fits in most languages; where “all” must agree with a noun, the scope tab means all results.",
+    "e:android:Moves this month": "Same meaning: a category's money moves this month. Fits.",
+    "e:android:Activity": "Same meaning: a category's activity. Fits.",
+    "e:android:Target": "Same word: a category's target. Fits.",
+    "e:android:Loans": "Same word: loans, as a section and a group heading. Fits.",
+    "e:android:Payees": "Same word: payees. Fits.",
+    "e:android:Needs attention": "Different subjects, one phrase: bank_needs_attention is a bank connection that needs a look, search_group_attention the group of things in the budget that need attention. Fits as a predicate in most languages; if a language must name the subject, translate each for its own.",
+    "e:android:Holdings": "Same word: investment holdings. Fits.",
+    "e:android:Spending this month": "Same meaning: spending in the current month. Fits.",
+    "e:android:Saved views": "Same meaning: the register's saved views. Fits.",
+    "e:android:Go to": "Same meaning: the scope tab and the group of pages, settings and actions. One wording for both.",
+    "f:⟨⟩ overspent": "Not a mismatch: different meanings. Desktop's {amount} is money (“40.00 overspent”); iOS's %lld counts categories (“2 overspent”, plural). Translate each for its own.",
+    "f:did you mean": "Not a mismatch: desktop shows “Did you mean” before choices; Android puts the suggestion in the sentence (“Did you mean “maple”?”). Different strings.",
+    "f:overdue bills": "Not a mismatch: desktop's group title has no count (the count is beside it); Android and iOS put the count in the sentence, plural. Translate each for its own.",
+    "f:forecast gaps": "As overdue bills: desktop's title has no count; the phones count, plural.",
+    "f:imports to review": "As overdue bills: desktop's and iOS's title have no count; Android counts, plural.",
+    "f:saved views to repair": "As overdue bills: desktop's title has no count; the phones count, plural.",
+    "f:some bills couldn't be checked": "Not a mismatch: iOS names the period inside (“Some bills in the next 7 days couldn't be checked”); desktop's sentence has none.",
+    "f:underfunded categories": "As overdue bills: desktop's and iOS's title have no count; Android counts, plural.",
+    "f:bills to fund": "As overdue bills: desktop's title has no count; the phones count, plural.",
+    "r:ios:Search": "Needs a look: the translations are the search button's, a verb in some languages (de “Suchen”); TransactionsList.swift:1062 names search's temporary list in the register (“Search · 12 transactions”), a noun (de “Suche”). A separate key, or a translation that fits both.",
+    "r:ios:account": "Not shown: a saved view's field name in code (SavedViews.swift, RegisterQuery.swift), found by the scan. Nothing to translate.",
+    "r:ios:activity": "Not shown: a figure's role in the engine's answer (amount(\"activity\")), found by the scan.",
+    "r:ios:approval": "Not shown: a register status value in code, found by the scan.",
+    "r:ios:assigned": "Not shown: a figure's role in the engine's answer, found by the scan.",
+    "r:ios:available": "Not shown: a figure's role in the engine's answer, found by the scan.",
+    "r:ios:balance": "Not shown: a figure's role in the engine's answer, found by the scan.",
+    "r:ios:category": "Not shown: a field or role name in code, found by the scan.",
+    "r:ios:period": "Not shown: a wire value (an interpretation's kind) in code, found by the scan.",
+    "r:android:language_code": "Fits: each language's own code, sent to the engine with the context.",
+    "b:engine-2.md:11": "No new or changed text in this inventory; nothing to translate.",
+    "b:engine.md:13": "Not a string catalog: Search's per-language phrase files (`crates/urbudget-core/src/search/catalog/<lang>.json`), the words people type. Localize them as Search's handoff says (docs/plans/2026-12-17-search-review/gemini-handoff.md §4.5); `search::intents::tests::every_locale_has_phrases_for_every_intent` checks them.",
+    "b:engine.md:15": "Not a string catalog: Search's per-language phrase files (`crates/urbudget-core/src/search/catalog/<lang>.json`), the words people type. Localize them as Search's handoff says (docs/plans/2026-12-17-search-review/gemini-handoff.md §4.5); `search::intents::tests::every_locale_has_phrases_for_every_intent` checks them.",
+    "b:engine.md:16": "Not a string catalog: Search's per-language phrase files (`crates/urbudget-core/src/search/catalog/<lang>.json`), the words people type. Localize them as Search's handoff says (docs/plans/2026-12-17-search-review/gemini-handoff.md §4.5); `search::intents::tests::every_locale_has_phrases_for_every_intent` checks them.",
+    "b:engine.md:17": "Not a string catalog: Search's per-language phrase files (`crates/urbudget-core/src/search/catalog/<lang>.json`), the words people type. Localize them as Search's handoff says (docs/plans/2026-12-17-search-review/gemini-handoff.md §4.5); `search::intents::tests::every_locale_has_phrases_for_every_intent` checks them.",
+    "b:engine.md:18": "English-only fallback titles in the engine's registry (tests, shared fixture). Every client sends its own translated title for each destination, and Search shows that; nothing to translate here.",
+    "e:desktop:Hide amounts in the app": "Same meaning: Search shows this destination under the name of the setting or control it opens, so one translation serves both. Keep it short enough for a result row and its breadcrumb.",
+    "e:desktop:Only use available money": "Same meaning: Search shows this destination under the name of the setting or control it opens, so one translation serves both. Keep it short enough for a result row and its breadcrumb.",
+    "e:desktop:Forecast treatment": "Same meaning: Search shows this destination under the name of the setting or control it opens, so one translation serves both. Keep it short enough for a result row and its breadcrumb.",
+    "e:desktop:Saved views": "Same meaning: the Views menu's accessible name and Search's heading over saved views both name the person's saved register views.",
+    "e:desktop:Show subcategories of {name}": "Same button: the earlier subcategory list became the rows under the category (D-subcategory-rows); both rows describe its accessible name while the rows are closed. Translate the {name} and {category} keys alike.",
+    "e:desktop:Hide subcategories of {name}": "Same button, while its rows are open. Translate the {name} and {category} keys alike.",
+    "e:desktop:Show subcategories of {category}": "Same button as \"Show subcategories of {name}\" (the reports' copy of it); translate both alike.",
+    "e:desktop:Hide subcategories of {category}": "Same button as \"Hide subcategories of {name}\" (the reports' copy of it); translate both alike.",
+    "e:ios:Localizable:Hide amounts in the app": "Same meaning: Search shows this destination under the name of the setting or control it opens, so one translation serves both. Keep it short enough for a result row and its breadcrumb.",
+    "e:ios:Localizable:Forecast treatment": "Same meaning: Search shows this destination under the name of the setting or control it opens, so one translation serves both. Keep it short enough for a result row and its breadcrumb.",
+    "e:ios:Localizable:Due within": "Same meaning: Search shows this destination under the name of the setting or control it opens, so one translation serves both. Keep it short enough for a result row and its breadcrumb.",
+    "e:ios:Localizable:Subcategory": "Same meaning: Search shows this destination under the name of the setting or control it opens, so one translation serves both. Keep it short enough for a result row and its breadcrumb. As a row kind it names what the row is, as the picker's label does.",
+    "e:ios:Localizable:Amount hidden": "Same meaning: what a screen reader says for ••• anywhere, an answer included.",
+    "b:06.md:84": "Superseded: the Compare debts fix reworded this; its English is in loan-compare-fix.md.",
+    "b:06.md:193": "Superseded: the Compare debts fix reworded this; its English is in loan-compare-fix.md.",
+    "b:ios-catalog.md:391": "Superseded: the Compare debts fix reworded this; its English is in loan-compare-fix.md.",
+    "b:visual-fixes-ios.md:16": "Superseded: the Compare debts fix reworded this; its English is in loan-compare-fix.md.",
+    "b:engine-checks.md:11": "No text; nothing to do.",
+    "b:ios-checks.md:10": "Unchanged key; only its count changed. Nothing new to translate.",
+    "b:ios-checks.md:13": "Unchanged keys; only where they show changed. Nothing new to translate.",
+    "b:visual-fixes-android.md:30": "As listed: category_delete_ready_to_assign is no longer used; the row reuses category_unassigned (bucket d).",
+    "b:engine.md:14": "Search's phrase catalogs (intent patterns), not UI strings: written per locale with the other search phrases, as engine.md describes.",
+    "b:help.md:124": "No text; nothing to do.",
+    "b:help.md:125": "The assistant's own guide, read by the assistant in English; not a translated catalog. Gemini's English review may read it.",
+    "e:android:From": "Different meanings, separate keys on purpose: target_change_from_label is the first month a target change applies (\"starting in\"); date_from is a date range's start; reimburse_from is where money comes from.",
+    "e:android:From %1$s": "Different meanings, separate keys on purpose: target_change_from is \"starting in {month}\" for a target change; date_range_from, sms_from and widget_from_account are a range's start, a message's sender and a transfer's account.",
+    "f:every weeks": "Intended: desktop's Changes ahead line puts the amount in the phrase (\"{amount} every {count} weeks\"); Android and iOS show the amount in its own column and the cadence alone.",
+    "f:each week": "Intended: as \"every weeks\": desktop's phrase carries the amount, Android's cadence label doesn't.",
+    "f:every years": "Intended: as \"every weeks\".",
+    "f:each year": "Intended: as \"every weeks\"."
+  },
+  "extraE": [
+    {
+      "platform": "ios",
+      "key": "Time",
+      "sites": [
+        "ios/UrBudget/Screens/Planning/LoanPayoffViews.swift:892",
+        "ios/UrBudget/Screens/Budget/GuideLearn.swift:168"
+      ],
+      "text": "One new key for two senses: how long a loan takes to pay off (a duration) and the check-in reminder's time of day. Many languages use different words (de Dauer / Uhrzeit, fr durée / heure). Desktop uses \"Time\" only for the duration (LoanCompare.tsx:124); Android has payoff_time and guide_reminder_time. Fixed in 3d7d92af: LoanPayoffViews.swift uses payoff.time; GuideLearn.swift keeps \"Time\" (the reminder's time of day), and the reminder's day is reminder.day."
+    },
+    {
+      "platform": "desktop",
+      "key": "Set aside",
+      "sites": [
+        "desktop/src/BudgetInspector.tsx:403",
+        "desktop/src/LoanPlanner.tsx:204"
+      ],
+      "text": "An unchanged key reused with a different meaning: the existing translations name a kind of target as an action (de \"Zurücklegen\", fr \"Mettre de côté\"); the loan planner now uses it as the label of money already set aside. The iPhone's target kind uses it as desktop did; Android has separate names. Fixed in 3d7d92af: LoanPlanner.tsx uses tc(\"amount\", \"Set aside\")."
+    },
+    {
+      "platform": "ios",
+      "key": "From %@",
+      "sites": [
+        "ios/UrBudget/Screens/Transactions/TransactionsList.swift:261",
+        "ios/UrBudget/Widgets/WidgetMore.swift:811",
+        "ios/UrBudget/Screens/Reports/ReportBodies.swift:756"
+      ],
+      "text": "One key, three senses: a date filter (\"From 3 Dec\", the catalog comment), a transfer's other account in a widget, and now the report a Performance page was opened from (\"From Net worth\"). Desktop has \"From {report}\"; Android has one name per report. Fixed in 3d7d92af: ReportBodies.swift uses \"From Net worth\"."
+    }
+  ],
+  "decisions": [
+    {
+      "text": "iPhone \"Pay\" is translated as salary in 12 of 13 languages (de \"Gehalt\", es \"Sueldo\", fr \"Paie\", it \"Stipendio\", ja \"給料\", ko \"급여\", pl \"Wypłata\", pt-BR \"Salário\", ru \"Зарплата\", tr \"Maaş\", zh \"薪资/薪資\"; only Arabic says paying). Every use is the verb: the card payment and loan planner buttons, and now the loan payoff page's \"Pay\" picker, which the help quotes. Gemini should retranslate it as the verb.",
+      "site": "ios/UrBudget/Screens/Planning/LoanPayoffViews.swift:587"
+    },
+    {
+      "text": "Desktop \"Set aside\" now labels money already set aside in the loan planner (\"Set aside: $300 of $1,200\") while its translations are the target kind's action. Either a new English key for the figure (Android has payoff_set_aside) or a translation that fits both. Fixed in 3d7d92af: the loan planner's label is tc(\"amount\", \"Set aside\"), catalog key \"Set aside (amount)\", as Android's payoff_set_aside; the target kind keeps \"Set aside\" and its translations.",
+      "site": "desktop/src/LoanPlanner.tsx:204"
+    },
+    {
+      "text": "iPhone \"Time\" is one key for a loan's time to pay off and the reminder's time of day. Split the key, or tell Gemini to pick a word that fits both. Fixed in 3d7d92af: the debt comparison's duration is the keyed payoff.time (English \"Time\", with a comment); \"Time\" is now only the reminder's time of day, with a comment.",
+      "site": "ios/UrBudget/Screens/Budget/GuideLearn.swift:168"
+    },
+    {
+      "text": "iPhone \"From %@\" (comment: \"Date filter: from a day\") now also names the report the Performance page was opened from. Desktop and Android have their own strings; the iPhone could too, or the comment should name all its uses. Fixed in 3d7d92af: the report origin is its own key, \"From Net worth\", with a comment, as \"From Balance sheet\" and Android's inspect_from_net_worth; \"From %@\" keeps its date filter and widget uses.",
+      "site": "ios/UrBudget/Screens/Reports/ReportBodies.swift:756"
+    },
+    {
+      "text": "Balance sheet's investment notes are worded differently on iPhone: \"First tracked in this period, so the value that day counts as money added: %@.\" against desktop and Android \"First valued in this period, with that value counted as money put in: …\"; \"The accounts' balances changed by %@, a difference of %@.\" against \"In the statement their balances changed by …, a difference of ….\". Pick one wording.",
+      "site": "ios/UrBudget/Screens/Reports/ReportModels.swift:2006"
+    },
+    {
+      "text": "A holding whose cost isn't known has three wordings: desktop \"Not every account gives a cost and gain, so they aren't added up here.\" (with \"Cost unavailable\" for one account), Android \"Cost, gain and return aren't shown: an account doesn't know what it paid.\", iPhone \"What it cost isn't known for every account holding it, so its gain and return aren't shown.\".",
+      "site": "desktop/src/reports/Inspection.tsx:98"
+    },
+    {
+      "text": "The first row of a month's Net worth breakdown is \"Starting value\" on iPhone and \"Start\" on desktop and Android.",
+      "site": "ios/UrBudget/Screens/Reports/ReportModels.swift:421"
+    },
+    {
+      "text": "\"interest\", \"fees\", \"escrow\" and \"other charges\" (lower case) are new on desktop and missing in all 13; 06.md says they were already translated, but only capitalised \"Interest\" was. They fill \"Waived the {part} for {date}.\" and similar, with the agreement problem ios-catalog.md describes. Fixed in 3d7d92af: no part name is placed into a sentence any more: each of the nine sentences is one whole sentence per part (interest, fees, escrow, other charges, and for waivers the installment) on desktop, iPhone and Android, and the lower-case names are gone (l10n-fixes.md).",
+      "site": "desktop/src/loanQuote.ts:351"
+    },
+    {
+      "text": "Nine new desktop sentences for a loan without a payoff estimate are missing in all 13 and listed in no inventory (06.md lists Android's payoff_unavailable_* with the same English).",
+      "site": "desktop/src/loanQuote.ts:218"
+    },
+    {
+      "text": "Android's bank texts hide a whole message behind the reused \"Amount hidden\" / \"Show amounts\"; the desktop hides a message (the YNAB import's failure text) under \"Message hidden while amounts are hidden\". A phone key in the desktop's words may read better (from reports/10-sweep-android.md §5).",
+      "site": "desktop/src/YnabImport.tsx:283"
+    },
+    {
+      "text": "Help and screens disagree: no YNAB import screen says that replacing a budget from YNAB loses its subcategories, though the lesson and the assistant guide do (from reports/help-wave3.md §9). Fixed in 3d7d92af: \"Subcategories aren't kept: YNAB has none.\" under Replace this budget on desktop, iPhone and Android, and in the iPhone's and Android's replace confirmations.",
+      "site": "desktop/src/YnabImport.tsx"
+    },
+    {
+      "text": "Help and screens disagree: the iPhone's loan planner has no \"What if\" heading where desktop (LoanPlanner.tsx:232) and Android show one (from reports/help-wave3.md §9). Already fixed in 116af0bc, after the report: the iPhone planner's section header is \"What if\" (LoanPlannerView.swift:811), the existing key.",
+      "site": "ios/UrBudget/Screens/Planning/LoanPayoffViews.swift"
+    },
+    {
+      "text": "Plurals on one platform only: \"{done} of {total} tasks done\", \"Only the first 200 of {n} selected…\" (desktop), and Android schedules_active_paused, bank_requests_used, bank_downloaded_detail have one form where the iPhone varies by count. See (f). Fixed in 3d7d92af: desktop uses tn for both (same keys, so their 13 one-form translations need plural forms), and Android has guide_tasks_done_count, schedules_active_paused_count, bank_requests_used_count and bank_downloaded_detail_count <plurals>; the old <string>s keep their translations, unused, for Gemini to remove.",
+      "site": "desktop/src/GuideLearn.tsx:232"
+    },
+    {
+      "text": "Thirteen existing iPhone entries were given English plural forms in this range while their 13 translations kept one form; each needs its plural forms written. See (c). The translations are still Gemini's to write. Since 3d7d92af, ios/scripts/check-translations.mjs reports each of them (and any other translation without plural forms where its English has them).",
+      "site": "ios/UrBudget/Localizable.xcstrings"
+    },
+    {
+      "source": "visual-fixes-desktop.md, visual-fixes-ios.md, visual-fixes-android.md",
+      "site": "desktop/src/CategoryRow.tsx:126",
+      "text": "An installment whose due date has passed is worded four ways: the budget row's \"{amount} more needed, past due since {date}\" (desktop) and target_more_needed_past_due (Android), the iPhone's \"more needed, overdue since %@\" (A6-F12), the planner's \"Late since {date}: …\" (A6-F44), the next installment's \"Late: {amount} was due {date}.\" (desktop, Android payoff_installment_late, iPhone), and the widgets' \"Overdue · %@\". Choose one word for the state, or confirm that each fits its place; any English change is a new key with its mapping."
+    },
+    {
+      "source": "visual-fixes-desktop.md, visual-fixes-ios.md, visual-fixes-android.md",
+      "site": "desktop/src/LoanCompare.tsx",
+      "text": "Compare debts opens at the combined monthly minimum. All three apps explain that when one debt is paid off its payment moves to the next. Keep that distinction from paying extra."
+    },
+    {
+      "source": "visual-fixes-desktop.md, visual-fixes-ios.md, visual-fixes-android.md",
+      "site": "android/app/src/main/res/values/strings.xml review_impact_loans",
+      "text": "The account-change question's new line (A6-F13) says \"{count} loan payoff plans use this account.\" on desktop and iPhone and \"%1$s payoff plans use this account.\" on Android. Pick one."
+    },
+    {
+      "source": "visual-fixes-desktop.md, visual-fixes-android.md",
+      "site": "desktop/src/LoanHeader.tsx",
+      "text": "The loan header's \"Next:\" line when set aside and still needed make up the month's planned transfer (A6-F41): desktop \"{amount} planned this month: {funded} set aside · {remaining} still needed\", Android payoff_funding_of \"%1$s of %2$s set aside · %3$s still needed\". The iPhone keeps \"%@ set aside · %@ still needed\". Pick one wording."
+    },
+    {
+      "source": "reviews/area6-visual.md A6-F27",
+      "site": "ios/UrBudget/Screens/Library/SettingsView.swift",
+      "text": "Use the current privacy controls for each platform. The former mobile help about the eye was removed. Keep the desktop explanation of when an editable amount is visible."
+    },
+    {
+      "source": "visual-fixes-ios.md (A6-F56)",
+      "site": "android/app/src/main/res/values/strings.xml guide_reminder_when",
+      "text": "\"This device\" on iPad, \"this phone\" on iPhone (A6-F56: two new iPad keys, \"Weekly on %@ at %@, on this device.\" and \"What stays on this device and what sync, bank links and the assistant share\"). Android has one string for phones, tablets and folds, and December's guide_reminder_when (\"…, on this phone.\") and the older settings_privacy_detail say \"this phone\" there too. Decide with the owner whether Android says \"this device\"; the desktop says \"this computer\"."
+    },
+    {
+      "source": "visual-fixes-desktop.md, area6-visual.md A6-F11",
+      "site": "desktop/src/SyncConflicts.tsx:130",
+      "text": "\"Unassigned\" is the app's word for money not yet given a job (A6-F11 changed Delete category's table to it). \"Ready to Assign\" remains, from before this range, in the sync conflict views (desktop SyncConflicts.tsx:130 and :184; Android conflict_ready_to_assign and conflict_ready_change; iPhone AccountSyncView.swift:950 and :974; the engine's sync_merge.rs and import_sync.rs labels) and in the YNAB import's comparison with YNAB's own screens (YnabScreenAudit.tsx, YnabImportView.swift:28), where it names YNAB's figure. Decide whether the conflict views follow A6-F11."
+    },
+    {
+      "text": "Simplified Chinese uses 已报销 for Reimbursed on all three clients. Keep the corresponding register search term aligned with the displayed word.",
+      "site": "crates/urbudget-core/src/search/matcher.rs (Labels::now)"
+    },
+    {
+      "text": "Search requires all destination aliases, 18 intents with patterns and both kinds of example, period rules, long and short month names, month templates, prefixes, fillers, slots and both cue lists. Keep fixture names in English. Mark a catalog complete only after filling all sections.",
+      "site": "crates/urbudget-core/src/search/catalog/<lang>.json"
+    },
+    {
+      "text": "The iOS register title now uses the separate noun key search.register.view. Translate it as the name of a results list.",
+      "site": "ios/UrBudget/Screens/Transactions/TransactionsList.swift:1077"
+    }
+  ]
+}

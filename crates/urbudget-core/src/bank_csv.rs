@@ -1,7 +1,7 @@
 //! A bank's CSV export: where its header row is, and which column holds what, found by the
 //! names banks give their columns or taken from the columns someone chose for the account. The
 //! account keeps that choice, with the file's date order and signs, for its next file.
-use crate::bank_import::{dates, money, read_dates, BankTransaction, DateReading};
+use crate::bank_import::{money, read_dates, BankTransaction, DateReading};
 use crate::bank_statement::{Field, Reason, Status, DECLINED};
 use crate::domain::Budget;
 use crate::i18n::tr;
@@ -118,12 +118,9 @@ pub fn pdf() -> &'static str {
 }
 
 /// A statement file's text, whatever it came as: an Excel or OpenDocument workbook (its sheet that
-/// looks most like a statement, as CSV), a ZIP of statements (CAMT.053 files a day, MT940), or text
-/// in any encoding (`decode`). A PDF is the assistant's to read.
-pub fn read_statement(bytes: &[u8]) -> Result<Decoded, String> {
-    read_sheet(bytes, None)
-}
-/// The same, reading a workbook's sheet by its name, when it has one by that name.
+/// looks most like a statement, as CSV, or the one named `sheet` when it has one by that name), a
+/// ZIP of statements (CAMT.053 files a day, MT940), or text in any encoding (`decode`). A PDF is the
+/// assistant's to read.
 pub fn read_sheet(bytes: &[u8], sheet: Option<&str>) -> Result<Decoded, String> {
     if bytes.starts_with(b"%PDF") {
         return Err(pdf().into());
@@ -139,6 +136,19 @@ pub fn read_sheet(bytes: &[u8], sheet: Option<&str>) -> Result<Decoded, String> 
     Ok(decode(bytes))
 }
 
+/// A spreadsheet number as an amount reads it: whole numbers without a point, and cents as
+/// cents, since a sum Excel worked out can come out as 12.299999999999999. The Import page and
+/// the assistant both read cells this way.
+pub fn number(f: f64) -> String {
+    if f.fract() == 0.0 && f.abs() < 1e15 {
+        format!("{}", f as i64)
+    } else if ((f * 100.0).round() - f * 100.0).abs() < 1e-6 {
+        format!("{f:.2}")
+    } else {
+        f.to_string()
+    }
+}
+
 /// A workbook's sheet with the most rows holding a date and a number (or the one `chosen`), as
 /// CSV: dates as YYYY-MM-DD, numbers as written without grouping.
 fn workbook(bytes: &[u8], chosen: Option<&str>) -> Result<Decoded, String> {
@@ -149,10 +159,7 @@ fn workbook(bytes: &[u8], chosen: Option<&str>) -> Result<Decoded, String> {
         Data::Empty | Data::Error(_) => String::new(),
         Data::String(s) => s.trim().to_owned(),
         Data::Int(i) => i.to_string(),
-        Data::Float(f) if f.fract() == 0.0 && f.abs() < 1e15 => format!("{}", *f as i64),
-        // Cents as cents: a sum Excel worked out can come out as 12.299999999999999.
-        Data::Float(f) if ((f * 100.0).round() - f * 100.0).abs() < 1e-6 => format!("{:.2}", f),
-        Data::Float(f) => f.to_string(),
+        Data::Float(f) => number(*f),
         Data::Bool(b) => b.to_string(),
         Data::DateTime(dt) => dt.as_datetime().map_or_else(|| dt.as_f64().to_string(), |t| t.format("%Y-%m-%d %H:%M:%S").to_string().trim_end_matches(" 00:00:00").to_owned()),
         Data::DateTimeIso(s) | Data::DurationIso(s) => s.clone(),
@@ -214,12 +221,17 @@ fn zipped(bytes: &[u8]) -> Result<Decoded, String> {
     Ok(Decoded { text, encoding: "UTF-8", ..Decoded::default() })
 }
 
-/// A statement's text from its bytes: as its byte-order mark says, else UTF-8 when it is, else the
-/// legacy encoding the bytes fit best (Windows-1250 or -1252 in Europe, Shift_JIS in Japan, GBK in
-/// China, Windows-1251 for Cyrillic, -1255 for Hebrew, -1256 for Arabic…), as banks still write.
+/// A statement's text from its bytes: as its byte-order mark says, else UTF-16 when it has no mark
+/// but plain text's zero in every other byte (Excel's "Unicode text"), else UTF-8 when it is, else
+/// the legacy encoding the bytes fit best (Windows-1250 or -1252 in Europe, Shift_JIS in Japan, GBK
+/// in China, Windows-1251 for Cyrillic, -1255 for Hebrew, -1256 for Arabic…), as banks still write.
 pub fn decode(bytes: &[u8]) -> Decoded {
     if let Some((encoding, bom)) = encoding_rs::Encoding::for_bom(bytes) {
         let text = encoding.decode_without_bom_handling(&bytes[bom..]).0.into_owned();
+        return Decoded { text, encoding: encoding.name(), ..Decoded::default() };
+    }
+    if let Some(encoding) = unmarked_utf16(bytes) {
+        let text = encoding.decode_without_bom_handling(bytes).0.into_owned();
         return Decoded { text, encoding: encoding.name(), ..Decoded::default() };
     }
     if let Ok(text) = std::str::from_utf8(bytes) {
@@ -235,6 +247,22 @@ pub fn decode(bytes: &[u8]) -> Decoded {
     }
     Decoded { text: encoding.decode_without_bom_handling(bytes).0.into_owned(), encoding: encoding.name(), ..Decoded::default() }
 }
+/// UTF-16 without a byte-order mark: more than a quarter of the first 400 bytes are zeros at odd
+/// places (little-endian) or at even ones (big-endian), as the desktop and Android told it.
+fn unmarked_utf16(bytes: &[u8]) -> Option<&'static encoding_rs::Encoding> {
+    let head = &bytes[..bytes.len().min(400)];
+    if head.len() < 4 {
+        return None;
+    }
+    let zeros = |odd: usize| head.iter().skip(odd).step_by(2).filter(|b| **b == 0).count();
+    if zeros(1) * 4 > head.len() {
+        Some(encoding_rs::UTF_16LE)
+    } else if zeros(0) * 4 > head.len() {
+        Some(encoding_rs::UTF_16BE)
+    } else {
+        None
+    }
+}
 /// Whether bytes that are letters in Windows-1250 (ł, ą, ż, Ł, Ż…) but symbols in Windows-1252
 /// (³, ¹, ¿, £, ¯…) come up inside words, as in Polish and Czech text.
 fn central_european(bytes: &[u8]) -> bool {
@@ -242,10 +270,20 @@ fn central_european(bytes: &[u8]) -> bool {
     let letter = |i: Option<usize>| i.and_then(|i| bytes.get(i)).is_some_and(|b| b.is_ascii_alphabetic() || *b >= 0xC0);
     (0..bytes.len()).filter(|&i| LETTERS.contains(&bytes[i]) && (letter(i.checked_sub(1)) || letter(Some(i + 1)))).count() >= 2
 }
-/// `read_statement` for a file the apps read as ISO-8859-1, one character for each byte, which
+/// `read_sheet` for a file the apps read as ISO-8859-1, one character for each byte, which
 /// crosses the apps' text boundary unchanged.
 pub fn decode_latin1(latin1: &str, sheet: Option<&str>) -> Result<Decoded, String> {
     let bytes = latin1.chars().map(|c| u8::try_from(c as u32)).collect::<Result<Vec<u8>, _>>()
+        .map_err(|_| t!("The statement's bytes didn't come through as they were."))?;
+    read_sheet(&bytes, sheet)
+}
+
+/// `read_sheet` for a statement file's bytes as the apps send them, in standard base64
+/// (`decode_statement`).
+pub fn decode_base64(base64: &str, sheet: Option<&str>) -> Result<Decoded, String> {
+    use base64::Engine as _;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(base64.trim())
         .map_err(|_| t!("The statement's bytes didn't come through as they were."))?;
     read_sheet(&bytes, sheet)
 }
@@ -391,8 +429,6 @@ pub(crate) struct Records {
     pub sources: Vec<(String, usize)>,
     pub source: usize,
     pub records: Vec<Record>,
-    /// Another currency some of the read account's rows are in.
-    pub foreign: Option<String>,
 }
 
 /// A CSV's records, each with what became of it: nothing a row holds stops the others from
@@ -712,7 +748,6 @@ pub(crate) fn records(b: &Budget, account: &str, content: &str, o: &Options) -> 
         Some((val(t.fit).to_string(), val(t.payee).to_string(), val(t.memo).to_string(), amount))
     };
     let mut out = Vec::with_capacity(sheet.records.len());
-    let mut foreign = None;
     for (k, original) in sheet.records.iter().enumerate() {
         let offset = sheet.offsets[k];
         let included = o.include.contains(&offset);
@@ -783,9 +818,6 @@ pub(crate) fn records(b: &Budget, account: &str, content: &str, o: &Options) -> 
         } else {
             (day0.clone(), fate0.clone())
         };
-        if let Fate::LeftOut { reason: Reason::OtherCurrency, detail } = fate0 {
-            foreign.get_or_insert(detail.clone());
-        }
         record.day = day;
         record.fate = fate;
         out.push(record);
@@ -804,7 +836,6 @@ pub(crate) fn records(b: &Budget, account: &str, content: &str, o: &Options) -> 
         sources,
         source,
         records: out,
-        foreign,
         headers: sheet.headers,
     })
 }
@@ -826,7 +857,7 @@ impl Then {
             .map(|s| {
                 let s = s.trim();
                 match s.strip_suffix(')').and_then(|s| s.rsplit_once('(')) {
-                    Some((name, code)) if code.len() == 3 && code.bytes().all(|b| b.is_ascii_uppercase()) => (name, Some(code)),
+                    Some((name, code)) if crate::domain::currency_code(code) => (name, Some(code)),
                     _ => (s, None),
                 }
             })
@@ -852,41 +883,6 @@ impl Then {
 fn tidy(s: &str) -> String {
     let s: String = s.chars().filter(|c| !matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')).collect();
     s.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-/// A CSV's transactions as today's import reads them: every record must read, or the first that
-/// doesn't is the error. `columns` are the ones chosen for this file (without a date: find them
-/// by name); without any, the account's saved choice when the file has those columns.
-pub(crate) fn read(
-    b: &Budget,
-    account: &str,
-    content: &str,
-    date_format: &str,
-    flip_signs: bool,
-    columns: Option<&Columns>,
-) -> Result<Vec<BankTransaction>, String> {
-    let read = records(b, account, content, &Options { columns, flip_signs, ..Options::default() })?;
-    let shown = || read.records.iter().filter(|r| !r.hidden);
-    if let Some(reason) = shown().find_map(|r| match &r.fate {
-        Fate::Attention { reason, .. } => Some(reason.clone()),
-        _ => None,
-    }) {
-        return Err(reason);
-    }
-    let (mut raw, mut days) = (vec![], vec![]);
-    for r in shown() {
-        if let Fate::Read { fit, payee, memo, amount, transfer_account_id } = &r.fate {
-            raw.push(BankTransaction { fit: fit.clone(), date: String::new(), payee: payee.clone(), memo: memo.clone(), amount: *amount, transfer_account_id: transfer_account_id.clone() });
-            days.push(r.day.clone().unwrap_or_default());
-        }
-    }
-    if let (true, Some(code)) = (raw.is_empty(), &read.foreign) {
-        return Err(t!("The file's amounts are in {code}, but this budget uses {currency}.", code, currency = b.currency));
-    }
-    for (t, day) in raw.iter_mut().zip(dates(&days, date_format)?) {
-        t.date = day;
-    }
-    Ok(raw)
 }
 
 /// A line of a CSV, as an import shows it.
@@ -991,11 +987,16 @@ pub(crate) fn unread(content: &str, currency: &str, header_at: Option<usize>) ->
     lines.extend(sheet.records.iter().zip(&sheet.offsets).map(|(r, &offset)| (offset, r.iter().map(String::from).collect(), false)));
     Ok(Unread { headers: sheet.headers, start: sheet.start, lines })
 }
-/// Every line with something on it, and where it starts; lines end in CR LF, LF or a lone CR.
+/// Every line with something on it, and where it starts.
 fn all_lines(content: &str) -> Vec<(usize, &str)> {
+    lines(content, usize::MAX)
+}
+/// Up to `most` lines with something on them, and where each starts. Lines end in CR LF, LF or,
+/// from old Mac software, a lone CR.
+fn lines(content: &str, most: usize) -> Vec<(usize, &str)> {
     let (mut out, mut start, mut i) = (vec![], 0, 0);
     let bytes = content.as_bytes();
-    while i <= bytes.len() {
+    while i <= bytes.len() && out.len() < most {
         if i == bytes.len() || bytes[i] == b'\n' || bytes[i] == b'\r' {
             let line = &content[start..i];
             if !line.trim().is_empty() {
@@ -1135,7 +1136,7 @@ const NEUTRAL: &[&str] = &["不计收支", "中性交易"];
 /// "Libellé" → "libelle"), and the currency it names in brackets at the end ("Amount (USD)").
 pub(crate) fn header(s: &str) -> (String, Option<String>) {
     match s.trim().strip_suffix(')').and_then(|s| s.rsplit_once('(')) {
-        Some((name, c)) if c.len() == 3 && c.bytes().all(|b| b.is_ascii_uppercase()) => (plain(name), Some(c.into())),
+        Some((name, c)) if crate::domain::currency_code(c) => (plain(name), Some(c.into())),
         _ => (plain(s), None),
     }
 }
@@ -1695,25 +1696,8 @@ impl Sheet {
     }
 }
 /// The first lines with anything on them, and where each starts.
-/// Lines end in CR LF, LF or, from old Mac software, a lone CR.
 fn first_lines(content: &str) -> Vec<(usize, &str)> {
-    let mut out = vec![];
-    let mut start = 0;
-    let bytes = content.as_bytes();
-    let mut i = 0;
-    while i <= bytes.len() && out.len() < 60 {
-        if i == bytes.len() || bytes[i] == b'\n' || bytes[i] == b'\r' {
-            let line = &content[start..i];
-            if !line.trim().is_empty() {
-                out.push((start, line));
-            }
-            i += if bytes.get(i) == Some(&b'\r') && bytes.get(i + 1) == Some(&b'\n') { 2 } else { 1 };
-            start = i;
-        } else {
-            i += 1;
-        }
-    }
-    out
+    lines(content, 60)
 }
 /// The separators a line could use, tabs first: a semicolon file's amounts have commas in them.
 const SEPARATORS: [u8; 4] = [b'\t', b';', b'|', b','];
@@ -1752,8 +1736,21 @@ fn widest(lines: &[(usize, &str)]) -> (usize, u8) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bank_import::{apply, preview, preview_mapped, Choice};
+    use crate::bank_import::{apply, Choice};
+    use crate::bank_statement::{DateOrder, Structure};
+    use crate::test_support::{bank_rows, bank_rows_as};
     use crate::domain::tests::*;
+
+    /// A computed spreadsheet sum reads as the amount it shows, for the Import page and the
+    /// assistant alike; a figure that isn't cents stays as written, for the amount check to refuse.
+    #[test]
+    fn spreadsheet_numbers_read_as_cents() {
+        assert_eq!(number(12.299999999999999), "12.30");
+        assert_eq!(number(-40.0), "-40");
+        assert_eq!(number(1.5), "1.50");
+        assert_eq!(number(1.234), "1.234");
+        assert_eq!(crate::bank_import::money(&number(0.1 + 0.2), "USD"), Ok(30));
+    }
 
     fn eur() -> Budget {
         let mut b = sample();
@@ -1774,7 +1771,7 @@ mod tests {
         read.lines.iter().map(|l| (status(&l.status), l.transaction.as_ref().map(|t| (t.date.clone(), t.amount, t.payee.clone())))).collect()
     }
     fn fixture(file: &str) -> String {
-        read_statement(&std::fs::read(format!("{}/../../shared/fixtures/bank-files/{file}", env!("CARGO_MANIFEST_DIR"))).unwrap()).unwrap().text
+        read_sheet(&std::fs::read(format!("{}/../../shared/fixtures/bank-files/{file}", env!("CARGO_MANIFEST_DIR"))).unwrap(), None).unwrap().text
     }
 
     #[test]
@@ -1805,12 +1802,6 @@ mod tests {
         assert_eq!(read.lines[0].offset, 0);
         assert_eq!(&csv[read.lines[1].offset..read.lines[1].offset + 10], "2026-10-01");
         assert_eq!(read.lines[9].cells, ["2026-10-08", "Grocer", "n/a", "EUR", "Booked"]);
-        // Today's import stops at that amount; the other lines read as it reads them.
-        assert_eq!(preview(&b, "cash", csv, "csv", "ymd", false).err().unwrap(), "Invalid amount: n/a");
-        let clean = csv.replace("2026-10-08,Grocer,n/a,EUR,Booked\n", "");
-        let today: Vec<(String, i64, String)> = preview(&b, "cash", &clean, "csv", "ymd", false).unwrap().into_iter().map(|r| (r.date, r.amount, r.payee)).collect();
-        let now: Vec<(String, i64, String)> = read.lines.iter().filter_map(|l| l.transaction.as_ref()).map(|t| (t.date.clone(), t.amount, t.payee.clone())).collect();
-        assert_eq!(now, today);
     }
 
     #[test]
@@ -1934,7 +1925,7 @@ mod tests {
         let text = fixture("mx-bbva.txt");
         // A date the bank's text export mangled: today's reader drops the line without a word.
         let broken = text.replacen("29-09-2026", "29-O9-2026", 1);
-        assert_eq!(preview(&b, "cash", &broken, "csv", "dmy", false).unwrap().len(), 6);
+        assert_eq!(bank_rows(&b, "cash", &broken, "csv", "dmy", false).unwrap().len(), 6);
         let read = read_lines(&b, "cash", &broken, &Options::default(), "dmy", false).unwrap();
         let line = read.lines.iter().find(|l| l.cells.first().is_some_and(|c| c == "29-O9-2026")).unwrap();
         assert!(matches!(line.status, Status::Attention { field: Field::Date, .. }));
@@ -1971,18 +1962,32 @@ mod tests {
         assert_eq!(decode(b"\xFF\xFED\x00\xE4\x00").text, "Dä");
         assert_eq!(decode(b"\xEF\xBB\xBFB\xC3\xA4").text, "Bä");
         assert!(decode_latin1("not bytes: ł", None).is_err());
+        // UTF-16 without a mark, either way round, as Excel's "Unicode text" can come.
+        let unicode = "Date\tPayee\tAmount\n2026-10-14\tCafé Ünal\t-3.20";
+        let le: Vec<u8> = unicode.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let be: Vec<u8> = unicode.encode_utf16().flat_map(u16::to_be_bytes).collect();
+        assert_eq!((decode(&le).encoding, decode(&le).text.as_str()), ("UTF-16LE", unicode));
+        assert_eq!((decode(&be).encoding, decode(&be).text.as_str()), ("UTF-16BE", unicode));
+        // As the apps send bytes now: base64, for any file the engine reads.
+        use base64::Engine as _;
+        let sent = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
+        assert_eq!(decode_base64(&sent(&le), None).unwrap().text, unicode);
+        let shift_jis = encoding_rs::SHIFT_JIS.encode("日付,摘要\n2026/9/25,振込").0;
+        assert_eq!(decode_base64(&sent(&shift_jis), None).unwrap().encoding, "Shift_JIS");
+        assert_eq!(decode_base64(&sent(b"%PDF-1.7"), None).err().as_deref(), Some(pdf()));
+        assert!(decode_base64("not base64!", None).is_err());
         // A workbook's other sheet, by its name.
         let book = std::fs::read(format!("{}/../../shared/fixtures/bank-files/es-bbva.xlsx", env!("CARGO_MANIFEST_DIR"))).unwrap();
-        let found = read_statement(&book).unwrap();
+        let found = read_sheet(&book, None).unwrap();
         assert_eq!((found.sheet.as_deref(), found.sheets.as_slice()), (Some("Movimientos"), &["Resumen".to_string(), "Movimientos".to_string()][..]));
         let other = read_sheet(&book, Some("Resumen")).unwrap();
         assert_eq!((other.sheet.as_deref(), other.sheets.len()), (Some("Resumen"), 2));
         assert_ne!(other.text, found.text);
         assert_eq!(read_sheet(&book, Some("Gone")).unwrap(), found);
         // A PDF is the assistant's to read; a ZIP or an Excel file that isn't one says so.
-        assert_eq!(read_statement(b"%PDF-1.7\n1 0 obj").err().as_deref(), Some(pdf()));
-        assert!(read_statement(b"PK\x03\x04 not really a zip").is_err());
-        assert!(read_statement(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1, 0, 0, 0]).is_err());
+        assert_eq!(read_sheet(b"%PDF-1.7\n1 0 obj", None).err().as_deref(), Some(pdf()));
+        assert!(read_sheet(b"PK\x03\x04 not really a zip", None).is_err());
+        assert!(read_sheet(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1, 0, 0, 0], None).is_err());
     }
 
     #[test]
@@ -2017,7 +2022,7 @@ mod tests {
         );
     }
     fn rows(b: &Budget, csv: &str, order: &str) -> Vec<(String, String, String, i64)> {
-        preview(b, "cash", csv, "csv", order, false)
+        bank_rows(b, "cash", csv, "csv", order, false)
             .unwrap()
             .into_iter()
             .map(|r| (r.date, r.payee, r.memo, r.amount))
@@ -2042,8 +2047,7 @@ TRANSFER,Current,2026-10-06 08:00:00,2026-10-06 08:00:01,To Joint,-50.00,0.00,EU
         );
         // A pocket in another currency isn't read as this budget's.
         let usd = csv.replace(",EUR,", ",USD,");
-        let wrong = preview(&eur(), "cash", &usd, "csv", "ymd", false).err().unwrap();
-        assert!(wrong.contains("USD") && wrong.contains("EUR"), "{wrong}");
+        assert!(bank_rows(&eur(), "cash", &usd, "csv", "ymd", false).unwrap().is_empty());
     }
 
     #[test]
@@ -2101,7 +2105,6 @@ TRANSFER,Current,2026-10-06 08:00:00,2026-10-06 08:00:01,To Joint,-50.00,0.00,EU
         // Either way round fits every date here, so the choice decides.
         let both = "Date,Payee,Amount\n03/10/2026,Shop,-1";
         assert_eq!(rows(&b, both, "mdy")[0].0, "2026-03-10");
-        assert!(preview(&b, "cash", both, "csv", "ymd", false).is_err());
         assert_eq!(layout(&b, "cash", csv, None).unwrap().date_format.as_deref(), Some("dmy"));
         assert_eq!(layout(&b, "cash", both, None).unwrap().date_format, None);
     }
@@ -2119,14 +2122,12 @@ TRANSFER,Current,2026-10-06 08:00:00,2026-10-06 08:00:01,To Joint,-50.00,0.00,EU
         // Two money columns with each row's in one or the other: money out, then money in, as TD
         // and CIBC write them without a header row.
         let split = "Wann;Wer;Aus;Ein\n15.10.2026;Bäckerei;3,20;\n16.10.2026;Lohn;;2.000,00";
-        let amounts: Vec<i64> = preview(&b, "cash", split, "csv", "dmy", false).unwrap().iter().map(|r| r.amount).collect();
+        let amounts: Vec<i64> = bank_rows(&b, "cash", split, "csv", "dmy", false).unwrap().iter().map(|r| r.amount).collect();
         assert_eq!(amounts, [-320, 200000]);
-        // Money in both on a row: which is which can't be told, so they're left to choose.
+        // Money in both on a row: which is which can't be told, so its lines wait for the
+        // columns to be chosen.
         let unsure = "Wann;Wer;Aus;Ein\n15.10.2026;Bäckerei;3,20;1,00\n16.10.2026;Lohn;;2.000,00";
-        assert_eq!(
-            preview(&b, "cash", unsure, "csv", "dmy", false).err().unwrap(),
-            "CSV needs Amount or Outflow/Inflow columns."
-        );
+        assert!(bank_rows(&b, "cash", unsure, "csv", "dmy", false).unwrap().is_empty());
         let columns = Columns {
             date: Some("Wann".into()),
             payee: Some("Wer".into()),
@@ -2136,18 +2137,22 @@ TRANSFER,Current,2026-10-06 08:00:00,2026-10-06 08:00:01,To Joint,-50.00,0.00,EU
         };
         // Once a date column is chosen, its dates say which order they're in.
         assert_eq!(layout(&b, "cash", csv, Some(&columns)).unwrap().date_format.as_deref(), Some("dmy"));
-        let read = preview_mapped(&b, "cash", csv, "csv", "dmy", false, Some(&columns)).unwrap();
+        let chosen = |columns: &Columns| Structure { format: "csv".into(), columns: Some(columns.clone()), date_order: DateOrder { order: "dmy".into(), confirmed: false }, ..Structure::default() };
+        let read = bank_rows_as(&b, "cash", csv, chosen(&columns)).unwrap();
         assert_eq!((read[0].date.as_str(), read[0].payee.as_str(), read[0].amount), ("2026-10-15", "Bäckerei", -320));
+        // A column the file doesn't have: its lines say so, and none reads.
         let wrong = Columns { amount: Some("Betrag".into()), ..columns.clone() };
-        let error = preview_mapped(&b, "cash", csv, "csv", "dmy", false, Some(&wrong)).err().unwrap();
-        assert!(error.contains("‘Betrag’"), "{error}");
+        assert!(bank_rows_as(&b, "cash", csv, chosen(&wrong)).unwrap().is_empty());
+        let session = crate::bank_statement::Session::new("test", "", "cash", csv, chosen(&wrong));
+        let lines = crate::bank_statement::statement(&b, "cash", csv, &session).unwrap().lines;
+        assert!(matches!(&lines[0].status, Status::Attention { reason, .. } if reason.contains("‘Betrag’")), "{:?}", lines[0].status);
 
-        let rows = preview_mapped(&b, "cash", csv, "csv", "dmy", false, Some(&columns)).unwrap();
+        let rows = bank_rows_as(&b, "cash", csv, chosen(&columns)).unwrap();
         b = apply(b, "cash", rows.into_iter().map(|row| Choice { row, action: "new".into(), match_id: None }).collect()).unwrap();
         remember(&mut b, "cash", FileSettings { columns: Some(columns.clone()), date_format: Some("dmy".into()), flip_signs: Some(false), ..FileSettings::default() }).unwrap();
         // The next file from the bank, with its columns in another order and an extra one.
         let next = "Notiz;Wieviel;Wann;Wer;Saldo\nMiete;-800,00;01.11.2026;Vermieter;100,00";
-        let read = preview(&b, "cash", next, "csv", "dmy", false).unwrap();
+        let read = bank_rows(&b, "cash", next, "csv", "dmy", false).unwrap();
         assert_eq!((read[0].payee.as_str(), read[0].memo.as_str(), read[0].amount), ("Vermieter", "Miete", -80000));
         let found = layout(&b, "cash", next, None).unwrap();
         assert_eq!((found.columns, found.saved, found.date_format.as_deref()), (columns.clone(), true, Some("dmy")));
@@ -2163,7 +2168,7 @@ TRANSFER,Current,2026-10-06 08:00:00,2026-10-06 08:00:01,To Joint,-50.00,0.00,EU
         assert_eq!(settings(&b, "cash"), kept);
     }
     fn rows_of(b: &Budget, csv: &str) -> usize {
-        preview(b, "cash", csv, "csv", "ymd", false).unwrap().len()
+        bank_rows(b, "cash", csv, "csv", "ymd", false).unwrap().len()
     }
 
     #[test]

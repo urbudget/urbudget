@@ -30,17 +30,23 @@ object Money {
         val input = Regex("[+-]?(?:[0-9]+$grouped)(?:${Regex.escape(decimal)}[0-9]{1,2})?")
     }
     private val symbols = ConcurrentHashMap<String, String>()
+    /**
+     * The budget's date formats. "15 Oct 2026" names its month in English in every app language, as
+     * the iPhone and desktop write it: it's a setting of the budget's, not the interface's
+     * (docs/LOCALIZATION.md), so a synced budget reads the same on each device.
+     */
     private val dates = mapOf("dmy" to "dd/MM/yyyy", "mdy" to "MM/dd/yyyy", "dmmmy" to "d MMM yyyy", "iso" to "yyyy-MM-dd")
+    /** A month in each date format: figures as its dates have them, or the month's short English name where they have names. */
+    private val months = mapOf("dmy" to "MM/yyyy", "mdy" to "MM/yyyy", "dmmmy" to "MMM yyyy", "iso" to "yyyy-MM")
     private val formatters = ConcurrentHashMap<Pair<String, Locale>, DateTimeFormatter>()
     private val bidiMarks = Regex("[\u200E\u200F\u2066-\u2069]")
     fun configure(budget: JSONObject) {
         dateFormat = budget.optString("dateFormat", "iso")
         val saved = budget.optJSONObject("numberFormat")
         val currency = budget.optString("currency", "SAR")
-        val symbol = currencySymbol(currency)
         settings = Format(saved?.optString("decimal")?.takeIf { it in setOf(".", ",") } ?: ".",
             saved?.optString("group")?.takeIf { it in setOf(",", ".", " ", "'", "") } ?: ",",
-            saved?.optString("symbol")?.takeIf { it in setOf("before", "after", "none") } ?: if (symbol == currency) "after" else "before", currency)
+            saved?.optString("symbol")?.takeIf { it in setOf("before", "after", "none") } ?: defaultSymbol(currency), currency)
     }
 
     /**
@@ -91,6 +97,8 @@ object Money {
      * when neighbours are both Latin ("Checking · Groceries") or a name runs into a date.
      */
     fun joined(pieces: Iterable<String>): String = pieces.joinToString(" · ") { own(it) }
+    /** Between an amount and its currency code or symbol: a no-break space. */
+    const val CodeSpace = "\u00A0"
     private const val FSI = "\u2068"
     private const val PDI = "\u2069"
 
@@ -102,8 +110,11 @@ object Money {
         day.getDisplayName(if (short) java.time.format.TextStyle.SHORT else java.time.format.TextStyle.FULL, language)
 
     private fun currencySymbol(currency: String) = symbols.computeIfAbsent(currency) { runCatching { Currency.getInstance(it).getSymbol(Locale.ENGLISH) }.getOrDefault(it) }
-    fun parse(text: String, currency: String = "SAR"): Long {
-        val format = settings
+    /** Where a currency's symbol goes unless a budget says otherwise: before a sign ($1.00), after a code (1.00 SAR). */
+    fun defaultSymbol(currency: String): String = if (currencySymbol(currency) == currency) "after" else "before"
+
+    /** An amount as typed, in cents, read as the open budget writes amounts, or as [format] does. */
+    fun parse(text: String, currency: String = "SAR", format: Format = settings): Long {
         val normalized = text.replace(bidiMarks, "").trim().replace("٫", format.decimal).replace("٬", format.group)
             .map { char -> if (char.isDigit()) Character.digit(char, 10).digitToChar() else char }.joinToString("")
         require(format.input.matches(normalized)) { Words[R.string.money_invalid_amount, format.decimal] }
@@ -114,7 +125,11 @@ object Money {
         return cents
     }
 
-    fun format(amount: Long, currency: String = "SAR"): String = ltr(plain(amount, currency, plus = false))
+    /** [amount] as the budget writes it; while amounts are hidden ([AmountPrivacy]), the mask. */
+    fun format(amount: Long, currency: String = "SAR"): String = if (AmountPrivacy.hidden) AmountPrivacy.MASK else exact(amount, currency)
+
+    /** [format]'s figure even while amounts are hidden: for what's kept, searched, sent or typed. */
+    fun exact(amount: Long, currency: String = "SAR"): String = ltr(plain(amount, currency, plus = false))
 
     /** [amount] in [format] rather than the open budget's: see [starting]. */
     fun format(amount: Long, currency: String, format: Format): String = ltr(plain(amount, currency, plus = false, format))
@@ -126,11 +141,14 @@ object Money {
      */
     fun starting(currency: String, locale: Locale = DeviceFormats.deviceLocale()): Format {
         val (decimal, group) = DeviceFormats.separators(locale)
-        return Format(decimal, group, if (currencySymbol(currency) == currency) "after" else "before", currency)
+        return Format(decimal, group, defaultSymbol(currency), currency)
     }
 
     /** An amount with its sign either way: "+12.00" for money in, "-12.00" for money out. */
-    fun signed(amount: Long, currency: String = "SAR"): String = ltr(plain(amount, currency, plus = true))
+    fun signed(amount: Long, currency: String = "SAR"): String = if (AmountPrivacy.hidden) AmountPrivacy.MASK else exactSigned(amount, currency)
+
+    /** [signed]'s figure even while amounts are hidden. */
+    fun exactSigned(amount: Long, currency: String = "SAR"): String = ltr(plain(amount, currency, plus = true))
 
     /** A count grouped the way the budget writes amounts ("2,730", "2.730"), in Western digits. */
     fun count(n: Long): String = (if (n < 0) "-" else "") + group(n.toString().removePrefix("-"), settings.group)
@@ -154,15 +172,15 @@ object Money {
         val number = unsigned(amount, currency, format.decimal, format.group)
         val sign = if (amount < 0) "-" else if (plus && amount > 0) "+" else ""
         val symbol = currencySymbol(currency)
+        // A no-break space between the figure and its code, so a line never breaks between them ("107.06 / SAR").
         return when (format.symbol) {
-            "before" -> "$sign$symbol${if (symbol == currency) " " else ""}$number"
+            "before" -> "$sign$symbol${if (symbol == currency) CodeSpace else ""}$number"
             "none" -> "$sign$number"
-            else -> "$sign$number $symbol"
+            else -> "$sign$number$CodeSpace$symbol"
         }
     }
 
-    fun editable(amount: Long, isRate: Boolean = false): String {
-        val format = settings
+    fun editable(amount: Long, isRate: Boolean = false, format: Format = settings): String {
         return (if (amount < 0) "-" else "") + unsigned(amount, if (isRate) "" else format.currency, format.decimal, "")
     }
 
@@ -175,6 +193,55 @@ object Money {
     /** The budget's decimal mark, for the keypad's display. */
     fun decimalMark(): String = settings.decimal
     fun date(iso: String): String = runCatching {
-        ltr(java.time.LocalDate.parse(iso).format(pattern(dates[dateFormat] ?: dates.getValue("iso"))))
+        dated(java.time.LocalDate.parse(iso).format(budgetPattern(dates[dateFormat] ?: dates.getValue("iso"))))
     }.getOrDefault(iso)
+
+    /** One of the budget's own date formats: its month names in English, whatever the interface's language. */
+    private fun budgetPattern(pattern: String): DateTimeFormatter =
+        formatters.computeIfAbsent(pattern to Locale.ENGLISH) { (p, locale) -> DateTimeFormatter.ofPattern(p, locale) }
+
+    /**
+     * A month ("2027-01") as the budget's date format writes its dates (Request 65): "2027-01" for
+     * 2027-01-15, "01/2027" for 15/01/2027 or 01/15/2027, "Jan 2027" for 15 Jan 2027. What a month
+     * field shows; headings and sentences keep the month's full name ([monthYear]).
+     */
+    fun month(month: String): String = runCatching {
+        dated(java.time.YearMonth.parse(month).format(budgetPattern(months[dateFormat] ?: months.getValue("iso"))))
+    }.getOrDefault(month)
+
+    /**
+     * Where a pattern for a skeleton ("MMMMy") comes from in a language: the phone's own (ICU's best
+     * pattern, "LLLL y 'г'." in Russian, "y年M月" in Japanese); null where there's none, as in a test
+     * on the PC, which sets its own.
+     */
+    @Volatile internal var skeletons: (Locale, String) -> String? = { locale, skeleton ->
+        runCatching { android.text.format.DateFormat.getBestDateTimePattern(locale, skeleton) }.getOrNull()
+    }
+        set(value) { field = value; headings.clear() }
+    private val headings = ConcurrentHashMap<Pair<String, Locale>, DateTimeFormatter>()
+
+    /**
+     * A month and its year as a heading says it, in the interface's language: in the language's own
+     * order, with the month in the form it takes on its own and no era ("May 2026", "maj 2026",
+     * "май 2026 г.", "2026年5月"; "May 2026" when [short]), in Western digits. English keeps "May 2026".
+     */
+    fun monthYear(month: java.time.YearMonth, short: Boolean = false): String = month.format(heading(if (short) "MMMy" else "MMMMy", if (short) "LLL yyyy" else "LLLL yyyy"))
+
+    /** A month's name on its own, as a heading or a month grid's cell says it: "май", not the "мая" of "1 мая". */
+    fun monthName(month: java.time.YearMonth, short: Boolean = false): String = month.format(pattern(if (short) "LLL" else "LLLL"))
+
+    /** The phone's pattern for [skeleton] in the interface's language, less any era; [fallback] in English or where there's none. */
+    private fun heading(skeleton: String, fallback: String): DateTimeFormatter = headings.computeIfAbsent(skeleton to language) { (s, locale) ->
+        val best = if (locale.language == "en") null else skeletons(locale, s)?.replace(Regex(" ?G+"), "")?.trim()?.ifEmpty { null }
+        best?.let { runCatching { DateTimeFormatter.ofPattern(it, locale) }.getOrNull() } ?: DateTimeFormatter.ofPattern(fallback, locale)
+    }
+
+    /**
+     * A written date as one run: left to right when it's figures ("12/05/2026"), but in its own
+     * direction when it holds an Arabic month ("1 ديسمبر 2026"), which a left-to-right run would read
+     * year first.
+     */
+    fun dated(text: String): String =
+        if (rightToLeft && text.any { Character.getDirectionality(it).let { d -> d == Character.DIRECTIONALITY_RIGHT_TO_LEFT || d == Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC } })
+            "$FSI$text$PDI" else ltr(text)
 }

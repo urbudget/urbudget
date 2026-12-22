@@ -1,12 +1,14 @@
 //! Application behavior shared by desktop's Tauri adapter and native Android's JNI adapter.
 //! UI frameworks belong in those adapters; accounting, persistence and remote protocols live here.
-pub use urbudget_core::{commands, domain, engine, ledger, targets, schedules, workflows, reports, loans, patch, store, sync_merge, bank_import, bank_statement, ynab, ynab_files, fresh_start, import_sync, budgets, flex, investments, positions_file};
+pub use urbudget_core::{commands, domain, format, edit_review, reconciled, engine, ledger, targets, schedules, workflows, reports, loans, patch, store, bank_import, bank_statement, ynab, ynab_files, fresh_start, import_sync, budgets, flex, investments, positions_file};
 /// The language of the messages people see (`i18n::set_language("ar" | "en")`), shared with the core.
 pub use urbudget_core::{i18n, t};
 pub mod cloud;
 pub mod vault;
 pub mod host;
 pub mod runtime;
+pub mod engine_calls;
+pub mod edit_history;
 pub mod library_api;
 pub mod billing;
 pub mod assistant;
@@ -15,6 +17,7 @@ pub mod ibkr;
 pub mod ynab_capture;
 pub mod credentials;
 pub mod usage;
+pub mod search;
 #[cfg(target_os = "android")]
 pub mod keystore;
 
@@ -50,6 +53,16 @@ impl Database {
         if guard.is_none() { return Err("Open or create a budget first.".into()); }
         Ok(StoreGuard(guard))
     }
+    /// `store` without waiting: `None` while another call holds the store, else what `store` gives.
+    pub fn try_store(&self) -> Option<Result<StoreGuard<'_>, String>> {
+        let guard = match self.0.try_lock() {
+            Ok(guard) => guard,
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return None,
+        };
+        if guard.is_none() { return Some(Err("Open or create a budget first.".into())); }
+        Some(Ok(StoreGuard(guard)))
+    }
     pub fn read<T>(&self, patch: Option<Patch>, f: impl FnOnce(&Budget) -> Result<T, String>) -> Result<T, String> {
         f(&self.snapshot(patch)?)
     }
@@ -59,6 +72,13 @@ impl Database {
     pub fn change(&self, patch: Option<Patch>, f: impl FnOnce(Budget) -> Result<Budget, String>) -> Result<Patch, String> {
         self.store()?.change_draft(patch, f)
     }
+}
+
+/// A request's `patch`: the desktop window's copy relative to the saved budget, which a read or an
+/// import works on. The phones keep no copy of their own and send none.
+pub(crate) fn window_patch(p: &serde_json::Value) -> Result<Option<Patch>, String> {
+    p.get("patch").filter(|v| !v.is_null())
+        .map(|v| serde_json::from_value(v.clone()).map_err(|e| format!("Invalid patch: {e}"))).transpose()
 }
 
 /// One Tokio runtime keeps background assistant jobs alive after the JNI call returns.

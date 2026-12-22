@@ -1,0 +1,243 @@
+{
+  "_about": "Account sections, membership, payment eligibility, loan capability, opening balance signs, moves and the first purchase account (brief 02). Amounts are SAR hundredths. crates/urbudget-core/src/accounts.rs is the reference; desktop accounts.test.tsx, Android AccountRulesTest and iOS AccountRulesTests check their own copies against the same cases.",
+  "c01": {
+    "budget": {
+      "schemaVersion": 2,
+      "name": "C01",
+      "currency": "SAR",
+      "accounts": [
+        {"id": "card", "name": "Card", "kind": "credit", "accountType": "creditCard", "onBudget": true, "openingBalance": -30000, "archived": false},
+        {"id": "checking", "name": "Checking", "kind": "cash", "accountType": "checking", "onBudget": true, "openingBalance": 100000, "archived": false},
+        {"id": "investment", "name": "Investment", "kind": "tracking", "accountType": "investment", "onBudget": false, "openingBalance": 70000, "archived": false},
+        {"id": "closedCard", "name": "Old card", "kind": "credit", "accountType": "creditCard", "onBudget": true, "openingBalance": -5000, "archived": true},
+        {"id": "savings", "name": "Savings", "kind": "cash", "accountType": "savings", "onBudget": true, "openingBalance": 50000, "archived": false},
+        {"id": "vehicle", "name": "Vehicle", "kind": "tracking", "accountType": "vehicle", "onBudget": false, "netWorth": false, "openingBalance": 80000, "archived": false},
+        {"id": "loc", "name": "Line of credit", "kind": "credit", "accountType": "lineOfCredit", "onBudget": true, "openingBalance": -10000, "archived": false}
+      ],
+      "categories": [
+        {"id": "groceries", "name": "Groceries", "group": "Needs", "target": 0},
+        {"id": "pay-card", "name": "Card", "group": "Credit Card Payments", "target": 0, "paymentAccountId": "card"},
+        {"id": "pay-closed", "name": "Old card", "group": "Credit Card Payments", "target": 0, "paymentAccountId": "closedCard"},
+        {"id": "pay-loc", "name": "Line of credit", "group": "Credit Card Payments", "target": 0, "paymentAccountId": "loc"}
+      ],
+      "transactions": [],
+      "assignments": []
+    },
+    "month": "2026-12",
+    "expected": {
+      "accounts": [
+        {"id": "card", "accountType": "creditCard", "section": "credit", "onBudget": true, "inNetWorth": true, "paymentSource": false, "cardDestination": true, "purchaseEligible": true, "loanCapable": false, "balance": -30000},
+        {"id": "checking", "accountType": "checking", "section": "cash", "onBudget": true, "inNetWorth": true, "paymentSource": true, "cardDestination": false, "purchaseEligible": true, "loanCapable": false, "balance": 100000},
+        {"id": "investment", "accountType": "investment", "section": "tracking", "onBudget": false, "inNetWorth": true, "paymentSource": false, "cardDestination": false, "purchaseEligible": false, "loanCapable": false, "balance": 70000},
+        {"id": "closedCard", "accountType": "creditCard", "section": "closed", "onBudget": true, "inNetWorth": true, "paymentSource": false, "cardDestination": false, "purchaseEligible": false, "loanCapable": false, "balance": -5000},
+        {"id": "savings", "accountType": "savings", "section": "cash", "onBudget": true, "inNetWorth": true, "paymentSource": true, "cardDestination": false, "purchaseEligible": true, "loanCapable": false, "balance": 50000},
+        {"id": "vehicle", "accountType": "vehicle", "section": "tracking", "onBudget": false, "inNetWorth": false, "paymentSource": false, "cardDestination": false, "purchaseEligible": false, "loanCapable": false, "balance": 80000},
+        {"id": "loc", "accountType": "lineOfCredit", "section": "credit", "onBudget": true, "inNetWorth": true, "paymentSource": false, "cardDestination": true, "purchaseEligible": true, "loanCapable": false, "balance": -10000}
+      ],
+      "sections": [
+        {"section": "cash", "total": 150000, "accountIds": ["checking", "savings"]},
+        {"section": "credit", "total": -40000, "accountIds": ["card", "loc"]},
+        {"section": "tracking", "total": 70000, "accountIds": ["investment", "vehicle"]},
+        {"section": "closed", "total": -5000, "accountIds": ["closedCard"]}
+      ],
+      "includedTotal": 175000,
+      "readyToAssign": 150000,
+      "purchaseDefault": "checking",
+      "forecastAccountIds": ["card", "checking", "savings", "loc"],
+      "cardSources": {"card": ["checking", "savings"], "loc": ["checking", "savings"], "closedCard": []}
+    }
+  },
+  "x20": {
+    "budget": {
+      "schemaVersion": 2,
+      "name": "X20",
+      "currency": "SAR",
+      "accounts": [
+        {"id": "visa", "name": "Visa", "kind": "credit", "accountType": "creditCard", "onBudget": true, "openingBalance": -20000, "archived": false},
+        {"id": "trackedCard", "name": "Store card", "kind": "tracking", "onBudget": false, "openingBalance": -40000, "archived": false, "source": {"id": "ynab-card", "type": "creditCard", "on_budget": false, "closed": false}},
+        {"id": "mortgage", "name": "Mortgage", "kind": "tracking", "accountType": "mortgage", "onBudget": false, "openingBalance": -15000000, "archived": false},
+        {"id": "offChecking", "name": "Joint checking", "kind": "cash", "accountType": "checking", "onBudget": false, "openingBalance": 50000, "archived": false},
+        {"id": "savings", "name": "Savings", "kind": "cash", "accountType": "savings", "onBudget": true, "openingBalance": 200000, "archived": false}
+      ],
+      "categories": [
+        {"id": "pay-visa", "name": "Visa", "group": "Credit Card Payments", "target": 0, "paymentAccountId": "visa"}
+      ],
+      "transactions": [],
+      "assignments": []
+    },
+    "expected": {
+      "accounts": [
+        {"id": "visa", "accountType": "creditCard", "section": "credit", "onBudget": true, "inNetWorth": true, "paymentSource": false, "cardDestination": true, "purchaseEligible": true, "loanCapable": false, "balance": -20000},
+        {"id": "trackedCard", "accountType": "creditCard", "section": "tracking", "onBudget": false, "inNetWorth": true, "paymentSource": false, "cardDestination": false, "purchaseEligible": false, "loanCapable": false, "balance": -40000},
+        {"id": "mortgage", "accountType": "mortgage", "section": "tracking", "onBudget": false, "inNetWorth": true, "paymentSource": false, "cardDestination": false, "purchaseEligible": false, "loanCapable": true, "balance": -15000000},
+        {"id": "offChecking", "accountType": "checking", "section": "cash", "onBudget": false, "inNetWorth": true, "paymentSource": false, "cardDestination": false, "purchaseEligible": false, "loanCapable": false, "balance": 50000},
+        {"id": "savings", "accountType": "savings", "section": "cash", "onBudget": true, "inNetWorth": true, "paymentSource": true, "cardDestination": false, "purchaseEligible": true, "loanCapable": false, "balance": 200000}
+      ],
+      "purchaseDefault": "savings",
+      "cardSources": {"visa": ["savings"]},
+      "afterFreshStart": {"trackedCard": {"accountType": "creditCard", "kind": "tracking", "onBudget": false, "loanCapable": false}}
+    }
+  },
+  "c02": [
+    {"route": "create", "type": "creditCard", "balance": 30000, "mode": "owed", "expected": -30000},
+    {"route": "create", "type": "creditCard", "balance": 30000, "mode": "positive", "expected": 30000},
+    {"route": "create", "type": "creditCard", "balance": -30000, "mode": "owed", "expected": -30000},
+    {"route": "create", "type": "creditCard", "balance": -30000, "mode": "positive", "expected": 30000},
+    {"route": "create", "type": "creditCard", "balance": 0, "mode": "owed", "expected": 0},
+    {"route": "create", "type": "creditCard", "balance": 0, "mode": "positive", "expected": 0},
+    {"route": "create", "type": "creditCard", "balance": 2500, "mode": "positive", "expected": 2500},
+    {"route": "create", "type": "creditCard", "balance": -30000, "mode": "signed", "expected": -30000},
+    {"route": "create", "type": "creditCard", "balance": 30000, "mode": "signed", "expected": 30000},
+    {"route": "create", "type": "creditCard", "balance": 30000, "mode": null, "expected": 30000},
+    {"route": "create", "type": "lineOfCredit", "balance": 30000, "mode": "owed", "expected": -30000},
+    {"route": "create", "type": "mortgage", "balance": 30000, "mode": "owed", "expected": -30000},
+    {"route": "create", "type": "checking", "balance": 30000, "mode": "signed", "expected": 30000},
+    {"route": "create", "type": "checking", "balance": -30000, "mode": "signed", "expected": -30000},
+    {"route": "setup", "type": "creditCard", "balance": 30000, "mode": "owed", "expected": -30000},
+    {"route": "setup", "type": "creditCard", "balance": 30000, "mode": "positive", "expected": 30000},
+    {"route": "setup", "type": "creditCard", "balance": -30000, "mode": "owed", "expected": -30000},
+    {"route": "setup", "type": "creditCard", "balance": 0, "mode": "owed", "expected": 0},
+    {"route": "setup", "type": "creditCard", "balance": 2500, "mode": "positive", "expected": 2500},
+    {"route": "setup", "type": "creditCard", "balance": -30000, "mode": "signed", "expected": -30000},
+    {"route": "setup", "type": "creditCard", "balance": 30000, "mode": null, "expected": -30000},
+    {"route": "setup", "type": "creditCard", "balance": -30000, "mode": null, "expected": 30000},
+    {"route": "setup", "type": "checking", "balance": 30000, "mode": null, "expected": 30000},
+    {"route": "setup", "type": "checking", "balance": -30000, "mode": "signed", "expected": -30000}
+  ],
+  "c04": [
+    {"name": "move checking after savings keeps the card's slot",
+     "accounts": [
+       {"id": "checking", "kind": "cash", "archived": false},
+       {"id": "card", "kind": "credit", "archived": false},
+       {"id": "savings", "kind": "cash", "archived": false}
+     ],
+     "move": {"id": "checking", "neighbour": "savings", "after": true},
+     "expected": ["savings", "card", "checking"]},
+    {"name": "move savings up past checking",
+     "accounts": [
+       {"id": "checking", "kind": "cash", "archived": false},
+       {"id": "card", "kind": "credit", "archived": false},
+       {"id": "savings", "kind": "cash", "archived": false}
+     ],
+     "move": {"id": "savings", "neighbour": "checking", "after": false},
+     "expected": ["savings", "card", "checking"]},
+    {"name": "a move into another section is refused",
+     "accounts": [
+       {"id": "checking", "kind": "cash", "archived": false},
+       {"id": "card", "kind": "credit", "archived": false},
+       {"id": "savings", "kind": "cash", "archived": false}
+     ],
+     "move": {"id": "checking", "neighbour": "card", "after": true},
+     "expected": null},
+    {"name": "a closed account moves only among closed ones",
+     "accounts": [
+       {"id": "oldCard", "kind": "credit", "archived": true},
+       {"id": "checking", "kind": "cash", "archived": false},
+       {"id": "oldChecking", "kind": "cash", "archived": true}
+     ],
+     "move": {"id": "oldCard", "neighbour": "oldChecking", "after": true},
+     "expected": ["oldChecking", "checking", "oldCard"]},
+    {"name": "an open account can't move among closed ones of its kind",
+     "accounts": [
+       {"id": "checking", "kind": "cash", "archived": false},
+       {"id": "oldChecking", "kind": "cash", "archived": true}
+     ],
+     "move": {"id": "checking", "neighbour": "oldChecking", "after": true},
+     "expected": null},
+    {"name": "tracking accounts keep their places around a credit move",
+     "accounts": [
+       {"id": "visa", "kind": "credit", "archived": false},
+       {"id": "house", "kind": "tracking", "archived": false},
+       {"id": "loc", "kind": "credit", "archived": false},
+       {"id": "car", "kind": "tracking", "archived": false},
+       {"id": "amex", "kind": "credit", "archived": false}
+     ],
+     "move": {"id": "amex", "neighbour": "visa", "after": false},
+     "expected": ["amex", "house", "visa", "car", "loc"]},
+    {"name": "a drag from an order that has since changed is refused",
+     "accounts": [
+       {"id": "checking", "kind": "cash", "archived": false},
+       {"id": "card", "kind": "credit", "archived": false},
+       {"id": "savings", "kind": "cash", "archived": false}
+     ],
+     "move": {"id": "checking", "neighbour": "savings", "after": true, "expectedSection": ["savings", "checking"]},
+     "expected": null},
+    {"name": "a drag from the order still shown is applied",
+     "accounts": [
+       {"id": "checking", "kind": "cash", "archived": false},
+       {"id": "card", "kind": "credit", "archived": false},
+       {"id": "savings", "kind": "cash", "archived": false}
+     ],
+     "move": {"id": "checking", "neighbour": "savings", "after": true, "expectedSection": ["checking", "savings"]},
+     "expected": ["savings", "card", "checking"]},
+    {"name": "moving next to itself changes nothing",
+     "accounts": [
+       {"id": "checking", "kind": "cash", "archived": false},
+       {"id": "savings", "kind": "cash", "archived": false}
+     ],
+     "move": {"id": "checking", "neighbour": "checking", "after": true},
+     "expected": null}
+  ],
+  "b05": [
+    {"name": "a card stored before cash",
+     "accounts": [{"id": "card", "kind": "credit", "archived": false}, {"id": "checking", "kind": "cash", "archived": false}],
+     "expected": "checking"},
+    {"name": "tracking first",
+     "accounts": [{"id": "investment", "kind": "tracking", "archived": false}, {"id": "card", "kind": "credit", "archived": false}, {"id": "checking", "kind": "cash", "archived": false}],
+     "expected": "checking"},
+    {"name": "a card when there's no cash",
+     "accounts": [{"id": "investment", "kind": "tracking", "archived": false}, {"id": "card", "kind": "credit", "archived": false}],
+     "expected": "card"},
+    {"name": "only tracking",
+     "accounts": [{"id": "investment", "kind": "tracking", "archived": false}],
+     "expected": null},
+    {"name": "no accounts",
+     "accounts": [],
+     "expected": null},
+    {"name": "an archived source",
+     "accounts": [{"id": "oldChecking", "kind": "cash", "archived": true}, {"id": "card", "kind": "credit", "archived": false}],
+     "expected": "card"},
+    {"name": "off-budget cash",
+     "accounts": [{"id": "joint", "kind": "cash", "onBudget": false, "archived": false}, {"id": "savings", "kind": "cash", "archived": false}],
+     "expected": "savings"},
+    {"name": "only off-budget cash and tracking",
+     "accounts": [{"id": "joint", "kind": "cash", "onBudget": false, "archived": false}, {"id": "investment", "kind": "tracking", "archived": false}],
+     "expected": null},
+    {"name": "a scoped tracking register",
+     "accounts": [{"id": "investment", "kind": "tracking", "archived": false}, {"id": "checking", "kind": "cash", "archived": false}],
+     "context": {"scope": "investment"},
+     "expected": "investment"},
+    {"name": "an explicit shortcut to a card",
+     "accounts": [{"id": "checking", "kind": "cash", "archived": false}, {"id": "card", "kind": "credit", "archived": false}],
+     "context": {"scope": "card"},
+     "expected": "card"},
+    {"name": "a scope that has been closed",
+     "accounts": [{"id": "oldChecking", "kind": "cash", "archived": true}, {"id": "savings", "kind": "cash", "archived": false}],
+     "context": {"scope": "oldChecking"},
+     "expected": "savings"},
+    {"name": "a scope that is gone",
+     "accounts": [{"id": "savings", "kind": "cash", "archived": false}],
+     "context": {"scope": "deleted"},
+     "expected": "savings"},
+    {"name": "the transaction being edited keeps its account",
+     "accounts": [{"id": "checking", "kind": "cash", "archived": false}, {"id": "investment", "kind": "tracking", "archived": false}],
+     "context": {"existing": "investment", "scope": "checking"},
+     "expected": "investment"},
+    {"name": "a restored draft's account",
+     "accounts": [{"id": "checking", "kind": "cash", "archived": false}, {"id": "card", "kind": "credit", "archived": false}],
+     "context": {"draft": "card"},
+     "expected": "card"},
+    {"name": "a restored draft whose account was closed",
+     "accounts": [{"id": "checking", "kind": "cash", "archived": false}, {"id": "card", "kind": "credit", "archived": true}],
+     "context": {"draft": "card"},
+     "expected": "checking"},
+    {"name": "Save & add another keeps the account just used",
+     "accounts": [{"id": "checking", "kind": "cash", "archived": false}, {"id": "card", "kind": "credit", "archived": false}],
+     "context": {"previous": "card"},
+     "expected": "card"},
+    {"name": "Save & add another after the account was closed",
+     "accounts": [{"id": "checking", "kind": "cash", "archived": false}, {"id": "card", "kind": "credit", "archived": true}],
+     "context": {"previous": "card"},
+     "expected": "checking"}
+  ]
+}

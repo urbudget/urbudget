@@ -23,9 +23,21 @@ final class PadState {
         fresh = true
     }
 
+    /// Hidden amounts: the keypad came up to change the figure it opened with (`AmountKeypad`), so
+    /// that figure shows, until amounts are hidden again (`AmountPrivacy.epoch`, as `AmountReveal`).
+    private var revealedAt: Int?
+    var revealed: Bool { AmountPrivacy.shared.hidden && revealedAt != nil && revealedAt == AmountPrivacy.shared.epoch }
+    func reveal() { if AmountPrivacy.shared.hidden && !revealed { revealedAt = AmountPrivacy.shared.epoch } }
+
     /// The amount in cents, or nil while it's a sum that doesn't work out (ends on an operator).
     var cents: Int64? { text.isEmpty ? 0 : AmountPad.value(text) }
     var isSum: Bool { AmountPad.isSum(text) }
+    /// The amount as VoiceOver reads it in an amount button's label: "Amount hidden" for the figure
+    /// it opened with while amounts are hidden (`PadAmount` shows the mask), what's typed as it is.
+    func spoken(_ currency: String) -> String {
+        AmountPrivacy.shared.hidden && fresh && !revealed && (cents ?? 0) != 0 ? String(localized: "Amount hidden") : Money.exact(cents ?? 0, currency: currency)
+    }
+
     /// Only the visible expression changes. The keypad still edits canonical hundredths.
     var display: String {
         let style = Money.format
@@ -40,12 +52,18 @@ struct PadAmount: View {
     var currency: String
     var color: Color = .primary
     var sign = ""
+    /// Hidden amounts (AmountPrivacy): the figure it opened with shows once the keypad comes up to
+    /// change it (`PadState.revealed`) or it's typed over. What's typed always shows. The amount
+    /// is a button's label, so it has no tap of its own: in a list row that took the button's tap.
 
     var body: some View {
-        let text = pad.text.isEmpty ? Money.plain(0, currency: currency) : pad.isSum ? pad.display : Money.plain(pad.cents ?? 0, currency: currency)
+        let masked = AmountPrivacy.shared.hidden && pad.fresh && !pad.revealed && (pad.cents ?? 0) != 0
+        let text = masked ? AmountPrivacy.mask
+            : pad.text.isEmpty ? Money.plainExact(0, currency: currency) : pad.isSum ? pad.display : Money.plainExact(pad.cents ?? 0, currency: currency)
         // The sign and the sum stay left to right with the amount in Arabic.
-        let signed = AppLanguage.leftToRight(!sign.isEmpty && !pad.isSum && (pad.cents ?? 0) != 0 ? sign + text : text)
+        let signed = AppLanguage.leftToRight(!masked && !sign.isEmpty && !pad.isSum && (pad.cents ?? 0) != 0 ? sign + text : text)
         Text(signed)
+            .accessibilityLabel(masked ? Text("Amount hidden") : Text(signed))
             .font(.system(size: pad.isSum ? 30 : 42, weight: .heavy))
             .monospacedDigit()
             .foregroundStyle(color)
@@ -90,6 +108,8 @@ struct AmountKeypad: View {
         .fixedSize(horizontal: false, vertical: true)
         .background(Color(light: 0xD1D3D9, dark: 0x1D2133))
         .sensoryFeedback(.selection, trigger: pad.text)
+        // Up to change the amount: the figure it opened with shows while amounts are hidden.
+        .onAppear { pad.reveal() }
     }
 
     /// The hardware key that types each keypad key, as on a calculator.

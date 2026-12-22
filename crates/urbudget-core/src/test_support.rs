@@ -2,6 +2,48 @@
 use crate::domain::*;
 use serde_json::Map;
 
+pub mod invariant;
+pub mod search_workload;
+
+/// Use the installed engine's writer registration on a fixture connection.
+/// Only explicit downgrade tests should impersonate a specific old version.
+pub fn register_current_writer(db: &rusqlite::Connection) -> Result<(), String> {
+    crate::sync_storage::register_writer(db)
+}
+
+/// One step of a shared fixture case, as an edit runs it: `{method, params}` or `{patch}`. Its
+/// `fails` mark is the case's, not the step's.
+pub fn run_step(b: Budget, step: &serde_json::Value) -> Result<Budget, String> {
+    let mut step = step.clone();
+    if let Some(case) = step.as_object_mut() {
+        case.remove("fails");
+    }
+    let step = serde_json::from_value(step).map_err(|e| format!("Invalid step: {e}"))?;
+    crate::commands::apply_steps(b, vec![step])
+}
+
+/// A bank file's review, row by row, as an import reads it (`bank_statement`): its format, date
+/// order (unconfirmed) and signs as given. Only the lines that read have a row.
+pub fn bank_rows(b: &Budget, account: &str, content: &str, format: &str, date_order: &str, flip_signs: bool) -> Result<Vec<crate::bank_import::Row>, String> {
+    use crate::bank_statement::{DateOrder, Structure};
+    let structure = Structure { format: format.into(), date_order: DateOrder { order: date_order.into(), confirmed: false }, flip_signs, ..Structure::default() };
+    bank_rows_as(b, account, content, structure)
+}
+/// `bank_rows` of a file read as `structure` says (a CSV's columns chosen, say).
+pub fn bank_rows_as(b: &Budget, account: &str, content: &str, structure: crate::bank_statement::Structure) -> Result<Vec<crate::bank_import::Row>, String> {
+    let session = crate::bank_statement::Session::new("test", "", account, content, structure);
+    let review = crate::bank_statement::preview_statement(b, account, content, &session)?.review;
+    Ok(review.items.into_iter().map(|item| {
+        let (mut row, set) = (item.row, &review.candidate_sets[item.candidate_set]);
+        row.candidates = set.candidates.clone();
+        row.previously_matched_candidates = set.previously_matched_candidates.clone();
+        row.candidate_details = set.candidate_details.clone();
+        row.transfer_candidates = set.transfer_candidates.clone();
+        row.transfer_sure = set.transfer_sure;
+        row
+    }).collect())
+}
+
 pub fn sample() -> Budget {
     Budget {
         accounts: vec![

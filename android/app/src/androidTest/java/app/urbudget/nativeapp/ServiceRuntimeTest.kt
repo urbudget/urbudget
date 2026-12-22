@@ -3,8 +3,8 @@ package app.urbudget.nativeapp
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.urbudget.SecretStore
-import org.json.JSONObject
 import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -22,7 +22,8 @@ object ServiceTestRuntime {
             decode(NativeBridge.initialize(context, directory.absolutePath))
             initialized = true
         }
-        return decode(NativeBridge.service(JSONObject().put("version", 1).put("method", method).put("params", params).toString()))
+        // The runtime's envelope: the reply, or its refusal thrown.
+        return NativeServices.envelope(NativeBridge.service(JSONObject().put("version", 1).put("method", method).put("params", params).toString())).value
     }
     fun fixture(): JSONObject {
         val context = InstrumentationRegistry.getInstrumentation().context
@@ -30,8 +31,21 @@ object ServiceTestRuntime {
     }
     fun openFixture(): JSONObject {
         val id = call("create_budget", JSONObject().put("budget", fixture())) as String
-        return call("open_budget", JSONObject().put("id", id)) as JSONObject
+        return call("library_open", JSONObject().put("id", id)) as JSONObject
     }
+    /**
+     * [method] on [budget] as the app saves a change now: the budget made and opened here, the change
+     * one edit (`edit_budget`), and the budget the store then holds. `invoke` takes no change.
+     */
+    fun edited(budget: JSONObject, method: String, params: JSONObject): JSONObject {
+        val id = call("create_budget", JSONObject().put("budget", budget).put("localOnly", true)) as String
+        call("library_open", JSONObject().put("id", id))
+        val token = (call("native_budget_status") as JSONObject).getString("token")
+        call("edit_budget", JSONObject().put("expectedToken", token)
+            .put("steps", JSONArray().put(JSONObject().put("method", method).put("params", params))))
+        return (call("saved_budget") as JSONObject).getJSONObject("budget")
+    }
+    /** `initialize`'s reply, which keeps the older `{ok, value}` shape. */
     private fun decode(raw: String): Any? {
         val response = JSONObject(raw)
         check(response.optBoolean("ok")) { response.optString("error") }
@@ -41,45 +55,6 @@ object ServiceTestRuntime {
 
 @RunWith(AndroidJUnit4::class)
 class ServiceRuntimeTest {
-    private fun canonical(value: Any?): String = when (value) {
-        is JSONObject -> value.keys().asSequence().toList().sorted().joinToString(prefix = "{", postfix = "}") { JSONObject.quote(it) + ":" + canonical(value.get(it)) }
-        is JSONArray -> (0 until value.length()).joinToString(prefix = "[", postfix = "]") { canonical(value.get(it)) }
-        is String -> JSONObject.quote(value)
-        else -> value.toString()
-    }
-    @Test fun sqliteCommitRejectsStaleWritesAndUndoRedoAreRevisionBound() {
-        val first = ServiceTestRuntime.openFixture()
-        val budget = first.getJSONObject("budget").put("name", "Synthetic Android edit")
-        val saved = ServiceTestRuntime.call("save_budget", JSONObject().put("budget", budget).put("expectedToken", first.getString("token"))) as JSONObject
-        assertTrue(saved.optBoolean("undoAvailable"))
-        assertThrows(IllegalStateException::class.java) {
-            ServiceTestRuntime.call("save_budget", JSONObject().put("budget", budget.put("name", "Stale overwrite")).put("expectedToken", first.getString("token")))
-        }
-        val intact = ServiceTestRuntime.call("load_budget") as JSONObject
-        assertEquals("Synthetic Android edit", intact.getJSONObject("budget").getString("name"))
-        val undone = ServiceTestRuntime.call("undo_budget", JSONObject().put("expectedToken", intact.getString("token"))) as JSONObject
-        assertTrue(undone.optBoolean("redoAvailable"))
-        val redone = ServiceTestRuntime.call("redo_budget", JSONObject().put("expectedToken", undone.getString("token"))) as JSONObject
-        assertEquals("Synthetic Android edit", redone.getJSONObject("budget").getString("name"))
-        assertThrows(IllegalStateException::class.java) {
-            ServiceTestRuntime.call("undo_budget", JSONObject().put("expectedToken", intact.getString("token")))
-        }
-    }
-
-    @Test fun nativeLibraryAndBackupsKeepCompleteDesktopMetadata() {
-        val first = ServiceTestRuntime.openFixture()
-        val original = first.getJSONObject("budget")
-        val export = ServiceTestRuntime.call("export_budget") as String
-        assertEquals(canonical(original), canonical(JSONObject(export)))
-        val path = ServiceTestRuntime.call("backup_database") as String
-        assertTrue(File(path).isFile)
-        assertEquals(canonical(original), canonical(JSONObject(File(path).readText())))
-        val id = ServiceTestRuntime.call("create_budget", JSONObject().put("budget", ServiceTestRuntime.fixture().put("name", "Separate synthetic budget"))) as String
-        val separate = ServiceTestRuntime.call("open_budget", JSONObject().put("id", id)) as JSONObject
-        assertEquals("Separate synthetic budget", separate.getJSONObject("budget").getString("name"))
-        assertNotEquals(first.getString("databasePath"), separate.getString("databasePath"))
-    }
-
     @Test fun androidKeystoreAuthenticatesSecretsAndSignedOutSyncIsSafe() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val name = "native-test-${UUID.randomUUID()}"

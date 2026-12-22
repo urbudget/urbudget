@@ -51,13 +51,6 @@ enum SyncKey {
         status["sync"].flag("resetElsewhere")
     }
 
-    /// The protocol the account syncs on: `sync_key_info`'s fresh answer where there is one,
-    /// else what the last sync saved.
-    static func protocolNumber(_ status: JSON, info: JSON? = nil) -> Int64 {
-        if let info, info.has("protocol") { return info["protocol"].int }
-        return status["sync"]["protocol"].int
-    }
-
     /// A replacement recovery code needs the new sync (recovery.rs `replace`).
     static func canReplaceRecoveryCode(_ status: JSON) -> Bool {
         status["sync"].flag("unlocked") && status["sync"]["protocol"].int == 2
@@ -210,46 +203,41 @@ enum SyncBudgets {
     /// Simply syncing: counted, never listed.
     static let syncing: Set<String> = ["synced", "uploaded", "downloaded", "merged", "waiting", "queued"]
     /// Stopped until the person does something, as `SyncCoordinator.conflicts` counts them.
-    static let attention: Set<String> = ["conflict", "error", "update_app", "recovery", "subscription_required", "deletion_conflict"]
+    static let attention: Set<String> = ["error", "update_app", "recovery", "subscription_required"]
     /// Said elsewhere on the screen (sync is locked, the account signed out) or in the budget
     /// library (Trash, a budget not downloaded): neither listed nor counted.
     static let quiet: Set<String> = ["locked", "signed_out", "paused", "trashed", "purged", "evicted", ""]
 
     /// A row's one action.
     enum Action: Equatable {
-        /// Review differences.
-        case review
         /// A budget kept only on this device: add it to the account's sync.
         case startSyncing
-        /// The old sync only: a budget in the account that isn't on this device.
-        case download
         /// A kept copy is recovered in the budget library.
         case library
         case none
     }
 
-    static func action(_ entry: JSON, protocolNumber: Int64) -> Action {
+    static func action(_ entry: JSON) -> Action {
         switch entry.text("state") {
-        case "conflict": return .review
         // Learn's practice budget stays on this device.
         case "local_only": return GuidePractice.isPractice(entry: entry.text("id")) ? .none : .startSyncing
         case "recovery": return .library
-        case "cloud_only": return protocolNumber == 2 ? .none : .download
         default: return .none
         }
     }
 
     /// Whether a budget has a row: it waits for the person, there is something to do with it
     /// here, or the engine has something to say about a state this app doesn't know.
-    static func listed(_ entry: JSON, protocolNumber: Int64) -> Bool {
+    static func listed(_ entry: JSON) -> Bool {
         let state = entry.text("state")
+        if !entry["notes"].array.isEmpty { return true }
         if syncing.contains(state) || quiet.contains(state) { return false }
-        if attention.contains(state) || action(entry, protocolNumber: protocolNumber) != .none { return true }
+        if attention.contains(state) || action(entry) != .none { return true }
         return state != "cloud_only" && !entry.text("message").isEmpty
     }
 
-    static func needing(_ report: JSON?, protocolNumber: Int64) -> [JSON] {
-        (report?.rows("budgets") ?? []).filter { listed($0, protocolNumber: protocolNumber) }
+    static func needing(_ report: JSON?) -> [JSON] {
+        (report?.rows("budgets") ?? []).filter(listed)
     }
 
     static func syncingCount(_ report: JSON?) -> Int {
@@ -260,17 +248,9 @@ enum SyncBudgets {
         (report?.rows("budgets") ?? []).count { attention.contains($0.text("state")) }
     }
 
-    /// The old sync only: the budgets whose cloud copy can be removed, which is every one that has one.
-    static func removable(_ report: JSON?, protocolNumber: Int64) -> [JSON] {
-        guard protocolNumber != 2 else { return [] }
-        return (report?.rows("budgets") ?? []).filter { !["local_only", ""].contains($0.text("state")) && !$0.text("id").isEmpty }
-    }
-
     /// A row's one sentence: the engine's own words where it has some.
     enum Sentence: Equatable {
         case message(String)
-        /// Changed on two devices.
-        case conflict
         /// A copy kept after a reset.
         case keptCopy
         case deviceOnly
@@ -282,7 +262,6 @@ enum SyncBudgets {
         let message = entry.text("message")
         if !message.isEmpty { return .message(message) }
         switch entry.text("state") {
-        case "conflict": return .conflict
         case "recovery": return .keptCopy
         case "local_only": return .deviceOnly
         case let state: return .state(state)

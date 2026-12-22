@@ -1,6 +1,6 @@
 # Opus 5.5 implementation assignments
 
-**[Start with the full Opus 5.5 prompt](2026-12-17-opus-5.5-implementation-prompt.md)**. It includes the UI consistency requirements, independent visual review and Gemini handoff.
+**[Start with the full Opus 5.5 prompt](../../archive/2026-12-17-implementation/2026-12-17-opus-5.5-implementation-prompt.md)**. It includes the UI consistency requirements, independent visual review and Gemini handoff.
 
 **One release for desktop, iOS and Android** · [Reviewed base a58384e](https://github.com/urbudget/urbudget/commit/a58384ea18d2890a3affdd163f9c05a51cbc34af) · [Product specification](2026-12-17-urbudget-implementation-plan.md) · [Decision record](review-decisions.md) · [Loan storage contract](loan-records.md)
 
@@ -12,17 +12,17 @@ The dependency column lists contracts needed to integrate a feature. A contract 
 
 | Assignment | Needs for integration | Primary checks |
 | --- | --- | ---: |
-| [01 · Storage, sync and reconciled entries](01-storage-sync-and-protection.md) | Baseline, then 05 day type for approval keys | 16 |
-| [02 · Accounts and payment sources](02-accounts.md) | 01 guard, 05 source-removal preview | 8 |
-| [03a · Subcategories, split identity and entry](03-transaction-entry.md) | 01 guard, 02 eligibility, 05 remap, then 03b provenance | 10 |
-| [03b · Payee rules, refunds, reimbursements and conversion](03b-rules-and-reimbursements.md) | 01 guard, 03a pair, 05 loan impact, 07 target | 10 |
-| [04 · Bank files, SimpleFIN and Android messages](04-imports.md) | 01 guard, 03a picker, 03b evidence, 05 coverage | 6 |
-| [05 · Scheduled bills and loan posting](05-occurrences-and-posting.md) | 01 edit contract, 02 membership predicates | 10 |
-| [06 · Loan planning and repayment screens](06-payoff-experience.md) | 01 guard, 02 eligibility, 05 quotes, 07 funding | 2 |
-| [07 · Funding, Quick assign and Forecast](07-funding-and-forecast.md) | 01 edit and F11 storage, 02 accounts, 05 day and occurrences | 9 |
-| [08 · Reports, saved views and read tools](08-reports-and-views.md) | 01 access, 02 scope, 03a pairs, 05 quotes, 07 Forecast, 10 helpers | 12 |
-| [09 · Widgets and weekly reminders](09-widgets-and-reminders.md) | 03a pair, 03b rule, 05 occurrences, 07 funding. Start F18 independently | 7 |
-| [10 · Amount privacy and accessible reveal](10-privacy.md) | Baseline for helpers. All integrated surfaces and Gemini delivery for audit | 2 |
+| [01 · Storage, sync and reconciled entries](../../archive/2026-12-17-implementation/01-storage-sync-and-protection.md) | Baseline, then 05 day type for approval keys | 16 |
+| [02 · Accounts and payment sources](../../archive/2026-12-17-implementation/02-accounts.md) | 01 guard, 05 source-removal preview | 8 |
+| [03a · Subcategories, split identity and entry](../../archive/2026-12-17-implementation/03-transaction-entry.md) | 01 guard, 02 eligibility, 05 remap, then 03b provenance | 10 |
+| [03b · Payee rules, refunds, reimbursements and conversion](../../archive/2026-12-17-implementation/03b-rules-and-reimbursements.md) | 01 guard, 03a pair, 05 loan impact, 07 target | 10 |
+| [04 · Bank files, SimpleFIN and Android messages](../../archive/2026-12-17-implementation/04-imports.md) | 01 guard, 03a picker, 03b evidence, 05 coverage | 6 |
+| [05 · Scheduled bills and loan posting](../../archive/2026-12-17-implementation/05-occurrences-and-posting.md) | 01 edit contract, 02 membership predicates | 10 |
+| [06 · Loan planning and repayment screens](../../archive/2026-12-17-implementation/06-payoff-experience.md) | 01 guard, 02 eligibility, 05 quotes, 07 funding | 2 |
+| [07 · Funding, Quick assign and Forecast](../../archive/2026-12-17-implementation/07-funding-and-forecast.md) | 01 edit and F11 storage, 02 accounts, 05 day and occurrences | 9 |
+| [08 · Reports, saved views and read tools](../../archive/2026-12-17-implementation/08-reports-and-views.md) | 01 access, 02 scope, 03a pairs, 05 quotes, 07 Forecast, 10 helpers | 12 |
+| [09 · Widgets and weekly reminders](../../archive/2026-12-17-implementation/09-widgets-and-reminders.md) | 03a pair, 03b rule, 05 occurrences, 07 funding. Start F18 independently | 7 |
+| [10 · Amount privacy and accessible reveal](../../archive/2026-12-17-implementation/10-privacy.md) | Baseline for helpers. All integrated surfaces and Gemini delivery for audit | 2 |
 | [Gemini · English and localization](gemini-localization.md) | Complete combined diff and all engineering text inventories | Release gate |
 
 Each engineering brief lists its primary checks. Together they cover 36 subcategory, 6 account, 12 loan and 23 cross-feature scenarios, plus 8 bug IDs and 7 settings. The primary owner assembles evidence for that case across the relevant surfaces. Other contributors run it where their work intersects. The [master plan](2026-12-17-urbudget-implementation-plan.md#scope) defines behavior. The [persisted contract](loan-records.md) defines wire shapes. This board governs assignment and integration.

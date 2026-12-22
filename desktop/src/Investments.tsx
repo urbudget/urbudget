@@ -19,15 +19,18 @@ import {
 } from "lucide-react";
 import { ImportReview } from "./BankImport";
 import { api } from "./bridge";
-import { accountType, isLoanType } from "./accounts";
+import { accountIn, typeIn, useAccountView } from "./accountView";
 import { Modal } from "./forms";
 import { PositionsFileDialog, TypedValueDialog } from "./HoldingsSetup";
 import { kindName, pickPositionsFile, plain, sourceName, whatItIs } from "./holdings";
 import { ColumnChart, Donut, Legend, LinesChart } from "./charts/Charts";
-import { activeFormat, errorText, formatDate, money, monthName, percent, tone } from "./format";
+import { activeFormat, errorText, formatDate, money, monthName, percent, plusMoney, tone } from "./format";
+import { Masked } from "./ui/privacy";
 import { ibkr, type IbkrLink, type IbkrReview, type IbkrReviewAccount, type IbkrStatus } from "./ibkr";
 import type { Tile } from "./reports/shared";
 import { id, today, type Account, type Budget, type Holdings, type HoldingsPage } from "./types";
+import type { Saved, Transform } from "./useBudget";
+import { workflow } from "./steps";
 import { BusyLabel, BusySpinner, Placeholder, SlowSpinner, Tabs, useKeptRoom, usePageData, useToast } from "./ui";
 import { daysAgo } from "./BankSync";
 import { monthNames, t, tn } from "./i18n";
@@ -35,7 +38,6 @@ import "./import.css";
 import "./reports.css";
 import "./investments.css";
 
-type Transform = (work: (b: Budget) => Promise<Budget>) => Promise<void>;
 /**
  * What to ask Client Portal's "Configure Query with AI" for, in its own words: the sections the
  * reader uses, each with all of its fields. It takes at most 200 characters.
@@ -45,6 +47,8 @@ export const FLEX_REQUEST =
 /** What an investment account's header needs from the app. App provides them. */
 export type InvestmentActions = {
   transform: Transform;
+  /** A broker's statement, brought in as an edit of its own (useBudget). */
+  saved: Saved;
   /** Opens Settings › Import, where the connection is. */
   settings: () => void;
   /** Opens the assistant with a request ready to send, and files attached to it. */
@@ -55,26 +59,20 @@ export const InvestmentActionsContext = createContext<InvestmentActions | null>(
 /** An account's holdings, when a broker fills it. */
 export const holdingsOf = (b: Pick<Budget, "investments">, accountId: string) =>
   b.investments?.find((h) => h.accountId === accountId);
+/** An account that stops following its broker: its holdings go, its transactions stay (the engine's `unlinkHoldings`). */
+const unlinkHoldings = (accountId: string) => workflow({ type: "unlinkHoldings", accountId });
 /** Holdings whose prices are more than four days old: past a weekend, the broker has newer ones. */
 export const staleHoldings = (h: Pick<Holdings, "asOf">, now = today()) => h.asOf < daysAgo(4, now);
 export { plain };
 
 /**
- * Fetches the statement (unless one is at hand) and brings it into the budget. A statement that
- * says what the last one did isn't a change: nothing is saved, and there's nothing to undo.
+ * Fetches the statement (unless one is at hand) and brings it into the budget, once the window's
+ * edits are saved. A statement that says what the last one did isn't a change: nothing is saved,
+ * and there's nothing to undo.
  */
-async function sync(budget: Budget, transform: Transform, links: IbkrLink[], fetch: boolean): Promise<IbkrReview> {
+async function sync(saved: Saved, links: IbkrLink[], fetch: boolean): Promise<IbkrReview> {
   if (fetch) await ibkr.fetch();
-  const ahead = await ibkr.apply(budget, links);
-  if (ahead === budget) return ibkr.review(budget);
-  let review: IbkrReview | undefined;
-  await transform(async (b) => {
-    // The budget the change was worked out on, unless something else changed it meanwhile.
-    const next = b === budget ? ahead : await ibkr.apply(b, links);
-    review = await ibkr.review(next);
-    return next;
-  });
-  return review!;
+  return ibkr.review(await ibkr.apply(saved, links));
 }
 const fresh = (a?: IbkrReviewAccount) => a?.rows.filter((r) => !r.duplicate).length ?? 0;
 
@@ -142,7 +140,7 @@ function Deposits({
             setBusy(true);
             setMessage("");
             try {
-              await transform((b) => ibkr.import(b, account.id, choices));
+              await transform([ibkr.importStep(account.id, choices)]);
               onDone(count);
             } catch (e) {
               setMessage(errorText(e));
@@ -168,7 +166,7 @@ function Deposits({
 const useIbkrConnection = (on: boolean) => usePageData<IbkrStatus>("ibkrStatus", "", on ? () => ibkr.status() : null, [], { service: true });
 
 /** Interactive Brokers' part of Settings › Import › Investments: connect it and choose the account each of its accounts fills. */
-export function IbkrSettings({ budget, transform }: { budget: Budget; transform: Transform }) {
+export function IbkrSettings({ budget, transform, saved }: { budget: Budget; transform: Transform; saved: Saved }) {
   const toast = useToast();
   // The connection (one keep with an account's own page: connecting here shows there) and the
   // statement's accounts against the budget, kept (ui/page.tsx): coming back shows them at once,
@@ -176,6 +174,8 @@ export function IbkrSettings({ budget, transform }: { budget: Budget; transform:
   // then growing to add the other. (Held a moment after the panel's own changes, it isn't made
   // inert: that would take the keyboard's place.)
   const connection = useIbkrConnection(true);
+  // Each account's type as the engine reads it, for the tracking accounts a new one can go into.
+  const view = useAccountView(budget);
   const status = connection.data ?? null;
   const connected = !!status?.accounts.length;
   const statement = usePageData<IbkrReview>("ibkrReviewAll", "", connected ? () => ibkr.review(budget) : null, [budget.accounts, budget.investments], { service: true });
@@ -232,7 +232,10 @@ export function IbkrSettings({ budget, transform }: { budget: Budget; transform:
   const adding = accounts.filter((a) => !a.accountId && target(a));
   // Accounts a tracking account could take: not a loan, and not already filled by a broker.
   const open = budget.accounts.filter(
-    (a) => a.kind === "tracking" && !a.archived && !isLoanType(accountType(a)) && !holdingsOf(budget, a.id),
+    (a) => {
+      const type = accountIn(view, a.id)?.accountType;
+      return a.kind === "tracking" && !a.archived && !!type && !typeIn(view, type)?.loan && !holdingsOf(budget, a.id);
+    },
   );
   const links = (): IbkrLink[] => [
     ...adding.map((a) => ({
@@ -249,7 +252,7 @@ export function IbkrSettings({ budget, transform }: { budget: Budget; transform:
   const bring = (fetch: boolean) =>
     run("sync", async () => {
       const count = adding.length;
-      const next = await sync(latest.current, transform, links(), fetch);
+      const next = await sync(saved, links(), fetch);
       const latestStatus = await ibkr.status();
       statement.set(next);
       connection.set(latestStatus);
@@ -267,7 +270,7 @@ export function IbkrSettings({ budget, transform }: { budget: Budget; transform:
   // What this budget already holds from Interactive Brokers, whichever device brought it in.
   const linked = (budget.investments ?? []).filter((h) => h.source === "ibkr" && budget.accounts.some((a) => a.id === h.accountId));
   const unlink = async (accountId: string) => {
-    await transform(async (b) => ({ ...b, investments: b.investments?.filter((h) => h.accountId !== accountId) }));
+    await transform([unlinkHoldings(accountId)]);
     if (review) setReview(await ibkr.review(latest.current));
   };
   const reviewed = accounts.find((a) => a.accountId === reviewing);
@@ -771,20 +774,21 @@ const readRequest = (account: Account) => t("Read what {account} holds from the 
  * a bank connection, a positions file, or a value typed in), with Interactive Brokers' own
  * connection folded under them.
  */
-export function InvestmentsSettings({ budget, transform }: { budget: Budget; transform: Transform }) {
+export function InvestmentsSettings({ budget, transform, saved }: { budget: Budget; transform: Transform; saved: Saved }) {
   const actions = useContext(InvestmentActionsContext);
   const toast = useToast();
   const [setup, setSetup] = useState<{ account: Account; file?: File } | null>(null);
   const [typed, setTyped] = useState(typedValues.on);
   const [broker, setBroker] = useState(() => !!budget.investments?.some((h) => h.source === "ibkr"));
   const [message, setMessage] = useState("");
+  const view = useAccountView(budget);
   // Accounts that can hold investments (an investment or retirement account, or a tracking asset
   // with no type of its own), and any other account something already fills.
   const rows = budget.accounts.filter(
-    (a) => !a.archived && (holdingsOf(budget, a.id) || (a.kind === "tracking" && ["investment", "retirement", "otherAsset"].includes(accountType(a)))),
+    (a) => !a.archived && (holdingsOf(budget, a.id) || (a.kind === "tracking" && ["investment", "retirement", "otherAsset"].includes(accountIn(view, a.id)?.accountType ?? ""))),
   );
   const unlink = (accountId: string) =>
-    transform(async (b) => ({ ...b, investments: b.investments?.filter((h) => h.accountId !== accountId) })).catch((e) => setMessage(errorText(e)));
+    transform([unlinkHoldings(accountId)]).catch((e) => setMessage(errorText(e)));
   const fromFile = async (account: Account) => {
     const file = await pickPositionsFile();
     if (file) setSetup({ account, file });
@@ -880,7 +884,7 @@ export function InvestmentsSettings({ budget, transform }: { budget: Budget; tra
       </details>
       <details className="ibkr-connect investments-broker" open={broker} onToggle={(e) => setBroker(e.currentTarget.open)}>
         <summary>Interactive Brokers</summary>
-        <IbkrSettings budget={budget} transform={transform} />
+        <IbkrSettings budget={budget} transform={transform} saved={saved} />
       </details>
       <label className="checkbox-label ibkr-daily">
         <input
@@ -931,12 +935,12 @@ export const dailySync = {
  * enough; a failure stays quiet (the account's page says when prices are old) and isn't tried
  * again until tomorrow.
  */
-export function useDailyIbkrSync(budget: Budget | null | undefined, transform: Transform) {
+export function useDailyIbkrSync(budget: Budget | null | undefined, saved: Saved) {
   const toast = useToast();
   const latest = useRef(budget);
   latest.current = budget;
-  const work = useRef(transform);
-  work.current = transform;
+  const work = useRef(saved);
+  work.current = saved;
   const filled = !!budget?.investments?.some((h) => h.source === "ibkr");
   useEffect(() => {
     if (!filled || !dailySync.on() || !dailySync.due()) return;
@@ -946,7 +950,7 @@ export function useDailyIbkrSync(budget: Budget | null | undefined, transform: T
         dailySync.tried();
         const before = latest.current;
         const had = before.investments?.map((h) => h.asOf).sort().pop() ?? "";
-        const review = await sync(before, (run) => work.current(run), [], true);
+        const review = await sync(work.current, [], true);
         const has = review.accounts.filter((a) => a.accountId).map((a) => a.asOf).sort().pop() ?? "";
         if (has > had) toast({ message: t("Interactive Brokers: prices from {date}.", { date: formatDate(has) }) });
       } catch {
@@ -1062,6 +1066,7 @@ export function HoldingsHeader({
   const actions = useContext(InvestmentActionsContext);
   const toast = useToast();
   const held = holdingsOf(budget, account.id);
+  const investment = accountIn(useAccountView(budget), account.id)?.accountType === "investment";
   // Only Interactive Brokers has a connection to ask about and deposits to review. What the last
   // sync, on any device, left to review: the budget keeps it, so no statement is needed here.
   // Both are kept (ui/page.tsx), so coming back to the account shows its Sync button at once.
@@ -1128,7 +1133,7 @@ export function HoldingsHeader({
       />
     ));
   if (!held) {
-    const unfilled = account.kind === "tracking" && accountType(account) === "investment" && !account.archived;
+    const unfilled = account.kind === "tracking" && investment && !account.archived;
     if (!unfilled || !actions || hidden) return null;
     return (
       <>
@@ -1173,7 +1178,7 @@ export function HoldingsHeader({
     setBusy(true);
     setMessage("");
     try {
-      const next = await sync(latest.current, actions.transform, [], true);
+      const next = await sync(actions.saved, [], true);
       const mine = next.accounts.find((a) => a.accountId === account.id);
       reviewed.set(mine ?? null);
       // With several logins the others can come in while this account's own is refused.
@@ -1290,17 +1295,17 @@ export function HoldingsHeader({
       </section>
     );
   const did = p.periods.find((x) => x.period === period) ?? null;
-  // The period's days out of the whole run: its running gain is the run's, less the figure on its first day.
+  // The period's days out of the whole run, and its running gain from 0 on its first day.
   const first = did ? Math.min(did.first, Math.max(0, p.days.length - 1)) : 0;
   const dates = did ? p.days.slice(first) : [];
   const values = did ? p.values.slice(first) : [];
-  const gains = did ? p.gains.slice(first).map((g) => g - (p.gains[first] ?? 0)) : [];
+  const gains = did ? did.gains : [];
   const day = p.dayChange;
   const sums = p.totals;
   const paid = p.earned;
   const other = p.accrued;
   // What it's made of, among the parts worth something: a short option isn't a share of it.
-  const kinds = (grouping === "currency" ? sums.byCurrency : grouping === "type" ? sums.byInstrument ?? [] : sums.byKind).filter((part) => (part.positive ?? part.value) > 0);
+  const kinds = (grouping === "currency" ? sums.byCurrency : grouping === "type" ? sums.byInstrument ?? [] : sums.byKind).filter((part) => part.positive > 0);
   // A part chosen before the figures changed (another account, an import) counts only while it is still there.
   const partKey = chosenPart && kinds.some((part) => part.key === chosenPart) ? chosenPart : null;
   const selectPart = (key: string) => setPartKey(key === partKey ? null : key);
@@ -1309,15 +1314,10 @@ export function HoldingsHeader({
   const showAccrued = other !== 0 && matchesPart("Accrued", held.currency);
   // A part of the account; kept left to right, so "<1%" reads the same in Arabic.
   const share = (part: number | null) => (part === null ? null : <span dir="ltr">{percent(part)}</span>);
-  const positive = sums.byKind.reduce((total, part) => total + (part.positive ?? Math.max(0, part.value)), 0);
-  const ofTotal = (value: number) => (positive > 0 && value > 0 ? value / positive : null);
+  // Shares are of the parts above zero.
+  const positive = p.positive;
   // A gain's sign stays in front of its amount in a right-to-left language too.
-  const signed = (amount: number) => (
-    <span dir="ltr">
-      {amount > 0 ? "+" : ""}
-      {money(amount)}
-    </span>
-  );
+  const signed = (amount: number) => <span dir="ltr">{plusMoney(amount)}</span>;
   const rate = (r: number | null) => (r === null ? null : <span dir="ltr">{percent(r, true)}</span>);
   const sorted = p.holdings.filter(h => !partKey || partKey === (grouping === "type" ? h.instrument || h.group : grouping === "currency" ? h.currency : h.group)).sort((a, b) => {
     const by =
@@ -1369,7 +1369,7 @@ export function HoldingsHeader({
     return d.slice(5, 7) === "01" ? d.slice(0, 4) : monthLabel(d);
   };
   // A gain in a tooltip or an axis: plain text, its sign in front.
-  const gainText = (amount: number) => `${amount > 0 ? "+" : ""}${money(amount)}`;
+  const gainText = (amount: number) => plusMoney(amount);
   const toned = (amount: number) => (amount < 0 ? "negative" : amount > 0 ? "positive" : undefined);
   // A share written to a tenth of a percent, for the small ones a whole percent would round away.
   const tenths = (part: number) => <span dir="ltr">{part !== 0 && Math.abs(part) < 0.0005 ? "<0.1%" : percent(Math.abs(part), true).replace("+", "")}</span>;
@@ -1412,7 +1412,7 @@ export function HoldingsHeader({
   holdStats.push({
     label: t("Cash"),
     value: money(sums.cash),
-    note: positive > 0 ? t("{share} of the account", { share: share(ofTotal(sums.byKind.find(k => k.key === "Cash")?.positive ?? sums.cash)) ?? "0%" }) : undefined,
+    note: p.cashShare === null ? undefined : t("{share} of the account", { share: share(p.cashShare) }),
   });
   if (p.biggest) holdStats.push({ label: t("Largest holding"), value: share(p.biggest.rate), note: p.biggest.name });
   if (p.best && p.worst) {
@@ -1422,11 +1422,10 @@ export function HoldingsHeader({
   // What it earned and was charged: over their lines.
   const incomeStats: Tile[] = [];
   if (paid) {
-    const income = paid.dividends + paid.interest;
-    const costs = paid.fees + paid.tax + (paid.commissions?.amount ?? 0);
-    const ofAccount = (amount: number) => (p.total > 0 && amount !== 0 ? t("{share} of the account", { share: tenths(amount / p.total) }) : undefined);
-    incomeStats.push({ label: t("Dividends and interest"), value: signed(income), tone: toned(income), note: ofAccount(income) });
-    incomeStats.push({ label: t("Fees, tax and commissions"), value: signed(costs), tone: costs < 0 ? "negative" : undefined, note: ofAccount(costs) });
+    const { income, costs } = paid;
+    const ofAccount = (part: number | null) => (part === null ? undefined : t("{share} of the account", { share: tenths(part) }));
+    incomeStats.push({ label: t("Dividends and interest"), value: signed(income), tone: toned(income), note: ofAccount(paid.incomeShare) });
+    incomeStats.push({ label: t("Fees, tax and commissions"), value: signed(costs), tone: costs < 0 ? "negative" : undefined, note: ofAccount(paid.costsShare) });
   }
   // The last twelve months the account was valued in, each with its gain.
   const byMonth = p.monthly;
@@ -1635,7 +1634,7 @@ export function HoldingsHeader({
         </div>
         {detail && <HoldingDetails budget={budget} close={() => setInspect(null)} basis={t("Positive balances")} denominator={positive} h={{
           ...detail,key:positionKey(detail),share:detail.share ?? 0,accounts:[account.id],cost:detail.cost ?? null,
-          byAccount:[{...detail,accountId:account.id,asOf:p.asOf,amount:detail.amount ?? null,cost:detail.cost ?? null}]
+          byAccount:[{...detail,accountId:account.id,asOf:p.asOf,amount:detail.amount ?? null,cost:detail.cost ?? null,share:detail.share ?? 0}]
         }} />}
         <div className="report-points">
           <Tabs<"kind" | "type" | "currency"> label={t("Show")} value={grouping} onChange={v => {setGrouping(v);setPartKey(null);}}
@@ -1646,7 +1645,7 @@ export function HoldingsHeader({
           {kinds.length > 0 && (
             <div className="holdings-ring">
               {kinds.length > 1 && <Donut key={grouping} selected={partKey} onSelect={selectPart}
-                slices={kinds.map((part) => ({ key: part.key, label: kindName(part.key), value: part.positive ?? part.value, color: partColour(part.key) }))}
+                slices={kinds.map((part) => ({ key: part.key, label: kindName(part.key), value: part.positive, color: partColour(part.key) }))}
                 label={grouping === "kind" ? t("What the account is made of, by kind") : grouping === "type" ? t("Type") : t("By currency")}
                 format={(v) => money(v)}
                 center={{ value: percent(kinds[0].share), label: kindName(kinds[0].key) }}
@@ -1680,7 +1679,7 @@ export function HoldingsHeader({
                 const group = h.group;
                 const r = h.rate;
                 return (
-                  <tr key={positionKey(h)}>
+                  <tr key={positionKey(h)} data-search-anchor={`holding:${h.symbol}`}>
                     <td>
                       <div className="holdings-holding">
                         <Badge group={group} symbol={h.symbol} colour={kindColour(group)} />
@@ -1692,7 +1691,8 @@ export function HoldingsHeader({
                               {/* A bond's name is its symbol, and an option's code only spells its
                                   name out again at length: the symbol is shown when it adds something. */}
                               {h.name !== h.symbol && h.symbol.length <= 12 ? `${h.symbol} · ` : ""}
-                              {plain(h.quantity)} × {plain(h.price)} {h.currency}
+                              {/* With the price, a quantity tells the holding's value: hidden with amounts. */}
+                              <Masked>{plain(h.quantity)} × {plain(h.price)} {h.currency}</Masked>
                             </span>
                           </small>
                         </div>
@@ -1729,7 +1729,7 @@ export function HoldingsHeader({
                         <span className="holdings-name">{t("Cash")}</span>
                         <small>
                           <span dir="ltr">
-                            {plain(c.amount, 2)} {c.currency}
+                            <Masked>{plain(c.amount, 2)} {c.currency}</Masked>
                           </span>
                         </small>
                       </div>
@@ -1752,7 +1752,7 @@ export function HoldingsHeader({
                       </div>
                     </div>
                   </td>
-                  <td className="num share">{shareBar(ofTotal(other), other, kindColour("Accrued"))}</td>
+                  <td className="num share">{shareBar(p.accruedShare, other, kindColour("Accrued"))}</td>
                   <td className="num">{money(other)}</td>
                   <td />
                   <td className="rate" />

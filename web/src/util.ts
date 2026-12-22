@@ -100,7 +100,8 @@ export async function rateLimit(db: D1Database, key: string, limit: number, wind
   if (row?.count === limit + 1)
     await recordProblem(db, "rate_limit", key, `More than ${limit} in ${Math.round(windowSeconds / 60)} minutes.`);
   if ((row?.count ?? 0) > limit)
-    throw new ApiError(429, "rate_limited", "Too many attempts. Wait a few minutes and try again.");
+    throw new ApiError(429, "rate_limited", "Too many attempts. Wait a few minutes and try again.",
+      { retryAt: new Date(Date.parse(windowStart) + windowSeconds * 1000).toISOString() });
 }
 
 /** What the admin page counts per day (migrations/0006_events.sql says what each one is). */

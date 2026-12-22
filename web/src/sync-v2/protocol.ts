@@ -8,13 +8,13 @@ export const MAX_INSTALLATIONS = 100;
 export const STAGING_MS = 60 * 60_000;
 export const RETENTION_MS = 30 * 86_400_000;
 export const MAX_COUNTER = 9223372036854775806n;
-export type Kind = "create" | "update" | "trash" | "restore" | "purge" | "keySetup" | "keyReset" | "migrateProtocol";
+export type Kind = "convertLegacy" | "create" | "update" | "trash" | "restore" | "purge" | "keySetup" | "keyReset" | "migrateProtocol";
 export type Payload = { format: string; sha256: string | null; length: number; meta: string; context: Record<string, unknown> };
 export type Manifest = {
   accountId: string; installationId: string; operationId: string; kind: Kind;
   keyGeneration: string | null; catalogEpoch: string | null;
-  budgetId?: string; incarnation?: string; expectedVersion?: string; newIncarnation?: string;
-  payload?: Payload; source?: { incarnation: string; version: string; sha256: string | null };
+  writer?: "ordered-1" | "actions-1" | "effects-1"; budgetId?: string; incarnation?: string; expectedVersion?: string; newIncarnation?: string;
+  editIds?: string[]; editProofs?: string[]; payload?: Payload; source?: { incarnation: string; version: string; sha256: string | null };
   expectedProtocol?: number; key?: KeyDetails;
 };
 /**
@@ -26,6 +26,8 @@ export type KeyDetails = { salt: string; check: string; secret?: "code" };
 /** A replacement recovery code's copy of the account key: sealed with a key stretched from the code and `salt`. */
 export type Recovery = { salt: string; wrapped: string };
 export type Head = {
+  /** Stable resource ID. Absent on historical events and receipts. Never an access grant. */
+  budgetUid?: string;
   budgetId: string; incarnation: string; version: string; keyGeneration: string;
   state: "active" | "trashed" | "purged"; payload: Payload | null;
   updatedSequence: string; updatedAt: string; deletedAt: string | null; retainedUntil: string | null; device: string;
@@ -38,7 +40,7 @@ export type Receipt = {
   accountId: string; keyGeneration: string | null; catalogEpoch: string; protocol: number;
   budget: Head | null;
 };
-export const hasBlob = (kind: Kind) => kind === "create" || kind === "update" || kind === "restore";
+export const hasBlob = (kind: Kind) => kind === "convertLegacy" || kind === "create" || kind === "update" || kind === "restore";
 export const isControl = (kind: Kind) => kind === "keySetup" || kind === "keyReset" || kind === "migrateProtocol";
 export const validId = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(value);
 export function counter(value: unknown, name = "counter"): string {
@@ -72,20 +74,32 @@ function validKey(value: unknown): value is KeyDetails {
  * authenticates whose exact immutable manifest is being terminally abandoned. */
 export function parseCancellationManifest(value: Record<string, unknown>, account: string, installation: string) {
   if (value.accountId !== account || value.installationId !== installation || !validId(value.operationId) ||
-      !["create", "update", "trash", "restore", "purge", "keySetup", "keyReset", "migrateProtocol"].includes(value.kind as string))
+      !["convertLegacy", "create", "update", "trash", "restore", "purge", "keySetup", "keyReset", "migrateProtocol"].includes(value.kind as string))
     invalid("The cancellation identity is invalid.");
   return value;
 }
 export function parseManifest(value: Record<string, unknown>, account: string, installation: string): Manifest {
-  const allowed = new Set(["accountId", "installationId", "operationId", "kind", "keyGeneration", "catalogEpoch", "budgetId", "incarnation", "expectedVersion", "newIncarnation", "payload", "source", "expectedProtocol", "key"]);
+  const allowed = new Set(["accountId", "installationId", "operationId", "kind", "keyGeneration", "catalogEpoch", "budgetId", "incarnation", "expectedVersion", "newIncarnation", "payload", "source", "expectedProtocol", "key", "writer", "editIds", "editProofs"]);
   if (Object.keys(value).some(k => !allowed.has(k))) invalid("The manifest contains an unsupported field.");
   if (value.accountId !== account || value.installationId !== installation) invalid("The manifest belongs to another account or installation.");
   if (!validId(value.operationId)) invalid("The operation ID is invalid.");
-  const kinds: Kind[] = ["create", "update", "trash", "restore", "purge", "keySetup", "keyReset", "migrateProtocol"];
+  const kinds: Kind[] = ["convertLegacy", "create", "update", "trash", "restore", "purge", "keySetup", "keyReset", "migrateProtocol"];
   if (!kinds.includes(value.kind as Kind)) invalid("The mutation kind is invalid.");
   if (value.keyGeneration !== null) counter(value.keyGeneration, "keyGeneration");
   if (value.catalogEpoch !== null && !validId(value.catalogEpoch)) invalid("The catalog epoch is invalid.");
   const m = value as Manifest;
+  if (m.writer !== undefined && ((m.writer !== "ordered-1" && m.writer !== "actions-1" && m.writer !== "effects-1") || (m.kind !== "trash" && m.kind !== "purge"))) invalid("Invalid lifecycle writer.");
+  const effects = isEffects(m.payload?.context?.writer);
+  if (effects && m.kind === "update" && !Array.isArray(m.editProofs)) invalid("Resolved writes require individual edit proofs.");
+  const update = m.kind === "update" && ["actions-1", "actions-base-1", "effects-1", "effects-base-1"].includes(String(m.payload?.context?.writer));
+  if (m.editProofs !== undefined && (!Array.isArray(m.editProofs) || m.editProofs.length !== m.editIds?.length ||
+      !m.editProofs.every(p => typeof p === "string" && /^[A-Za-z0-9_-]{43}$/.test(p))))
+    invalid("Each edit must have one content proof in delivery order.");
+  if (update || (m.kind === "update" && m.editIds !== undefined)) {
+    if (!Array.isArray(m.editIds) || !m.editIds.length || m.editIds.length > 512 ||
+        !m.editIds.every(validId) || new Set(m.editIds).size !== m.editIds.length)
+      invalid("Each action update requires unique edit IDs in delivery order.");
+  } else if (m.editIds !== undefined) invalid("Only budget updates carry edit IDs.");
   if (isControl(m.kind)) {
     if ([m.budgetId, m.payload, m.source, m.incarnation, m.newIncarnation, m.expectedVersion].some(v => v !== undefined)) invalid("Account controls cannot contain budget data.");
     if (m.expectedProtocol !== 1 && m.expectedProtocol !== 2) invalid("Account controls require the expected protocol.");
@@ -103,10 +117,19 @@ export function parseManifest(value: Record<string, unknown>, account: string, i
     if (m.kind === "restore" && (!validId(m.newIncarnation) || m.newIncarnation === m.incarnation || !fields(m.source, ["incarnation", "version", "sha256"]) || !m.source || m.source.incarnation !== m.incarnation || m.source.version !== m.expectedVersion || (m.source.sha256 !== null && (typeof m.source.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(m.source.sha256))))) invalid("Restore requires the retained source and a fresh incarnation.");
     if (hasBlob(m.kind)) {
       const p = m.payload;
-      if (!fields(p, ["format", "sha256", "length", "meta", "context"]) || !p || p.format !== "v2" || typeof p.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(p.sha256) || !Number.isSafeInteger(p.length) || p.length < 1 || p.length > MAX_BYTES || typeof p.meta !== "string" || p.meta.length > 2048 || !/^[A-Za-z0-9_-]+$/.test(p.meta) || p.meta.length % 4 === 1 || !fields(p.context, ["format", "accountId", "keyGeneration", "budgetId", "incarnation", "operationId", "parentVersion"]) || Object.values(p.context).some(v => typeof v !== "string")) invalid("The encrypted payload descriptor is invalid.");
-      const expected = { format: "v2", accountId: account, keyGeneration: m.keyGeneration, budgetId: m.budgetId, incarnation: m.newIncarnation ?? m.incarnation, operationId: m.operationId, parentVersion: m.expectedVersion };
+      if (!fields(p, ["format", "sha256", "length", "meta", "context"]) || !p || p.format !== "v2" || typeof p.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(p.sha256) || !Number.isSafeInteger(p.length) || p.length < 1 || p.length > MAX_BYTES || typeof p.meta !== "string" || p.meta.length > 2048 || !/^[A-Za-z0-9_-]+$/.test(p.meta) || p.meta.length % 4 === 1 || !fields(p.context, ["format", "accountId", "keyGeneration", "budgetId", "incarnation", "operationId", "parentVersion", "writer"]) || Object.values(p.context).some(v => typeof v !== "string")) invalid("The encrypted payload descriptor is invalid.");
+      const writer = p?.context.writer;
+      if (m.kind === "convertLegacy" && writer !== "effects-base-1")
+        invalid("A legacy conversion requires a complete checkpoint.");
+      if (writer !== undefined && writer !== "ordered-1" && writer !== "actions-base-1" &&
+          writer !== "effects-base-1" && !((writer === "actions-1" || writer === "effects-1") && m.kind === "update")) invalid("Unsupported stream writer.");
+      const expected = { ...(writer === undefined ? {} : { writer }), format: "v2", accountId: account, keyGeneration: m.keyGeneration, budgetId: m.budgetId, incarnation: m.newIncarnation ?? m.incarnation, operationId: m.operationId, parentVersion: m.expectedVersion };
       if (canonical(p!.context) !== canonical(expected)) invalid("The payload's authenticated context does not match the mutation.");
     } else if (m.payload !== undefined) invalid("This mutation cannot replace content.");
   }
   return m;
+}
+
+export function isEffects(writer: unknown) {
+  return writer === "effects-1" || writer === "effects-base-1";
 }

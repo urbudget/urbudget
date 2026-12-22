@@ -11,6 +11,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -98,7 +99,7 @@ internal fun BankConnectionsScreen(budget: JSONObject, vm: BudgetViewModel) {
         if (ids.isEmpty()) { sync(false) { reviewing = true }; return }
         loading = true; error = null
         requests.track(vm.service("simplefin_import", JSONObject().put("account", ids.first()).put("through", through).put("choices", JSONArray()),
-            onError = { error = it; loading = false }) { markChecked(ids.drop(1), through) })
+            onError = { error = it; loading = false }, onDeclined = { loading = false }) { markChecked(ids.drop(1), through) })
     }
     fun downloadActivity() {
         skipped = emptySet(); imported = emptySet(); first = null; reviewing = false
@@ -156,7 +157,7 @@ internal fun BankConnectionsScreen(budget: JSONObject, vm: BudgetViewModel) {
         } else {
             item(key = "connected") {
                 ListCard(pageItem().heldBack(page)) {
-                    ListRow(stringResource(R.string.bank_connected), subtitle = stringResource(R.string.bank_requests_used, "${status?.optInt("requestsToday")}", "${status?.optInt("dailyLimit")}"), icon = Icons.Outlined.Link,
+                    ListRow(stringResource(R.string.bank_connected), subtitle = pluralStringResource(R.plurals.bank_requests_used_count, status.optInt("dailyLimit"), "${status.optInt("dailyLimit")}", "${status.optInt("requestsToday")}"), icon = Icons.Outlined.Link,
                         iconTint = ur.positive, iconFill = ur.positiveSoft, chevron = false, divider = true)
                     ListRow(stringResource(R.string.bank_download_activity), subtitle = stringResource(if (linkedAccounts.isEmpty()) R.string.bank_link_first else R.string.bank_download_detail),
                         icon = Icons.Outlined.CloudDownload, onClick = if (!loading && linkedAccounts.isNotEmpty()) ({ downloadActivity() }) else null, chevron = false, divider = true)
@@ -185,7 +186,7 @@ internal fun BankConnectionsScreen(budget: JSONObject, vm: BudgetViewModel) {
         val messages = (status?.optJSONArray("messages")?.let { (0 until it.length()).map(it::optString) }.orEmpty() + download?.optJSONArray("messages")?.let { (0 until it.length()).map(it::optString) }.orEmpty()).distinct()
         items(messages, key = { "message:$it" }) { Notice(it, pageItem(), tone = "attention", icon = Icons.Outlined.WarningAmber) }
         if (download != null) {
-            item(key = "download:title") { Box(pageItem()) { SectionTitle(stringResource(R.string.bank_downloaded_activity), stringResource(R.string.bank_downloaded_detail, Money.date(download?.text("through").orEmpty()), "${download?.optInt("requestsToday")}", "${download?.optInt("dailyLimit")}")) } }
+            item(key = "download:title") { Box(pageItem()) { SectionTitle(stringResource(R.string.bank_downloaded_activity), download?.let { d -> pluralStringResource(R.plurals.bank_downloaded_detail_count, d.optInt("dailyLimit"), "${d.optInt("dailyLimit")}", Money.date(d.text("through")), "${d.optInt("requestsToday")}") }.orEmpty()) } }
             if (entries.isNotEmpty()) item(key = "download") {
                 ListCard(pageItem().animateContentSize()) {
                     entries.forEachIndexed { index, entry ->
@@ -235,20 +236,24 @@ private fun BankLinkDialog(bank: JSONObject, budget: JSONObject, vm: BudgetViewM
         runCatching {
             requireCurrentBudget(openedBudget, vm)
             val date = LocalDate.parse(from); require(!date.isAfter(LocalDate.now())) { Words[R.string.bank_date_not_future] }
-            val chosen = budget.row("accounts", account) ?: error(Words[R.string.bank_choose_an_account])
             require(bank.text("currency").isBlank() || bank.text("currency") == budget.text("currency")) { Words[R.string.bank_currency_differs] }
-            val link = (if (existing?.text("id") == account) existing.optJSONObject("simplefin")?.copyJson() else null) ?: JSONObject()
-            link.put("id", bank.text("id")).put("from", from).put("flipSigns", flip)
-            val changes = mutableListOf(chosen.copyJson().put("simplefin", link))
-            if (existing != null && existing.text("id") != account) changes += existing.copyJson().put("simplefin", JSONObject.NULL)
-            vm.upsertMany("accounts", changes); close()
+            // The engine's `setBankLink` keeps the link (its last sync too) when it's the same account again, and
+            // unlinks any other budget account from this bank account.
+            vm.runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "setBankLink").put("accountId", account)
+                .put("bankId", bank.text("id")).put("from", from).put("flipSigns", flip)))
+            close()
         }.onFailure { error = it.message }
     }) {
         Choice(stringResource(R.string.bank_budget_account), account, accountChoices, { account = it })
-        DateField(from, { from = it }, stringResource(R.string.bank_first_import))
+        // From a year back through today, as the iPhone offers it: the engine starts no further back (Up to one year), and a later day is refused.
+        val window = remember { app.urbudget.nativeapp.DateLimits.bankFirstImport(LocalDate.now()) }
+        DateField(from, { from = it }, stringResource(R.string.bank_first_import), earliest = window.earliest?.toString(), latest = window.latest?.toString())
         CheckRow(stringResource(R.string.bank_reverse_signs), flip, { flip = it })
         Text(stringResource(R.string.bank_history_note), style = MaterialTheme.typography.bodySmall, color = ur.muted)
-        if (existing != null) TextButton({ withCurrentBudget(openedBudget, vm) { vm.upsert("accounts", existing.copyJson().put("simplefin", JSONObject.NULL)); close() } }) { Text(stringResource(R.string.bank_unlink), color = ur.negative) }
+        // Unlinking the bank account unlinks every budget account linked to it.
+        if (existing != null) TextButton({ withCurrentBudget(openedBudget, vm) {
+            vm.runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "unlinkBank").put("bankId", bank.text("id")))); close()
+        } }) { Text(stringResource(R.string.bank_unlink), color = ur.negative) }
         FormError(error)
     }
 }
@@ -290,7 +295,7 @@ private fun BankConnectionReview(entry: SyncEntry, through: String, reviewedBudg
                 try {
                     val choices = withContext(Dispatchers.Default) { bankReviewChoices(sourceRows, selected, false) }
                     require(reviewedBudget === vm.state.value.budget) { Words[R.string.bank_budget_changed_download] }
-                    requests.track(vm.service("simplefin_import", JSONObject().put("account", review.text("accountId")).put("through", through).put("choices", choices), onError = { loading = false; error = it }) {
+                    requests.track(vm.service("simplefin_import", JSONObject().put("account", review.text("accountId")).put("through", through).put("choices", choices), onError = { loading = false; error = it }, onDeclined = { loading = false }) {
                         // The budget has them now: said, with the ones still without a category offered to the assistant.
                         importSaid(reviewedBudget, vm.state.value.budget, true)
                         imported()

@@ -217,7 +217,7 @@ fn main() {
     // A folder of its own: its own budget, settings and sealed key.
     let folder = tempfile::tempdir().expect("a temporary folder");
     let rt = Runtime::new(folder.path()).expect("the services must start");
-    let call = |method: &str, params: Value| urbudget_services::block_on(rt.dispatch(method, params));
+    let call = |method: &str, params: Value| rt.call(method, params);
     call("save_budget", json!({"budget": sample_budget(), "expectedToken": ""})).expect("a budget");
     call("assistant_set_key", json!({"provider": provider, "key": key})).expect("the key");
     call("assistant_settings", json!({"change": {"provider": provider, "model": model.clone().unwrap_or_default()}})).expect("the provider");

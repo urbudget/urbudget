@@ -232,12 +232,11 @@ To watch the app update itself from this server, see [desktop/README.md › Tryi
 
 Tests: `npm run check` (types and the API tests, on an in-memory D1 and R2).
 
-Sync between two installs, end to end against this server: with `npm run dev` running,
-`cargo run -p urbudget-services --example sync_qa` (from `crates/`) signs two devices in to a new
-account, starts its sync plan with `dev-webhook.mjs`, and runs them through edits apart and together,
-conflicts, offline edits, races, schedules, a new passphrase, removing and re-adding a budget,
-signing out, a 5,000-transaction budget and a random run that must end with both the same.
-`-- stress 1500` runs only the random run, longer; other names run only those scenarios.
+To test sync between installs, run `cargo build -p urbudget-services --example sync_qa --features keyring`
+from `crates/`, then run the scripts in `scripts/sync-v2-*.mjs`. Each starts its own local Worker
+and drives several `sync_qa device` processes, each with its own data folder, through edits apart
+and together, offline edits, races, resets, the move from the first sync protocol and more;
+[SYNC_V2.md](SYNC_V2.md#ordered-edit-regression-tests) lists the runs.
 
 ## Going live
 
@@ -339,7 +338,7 @@ results in local evidence; [release status](../docs/RELEASE-STATUS.md) tracks pu
 
 ## Running it
 
-- Deploying: a push to `main` that changes `web/` (other than the READMEs and `scripts/`) runs the tests, applies new migrations and deploys (`.github/workflows/deploy.yml`). Nothing else is built. By hand: `npm run deploy`. Its Cloudflare token comes from `node scripts/cloudflare-token.mjs`.
+- Deploying: run the Deploy site workflow on `main` (`.github/workflows/deploy.yml`). It runs the tests, applies new migrations and deploys. Until the December 2026 release it only runs by hand, so merging its sync server does not put it live; after that, pushes to `main` that change `web/` deploy again. Nothing else is built. By hand: `npm run deploy`. Its Cloudflare token comes from `node scripts/cloudflare-token.mjs`.
 - Logs: `npx wrangler tail`
 - Look at data: `npx wrangler d1 execute urbudget --remote --command "SELECT id, status, current_period_end FROM subscriptions ORDER BY updated_at DESC LIMIT 20"`
 - Something not arriving (a sign-in email, a webhook)? `/admin/` → Health lists what failed in the last 90 days, and how many emails went out against Resend's free plan (100 a day, 3,000 a month).

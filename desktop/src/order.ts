@@ -17,10 +17,3 @@ export const byAdded = (a: Added, b: Added) =>
     ? // A missing time compares as "", before every time.
       compare(a.createdAt || "", b.createdAt || "")
     : a.id.localeCompare(b.id));
-
-/**
- * `list` (in the budget's order) newest first, as the register shows it: the order they were
- * added in, reversed. `of` gives each item's transaction. Returns a new array.
- */
-export const newestFirst = <T>(list: readonly T[], of: (item: T) => Added): T[] =>
-  [...list].sort((a, b) => byAdded(of(a), of(b))).reverse();

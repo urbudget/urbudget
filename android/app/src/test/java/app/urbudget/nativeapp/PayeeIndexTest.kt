@@ -1,6 +1,5 @@
 package app.urbudget.nativeapp
 
-import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -26,58 +25,59 @@ class PayeeIndexTest {
         {"id":"9","date":"2026-10-13","accountId":"cash","payee":"Amazon","amount":-100,"splits":[{"categoryId":"food","amount":-100}]}
       ]}""")
 
-    @Test fun payeesAreCountedAndSortedWithDefaultsAndLastUsedCategories() = runTest {
-        val index = payeeIndex(budget)
-        val byName = index.associateBy { it.name }
-        // Most used first, ties by name.
-        assertEquals(listOf("Cafe", "Carrefour city", "Shop"), index.take(3).map { it.name })
-        val shop = byName.getValue("Shop")
-        // Trimmed names are one payee; a transfer with a payee name isn't a use of it.
+    /** The engine's `payees` (payee_list.rs and its tests) counts, orders and picks the categories; the app reads its answer. */
+    private val answer = JSONObject("""{"payees":[
+        {"name":"Shop","count":2,"last":"2026-10-09","lastUsed":"food","defaultCategory":"fun"},
+        {"name":"Cafe","count":2,"last":"2026-10-07","lastUsed":"","defaultCategory":null},
+        {"name":"Fresh","count":0,"last":null,"lastUsed":null,"defaultCategory":null},
+        {"name":"Landlord","count":0,"last":null,"lastUsed":null,"defaultCategory":null}],
+      "detail":null}""")
+
+    @Test fun eachPayeeIsReadWithTheRecordItsPageEdits() {
+        val list = payees(answer, budget).list
+        assertEquals(listOf("Shop", "Cafe", "Fresh", "Landlord"), list.map { it.name })
+        val shop = list[0]
         assertEquals(2, shop.count)
         assertEquals("2026-10-09", shop.last)
         assertEquals("fun", shop.default)
-        assertEquals("A split use says nothing about a category, so the one before stands", "food", shop.lastUsed)
-        assertEquals("saved-shop", shop.record.getString("id"))
-        val cafe = byName.getValue("Cafe")
-        assertEquals("", cafe.lastUsed)
-        assertNull(cafe.default)
-        assertNull("A default whose category is gone is skipped", byName.getValue("Old").default)
-        assertFalse("YNAB's transfer payees are offered as transfers instead", byName.containsKey("Transfer : Savings"))
-        assertEquals(0, byName.getValue("Fresh").count)
-        // Names only used in schedules, split lines or rules come after the used ones.
-        assertTrue(listOf("Landlord", "Split only", "Amazon Marketplace").all { it in byName })
-        assertEquals(0, byName.getValue("Landlord").count)
-        assertEquals(index.map { it.record.getString("id") }, payeeIndex(budget).map { it.record.getString("id") })
+        assertEquals("food", shop.lastUsed)
+        assertEquals("fun", shop.category)
+        assertTrue(shop.fixed)
+        assertEquals("The saved record, with what this app doesn't show", "kept", shop.record.getString("note"))
+        assertEquals("", list[1].lastUsed)
+        assertNull(list[1].default)
+        assertEquals("", list[2].last)
+        assertNull(list[2].lastUsed)
+        assertEquals("fresh", list[2].record.getString("id"))
+        // A name with no saved record gets one whose id its name decides, the same each time.
+        val landlord = list[3].record
+        assertEquals("Landlord", landlord.getString("name"))
+        assertEquals(landlord.getString("id"), payees(answer, budget).list[3].record.getString("id"))
     }
 
-    @Test fun payeeDetailListsTheLatestSixAndTheTotal() = runTest {
-        val many = JSONObject(budget.toString())
-        repeat(8) { many.getJSONArray("transactions").put(JSONObject().put("id", "x$it").put("date", "2026-09-0${it + 1}").put("accountId", "cash")
-            .put("payee", "Cafe").put("amount", -10).put("splits", org.json.JSONArray().put(JSONObject().put("categoryId", "food").put("amount", -10)))) }
-        val detail = payeeDetail(many, "Cafe")
-        assertEquals(10, detail.count)
-        assertEquals(-580, detail.total)
-        assertEquals(listOf("5", "3", "x7", "x6", "x5", "x4"), detail.recent.map { it.id })
-        assertEquals("food", detail.recent[1].categoryId)
+    /** Review 6 (A6-F71): a recent line names its subcategory's path, as the register does. */
+    @Test fun aRecentLineNamesItsSubcategory() {
+        EnglishWords.install()
+        val budget = JSONObject().put("categories", org.json.JSONArray().put(JSONObject().put("id", "food").put("name", "Groceries").put("group", "Everyday")))
+            .put("subcategories", org.json.JSONArray().put(JSONObject().put("id", "produce").put("categoryId", "food").put("name", "Produce")))
+        val answer = JSONObject("""{"payees":[],"detail":{"name":"Market","count":3,"total":-1700,"recent":[
+            {"transactionId":"a","date":"2026-12-05","accountId":"cash","lines":1,"categoryId":"food","subcategoryId":"produce","unassigned":false,"needsCategory":false,"amount":-1000},
+            {"transactionId":"b","date":"2026-12-01","accountId":"cash","lines":1,"categoryId":"food","subcategoryId":null,"unassigned":false,"needsCategory":false,"amount":-500},
+            {"transactionId":"c","date":"2026-11-30","accountId":"cash","lines":2,"categoryId":"food","subcategoryId":null,"unassigned":false,"needsCategory":false,"amount":-200},
+            {"transactionId":"d","date":"2026-11-29","accountId":"cash","lines":1,"categoryId":null,"subcategoryId":null,"unassigned":false,"needsCategory":true,"amount":-100}],
+          "usage":{"transactions":3,"schedules":0,"rules":0}}}""")
+        val detail = payees(answer, budget).detail!!
+        assertEquals(3, detail.count)
+        assertEquals(-1700, detail.total)
+        assertEquals(listOf("a", "b", "c", "d"), detail.recent.map { it.id })
+        assertEquals(listOf(subcategoryPath("Groceries", "Produce"), "Groceries", null, null), detail.recent.map { it.categoryName })
+        assertEquals(2, detail.recent[2].splits)
+        assertEquals("", detail.recent[3].categoryId)
+        assertTrue(detail.recent[3].needsCategory)
     }
 
-    @Test fun ruleChangesMirrorTheEngineRules() = runTest {
+    // What a rule would change is the engine's payeeRulePreview now (payee_rules.rs and its tests, brief 03b).
+    @Test fun bankTextIsNormalizedAsTheRulesReadIt() {
         assertEquals("pos amzn mktp 123", PayeeRules.normalize("POS*AMZN  MKTP-123"))
-        val rules = budget.getJSONArray("payeeRules").let { a -> (0 until a.length()).map(a::getJSONObject) }
-        // 6: the longer "amzn mktp" wins and renames it (and fills its empty category); 7: Carrefour gets Food
-        // in place of the placeholder; 8 is a tracking account, renamed by no rule; 9 is already Amazon.
-        assertEquals(2, PayeeRules.changes(budget, rules))
-        assertEquals(1, PayeeRules.changes(budget, rules, setOf("r2")))
-        assertEquals(0, PayeeRules.changes(budget, rules, setOf("r1")))
-        assertEquals(1, PayeeRules.changes(budget, rules, setOf("r3")))
-        assertEquals(0, PayeeRules.changes(budget, emptyList()))
-        // Money out taken from Unassigned on purpose is no gap for the Carrefour rule to fill, as in the engine.
-        val chosen = JSONObject(budget.toString())
-        chosen.getJSONArray("transactions").put(JSONObject("""{"id":"10","date":"2026-10-13","accountId":"cash","payee":"Carrefour city","amount":-300,
-            "splits":[{"categoryId":null,"amount":-300,"unassigned":true}]}"""))
-        assertEquals(1, PayeeRules.changes(chosen, rules, setOf("r3")))
-        chosen.getJSONArray("transactions").getJSONObject(chosen.getJSONArray("transactions").length() - 1)
-            .getJSONArray("splits").getJSONObject(0).remove("unassigned")
-        assertEquals(2, PayeeRules.changes(chosen, rules, setOf("r3")))
     }
 }

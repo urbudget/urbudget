@@ -36,8 +36,9 @@ that Rust library (the shared crates); Swift draws the screens. The
 | `UrBudget/Bridge` | The C header for the Rust library, and the bridging header that shows it to Swift |
 | `UrBudgetTests` | Unit tests, run on the Simulator |
 | `scripts/build-rust.sh` | Builds the Rust library for the Simulator or a device |
-| `UrBudget/*.xcstrings` | English and Arabic text: the app's (`Localizable`), the Home Screen and Files names (`InfoPlist`) and Siri's phrases (`AppShortcuts`), as [the languages guide](../docs/LOCALIZATION.md) describes |
+| `UrBudget/*.xcstrings` | English and Arabic text: the app's (`Localizable`, written from `shared/strings` by `node scripts/strings.mjs write`), the Home Screen and Files names (`InfoPlist`) and Siri's phrases (`AppShortcuts`), as [the languages guide](../docs/LOCALIZATION.md) describes |
 | `scripts/check-translations.mjs` | `node ios/scripts/check-translations.mjs` checks every string has its Arabic, with the same placeholders and all plural forms |
+| `scripts/check-catalog-coverage.mjs` | After a build, `node ios/scripts/check-catalog-coverage.mjs <derived data>` checks every string the compiler found in the Swift code, and the Info.plist's names, has an entry in its catalog (CI runs it after the Simulator tests) |
 | `ExportOptions.plist` | How the release workflow signs and uploads to App Store Connect |
 | [`../crates/urbudget-ios`](../crates/urbudget-ios) | The Rust side of the C bridge |
 
@@ -167,11 +168,6 @@ saves every widget drawn at its size as PNG sheets.
 
 ## Verification
 
-- The [Mac App Review automation plan](../docs/plans/2026-10-31-ios-app-review-mac-automation.md)
-  covers controlling the installed TestFlight 1.0.0 (1) with a separate WebDriverAgent helper,
-  recording a sample-budget walkthrough with the iPhone's built-in recorder, and preparing the
-  review response. It includes Mac setup and control probes; the hardware walkthrough remains
-  to be tested. Build 1 predates the StoreKit subscription controls described above.
 - `cargo test -p urbudget-ios` checks the C transport against the Android one, plus storage,
   revision conflicts and undo through the shared services.
 - `UrBudgetTests` (245 tests, run on the Simulator) covers the JSON layer, money formats, keypad

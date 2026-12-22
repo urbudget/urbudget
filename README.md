@@ -83,7 +83,8 @@ installers update themselves from inside the app; the stores update theirs.
 - Once a day each copy tells urbudget.app it was opened, with no identifier, so we can count
   copies in use. You can turn that off in Settings, under Privacy & data.
 - With sync, each device encrypts your budget before uploading it. Only your devices hold the
-  key, so the server can't read your budget.
+  key, so the server can't read your budget. You can set up sync without a passphrase and add
+  another device with a one-time approval code or your saved recovery code.
 - The [privacy policy](https://urbudget.app/privacy/) lists everything urbudget.app receives.
 
 ## Pricing
@@ -114,8 +115,8 @@ interface.
 | [`desktop/`](desktop/README.md) | The Windows, macOS and Linux app: Tauri, with a React window |
 | [`ios/`](ios/README.md) | The iPhone and iPad app: SwiftUI, an Xcode project |
 | [`android/`](android/README.md) | The Android app: Kotlin and Jetpack Compose, a Gradle project |
-| [`crates/`](crates/) | The shared Rust engine. [`urbudget-core`](crates/urbudget-core/) does the accounting, SQLite storage, imports, reports and sync merges; [`urbudget-services`](crates/urbudget-services/) the account, encrypted sync, sealed vault, bank and YNAB connections and the assistant. [`urbudget-ios`](crates/urbudget-ios/) and [`urbudget-android`](crates/urbudget-android/) let the phone apps call them |
-| [`shared/`](shared/) | Kotlin for Android's Keystore and Google Play billing, and test fixtures |
+| [`crates/`](crates/) | The shared Rust engine. [`urbudget-core`](crates/urbudget-core/) does the accounting, SQLite storage, imports, reports and ordered edits; [`urbudget-services`](crates/urbudget-services/) the account, encrypted sync, sealed vault, bank and YNAB connections and the assistant. [`urbudget-ios`](crates/urbudget-ios/) and [`urbudget-android`](crates/urbudget-android/) let the phone apps call them |
+| [`shared/`](shared/) | What the apps share besides the engine: the strings in every language (`shared/strings`) and the test fixtures (`shared/fixtures`) |
 | [`web/`](web/README.md) | The website and API at urbudget.app (one Cloudflare Worker): accounts, the sync subscription, sync storage |
 | [`scripts/`](scripts/) | Repository tools, such as [`versions.mjs`](scripts/versions.mjs) for each app's version |
 | [`docs/`](docs/README.md) | Guides, release status and history |

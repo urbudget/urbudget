@@ -1003,6 +1003,12 @@
   gap: 1px;
   min-width: 0;
 }
+/* A card hidden while amounts are hidden (ProposalCard): its words and eye inset from the border
+   as a card's head is. */
+.proposal.masked-block {
+  padding-block: 6px;
+  padding-inline: 12px 8px;
+}
 /* A thing the assistant made is removed from its menu, not from a button beside the main ones. */
 .proposal-menu {
   width: 24px;

@@ -44,7 +44,7 @@ import Foundation
                   report.rows("budgets").map { "\($0.text("name")):\($0.text("state"))" }.joined(separator: ", "),
                   library.rows("entries").map { "\($0.text("name")):\($0.text("scope")):\($0.flag("pending") ? "pending" : "sent")" }.joined(separator: ", "))
         } catch {
-            NSLog("SYNCQA failed %@", BudgetStore.readable(error))
+            NSLog("SYNCQA failed %@", error.localizedDescription)
         }
     }
 }

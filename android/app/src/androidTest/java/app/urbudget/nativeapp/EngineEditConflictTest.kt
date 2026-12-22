@@ -11,7 +11,6 @@ import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.io.File
 import java.time.LocalDate
 import java.time.YearMonth
 
@@ -35,7 +34,6 @@ class EngineEditConflictTest {
     private fun appMemo(vm: BudgetViewModel, id: String) = vm.state.value.budget!!.row("transactions", id)!!.text("memo")
     private fun tap(vm: BudgetViewModel, id: String, memo: String) { vm.runCommand("workflow", Edits.bulk(listOf(id), "memo", memo)); vm.settle() }
     private fun recovery() = NativeServices.call("read_recovery") as JSONObject?
-    private fun unsaved() = (NativeServices.call("saved_budget") as JSONObject).getBoolean("unsavedDraft")
 
     /** After `write`, which the app isn't told of, a tap lands on the new revision and neither change is lost. */
     private fun survives(vm: BudgetViewModel, d: EditDriver, name: String, row: String, write: () -> Unit, check: () -> Unit) {
@@ -50,6 +48,7 @@ class EngineEditConflictTest {
         check()
     }
 
+    /** A whole budget written from outside (`restore_budget`): a restore, or another device. */
     @Test fun aSaveFromElsewhereIsKept() {
         val (vm, d) = opened()
         val (row, other) = plainRows(vm)
@@ -65,8 +64,10 @@ class EngineEditConflictTest {
         val due = vm.state.value.budget!!.rows("schedules").first { !it.optBoolean("paused") && it.text("nextDate").isNotBlank() && it.text("nextDate") <= today }
         val row = plainRows(vm).first()
         survives(vm, d, "due schedules", row, {
-            // As the app starts: it only wants the token, so no budget crosses.
-            val reply = NativeServices.call("apply_due_schedules", JSONObject().put("through", today).put("ackOnly", true)) as JSONObject
+            // As another copy of the app would post them: one edit, whose reply carries no budget.
+            val token = (NativeServices.call("native_budget_status") as JSONObject).getString("token")
+            val steps = JSONArray().put(JSONObject().put("method", "applySchedules").put("params", JSONObject().put("through", today)))
+            val reply = NativeServices.call("edit_budget", JSONObject().put("steps", steps).put("expectedToken", token)) as JSONObject
             assertFalse(reply.has("budget"))
         }) {
             assertNotEquals(due.text("nextDate"), vm.state.value.budget!!.row("schedules", due.text("id"))!!.text("nextDate"))
@@ -101,18 +102,6 @@ class EngineEditConflictTest {
         d.end()
     }
 
-    @Test fun aRestoreFromElsewhereIsKept() {
-        val (vm, d) = opened()
-        val (row, other) = plainRows(vm)
-        survives(vm, d, "a restore", row, {
-            val answer = NativeServices.call("saved_budget") as JSONObject
-            val budget = answer.getJSONObject("budget")
-            budget.rows("transactions").first { it.text("id") == other }.put("memo", "Restored")
-            NativeServices.call("restore_budget", JSONObject().put("budget", budget).put("expectedToken", answer.getString("token")))
-        }) { assertEquals("Restored", appMemo(vm, other)) }
-        d.end()
-    }
-
     @Test fun aCommandTheEngineRefusesSavesNothing() {
         val (vm, d) = opened()
         val state = vm.state.value
@@ -123,7 +112,6 @@ class EngineEditConflictTest {
         assertEquals(epoch + 1, vm.operationFailureEpoch)
         assertSame(state.budget, vm.state.value.budget)
         assertEquals(state.budgetRevision, vm.state.value.budgetRevision)
-        assertFalse(unsaved())
         assertNull("A refused edit leaves no recovery file", recovery())
         vm.dismissError()
         d.verify("after the refusal")
@@ -138,7 +126,6 @@ class EngineEditConflictTest {
         vm.settle()
         assertNotNull(vm.state.value.error)
         assertSame(state.budget, vm.state.value.budget)
-        assertFalse(unsaved())
         assertNull(storedRow("t-unbalanced"))
         vm.dismissError()
         d.verify("after the refusal")
@@ -165,7 +152,6 @@ class EngineEditConflictTest {
         assertSame(state.budget, vm.state.value.budget)
         assertEquals(state.budgetRevision, vm.state.value.budgetRevision)
         assertEquals(state.undoAvailable, vm.state.value.undoAvailable)
-        assertFalse(unsaved())
         assertEquals(stored, Canon.digest(storedBudget()))
         assertNotNull(recovery())
 
@@ -247,21 +233,20 @@ class EngineEditConflictTest {
         d.end()
     }
 
-    @Test fun aStaleScreenCantReplaceWhatTheStoreMoved() {
+    @Test fun anActionTappedWhileAnEditSavesLandsAfterIt() {
         val (vm, d) = opened()
         val row = plainRows(vm).first()
-        // A guard that covers the whole budget, queued behind an edit it didn't see.
+        // Queued behind an edit it didn't see: the engine applies it to the budget as that edit left it.
         val balance = vm.state.value.summary!!.rows("accounts").first { it.text("id") == "savings" }.getLong("balance")
         session.onMain {
             vm.runCommand("workflow", Edits.bulk(listOf(row), "memo", "First"))
-            vm.runCommand("reconcile", JSONObject().put("accountId", "savings").put("balance", balance + 1_000).put("date", today).put("adjustmentId", "adjustment-stale"))
+            vm.runCommand("reconcile", JSONObject().put("accountId", "savings").put("balance", balance + 1_000).put("date", today).put("adjustmentId", "adjustment-queued"))
         }
         vm.settle()
-        assertEquals(session.context.getString(R.string.guard_values_changed), vm.state.value.error)
+        assertNull(vm.state.value.error)
         assertEquals("First", memo(row))
-        assertNull(storedRow("adjustment-stale"))
-        vm.dismissError()
-        d.verify("after the refusal")
+        assertNotNull(storedRow("adjustment-queued"))
+        d.verify("after both")
         d.end()
     }
 
@@ -379,21 +364,19 @@ class EngineEditConflictTest {
         d.end()
     }
 
-    @Test fun aBlockRefusedByAnExternalWriteKeepsWhatThatWriteAdded() {
+    @Test fun aRuleSavedAfterAnExternalWriteKeepsWhatThatWriteAdded() {
         val (vm, d) = opened()
         val added = JSONObject().put("id", "rule-elsewhere").put("match", "Elsewhere").put("payee", "From elsewhere")
         saveFromElsewhere { it.put("payeeRules", JSONArray(it.rows("payeeRules") + added)) }
         val ours = JSONObject().put("id", "rule-ours").put("match", "Ours").put("payee", "From here")
-        vm.upsert("payeeRules", ours)
+        vm.saveRule(ours)
         vm.settle()
         assertNull(vm.state.value.error)
         val ids = storedBudget().rows("payeeRules").map { it.text("id") }
         assertTrue("Neither is lost: $ids", "rule-elsewhere" in ids && "rule-ours" in ids)
-        d.verify("after the block")
+        d.verify("after the rule")
         d.end()
     }
-
-    private fun recoveryCopy() = File(session.context.filesDir, "budget-before-replacement.json")
 
     @Test fun anImportAfterAnExternalWriteIsWrittenOnceAndShown() {
         val (vm, d) = opened()
@@ -427,39 +410,53 @@ class EngineEditConflictTest {
         d.end()
     }
 
-    @Test fun aRestoreAfterAnExternalWriteIsWrittenOnceAndShown() {
+    @Test fun anImportIsOneChangeUndoTakesBack() {
         val (vm, d) = opened()
-        val incoming = JSONObject(storedBudget().toString()).put("name", "Replacing it")
-        vm.importBudget(incoming.toString())
+        vm.importBudget(JSONObject(storedBudget().toString()).put("name", "Replacing it").toString())
         vm.settle()
-        assertTrue(recoveryCopy().exists())
-        moveTheToken()
-        vm.restorePreviousBudget()
+        assertNull(vm.state.value.error)
+        assertEquals("Replacing it", vm.state.value.budget!!.getString("name"))
+        assertTrue(vm.state.value.undoAvailable)
+        vm.undo()
         vm.settle()
         assertNull(vm.state.value.error)
         assertEquals("Conflict", vm.state.value.budget!!.getString("name"))
         assertEquals("Conflict", storedBudget().getString("name"))
-        d.verify("after the restore")
+        d.verify("after the undo")
         d.end()
     }
 
-    @Test fun aRestoreThatFindsTheBudgetChangedShowsWhatsThere() {
+    @Test fun changesThatWerentSavedAreRestoredAsOneChangeUndoTakesBack() {
         val (vm, d) = opened()
         val row = plainRows(vm).first()
-        vm.importBudget(JSONObject(storedBudget().toString()).put("name", "Replacing it").toString())
+        val before = memo(row)
+        // In place before the edit, because putting it there moves the token.
+        secondConnection { it.execSQL("CREATE TRIGGER reject_memo BEFORE INSERT ON transactions WHEN NEW.data LIKE '%Kept for later%' BEGIN SELECT RAISE(ABORT, 'Simulated disk failure'); END;") }
+        vm.refresh()
         vm.settle()
-        saveFromElsewhere { it.rows("transactions").first { t -> t.text("id") == row }.put("memo", "From elsewhere") }
-        vm.restorePreviousBudget()
-        vm.settle()
-        assertEquals(session.context.getString(R.string.guard_replacement_changed), vm.state.value.error)
-        assertEquals("Replacing it", vm.state.value.budget!!.getString("name"))
-        assertEquals("From elsewhere", appMemo(vm, row))
+        tap(vm, row, "Kept for later")
+        assertTrue(vm.state.value.error, vm.state.value.error!!.contains("Simulated disk failure"))
         vm.dismissError()
-        d.verify("after the refusal")
+        secondConnection { it.execSQL("DROP TRIGGER reject_memo") }
+        vm.refresh()
+        vm.settle()
+        assertTrue("Still on the budget it was made on", recovery()!!.optBoolean("matches"))
+        var said = 0
+        vm.restoreRecovery { said++ }
+        vm.settle()
+        assertNull(vm.state.value.error)
+        assertEquals(1, said)
+        assertEquals("Kept for later", appMemo(vm, row))
+        assertEquals("Kept for later", memo(row))
+        assertNull("The file goes", recovery())
+        d.verify("after the restore")
+        vm.undo()
+        vm.settle()
+        assertEquals(before, memo(row))
         d.end()
     }
 
-    @Test fun aNewBudgetAfterTheOpenOneWasTakenAwayOpensAndKeepsNoCopy() {
+    @Test fun aNewBudgetAfterTheOpenOneWasTakenAwayOpens() {
         val (vm, d) = opened()
         val id = (NativeServices.call("library_snapshot") as JSONObject).getString("activeId")
         NativeServices.call("library_trash", JSONObject().put("id", id))
@@ -469,7 +466,6 @@ class EngineEditConflictTest {
         vm.settle()
         assertNull(vm.state.value.error)
         assertEquals(name, vm.state.value.budget!!.getString("name"))
-        assertFalse("No copy to keep: nothing was open", recoveryCopy().exists())
         d.verify("after the create")
         (NativeServices.call("library_snapshot") as JSONObject).getString("activeId").let(session::track)
         d.end()

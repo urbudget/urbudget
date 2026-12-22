@@ -108,7 +108,7 @@ internal fun AssistantSettingsDialog(controller: AssistantController, vm: Budget
                         status?.optBoolean("keepHistory", true) ?: true) { controller.settings(JSONObject().put("keepHistory", it)) }
                     OutlinedButton({ deleteHistory = true }) { Text(stringResource(R.string.assistant_delete_everything)) }
                     HorizontalDivider()
-                    AssistantNotesSection(notes, "notes" in state.busy) { list, saved -> controller.saveNotes(list, vm::refresh, saved) }
+                    AssistantNotesSection(notes, "notes" in state.busy) { list, saved -> controller.saveNotes(list, vm::editedElsewhere, saved) }
                 }
                 TextButton(close, Modifier.align(Alignment.End)) { Text(stringResource(R.string.common_done)) }
             }

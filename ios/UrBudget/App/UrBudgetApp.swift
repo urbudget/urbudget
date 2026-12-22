@@ -36,6 +36,10 @@ struct UrBudgetApp: App {
                 .onAppear { AppTypeScale.apply() }
                 .onReceive(NotificationCenter.default.publisher(for: UIContentSizeCategory.didChangeNotification)) { _ in AppTypeScale.apply() }
                 .onReceive(NotificationCenter.default.publisher(for: UIScene.didActivateNotification)) { _ in AppTypeScale.apply() }
+                // While amounts are hidden, a plain cover over every window as the app stops being the
+                // one in front: the app switcher's picture and Control Center show nothing of the budget.
+                .onReceive(NotificationCenter.default.publisher(for: UIScene.willDeactivateNotification)) { _ in AmountPrivacyCover.show() }
+                .onReceive(NotificationCenter.default.publisher(for: UIScene.didActivateNotification)) { _ in AmountPrivacyCover.hide() }
                 .environment(store)
                 .environment(sync)
                 .environment(appStore)
@@ -76,8 +80,56 @@ struct RootView: View {
     @State private var showingSyncLink = false
     /// The library has taken a moment to open: only then is there a spinner.
     @State private var slowStart = false
+    /// This window's search (Request 57): above Welcome and the tabs, one session per window.
+    @State private var search = SearchHost(service: SearchHost.makeService())
+    /// Ends a covered search left in the background past its minute.
+    @State private var searchExpiry: Task<Void, Never>?
 
     /// Opens the budget this device used last when none is open and the library has one.
+    /// What search needs of the scene: read each time it's asked.
+    private func setUpSearch() {
+        search.environment = { [store, sync] in
+            let access: SearchAccess = store.budget == nil ? .noBudget : .open
+            return SearchEnvironment(scene: "main", profile: SavedViews.profile(of: sync.status) ?? "local", budgetId: store.budgetKey,
+                                     token: store.revision, access: access, language: AppLanguage.code,
+                                     hideAmounts: AmountPrivacy.shared.hidden, viewMonth: store.month, today: Dates.today,
+                                     dateFormat: store.budget?.text("dateFormat"),
+                                     capabilities: SearchRoutes.capabilities(signedIn: sync.status?.text("email").isEmpty == false))
+        }
+        // This app's own sources: the budget's saved views and its attention groups (Request 57).
+        search.session.sources = { [store, sync] in
+            guard let budgetId = store.budgetKey, store.budget != nil else { return nil }
+            let profile = SavedViews.profile(of: sync.status)
+            let views = profile.map { SavedViews.load(.standard, SavedViews.Scope(profile: $0, budget: budgetId)) } ?? []
+            return SearchClientSourcesReader.make(profile: profile, budgetId: budgetId, sync: sync.status, views: views,
+                                                  problems: SavedViews.problems(views))
+        }
+        search.wrap = { [store, sync, appStore] view in
+            AnyView(view.environment(store).environment(sync).environment(appStore).environment(\.searchHost, search)
+                .environment(\.locale, .app).environment(\.calendar, .app).tint(.urAccent))
+        }
+    }
+
+    /// Search is covered before the app leaves the front (the app switcher's picture), whatever
+    /// the masking; back within a minute it's checked against the scene and refreshed before the
+    /// cover comes off, and past that it ends.
+    private func coverSearch(_ phase: ScenePhase) {
+        switch phase {
+        case .active:
+            searchExpiry?.cancel()
+            if search.session.phase != .closed, !search.session.uncover(environment: search.environment()) { search.close() }
+        default:
+            guard search.session.phase != .closed else { return }
+            search.session.cover()
+            searchExpiry?.cancel()
+            searchExpiry = Task { @MainActor in
+                try? await Task.sleep(for: .seconds(SearchSession.backgroundLimit + 1))
+                guard !Task.isCancelled, search.session.expired() else { return }
+                search.close()
+            }
+        }
+    }
+
     private func openAnotherBudget() async {
         guard !store.loading, store.budget == nil, !welcomePreview,
               let library = try? await store.service("library_snapshot") else { return }
@@ -99,7 +151,12 @@ struct RootView: View {
         store.openBudget(id: next.text("id"))
     }
 
-    var body: some View {
+    // The root's modifiers come in four parts, each built on the one before and in this order: the
+    // screen, its search, what it follows, and what it presents (`body`). As one chain, the older
+    // Swift compiler that CI builds with (Xcode 26.6) gave up type-checking it.
+
+    /// Welcome or the budget's tabs, with errors and messages over them.
+    private var screen: some View {
         Group {
             if store.loading {
                 Color.clear.pageProgress(updating: false, starting: slowStart).whenSlow(store.loading, $slowStart)
@@ -108,6 +165,8 @@ struct RootView: View {
             } else {
                 // Every form, picker and report belongs to one library entry.
                 MainTabs().id(store.identity ?? "")
+                    // Another budget ends every reveal (AmountPrivacy).
+                    .onChange(of: store.identity) { _, _ in AmountPrivacy.shared.remask() }
                     // Its Interactive Brokers accounts sync by themselves once a day, where this device has the token.
                     .task(id: Investments.filled(store.budget)) { await Investments.dailySync(store) }
             }
@@ -118,12 +177,62 @@ struct RootView: View {
             Text(store.error ?? "")
         }
         .overlay { ToastStack() }
+    }
+
+    /// This window's search (Request 57), over the screen and following the budget it searches.
+    private var searching: some View {
+        screen
+        .environment(\.searchHost, search)
+        .onAppear { setUpSearch() }
+        #if DEBUG
+        // Screenshots of search (Request 57): `-searchOpen maple` opens it with those words once a
+        // budget is open, `-searchScope transactions` picks a scope, `-searchRelated YES` opens a
+        // row's Related links. Debug builds only; nothing is kept.
+        .task(id: store.budget != nil) {
+            let defaults = UserDefaults.standard
+            guard store.budget != nil else { return }
+            // `-searchGo <key>` follows a destination as a result row would (Close then returns).
+            if let key = defaults.string(forKey: "searchGo") {
+                try? await Task.sleep(for: .seconds(3))
+                search.open(page: "budget")
+                try? await Task.sleep(for: .seconds(2))
+                search.open(SearchDestinationWire(key: key))
+                return
+            }
+            guard let text = defaults.string(forKey: "searchOpen") else { return }
+            try? await Task.sleep(for: .seconds(3))
+            search.open(page: "budget", text: text == "-" ? "" : text)
+            if let scope = defaults.string(forKey: "searchScope").flatMap(SearchScope.init(rawValue:)) { search.session.scope = scope }
+            try? await Task.sleep(for: .seconds(2))
+            // The keyboard goes, so a capture shows the results.
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            guard defaults.bool(forKey: "searchRelated") else { return }
+            let rows = [search.session.page?.best].compactMap { $0 } + (search.session.page?.groups.flatMap(\.hits) ?? [])
+            if let row = rows.first(where: { !$0.related.isEmpty }) { search.session.toggleRelated(row.key) }
+        }
+        #endif
+        // Search follows the budget: an edit, undo, import or sync refreshes it; another budget,
+        // profile or a closed one ends it; hiding amounts or another day refreshes what it may show.
+        .onChange(of: "\(store.identity ?? "")|\(store.revision)|\(AmountPrivacy.shared.hidden)|\(store.month)|\(sync.status?.text("email") ?? "")") { _, _ in
+            if let environment = search.environment() { search.session.update(environment) } else { search.close() }
+        }
+        // A sync that leaves this budget for review, or settles it: the attention group follows.
+        .onChange(of: "\(sync.lastReport != nil)|\(sync.conflicts)") { _, _ in search.session.sendSources() }
+    }
+
+    /// What the app does as the budget changes, as it comes to the front and leaves it, and as
+    /// files and links arrive.
+    private var following: some View {
+        searching
         #if DEBUG
         .task { await showSampleToasts() }
         #endif
         .onChange(of: History(revision: store.revision, undo: store.undoAvailable)) { _, _ in offerUndo() }
         .onChange(of: AppRating.shared.due) { _, due in if due { askForRating() } }
         .onChange(of: phase) { _, phase in
+            // Hidden amounts (AmountPrivacy): every reveal ends as the app leaves the screen.
+            if phase != .active { AmountPrivacy.shared.remask() }
+            coverSearch(phase)
             switch phase {
             case .active:
                 store.foreground()
@@ -131,6 +240,8 @@ struct RootView: View {
                 AssistantController.shared.enterForeground()
                 WidgetSync.schedule(store, after: .seconds(2))
                 WeeklyNote.runIfDue(store)
+                // The check-in's reminder waits once, for the time chosen (after an update, a restore, or leave given in Settings).
+                Task { await GuideReminder.ensure() }
             case .background:
                 // The widgets get the budget as it's left.
                 WidgetSync.flush(store)
@@ -178,9 +289,28 @@ struct RootView: View {
         #if DEBUG
         .task(id: store.loading) { if !store.loading { await SyncQA.run(store: store, sync: sync) } }
         #endif
+    }
+
+    /// What the app opens over everything: the library, sync, a new transaction, an import or a
+    /// backup, and another budget when the open one goes.
+    var body: some View {
+        following
         .sheet(isPresented: $showingLibrary) { NavigationStack { LibraryView() } }
         .sheet(isPresented: $showingSyncLink) { NavigationStack { AccountSyncView() } }
-        .sheet(isPresented: $welcomePreview) { WelcomeView() }
+        .sheet(isPresented: $welcomePreview, onDismiss: SetupSession.shared.begin) { WelcomeView() }
+        // The setup walkthrough, over the first screen and the budget it makes.
+        .fullScreenCover(item: Binding(get: { SetupSession.shared.request }, set: { SetupSession.shared.request = $0 })) { request in
+            SetupWalkthrough(request: request, store: store).scrollIndicators(.hidden)
+        }
+        #if DEBUG
+        // `-open setup` opens it: on the open budget at `-setupStep`, or on the draft with none.
+        .task(id: store.loading || store.busy) {
+            guard LaunchRoute.open == "setup", !store.loading, !store.busy,
+                  store.budget != nil || !ProcessInfo.processInfo.arguments.contains("-sample") else { return }
+            LaunchRoute.open = nil
+            SetupSession.shared.request = SetupSession.Request(step: store.budget == nil ? nil : max(1, UserDefaults.standard.integer(forKey: "setupStep")))
+        }
+        #endif
         // The quick action and the Add a transaction shortcut, once a budget is open.
         .onChange(of: AppActions.shared.pending, initial: true) { _, _ in takeAction() }
         .onChange(of: store.budget == nil) { _, _ in takeAction() }
@@ -296,7 +426,7 @@ struct RootView: View {
                 if replace { store.importBudget(data) }
                 else { store.importAsNewBudget(data) { store.showToast(openedAsNew(store.budget?.text("name"))) } }
             } catch {
-                store.error = BudgetStore.readable(error)
+                store.error = error.localizedDescription
             }
         }
     }
@@ -465,6 +595,7 @@ enum AppTab: Hashable { case budget, transactions, accounts, reports, more }
 /// Budget, Transactions, Accounts and Reports are tabs; More holds everything else.
 struct MainTabs: View {
     @Environment(BudgetStore.self) private var store
+    @Environment(\.searchHost) private var search
     @State private var tab = LaunchRoute.initialTab
     /// What the Transactions tab opens on. A card of the assistant can ask to see some
     /// transactions, and the tab then starts again on those alone; `registerShown` counts the
@@ -510,6 +641,8 @@ struct MainTabs: View {
                 // by the width it has, and keeps its tab bar.
                 .environment(\.fold, beside ? FoldState() : fold)
                 .measuringSpan($tabsSpan)
+                // Search's panel on a wide window stands over the tabs, clear of the assistant.
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { search?.paneFrame = $0 }
                 .overlay(alignment: .bottomLeading) {
                     // On the start side of a fold the tabs stand in a dock that keeps to that side.
                     if !beside, !tabsHidden, fold.docksTabs, let hinge = WideLayout.hinge(across: tabsSpan, fold: fold) {
@@ -571,6 +704,15 @@ struct MainTabs: View {
             .onChange(of: AppActions.shared.destination) { _, destination in go(destination) }
             // A widget's link, at launch or while the app runs.
             .onChange(of: AppActions.shared.link, initial: true) { _, link in follow(link) }
+            // Where a result of Search UrBudget goes (Request 57), and the tab in use for it.
+            .onChange(of: search?.route?.id) { _, _ in followSearch(search?.route) }
+            .onChange(of: tab, initial: true) { _, tab in search?.tabChanged(to: tab) }
+            // ⌘K opens Search UrBudget from anywhere in the tabs.
+            .background {
+                Button { search?.open(page: place) } label: { Text(verbatim: "") }
+                    .keyboardShortcut("k", modifiers: .command)
+                    .hidden()
+            }
             // The assistant, asked for by a message over the tabs (an import's "Categorize with
             // the assistant"), which no screen of its own could present.
             .assistant(Binding(get: { AppActions.shared.asking }, set: { AppActions.shared.asking = $0 }))
@@ -618,7 +760,7 @@ struct MainTabs: View {
             if link.route != .budget { actions.budgetRequest = link }
             tab = .budget
         case .uncategorized:
-            register = RegisterTarget(category: NeedsCategory)
+            register = .needsCategory(on: Dates.today)
             registerShown += 1
             tab = .transactions
         case .scheduled:
@@ -645,6 +787,37 @@ struct MainTabs: View {
             let request = AppActions.assistantRequest(ask: ask, thread: thread, receipt: receipt, key: key)
             if !actions.openBeside(request) { actions.asking = request }
         case .new:
+            break
+        }
+    }
+
+    /// Goes where a result of Search UrBudget points that's a tab, or something a tab opens:
+    /// Budget's month, category or sheet, or a report with its period.
+    private func followSearch(_ request: SearchRouteRequest?) {
+        guard let request, let search else { return }
+        search.route = nil
+        let actions = AppActions.shared
+        switch request.target {
+        case .tab(let destination):
+            tab = destination
+        case .report:
+            search.reportRequest = request
+            tab = .reports
+        case .budget(let opening):
+            if let month = request.args.month, Dates.isMonth(month), month != store.month { store.selectMonth(month) }
+            let category = request.args.categoryId ?? ""
+            switch opening {
+            case .category, .explain, .target, .categoryNote, .group:
+                if !category.isEmpty { actions.budgetRequest = .init(route: .category(category)) }
+            case .unassigned:
+                actions.budgetRequest = .init(route: .unassigned)
+            case .checkin:
+                actions.checkin = UUID()
+            default:
+                if !category.isEmpty { actions.marking = .init(categories: [category]) }
+            }
+            tab = .budget
+        default:
             break
         }
     }
@@ -732,6 +905,12 @@ struct TransactionEditorRequest: Identifiable {
 /// "+ Transaction" floats above the tab bar on Liquid Glass, as Android's floats on its frosted
 /// glass, and shrinks to its plus while a list scrolls down (see `shrinksAddButton`).
 struct AddTransactionButton: View {
+    /// Room a list it floats over keeps at its end, so the last row scrolls clear of it: its 48
+    /// points and the 12 under it, the home indicator's 20 (the button keeps above it; a list's
+    /// end can reach under it, as the budget's did beside an inspector on the 13-inch iPad, where
+    /// the button covered "Category group") and 12 between.
+    static let listClearance: CGFloat = 12 + 48 + 20 + 12
+
     var account = ""
     /// Its page's scrolling, which shrinks it (`shrinksAddButton`).
     var shrink: AddButtonShrink?
@@ -839,6 +1018,8 @@ struct BudgetActionsMenu: View {
     var category = ""
     /// Budget's weekly check-in, in its menu.
     var checkin: (() -> Void)?
+    /// The Budget calendar, in Budget's menu.
+    var calendar: (() -> Void)?
     /// The page whose help the menu offers, where the bar has no room for its own ? (Transactions).
     var help: String?
     @State private var page: Page?
@@ -858,14 +1039,21 @@ struct BudgetActionsMenu: View {
                 .keyboardShortcut("z", modifiers: [.command, .shift])
                 .disabled(!store.redoAvailable || store.busy)
             Divider()
-            if let checkin {
-                Button(action: checkin) { Label("Weekly check-in", systemImage: "checklist") }
+            if checkin != nil || calendar != nil {
+                if let calendar { Button(action: calendar) { Label("Budget calendar", systemImage: "calendar") } }
+                if let checkin { Button(action: checkin) { Label("Weekly check-in", systemImage: "checklist") } }
                 Divider()
             }
             if help != nil {
                 Button { page = .help } label: { Label("Help with this page", systemImage: "questionmark.circle") }
                 Divider()
             }
+            // Hide amounts in the app (AmountPrivacy), from every page with this menu; hiding them
+            // says so, with Show amounts (Request 64).
+            Button { store.setAmountsHidden(!AmountPrivacy.shared.hidden) } label: {
+                AmountPrivacy.shared.hidden ? Label("Show amounts", systemImage: "eye") : Label("Hide amounts", systemImage: "eye.slash")
+            }
+            Divider()
             Button { page = .library } label: { Label("Budgets", systemImage: "books.vertical") }
             // Also a button on the bar; here too, for a bar too crowded to show it (an iPad's, with its tabs).
             Button {

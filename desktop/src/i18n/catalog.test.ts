@@ -1,21 +1,9 @@
 // Every translated catalog against the code: every string the code translates has a translation,
-// and every catalog entry fits its English source.
+// and every catalog entry fits its English source. A catalog is what the window looks strings up
+// in: the strings of shared/strings/ that have a desktop key (index.ts `catalog`).
 import { describe, expect, it, vi } from "vitest";
 import ts from "typescript";
-import { ar } from "./ar";
-import { es } from "./es";
-import { de } from "./de";
-import { fr } from "./fr";
-import { ptBR } from "./pt-BR";
-import { ja } from "./ja";
-import { ko } from "./ko";
-import { it as itCatalog } from "./it";
-import { tr } from "./tr";
-import { pl } from "./pl";
-import { ru } from "./ru";
-import { zhHans } from "./zh-Hans";
-import { zhHant } from "./zh-Hant";
-import type { Catalog, Language, PluralForms } from "./index";
+import { catalog as catalogFor, type Catalog, type Language, type PluralForms } from "./index";
 
 type Fs = {
   readdirSync(path: string, options: { withFileTypes: true }): { name: string; isDirectory(): boolean }[];
@@ -38,19 +26,19 @@ type LangSpec = {
 };
 
 const CATALOGS: LangSpec[] = [
-  { code: "ar", name: "Arabic", catalog: ar, forms: AR_FORMS },
-  { code: "es", name: "Spanish", catalog: es, forms: ONE_OTHER },
-  { code: "de", name: "German", catalog: de, forms: ONE_OTHER },
-  { code: "fr", name: "French", catalog: fr, forms: ONE_OTHER, zeroUsesOne: true },
-  { code: "pt-BR", name: "Brazilian Portuguese", catalog: ptBR, forms: ONE_OTHER, zeroUsesOne: true },
-  { code: "ja", name: "Japanese", catalog: ja, forms: OTHER_ONLY },
-  { code: "ko", name: "Korean", catalog: ko, forms: OTHER_ONLY },
-  { code: "it", name: "Italian", catalog: itCatalog, forms: ONE_OTHER },
-  { code: "tr", name: "Turkish", catalog: tr, forms: ONE_OTHER },
-  { code: "pl", name: "Polish", catalog: pl, forms: SLAVIC_FORMS },
-  { code: "ru", name: "Russian", catalog: ru, forms: SLAVIC_FORMS, oneNeedsCount: true },
-  { code: "zh-Hans", name: "Simplified Chinese", catalog: zhHans, forms: OTHER_ONLY },
-  { code: "zh-Hant", name: "Traditional Chinese", catalog: zhHant, forms: OTHER_ONLY },
+  { code: "ar", name: "Arabic", catalog: catalogFor("ar")!, forms: AR_FORMS },
+  { code: "es", name: "Spanish", catalog: catalogFor("es")!, forms: ONE_OTHER },
+  { code: "de", name: "German", catalog: catalogFor("de")!, forms: ONE_OTHER },
+  { code: "fr", name: "French", catalog: catalogFor("fr")!, forms: ONE_OTHER, zeroUsesOne: true },
+  { code: "pt-BR", name: "Brazilian Portuguese", catalog: catalogFor("pt-BR")!, forms: ONE_OTHER, zeroUsesOne: true },
+  { code: "ja", name: "Japanese", catalog: catalogFor("ja")!, forms: OTHER_ONLY },
+  { code: "ko", name: "Korean", catalog: catalogFor("ko")!, forms: OTHER_ONLY },
+  { code: "it", name: "Italian", catalog: catalogFor("it")!, forms: ONE_OTHER },
+  { code: "tr", name: "Turkish", catalog: catalogFor("tr")!, forms: ONE_OTHER },
+  { code: "pl", name: "Polish", catalog: catalogFor("pl")!, forms: SLAVIC_FORMS },
+  { code: "ru", name: "Russian", catalog: catalogFor("ru")!, forms: SLAVIC_FORMS, oneNeedsCount: true },
+  { code: "zh-Hans", name: "Simplified Chinese", catalog: catalogFor("zh-Hans")!, forms: OTHER_ONLY },
+  { code: "zh-Hant", name: "Traditional Chinese", catalog: catalogFor("zh-Hant")!, forms: OTHER_ONLY },
 ];
 
 /** The app's own source files (not tests, not the catalog), from the desktop folder the tests run in. */
@@ -156,7 +144,7 @@ describe("translated catalogs", () => {
   }
 
   it("writes Arabic punctuation, not English, between Arabic words", () => {
-    const english = Object.entries(ar)
+    const english = Object.entries(catalogFor("ar")!)
       .flatMap(([key, entry]) => (typeof entry === "string" ? [[key, entry]] : Object.values(entry).map((text) => [key, text])))
       .filter(([, text]) => /[؀-ۿ] ?[,;?]|[,;?] ?[؀-ۿ]/.test(text))
       .map(([key, text]) => `${key} -> ${text}`);

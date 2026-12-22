@@ -9,12 +9,18 @@ license = "AGPL-3.0-or-later"
 # On Linux, keep the secrets' key in the system keyring (vault.rs). The desktop app turns it on;
 # the phone adapters' tests, which also build on Linux, don't link D-Bus.
 keyring = ["dep:dbus-secret-service"]
+# Test support only, never in an app: `cloud::legacy` writes what the first sync protocol left on
+# urbudget.app and on a device, for the move to the new sync's end-to-end tests. Tests and
+# examples/sync_qa.rs get it through the dev-dependency on this crate below.
+test-support = ["urbudget-core/test-support"]
 
 [dependencies]
+urbudget-sync-transport = { path = "../urbudget-sync-transport" }
 urbudget-core = { path = "../urbudget-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+hmac = "0.12"
 csv = "1"
 rusqlite = { version = "0.38", features = ["bundled", "backup"] }
 chrono = { version = "0.4", features = ["serde"] }
@@ -24,6 +30,8 @@ rust_xlsxwriter = "0.99.1"
 base64 = "0.22"
 getrandom = "0.3"
 tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "net"] }
+tokio-tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"] }
+futures-util = { version = "0.3", features = ["sink"] }
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 chacha20poly1305 = "0.11.0"
 argon2 = "0.6.0"
@@ -47,5 +55,7 @@ dbus-secret-service = { version = "4.1", features = ["crypto-rust"], optional = 
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_Storage_Packaging_Appx", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
+mio = { version = "1", default-features = false, features = ["net", "os-poll"] }
 urbudget-core = { path = "../urbudget-core", features = ["test-support"] }
+urbudget-services = { path = ".", features = ["test-support"] }
 tempfile = "3"

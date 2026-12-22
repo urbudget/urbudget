@@ -154,13 +154,16 @@ class AssistantController(
         withContext(Dispatchers.IO) { NativeServices.call(method, params) }
     },
     events: Flow<JSONObject> = NativeServices.events,
-    /** The budget was saved by a call here (a card applied or undone, the notes): the app's sync hears of it. */
-    private val saved: () -> Unit = { NativeServices.notifySaved() },
     /** Where a conversation that was read is laid out: off the main thread. The tests lay it out where it was read, on their own clock. */
     private val layout: CoroutineContext = Dispatchers.Default,
 ) : ViewModel() {
     private val mutable = MutableStateFlow(AssistantState())
     val state = mutable.asStateFlow()
+    /**
+     * Brief 01: shows a card's review (a change that needs approval) and gives back its key once
+     * approved, or null (BudgetViewModel.approveReview). Unset, such a card stays as it was.
+     */
+    var reviewer: (suspend (JSONObject) -> String?)? = null
     /** The message being written for the open conversation. */
     val composer = AssistantComposer()
     /** Unsent messages of the conversations that aren't open, by conversation; "" is one not begun yet. */
@@ -284,7 +287,7 @@ class AssistantController(
             catch (cancel: CancellationException) { throw cancel }
             catch (failure: Exception) {
                 if (quiet) quietly(label, failure.message)
-                else mutable.update { it.copy(error = failure.message ?: Words[R.string.assistant_action_failed]) }
+                else showError(failure.message ?: Words[R.string.assistant_action_failed])
             }
             finally { mutable.update { it.copy(busy = it.busy - label) } }
         }
@@ -292,7 +295,7 @@ class AssistantController(
 
     /** Says a failure of unasked [work] in the panel's line, once: again only after that work has succeeded in between. */
     private fun quietly(work: String, failure: String?) {
-        val message = failure ?: Words[R.string.assistant_action_failed]
+        val message = failure?.let(EngineCodes::readable) ?: Words[R.string.assistant_action_failed]
         if (said.put(work, message) != message) mutable.update { it.copy(quiet = message) }
     }
     private fun worked(work: String) {
@@ -403,7 +406,8 @@ class AssistantController(
         said.clear()
         refresh()
     }
-    fun showError(message: String?) { mutable.update { it.copy(error = message) } }
+    /** Says [message] in the dialog: every failure the user asked for comes here. A refusal's engine code never shows ([EngineCodes]). */
+    fun showError(message: String?) { mutable.update { it.copy(error = message?.let(EngineCodes::readable)) } }
     fun dismissNotice() { mutable.update { it.copy(notice = null) } }
     /** Puts `text` in the composer, unsent: after what's already typed there, never over it. */
     fun prefill(text: String) { composer.text = assistantDraftWith(composer.text, text) }
@@ -717,7 +721,7 @@ class AssistantController(
     }
     /** Choices the core refused, sent a moment after they were made: said, and the conversation read again for the card as the core has it. */
     private fun refused(thread: String, failure: Exception) {
-        mutable.update { it.copy(error = failure.message ?: Words[R.string.assistant_action_failed]) }
+        showError(failure.message ?: Words[R.string.assistant_action_failed])
         if (state.value.threadId == thread) reloadThread()
     }
     /**
@@ -739,22 +743,45 @@ class AssistantController(
     /**
      * Applies a card's change: the user's choices go to the core first, then the budget is saved
      * and the card marked. The card that comes back is shown as it is: applied, or made again
-     * with its message when the budget moved in the moment between.
+     * with its message when the budget moved since it was made. [changed] has the reply, as an
+     * edit's made on the revision it was sent with (the app's sync hears of the save from the reply
+     * itself, NativeServices).
      */
-    fun apply(proposal: String, changed: () -> Unit) = onCard(proposal) { thread ->
+    fun apply(proposal: String, changed: (reply: JSONObject, base: String?) -> Unit) = onCard(proposal) { thread ->
         settle(thread, proposal, whole = true)
-        val outcome = call("assistant_apply_commit", proposalParams(thread, proposal)) as JSONObject
+        // Saved on this revision or not at all: the core refuses it if the budget moves first.
+        val token = storedToken()
+        fun params() = proposalParams(thread, proposal).put("expectedToken", token)
+        var outcome = call("assistant_apply_commit", params()) as JSONObject
+        // One that needs the person's approval (a protected reconciled entry) comes back as its
+        // review with nothing saved: approved, it's applied with its key; declined, the card stays
+        // as it was, to apply later.
+        while (true) {
+            val review = outcome.optJSONObject("review") ?: break
+            val key = reviewer?.invoke(review) ?: break
+            outcome = call("assistant_apply_commit", params().put("approval", JSONObject().put("previewKey", key))) as JSONObject
+        }
         outcome.optJSONObject("proposal")?.let { showCard(thread, it) }
-        if (outcome.optJSONObject("patch") != null) { saved(); changed() }
+        if (outcome.optJSONObject("patch") != null) changed(outcome, token)
         // Which card the budget's Undo would take back, and what's waiting next, come with the conversation.
         if (state.value.threadId == thread) loadThread(thread)
     }
+    /** The open budget's revision as it's stored now, for a save made outside the app's edit queue. */
+    private suspend fun storedToken() = (call("database_status") as JSONObject).optString("token")
     /** Takes an applied card's change back. The core allows it only while that change is the budget's latest, and says so otherwise. */
-    fun undoProposal(proposal: String, changed: () -> Unit) = onCard(proposal) { thread ->
-        val token = (call("database_status") as JSONObject).optString("token")
-        val outcome = call("assistant_undo_commit", proposalParams(thread, proposal).put("expectedToken", token)) as JSONObject
+    fun undoProposal(proposal: String, changed: (reply: JSONObject, base: String?) -> Unit) = onCard(proposal) { thread ->
+        val token = storedToken()
+        var outcome = call("assistant_undo_commit", proposalParams(thread, proposal).put("expectedToken", token)) as JSONObject
+        // A protected change asks first, as the budget's own Undo does; declined, nothing moves.
+        while (true) {
+            val review = outcome.optJSONObject("review") ?: break
+            val key = reviewer?.invoke(review) ?: return@onCard
+            outcome = call("assistant_undo_commit", proposalParams(thread, proposal).put("expectedToken", token)
+                .put("approval", JSONObject().put("previewKey", key))) as JSONObject
+        }
         outcome.optJSONObject("proposal")?.let { showCard(thread, it) }
-        saved(); changed()
+        // Taken back from the revision it was sent at.
+        changed(outcome, token)
         if (state.value.threadId == thread) loadThread(thread)
     }
     /**
@@ -786,12 +813,13 @@ class AssistantController(
         if (state.value.threadId == thread) loadThread(thread)
     }
     /**
-     * Saves the notes the assistant keeps for the open budget, the whole list: the budget comes
-     * back with them, as it does from an applied card.
+     * Saves the notes the assistant keeps for the open budget, the whole list, on the revision it's
+     * sent with: the reply is an edit's, given to [changed] as an applied card's is.
      */
-    fun saveNotes(notes: List<String>, changed: () -> Unit, done: () -> Unit = {}) = operation("notes") {
-        call("assistant_notes_commit", JSONObject().put("notes", JSONArray(notes)))
-        saved(); changed(); done()
+    fun saveNotes(notes: List<String>, changed: (reply: JSONObject, base: String?) -> Unit, done: () -> Unit = {}) = operation("notes") {
+        val token = storedToken()
+        changed(call("assistant_notes_commit", JSONObject().put("notes", JSONArray(notes)).put("expectedToken", token)) as JSONObject, token)
+        done()
     }
     fun report(proposal: String, done: (JSONObject) -> Unit) = operation("report") {
         done(call("assistant_report", proposalParams(state.value.threadId, proposal)) as JSONObject)

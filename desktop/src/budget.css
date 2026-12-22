@@ -202,19 +202,27 @@
 .month-note {
   width: 100%;
 }
-/* One grid for the header, groups, categories and Total: a gutter for the grip and the selection
-   box, the name (with its target meter and status on the same line), the three money columns, and
-   the row's menu. Every amount ends 14px from its column's right edge, fields and pills included,
-   so no column lines are needed. */
+/* One grid for the header, groups, categories and Total: a gutter for the selection box (or a
+   group's chevron), the name (with its target meter and status on the same line), the three money
+   columns, and the row's menu. Every amount ends 14px from its column's right edge, fields and
+   pills included, so no column lines are needed. The gutter and the menu column are as narrow as what they hold
+   (the owner found the room before names and after the pills too wide, 18 Dec 2026), and the name
+   column gives way before the table spills: with the inspector open, wider amounts (large text,
+   long currencies) pushed the menu past the table's edge just above the narrow layout's width. */
 .budget-table {
   /* The register shares --row, so the budget's rows get their own height. */
   --budget-row: 36px;
   --budget-line: color-mix(in srgb, var(--border) 70%, transparent);
-  --budget-gutter: 36px;
-  --budget-columns: var(--budget-gutter) minmax(260px, 1fr) max(124px, var(--assigned-width, 0px)) max(112px, var(--activity-width, 0px)) max(128px, var(--available-width, 0px)) 36px;
-  /* Never narrower than its columns: if the page is too narrow even so, the whole table scrolls
-     sideways instead of its last column spilling past the border. */
-  min-width: min-content;
+  --budget-gutter: 28px;
+  --assigned-min: 124px;
+  --activity-min: 112px;
+  --available-min: 128px;
+  --budget-columns: var(--budget-gutter) minmax(180px, 1fr) max(var(--assigned-min), var(--assigned-width, 0px)) max(var(--activity-min), var(--activity-width, 0px)) max(var(--available-min), var(--available-width, 0px)) 28px;
+  /* Never narrower than its columns' least widths (and its 1px sides): if the page is too narrow
+     even so, the whole table scrolls sideways instead of its last column spilling past the border.
+     Not min-content, which sizes the name column to its longest line unwrapped ("$45.00 more
+     needed by the 31st" and all), so the table spilled while names could still wrap. */
+  min-width: calc(var(--budget-gutter) + 180px + max(var(--assigned-min), var(--assigned-width, 0px)) + max(var(--activity-min), var(--activity-width, 0px)) + max(var(--available-min), var(--available-width, 0px)) + 28px + 2px);
   background: var(--surface);
   border: 1px solid var(--border);
   /* The sticky header and total draw the top and bottom edges, so they stay put while the rows
@@ -227,8 +235,9 @@
    the width where the inspector starts to float) gets slimmer ones. */
 @container (max-width: 700px) {
   .budget-table {
-    --budget-gutter: 28px;
-    --budget-columns: var(--budget-gutter) minmax(180px, 1fr) max(108px, var(--assigned-width, 0px)) max(100px, var(--activity-width, 0px)) max(112px, var(--available-width, 0px)) 28px;
+    --assigned-min: 108px;
+    --activity-min: 100px;
+    --available-min: 112px;
   }
 }
 .budget-head,
@@ -277,8 +286,12 @@
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
+/* The header keeps its height: its Target heading stays on one line. */
 .budget-head .row-status {
+  overflow: hidden;
   font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .group-row {
   height: 34px;
@@ -301,8 +314,11 @@
   font-size: 12.5px;
   font-weight: 500;
 }
+/* Every row is this tall, except one whose status needs more than its line (.row-status): that
+   row grows to show it whole (A6-F12). Its one track has the height (less the line above it),
+   so its cells fill it. */
 .budget-row {
-  height: var(--budget-row);
+  grid-template-rows: minmax(calc(var(--budget-row) - 1px), auto);
   border-top: 1px solid var(--budget-line);
 }
 .budget-row:hover {
@@ -642,37 +658,23 @@
   gap: 6px;
 }
 
-/* Gutter: the grip and a selection box (categories) or the chevron (groups). */
+/* Gutter: a selection box (categories, and Select all in the header) or the chevron (groups),
+   centred in its 28px as the menu is in the last column, so the rows look the same at both ends.
+   There's no grip (the owner found it no use on a desktop, Request 63): a row still drags by the
+   gutter and by its name. */
 .budget-table .row-gutter {
-  padding-block: 0;
-  padding-inline: 4px 0;
+  justify-content: center;
+  padding: 0;
 }
 .row-gutter[draggable="true"],
 .category-cell[draggable="true"],
 .group-cell[draggable="true"] {
   -webkit-user-drag: element;
 }
-.drag-handle {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 10px;
-  height: 24px;
-  color: var(--muted);
-  opacity: 0;
-}
-.drag-handle.can-drag {
-  cursor: grab;
-}
-.budget-row:hover .drag-handle.can-drag,
-.group-row:hover .drag-handle.can-drag {
-  opacity: 0.7;
-}
 /* The box shows on hover, on selected rows, and while the row has the keyboard. */
 .budget-table .row-select {
   width: 14px;
   height: 14px;
-  margin-inline-start: 4px;
   opacity: 0;
   transition:
     opacity 0.12s var(--ease),
@@ -699,7 +701,6 @@
   place-items: center;
   width: 16px;
   height: 16px;
-  margin-inline-start: 3px;
   color: var(--text-2);
   cursor: pointer;
 }
@@ -721,13 +722,15 @@
   display: grid;
   flex: 1;
   /* The status grows to fit a deadline ("1,093.00 more needed by the 31st") as the name does, and
-     the meter takes the rest. Neither depends on the row's text, so meters line up. */
+     the meter takes the rest. Neither depends on the row's text, so meters line up; a longer
+     status wraps in its column. */
   grid-template-columns: minmax(96px, 200px) minmax(48px, 1fr) minmax(112px, 200px);
   column-gap: 14px;
   align-items: center;
   min-width: 0;
   height: 100%;
-  padding-block: 0;
+  /* Keeps a wrapped status off the row's lines; one line stays well inside the row. */
+  padding-block: 4px;
   padding-inline: 4px 14px;
   border: none;
   background: transparent;
@@ -754,16 +757,18 @@
   }
 }
 /* What's left to do sits beside the Assigned amount it's about, right-aligned: the amount in
-   colour, the word quiet. */
+   colour, the word quiet. It reads whole, date and all: one too long for its column wraps onto
+   another line (lines of even length) and its row grows, rather than cutting it off with "…"
+   ("$230.00 more needed, past due since November 28th", A6-F12). */
 .row-status {
   min-width: 0;
-  overflow: hidden;
   color: var(--muted);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+  line-height: 1.3;
   text-align: end;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  text-wrap: balance;
+  overflow-wrap: break-word;
 }
 .row-status b {
   color: var(--warning);
@@ -792,17 +797,25 @@
 /* A narrow name column: the meter goes under the name, and the status stays on the name's line.
    (A 1440px window with the inspector beside the table keeps one line: 418px.) */
 @container (max-width: 400px) {
-  /* The name takes what it needs, up to 55%, and the status the rest: a long one cuts off, and its
-     tooltip says it all. */
+  /* The name takes what it needs, up to 55%, and the status the rest: a long one wraps there, as
+     at any width. */
   .category-name {
     grid-template-columns: fit-content(55%) minmax(0, 1fr);
     align-content: center;
     gap: 4px 8px;
     padding-inline-end: 12px;
   }
+  /* A long name takes a second line rather than being cut beside a long status ("Student &
+     Personal Loans" at 1360px with the inspector open). Two lines at most. */
   .category-name > .name {
     grid-area: 1 / 1;
     min-width: min(5em, 100%);
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: break-word;
   }
   .category-name:has(> .target-bar.none) > .name {
     grid-column: 1;
@@ -926,20 +939,105 @@
   border-top: 1px solid var(--budget-line);
 }
 
-/* A narrow table: slimmer gutters, and no grip (the name still drags). */
-@container (max-width: 700px) {
-  .budget-table .row-gutter {
-    padding-inline-start: 7px;
-  }
-  .budget-table .drag-handle {
-    display: none;
-  }
-  .budget-table .row-select {
-    margin-inline-start: 0;
-  }
-  .group-chevron {
-    margin-inline-start: -1px;
-  }
+/* Subcategory rows (Request 35). A category with subcategories has a chevron before its name,
+   drawn like a group's. While any category has one, every name cell keeps its room (the header,
+   Uncategorized and Total too), so names, meters and statuses still line up, and the chevron sits
+   in that room rather than in the cell's content, so the name column measures the same on every
+   row. */
+.budget-table.has-subcategories {
+  --subcategory-slot: 18px;
+}
+.budget-table.has-subcategories :is(.budget-head, .budget-row, .budget-total) > .category-cell {
+  position: relative;
+  padding-inline-start: var(--subcategory-slot);
+}
+.subcategory-toggle {
+  position: absolute;
+  top: 50%;
+  /* Filling the name cell's room for it, just past the gutter's box. */
+  inset-inline-start: 0;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 20px;
+  margin-top: -10px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.subcategory-toggle:hover {
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+  color: var(--text);
+}
+/* "Dining Out · 2": a closed category's count, quieter than its name. Scoped to the name: CSS is
+   global, and Reports' subcategory rows have a count column of their own (reports.css). */
+.name > .subcategory-count {
+  color: var(--muted);
+  font-weight: 400;
+}
+/* The rows themselves: one level deeper than categories, a little shorter and quieter. They have
+   a name and the month's Activity, and nothing in Assigned or Available. Their own class, not
+   Reports' .subcategory-row: that one's gap (12px between every cell) made these rows 60px wider
+   than the table, so their menu stuck out past its edge in a narrow window. */
+.budget-row.budget-subrow {
+  --subcategory-indent: 22px;
+  grid-template-rows: minmax(29px, auto);
+  cursor: pointer;
+}
+.budget-table .budget-row.budget-subrow > .category-cell {
+  padding-inline-start: calc(var(--subcategory-slot, 18px) + var(--subcategory-indent));
+}
+.subcategory-row-name {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+  height: 100%;
+  padding-block: 4px;
+  padding-inline: 4px 14px;
+  border: none;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12.5px;
+  text-align: start;
+}
+/* A long name wraps (large text included) and its row grows; the figure is never cut. */
+.subcategory-row-name .name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.budget-subrow > .num {
+  overflow: visible;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+[dir="rtl"] .subcategory-row-name .name {
+  unicode-bidi: plaintext;
+  text-align: right;
+}
+.budget-row.subcategory-add {
+  cursor: default;
+}
+.budget-row.subcategory-add:not(.adding):hover {
+  background: none;
+}
+.subcategory-add > .category-cell {
+  flex-wrap: wrap;
+}
+.subcategory-add-button {
+  height: 100%;
+  font-size: 12.5px;
+}
+.subcategory-add > .category-cell > .name-input {
+  margin-block: 2px;
+}
+.subcategory-add-error {
+  flex-basis: 100%;
+  margin: 0 0 4px;
+  font-size: 12px;
 }
 
 /* Available pill: a button that opens "move money" */
@@ -1001,11 +1099,12 @@ button.available:hover {
   box-shadow: inset 0 0 0 2px var(--accent);
 }
 
-/* Inspector: summary, quick assign, recent changes */
+/* Inspector: summary, quick assign, recent changes, subcategories (A6-F80) */
 .quick-assign h3,
 .month-cost h3,
 .recent-moves h3,
-.target-editor h3 {
+.target-editor h3,
+.subcategory-manager h3 {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1097,16 +1196,24 @@ button.available:hover {
   font-weight: 650;
   font-variant-numeric: tabular-nums;
 }
-/* The month's targets beside the income expected each month. The income field shows its border
-   so it reads as something to fill in, and its label reads like the other terms. */
+/* The month's targets beside the income expected each month, at the foot of the Targets card.
+   The income field shows its border so it reads as something to fill in, and its label reads like
+   the other terms. Its digits keep the edge of the figures above them (its border and padding
+   stand out past them, as the budget table's fields do) (Requests 66 and 68). */
 .month-cost .detail-list {
   margin-bottom: 8px;
 }
 .month-cost .detail-list > div {
   align-items: center;
+  gap: 12px;
 }
-.month-cost .detail-list dd {
-  flex: 0 1 14ch;
+/* Room for an amount of thousands, and "December's targets" beside it on one line. */
+.month-cost .detail-list dd:has(> .amount-input) {
+  flex: 0 1 11ch;
+}
+.month-cost .detail-list dd > .amount-input {
+  width: calc(100% + 7px);
+  margin-inline-end: -7px;
 }
 .month-cost label {
   color: inherit;
@@ -1134,21 +1241,27 @@ button.available:hover {
 .quick-group + .quick-group {
   margin-top: 8px;
 }
+/* In line with the names of its rows (their 1px border and 8px padding). */
 .quick-group h4 {
   margin: 0 0 2px;
-  padding: 0 8px;
+  padding: 0 9px;
   color: var(--muted);
   font-size: 11.5px;
   font-weight: 500;
 }
 .quick-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto 14px;
+  grid-template-columns: minmax(0, 1fr) 14px;
+  grid-template-areas:
+    "label chevron"
+    "amount amount"
+    "what what";
   align-items: center;
-  gap: 6px;
+  column-gap: 6px;
+  row-gap: 1px;
   width: 100%;
-  height: 30px;
-  padding-block: 0;
+  min-height: 30px;
+  padding-block: 5px;
   padding-inline: 8px 4px;
   border: 1px solid transparent;
   border-radius: var(--radius);
@@ -1164,11 +1277,13 @@ button.available:hover {
   background: var(--hover);
 }
 .quick-label {
+  grid-area: label;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .quick-amount {
+  grid-area: amount;
   color: var(--text-2);
   font-size: 12.5px;
   font-variant-numeric: tabular-nums;
@@ -1184,6 +1299,7 @@ button.available:hover {
   color: var(--positive);
 }
 .quick-chevron {
+  grid-area: chevron;
   color: var(--muted);
   opacity: 0;
   transition: opacity 0.12s var(--ease);
@@ -1255,6 +1371,13 @@ button.available:hover {
   display: grid;
   gap: 12px;
 }
+/* A selection's "Only use available money" and whether to remember it, under the scope. */
+.qa-limit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 18px;
+}
 .qa-loading {
   display: flex;
   align-items: center;
@@ -1322,11 +1445,19 @@ button.available:hover {
 }
 .qa-tr {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 150px 84px 116px;
+  grid-template-columns: minmax(0, 1fr) 170px 84px 116px;
   align-items: center;
   gap: 10px;
   padding: 6px 12px;
   font-size: 12.5px;
+}
+/* An amount never splits from its currency code or sign across lines (A6-F15). */
+.qa-change span,
+.qa-tr > .num {
+  white-space: nowrap;
+}
+.qa-tr > .qa-change {
+  white-space: normal;
 }
 .qa-th {
   border-bottom: 1px solid var(--border);
@@ -1496,6 +1627,19 @@ button.available:hover {
 }
 .target-editor .form-grid {
   grid-template-columns: minmax(0, 1fr);
+  /* The editor's own gap spaces it from the next field; its margin would double that. */
+  margin-bottom: 0;
+}
+/* A Forecast treatment that's dormant or goes with the old target: a field's label and its note,
+   with a reset where there's one to make. */
+.target-treatment {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 500;
 }
 .target-actions {
   display: flex;
@@ -1508,6 +1652,64 @@ button.available:hover {
   order: 1;
   flex-basis: 100%;
   text-align: start;
+}
+/* Request 59: the change being edited ("From January 2027"), and the changes ahead under the
+   fields, listed as the Subcategories section lists its names. */
+.target-from {
+  margin: -4px 0 0;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+.target-changes {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+.target-changes h4 {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.target-changes ul {
+  align-self: stretch;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.target-changes li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  padding-block: 2px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12.5px;
+}
+.target-changes li:last-child {
+  border-bottom: none;
+}
+/* A change's line wraps whole rather than being cut: the inspector doesn't widen (A6-F35). */
+.target-changes .target-change {
+  flex: 1;
+  min-width: 0;
+  height: auto;
+  /* No inline padding: the lines start with the heading above and the link below. */
+  padding: 4px 0;
+  color: var(--text);
+  font-size: 12.5px;
+  text-align: start;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.target-changes > .link-button {
+  height: auto;
+  padding: 0;
+  font-size: 12.5px;
 }
 .category-notes textarea {
   resize: vertical;
@@ -1616,4 +1818,329 @@ button.available:hover {
   margin-inline-start: 4px;
   color: var(--warning);
   vertical-align: -3px;
+}
+
+/* The Activity popover's Spending by subcategory (Request 35): rows chosen like tabs. It keeps
+   its height above the transactions, which take what's left of the popover and scroll (A6-F2);
+   a long list of subcategories scrolls on its own. */
+.activity-spending {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  min-height: 36px;
+  max-height: 216px;
+  overflow-y: auto;
+  border-bottom: 1px solid var(--border);
+}
+.activity-popover > .activity-head,
+.activity-popover > .activity-foot,
+.activity-popover > .activity-empty {
+  flex: none;
+}
+.activity-popover > .activity-list {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.activity-spending p {
+  margin: 0;
+  padding: 8px 14px;
+}
+.activity-spending-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: baseline;
+  padding: 6px 14px;
+  border: none;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  text-align: start;
+}
+.activity-spending-row:first-child {
+  font-weight: 600;
+}
+.activity-spending-row:hover:not(:disabled) {
+  background: var(--hover);
+}
+.activity-spending-row.selected {
+  background: var(--surface-2);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+/* The bar marks the row's start: on the right in Arabic, as Reports' rows have it. */
+[dir="rtl"] .activity-spending-row.selected {
+  box-shadow: inset -3px 0 0 var(--accent);
+}
+.activity-spending-row:disabled {
+  opacity: 0.6;
+}
+.activity-spending-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.activity-spending-note {
+  font-size: 12px;
+}
+
+/* ---------- Delete category (CategoryReplacement.tsx) ---------- */
+/* Keep as a subcategory, and a loan plan's funding: boxed as the account form's Loan details are,
+   clear of the figures under them (A6-F33). */
+.replace-category :is(.replace-keep, .replace-loans) {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+.replace-category :is(.replace-keep, .replace-loans) > legend {
+  padding: 0 4px;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+.replace-category :is(.replace-keep, .replace-loans) :is(.help, label) {
+  margin: 0;
+}
+/* The figures in a rounded box, as Quick assign's are; the row names read as the first column,
+   not as headings, and wrap when a language needs more room (A6-F32). */
+.replace-figures {
+  margin: 0 0 12px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+.replace-figures table {
+  margin: 0;
+}
+.replace-figures tbody th {
+  padding: 6px 10px;
+  background: none;
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  white-space: normal;
+}
+.replace-figures tbody tr:last-child th {
+  border-bottom: none;
+}
+.replace-figures tbody tr:hover th {
+  background: var(--hover);
+}
+
+/* Under an option's name, what it would change and where the money goes, then what it does, so
+   the list reads without opening each one (Request 68). */
+.quick-amount b {
+  font-weight: 600;
+}
+.quick-what {
+  grid-area: what;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.35;
+  white-space: normal;
+}
+
+/* This month's Targets card (Request 68): how much of the month's targets is funded, what's still
+   needed with the button that funds it, what's held beyond the targets, and expected income. */
+.month-funding {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
+  transition: opacity 0.2s var(--ease);
+}
+.month-funding.stale .funding-need button {
+  opacity: 0.6;
+}
+.funding-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.funding-head h3 {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.funding-count {
+  color: var(--text-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+/* Drawn as a category row's target bar: amber while short, the rows' soft green once funded. */
+.funding-bar {
+  height: 4px;
+  margin-top: -4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+.funding-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--warning);
+  transition:
+    width 0.3s var(--ease),
+    background-color 0.3s var(--ease);
+}
+@media (prefers-reduced-motion: reduce) {
+  .funding-bar > span {
+    transition: none;
+  }
+}
+.funding-bar.full > span {
+  background: color-mix(in srgb, var(--positive) 50%, transparent);
+}
+.funding-need {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.funding-need p {
+  display: grid;
+  min-width: 0;
+  margin: 0;
+}
+.funding-need strong {
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+}
+.funding-need span {
+  color: var(--text-2);
+  font-size: 12px;
+}
+.funding-need button {
+  flex: none;
+}
+.funding-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  margin: -4px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.funding-note.over {
+  color: var(--negative);
+}
+.month-funding .target-status {
+  margin: 0;
+}
+.funding-extra {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+.funding-extra strong {
+  color: var(--text);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.funding-actions {
+  display: flex;
+  gap: 12px;
+  margin-inline-start: auto;
+}
+.funding-income {
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.funding-income .month-cost .detail-list {
+  margin-bottom: 6px;
+}
+/* The field keeps inside the card; the figure above it is set in by the field's border and
+   padding, so their digits line up. */
+.funding-income .month-cost .detail-list dd > .amount-input {
+  width: 100%;
+  margin-inline-end: 0;
+  background: var(--surface);
+}
+.funding-income .month-cost .detail-list dd:not(:has(> .amount-input)) {
+  padding-inline-end: 7px;
+}
+
+/* A part of This month that folds away, remembered open (Request 68). */
+.inspector-fold {
+  display: grid;
+}
+.fold-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-align: start;
+  text-transform: uppercase;
+}
+.fold-head:hover {
+  color: var(--text-2);
+}
+.fold-chevron {
+  flex: none;
+  transition: transform 0.15s var(--ease);
+}
+.inspector-fold.open .fold-chevron {
+  transform: rotate(90deg);
+}
+:root[dir="rtl"] .fold-chevron {
+  transform: scaleX(-1);
+}
+:root[dir="rtl"] .inspector-fold.open .fold-chevron {
+  transform: rotate(90deg);
+}
+.fold-title {
+  flex: 1;
+  min-width: 0;
+}
+.fold-aside {
+  color: var(--text-2);
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  font-variant-numeric: tabular-nums;
+}
+.inspector-fold.open .fold-aside {
+  visibility: hidden;
+}
+.fold-body {
+  display: grid;
+  gap: 8px;
+  padding-top: 6px;
+}
+.fold-body .quick-assign {
+  display: grid;
+  gap: 0;
 }

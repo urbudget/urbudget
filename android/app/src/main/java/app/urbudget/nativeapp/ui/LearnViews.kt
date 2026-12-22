@@ -41,6 +41,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
@@ -52,6 +53,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.urbudget.nativeapp.AmountPrivacy
 import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.Checkin
 import app.urbudget.nativeapp.CheckinStep
@@ -64,6 +66,7 @@ import app.urbudget.nativeapp.Milestone
 import app.urbudget.nativeapp.Money
 import app.urbudget.nativeapp.NativeBridge
 import app.urbudget.nativeapp.PageHelp
+import app.urbudget.nativeapp.ReminderTime
 import app.urbudget.nativeapp.Phrase
 import app.urbudget.nativeapp.Question
 import app.urbudget.nativeapp.R
@@ -74,9 +77,17 @@ import app.urbudget.nativeapp.WeeklyReminder
 import app.urbudget.nativeapp.fillPhrase
 import app.urbudget.nativeapp.parseCheckin
 import app.urbudget.nativeapp.parseExplanation
+import app.urbudget.nativeapp.nextReminder
 import app.urbudget.nativeapp.parseLearn
 import org.json.JSONObject
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle
+import java.time.temporal.WeekFields
 import java.time.YearMonth
 
 /*
@@ -135,7 +146,10 @@ internal class GuideHost {
         checkin = true
     }
 
-    fun openLearn(lesson: String? = null, tryIt: Boolean = true) { learn = lesson.orEmpty(); learnTryIt = tryIt }
+    /** Opened from search (Request 57): a preview, which never marks the lesson done or starts practice. */
+    var learnPreview by mutableStateOf(false)
+
+    fun openLearn(lesson: String? = null, tryIt: Boolean = true, preview: Boolean = false) { learn = lesson.orEmpty(); learnTryIt = tryIt; learnPreview = preview }
 }
 
 internal val LocalGuide = staticCompositionLocalOf<GuideHost?> { null }
@@ -152,7 +166,7 @@ internal fun monthName(month: String): String = runCatching { YearMonth.parse(mo
 @Composable
 internal fun phraseText(phrase: Phrase, currency: String, month: String? = null): AnnotatedString {
     val language = languageKey()
-    return remember(phrase, currency, month, language) {
+    return remember(phrase, currency, month, language, AmountPrivacy.hidden) {
         val parts = fillPhrase(phrase.text, phrase.amounts.map { money(it, currency) }, phrase.months.ifEmpty { listOfNotNull(month) }.map(::monthName))
         buildAnnotatedString {
             parts.forEach { part -> if (part.amount) withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(part.text) } else append(part.text) }
@@ -177,7 +191,8 @@ private fun DoneTick(done: Boolean, number: Int? = null, label: String? = null) 
  * [start] is the lesson; it offers Try it only when [startTryIt] (not for doing in your own budget).
  */
 @Composable
-internal fun LearnScreen(start: String, currency: String, practice: (String?) -> Unit, showAround: (String) -> Unit, startTryIt: Boolean = true, close: () -> Unit) {
+internal fun LearnScreen(start: String, currency: String, practice: (String?) -> Unit, showAround: (String) -> Unit, startTryIt: Boolean = true,
+                         preview: Boolean = false, close: () -> Unit) {
     val loaded = rememberLearn()
     val prefs = LocalPreferences.current
     ScreenWindow(close) {
@@ -188,13 +203,16 @@ internal fun LearnScreen(start: String, currency: String, practice: (String?) ->
         val tour = lesson.tour
         // The minute lesson goes by the name Learn's Start here and the first screen give it.
         val title = if (lesson.id == GuideMemory.MINUTE_LESSON) stringResource(R.string.guide_lesson) else lesson.title
-        LessonPlayer(lesson, title, { money(it, currency) }, stringResource(R.string.common_done), close = close, finish = close,
+        // A lesson's figures are made up, not the budget's: shown even while amounts are hidden (AmountPrivacy), as LessonScreen does.
+        LessonPlayer(lesson, title, { Money.exact(it, currency) }, stringResource(R.string.common_done), close = close, finish = close,
             extra = when {
+                // A preview from search starts nothing.
+                preview -> null
                 // Opened from the first month's card, the lesson is done in your own budget, not practice's.
                 lesson.task != null && startTryIt -> stringResource(R.string.guide_try_it) to { practice(lesson.task) }
                 tour != null -> stringResource(R.string.guide_show_around) to { showAround(tour) }
                 else -> null
-            }, reached = { prefs.markLessonDone(lesson.id) })
+            }, reached = { if (!preview) prefs.markLessonDone(lesson.id) })
     }
 }
 
@@ -205,6 +223,55 @@ private val tourPages = listOf(
     Triple(PageHelp.ACCOUNTS, R.string.tab_accounts, Icons.Outlined.AccountBalance),
     Triple(PageHelp.REPORTS, R.string.tab_reports, Icons.Outlined.BarChart),
 )
+
+/**
+ * The weekly check-in's reminder, in Learn's card and setup's last step: its switch, saying when it comes and, once it's on and
+ * allowed, the next one; then the day (from a menu, in the order the region's week runs) and the time (on a
+ * clock, in the phone's 12- or 24-hour style), as rows like a form's. Without leave to notify it says where
+ * to give it.
+ */
+@Composable
+internal fun ReminderRows(on: Boolean, at: ReminderTime, allowed: Boolean, blocked: Boolean, setOn: (Boolean) -> Unit, setAt: (ReminderTime) -> Unit) {
+    val context = LocalContext.current
+    val locale = Money.interfaceLocale
+    val day = { d: DayOfWeek -> d.getDisplayName(TextStyle.FULL_STANDALONE, locale) }
+    val clock = remember(at.hour, at.minute, locale) {
+        val pattern = android.text.format.DateFormat.getBestDateTimePattern(locale, if (android.text.format.DateFormat.is24HourFormat(context)) "Hm" else "hm")
+        LocalTime.of(at.hour, at.minute).format(DateTimeFormatter.ofPattern(pattern, locale))
+    }
+    val lines = buildList {
+        add(stringResource(R.string.guide_reminder_when, day(at.day), clock))
+        if (on && allowed) {
+            val next = nextReminder(ZonedDateTime.now(), at)
+            val pattern = android.text.format.DateFormat.getBestDateTimePattern(locale,
+                if (android.text.format.DateFormat.is24HourFormat(context)) "EEEdMMMHm" else "EEEdMMMhm")
+            add(stringResource(R.string.guide_reminder_next, next.format(DateTimeFormatter.ofPattern(pattern, locale))))
+        }
+        if ((blocked && !on) || (on && !allowed)) add(stringResource(R.string.guide_reminder_blocked))
+    }
+    // Each row has its symbol, in the column of the check-in's above it (A6-F96).
+    SwitchRow(stringResource(R.string.guide_reminder), on, setOn, subtitle = lines.joinToString("\n"), subtitleLines = 6, divider = on, icon = Icons.Outlined.NotificationsActive)
+    if (!on) return
+    var dayMenu by remember { mutableStateOf(false) }
+    var picking by remember { mutableStateOf(false) }
+    Box {
+        ListRow(stringResource(R.string.guide_reminder_day), Modifier.testTag("learn-reminder-day"), value = day(at.day), icon = Icons.Outlined.Today, onClick = { dayMenu = true }, divider = true)
+        UrMenu(dayMenu, { dayMenu = false }) {
+            // The region's week, as Reports' weeks start (localeWeekStart), whatever the app's language.
+            val first = WeekFields.of(java.util.Locale.getDefault()).firstDayOfWeek
+            (0L until 7L).map { first.plus(it) }.forEach { option ->
+                UrMenuItem(text = { Text(day(option)) },
+                    trailingIcon = if (option == at.day) ({ Icon(Icons.Outlined.Check, null, tint = ur.accent) }) else null,
+                    onClick = { dayMenu = false; if (option != at.day) setAt(at.copy(day = option)) })
+            }
+        }
+    }
+    ListRow(stringResource(R.string.guide_reminder_time), Modifier.testTag("learn-reminder-time"), value = clock, icon = Icons.Outlined.Schedule, onClick = { picking = true })
+    if (picking) TimePickerSheet(at.hour, at.minute, { hour, minute ->
+        picking = false
+        if (hour != at.hour || minute != at.minute) setAt(at.copy(hour = hour, minute = minute))
+    }) { picking = false }
+}
 
 /**
  * Learn, a page of its own from More: Start here (How budgeting works), the lessons by track, practice,
@@ -222,14 +289,26 @@ internal fun LearnPage(practicing: Boolean, openLesson: (String) -> Unit, practi
     // The weekly reminder needs leave to notify (Android 13 on): asked as it's turned on, and on only with it.
     // Refused, the switch stays off and says why under it, rather than in a passing message.
     var reminderBlocked by rememberSaveable { mutableStateOf(false) }
+    // Read again as the page comes back: leave to notify may have been given or taken in Settings.
+    var reminderAllowed by remember { mutableStateOf(WeeklyReminder.allowed(context)) }
+    LifecycleResumeEffect(Unit) {
+        reminderAllowed = WeeklyReminder.allowed(context)
+        onPauseOrDispose { }
+    }
     val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         reminderBlocked = !granted
-        if (granted) { prefs.setGuideReminder(true); WeeklyReminder.schedule(context, replace = true) }
+        reminderAllowed = granted
+        if (granted) { prefs.setGuideReminder(true); WeeklyReminder.choose(context) }
     }
     fun setReminder(on: Boolean) {
+        // Off, nothing waits; the day and time are kept for when it's on again.
         if (!on) { prefs.setGuideReminder(false); WeeklyReminder.cancel(context); reminderBlocked = false; return }
-        if (WeeklyReminder.allowed(context)) { reminderBlocked = false; prefs.setGuideReminder(true); WeeklyReminder.schedule(context, replace = true) }
+        if (WeeklyReminder.allowed(context)) { reminderBlocked = false; prefs.setGuideReminder(true); WeeklyReminder.choose(context) }
         else notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+    fun setReminderTime(at: ReminderTime) {
+        prefs.showGuideReminderTime(at)
+        WeeklyReminder.choose(context, at)
     }
     var query by rememberSaveable { mutableStateOf("") }
     val terms = remember(learn, query) {
@@ -275,14 +354,13 @@ internal fun LearnPage(practicing: Boolean, openLesson: (String) -> Unit, practi
         item(key = "practice:card") {
             PracticeCard(learn.tasks.count { it.id in prefs.guideTasks }, learn.tasks.size, practicing, practice, leavePractice)
         }
-        // The weekly check-in, and its Sunday reminder right under it.
+        // The weekly check-in, and its reminder right under it, with the day and time it comes once it's on.
         item(key = "checkin") { SectionTitle(stringResource(R.string.guide_checkin)) }
         item(key = "checkin:card") {
             ListCard {
                 ListRow(stringResource(R.string.guide_checkin_open), Modifier.testTag("learn-checkin"), subtitle = stringResource(R.string.guide_checkin_detail),
                     icon = Icons.Outlined.EventAvailable, onClick = checkin, divider = true)
-                SwitchRow(stringResource(R.string.guide_reminder), prefs.guideReminder, ::setReminder,
-                    subtitle = stringResource(if (reminderBlocked && !prefs.guideReminder) R.string.guide_reminder_blocked else R.string.guide_reminder_detail), subtitleLines = 4)
+                ReminderRows(prefs.guideReminder, prefs.guideReminderTime, reminderAllowed, reminderBlocked, ::setReminder, ::setReminderTime)
             }
         }
         // A tour of each page: to its tab, and the tour starts there.
@@ -296,6 +374,8 @@ internal fun LearnPage(practicing: Boolean, openLesson: (String) -> Unit, practi
         }
         item(key = "glossary") { SectionTitle(stringResource(R.string.guide_glossary), stringResource(R.string.guide_glossary_detail)) }
         item(key = "glossary:search") { SearchField(query, { query = it }, stringResource(R.string.guide_glossary_search)) }
+        // The glossary's field stays the glossary's; its words can search all of Learn (Request 57).
+        if (query.isNotBlank()) item(key = "glossary:learn") { SearchEverywhereButton(query, app.urbudget.nativeapp.search.SearchScope.Learn, R.string.search_learn) }
         item(key = "glossary:terms") {
             if (terms.isEmpty()) Text(stringResource(R.string.guide_glossary_none, query.trim()), Modifier.padding(8.dp), color = ur.muted)
             else ListCard(Modifier.animateContentSize()) {
@@ -329,7 +409,7 @@ private fun PracticeCard(done: Int, total: Int, practicing: Boolean, open: () ->
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(end = 10.dp)) {
-                Text(stringResource(R.string.guide_tasks_done, "$done", "$total"), style = MaterialTheme.typography.bodyMedium.merge(Tabular), fontWeight = FontWeight.SemiBold, color = ur.text)
+                Text(pluralStringResource(R.plurals.guide_tasks_done_count, total, "$total", "$done"), style = MaterialTheme.typography.bodyMedium.merge(Tabular), fontWeight = FontWeight.SemiBold, color = ur.text)
                 Text(stringResource(R.string.guide_practice_not_synced), style = MaterialTheme.typography.bodySmall, color = ur.muted)
             }
             if (practicing) SecondaryButton(stringResource(R.string.guide_leave_practice), leave, Modifier.testTag("guide-practice-leave"))
@@ -423,6 +503,10 @@ internal fun PageHelpSheet(page: String, tour: (() -> Unit)?, openLesson: (Strin
             if (tour != null) ListCard {
                 ListRow(stringResource(R.string.guide_page_tour), Modifier.testTag("guide-page-tour"), icon = Icons.Outlined.Explore, onClick = tour)
             }
+            // Help's way into Learn by words: Search UrBudget in its Learn scope (Request 57).
+            LocalSearch.current?.let { search ->
+                ListCard { ListRow(stringResource(R.string.search_learn), icon = Icons.Outlined.Search, onClick = { search.show("", app.urbudget.nativeapp.search.SearchScope.Learn) }) }
+            }
             val lessons = remember(learn, page) { learn?.let { PageHelp.lessons(page, it) }.orEmpty() }
             if (lessons.isNotEmpty()) {
                 SectionTitle(stringResource(R.string.guide_lessons))
@@ -465,7 +549,7 @@ internal fun AddsUpCard(explanation: Explanation?, currency: String, month: Stri
             Hairline(Modifier.padding(vertical = 6.dp))
             AddsUpLine(shown.total.label, shown.total.amount, currency, total = true)
             shown.says.forEach { said ->
-                Text(phraseText(said, currency, month), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium, color = ur.text)
+                phraseText(said, currency, month).let { Text(it, Modifier.padding(top = 8.dp).spokenAmounts(it), style = MaterialTheme.typography.bodyMedium, color = ur.text) }
             }
             Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 shown.action?.let { action -> SecondaryButton(action.label, { act(action) }, Modifier.testTag("guide-adds-up-action")) }
@@ -482,7 +566,8 @@ private fun AddsUpLine(label: String, amount: Long, currency: String, total: Boo
     Row(Modifier.fillMaxWidth().heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f).padding(end = 10.dp), style = MaterialTheme.typography.bodyMedium, color = if (total) ur.text else ur.text2,
             fontWeight = if (total) FontWeight.Bold else FontWeight.Normal)
-        Text(money(amount, currency), style = MaterialTheme.typography.bodyMedium.merge(Tabular), maxLines = 1,
+        val shown = money(amount, currency)
+        Text(shown, Modifier.spokenAmounts(shown), style = MaterialTheme.typography.bodyMedium.merge(Tabular), maxLines = 1,
             fontWeight = if (total) FontWeight.ExtraBold else FontWeight.SemiBold, color = if (total && amount < 0) ur.negative else ur.text)
     }
 }
@@ -493,7 +578,9 @@ internal fun rememberExplanation(vm: BudgetViewModel, budget: JSONObject, summar
     val language = languageKey()
     val key = subject.toString()
     return rememberPrepared(budget, summary, month, key, language) {
-        vm.await("guideExplain", JSONObject().put("month", month).put("subject", JSONObject(key))).getOrNull()?.let(::parseExplanation)
+        // Seen today, as Budget's figures are: day rules such as a loan minimum past due apply.
+        vm.await("guideExplain", JSONObject().put("month", month).put("subject", JSONObject(key))
+            .put("asOfDate", java.time.LocalDate.now().toString())).getOrNull()?.let(::parseExplanation)
     }
 }
 
@@ -599,7 +686,7 @@ internal fun JourneyCard(journey: Journey, currency: String, act: (Milestone, Ti
                     Text(stringResource(R.string.guide_first_month_done), Modifier.weight(1f).padding(start = 12.dp), style = MaterialTheme.typography.bodyLarge,
                         fontWeight = FontWeight.SemiBold, color = ur.text)
                 }
-                journey.summary?.let { Text(phraseText(it, currency), style = MaterialTheme.typography.bodyMedium, color = ur.text2) }
+                journey.summary?.let { phraseText(it, currency).let { said -> Text(said, Modifier.spokenAmounts(said), style = MaterialTheme.typography.bodyMedium, color = ur.text2) } }
                 PrimaryButton(stringResource(R.string.common_done), hide, Modifier.align(Alignment.End).testTag("guide-journey-done"))
             }
             return@ListCard
@@ -696,7 +783,7 @@ internal fun CheckinSheet(budget: JSONObject, vm: BudgetViewModel, act: (Checkin
                         DoneTick(step.done, index + 1, stringResource(R.string.common_done))
                         Column(Modifier.weight(1f).padding(start = 14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(step.title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = if (step.done) ur.text2 else ur.text)
-                            Text(phraseText(step.detail, currency), style = MaterialTheme.typography.bodyMedium, color = ur.text2)
+                            phraseText(step.detail, currency).let { Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodyMedium, color = ur.text2) }
                             if (!step.done && (step.action != null || step.other != null)) {
                                 FlowRow(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
                                     itemVerticalAlignment = Alignment.CenterVertically) {
@@ -711,7 +798,7 @@ internal fun CheckinSheet(budget: JSONObject, vm: BudgetViewModel, act: (Checkin
             }
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(ur.positiveSoft).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.EventAvailable, null, Modifier.size(20.dp), tint = ur.positive)
-                Text(phraseText(checkin.closing, currency), Modifier.padding(start = 10.dp), style = MaterialTheme.typography.bodyMedium, color = ur.text)
+                phraseText(checkin.closing, currency).let { closing -> Text(closing, Modifier.padding(start = 10.dp).spokenAmounts(closing), style = MaterialTheme.typography.bodyMedium, color = ur.text) }
             }
             PrimaryButton(stringResource(R.string.common_done), close, Modifier.fillMaxWidth().testTag("guide-checkin-done"))
         }

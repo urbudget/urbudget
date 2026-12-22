@@ -1,6 +1,6 @@
 # Sync v2 — redesign specification
 
-**Status:** implemented in the isolated `codex/sync-v2-redesign` worktree; see the [execution and validation record](2026-10-28-sync-v2-execution.md) for completed checks and remaining release gates. Production activation remains off.
+**Status:** implemented in the isolated `codex/sync-v2-redesign` worktree; see the [execution and validation record](../archive/2026-10-28-sync-v2-execution.md) for completed checks and remaining release gates. Production activation remains off.
 **Baseline:** main `068a347`, reviewed 28 October 2026.
 **Companions:** [review and evidence](../reviews/2026-10-28-sync-review.md), [implementation plan](2026-10-28-sync-v2-implementation-plan.md).
 

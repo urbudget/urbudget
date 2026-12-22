@@ -21,9 +21,19 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2-zli
 chardetng = "0.1.17"
 encoding_rs = "0.8"
 calamine = { version = "0.36.1", features = ["dates"] }
+# Unicode normalization for search folding (NFKD, NFC); already in the lockfile through url.
+icu_normalizer = { version = "2.3", default-features = false, features = ["compiled_data"] }
 
 [dev-dependencies]
+# Integration tests exercise historical review fixtures. Never link that
+# compatibility implementation into an installed app.
+urbudget-core = { path = ".", features = ["test-support"] }
 tempfile = "3"
+
+# The shared search workload (Request 57): `--features test-support --example search_workload`.
+[[example]]
+name = "search_workload"
+required-features = ["test-support"]
 
 [target.'cfg(target_os = "android")'.dependencies]
 libc = "0.2"

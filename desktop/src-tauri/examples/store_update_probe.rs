@@ -4,10 +4,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[allow(dead_code)]
-mod cloud {
-    pub fn site() -> &'static str { "https://urbudget.app" }
-}
-#[allow(dead_code)]
 #[path = "../src/updates.rs"]
 mod updates;
 

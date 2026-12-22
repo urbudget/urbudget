@@ -1,8 +1,9 @@
 // Real Rust service processes, distinct local SQLite stores, and local workerd D1/R2.
-// Run after: cargo build --manifest-path ../crates/Cargo.toml -p urbudget-services --example sync_qa
-// Every sync_now below represents a native scheduler wake, never per-budget enrollment.
+// Run after: cargo build --manifest-path ../crates/Cargo.toml -p urbudget-services --example sync_qa --features keyring
+// Host listeners send automatic wakes. Explicit passes let fixtures control publication order.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, execFile } from "node:child_process";
+import { connect } from "node:net";
 import { createServer } from "node:http";
 import { createInterface } from "node:readline";
 import { mkdir, writeFile, readFile, cp, rm } from "node:fs/promises";
@@ -17,8 +18,15 @@ if (process.env.URBUDGET_QA_URL) {
     "URBUDGET_QA_URL must be an HTTP loopback origin; this suite must never target production.");
   assert.match(process.env.URBUDGET_QA_EMAIL ?? "", /^[A-Za-z0-9._+-]+@example\.test$/, "Use a synthetic @example.test account.");
 }
-const local = process.env.URBUDGET_QA_URL ? { url: process.env.URBUDGET_QA_URL, email: process.env.URBUDGET_QA_EMAIL, stop() {}, logs() { return ""; } } : await startLocal({ port: Number(process.env.SYNC_V2_QA_PORT ?? 8789) });
-const binary = resolve(web, `../crates/target/debug/examples/sync_qa${process.platform === "win32" ? ".exe" : ""}`);
+const profile = process.argv.includes("--profile");
+if (profile) assert.ok(!process.env.URBUDGET_QA_URL, "Profile synthetic budgets on an isolated Worker only");
+const batch = process.argv.includes("--batch");
+const slow = process.argv.includes("--slow-saves");
+const repairMode = process.argv.includes("--shadow") ? "shadow" : process.argv.includes("--live-off") ? "off" : undefined;
+if (repairMode || batch || process.argv.includes("--preflight")) assert.ok(!process.env.URBUDGET_QA_URL, "Repair tests must control their own local Worker.");
+const local = process.env.URBUDGET_QA_URL ? { url: process.env.URBUDGET_QA_URL, email: process.env.URBUDGET_QA_EMAIL, stop() {}, logs() { return ""; } } : await startLocal({ legacyFixtures: process.argv.includes("--legacy"), port: Number(process.env.SYNC_V2_QA_PORT ?? 8789), repairMode, slow });
+const binary = profile && process.env.SYNC_QA_BASELINE ? resolve(process.env.SYNC_QA_BASELINE)
+  : resolve(web, `../crates/target/debug/examples/sync_qa${process.platform === "win32" ? ".exe" : ""}`);
 let passphrase = "correct horse battery staple";
 function positiveArgument(name, fallback) {
   const index = process.argv.indexOf(name); if (index < 0) return fallback;
@@ -33,7 +41,7 @@ const traces = [];
 async function proxy() {
   const state = { offline: false, dropCommit: false, dropped: 0, requests: [], hold: null, legacy: false, noV2: false, prepareError: null };
   const server = createServer(async (request, response) => {
-    if (state.offline) return request.socket.destroy();
+    if (state.offline || (state.dropDownload && request.url.includes("/content"))) return request.socket.destroy();
     try {
       const chunks = []; for await (const chunk of request) chunks.push(chunk);
       const body = Buffer.concat(chunks); const headers = { ...request.headers }; delete headers.host; delete headers.connection;
@@ -44,20 +52,47 @@ async function proxy() {
         state.requests.push({method:request.method,path:request.url,status});
         response.writeHead(status,{"Content-Type":"application/json"}); response.end(JSON.stringify({error,message:"Injected local protocol failure"})); return;
       }
+      const started = performance.now();
       const upstream = await fetch(local.url + request.url, { method: request.method, headers, ...(body.length ? { body } : {}) });
       let bytes = Buffer.from(await upstream.arrayBuffer());
       if (state.legacy && request.url === "/api/v2/sync/bootstrap" && upstream.ok) { const bootstrap = JSON.parse(bytes); bootstrap.activationEnabled = false; bytes = Buffer.from(JSON.stringify(bootstrap)); }
-      state.requests.push({ method: request.method, path: request.url, status: upstream.status });
+      const completed = performance.now();
+      state.requests.push({ method: request.method, path: request.url, status: upstream.status,
+        elapsedMs: Math.round(completed-started), completed, requestBytes: body.length, responseBytes: bytes.length });
+      if (state.dropBlob && request.url.endsWith("/blob") && upstream.ok) { state.dropBlob = false; return request.socket.destroy(); }
       if (state.dropCommit && /\/mutations\/\d+\/commit$/.test(request.url) && upstream.ok) { state.dropCommit = false; state.dropped++; return request.socket.destroy(); }
       const out = Object.fromEntries(upstream.headers); delete out["transfer-encoding"]; delete out["content-encoding"]; out["content-length"] = bytes.length;
       response.writeHead(upstream.status, out); response.end(bytes);
     } catch (error) { response.writeHead(502); response.end(String(error)); }
   });
+  const channels = new Set();
+  let refuseUpgrade = false;
+  server.on("upgrade", (req, downstream, head) => {
+    if (state.offline || refuseUpgrade || req.url !== "/api/v2/sync/live") return downstream.destroy();
+    channels.add(downstream);
+    downstream.on("close", () => channels.delete(downstream));
+    const target = new URL(local.url);
+    const upstream = connect(Number(target.port), target.hostname, () => {
+      upstream.write(`GET ${req.url} HTTP/1.1\r\nHost: ${target.host}\r\n`);
+      for (const [key, value] of Object.entries(req.headers)) if (key !== "host") upstream.write(`${key}: ${value}\r\n`);
+      upstream.write("\r\n");
+      upstream.write(head);
+      downstream.pipe(upstream).pipe(downstream);
+    });
+    downstream.on("error", () => upstream.destroy()).on("close", () => upstream.destroy());
+    upstream.on("error", () => downstream.destroy()).on("close", () => downstream.destroy());
+  });
   await new Promise(r => server.listen(0, "127.0.0.1", r));
   return { ...state, get offline() { return state.offline; }, set offline(v) { state.offline = v; }, get dropCommit() { return state.dropCommit; }, set dropCommit(v) { state.dropCommit = v; }, get dropped() { return state.dropped; },
+    set dropDownload(v) { state.dropDownload = v; },
+    set dropBlob(v) { state.dropBlob = v; },
     get legacy() { return state.legacy; }, set legacy(v) { state.legacy = v; },
     get noV2() { return state.noV2; }, set noV2(v) { state.noV2 = v; },
     get prepareError() { return state.prepareError; }, set prepareError(v) { state.prepareError = v; },
+    disconnectLive(refuse) {
+      refuseUpgrade = refuse;
+      if (refuse) for (const channel of channels) channel.destroy();
+    },
     hold(kind) { let arrived, release; const reached = new Promise(r => { arrived = r; }), wait = new Promise(r => { release = r; }); state.hold = { kind, arrived, wait }; return { reached, release }; },
     url: `http://127.0.0.1:${server.address().port}`, stop: () => { server.closeAllConnections(); server.close(); } };
 }
@@ -82,7 +117,7 @@ async function device(name) {
 }
 async function signIn(d, email = local.email) { const start = await d.call("account_start", { email }); assert.ok(start.devCode); await d.call("account_verify", { email, code: start.devCode }); }
 async function snapshot(d) { return d.call("library_snapshot"); }
-async function wake(d) { const r = await d.call("sync_now"); traces.push({ device: d.name, report: r }); return r; }
+async function wake(d, automatic = false) { const r = await d.call("sync_now", { automatic: automatic === true }); traces.push({ device: d.name, report: r }); return r; }
 async function settle(rounds = 4) { for (let i = 0; i < rounds; i++) for (const d of devices) if (!d.fault.offline) await wake(d); }
 async function entry(d, remoteId) { return (await snapshot(d)).entries.find(e => e.remoteId === remoteId); }
 async function open(d, remoteId) { const e = await entry(d, remoteId); assert.ok(e, `${d.name}: remote budget missing`); await d.call("library_open", { id: e.id }); return e; }
@@ -96,35 +131,39 @@ try {
   for (const d of devices) { assert.equal((await d.call("load_budget")).budget, null); await signIn(d); }
   if (process.argv.includes("--legacy")) {
     await test("native legacy ciphertext and ancestry migrate without duplicate identities", async () => {
+      // What apps on protocol 1 left on the server and on each device: this build no longer syncs
+      // there, so the test writer makes it (`cloud::legacy`, test support only).
       for (const d of devices) {
         d.fault.legacy = true;
         const path=resolve(d.folder,"account.json"), account=JSON.parse(await readFile(path,"utf8")); delete account.accountId;
         await writeFile(path,JSON.stringify(account)); await d.restart();
-        d.fault.noV2 = true; await d.call("sync_setup", { passphrase });
-        assert.ok(!d.fault.requests.some(r => r.path.endsWith("/installations")));
-        d.fault.noV2 = false; await d.call("sync_setup", { passphrase });
+        await d.call("qa_legacy_setup", { passphrase });
+        // A server without the new sync's routes: nothing registers and nothing syncs.
+        d.fault.noV2 = true; assert.equal((await wake(d)).state, "offline");
+        // With them but the new sync off: no fallback, nothing changes, and the pass says why.
+        d.fault.noV2 = false; const off = await wake(d);
+        assert.equal(off.state, "error", JSON.stringify(off)); assert.match(off.message, /isn't available/); assert.deepEqual(off.budgets, []);
+        assert.ok(!d.fault.requests.some(r => r.path.endsWith("/installations")), "nothing registers before the move");
         assert.ok(JSON.parse(await readFile(path,"utf8")).accountId, "authenticated bootstrap backfills the1.0.10 session");
       }
       a.id = await a.call("create_budget", { budget: initial() }); await a.call("library_open", { id: a.id });
-      await a.call("sync_track", { ids: [a.id] }); await wake(a);
-      for (const d of [b, c]) { await d.call("sync_download", { id: a.id }); await d.call("library_open", { id: a.id }); }
-      await edit(a,budget=>budget.transactions.push(transaction("legacy-no-open-budget")));
-      const temporary=await a.call("create_budget",{budget:{...initial(),name:"Temporary selection"},localOnly:true});
-      await a.call("library_open",{id:temporary}); await a.call("library_trash",{id:temporary});
-      assert.equal((await a.call("load_budget")).budget,null); await wake(a); await wake(b);
-      assert.ok((await b.call("load_budget")).budget.transactions.some(t=>t.id==="legacy-no-open-budget"));
-      await a.call("library_open",{id:a.id});
-      await settle(); const oldIds = new Map(devices.map(d => [d, a.id]));
-      // Activation reaches unlocked v1 devices on their next wake, and nothing moves on its own.
-      for (const d of [a, b]) {
-        d.fault.legacy = false; await wake(d); const sync = await d.call("sync_status");
-        assert.equal(sync.protocol, 1); assert.equal(sync.upgradeAvailable, true, JSON.stringify(sync)); assert.equal(sync.upgradeNeedsPassphrase, false);
-      }
-      assert.equal((await c.call("sync_status")).upgradeAvailable, false, "a server refusing activation offers no move");
-      await b.call("sync_lock"); assert.equal((await b.call("sync_status")).upgradeNeedsPassphrase, true);
-      await assert.rejects(b.call("sync_upgrade"), /passphrase/); assert.equal((await b.call("sync_status")).protocol, 1, "a refused move changes nothing");
-      // A's saved v1 key opens the account's key check, so its move needs no passphrase.
-      assert.deepEqual(await a.call("sync_upgrade"), { created: false, protocol: 2 }); await wake(a);
+      await a.call("qa_legacy_publish", { id: a.id });
+      for (const d of [b, c]) { await d.call("qa_legacy_download", { id: a.id }); await d.call("library_open", { id: a.id }); }
+      // A second revision, a change set on the first, which every device then has.
+      await edit(a, budget => budget.transactions.push(transaction("legacy-second-revision")));
+      await a.call("qa_legacy_publish", { id: a.id });
+      for (const d of [b, c]) await d.call("qa_legacy_download", { id: a.id });
+      assert.ok((await b.call("load_budget")).budget.transactions.some(t => t.id === "legacy-second-revision"));
+      const oldIds = new Map(devices.map(d => [d, a.id]));
+      // A device without the saved key can't move the account, so its next wake asks for it.
+      b.fault.legacy = false; await b.call("sync_lock"); const asked = await wake(b);
+      assert.equal(asked.state, "attention", JSON.stringify(asked)); assert.match(asked.message, /Move to the new sync/); assert.deepEqual(asked.budgets, []);
+      { const sync = (await b.call("cloud_status")).sync; assert.equal(sync.protocol, 1); assert.equal(sync.upgradeAvailable, true, JSON.stringify(sync)); assert.equal(sync.upgradeNeedsPassphrase, true); }
+      assert.equal((await c.call("cloud_status")).sync.upgradeAvailable, false, "a server refusing activation offers no move");
+      await assert.rejects(b.call("sync_upgrade"), /passphrase/); assert.equal((await b.call("cloud_status")).sync.protocol, 1, "a refused move changes nothing");
+      // A's saved v1 key opens the account's key check, so its next wake moves the account by itself.
+      a.fault.legacy = false; const moved = await wake(a); assert.equal(moved.state, "ok", JSON.stringify(moved)); await wake(a);
+      assert.equal((await a.call("cloud_status")).sync.protocol, 2);
       const linked = async d => { const list = await snapshot(d); const live=list.entries.filter(e=>e.lifecycle==="active"); assert.equal(live.length, 1, JSON.stringify(list)); assert.equal(live[0].id, oldIds.get(d)); assert.equal(live[0].remoteId, a.id); };
       await linked(a); a.remote = a.id;
       // A rewrites the migrated head before B has moved, and B holds work it never synced.
@@ -133,7 +172,7 @@ try {
       // B's copy links at the revision it last synced, however often the head was rewritten since,
       // and merges what it missed instead of forking into a second budget.
       assert.deepEqual(await b.call("sync_upgrade", { passphrase }), { created: false, protocol: 2 }); await wake(b); await wake(b);
-      for (const d of [a, b]) { const sync = await d.call("sync_status"); assert.ok(sync.protocol === 2 && sync.unlocked && !sync.upgradeAvailable, JSON.stringify(sync)); }
+      for (const d of [a, b]) { const sync = (await d.call("cloud_status")).sync; assert.ok(sync.protocol === 2 && sync.unlocked && !sync.upgradeAvailable, JSON.stringify(sync)); }
       await linked(b); await wake(a);
       const both = (await a.call("load_budget")).budget;
       for (const id of ["after-legacy-migration", "late-device-unsynced-work"]) assert.equal(both.transactions.filter(t => t.id === id).length, 1, id);
@@ -142,9 +181,9 @@ try {
       await edit(c, budget => budget.transactions.push(transaction("late-legacy-private-work")));
       await a.call("library_trash", { id: a.id }); await wake(a); await a.call("library_restore", { id: a.id }); await wake(a); await wake(b);
       // C was unlocked on v1 and never moved it: it adopts its saved key instead of asking for the passphrase.
-      c.fault.legacy = false; await wake(c); assert.equal((await c.call("sync_status")).unlocked, true); const told = await wake(c);
+      c.fault.legacy = false; await wake(c); assert.equal((await c.call("cloud_status")).sync.unlocked, true); const told = await wake(c);
       // And it syncs: nothing it unlocked by itself is left "paused" with no way to resume.
-      assert.equal((await c.call("sync_status")).enabled, true);
+      assert.equal((await c.call("cloud_status")).sync.enabled, true);
       assert.ok(!told.budgets.some(e => e.state === "paused"), JSON.stringify(told));
       const list = await snapshot(c), old = list.entries.find(e => e.id === oldIds.get(c)), current = list.entries.find(e => e.remoteId === a.remote);
       assert.equal(old.scope, "local"); assert.equal(old.accountId, null); assert.ok(current && current.id !== old.id, JSON.stringify(list));
@@ -160,19 +199,25 @@ try {
       await local.execute(`INSERT INTO users(id,email,created_at) VALUES ('${otherId}','${otherEmail}','2026-01-01'); INSERT INTO subscriptions(id,user_id,customer_id,status,updated_at,event_at) VALUES ('comp:${otherId}','${otherId}','synthetic','active','2026-01-01','2026-01-01');`);
       const d = await device("fourth"); await signIn(d, otherEmail);
       const forgotten = "a passphrase nobody remembers", chosen = "the passphrase chosen at reset";
-      d.fault.legacy = true; await d.call("sync_setup", { passphrase: forgotten });
+      d.fault.legacy = true; await d.call("qa_legacy_setup", { passphrase: forgotten });
       const id = await d.call("create_budget", { budget: { ...initial(), name: "Reset on protocol 1" } }); await d.call("library_open", { id });
-      await d.call("sync_track", { ids: [id] }); await wake(d);
-      // The server now offers protocol 2. Moving there proves the old passphrase, which is the
-      // one thing someone resetting doesn't have, so the reset goes through protocol 1.
-      d.fault.legacy = false; await d.call("sync_reset", { passphrase: chosen });
-      assert.equal((await d.call("sync_status")).protocol, 1); await wake(d);
+      await d.call("qa_legacy_publish", { id });
+      // With the new sync off on the server, a reset changes nothing.
+      await assert.rejects(d.call("sync_reset", { passphrase: chosen }), /isn't available/);
+      await assert.rejects(d.call("sync_setup", { passphrase: forgotten }), /isn't available/);
+      // A new client performs the explicit reset as one conditional v2
+      // control. The retired key and budget routes must remain unused.
+      const resetStart=d.fault.requests.length;
+      d.fault.legacy = false; assert.deepEqual(await d.call("sync_reset", { passphrase: chosen }), { created: false, protocol: 2 });
+      assert.equal((await d.call("cloud_status")).sync.protocol, 2);
+      assert.ok(!d.fault.requests.slice(resetStart).some(r=>r.path.startsWith("/api/v1/sync/")));
+      await d.call("sync_lock");
       await assert.rejects(d.call("sync_setup", { passphrase: forgotten }), /isn't the sync passphrase/);
-      // The next unlock moves the account, and the budget keeps its identity.
       await d.call("sync_setup", { passphrase: chosen }); await wake(d); await wake(d);
-      assert.equal((await d.call("sync_status")).protocol, 2);
+      // The cloud copy made with the old key is gone; the budget kept here goes up under the new one, once.
       const live = (await snapshot(d)).entries.filter(e => e.lifecycle === "active");
-      assert.equal(live.length, 1, JSON.stringify(live)); assert.equal(live[0].id, id); assert.equal(live[0].accountId, otherId); assert.equal(live[0].remoteId, id);
+      assert.equal(live.length, 1, JSON.stringify(live)); assert.equal(live[0].id, id); assert.equal(live[0].accountId, otherId); assert.ok(live[0].remoteId, JSON.stringify(live));
+      assert.equal(live[0].pending, false, JSON.stringify(live));
     });
   } else {
   await test("setup empty account and discover automatically enrolled budget", async () => {
@@ -182,6 +227,486 @@ try {
     for (const d of devices) assert.equal((await snapshot(d)).entries.length, 1);
     await equalBudgets(a.remote);
   });
+  // Check the actual postings. Peers can agree on an incomplete snapshot.
+  const registerRaces = ["reimbursement versus removal", "clearing versus amount correction"];
+  async function registerRace(first, scenario, observe) {
+    const last = first === a ? b : a;
+    const clearing = scenario === registerRaces[1];
+    const [expense, repayment, left, right] = ["dinner","repaid","purchase-a","purchase-b"].map(id =>
+      (clearing ? "clear-" : "") + id + "-" + first.name);
+    const apply = async d => {
+      let step;
+      if (clearing) {
+        step = d === a
+          ? {method:"workflow",params:{action:{type:"bulk",operation:"status",value:"cleared",accountId:"checking",ids:[expense]}}}
+          : {method:"saveTransaction",params:{transaction:{
+              ...transaction(expense),amount:-210,splits:[{categoryId:"food",amount:-210}]}}};
+      } else {
+        step = d === a
+          ? {method:"reimburse",params:{expenseId:expense,amount:50,deposit:{
+              id:repayment,accountId:"checking",date:"2026-10-20",payee:"Sam"}}}
+          : {method:"workflow",params:{action:{type:"bulk",ids:[expense],operation:"delete"}}};
+      }
+      const { token } = await d.call("load_budget");
+      const saved = await d.call("edit_budget", { expectedToken:token, month:"2026-10", asOfMonth:"2026-10",
+        steps:[step, {method:"saveTransaction",params:{transaction:transaction(d === a ? left : right)}}] });
+      assert.ok(!saved.review);
+    };
+    await edit(a, budget => budget.transactions.push(transaction(expense)));
+    const start = traces.length;
+    if (observe) {
+      await observe([expense]);
+      const held = first.fault.hold("commit");
+      try {
+        await apply(first);
+        await Promise.race([held.reached, pause(10000).then(()=>{throw Error("missing first commit")})]);
+        await apply(last);
+      } finally { held.release(); }
+      await observe(clearing ? [left,right] : [left,right,repayment]);
+    } else {
+      await settle(2);
+      await apply(a);
+      await apply(b);
+      for (const d of [first,last,c,first]) await wake(d);
+      await c.restart();
+      await c.call("sync_unlock", {secret:passphrase});
+      await wake(c);
+    }
+    for (const {report} of traces.slice(start)) {
+      assert.equal(report.state,"ok",JSON.stringify(report));
+      assert.ok(report.budgets.every(row => !row.review && !row.conflicts?.length));
+    }
+    const out = await equalBudgets(a.remote);
+    for (const id of clearing ? [expense,left,right] : [expense,left,right,repayment]) {
+      const rows = out.transactions.filter(t=>t.id === id);
+      assert.equal(rows.length,1,id);
+      const expected = clearing && id === expense ? -210 : id === repayment ? 50 : -100;
+      assert.equal(rows[0].amount,expected,id);
+      assert.equal(rows[0].splits[0].amount,expected,id);
+      if (clearing && id === expense) assert.equal(rows[0].status,"cleared");
+      assert.equal(rows[0].splits[0].categoryId,"food");
+      if (id === repayment) assert.equal(rows[0].splits[0].reimburses,expense);
+    }
+  }
+  if (profile) {
+    // Compare identical native operations on the same machine. Sample the
+    // merging process only. Do not log any budget data or encryption keys.
+    for (const count of new Set([1, largeTransactions])) {
+      await test("profile " + count + " transactions", async () => {
+        await edit(a, budget => {
+          for (let i = budget.transactions.length; i < count; i++) budget.transactions.push(transaction("fixture-" + i));
+        });
+        await settle(2);
+        await equalBudgets(a.remote);
+        const before = (await b.call("list_backups")).length;
+        const begin = b.fault.requests.length;
+        let peakKiB = null, sampling = false;
+        const sampler = setInterval(() => {
+          if (sampling || process.platform === "win32") return;
+          sampling = true;
+          execFile("ps", ["-o", "rss=", "-p", String(b.child.pid)], (err, out) => {
+            sampling = false;
+            if (!err && Number(out)) peakKiB = Math.max(peakKiB ?? 0, Number(out));
+          });
+        }, 100);
+        try {
+          const change = async (d, value) => {
+            const {token} = await d.call("load_budget");
+            const start = performance.now();
+            await d.call("edit_budget", {expectedToken:token, month:"2026-10", asOfMonth:"2026-10",
+              steps:[{method:"workflow",params:{action:{type:"bulk",accountId:"checking",ids:["fixture-0"],operation:"memo",value}}}]});
+            return Math.round(performance.now() - start);
+          };
+          await change(a, "first-" + count);
+          const saveMs = await change(b, "second-" + count);
+          await wake(a);
+          const start = performance.now();
+          await wake(b);
+          const mergeAndPublishMs = Math.round(performance.now() - start);
+          await settle(2);
+          const out = await equalBudgets(a.remote);
+          assert.equal(out.transactions.length, count);
+          assert.equal(out.transactions.find(t => t.id === "fixture-0").memo, "second-" + count);
+          const requests = b.fault.requests.slice(begin);
+          const uploads = requests.filter(r => r.path.endsWith("/blob") && r.method === "PUT");
+          const commits = requests.filter(r => r.path.endsWith("/commit"));
+          const encryptedBytes = uploads.reduce((n,r) => n + r.requestBytes, 0);
+          const backups = (await b.call("list_backups")).length - before;
+          console.log("PROFILE", JSON.stringify({count,saveMs,mergeAndPublishMs,peakKiB,encryptedBytes,uploads:uploads.length,commits:commits.length,backups}));
+          assert.equal(commits.length, 1, "no follow-up publication");
+          assert.ok(backups > 0, "protect displaced work");
+        } finally { clearInterval(sampler); }
+      });
+    }
+  } else if (process.argv.includes("--preflight")) {
+    assert.ok(local.execute, "use an isolated local Worker");
+    for (const scenario of registerRaces) for (const first of [a,b]) {
+      await test(scenario + ", " + first.name + " first", () => registerRace(first, scenario));
+    }
+    await test("receipt acknowledgement preserves a live draft through unlock", async () => {
+      await edit(a,x=>x.transactions.push(transaction("before-lock")));
+      a.fault.dropCommit = true;
+      await wake(a);
+      await wake(b);
+      await edit(b,x=>x.transactions.push(transaction("while-locked")));
+      await wake(b);
+      await a.call("sync_lock");
+      const before = await a.call("load_budget");
+      const editor = {budgetId:a.id, id:"receipt-draft",epoch:before.token};
+      const values = {amount:"-",memo:"unfinished"};
+      await a.call("editor_checkpoint",{...editor,target:{kind:"transaction",id:"unsaved"},baseline:{},values});
+      await a.call("sync_unlock",{secret:passphrase});
+      const report = await wake(a,true);
+      assert.ok(report.budgets.some(row=>row.id===a.id && row.state==="waiting"));
+      // The receipt is settled, but the newer peer version is waiting behind the draft.
+      assert.equal((await entry(a,a.remote)).pending,true);
+      assert.deepEqual((await a.call("editor_recovery",{budgetId:a.id})).find(row=>row.editorId===editor.id)?.draft,values);
+      await a.call("editor_discard",editor);
+      assert.ok((await wake(a,true)).changedBudgets.some(row=>row.id===a.id));
+      await settle(2);
+      assert.equal((await entry(a,a.remote)).pending,false);
+      const out = await equalBudgets(a.remote);
+      for(const id of ["before-lock","while-locked"]) assert.equal(out.transactions.filter(t=>t.id===id).length,1);
+    });
+    for (const limited of [false,true]) for (const restart of [false,true]) {
+      await test("lost accepted receipt with loaded budget, limit=" + limited + ", restart=" + restart, async () => {
+        const id = "sent-" + limited + "-" + restart, peer = "peer-" + id;
+        await edit(a, budget => budget.transactions.push(transaction(id)));
+        const dropped = a.fault.dropped;
+        a.fault.dropCommit = true;
+        await wake(a);
+        assert.equal(a.fault.dropped, dropped + 1);
+        await wake(b);
+        await edit(b, budget => budget.transactions.push(transaction(peer)));
+        await wake(b);
+        const key = "sync-v2:prepare:" + local.accountId;
+        const window = new Date(Math.floor(Date.now() / 3600000) * 3600000).toISOString();
+        if (limited) await local.execute(`UPDATE rate_limits SET count=1201,window_start='${window}' WHERE key='${key}'`);
+        const mark = a.fault.requests.length;
+        try {
+          if (restart) await a.restart();
+          await a.call("sync_lock");
+          const before = await a.call("load_budget");
+          assert.ok(!before.budget.transactions.some(t=>t.id===peer));
+          await a.call("sync_unlock",{secret:passphrase});
+          // Reading the budget here would inadvertently repair a stale cache.
+          const report = await wake(a,true);
+          assert.equal(report.state, "ok",JSON.stringify(report));
+          assert.ok(report.changedBudgets.some(row=>row.id===a.id));
+          assert.equal((await entry(a,a.remote)).pending,false);
+          const {budget} = await a.call("load_budget");
+          for (const key of [id,peer]) assert.equal(budget.transactions.filter(t=>t.id===key).length,1);
+          if (limited) {
+            const paths = a.fault.requests.slice(mark).map(r=>r.path);
+            assert.equal(paths.filter(p=>p.endsWith("/receipt")).length,1);
+            assert.ok(!paths.some(p=>p.endsWith("/prepare")));
+          }
+        } finally {
+          if (limited) await local.execute(`UPDATE rate_limits SET window_start='1970-01-01T00:00:00.000Z' WHERE key='${key}'`);
+        }
+        await settle(2);
+        await equalBudgets(a.remote);
+      });
+    }
+    const { libraryCases } = await import("./sync-v2-library.mjs");
+    await libraryCases({ a, b, c, local, device, passphrase, signIn, initial, transaction,
+      entry, snapshot, open, wake, settle, test });
+  } else if (process.argv.includes("--live") || repairMode || batch) {
+    let other;
+    if (batch) {
+      const id = await b.call("create_budget", {budget:{...initial(),name:"Other budget"}});
+      await settle(2);
+      other = (await snapshot(b)).entries.find(row=>row.id===id).remoteId;
+      await open(a,a.remote);
+      await open(b,other);
+      await open(c,other);
+    }
+    // Exactly the host contract. No manual wakes or polling while measuring.
+    let active = true;
+    const passes = new Map(), failures = [];
+    const monitor = async device => {
+      while (active) {
+        const { wake: due } = await device.call("sync_wait");
+        if (active && due) {
+          const report = await wake(device, true);
+          passes.set(device, (passes.get(device) ?? 0) + 1);
+          if (report.state === "error") throw new Error(JSON.stringify(report));
+        }
+      }
+    };
+    const until = async (condition, reason) => {
+      const end = Date.now() + 13000;
+      while (!await condition()) {
+        if (failures.length) throw failures[0];
+        assert.ok(Date.now() < end, reason);
+        await pause(40);
+      }
+    };
+    const seen = async (d,id) => (await d.call("load_budget")).budget.transactions.some(t => t.id === id);
+    const listeners = [a,b,c].map(d => monitor(d).catch(error => failures.push(error)));
+    try {
+      if (batch) {
+        await test("peer reads do not flush another budget's pending writes", async () => {
+          await until(() => passes.size === 3, "missing ready");
+          await pause(800);
+          const start = performance.now(), quiet = slow ? 2000 : 450;
+          const edits = new Map([[a,[]],[b,[]]]);
+          const save = async (d, n) => {
+            edits.get(d).push(performance.now());
+            await edit(d, budget => budget.transactions.push(transaction("interleaved-" + n)));
+          };
+          // Release the previous commit 125 ms into the other writer's save timer.
+          let held = a.fault.hold("commit");
+          try {
+            await save(a,0);
+            for (let n=1; n<18; ++n) {
+              await Promise.race([held.reached, pause(10000).then(()=>{throw Error("missing commit " + n)})]);
+              const d = n%2 ? b : a;
+              const next = n===17 ? null : d.fault.hold("commit");
+              await save(d,n);
+              await pause(125);
+              held.release();
+              held = next;
+            }
+            await until(() => b.fault.requests.some(q=>q.path.endsWith("/commit") && q.completed >= edits.get(b).at(-1)), "missing final publication");
+            for (const [d,saved] of edits) {
+              const calls = d.fault.requests.filter(q=>q.path.endsWith("/prepare") && q.completed >= start);
+              assert.equal(calls.length,saved.length);
+              const sent = calls.map(q=>q.completed-q.elapsedMs);
+              for (const [j,at] of sent.entries()) {
+                assert.ok(at-saved[j] >= quiet-30, "peer wake bypassed quiet time");
+                if (j>=5) assert.ok(at-sent[j-1] >= 3750, "peer wake bypassed sustained limit");
+              }
+              console.log("BATCH",d.name,"prepare times in ms",sent.map(t=>Math.round(t-start)));
+            }
+            // All active readers must catch up through their own listeners.
+            await until(async () => await seen(c,"interleaved-17")
+              && !(await entry(b,other)).pending && !(await entry(a,a.remote)).pending,
+              "missing final publication");
+            await open(a,other);
+            await until(() => seen(a,"interleaved-17"), "first writer missed the last publication");
+            for (const [id,parity] of [[a.remote,0],[other,1]]) {
+              const merged = await equalBudgets(id);
+              assert.deepEqual(merged.transactions.map(t=>t.id).sort(),
+                Array.from({length:9},(_,j)=>"interleaved-"+(2*j+parity)).sort());
+            }
+          } finally { held?.release(); }
+        });
+      } else if (repairMode) {
+        await test("30 second HTTP repair with live notifications " + repairMode, async () => {
+          await pause(1000);
+          assert.equal(passes.size,0);
+          const start = performance.now();
+          const view = await a.call("load_budget");
+          const checkpoint = { budgetId: a.id, id:"slow-editor", epoch:view.token };
+          await a.call("editor_checkpoint",{...checkpoint,target:{kind:"transaction",id:"unsaved"},baseline:{},values:{amount:"-"}});
+          await edit(a, budget => budget.transactions.push(transaction("repair")));
+          await a.call("editor_discard",checkpoint);
+          await until(() => passes.has(a), "durable local save did not wake the sender");
+          assert.ok(performance.now() - start >= 1800, "faster save timing was still enabled");
+          assert.ok(!(await entry(a,a.remote)).pending);
+          // Simulate the independent host repair timer while the native listeners stay active.
+          await pause(Math.max(0, 30000 - (performance.now() - start)));
+          assert.deepEqual([...passes.keys()], [a]);
+          assert.ok(!await seen(b,"repair") && !await seen(c,"repair"));
+          assert.equal(local.logs().includes("sync_live_shadow_sent"),repairMode === "shadow");
+          assert.ok(performance.now() - start < 35000, "repair timer missed its deadline");
+          await Promise.all([b,c].map(wake));
+          assert.ok(await seen(b,"repair") && await seen(c,"repair"));
+          await equalBudgets(a.remote);
+        });
+      } else {
+        await test("each socket ready starts its own HTTP catch-up", async () => {
+          await until(() => passes.size === 3, "missing ready");
+          await pause(800);
+        });
+        await test("editor discards are silent and twelve quick form saves publish once", async () => {
+          const form = async (id, save) => {
+            const checkpoint = { budgetId:a.id, id, epoch:(await a.call("load_budget")).token };
+            await a.call("editor_checkpoint",{...checkpoint,target:{kind:"transaction",id:"unsaved"},baseline:{},values:{amount:"-"}});
+            if (save) await edit(a, budget => budget.transactions.push(transaction(id)));
+            await a.call("editor_discard",checkpoint);
+          };
+          const before = a.fault.requests.length;
+          for (let j=0; j<3; j++) await form("discard-"+j, false);
+          await pause(700);
+          assert.equal(a.fault.requests.length, before);
+          for (let j=0; j<12; j++) await form("saved-"+j, true);
+          await until(async () => await seen(b,"saved-11") && await seen(c,"saved-11"), "missed form saves");
+          await pause(600);
+          const calls = a.fault.requests.slice(before);
+          for (const path of ["/prepare","/commit","/bootstrap"]) assert.equal(calls.filter(r=>r.path.endsWith(path)).length,1,path);
+        });
+        await test("automatic save to both peers without helper sync", async () => {
+          await edit(a, budget => budget.transactions.push(transaction("automatic")));
+          await until(async () => await seen(b,"automatic") && await seen(c,"automatic"), "remote notification missing");
+        });
+        await test("save during a held commit schedules another upload", async () => {
+          const held = a.fault.hold("commit");
+          try {
+            await edit(a, budget => budget.transactions.push(transaction("earlier")));
+            await Promise.race([held.reached, pause(5000).then(() => {throw Error("commit never arrived")})]);
+            await edit(a, budget => budget.transactions.push(transaction("later")));
+          } finally { held.release(); }
+          await until(async () => await seen(b,"earlier") && await seen(b,"later"), "missed follow-up");
+        });
+        await test("editor release retries at the same catalog cursor", async () => {
+          const view = await b.call("load_budget");
+          const checkpoint = { budgetId: (await entry(b,a.remote)).id, id:"live-editor",epoch:view.token };
+          await b.call("editor_checkpoint",{...checkpoint,target:{kind:"transaction",id:"unsaved"},baseline:{},values:{amount:"-"}});
+          await edit(a, budget => budget.transactions.push(transaction("during-editor")));
+          await until(() => traces.some(t => t.device === b.name && t.report.budgets.some(r=>r.state==="waiting")), "editor not protected");
+          assert.ok(!await seen(b,"during-editor"));
+          await b.call("editor_discard",checkpoint);
+          await until(() => seen(b,"during-editor"),"missed editor release");
+        });
+        await test("reconnect catches up after a missed notification", async () => {
+          await pause(500);
+          c.fault.disconnectLive(true);
+          await edit(b, budget => budget.transactions.push(transaction("reconnect")));
+          await until(() => seen(a,"reconnect"), "other peer did not receive edit");
+          assert.ok(!await seen(c,"reconnect"));
+          c.fault.disconnectLive(false);
+          await until(() => seen(c,"reconnect"), "ready did not trigger catch-up");
+        });
+        await test("a dropped committed response cannot duplicate a purchase", async () => {
+          a.fault.dropCommit = true;
+          await edit(a, budget => budget.transactions.push(transaction("lost-response")));
+          await until(async () => a.fault.dropped && await seen(b,"lost-response") &&
+            !(await entry(a,a.remote)).pending, "no automatic receipt recovery");
+          for (const d of devices) {
+            await until(() => seen(d,"lost-response"),"missing transaction");
+            assert.equal((await d.call("load_budget")).budget.transactions.filter(t => t.id === "lost-response").length,1);
+          }
+        });
+        await test("the sender catches up through a racing append and every device observes database order", async () => {
+          const start = traces.length, held = a.fault.hold("commit");
+          const set = (d,memo) => edit(d, budget => {
+            budget.transactions.find(t=>t.id === "automatic").memo = memo;
+            budget.transactions.push(transaction(memo));
+          });
+          try {
+            await set(a,"accepted-last");
+            await Promise.race([held.reached,pause(7000).then(()=>{throw Error("commit never arrived")})]);
+            await set(b,"accepted-first");
+            await until(()=>seen(c,"accepted-first"),"the competing publication never arrived");
+          } finally { held.release(); }
+          // A and its peers receive independent wakeups. Seeing the receipt
+          // on B and C does not prove A has applied the preceding page.
+          await until(async () => await seen(a, "accepted-first") &&
+            await seen(b, "accepted-last") && await seen(c, "accepted-last"),
+            "one of the three clients did not automatically catch up through both appends");
+          const reports = traces.slice(start).filter(t=>t.device === a.name).map(t=>t.report);
+          assert.ok(reports.some(r=>r.budgets.some(e=>e.state==="queued")));
+          assert.ok(reports.every(r=>!r.budgets.some(e=>e.state==="conflict" || e.state==="error" || e.review)));
+          const merged=await equalBudgets(a.remote);
+          assert.equal(merged.transactions.find(t=>t.id==="automatic").memo,"accepted-last");
+          for (const key of ["accepted-first","accepted-last"]) assert.equal(merged.transactions.filter(t=>t.id===key).length,1);
+        });
+        for (const scenario of registerRaces) for (const first of [a,b]) await test("live " + scenario + ", " + first.name + " first", () =>
+          registerRace(first, scenario, async ids => {
+            for (const d of devices) await until(async () => {
+              const {budget} = await d.call("load_budget");
+              return ids.every(id => budget.transactions.some(t => t.id === id));
+            }, d.name + " missing " + ids.join(", "));
+          }));
+        if (process.argv.includes("--latency-samples")) {
+          const samples = positiveArgument("--latency-samples",20);
+          await test(`${samples} isolated automatic delivery samples`,async () => {
+            const timings = [];
+            for (let index=0; index<samples; index++) {
+              // Leave the burst window before each isolated edit. The fixture deliberately
+              // excludes UI and WAN time. Read-only observations share one monotonic clock.
+              await pause(4100);
+              const marker = "timing-" + index;
+              const before = a.fault.requests.length;
+              await edit(a,budget => budget.transactions.push(transaction(marker)));
+              const saved = performance.now();
+              await until(async () => await seen(b,marker) && await seen(c,marker),"timed out waiting for both readers");
+              const applied = performance.now();
+              const commits = a.fault.requests.slice(before).filter(r => r.path.endsWith("/commit") && r.status === 200);
+              assert.equal(commits.length,1);
+              timings.push({saveToBothMs: Math.round(applied-saved), commitResponseToBothMs: Math.round(applied-commits[0].completed)});
+            }
+            await writeFile(resolve(root,"latency.json"),JSON.stringify(timings));
+            for (const key of ["saveToBothMs","commitResponseToBothMs"]) {
+              const values = timings.map(t=>t[key]).sort((a,b)=>a-b);
+              console.log("LATENCY",key,JSON.stringify({count:samples, p50:values[Math.ceil(samples*.5)-1], p95:values[Math.ceil(samples*.95)-1], max:values.at(-1)}));
+            }
+          });
+        }
+        await test("clean clients settle without an echo loop", async () => {
+          await pause(1500);
+          const count = traces.length;
+          await pause(2100);
+          assert.equal(traces.length, count);
+          await equalBudgets(a.remote);
+        });
+      }
+    } finally {
+      active = false;
+      await Promise.all(devices.map(d => d.call("sync_stop_wait")));
+      await Promise.all(listeners);
+    }
+    if (failures.length) throw failures[0];
+    if (!repairMode && !batch) await test("a fresh download reports changed identities and the engine calculates the shortfall", async () => {
+      // Keep the third client offline until both confirmations have been published.
+      const budget = { ...initial(), schemaVersion:3, name:"Two confirmations", calculationAsOfMonth:"2027-01" };
+      for (const id of ["housing","travel"]) budget.categories.push({ id, name:id, group:"Daily", target:70000, goal:{goal_type:"MF"} });
+      const id = await a.call("create_budget", {budget});
+      await wake(a); await wake(b);
+      const remote = (await snapshot(a)).entries.find(e => e.id === id).remoteId;
+      for (const d of [a,b]) await open(d,remote);
+      const approve = (d, categoryId, month, key) => edit(d, plan => {
+        plan.assignments = [{categoryId,month,amount:70000}];
+        plan.moneyMoves = [{operationId:key.repeat(64),month,kind:"quickAssign",
+          changes:[{categoryId,amount:70000}],approval:{version:1,limitToAvailable:true,asOfMonth:"2027-01",
+            mode:"underfunded",capacity:100000,unassignedAfter:30000,futureReadyToAssign:30000,futureShortfalls:[]}}];
+      });
+      await approve(a,"housing","2027-01","a"); await approve(b,"travel","2027-02","b");
+      const check = async (d,short) => {
+        const report = await wake(d);
+        const row = report.budgets.find(r => r.id === (cached.get(d) ?? id));
+        assert.equal(report.state,"ok"); assert.ok(row && !row.noticeToken && !row.review);
+        assert.equal(row?.notes?.length ?? 0, 0, "delivery does not diagnose the budget");
+        await open(d, remote);
+        const summary = await d.call("query_budget", { method:"calculate", params:{month:"2027-01",asOfMonth:"2027-01"} });
+        assert.deepEqual(summary.futureShortfalls, short ? [{month:"2027-02",amount:40000}] : []);
+      };
+      const cached = new Map([[a,id],[b,(await entry(b,remote)).id]]);
+      await check(a,false); await check(b,true); await check(a,true);
+      const fresh = await wake(c);
+      cached.set(c,(await entry(c,remote)).id);
+      const last = (await c.call("cloud_status")).sync.last;
+      assert.ok(fresh.changedBudgets.some(row => row.id === cached.get(c) && row.revision));
+      assert.ok(fresh.libraryVersion);
+      assert.equal(last.at, fresh.at);
+      assert.equal(last.libraryVersion, fresh.libraryVersion);
+      assert.deepEqual(last.changedBudgets, fresh.changedBudgets, "status must include the final invalidation");
+      const received = fresh.budgets.find(r=>r.id === cached.get(c));
+      assert.equal(received.state,"downloaded"); assert.equal(received.notes?.length ?? 0,0);
+      assert.ok(!received.noticeToken && !received.review);
+      // An older build may have marked this clean file as too new. An
+      // upgraded client must open it normally once before reporting it ready.
+      const { DatabaseSync } = await import("node:sqlite");
+      const catalog = new DatabaseSync(resolve(c.folder, "library.sqlite3"));
+      try {
+        catalog.prepare("INSERT INTO update_required VALUES (?)").run(cached.get(c));
+      } finally { catalog.close(); }
+      assert.equal((await entry(c, remote)).updateRequired, true);
+      await wake(c);
+      assert.equal((await entry(c, remote)).updateRequired, false, "validated file stays usable after upgrade");
+      await check(c,true);
+      const idle = await wake(c);
+      assert.equal(idle.budgets.find(r => r.id === cached.get(c)).state, "synced");
+      assert.deepEqual(idle.changedBudgets, [], "an idle pass must not invalidate any budget");
+      await c.restart(); await c.call("sync_setup", {passphrase}); await check(c,true);
+      assert.equal((await equalBudgets(remote)).assignments.reduce((n,t)=>n+t.amount,0),140000);
+      await edit(a,plan=>{ plan.accounts[0].openingBalance += 40000; });
+      for (const d of [a,b,c]) await check(d,false);
+      await equalBudgets(remote);
+    });
+  } else {
   await test("explicitly private budgets never enroll, including after restart", async () => {
     const id = await a.call("create_budget", { budget: { ...initial(), name: "Explicit private budget" }, localOnly: true });
     const checkPrivate = async () => {
@@ -287,7 +812,7 @@ try {
     const stopped=await wake(a); assert.equal(stopped.state,"attention");
     const other=await b.call("create_budget",{budget:{...initial(),name:"Download during blocked delivery"}}); await wake(b);
     const remote=(await snapshot(b)).entries.find(e=>e.id===other).remoteId;
-    await a.restart(); await assert.rejects(a.call("sync_setup",{passphrase}),/sequence_gap/);
+    await a.restart(); await assert.rejects(a.call("sync_setup",{passphrase}),error=>/Injected local protocol failure/.test(error.message)&&!/sequence_gap/.test(error.message));
     const status=await a.call("cloud_status"); assert.equal(status.sync.last.state,"attention");
     const result=await wake(a); assert.equal(result.state,"attention");
     const downloaded=await entry(a,remote); assert.ok(downloaded && !downloaded.missing,JSON.stringify(result));
@@ -340,31 +865,47 @@ try {
     const recovered = await b.call("editor_recovery", { budgetId: id }); assert.deepEqual(recovered.find(e => e.editorId === "qa-raw-editor")?.draft, values);
     await b.call("editor_discard", { budgetId: id, id: "qa-raw-editor", epoch }); await settle(); await equalBudgets(a.remote);
   });
-  await test("same-month assignments ask and stale conflict choices are rejected", async () => {
+  await test("last publication wins multiple collisions, independent edits and a backup survive", async () => {
     await edit(a, budget => { budget.assignments = [{ month: "2026-10", categoryId: "food", amount: 1000 }]; }); await settle();
-    await edit(a, budget => { budget.assignments[0].amount = 2000; }); await edit(b, budget => { budget.assignments[0].amount = 3000; });
-    await wake(a); const conflict = await wake(b), id = (await entry(b, a.remote)).id; assert.ok(conflict.budgets.some(e => e.id === id && e.state === "conflict"), JSON.stringify(conflict));
-    await wake(c); await edit(c, budget => budget.transactions.push(transaction("third-device-during-review"))); await wake(c);
-    const displayed = conflict.budgets.find(e => e.id === id).review;
-    await wake(b); // The background pass replaces its persisted review while the old dialog stays open.
-    await assert.rejects(b.call("sync_resolve", { id, keep: "local", review: displayed }), /changed since.*reviewed/);
-    const refreshed = await wake(b); await b.call("sync_resolve", { id, keep: "local", review: refreshed.budgets.find(e => e.id === id).review }); await settle();
-    const budget = await equalBudgets(a.remote); assert.equal(budget.assignments[0].amount, 3000); assert.ok(budget.transactions.some(t => t.id === "third-device-during-review"));
+    await edit(a, budget => { budget.assignments[0].amount = 2000; budget.categories[0].name = "First"; budget.transactions.push(transaction("from-first")); });
+    await edit(b, budget => { budget.assignments[0].amount = 3000; budget.categories[0].name = "Last"; budget.transactions.push(transaction("from-last")); });
+    await wake(a);
+    const report = await wake(b), id = (await entry(b, a.remote)).id;
+    const row = report.budgets.find(e => e.id === id);
+    assert.equal(row.state, "merged"); assert.ok(!row.review && !row.conflicts?.length);
+    await settle();
+    const budget = await equalBudgets(a.remote);
+    assert.equal(budget.assignments[0].amount, 3000);
+    assert.equal(budget.categories[0].name, "Last");
+    for (const id of ["from-first","from-last"]) assert.equal(budget.transactions.filter(t => t.id === id).length, 1);
+    const files = await b.call("list_backups");
+    const copies = await Promise.all(files.filter(f => f.name.endsWith(".json")).map(async f => JSON.parse(await readFile(f.path,"utf8"))));
+    assert.ok(copies.some(b => b.assignments[0]?.amount === 2000 && b.categories[0].name === "First"));
   });
-  await test("whole-budget fallback retains the discarded remote version as a readable backup", async () => {
+  await test("competing card links keep unrelated postings and a readable backup", async () => {
     await edit(a,budget=>{
       budget.accounts.push({id:"qa-card",name:"Review card",kind:"credit",openingBalance:0,archived:false});
       budget.categories.push({id:"qa-payment",name:"Card payment",group:"Cards",target:0,paymentAccountId:"qa-card"});
     }); await settle();
-    await edit(a,budget=>{budget.categories.find(c=>c.id==="qa-payment").id="qa-payment-a";budget.transactions.push(transaction("remote-only-before-whole-choice"));});
-    await edit(b,budget=>{budget.categories.find(c=>c.id==="qa-payment").id="qa-payment-b";});
+    await edit(a,budget=>{
+      budget.categories.find(c=>c.id==="qa-payment").id="qa-payment-a";
+      budget.assignments.push({month:"2026-10",categoryId:"qa-payment-a",amount:500});
+      budget.transactions.push(transaction("remote-only-before-whole-choice"));
+    });
+    await edit(b,budget=>{
+      budget.categories.find(c=>c.id==="qa-payment").id="qa-payment-b";
+      budget.transactions.push(transaction("independent-card-edit"));
+    });
     await wake(a); const report=await wake(b), id=(await entry(b,a.remote)).id;
     const choice=report.budgets.find(e=>e.id===id);
-    assert.ok(choice.conflicts.some(c=>c.key==="budget/validation"),JSON.stringify(report));
-    await b.call("sync_resolve",{id,keep:"local",review:choice.review}); await settle();
+    assert.equal(choice.state,"merged"); assert.ok(!choice.review && !choice.conflicts?.length);
+    await settle();
     const merged=await equalBudgets(a.remote);
     assert.ok(merged.categories.some(c=>c.id==="qa-payment-b"));
-    assert.ok(!merged.transactions.some(t=>t.id==="remote-only-before-whole-choice"));
+    assert.equal(merged.assignments.find(row=>row.categoryId==="qa-payment-b" && row.month==="2026-10")?.amount,500);
+    for (const id of ["remote-only-before-whole-choice","independent-card-edit"]) {
+      assert.deepEqual(merged.transactions.filter(t=>t.id===id).map(t=>t.amount),[-100]);
+    }
     const files=await b.call("list_backups"), copies=await Promise.all(files.filter(f=>f.name.endsWith(".json")).map(async f=>JSON.parse(await readFile(f.path,"utf8"))));
     assert.ok(copies.some(b=>b.categories.some(c=>c.id==="qa-payment-a") && b.transactions.some(t=>t.id==="remote-only-before-whole-choice")),"discarded remote budget must remain restorable");
   });
@@ -373,13 +914,25 @@ try {
     const key = "sync-v2:prepare:" + local.accountId;
     const window = new Date(Math.floor(Date.now() / 3600000) * 3600000).toISOString();
     await local.execute(`INSERT INTO rate_limits(key,count,window_start) VALUES ('${key}',1200,'${window}') ON CONFLICT(key) DO UPDATE SET count=1200,window_start='${window}';`);
-    const report = await wake(a); assert.match(JSON.stringify(report), /rate_limited/);
+    const report = await wake(a); assert.match(JSON.stringify(report), /Sync is busy right now/); assert.doesNotMatch(JSON.stringify(report), /rate_limited/);
+    assert.equal(report.budgets.find(row=>row.id===a.id)?.state,"queued");
+    assert.equal((await a.call("cloud_status")).sync.last.state,"waiting");
+    const attempts = () => a.fault.requests.filter(req => req.path.endsWith("/prepare")).length;
+    const beforeRetry = attempts();
+    const probes = () => a.fault.requests.filter(req => req.path.endsWith("/receipt")).length;
+    const beforeProbe = probes();
+    await wake(a,true);
+    await wake(a,true);
+    assert.equal(probes(), beforeProbe + 1, "an unanswered probe must be bounded across wakes");
+    assert.equal(attempts(), beforeRetry, "a blocked account must still read, without retrying prepare");
     assert.equal((await entry(a, a.remote)).pending, true);
-    await a.restart(); await assert.rejects(a.call("sync_setup", { passphrase }), /rate_limited/);
+    await a.restart(); await a.call("sync_unlock", { secret: passphrase });
+    assert.equal((await entry(a, a.remote)).pending, true);
+    assert.equal(attempts(), beforeRetry, "unlock must not re-prepare a throttled write");
     assert.ok((await a.call("load_budget")).budget.transactions.some(t => t.id === "throttle-survivor"));
     // Simulate the next hourly rate window only in the disposable local database.
     await local.execute(`UPDATE rate_limits SET window_start='1970-01-01T00:00:00.000Z' WHERE key='${key}'`);
-    await a.call("sync_setup", { passphrase }); await settle(); assert.equal((await equalBudgets(a.remote)).transactions.filter(t => t.id === "throttle-survivor").length, 1);
+    await settle(); assert.equal((await equalBudgets(a.remote)).transactions.filter(t => t.id === "throttle-survivor").length, 1);
   });
   await test(`${rounds * 3} deterministic independent device edits converge without loss`, async () => {
     let state = 0x17015; const expected = new Set();
@@ -414,6 +967,20 @@ try {
     a.fault.offline = false; await settle();
     assert.equal((await entry(a, a.remote)).incarnation, before.incarnation);
     assert.ok((await equalBudgets(a.remote)).transactions.some(t => t.id === "offline-delete-undo"));
+  });
+  await test("undo of a deletion with a lost response binds to that operation's receipt", async () => {
+    const before = await entry(a, a.remote);
+    await a.call("library_trash", { id: before.id });
+    a.fault.dropCommit = true; await wake(a);
+    assert.equal(a.fault.dropCommit, false);
+    await wake(b);
+    assert.equal((await entry(b, a.remote)).lifecycle, "trashed");
+    await a.call("library_restore", { id: before.id }); await a.restart();
+    await settle(2);
+    const after = await entry(a, a.remote);
+    assert.equal(after.lifecycle, "active");
+    assert.notEqual(after.incarnation, before.incarnation);
+    await equalBudgets(a.remote);
   });
   await test("a restore the server holds back waits for its own receipt when the person asks again", async () => {
     const before = await entry(a, a.remote);
@@ -451,30 +1018,145 @@ try {
     await wake(a); await settle();
     assert.equal((await entry(b, a.remote)).lifecycle, "active"); await equalBudgets(a.remote);
   });
-  await test("offline deletion requires review when another device has saved a newer head", async () => {
+  const savePosting = async (d, id) => {
+    const { token } = await d.call("load_budget");
+    const saved = await d.call("edit_budget", { expectedToken: token, requestId: "qa-" + id,
+      month: "2026-10", asOfMonth: "2026-10", light: true,
+      steps: [{ method: "saveTransaction", params: { transaction: transaction(id) } }] });
+    assert.equal(saved.editResult.kind, "patch");
+  };
+  const copies = async (d, id) => (await d.call("load_budget")).budget.transactions.filter(t => t.id === id).length;
+  const writesSince = (d, start) => d.fault.requests.slice(start).filter(r => /\/(prepare|blob|commit)$/.test(r.path));
+  await test("an interrupted incoming download stays queued across restart until installed", async () => {
+    await equalBudgets(a.remote);
+    const id = (await entry(b, a.remote)).id;
+    const status = async () => (await b.call("cloud_status")).sync.last.budgets.find(row => row.id === id).state;
+    await savePosting(a, "dropped-incoming"); await wake(a);
+    b.fault.dropDownload = true;
+    assert.equal((await wake(b, true)).budgets.find(row => row.id === id).state, "queued");
+    for (const restart of [false, true]) {
+      if (restart) await b.restart();
+      assert.equal(await copies(b, "dropped-incoming"), 0);
+      assert.equal(await status(), "queued");
+      assert.equal((await entry(b, a.remote)).pending, true);
+    }
+    b.fault.dropDownload = false;
+    await wake(b, true);
+    assert.equal(await status(), "synced");
+    assert.equal((await entry(b, a.remote)).pending, false);
+    assert.equal(await copies(b, "dropped-incoming"), 1);
+    await settle(2);
+  });
+  await test("eviction follows the restored incarnation without downloading until open", async () => {
+    const id = (await entry(a, a.remote)).id;
+    await c.call("library_evict", { id: (await entry(c, a.remote)).id });
+    await a.call("library_trash", { id }); await settle(2);
+    assert.equal((await entry(c, a.remote)).lifecycle, "trashed");
+    const start = c.fault.requests.length;
+    await a.call("library_restore", { id }); await settle(2); await c.restart();
+    const removed = await entry(c, a.remote);
+    assert.equal(removed.lifecycle, "active");
+    assert.equal(removed.incarnation, (await entry(a, a.remote)).incarnation);
+    assert.equal(removed.availability, "evicted");
+    assert.ok(!c.fault.requests.slice(start).some(r => r.path.includes("/" + a.remote + "/content")));
+    await equalBudgets(a.remote);
+    assert.equal((await entry(c, a.remote)).availability, "local");
+  });
+  await test("an offline restore cannot undo a second deletion after a restart", async () => {
+    const id = (await entry(a, a.remote)).id;
+    await a.call("library_trash", { id }); await settle(2);
+    b.fault.offline = true;
+    await b.call("library_restore", { id: (await entry(b, a.remote)).id }); await b.restart();
+    await a.call("library_restore", { id }); await wake(a); await open(a, a.remote);
+    await savePosting(a, "later-incarnation"); await wake(a);
+    await a.call("library_trash", { id }); await wake(a);
+    const second = await entry(a, a.remote);
+    const start = b.fault.requests.length;
+    b.fault.offline = false; await wake(b, true); await settle(2);
+    assert.deepEqual(writesSince(b, start), []);
+    for (const d of devices) assert.equal((await entry(d, a.remote)).lifecycle, "trashed");
+    assert.equal((await entry(a, a.remote)).incarnation, second.incarnation);
+    await a.call("library_restore", { id }); await settle(); await equalBudgets(a.remote);
+    assert.equal(await copies(c, "later-incarnation"), 1);
+  });
+  await test("stale delete cancellation respects pause until one upload on re-enable", async () => {
+    const id = (await entry(a, a.remote)).id;
+    await a.call("sync_enable", { enabled: false }); await savePosting(a, "paused-posting");
+    await a.call("library_trash", { id });
+    await savePosting(b, "peer-during-pause"); await wake(b);
+    const start = a.fault.requests.length;
+    await wake(a, true); await a.restart(); await wake(a, true); await wake(c);
+    assert.equal((await a.call("cloud_status")).sync.enabled, false);
+    assert.equal((await entry(a, a.remote)).lifecycle, "active");
+    assert.deepEqual(writesSince(a, start), []);
+    assert.equal(await copies(c, "paused-posting"), 0);
+    assert.equal(await copies(c, "peer-during-pause"), 1);
+    await a.call("sync_enable", { enabled: true }); await settle(); await equalBudgets(a.remote);
+    assert.equal(await copies(c, "paused-posting"), 1);
+    assert.equal(writesSince(a, start).filter(r => r.path.endsWith("/commit")).length, 1);
+  });
+  await test("a paused client can settle a dropped commit reply without publishing", async () => {
+    await savePosting(a, "receipt-during-pause");
+    a.fault.dropCommit = true; await wake(a); assert.equal(a.fault.dropCommit, false);
+    await a.call("sync_enable", { enabled: false }); await a.restart();
+    const start = a.fault.requests.length;
+    await wake(a, true); await wake(c);
+    assert.ok(a.fault.requests.slice(start).some(r => r.path.endsWith("/receipt")));
+    assert.equal(await copies(c, "receipt-during-pause"), 1);
+    await a.call("sync_enable", { enabled: true }); await settle(2);
+    assert.deepEqual(writesSince(a, start), []);
+  });
+  await test("an allocated but unsent edit stays frozen through a pause and resumes exactly once", async () => {
+    await savePosting(a, "paused-preparation");
+    a.fault.prepareError = "publication_paused";
+    assert.equal((await wake(a)).state, "attention");
+    a.fault.prepareError = null;
+    await a.call("sync_enable", { enabled: false }); await a.restart();
+    const start = a.fault.requests.length;
+    await wake(a, true); await wake(a, true); await wake(c);
+    assert.deepEqual(writesSince(a, start), []);
+    assert.equal(await copies(c, "paused-preparation"), 0);
+    await a.call("sync_enable", { enabled: true }); await settle(2);
+    assert.equal(await copies(c, "paused-preparation"), 1);
+    assert.equal(writesSince(a, start).filter(r => r.path.endsWith("/commit")).length, 1);
+  });
+  await test("a paused restore waits for authorization and still targets the same trash", async () => {
+    const id = (await entry(a, a.remote)).id;
+    await a.call("library_trash", { id }); await settle(2);
+    await a.call("sync_enable", { enabled: false });
+    await a.call("library_restore", { id }); await a.restart();
+    const start = a.fault.requests.length;
+    await wake(a, true); await wake(b);
+    assert.deepEqual(writesSince(a, start), []);
+    assert.equal((await entry(b, a.remote)).lifecycle, "trashed");
+    await a.call("sync_enable", { enabled: true }); await settle(2);
+    await equalBudgets(a.remote);
+    assert.equal(writesSince(a, start).filter(r => r.path.endsWith("/commit")).length, 1);
+  });
+  await test("offline deletion is cancelled when another device saved a newer version", async () => {
     const id = (await entry(a, a.remote)).id;
     a.fault.offline = true; await a.call("library_trash", { id });
     await edit(b, budget => budget.transactions.push(transaction("newer-before-delete-dispatch"))); await wake(b);
     a.fault.offline = false; await wake(a);
-    assert.equal((await entry(a, a.remote)).status, "deletion_conflict");
+    assert.equal((await entry(a, a.remote)).lifecycle, "active");
     await a.restart(); await a.call("sync_setup", { passphrase }); await settle();
-    assert.equal((await entry(a, a.remote)).status, "deletion_conflict", "restart must not retry unseen deletion");
+    assert.equal((await entry(a, a.remote)).lifecycle, "active", "restart must not retry unseen deletion");
     assert.equal((await entry(b, a.remote)).lifecycle, "active");
-    await a.call("library_review_deletion", { id });
+    await open(a, a.remote);
     assert.ok((await a.call("load_budget")).budget.transactions.some(t => t.id === "newer-before-delete-dispatch"));
     await a.call("library_trash", { id }); await wake(a); await wake(b);
     assert.equal((await entry(b, a.remote)).lifecycle, "trashed");
     await a.call("library_restore", { id }); await settle(); await equalBudgets(a.remote);
   });
-  await test("a deletion commit race preserves newer work until explicit review", async () => {
+  await test("a deletion commit race automatically preserves newer work", async () => {
     const id = (await entry(a, a.remote)).id;
     await a.call("library_trash", { id });
     const held = a.fault.hold("commit"), running = wake(a); await held.reached;
     await edit(b, budget => budget.transactions.push(transaction("remote-edit-during-delete"))); await wake(b);
     held.release(); await running; await settle();
-    assert.equal((await entry(a, a.remote)).status, "deletion_conflict");
+    assert.equal((await entry(a, a.remote)).lifecycle, "active");
     assert.equal((await entry(b, a.remote)).lifecycle, "active");
-    await a.call("library_review_deletion", { id });
+    await open(a, a.remote);
     assert.ok((await a.call("load_budget")).budget.transactions.some(t => t.id === "remote-edit-during-delete"));
     await a.call("library_trash", { id }); await wake(a); await settle();
     for (const d of devices) assert.equal((await entry(d, a.remote)).lifecycle, "trashed");
@@ -565,7 +1247,7 @@ try {
     const fresh = (await snapshot(a)).entries.find(e => e.id === made).remoteId;
     // The phone is locked by the reset. Unlocked with the new key, it receives the budget as the
     // desktop has it.
-    await wake(b); assert.equal((await b.call("sync_status")).unlocked, false);
+    await wake(b); assert.equal((await b.call("cloud_status")).sync.unlocked, false);
     await b.call("sync_setup", { passphrase }); await wake(b); await wake(b);
     for (const was of before) { const arrived = await entry(b, (await snapshot(a)).entries.find(e => e.id === was.id).remoteId); assert.ok(arrived?.lifecycle === "active" && !arrived.missing, `${was.name}: ${JSON.stringify(arrived)}`); }
     await open(b, fresh); assert.deepEqual((await b.call("load_budget")).budget, content);
@@ -608,40 +1290,33 @@ try {
     await assert.rejects(a.call("sync_reset", { passphrase }), /OFFLINE/);
     // The app is opened again and its scheduler wakes before anyone retries.
     await a.restart(); const report = await wake(a);
-    assert.equal((await a.call("sync_status")).unlocked, true, JSON.stringify(report));
+    assert.equal((await a.call("cloud_status")).sync.unlocked, true, JSON.stringify(report));
     await backInSync(a, before); assert.deepEqual((await a.call("load_budget")).budget, content);
     for (const d of [b, c]) await d.call("sync_setup", { passphrase }); await settle();
     a.remote = (await snapshot(a)).entries.find(e => e.id === id).remoteId; assert.deepEqual(await equalBudgets(a.remote), content);
   });
-  await test("a budget with a conflict to review or an unsaved draft stays a copy to recover on the resetting device too", async () => {
+  await test("a key reset re-enrolls an automatic merge and protects an unsaved draft", async () => {
     const conflicted = await a.call("create_budget", { budget: { ...initial(), name: "Conflict before a reset", assignments: [{ month: "2026-10", categoryId: "food", amount: 1000 }] } });
     const drafted = await a.call("create_budget", { budget: { ...initial(), name: "Draft before a reset" } }); await settle();
     const remote = (await snapshot(a)).entries.find(e => e.id === conflicted).remoteId;
     await a.call("library_open", { id: conflicted }); await open(b, remote);
     await edit(a, budget => { budget.assignments[0].amount = 2000; }); await edit(b, budget => { budget.assignments[0].amount = 3000; });
-    await wake(b); const asked = await wake(a);
-    assert.ok(asked.budgets.some(e => e.id === conflicted && e.state === "conflict"), JSON.stringify(asked));
+    await wake(b); const merged = await wake(a);
+    assert.ok(merged.budgets.some(e => e.id === conflicted && e.state === "merged" && !e.review));
     // A form left half typed in the other budget.
     await a.call("library_open", { id: drafted }); const values = { amount: "-", payee: "typed before the reset" };
     await a.call("editor_checkpoint", { budgetId: drafted, id: "qa-reset-draft", epoch: (await a.call("load_budget")).token, target: { kind: "transaction", id: "unsaved" }, baseline: {}, values });
-    // The budget with the conflict is the one on screen.
-    await a.call("library_open", { id: conflicted });
-    const id = (await entry(a, a.remote)).id, before = (await syncing(a)).filter(e => e.id !== conflicted && e.id !== drafted);
+    const id = (await entry(a, a.remote)).id, before = (await syncing(a)).filter(e => e.id !== drafted);
     passphrase = "seventh correct horse battery staple"; await a.call("sync_reset", { passphrase });
-    // Every other budget is back in sync, and these two were not uploaded: the server holds no more than those.
     await backInSync(a, before);
-    // The reset's own pass leaves them alone, so the open one isn't closed behind the app's back.
-    assert.equal((await snapshot(a)).activeId, conflicted);
-    // The app's next sync keeps them as copies, and says the open budget changed, as it does on any device.
+    assert.equal((await snapshot(a)).activeId, drafted);
     const told = await wake(a);
-    assert.equal(told.openChanged, true, JSON.stringify(told)); assert.ok(told.changedBudgets.some(e => e.id === conflicted));
-    for (const kept of [conflicted, drafted]) {
-      const row = (await snapshot(a)).entries.find(e => e.id === kept); assert.equal(row.lifecycle, "recovery", JSON.stringify(row)); assert.equal(row.accountId, null);
-      assert.equal(told.budgets.find(e => e.id === kept)?.state, "recovery");
-    }
+    assert.equal(told.openChanged, true); assert.ok(told.changedBudgets.some(e => e.id === drafted));
+    const row = (await snapshot(a)).entries.find(e => e.id === drafted);
+    assert.equal(row.lifecycle, "recovery"); assert.equal(row.accountId, null);
+    assert.equal(told.budgets.find(e => e.id === drafted)?.state, "recovery");
     assert.equal((await snapshot(a)).activeId, null); assert.equal((await cloud()).heads.length, before.length);
-    // Each is recovered by hand, as before, with what was unresolved about it.
-    const mine = await a.call("library_recover", { id: conflicted }); await a.call("library_open", { id: mine.recoveredId });
+    await a.call("library_open", { id: conflicted });
     assert.equal((await a.call("load_budget")).budget.assignments[0].amount, 2000);
     const form = await a.call("library_recover", { id: drafted });
     assert.deepEqual((await a.call("editor_recovery", { budgetId: form.recoveredId })).find(e => e.editorId === "qa-reset-draft")?.draft, values);
@@ -652,6 +1327,7 @@ try {
     await a.call("library_trash", { id: (await entry(a, a.remote)).id }); await wake(a); assert.equal((await a.call("load_budget")).budget, null);
     await a.restart(); assert.equal((await a.call("load_budget")).budget, null); assert.equal((await snapshot(a)).activeId, null);
   });
+  }
   }
   console.log(JSON.stringify({ passed, root, requests: devices.map(d => ({ device: d.name, count: d.fault.requests.length })) }, null, 2));
 } catch (error) {

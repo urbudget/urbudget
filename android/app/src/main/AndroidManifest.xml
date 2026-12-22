@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
     <!-- Asked only when the user turns on reading bank texts as they arrive. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- The weekly check-in's reminder is timed again after a restart (WeeklyReminder.Clock). -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- A shopping run's notification shows as a live update on Android 16, with what's left in the status bar. -->
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <!-- ChatGPT sign-in keeps the app answering the browser for a few minutes (SignInService). -->
@@ -36,6 +38,15 @@
         <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.files" android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/shared_files" />
         </provider>
+        <!-- The weekly check-in's reminder, timed again on the new clock after a change of the time or
+             time zone, or a restart: system broadcasts only, so not exported. -->
+        <receiver android:name=".WeeklyReminder$Clock" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
         <receiver android:name=".BankSmsReceiver" android:exported="true" android:permission="android.permission.BROADCAST_SMS">
             <intent-filter>
                 <action android:name="android.provider.Telephony.SMS_RECEIVED" />

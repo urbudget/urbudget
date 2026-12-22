@@ -16,7 +16,8 @@ class NativeAssistantTest {
     @Before fun openBudget() { ServiceTestRuntime.openFixture() }
 
     @Test fun attachmentConversationAndImmediateAuthFailureSurviveTheNativeBoundary() {
-        val budgetBefore = ServiceTestRuntime.call("snapshot_budget") as JSONObject
+        fun token() = (ServiceTestRuntime.call("native_budget_status") as JSONObject).getString("token")
+        val budgetBefore = token()
         ServiceTestRuntime.call("assistant_settings", JSONObject().put("change", JSONObject()
             .put("provider", "chatgpt").put("shareMemos", false).put("keepHistory", true)))
         val status = ServiceTestRuntime.call("assistant_status") as JSONObject
@@ -44,7 +45,7 @@ class NativeAssistantTest {
             assertEquals("signIn", entries.getJSONObject(entries.length() - 1).getString("code"))
             val threads = ServiceTestRuntime.call("assistant_threads") as JSONArray
             assertTrue((0 until threads.length()).any { threads.getJSONObject(it).getString("id") == thread })
-            assertEquals("Assistant turns do not edit budget data", budgetBefore.toString(), (ServiceTestRuntime.call("snapshot_budget") as JSONObject).toString())
+            assertEquals("Assistant turns do not edit budget data", budgetBefore, token())
         } finally {
             ServiceTestRuntime.call("assistant_delete_thread", JSONObject().put("id", thread))
             ServiceTestRuntime.call("assistant_settings", JSONObject().put("change", JSONObject().put("shareMemos", true)))

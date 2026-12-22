@@ -28,6 +28,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import app.urbudget.nativeapp.*
+import app.urbudget.nativeapp.AmountPrivacy
 import app.urbudget.nativeapp.R
 import androidx.compose.ui.res.stringResource
 import kotlinx.coroutines.Dispatchers
@@ -89,7 +90,6 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
     var dialog by remember { mutableStateOf("") }
     var phrase by remember { mutableStateOf("") }
     var confirmation by remember { mutableStateOf("") }
-    var pendingBudget by remember { mutableStateOf<JSONObject?>(null) }
     // What the account's sync key is, as the engine last answered `sync_key_info` while sync is locked here.
     var keyInfo by remember { mutableStateOf<JSONObject?>(null) }
     var askingKey by remember { mutableStateOf(false) }
@@ -125,22 +125,22 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
         }
     }
     fun call(method: String, params: JSONObject = JSONObject(), done: (Any?) -> Unit = {}) = work {
-        var invoked = false
+        var answered: Answer? = null
         var syncReport: JSONObject? = null
         try {
             val result = withContext(Dispatchers.IO) {
-                invoked = true
-                NativeServices.call(method, params)
+                NativeServices.answer(method, params).also { answered = it }.value
             }
-            if (method in setOf("sync_now", "sync_resolve")) syncReport = result as? JSONObject
+            if (method == "sync_now") syncReport = result as? JSONObject
             // A key made here, or a code that replaces a lost one: shown until it's saved (RecoveryCodeDialog).
             recoveryCodeIn(result)?.let { recoveryCode = it }
             done(result)
         } finally {
             // JNI can complete a sync commit after this screen is disposed. Queue the
             // revision probe even when cancellation prevents delivering the result.
-            if (invoked && NativeServicePolicy.replaces(method)) vm.replacedElsewhere()
-            else if (invoked && NativeServicePolicy.budgetResult(method)) {
+            val answer = answered
+            if (answer?.budget?.replaced == true) vm.replacedElsewhere()
+            else if (answer?.changed == true || syncReport != null) {
                 val report = syncReport
                 if (report != null) withContext(Dispatchers.IO) { vm.refreshAfterSync(report) } else vm.refresh()
             }
@@ -222,8 +222,6 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
             finally { savedCode = code; recoveryCode = "" }
         }
     }
-    val report = sync?.optJSONObject("last")
-    val reportedBudgets = remember(report) { report?.rows("budgets").orEmpty() }
     fun purchaseMessage(result: JSONObject) {
         notice = context.getString(when {
             result.optBoolean("cancelled") -> R.string.billing_cancelled
@@ -379,22 +377,22 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
                             Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(entry.text("name"), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = ur.text)
-                                    if (row.need == BudgetNeed.Review) TagChip(stringResource(R.string.sync_state_conflict), fill = ur.warningSoft, color = ur.warning)
                                 }
-                                Text(budgetSentence(row), color = ur.text2, style = MaterialTheme.typography.bodyMedium)
+                                if (row.need != BudgetNeed.Notice || entry.text("message").isNotBlank()) {
+                                    Text(budgetSentence(row), color = ur.text2, style = MaterialTheme.typography.bodyMedium)
+                                }
                                 entry.optJSONArray("notes")?.let { notes -> for (i in 0 until notes.length()) Text(notes.optString(i), style = MaterialTheme.typography.bodySmall, color = ur.muted) }
                                 when (row.need) {
-                                    BudgetNeed.Review -> PrimaryButton(stringResource(R.string.cloud_review_differences), { pendingBudget = entry; dialog = "conflict" }, enabled = !busy, color = ur.warning)
-                                    // A budget kept only on this device, on either sync: one tap adds it to the account.
-                                    BudgetNeed.DeviceOnly -> SecondaryButton(stringResource(R.string.cloud_start_syncing), {
-                                        val ids = JSONArray().put(entry.text("id"))
-                                        if (newSync) call("sync_enable", JSONObject().put("enabled", true).put("ids", ids)) { vm.service("sync_now") }
-                                        else call("sync_track", JSONObject().put("ids", ids)) { vm.service("sync_now") }
+                                    BudgetNeed.Notice -> if (entry.text("noticeToken").isNotBlank()) SecondaryButton(stringResource(android.R.string.ok), {
+                                        call("sync_dismiss_notes", JSONObject().put("id", entry.text("id")).put("token",entry.text("noticeToken"))) { vm.service("sync_now") }
                                     }, enabled = !busy)
-                                    BudgetNeed.Download -> SecondaryButton(stringResource(R.string.cloud_download_open), { call("sync_download", JSONObject().put("id", entry.text("id"))) { id -> vm.service("open_budget", JSONObject().put("id", id)) } }, enabled = !busy)
+                                    // A budget kept only on this device: one tap adds it to the account.
+                                    BudgetNeed.DeviceOnly -> SecondaryButton(stringResource(R.string.cloud_start_syncing), {
+                                        call("sync_enable", JSONObject().put("enabled", true).put("ids", JSONArray().put(entry.text("id")))) { vm.service("sync_now") }
+                                    }, enabled = !busy)
                                     BudgetNeed.Failed -> SecondaryButton(stringResource(R.string.cloud_sync_now), { if (!busy) call("sync_now") }, enabled = !busy)
-                                    // Recovering a kept copy, and looking over a budget deleted here and changed elsewhere, are the library's.
-                                    BudgetNeed.KeptCopy, BudgetNeed.ReviewDeletion -> SecondaryButton(stringResource(R.string.cloud_open_library), openLibrary)
+                                    // Recovering a kept copy is the library's.
+                                    BudgetNeed.KeptCopy -> SecondaryButton(stringResource(R.string.cloud_open_library), openLibrary)
                                     BudgetNeed.Update, BudgetNeed.NeedsPlan -> {}
                                 }
                             }
@@ -427,10 +425,6 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
                         }
                         ListRow(stringResource(R.string.cloud_manage_subscription), onClick = { work { billing.manage() } }, divider = true)
                         ListRow(stringResource(R.string.cloud_restore_purchases), onClick = { work { purchaseMessage(billing.restore()) } }, chevron = false, divider = true)
-                        // The older sync can stop syncing a budget and delete its cloud copy from here.
-                        if (!newSync) reportedBudgets.filter { it.text("state") != "local_only" }.forEach { entry ->
-                            ListRow(stringResource(R.string.cloud_remove_copy), subtitle = entry.text("name"), titleColor = ur.negative, onClick = { if (!busy) { pendingBudget = entry; dialog = "removeCloud" } }, divider = true)
-                        }
                     }
                     ListRow(stringResource(R.string.cloud_privacy), onClick = { if (!busy) call("account_open", JSONObject().put("next", "/privacy/app/")) }, divider = signedIn.isNotBlank())
                     if (signedIn.isNotBlank()) ListRow(stringResource(R.string.cloud_delete_account), titleColor = ur.negative, onClick = { if (!busy) { confirmation = ""; dialog = "deleteAccount" } })
@@ -473,7 +467,8 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
         text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(stringResource(R.string.cloud_reset_message))
             // On the new sync the device that resets uploads the budgets it was syncing by itself, and every other
-            // device receives them and keeps its own copy to recover. The older one uploads every budget on this device.
+            // device receives them and keeps its own copy to recover. An account still on the older sync moves to the
+            // new one with the new key (sync.rs `reset_and_move`), and every budget on this device uploads again.
             val newSync = syncProtocol(status, keyInfo) == 2
             Text(stringResource(if (newSync) R.string.cloud_reset_resyncs else R.string.cloud_reset_keeps_upload))
             Text(stringResource(R.string.cloud_reset_devices))
@@ -510,13 +505,6 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
     if (dialog == "deleteAccount") FormDialog(stringResource(R.string.cloud_delete_title), { dialog = "" }, stringResource(R.string.cloud_delete_confirm), enabled = !busy && confirmation.trim().equals(signedIn, ignoreCase = true), onConfirm = {
         call("account_delete", JSONObject().put("confirm", confirmation)) { dialog = "" }
     }) { Text(stringResource(R.string.cloud_delete_message)); Field(confirmation, { confirmation = it }, stringResource(R.string.cloud_delete_type, signedIn)) }
-    if (dialog == "removeCloud") AlertDialog(onDismissRequest = { dialog = "" }, title = { Text(stringResource(R.string.cloud_remove_title)) }, text = { Text(stringResource(R.string.cloud_remove_message, pendingBudget?.text("name").orEmpty())) }, confirmButton = { TextButton({
-        call("sync_remove", JSONObject().put("id", pendingBudget!!.text("id"))) { dialog = ""; vm.service("sync_now") }
-    }, enabled = !busy) { Text(stringResource(R.string.common_remove)) } }, dismissButton = { TextButton({ dialog = "" }) { Text(stringResource(R.string.common_cancel)) } })
-    // The amounts are in the budget that's asked about, which the report names: it may not be the one open.
-    if (dialog == "conflict" && pendingBudget != null) SyncConflictDialog(pendingBudget!!, pendingBudget!!.optString("currency").ifBlank { vm.state.value.budget?.optString("currency").orEmpty() }.ifBlank { "SAR" }, busy, { dialog = "" }) { keep, choices ->
-        call("sync_resolve", JSONObject().put("id", pendingBudget!!.text("id")).put("keep", keep).put("choices", choices).put("review", pendingBudget!!.opt("review") ?: JSONObject.NULL)) { dialog = "" }
-    }
     // Last, so it rises over whatever else is open.
     if (recoveryCode.isNotBlank()) RecoveryCodeDialog(recoveryCode, busy) { codeSaved() }
 }
@@ -544,62 +532,4 @@ private fun SecretField(value: String, onChange: (String) -> Unit, label: String
 private fun CloudCard(content: @Composable ColumnScope.() -> Unit) {
     // A line that comes or goes inside (a bar while unlocking, a problem, the code field) grows or shrinks the card smoothly.
     ListCard(Modifier.animateContentSize()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content) }
-}
-
-@Composable
-private fun SyncConflictDialog(entry: JSONObject, currency: String, busy: Boolean, close: () -> Unit, resolve: (String, JSONObject) -> Unit) {
-    val conflicts = remember(entry) { entry.rows("conflicts") }
-    var choices by remember(entry) { mutableStateOf(mapOf<String, String>()) }
-    var whole by remember { mutableStateOf("") }
-    FormDialog(stringResource(R.string.conflict_title, entry.text("name")), close, stringResource(R.string.conflict_apply), enabled = !busy && (if (conflicts.isEmpty()) whole.isNotBlank() else conflicts.all { choices.containsKey(it.text("key")) }), onConfirm = {
-        resolve(if (conflicts.isEmpty()) whole else "merge", JSONObject(choices))
-    }) {
-        Text(stringResource(R.string.conflict_help))
-        if (conflicts.isEmpty()) Choice(stringResource(R.string.conflict_keep_whole), whole, listOf("local" to stringResource(R.string.conflict_local_replaces), "cloud" to stringResource(R.string.conflict_cloud_replaces)), { whole = it })
-        if (conflicts.isNotEmpty()) LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(conflicts, key = { it.text("key") }) { difference ->
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(Money.joined(listOf(difference.text("label"), if (difference.text("field") == "budgetVersion") stringResource(R.string.conflict_whole_budget) else difference.text("field"))), fontWeight = FontWeight.Bold)
-            if (difference.optJSONObject("about")?.optBoolean("wholeBudget") == true) Text(stringResource(R.string.conflict_whole_budget_help))
-            Text(stringResource(R.string.conflict_this_device_value, describeSyncConflict(difference.opt("local"), currency)))
-            Text(stringResource(R.string.conflict_cloud_value, describeSyncConflict(difference.opt("remote"), currency)))
-            Choice(stringResource(R.string.conflict_keep), choices[difference.text("key")].orEmpty(), listOf("local" to stringResource(R.string.conflict_this_device), "cloud" to stringResource(R.string.conflict_cloud)), { choices = choices + (difference.text("key") to it) })
-            }
-            }
-        }
-    }
-}
-
-/** One side of a difference, as the person reads it. [currency] is the conflicted budget's. */
-internal fun describeSyncConflict(value: Any?, currency: String = "SAR"): String {
-    if (value == null || value == JSONObject.NULL) return Words[R.string.conflict_deleted]
-    val plan = value as? JSONObject ?: return value.toString()
-    if (plan.has("amount") && (plan.has("lines") || plan.has("transfer"))) {
-        fun state(value: String) = when (value) { "cleared" -> Words[R.string.status_cleared]; "reconciled" -> Words[R.string.status_reconciled]; "uncleared" -> Words[R.string.status_uncleared]; else -> value }
-        val parts = mutableListOf(plan.optString("account"), Money.format(plan.optLong("amount"), currency))
-        if (!plan.isNull("transfer") && plan.optString("transfer").isNotBlank()) parts.add(Words[R.string.conflict_transfer_account, plan.optString("transfer")])
-        plan.optJSONArray("lines")?.let { lines -> for (i in 0 until lines.length()) {
-            val line = lines.getJSONObject(i)
-            val destination = if (!line.isNull("transfer")) Words[R.string.conflict_transfer_account,line.optString("transfer")] else if (!line.isNull("category")) line.optString("category") else Words[R.string.conflict_ready_to_assign]
-            parts.add(destination + ": " + Money.format(line.optLong("amount"), currency))
-        } }
-        if (plan.optString("status").isNotBlank()) parts.add(state(plan.optString("status")))
-        if (plan.optString("transferStatus").isNotBlank()) parts.add(Words[R.string.conflict_transfer_status,state(plan.optString("transferStatus"))])
-        return parts.filter { it.isNotBlank() }.joinToString("\n")
-    }
-    if (plan.has("reason") && plan.has("transactions")) return listOf(plan.optString("name"),
-        Words[R.string.conflict_budget_counts, plan.optInt("accounts").toString(), plan.optInt("categories").toString(), plan.optInt("transactions").toString()],
-        plan.optString("reason")).joinToString("\n")
-    if (plan.optString("type") != "monthPlan") return value.toString()
-    val planCurrency = plan.optString("currency", currency)
-    fun amount(value: Long) = Money.format(value, planCurrency)
-    val rows = plan.optJSONArray("categories") ?: JSONArray()
-    return (listOf(
-        Words[R.string.conflict_month_total, amount(plan.optLong("baseTotal")), amount(plan.optLong("total"))],
-        Words[R.string.conflict_ready_change, amount(plan.optLong("readyToAssignChange"))],
-        Words[R.string.conflict_moves, plan.optInt("moveCount").toString()]
-    ) + (0 until rows.length()).map { i ->
-        val row = rows.getJSONObject(i)
-        row.optString("name") + ": " + amount(row.optLong("base")) + " → " + amount(row.optLong("amount")) + " (" + Words[R.string.conflict_amount_change, amount(row.optLong("delta"))] + ")"
-    }).joinToString("\n")
 }

@@ -21,9 +21,19 @@ git push origin main android-v1.0.8
 ```
 
 The script writes the version into every file that app keeps it in and refuses a lower version.
-Each release workflow first checks that its tag names the version in the source, and the
-Android and iOS ones that the commit is on `main`. A release workflow can also run from the
-Actions tab on `main` with the version already in the source.
+Every release runs [Financial integrity](.github/workflows/financial-integrity.yml) on the
+revision being released. The release jobs require the Rust workspace tests, desktop build and
+desktop UI tests to pass. Android also runs its JVM tests and iOS runs its simulator tests
+before upload. The tag must match the version in the source. Android and iOS also check that
+the commit is on `main`. A release workflow can also run from the Actions tab on `main` with
+the version already in the source.
+
+For changes to financial behavior, add a regression that follows the affected user action
+through the engine. Reopen saved data where persistence matters. The
+[stabilization tests](crates/urbudget-core/tests/review/stabilization.rs) include reproducible
+generated budgets and checks across projection, posting and sync. When clients share a
+confirmation format, exercise the same data on each client and in the engine, as in
+[the Quick Assign fixture](shared/fixtures/assignment-confirmation.json).
 
 - **Bump only the app you're releasing.** Releasing Android doesn't change desktop's version, and
   the other way around. Versions differ between apps from here on; the data format they share
@@ -38,8 +48,8 @@ Actions tab on `main` with the version already in the source.
 - **Desktop:** write the release's notes from [CHANGELOG.md](desktop/CHANGELOG.md) into the draft
   before publishing; they show on the download page and in the app's update notice. Desktop
   releases up to 1.0.7 are tagged `v1.0.7` and so on; those tags stay as they are.
-  The Release workflow runs no tests: tag a commit whose App validation run on `main` passed (it
-  runs the updater and save tests on Windows). For updater changes,
+  Tag a commit whose App validation run on `main` passed. It runs the updater and save tests
+  on Windows. For updater changes,
   complete the [two-version Store flight and standalone upgrade checks](desktop/README.md#verifying-an-updater-change)
   before publishing the draft: publication submits the Store package for certification as well as
   offering standalone updates. Record the tested package versions, artifact hashes, and results

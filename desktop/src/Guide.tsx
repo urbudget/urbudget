@@ -4,7 +4,7 @@
 // weekly check-in are in GuideLearn.tsx and GuideHabit.tsx. Every piece is optional: nothing
 // opens by itself, and each closes in one click.
 import { Fragment, useEffect, useRef, useState } from "react";
-import { ArrowRight, BookOpen, Check, CircleHelp, GraduationCap, Lightbulb, Map as MapIcon, X } from "lucide-react";
+import { ArrowRight, BookOpen, Check, CircleHelp, GraduationCap, Lightbulb, Map as MapIcon, Search as SearchIcon, X } from "lucide-react";
 import { api } from "./bridge";
 import { cloud } from "./cloud";
 import { errorText, money, monthName, monthOnly, type NumberFormat } from "./format";
@@ -17,7 +17,6 @@ import {
   openLearn,
   openLesson,
   openPageHelp,
-  PAGE_HELP,
   SEEN_CHANGED,
   tipsSeen,
   checkinReturn,
@@ -39,10 +38,11 @@ import { Tour } from "./GuideTour";
 import { LessonDialog } from "./GuideLearn";
 import { CheckinDialog } from "./GuideHabit";
 import { usePref } from "./prefs";
-import { SlowSpinner, useToast } from "./ui";
+import { SlowSpinner, usePageData, useToast } from "./ui";
 import { msg, t, useLanguage } from "./i18n";
 import { today, type Budget } from "./types";
 import "./guide.css";
+import { requestSearch } from "./search/requests";
 
 /** What the lesson's last button does: create a budget, start the tour, or just close. */
 export type LessonFinish = { label: string; run: () => void };
@@ -165,7 +165,8 @@ export function LessonBody({
     }
   }, [last]);
   useEffect(() => next.current?.focus(), [index]);
-  const show = (cents: number) => money(cents, { symbol: true, ...(currency ? { currency } : {}), ...(numberFormat ? { numberFormat } : {}) });
+  // A lesson's example figures are made up, not the budget's: shown even while amounts are hidden.
+  const show = (cents: number) => money(cents, { symbol: true, exact: true, ...(currency ? { currency } : {}), ...(numberFormat ? { numberFormat } : {}) });
   return (
     <div
       className="guide-card"
@@ -279,8 +280,22 @@ export function HowItWorksLink({ finish, currency, numberFormat }: { finish: Les
   );
 }
 
+/** Budget's list views (its tabs). */
+export type BudgetView = "all" | "underfunded" | "overfunded" | "available" | "overspent" | "snoozed";
+/** What Budget shows that a trip through search brings back (App.tsx): its view, an attention
+ * group's members in it, and the selection. */
+export type BudgetPageState = { view: BudgetView; members: { view: BudgetView; month: string; ids: string[] } | null; selected: string[] };
 // Budget's own actions (cover, assign, fund, target) wait for Budget when another page asks for them.
-export type BudgetAction = { kind: "cover" | "assign" | "fund" | "target"; categoryId?: string };
+export type BudgetAction =
+  | { kind: "cover" | "assign" | "fund" | "target"; categoryId?: string }
+  // Search's (Request 57): select a category, open its Activity or moves, or show a view of the list.
+  | { kind: "select" | "activity" | "moves"; categoryId: string }
+  // A view, or exactly an attention group's categories (the shared read's members) for its month.
+  | { kind: "view"; view: "overspent" | "underfunded"; categoryIds?: string[]; month?: string; categoryId?: undefined }
+  // Search's Back (Request 57): the page as it was when search was opened over it.
+  | { kind: "restore"; state: BudgetPageState; categoryId?: undefined }
+  // The table itself, from the Budget calendar or a category's plan.
+  | { kind: "table"; categoryId?: undefined };
 const BUDGET_ACTION = "lb:guide:budget-action";
 let pending: BudgetAction | null = null;
 /** Asks Budget to cover, assign or fund; kept until Budget is there to take it. */
@@ -345,32 +360,21 @@ export function runAction(
   }
 }
 
-/** The tip a budget is at, or null; asked again when the budget, the month or what's been seen changes. */
-/** The tip due now: undefined until the engine has first answered, null for none. */
-function useTip(budget: Budget, month: string, enabled: boolean) {
-  const [tip, setTip] = useState<Tip | null | undefined>(undefined);
+/**
+ * The tip due now: undefined until the engine has first answered, null for none; asked again when
+ * the budget, the month or what's been seen changes.
+ */
+function useTip(budget: Budget, month: string, enabled: boolean): Tip | null | undefined {
   const [seen, setSeen] = useState(tipsSeen);
   useEffect(() => {
     const changed = () => setSeen(tipsSeen());
     window.addEventListener(SEEN_CHANGED, changed);
     return () => window.removeEventListener(SEEN_CHANGED, changed);
   }, []);
-  const language = useLanguage();
-  useEffect(() => {
-    if (!enabled) return setTip(null);
-    const abort = new AbortController();
-    (async () => {
-      try {
-        const found = await api.guideTip(budget, month, today(), seen, abort.signal);
-        if (!abort.signal.aborted) setTip(found ?? null);
-      } catch {
-        // A tip is never worth an error: without one the page is as it was.
-        if (!abort.signal.aborted) setTip(null);
-      }
-    })();
-    return () => abort.abort();
-  }, [budget, month, enabled, seen.join(","), language]);
-  return tip;
+  useLanguage();
+  const read = usePageData("guideTip", month, enabled ? (signal) => api.guideTip(budget, month, today(), seen, signal).then((found) => found ?? null) : null, [budget, seen.join(",")]);
+  // A tip is never worth an error: without one the page is as it was.
+  return !enabled || read.error ? null : read.data;
 }
 
 /**
@@ -484,24 +488,10 @@ export function ExplainView({ explanation, act, learn, lines = true }: { explana
 }
 
 /** Fetches an explanation; null while it comes, or when it can't. */
-export function useExplanation(budget: Budget, month: string, subject: ExplainSubject | null) {
-  const [found, setFound] = useState<Explanation | null>(null);
-  const language = useLanguage();
-  const key = subject ? JSON.stringify(subject) : "";
-  useEffect(() => {
-    if (!subject) return setFound(null);
-    const abort = new AbortController();
-    (async () => {
-      try {
-        const e = await api.guideExplain(budget, month, subject, abort.signal);
-        if (!abort.signal.aborted) setFound(e);
-      } catch {
-        if (!abort.signal.aborted) setFound(null);
-      }
-    })();
-    return () => abort.abort();
-  }, [budget, month, key, language]);
-  return found;
+export function useExplanation(budget: Budget, month: string, subject: ExplainSubject | null): Explanation | null {
+  useLanguage();
+  const read = usePageData("guideExplain", subject && { month, subject }, subject ? (signal) => api.guideExplain(budget, month, subject, signal) : null, [budget]);
+  return read.error ? null : (read.data ?? null);
 }
 
 /** "How it adds up" in a dialog: for Unassigned, from Budget. */
@@ -532,23 +522,9 @@ function ExplainDialog({ budget, month, subject, close, toBudget }: { budget: Bu
 
 /** Learn's content, asked once per language; null until it comes (or if it can't). */
 export function useLearn(): Learn | null {
-  const language = useLanguage();
-  const [learn, setLearn] = useState<Learn | null>(null);
-  useEffect(() => {
-    let live = true;
-    (async () => {
-      try {
-        const l = await api.guideLearn();
-        if (live) setLearn(l);
-      } catch {
-        if (live) setLearn(null);
-      }
-    })();
-    return () => {
-      live = false;
-    };
-  }, [language]);
-  return learn;
+  useLanguage();
+  const read = usePageData("guideLearn", null, () => api.guideLearn(), []);
+  return read.error ? null : (read.data ?? null);
 }
 
 const TOUR_TITLES: Record<PageTour, string> = {
@@ -561,7 +537,7 @@ const TOUR_TITLES: Record<PageTour, string> = {
 /** A page's help: its tour, its lessons and its words. */
 function PageHelp({ page, close, toLearn }: { page: PageTour; close: () => void; toLearn?: () => void }) {
   const learn = useLearn();
-  const help = PAGE_HELP[page];
+  const help = learn?.pageHelp.find((h) => h.page === page) ?? { lessons: [], terms: [] };
   const lessons = learn ? help.lessons.flatMap((id) => learn.tracks.flatMap((track) => track.lessons).filter((l) => l.id === id)) : [];
   const terms = learn ? help.terms.flatMap((id) => learn.glossary.filter((term) => term.id === id)) : [];
   const tourTitle = learn?.tours.find((tour) => tour.page === page)?.title ?? t(TOUR_TITLES[page]);
@@ -608,6 +584,16 @@ function PageHelp({ page, close, toLearn }: { page: PageTour; close: () => void;
               </div>
             ))}
           </dl>
+          {/* Search Learn (Request 57): this page's lessons and words come first. */}
+          <button
+            className="link-button guide-help-more"
+            onClick={() => {
+              close();
+              requestSearch({ scope: "learn", helpPage: page });
+            }}
+          >
+            <SearchIcon size={14} aria-hidden /> {t("Search Learn")}
+          </button>
           {toLearn && (
             <button
               className="link-button guide-help-more"

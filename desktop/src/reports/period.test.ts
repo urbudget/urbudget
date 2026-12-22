@@ -2,9 +2,7 @@ import { expect, it } from "vitest";
 import {
   allDates,
   customPeriod,
-  daysSoFar,
   defaultPeriod,
-  groupSpending,
   monthCount,
   monthsEnding,
   period,
@@ -118,21 +116,4 @@ it("goes to a month chosen by name keeping the period's length", () => {
   // A run of months never reaches past this month; all dates gives way to the month.
   expect(periodAt(monthsEnding(6, "2026-05"), "2027-02", now)).toEqual(monthsEnding(6, now));
   expect(periodAt(allDates("2024-03", now), "2025-01", now)).toEqual({ kind: "month", from: "2025-01", to: "2025-01" });
-});
-
-it("averages a month over its days, this month's over the days so far", () => {
-  expect(daysSoFar("2026-09", "2026-11-30")).toBe(30);
-  expect(daysSoFar("2028-02", "2026-11-30")).toBe(29);
-  expect(daysSoFar("2026-11", "2026-11-07")).toBe(7);
-  expect(daysSoFar("2026-11", "2026-11-01")).toBe(1);
-});
-
-it("draws a group's own spending on the strip while it is open", () => {
-  const groupOf = new Map([["rent", "Bills"], ["power", "Bills"], ["food", "Everyday"]]);
-  const months: { month: string; categories: Record<string, number> }[] = [
-    { month: "2026-10", categories: { rent: 1_000, power: 200, food: 300 } },
-    { month: "2026-11", categories: { food: 400, power: -50 } },
-  ];
-  expect(groupSpending(months, groupOf, "Bills")).toEqual([{ month: "2026-10", spending: 1_200 }, { month: "2026-11", spending: -50 }]);
-  expect(groupSpending(months, groupOf, "Everyday").map((m) => m.spending)).toEqual([300, 400]);
 });

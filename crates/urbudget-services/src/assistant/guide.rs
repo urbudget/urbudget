@@ -214,14 +214,14 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     /// Topics every app's users ask about, so none is dropped from the guide by accident.
-    const EXPECTED: [&str; 55] = [
-        "map", "assign-money", "move-money", "quick-assign", "targets", "categories", "groups", "reorder-categories", "month-navigation",
+    const EXPECTED: [&str; 62] = [
+        "map", "search", "assign-money", "move-money", "quick-assign", "targets", "categories", "subcategories", "groups", "reorder-categories", "month-navigation",
         "notes", "budget-views", "expected-income", "add-transaction", "split-transaction", "transfer", "edit-delete-transaction",
-        "approve-clear", "search-filter", "bulk-edit", "scheduled", "export-csv", "add-account", "credit-cards", "reconcile",
-        "close-account", "loans", "credit-limit", "net-worth", "import-bank-file", "bank-connections", "ynab-import", "bank-texts",
-        "payees-rules", "reports", "report-export", "account-sign-in", "sync-setup", "sync-subscription", "sync-conflicts", "budgets",
-        "trash", "backups", "json-export-import", "fresh-start", "language", "theme", "formats", "flag-names", "assistant-setup",
-        "assistant-history", "assistant-notes", "undo", "reimburse", "widgets", "learn",
+        "approve-clear", "search-filter", "saved-views", "bulk-edit", "scheduled", "export-csv", "add-account", "credit-cards", "reconcile",
+        "reconciled-protection", "close-account", "loans", "payoff-plan", "credit-limit", "net-worth", "import-bank-file", "bank-connections",
+        "ynab-import", "bank-texts", "payees-rules", "reports", "report-export", "forecast", "account-sign-in", "sync-setup", "sync-subscription",
+        "sync-conflicts", "budgets", "trash", "backups", "json-export-import", "fresh-start", "language", "theme", "hide-amounts", "formats",
+        "flag-names", "assistant-setup", "assistant-history", "assistant-notes", "undo", "reimburse", "widgets", "learn",
     ];
 
     #[test]
@@ -267,6 +267,17 @@ mod tests {
             ("rename a conversation", "assistant-history"),
             ("my friends paid me back for dinner", "reimburse"),
             ("record a reimbursement from work", "reimburse"),
+            ("how much did I spend on coffee", "subcategories"),
+            ("archive a subcategory I don't use", "subcategories"),
+            ("set up a payoff plan for my car loan", "payoff-plan"),
+            ("I missed a loan payment last month", "payoff-plan"),
+            ("which debt should I pay off first", "payoff-plan"),
+            ("what does due now mean on the forecast", "forecast"),
+            ("ask before changing reconciled transactions", "reconciled-protection"),
+            ("hide my balances while sharing my screen", "hide-amounts"),
+            ("save my filters as a view", "saved-views"),
+            ("search the whole app for a setting", "search"),
+            ("filter transactions by payee", "search-filter"),
         ] {
             assert_eq!(first(question, Platform::Desktop), topic, "{question}");
         }
@@ -322,7 +333,8 @@ mod tests {
     /// Everything an app shows in English, as whole strings.
     fn labels(p: Platform) -> HashSet<String> {
         let root = repo();
-        let mut labels = HashSet::new();
+        // Names the engine gives a budget (the card payments group) show in every app as they are.
+        let mut labels = HashSet::from([urbudget_core::setup::CARD_PAYMENTS.to_owned()]);
         let mut code = vec![];
         match p {
             Platform::Android => {

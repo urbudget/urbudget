@@ -1,62 +1,78 @@
-import { useState } from "react";
-import { CreditCard } from "lucide-react";
+import { useEffect, useState } from "react";
+import { CreditCard, Plus } from "lucide-react";
 import { Modal } from "./forms";
 import { DateInput } from "./ui";
 import { editableAmount, errorText, evaluateAmount, money } from "./format";
 import { getPref } from "./prefs";
-import { AppliedChangeError } from "./useBudget";
 import { id, today, type Account, type Budget, type Transaction } from "./types";
 import { t } from "./i18n";
+import { PrivateAmountInput } from "./ui/privacy";
+import type { api } from "./bridge";
 
 type Choice = "aside" | "balance" | "other";
 
 /**
  * Paying a credit card: a transfer from a budget account to the card, for the money set aside in
  * its payment category, the whole balance, or another amount. As a transfer it isn't spending: it
- * uses up the payment category and lowers what the card owes.
+ * uses up the payment category and lowers what the card owes. What it owes, what's set aside, the
+ * accounts that can pay it and the one to start on are the engine's (accounts.rs
+ * `card_payment_preview`); until they're in, the form shows none.
  */
 export function CardPaymentForm({
   budget,
   card,
   balances,
-  available,
+  preview,
   close,
   pay,
+  onAddAccount,
 }: {
   budget: Budget;
   card: Account;
-  /** Working balances by account id. */
+  /** Working balances by account id, beside each account to pay from. */
   balances: Map<string, { balance: number }>;
-  /** This month's available amounts by category id. */
-  available?: Map<string, number>;
+  preview: typeof api.cardPaymentPreview;
   close: () => void;
-  pay: (t: Transaction) => Promise<void>;
+  /** `revision` is what the form was shown (accounts.rs `payment_revision`): sent with the payment so
+   * a card, source or payment category changed since is refused. */
+  pay: (t: Transaction, revision?: string, choice?: Choice) => Promise<void>;
+  /** Adds an account, when none can pay the card. */
+  onAddAccount?: () => void;
 }) {
   const category = budget.categories.find((c) => c.paymentAccountId === card.id);
-  // A failed save may already be reflected in the recovery draft and its balances. Keep the
-  // amount choices and identity of this payment stable so retry saves exactly one payment.
-  const [owed] = useState(() => Math.max(0, -(balances.get(card.id)?.balance ?? 0)));
-  const [aside] = useState(() => Math.max(0, category ? (available?.get(category.id) ?? 0) : 0));
+  // One ID for this payment, so a retry after a failed save records it once.
   const [paymentId] = useState(id);
-  const sources = budget.accounts.filter((a) => a.kind === "cash" && !a.archived);
+  const [selected, setFrom] = useState<string>();
+  const [quote, setQuote] = useState<Awaited<ReturnType<typeof api.cardPaymentPreview>>>();
+  const [picked, setChoice] = useState<Choice>();
+  const owed = quote?.owed;
+  const aside = quote?.aside ?? null;
+  const choice: Choice = picked ?? ((aside ?? 0) > 0 ? "aside" : (owed ?? 0) > 0 ? "balance" : "other");
+  const sources = quote?.cardEligible ? budget.accounts.filter((a) => quote.sources.includes(a.id)) : [];
   const balanceOf = (a: Account) => balances.get(a.id)?.balance ?? 0;
-  // The account that paid this card last; else checking, then anything but savings, then the most in it.
-  const [from, setFrom] = useState(() => {
-    const last = budget.transactions
-      .filter((t) => t.transferAccountId === card.id && t.amount < 0 && sources.some((a) => a.id === t.accountId))
-      .reduce<Transaction | null>((latest, t) => (!latest || t.date > latest.date ? t : latest), null);
-    if (last) return last.accountId;
-    const rank = (a: Account) => (a.accountType === "checking" ? 0 : a.accountType === "savings" || /saving/i.test(a.name) ? 2 : 1);
-    return [...sources].sort((a, b) => rank(a) - rank(b) || balanceOf(b) - balanceOf(a))[0]?.id ?? "";
-  });
-  const [choice, setChoice] = useState<Choice>(aside > 0 ? "aside" : owed > 0 ? "balance" : "other");
+  const from = selected ?? quote?.defaultSource ?? sources[0]?.id ?? "";
   const [other, setOther] = useState("");
   const [date, setDate] = useState(today());
   const [memo, setMemo] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [retrySave, setRetrySave] = useState<(() => Promise<void>) | null>(null);
-  const amount = () => (choice === "aside" ? aside : choice === "balance" ? owed : evaluateAmount(other || "0"));
+  // What the payment depends on as the form shows it, read as it opens and whenever the source
+  // changes, and again after a refusal.
+  const [revisionRead, setRevisionRead] = useState(0);
+  const [previewError, setPreviewError] = useState("");
+  const [readFor, setReadFor] = useState<{ budget: Budget; selected?: string; attempt: number }>();
+  const ready = !!(quote?.revision && readFor?.budget === budget && readFor.selected === selected && readFor.attempt === revisionRead);
+  useEffect(() => {
+    let live = true;
+    setPreviewError("");
+    preview(budget, card.id, selected).then((result) => {
+      if (!live) return;
+      setQuote(result);
+      setReadFor({ budget, selected, attempt: revisionRead });
+    }).catch((err) => { if (live) setPreviewError(errorText(err)); });
+    return () => { live = false; };
+  }, [preview, budget, card.id, selected, revisionRead]);
+  const amount = () => (choice === "aside" ? (aside ?? 0) : choice === "balance" ? (owed ?? 0) : evaluateAmount(other || "0"));
   let shown = 0;
   try {
     shown = amount();
@@ -64,14 +80,14 @@ export function CardPaymentForm({
     // Shown as 0.00 until the other amount reads as money.
   }
   const source = sources.find((a) => a.id === from);
-  const option = (value: Choice, title: string, detail: string, figure?: number) => (
+  const option = (value: Choice, title: string, detail: string, figure?: number | null) => (
     <label className={`pay-option${choice === value ? " chosen" : ""}`}>
       <input type="radio" name="pay-amount" checked={choice === value} onChange={() => setChoice(value)} />
       <span>
         <strong>{title}</strong>
         <small>{detail}</small>
       </span>
-      {figure !== undefined && <b className="num">{money(figure)}</b>}
+      {figure != null && <b className="num">{money(figure)}</b>}
     </label>
   );
   return (
@@ -82,12 +98,7 @@ export function CardPaymentForm({
           e.preventDefault();
           if (busy) return;
           try {
-            if (retrySave) {
-              setBusy(true);
-              await retrySave();
-              close();
-              return;
-            }
+            if (!ready) return;
             const value = amount();
             if (!source) throw new Error(t("Choose the account the payment comes from."));
             if (value <= 0) throw new Error(t("Enter an amount to pay."));
@@ -107,9 +118,9 @@ export function CardPaymentForm({
               transferStatus: "uncleared",
               transferSource: { memo },
               splits: [],
-            });
+            }, quote?.revision, choice);
           } catch (err) {
-            if (err instanceof AppliedChangeError) setRetrySave(() => err.retrySave);
+            setRevisionRead((n) => n + 1);
             setError(errorText(err));
             setBusy(false);
           }
@@ -118,14 +129,14 @@ export function CardPaymentForm({
         <div className="pay-facts">
           <div>
             <span>{t("Owed on the card")}</span>
-            <strong className="num">{money(owed)}</strong>
+            <strong className="num">{owed === undefined ? "—" : money(owed)}</strong>
           </div>
           <div>
             <span>{t("Set aside to pay it")}</span>
-            <strong className="num">{category ? money(aside) : "—"}</strong>
+            <strong className="num">{aside === null ? "—" : money(aside)}</strong>
           </div>
         </div>
-        <fieldset disabled={busy || !!retrySave} style={{ border: 0, padding: 0, margin: 0, minWidth: 0, display: "contents" }}>
+        <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0, display: "contents" }}>
         <fieldset className="pay-options">
           <legend>{t("Amount")}</legend>
           {category && option("aside", t("What's set aside"), t("In the {category} payment category", { category: category.name }), aside)}
@@ -135,7 +146,7 @@ export function CardPaymentForm({
             <span>
               <strong>{t("Another amount")}</strong>
             </span>
-            <input
+            <PrivateAmountInput
               aria-label={t("Payment amount")}
               className="num-input"
               inputMode="decimal"
@@ -149,10 +160,22 @@ export function CardPaymentForm({
             />
           </label>
         </fieldset>
+        {quote && !sources.length && (
+          <p className="help">
+            {t("Add a cash account in your budget to pay the card from.")}{" "}
+            {onAddAccount && (
+              <button type="button" className="link-button" onClick={onAddAccount}>
+                <Plus size={14} aria-hidden /> {t("Add account")}
+              </button>
+            )}
+          </p>
+        )}
         <div className="form-grid">
           <label>
             {t("From")}
-            <select value={from} onChange={(e) => setFrom(e.target.value)}>
+            <select value={source ? from : ""} onChange={(e) => setFrom(e.target.value)} disabled={!sources.length}>
+              {/* One that can no longer pay it is never swapped for another: the person chooses. */}
+              {!source && <option value="">{t("Choose an account.")}</option>}
               {sources.map((a) => (
                 <option key={a.id} value={a.id}>
                   {t("{name} ({amount})", { name: a.name, amount: money(balanceOf(a)) })}
@@ -176,13 +199,16 @@ export function CardPaymentForm({
             card: card.name,
           })}
         </p>
+        {previewError && <p className="form-error">{previewError}{" "}
+          <button type="button" className="link-button" onClick={() => setRevisionRead((n) => n + 1)}>{t("Try again")}</button>
+        </p>}
         {error && <p className="form-error">{error}</p>}
         <div className="modal-actions">
           <button type="button" className="secondary" onClick={close}>
-            {retrySave ? t("Close (draft kept)") : t("Cancel")}
+            {t("Cancel")}
           </button>
-          <button className="primary" disabled={busy || !sources.length}>
-            <CreditCard size={15} aria-hidden /> {retrySave ? t("Retry saving") : t("Pay {amount}", { amount: money(shown) })}
+          <button className="primary" disabled={busy || !ready || !sources.length}>
+            <CreditCard size={15} aria-hidden /> {t("Pay {amount}", { amount: quote ? money(shown) : "—" })}
           </button>
         </div>
       </form>

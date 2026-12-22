@@ -1,9 +1,10 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-vi.mock("./bridge", () => ({ api: { reports: vi.fn(async () => ({ ageOfMoney: null })), autoAssignPreview: vi.fn(async () => ({})) } }));
+vi.mock("./bridge", () => ({ api: { reports: vi.fn(async () => ({ ageOfMoney: null })), autoAssignOptions: vi.fn(async () => ({})) } }));
 import { BudgetPage } from "./BudgetPage";
 import { ToastProvider } from "./ui";
-import { demoBudget } from "./demo";
+import { demoBudget } from "./demo.fixture";
+import { engineSummary } from "./summary.fixture";
 import { configureFormat } from "./format";
 import type { Summary } from "./types";
 
@@ -11,12 +12,10 @@ afterEach(cleanup);
 it("shows an intermediate future shortage even when later returns cancel the aggregate", () => {
   const budget = demoBudget();
   configureFormat(budget);
-  const summary: Summary = {
+  const summary: Summary = engineSummary({
     readyToAssign: 100000, futureAssigned: 0, futureReadyToAssign: 100000,
-    futureShortfalls: [{ month: "2026-11", amount: 50000 }],
-    assigned: 0, activity: 0, available: 0, income: 0, netWorth: 100000,
-    accounts: [], categories: [],
-  };
+    futureShortfalls: [{ month: "2026-11", amount: 50000 }], netWorth: 100000,
+  });
   render(<ToastProvider><BudgetPage budget={budget} summary={summary} month="2026-10"
     edit={vi.fn()} transform={vi.fn()} onEditorChange={vi.fn()} onEditCategory={vi.fn()} /></ToastProvider>);
   const warning = screen.getByText(/November 2026 is short by 500.00/);
@@ -31,12 +30,9 @@ it.each([
   configureFormat(budget);
   // Past months list no shortfalls (later income funds later months), even when more is assigned
   // later than the month held.
-  const summary: Summary = {
-    readyToAssign: heldBack ? 0 : 100000, futureAssigned, futureReadyToAssign: 100000 - futureAssigned,
-    futureShortfalls: [],
-    assigned: 0, activity: 0, available: 0, income: 0, netWorth: 100000,
-    accounts: [], categories: [],
-  };
+  const summary: Summary = engineSummary({
+    readyToAssign: heldBack ? 0 : 100000, futureAssigned, futureReadyToAssign: 100000 - futureAssigned, netWorth: 100000,
+  });
   render(<ToastProvider><BudgetPage budget={budget} summary={summary} month="2024-10"
     edit={vi.fn()} transform={vi.fn()} onEditorChange={vi.fn()} onEditCategory={vi.fn()} /></ToastProvider>);
   const notice = screen.getByText(/Assigned to future months/);

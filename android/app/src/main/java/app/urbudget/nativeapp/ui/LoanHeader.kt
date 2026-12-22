@@ -20,31 +20,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import app.urbudget.nativeapp.AccountTypes
+import app.urbudget.nativeapp.AmountPrivacy
 import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.Money
-import app.urbudget.nativeapp.ScopedResult
-import app.urbudget.nativeapp.defaultLoanSource
-import app.urbudget.nativeapp.nextLoanPayment
 import app.urbudget.nativeapp.R
 import app.urbudget.nativeapp.Words
-import app.urbudget.nativeapp.rateIn
 import app.urbudget.nativeapp.rateText
 import androidx.compose.ui.res.stringResource
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.time.LocalDate
-import java.time.YearMonth
 import java.util.UUID
 
 /*
  * Loans live on their accounts, as on the desktop. A debt account's details (rate, payment, fees or
  * escrow, payment category and dated rate changes) are in its account form (LoanDetails.kt); its
  * register shows where it stands (LoanHeader below) and opens the payoff planner (LoanPlanner.kt),
- * which only reads; its payment category's sheet shows the loans it pays (CategoryLoans). The
- * maths is the shared engine's (loans.rs).
+ * which only reads; its payment category's sheet shows the loans it pays (CategoryLoans). Every
+ * figure is the engine's quote for today (loan_reads.rs's loanSummary, brief 06: LoanPayoff.kt).
  */
 
 /** What a loan's header, its payment category and its account menu can open (Planning.tsx's LoanActions). App provides them. */
@@ -56,63 +49,16 @@ internal class LoanActions(
     val plan: (JSONObject) -> Unit,
     /** Edits the account at its loan details. */
     val details: (JSONObject) -> Unit,
+    /** Brief 06: opens the loan's payoff plan (Edit plan, Set up payoff plan), from wherever it's asked for. */
+    val setup: ((JSONObject) -> Unit)? = null,
+    /** Brief 06: compares the debts. */
+    val compare: (() -> Unit)? = null,
+    /** Brief 06: reviews a planned loan payment's lines (transaction id, loan account id). */
+    val reshape: ((String, String) -> Unit)? = null,
+    /** The account with this ID in the open budget, for actions asked for by ID (a Balance sheet row's). */
+    val find: (String) -> JSONObject? = { null },
 )
 internal val LocalLoanActions = staticCompositionLocalOf<LoanActions?> { null }
-
-/** A loan's projection from the engine; `waiting` until it's worked out. */
-@Immutable
-internal class Projection(val projection: JSONObject?, val error: String?, val waiting: Boolean)
-
-/**
- * The loan's payments from `start` until it's paid off (loans.rs's project; Planning.tsx's
- * useProjection), with `extra` on top of each and `lump` once with the first. Nothing to project
- * when nothing is owed; a payment too small to cover the interest comes back as `error`.
- * `settle` waits that long first, so typing doesn't ask for every keystroke.
- */
-@Composable
-internal fun rememberProjection(vm: BudgetViewModel, owed: Long, terms: JSONObject?, start: String?, extra: Long = 0, lump: Long = 0, settle: Long = 0): Projection {
-    val termsText = remember(terms) { terms?.toString() }
-    val active = termsText != null && start != null && owed > 0
-    val key = listOf(owed, termsText, start, extra, lump)
-    val jobs = rememberPreviewJobs(key)
-    var result by remember { mutableStateOf<ScopedResult<Projection>?>(null) }
-    LaunchedEffect(key) {
-        if (!active) return@LaunchedEffect
-        if (settle > 0) delay(settle)
-        val params = JSONObject().put("balance", owed).put("terms", JSONObject(termsText ?: return@LaunchedEffect)).put("start", start).put("extra", extra).put("lump", lump)
-        jobs.track(vm.query("loanProjection", params, anyRevision = true, onError = { result = ScopedResult(key, Projection(null, it, false)) }) {
-            result = ScopedResult(key, Projection(it, null, false))
-        })
-    }
-    return if (!active) Projection(null, null, false) else result?.forScope(key) ?: Projection(null, null, true)
-}
-
-/**
- * A loan's projection as its header and its category show it: from its next payment, worked out with
- * it, and kept, so the figures come back with the register rather than as dashes for a moment. After
- * a payment the last figures stand in until the new ones are back; another loan's never do.
- */
-@Composable
-internal fun rememberLoanPlan(vm: BudgetViewModel, budget: JSONObject, accountId: String, owed: Long, terms: JSONObject?): Projection {
-    val today = remember { LocalDate.now().toString() }
-    val termsText = remember(terms) { terms?.toString() }
-    val active = termsText != null && owed > 0
-    val page = rememberPage(vm, "loanPlan", accountId to today, budget, owed, termsText) {
-        val start = if (termsText == null || owed <= 0) null else nextLoanPayment(budget, accountId, today)
-        if (termsText == null || start == null) null
-        else vm.await("loanProjection", JSONObject().put("balance", owed).put("terms", JSONObject(termsText)).put("start", start).put("extra", 0L).put("lump", 0L),
-            anyRevision = true).getOrThrow()
-    }
-    return if (!active) Projection(null, null, false) else Projection(page.value, page.error, !page.current && page.error == null)
-}
-
-/** When a loan is paid off, as its header and its category say it ("Oct 2031"). */
-@Composable
-private fun payoffText(owed: Long, plan: Projection): String = when {
-    owed == 0L -> stringResource(R.string.loan_status_paid_off)
-    plan.projection != null -> shortMonthLabel(plan.projection.text("payoffDate").take(7))
-    else -> "—"
-}
 
 /**
  * Where a loan stands, over its register (LoanHeader.tsx): what's owed, the rate and payment, when
@@ -125,32 +71,72 @@ internal fun LoanHeader(account: JSONObject, budget: JSONObject, balance: Long, 
     val currency = budget.text("currency")
     val accountId = account.text("id")
     val terms = remember(budget, accountId) { budget.rows("loans").firstOrNull { it.text("accountId") == accountId } }
-    val type = AccountTypes.infer(account, balance)
-    val loanType = account.text("kind") == "tracking" && AccountTypes.isLoanType(type)
+    // The account's type as the engine reads it (accountView): its own, else the bank's, else a guess.
+    val view = rememberAccountView(vm, budget)
+    val type = view?.get(accountId)?.type ?: account.text("accountType")
+    val loanType = account.text("kind") == "tracking" && view?.loanType(type) == true
     val archived = account.optBoolean("archived")
-    val owed = maxOf(0L, -balance)
-    val today = remember { LocalDate.now().toString() }
-    val plan = rememberLoanPlan(vm, budget, accountId, owed, terms)
+    val today = rememberLoanDay()
+    val page = rememberLoanQuote(vm, budget, accountId, on = terms != null)
+    val quote = page.value
     if (terms == null) {
         if (loanType && !archived) LoanPrompt(modifier) { actions.details(account) }
         return
     }
+    // What the quote says is owed; the register's balance until it's in.
+    val owed = LoanQuote.owed(quote, balance)
+    val paidOff = quote?.text("unavailable") == "paidOff"
+    val plan = LoanQuote.plan(budget, accountId)
+    val linked = plan?.text("linkedScheduleId")?.ifEmpty { null }?.let { budget.row("schedules", it) }
+    var confirming by remember { mutableStateOf(false) }
+    var asking by remember { mutableStateOf(false) }
+    val toast = LocalToast.current
+    fun confirm() {
+        if (confirming) return
+        confirming = true
+        vm.runCommand("loanConfirmPayoff", JSONObject().put("loanAccountId", accountId).put("asOfDate", today), onFailure = { confirming = false }) {
+            confirming = false
+            toast(Words[R.string.payoff_confirmed, account.text("name")], true)
+        }
+    }
+    val problem = quote?.text("unavailable")?.takeIf { it.isNotEmpty() && !paidOff }?.let(LoanQuote::unavailable) ?: page.error
     val charges = when {
         terms.optLong("monthlyFees") <= 0 -> R.string.loan_interest_added
         type == "mortgage" -> R.string.loan_interest_escrow_added
         else -> R.string.loan_interest_fees_added
     }
-    LoanFacts(money(owed, currency), Money.ltr("${rateText(rateIn(terms, today.take(7)))}%"), money(terms.optLong("monthlyPayment"), currency),
-        payoffText(owed, plan), plan.projection?.let { money(it.optLong("totalInterest"), currency) } ?: if (owed > 0) "—" else money(0, currency), modifier) {
+    // The rate in effect today is the quote's (loans.rs `rate_at`).
+    val rate = quote?.takeIf { it.has("rate") }?.let { Money.ltr("${rateText(it.optLong("rate"))}%") } ?: "—"
+    LoanFacts(money(maxOf(0L, owed), currency), rate, money(LoanQuote.payment(quote, terms, plan), currency),
+        LoanQuote.payoff(quote), LoanQuote.interest(quote, currency), modifier) {
+        // A6-F8: "Owed" is more than the register while an estimate isn't saved; say by what.
+        LoanQuote.owedIncludes(quote, currency)?.let { Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall, color = ur.text2) }
+        val open = quote?.optJSONObject("firstOpen")
+        if (quote != null && quote.text("basis") == "plan" && open != null) {
+            val standing = LoanQuote.installment(open, currency) + (LoanQuote.funding(quote, currency)?.let { " $it" } ?: "")
+            Text(standing, Modifier.spokenAmounts(standing), style = MaterialTheme.typography.bodySmall, color = if (open.optBoolean("overdue")) ur.warning else ur.text2)
+        }
+        if (paidOff && owed < 0) stringResource(R.string.payoff_credit, money(-owed, currency)).let {
+            Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall, color = ur.text2)
+        }
         if (owed > 0 && !archived) PrimaryButton(stringResource(R.string.loan_record_payment), { actions.record(account) }, Modifier.fillMaxWidth(), icon = Icons.Outlined.Payments)
+        if (paidOff && linked != null && !linked.optBoolean("paused"))
+            PrimaryButton(stringResource(R.string.payoff_confirm_paid_off), { asking = true }, Modifier.fillMaxWidth(), enabled = !confirming, icon = Icons.Outlined.CheckCircle)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (owed > 0) SecondaryButton(stringResource(R.string.loan_planner), { actions.plan(account) }, Modifier.weight(1f), icon = RisingChart)
             SecondaryButton(stringResource(R.string.loan_details), { actions.details(account) }, Modifier.weight(1f), icon = Icons.Outlined.Edit)
         }
-        Text(plan.error ?: stringResource(charges), style = MaterialTheme.typography.bodySmall, color = if (plan.error != null) ur.warning else ur.muted)
-        if (!loanType) Text(stringResource(R.string.loan_not_loan_type, accountTypes().firstOrNull { it.first == type }?.second?.lowercase() ?: type),
+        // What needs a look comes after the actions, so a long list never pushes them off the screen.
+        if (quote != null) LoanIssues(quote, budget, vm)
+        (problem ?: stringResource(charges)).let { Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall, color = if (problem != null) ur.warning else ur.muted) }
+        if (!loanType && view != null) Text(stringResource(R.string.loan_not_loan_type, accountTypes().firstOrNull { it.first == type }?.second?.lowercase() ?: type),
             style = MaterialTheme.typography.bodySmall, color = ur.muted)
     }
+    if (asking) AlertDialog(onDismissRequest = { asking = false },
+        title = { Text(stringResource(R.string.payoff_confirm_title, account.text("name"))) },
+        text = { Text(stringResource(R.string.payoff_confirm_detail)) },
+        confirmButton = { TextButton({ asking = false; confirm() }) { Text(stringResource(R.string.payoff_confirm_paid_off), color = ur.accent) } },
+        dismissButton = { TextButton({ asking = false }) { Text(stringResource(R.string.common_cancel)) } })
 }
 
 /** A debt with no loan details yet: what they'd show, and a way to add them. */
@@ -177,40 +163,58 @@ private fun LoanPrompt(modifier: Modifier, add: () -> Unit) {
  * payment as the category's target. `close` closes the sheet before an action opens elsewhere.
  */
 @Composable
-internal fun CategoryLoans(category: JSONObject, budget: JSONObject, summary: JSONObject?, vm: BudgetViewModel, close: () -> Unit) {
+internal fun CategoryLoans(category: JSONObject, budget: JSONObject, summary: JSONObject?, month: String, vm: BudgetViewModel, close: () -> Unit) {
     val id = category.text("id")
     val loans = remember(budget, id) {
         budget.rows("loans").mapNotNull { terms -> if (terms.text("categoryId") != id) null else budget.row("accounts", terms.text("accountId"))?.let { terms to it } }
     }
-    loans.forEach { (terms, account) -> key(account.text("id")) { CategoryLoan(category, terms, account, budget, summary, vm, close) } }
+    loans.forEach { (terms, account) -> key(account.text("id")) { CategoryLoan(category, terms, account, budget, summary, month, vm, close) } }
 }
 
 @Composable
-private fun CategoryLoan(category: JSONObject, terms: JSONObject, account: JSONObject, budget: JSONObject, summary: JSONObject?, vm: BudgetViewModel, close: () -> Unit) {
+private fun CategoryLoan(category: JSONObject, terms: JSONObject, account: JSONObject, budget: JSONObject, summary: JSONObject?, month: String, vm: BudgetViewModel, close: () -> Unit) {
     val actions = LocalLoanActions.current
     val toast = LocalToast.current
     val currency = budget.text("currency")
     val accountId = account.text("id")
     val balance = remember(summary, accountId) { summary?.rows("accounts")?.firstOrNull { it.text("id") == accountId }?.optLong("balance") } ?: account.optLong("openingBalance")
-    val owed = maxOf(0L, -balance)
-    val plan = rememberLoanPlan(vm, budget, accountId, owed, terms)
+    val page = rememberLoanQuote(vm, budget, accountId)
+    val quote = page.value
+    val owed = LoanQuote.owed(quote, balance)
+    val plan = LoanQuote.plan(budget, accountId)
     val payment = terms.optLong("monthlyPayment")
-    val targeted = category.optLong("target") == payment && category.optJSONObject("goal")?.text("goal_type") == "DEBT"
-    // A monthly debt payment target, as an imported one is saved.
+    // A monthly debt payment target of the loan's payment (the engine's `setTarget` with `loanPayment`):
+    // a new one starts in the month shown, and one that replaces a target keeps that target's changes
+    // from later months.
     fun useAsTarget() = withCurrentBudget(budget, vm) {
-        val existing = category.optJSONObject("goal")?.takeIf { it.text("goal_type") == "DEBT" }
-        val goal = (existing?.copyJson() ?: JSONObject().put("goal_creation_month", "${YearMonth.now()}-01"))
-            .put("goal_type", "DEBT").put("goal_needs_whole_amount", JSONObject.NULL).put("goal_target", Math.multiplyExact(payment, 10L))
-        vm.upsert("categories", category.copyJson().put("target", payment).put("goal", goal))
-        toast(Words[R.string.loan_target_set, category.text("name"), money(payment, currency), account.text("name")], true)
+        val said = Words[R.string.loan_target_set, category.text("name"), money(payment, currency), account.text("name")]
+        // Said once it's saved, so its Undo is this change's.
+        vm.runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "setTarget").put("categoryId", category.text("id"))
+            .put("loanPayment", JSONObject().put("accountId", accountId).put("month", month)))) { toast(said, true) }
     }
     Text(stringResource(R.string.loan_pays, account.text("name")), Modifier.padding(start = Gutter + 4.dp, end = Gutter, top = 16.dp, bottom = 6.dp),
         style = MaterialTheme.typography.titleSmall, color = ur.text)
     ListCard(Modifier.padding(horizontal = Gutter)) {
-        ListRow(stringResource(R.string.loan_still_owed), value = money(owed, currency), divider = true)
-        ListRow(stringResource(R.string.loan_paid_off), value = payoffText(owed, plan), divider = true)
-        ListRow(stringResource(R.string.loan_monthly_payment), value = money(payment, currency), divider = !targeted)
-        if (!targeted) ListRow(stringResource(R.string.loan_use_as_target), titleColor = ur.accent, icon = Icons.Outlined.TrackChanges, onClick = ::useAsTarget, chevron = false)
+        ListRow(stringResource(R.string.loan_still_owed), subtitle = LoanQuote.owedIncludes(quote, currency), value = money(maxOf(0L, owed), currency), divider = true)
+        ListRow(stringResource(R.string.loan_paid_off), value = LoanQuote.payoff(quote), divider = true)
+        // A linked goal's target is the plan, and so is a saved plan's: edit the plan, never replace it with a payment target.
+        val linked = category.optJSONObject("goal")?.text("goal_type") == "LOAN" || plan != null
+        // Whether the payment can be the target is the engine's (loanSummary's `offersPaymentTarget`): a
+        // payment above zero, no plan, and not already this payment's debt target.
+        val offer = quote?.optBoolean("offersPaymentTarget") == true
+        val open = actions?.setup ?: actions?.plan
+        val planRow = open != null && owed > 0
+        ListRow(stringResource(R.string.loan_monthly_payment), value = money(LoanQuote.payment(quote, terms, plan), currency), divider = planRow || offer)
+        val due = quote?.optJSONObject("firstOpen")
+        if (quote != null && quote.text("basis") == "plan" && due != null) {
+            val standing = LoanQuote.installment(due, currency) + (LoanQuote.funding(quote, currency)?.let { " $it" } ?: "")
+            Text(standing, Modifier.padding(horizontal = 16.dp, vertical = 8.dp).spokenAmounts(standing), style = MaterialTheme.typography.bodySmall,
+                color = if (due.optBoolean("overdue")) ur.warning else ur.muted)
+        }
+        // The plan's own symbol, apart from the target rows' (Use as target).
+        if (planRow) ListRow(stringResource(if (linked) R.string.target_edit_plan else R.string.payoff_set_up_plan), titleColor = ur.accent, icon = Icons.Outlined.EventRepeat,
+            onClick = { close(); open!!(account) }, chevron = false, divider = offer)
+        if (offer) ListRow(stringResource(R.string.loan_use_as_target), titleColor = ur.accent, icon = Icons.Outlined.TrackChanges, onClick = ::useAsTarget, chevron = false)
     }
     if (actions != null && owed > 0) Row(Modifier.fillMaxWidth().padding(horizontal = Gutter).padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         if (!account.optBoolean("archived")) PrimaryButton(stringResource(R.string.loan_record_payment), { close(); actions.record(account) }, Modifier.weight(1f))
@@ -247,8 +251,11 @@ internal fun PickerField(label: String, value: String?, placeholder: String, onC
 
 /**
  * Recording a loan payment (LoanPayment.tsx): a transfer from a budget account to the loan,
- * spending its payment category, with the saved loan details. The month's interest and fees go
- * onto the loan with its first payment that month (loans.rs's record).
+ * spending its payment category, through loan_writes.rs's loanRecordPayment with brief 01's review.
+ * A planned loan (brief 06) shows the engine's preview of which installment it pays, what it counts
+ * toward, and any interest and fees paid with it as their own line; the category is this payment's
+ * only. Without a plan, the month's interest and fees go onto the loan with its first payment that
+ * month, and a category chosen here becomes the loan's when it had none, as before.
  */
 @Composable
 internal fun LoanPaymentSheet(loan: JSONObject, terms: JSONObject, budget: JSONObject, summary: JSONObject?, vm: BudgetViewModel, close: () -> Unit) {
@@ -259,22 +266,49 @@ internal fun LoanPaymentSheet(loan: JSONObject, terms: JSONObject, budget: JSONO
     // Stable across a retry, so a save that failed late records one payment, not two.
     val paymentId = remember { UUID.randomUUID().toString() }
     val balances = remember(summary) { summary?.rows("accounts")?.associate { it.text("id") to it.optLong("balance") }.orEmpty() }
-    val sources = remember(budget) { budget.rows("accounts").filter { it.text("kind") == "cash" && !it.optBoolean("archived") && AccountTypes.onBudget(it) } }
-    val sourceChoices = remember(sources, balances) { sources.map { it.text("id") to "${it.text("name")} (${money(balances[it.text("id")] ?: 0L, currency)})" } }
+    val view = rememberAccountView(vm, budget)
+    // Where it can be paid from: the engine's paymentSource (open, cash and in the budget).
+    val sources = remember(budget, view) { budget.rows("accounts").filter { view?.get(it.text("id"))?.paymentSource == true } }
+    val sourceChoices = remember(sources, balances, AmountPrivacy.hidden) { sources.map { it.text("id") to "${it.text("name")} (${money(balances[it.text("id")] ?: 0L, currency)})" } }
     val categoryNames = remember(budget) { budget.rows("categories").associate { it.text("id") to it.text("name") } }
     var from by remember { mutableStateOf("") }
-    LaunchedEffect(Unit) {
-        val chosen = withContext(Dispatchers.Default) { defaultLoanSource(openedBudget, loanId, sources, balances) }
-        if (from.isBlank()) from = chosen
-    }
-    val pad = rememberPad(terms.optLong("monthlyPayment"))
+    // The payment as the loan's card says it: a payoff plan's when there is one (LoanQuote.payment).
+    val plan = remember(budget, loanId) { LoanQuote.plan(budget, loanId) }
+    val pad = rememberPad(LoanQuote.payment(null, terms, plan))
     var keypad by remember { mutableStateOf(false) }
     var date by remember { mutableStateOf(LocalDate.now().toString()) }
     var category by remember { mutableStateOf(terms.text("categoryId").takeIf { it in categoryNames }.orEmpty()) }
     var picking by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    val owed = maxOf(0L, -(balances[loanId] ?: loan.optLong("openingBalance")))
-    val mortgage = AccountTypes.infer(loan, balances[loanId] ?: loan.optLong("openingBalance")) == "mortgage"
+    val planned = plan != null
+    var match by remember { mutableStateOf("") }
+    var costText by remember { mutableStateOf("") }
+    var component by remember { mutableStateOf("interest") }
+    val cost = if (costText.isBlank()) 0L else runCatching { amountValue(costText) }.getOrNull()
+    val today = rememberLoanDay()
+    // A payment dated ahead goes to the next installment with no choices: a matched or itemized
+    // payment is entered when it's paid (loan_writes.rs).
+    val ahead = date > today
+    // Every loan's, so "Owed on the loan" is the figure the header shows (A6-F8).
+    val quote = rememberLoanQuote(vm, budget, loanId).value
+    // The account it starts on is the quote's (`defaultSource`), ranked as a card payment's: the one
+    // that paid this loan last, else checking, then anything but savings, then the most in it.
+    val startsOn = quote?.text("defaultSource")?.ifEmpty { null }
+    LaunchedEffect(startsOn) { if (from.isBlank() && startsOn != null) from = startsOn }
+    // The engine's preview of this payment, for a planned loan without costs split out.
+    val shown = pad.cents ?: 0L
+    // L03: once the month's installment is paid, a payment is extra principal unless the person
+    // picks the next installment here (loanRecordPayment's `match`).
+    val nextDue = quote?.optJSONObject("firstOpen")?.text("dueDate")?.ifEmpty { null }?.takeIf { planned && !ahead }
+    val counts = LoanQuote.entryMatch(match, nextDue, date)
+    val ask = if (!planned || shown <= 0 || from.isBlank() || (!ahead && cost != 0L)) null
+        else LoanQuote.paymentPreview(LoanQuote.paymentParams(paymentId, loanId, from, shown, date, today, category,
+            match = if (ahead) "" else counts)).toString()
+    val applied = rememberPage(vm, "loanPaymentPreview", loanId to ask, budget, ask) {
+        if (ask == null) null else { delay(150); vm.await("loanPaymentPreview", JSONObject(ask)).getOrThrow() }
+    }.let { if (it.current) it.value else null }
+    val owed = maxOf(0L, LoanQuote.owed(quote, balances[loanId] ?: loan.optLong("openingBalance")))
+    val mortgage = view?.get(loanId)?.type == "mortgage"
     val note = when {
         terms.optLong("monthlyFees") <= 0 -> R.string.loan_payment_note_interest
         mortgage -> R.string.loan_payment_note_escrow
@@ -288,13 +322,16 @@ internal fun LoanPaymentSheet(loan: JSONObject, terms: JSONObject, budget: JSONO
             require(amount > 0) { Words[R.string.loan_payment_amount_required] }
             require(category.isNotBlank()) { Words[R.string.loan_category_required] }
             LocalDate.parse(date)
-            // A category chosen here becomes the loan's payment category when it had none.
-            val missing = terms.text("categoryId") !in categoryNames
+            val chooses = planned && !ahead
+            val costs = (if (chooses) cost else 0L) ?: error(Words[R.string.loan_amounts_format])
+            require(costs in 0 until amount) { Words[R.string.payoff_costs_less] }
+            // Without a plan, a category chosen here becomes the loan's payment category when it
+            // had none (`relink`, which the engine applies only then); a plan's is never relinked by one payment.
             val name = loan.text("name")
-            vm.recordLoanPayment(JSONObject().put("terms", terms.copyJson().put("categoryId", category)).put("from", from)
-                .put("amount", amount).put("date", date).put("id", paymentId), saveCategory = missing) {
+            vm.runCommand("loanRecordPayment", LoanQuote.paymentParams(paymentId, loanId, from, amount, date, today, category,
+                if (chooses) counts else "", costs, component).put("relink", true)) {
                 close()
-                toast(if (date > LocalDate.now().toString()) Words[R.string.loan_paid_toast_date, money(amount, currency), name, Money.date(date)]
+                toast(if (date > today) Words[R.string.loan_paid_toast_date, money(amount, currency), name, Money.date(date)]
                     else Words[R.string.loan_paid_toast, money(amount, currency), name], true)
             }
         }.onFailure { error = it.message }
@@ -304,17 +341,59 @@ internal fun LoanPaymentSheet(loan: JSONObject, terms: JSONObject, budget: JSONO
         SheetHeader(stringResource(R.string.loan_pay_title, loan.text("name")), close, stringResource(R.string.loan_pay_amount, money(pad.cents ?: 0L, currency)), save, enabled = sources.isNotEmpty() && (pad.cents ?: 0L) > 0)
         Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Row { Figure(stringResource(R.string.loan_owed_on_loan), money(owed, currency), Modifier.weight(1f)); Figure(stringResource(R.string.loan_monthly_payment), money(terms.optLong("monthlyPayment"), currency), Modifier.weight(1f)) }
+            Row { Figure(stringResource(R.string.loan_owed_on_loan), money(owed, currency), Modifier.weight(1f)); Figure(stringResource(R.string.loan_monthly_payment), money(LoanQuote.payment(quote, terms, plan), currency), Modifier.weight(1f)) }
+            LoanQuote.owedIncludes(quote, currency)?.let { Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall, color = ur.muted) }
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(if (keypad) ur.accentSoft else ur.surface2)
                 .clickable(onClickLabel = stringResource(R.string.amount_edit)) { keypad = true; pad.fresh = true }.padding(vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 PadAmount(pad, currency)
                 Text(if (keypad) stringResource(R.string.amount_type) else stringResource(R.string.amount_tap_to_change), color = ur.muted, style = MaterialTheme.typography.bodySmall)
             }
-            if (sources.isEmpty()) Notice(stringResource(R.string.loan_needs_cash_account), tone = "info")
+            if (sources.isEmpty()) { if (view != null) Notice(stringResource(R.string.loan_needs_cash_account), tone = "info") }
             else Choice(stringResource(R.string.date_from), from, sourceChoices) { from = it }
             DateField(date, { date = it })
             PickerField(stringResource(R.string.category_label), categoryNames[category], stringResource(R.string.loan_payment_category_hint), { keypad = false; picking = true })
-            Text(stringResource(note, sources.firstOrNull { it.text("id") == from }?.text("name") ?: stringResource(R.string.loan_account_you_choose), loan.text("name")),
+            if (planned) {
+                // A late installment in the warning colour, as the loan's card says it.
+                quote?.optJSONObject("firstOpen")?.let { open -> LoanQuote.installment(open, currency).let { standing ->
+                    Text(standing, Modifier.spokenAmounts(standing), style = MaterialTheme.typography.bodySmall, color = if (open.optBoolean("overdue")) ur.warning else ur.text2) } }
+                if (ahead) Text(stringResource(R.string.payoff_dated_ahead), style = MaterialTheme.typography.bodySmall, color = ur.muted)
+                else {
+                    val first = if (nextDue != null && LoanQuote.early(nextDue, date)) nextDue to stringResource(R.string.payoff_next_installment_on, Money.date(nextDue))
+                        else "" to stringResource(R.string.payoff_next_installment)
+                    Choice(stringResource(R.string.payoff_counts_toward), counts, listOf(first, "principal" to stringResource(R.string.payoff_extra_principal))) { match = it }
+                    Field(costText, { costText = it }, stringResource(R.string.payoff_of_which_costs, currency), numeric = true, ltr = true)
+                    if (cost == null) FormError(stringResource(R.string.loan_amounts_format))
+                }
+                if (!ahead && (cost ?: 0L) > 0) Choice(stringResource(R.string.payoff_charge_type), component, listOf("interest" to stringResource(R.string.loan_interest),
+                    "fees" to stringResource(R.string.loan_fee_fees), "escrow" to stringResource(R.string.loan_fee_escrow))) { component = it }
+                applied?.optJSONObject("payment")?.let { payment ->
+                    val lines = payment.optJSONObject("applied")
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        lines?.optJSONObject("installments")?.let { due -> due.keys().asSequence().sorted().forEach { day ->
+                            val pair = due.optJSONArray(day)
+                            val required = pair?.optLong(0) ?: 0L
+                            val extra = pair?.optLong(1) ?: 0L
+                            val line = if (extra > 0) stringResource(R.string.payoff_applied_extra, money(required, currency), Money.date(day), money(extra, currency))
+                                else stringResource(R.string.payoff_applied, money(required, currency), Money.date(day))
+                            Text(line, Modifier.spokenAmounts(line), style = MaterialTheme.typography.bodySmall, color = ur.text)
+                        } }
+                        if ((lines?.optLong("principal") ?: 0L) > 0) stringResource(R.string.payoff_applied_principal, money(lines!!.optLong("principal"), currency)).let {
+                            Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall, color = ur.text)
+                        }
+                        // A6-F8: what it brings with it, so "Owed after" follows from "Owed on the loan".
+                        LoanQuote.chargesAdded(payment, currency)?.let { Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall, color = ur.text) }
+                        stringResource(R.string.payoff_owed_after, money(maxOf(0L, applied.optLong("owed")), currency)).let {
+                            Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall, color = ur.text)
+                        }
+                        payment.rows("reviews").forEach { Text(LoanQuote.review(it), style = MaterialTheme.typography.bodySmall, color = ur.warning) }
+                    }
+                }
+                if (!ahead && (cost ?: 0L) > 0) stringResource(R.string.payoff_costs_line, money(cost!!, currency)).let {
+                    Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall, color = ur.muted)
+                }
+            }
+            Text(if (planned) stringResource(R.string.payoff_category_this_payment)
+                else stringResource(note, sources.firstOrNull { it.text("id") == from }?.text("name") ?: stringResource(R.string.loan_account_you_choose), loan.text("name")),
                 style = MaterialTheme.typography.bodySmall, color = ur.muted)
             FormError(error)
         }

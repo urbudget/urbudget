@@ -37,6 +37,7 @@ const learnContent: Learn = {
     stops: STOPS[page].map(([id, text]) => ({ id, text })),
   })),
   tasks: [],
+  pageHelp: [],
 };
 
 vi.mock("./bridge", async (original) => {
@@ -48,7 +49,7 @@ import { TargetEditor } from "./TargetEditor";
 import { FORM_SETTLE_MS, Tour } from "./GuideTour";
 import { formStops, GuideActionsContext, guideList, inPageOrder, practice, type GuideActions, type Learn } from "./guideState";
 import { setPref } from "./prefs";
-import { demoBudget } from "./demo";
+import { demoBudget } from "./demo.fixture";
 import type { Category, Transaction } from "./types";
 
 const text = (form: keyof typeof STOPS, id: string) => STOPS[form].find(([s]) => s === id)![1];
@@ -143,7 +144,7 @@ it("leaves out the stops whose field isn't on the form, or isn't showing", async
 
 it("the account form's tour has net worth only for a tracking account", async () => {
   laidOut();
-  render(withActions(<AccountForm close={vi.fn()} save={vi.fn()} />));
+  render(withActions(<AccountForm budget={demoBudget()} close={vi.fn()} save={vi.fn()} />));
   await startTour(TITLES.account);
   expect(walk(TITLES.account)).toEqual(["type", "balance"].map((id) => text("account", id)));
   fireEvent.change(screen.getByRole("combobox", { name: "Account type" }), { target: { value: "investment" } });
@@ -155,7 +156,7 @@ it("the target editor's tour follows what the target is", async () => {
   laidOut();
   const groceries: Category = { id: "groceries", name: "Groceries", group: "Essentials", target: 0 };
   const editor = (goal?: Record<string, unknown>) =>
-    withActions(<TargetEditor category={{ ...groceries, goal }} edit={vi.fn()} open onOpenChange={vi.fn()} onSaved={vi.fn()} />);
+    withActions(<TargetEditor category={{ ...groceries, goal }} budget={{ ...demoBudget(), categories: [{ ...groceries, goal }] }} transform={vi.fn(async () => {})} open onOpenChange={vi.fn()} onSaved={vi.fn()} />);
   // A new one sets aside each month, due on a day of it.
   const view = render(editor());
   await startTour(TITLES.target);
@@ -211,7 +212,7 @@ it("starts by itself once, the first time the guide opens the form", async () =>
   await settled();
   expect(screen.queryByRole("dialog", { name: TITLES.transaction })).toBeNull();
   // Each form has its own first time.
-  render(withActions(<AccountForm guided close={vi.fn()} save={vi.fn()} />));
+  render(withActions(<AccountForm budget={demoBudget()} guided close={vi.fn()} save={vi.fn()} />));
   expect(await screen.findByRole("dialog", { name: TITLES.account }, { timeout: 2000 })).toBeTruthy();
 });
 
@@ -234,12 +235,12 @@ it("starts by itself in the practice budget, however the form was opened", async
   laidOut();
   practice.remember("practice-1", "mine");
   const groceries: Category = { id: "groceries", name: "Groceries", group: "Essentials", target: 0 };
-  render(withActions(<TargetEditor category={groceries} edit={vi.fn()} open onOpenChange={vi.fn()} onSaved={vi.fn()} />, actions({ budgetId: "practice-1" })));
+  render(withActions(<TargetEditor category={groceries} budget={{ ...demoBudget(), categories: [groceries] }} transform={vi.fn(async () => {})} open onOpenChange={vi.fn()} onSaved={vi.fn()} />, actions({ budgetId: "practice-1" })));
   expect(await screen.findByRole("dialog", { name: TITLES.target }, { timeout: 2000 })).toBeTruthy();
   expect(guideList("forms")).toEqual(["target"]);
   cleanup();
   // Not in another budget while a practice budget exists.
-  render(withActions(<AccountForm close={vi.fn()} save={vi.fn()} />, actions({ budgetId: "mine" })));
+  render(withActions(<AccountForm budget={demoBudget()} close={vi.fn()} save={vi.fn()} />, actions({ budgetId: "mine" })));
   await settled();
   expect(screen.queryByRole("dialog", { name: TITLES.account })).toBeNull();
 });

@@ -5,13 +5,16 @@ import BackgroundTasks
 import Network
 
 /// Encrypted sync while the app is open, as Android's MainActivity runs it: shortly after each
-/// change, when the app comes to the foreground, and every thirty seconds. One attempt at a time; only
-/// when signed in (locked v2 accounts still reconcile the catalog); targeted revisions refresh the open budget.
+/// change, when the app comes to the foreground, and every thirty seconds. One attempt at a time;
+/// only when signed in (a locked account still reconciles the catalog, and a pass for an account
+/// still on protocol 1 syncs nothing and says why, or syncs once it was moved on another
+/// device); targeted revisions refresh the open budget.
 @MainActor @Observable
 final class SyncCoordinator {
     /// The latest account and sync status (`cloud_status`), for badges and the sync screen.
     private(set) var status: JSON?
-    private(set) var syncing = false
+    private let passes = SyncPasses()
+    var syncing: Bool { passes.running }
     /// Set once a sync has lasted a moment, and cleared as it ends. Most passes are over in a
     /// fraction of a second, every thirty while the app is open: a status line or spinner that
     /// showed each of them would blink on its own every half minute.
@@ -22,12 +25,11 @@ final class SyncCoordinator {
     var scannedLink: String?
 
     @ObservationIgnored private weak var store: BudgetStore?
-    @ObservationIgnored private var soon: Task<Void, Never>?
+    @ObservationIgnored private var listener: Task<Void, Never>?
     @ObservationIgnored private var periodic: Task<Void, Never>?
     @ObservationIgnored private var monitor: NWPathMonitor?
     @ObservationIgnored private var background: Task<Void, Never>?
     @ObservationIgnored private var backgroundID: UIBackgroundTaskIdentifier = .invalid
-    @ObservationIgnored private var batchStarted: Date?
     @ObservationIgnored private var consumedReport: JSON?
     @ObservationIgnored private var lastAttempt = Date.distantPast
     private var isV2: Bool { status?["sync"]["protocol"].int == 2 }
@@ -37,14 +39,23 @@ final class SyncCoordinator {
 
     func attach(_ store: BudgetStore) {
         self.store = store
-        store.onChange = { [weak self] in self?.syncSoon() }
+        store.onChange = { [weak self] in
+            // A sync reload also changes the displayed revision: what waits to upload is what
+            // the library says is pending. The commit itself wakes the engine's sync.
+            guard let self, self.isV2 else { return }
+            self.pending = true
+            Task { [weak self] in
+                guard let list = try? await self?.store?.service("library_snapshot") else { return }
+                self?.pending = list.rows("entries").contains { $0.flag("pending") }
+            }
+        }
     }
 
     var signedIn: Bool { !(status?.text("email").isEmpty ?? true) }
     var unlocked: Bool { status?["sync"]["unlocked"].bool ?? false }
     /// The last sync attempt's report, if any.
     var lastReport: JSON? { status?["sync"]["last"].isObject == true ? status?["sync"]["last"] : nil }
-    var conflicts: Int { lastReport?.rows("budgets").count { ["conflict", "error", "update_app", "recovery", "subscription_required", "deletion_conflict"].contains($0.text("state")) } ?? 0 }
+    var conflicts: Int { lastReport?.rows("budgets").count { ["error", "update_app", "recovery", "subscription_required"].contains($0.text("state")) } ?? 0 }
     /// Where sync stands, in the order the app says it.
     enum Standing { case paused, syncing, attention, idle, offline, waiting, onDevice, synced }
 
@@ -56,7 +67,7 @@ final class SyncCoordinator {
         if !unlocked && (enabled || report != nil) { return .paused }
         if syncing { return .syncing }
         let states = report?.rows("budgets").map { $0.text("state") } ?? []
-        if states.contains(where: { ["conflict", "error", "update_app", "recovery", "subscription_required", "deletion_conflict"].contains($0) }) { return .attention }
+        if states.contains(where: { ["error", "update_app", "recovery", "subscription_required"].contains($0) }) { return .attention }
         guard let report else { return .idle }
         if report.text("state") == "offline" { return .offline }
         if report.text("state") == "waiting" || states.contains("queued") { return .waiting }
@@ -108,37 +119,62 @@ final class SyncCoordinator {
         }
     }
 
-    /// The app is in the foreground: sync now and then every minute until it leaves.
+    // A bounded native wait never occupies the main actor or the edit queue.
+    private nonisolated static func nextWake() async -> Bool? {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                let result = try? NativeCore.service("sync_wait")
+                continuation.resume(returning: result?.flag("wake"))
+            }
+        }
+    }
+
+    /// Foreground notifications and a separate repair timer share the same sync entry point.
     func start() {
         guard periodic == nil else { return }
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { [weak self] path in
             if path.status == .satisfied { Task { @MainActor in
-                guard let self, Date().timeIntervalSince(self.lastAttempt) >= (self.isV2 ? 5 : 60) else { return }
+                guard let self, Date().timeIntervalSince(self.lastAttempt) >= 5 else { return }
                 await self.syncAutomatically()
             } }
         }
         monitor.start(queue: DispatchQueue(label: "app.urbudget.sync-connectivity"))
         self.monitor = monitor
+        listener = Task { [weak self] in
+            while !Task.isCancelled {
+                if Self.automatic, self?.isV2 == true, self?.signedIn == true {
+                    guard let due = await Self.nextWake() else {
+                        // Only bridge errors retry here. A normal timeout re-enters the wait immediately.
+                        try? await Task.sleep(for: .seconds(2))
+                        continue
+                    }
+                    if due, !Task.isCancelled, Self.automatic { await self?.syncAutomatically() }
+                } else {
+                    try? await Task.sleep(for: .seconds(1))
+                }
+            }
+        }
         periodic = Task { [weak self] in
             while !Task.isCancelled {
                 await self?.syncAutomatically()
-                try? await Task.sleep(for: .seconds(self?.isV2 == true ? 30 : 300))
+                try? await Task.sleep(for: .seconds(30))
             }
         }
     }
 
     func stop() {
+        listener?.cancel()
+        listener = nil
+        Task { [weak self] in _ = try? await self?.store?.service("sync_stop_wait") }
         periodic?.cancel()
         periodic = nil
-        soon?.cancel()
-        soon = nil
-        batchStarted = nil
         monitor?.cancel()
         monitor = nil
     }
 
-    /// The OS may end this grant at any time. Pending native work survives the process.
+    /// Keeps the app running until the pass under way, and one more for what still waits, are
+    /// over. The OS may end this grant at any time. Pending native work survives the process.
     func enterBackground() {
         stop()
         SyncBackground.schedule(eligible: syncBackgroundEligible(status ?? [:]))
@@ -147,9 +183,15 @@ final class SyncCoordinator {
             self?.finishBackground()
         }
         background = Task { [weak self] in
-            await self?.syncAutomatically()
+            await self?.finishPasses()
+            // Ended early, by the OS: that gave the grant back, and there may be a new one by now.
+            guard !Task.isCancelled else { return }
             self?.finishBackground()
         }
+    }
+
+    private func finishPasses() async {
+        await passes.finish(pending: { pending }, sync: { await syncAutomatically() })
     }
 
     private func finishBackground() {
@@ -161,35 +203,25 @@ final class SyncCoordinator {
         }
     }
 
-    /// A change was saved: sync a few seconds later, once edits settle.
+    /// A library change was saved (it can be metadata only): the engine's sync hears of it.
+    /// Ordinary saves signal inside SQLite.
     func syncSoon() {
+        guard isV2 else { return }
         pending = true
-        // The background refresh is asked for as the app is left (`enterBackground`), not here:
-        // asking the system on every saved edit held up the frame that shows the edit.
-        if batchStarted == nil { batchStarted = Date() }
-        let wait = max(0, min(isV2 ? 2 : 8, 15 - Date().timeIntervalSince(batchStarted!)))
-        soon?.cancel()
-        soon = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(wait))
-            if !Task.isCancelled {
-                self?.batchStarted = nil
-                await self?.syncAutomatically()
-            }
-        }
+        Task { [weak self] in _ = try? await self?.store?.service("sync_signal") }
     }
 
     func syncAutomatically() async {
-        guard Self.automatic else { await refreshStatus(); return }
         await refreshStatus()
-        guard syncCanReconcile(status ?? [:]) else { return }
-        _ = try? await syncNow()
+        guard Self.automatic, signedIn else { return }
+        _ = try? await syncNow(automatic: true)
     }
 
     /// One sync of every tracked budget. Returns the report; the open budget reloads if it changed.
     @discardableResult
-    func syncNow() async throws -> JSON {
+    func syncNow(automatic: Bool = false) async throws -> JSON {
         guard let store, !syncing else { return lastReport ?? [:] }
-        syncing = true
+        passes.begin()
         lastAttempt = Date()
         let shows = Task { [weak self] in
             guard (try? await Task.sleep(for: .milliseconds(600))) != nil, let self, self.syncing else { return }
@@ -197,11 +229,11 @@ final class SyncCoordinator {
         }
         defer {
             shows.cancel()
-            syncing = false
             showsSyncing = false
+            passes.end()
         }
         let report: JSON
-        do { report = try await store.service("sync_now") }
+        do { report = try await store.service("sync_now", ["automatic": .bool(automatic)]) }
         catch { await refreshStatus(); throw error }
         let library = try await store.service("library_snapshot")
         consumedReport = report
@@ -211,6 +243,32 @@ final class SyncCoordinator {
     }
 }
 
+/// Whether a sync pass is running, and a way to wait for it: a pass asked for meanwhile doesn't
+/// start (`SyncCoordinator.syncNow`), so its caller learns nothing of when the running one is over.
+@MainActor @Observable
+final class SyncPasses {
+    private(set) var running = false
+    @ObservationIgnored private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    func begin() { running = true }
+
+    func end() {
+        running = false
+        let waited = waiting
+        waiting = []
+        waited.forEach { $0.resume() }
+    }
+
+    /// The last work before the app is suspended. With no pass running, one pass. Otherwise the
+    /// running pass to its end, then another only if something still waits to upload.
+    func finish(pending: () -> Bool, sync: () async -> Void) async {
+        if running {
+            while running { await withCheckedContinuation { waiting.append($0) } }
+            guard pending(), !Task.isCancelled else { return }
+        }
+        await sync()
+    }
+}
 
 /// Registered at launch, so a system wake can reconcile the account without a visible editor.
 @MainActor
@@ -241,7 +299,7 @@ enum SyncBackground {
                     try NativeCore.initialize(directory: BudgetRepository.directory())
                     let status = try NativeCore.service("cloud_status")
                     guard syncBackgroundEligible(status) else { return (true, false) }
-                    let report = try NativeCore.service("sync_now")
+                    let report = try NativeCore.service("sync_now", ["automatic": true])
                     // The widgets draw what sync brought.
                     WidgetSync.refreshInBackground()
                     return (report.text("state") == "ok", true)
@@ -283,10 +341,6 @@ func syncInvalidatesActive(_ report: JSON, library: JSON, identity: String?, rev
     return report.rows("changedBudgets").contains { $0.text("id") == id && ($0.text("revision").isEmpty || $0.text("revision") != revision) }
 }
 
-func syncCanReconcile(_ status: JSON) -> Bool {
-    !status.text("email").isEmpty && (status["sync"]["protocol"].int == 2 || status["sync"]["unlocked"].bool)
-}
-
 func syncBackgroundEligible(_ status: JSON) -> Bool {
-    syncCanReconcile(status) && status["sync"]["protocol"].int == 2 && status["sync"].flag("enabled")
+    !status.text("email").isEmpty && status["sync"]["protocol"].int == 2 && status["sync"].flag("enabled")
 }

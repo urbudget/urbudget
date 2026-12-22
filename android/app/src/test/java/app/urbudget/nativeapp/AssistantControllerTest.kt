@@ -414,16 +414,19 @@ class AssistantControllerTest {
             val calls = mutableListOf<String>()
             val revisions = mutableListOf<JSONObject>()
             var reads = 0
-            var saves = 0
             var changed = 0
+            val sentAt = mutableListOf<String>()
+            val bases = mutableListOf<String?>()
             var card = card("p1", "proposed", "apply", "askChanges", "discard")
-            val controller = controller(store, saved = { saves++ }) { method, params ->
+            val controller = controller(store) { method, params ->
                 when (method) {
                     "assistant_status" -> JSONObject().put("provider", "chatgpt").put("ready", true)
                     "assistant_thread" -> { reads++; conversation(card).apply { if (card.getString("status") == "applied") put("undoable", "p1") } }
                     "assistant_revise" -> { calls += "revise"; revisions += params.getJSONObject("revision"); card = JSONObject(card.toString()).put("choices", params.getJSONObject("revision")); card }
+                    "database_status" -> JSONObject().put("token", "t1")
                     "assistant_apply_commit" -> {
                         calls += "apply"
+                        sentAt += params.optString("expectedToken")
                         card = JSONObject(card.toString()).put("status", "applied").put("actions", JSONArray(listOf("undo")))
                         JSONObject().put("patch", JSONObject()).put("proposal", card).put("undoAvailable", true)
                     }
@@ -455,13 +458,16 @@ class AssistantControllerTest {
             // Apply right after a tick sends the tick first, then applies; a second tap while it runs does nothing.
             val four = ProposalChoices.toggle(three, "t:b", skipped = true)
             controller.choose("p1", four)
-            controller.apply("p1") { changed++ }
-            controller.apply("p1") { changed++ }
+            controller.apply("p1") { _, base -> changed++; bases += base }
+            controller.apply("p1") { _, base -> changed++; bases += base }
             assertTrue(controller.state.value.cardBusy("p1") && !controller.state.value.cardBusy("p2"))
             settle { !controller.state.value.cardBusy("p1") && "apply" in calls }
             assertEquals(listOf("revise", "revise", "apply"), calls)
             assertTrue(sameJson(JSONObject("""{"skip":[],"set":[]}"""), revisions.last()))
-            assertEquals(listOf(1, 1), listOf(saves, changed))
+            assertEquals(1, changed)
+            // Saved on the revision it was sent with, or not at all: its reply is an edit's made on that revision.
+            assertEquals(listOf("t1"), sentAt)
+            assertEquals(listOf<String?>("t1"), bases)
             assertEquals("applied", shown().getString("status"))
             // Which card the budget's Undo would take back is the conversation's to say.
             assertEquals("p1", controller.state.value.undoable)
@@ -520,7 +526,7 @@ class AssistantControllerTest {
             assertEquals(1, calls.size)
 
             // Undo asks the core with the budget's token as it is now; the card that comes back is undone.
-            controller.undoProposal("p1") {}; settle { !controller.state.value.cardBusy("p1") }
+            controller.undoProposal("p1") { _, _ -> }; settle { !controller.state.value.cardBusy("p1") }
             assertEquals("undo token-7", calls.last())
             assertEquals("undone", shown().getString("status"))
             // Set aside and put back; a step the core refuses is said in its words.
@@ -553,26 +559,60 @@ class AssistantControllerTest {
         val store = ViewModelStore()
         try {
             val saved = mutableListOf<String>()
-            var said = 0
             var full = false
-            val controller = controller(store, saved = { said++ }) { method, params ->
+            val controller = controller(store) { method, params ->
                 when (method) {
                     "assistant_status" -> JSONObject().put("provider", "chatgpt").put("ready", true)
-                    "assistant_notes_commit" -> { if (full) error("A budget keeps up to 30 notes."); saved += params.getJSONArray("notes").toString(); JSONObject().put("token", "t2") }
+                    "database_status" -> JSONObject().put("token", "t1")
+                    "assistant_notes_commit" -> {
+                        if (full) error("A budget keeps up to 30 notes.")
+                        saved += params.getJSONArray("notes").toString() + " at " + params.getString("expectedToken")
+                        JSONObject().put("patch", JSONObject()).put("token", "t2")
+                    }
                     else -> JSONArray()
                 }
             }
             runCurrent()
             var refreshed = 0
             var done = 0
-            controller.saveNotes(listOf("Rent is due on the 1st", "Careem is transport"), { refreshed++ }) { done++ }; runCurrent()
-            assertEquals(listOf("""["Rent is due on the 1st","Careem is transport"]"""), saved)
-            assertEquals(listOf(1, 1, 1), listOf(said, refreshed, done))
+            var base: String? = null
+            controller.saveNotes(listOf("Rent is due on the 1st", "Careem is transport"), { reply, at -> refreshed++; base = at; assertEquals("t2", reply.getString("token")) }) { done++ }; runCurrent()
+            // Saved on the revision it was sent with: the reply is an edit's made on it.
+            assertEquals(listOf("""["Rent is due on the 1st","Careem is transport"] at t1"""), saved)
+            assertEquals("t1", base)
+            assertEquals(listOf(1, 1), listOf(refreshed, done))
             // The core's limits are the core's to say; nothing is taken as saved.
             full = true
-            controller.saveNotes(listOf("One too many"), { refreshed++ }) { done++ }; runCurrent()
+            controller.saveNotes(listOf("One too many"), { _, _ -> refreshed++ }) { done++ }; runCurrent()
             assertEquals("A budget keeps up to 30 notes.", controller.state.value.error)
-            assertEquals(listOf(1, 1, 1), listOf(said, refreshed, done))
+            assertEquals(listOf(1, 1), listOf(refreshed, done))
+        } finally { store.clear(); Dispatchers.resetMain() }
+    }
+
+    @Test fun aRefusalIsSaidWithoutTheEnginesCode() = runTest {
+        // A2-F5 (Requests 35, 36): the dialog and the panel's line say the sentence after the code.
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            val sentence = "A newer UrBudget changed this budget on another device. Update UrBudget on this device to edit it."
+            var down = false
+            val controller = controller(store) { method, _ ->
+                when (method) {
+                    "assistant_status" -> if (down) error("CONFLICT: The budget changed since it was read.") else JSONObject().put("provider", "chatgpt").put("ready", true)
+                    "database_status" -> JSONObject().put("token", "t1")
+                    "assistant_notes_commit" -> error("UPDATE_REQUIRED: $sentence")
+                    else -> JSONArray()
+                }
+            }
+            runCurrent()
+            controller.saveNotes(listOf("Rent is due on the 1st"), { _, _ -> }); runCurrent()
+            assertEquals(sentence, controller.state.value.error)
+            down = true
+            controller.refresh(); runCurrent()
+            assertEquals("The budget changed since it was read.", controller.state.value.quiet)
+            // A message that only has a colon is the person's own words.
+            controller.showError("Note: rent")
+            assertEquals("Note: rent", controller.state.value.error)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 
@@ -594,9 +634,9 @@ class AssistantControllerTest {
         assertTrue("The controller didn't get there.", done())
     }
 
-    private fun controller(store: ViewModelStore, events: Flow<JSONObject> = emptyFlow(), saved: () -> Unit = {}, service: suspend (String, JSONObject) -> Any?): AssistantController =
+    private fun controller(store: ViewModelStore, events: Flow<JSONObject> = emptyFlow(), service: suspend (String, JSONObject) -> Any?): AssistantController =
         ViewModelProvider(store, object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
-            override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T = AssistantController(service, events, saved, layout = EmptyCoroutineContext) as T
+            override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T = AssistantController(service, events, layout = EmptyCoroutineContext) as T
         })[AssistantController::class.java]
 }

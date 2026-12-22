@@ -16,6 +16,8 @@ struct AssistantImportReview: View {
     @State private var flipSigns = false
     @State private var rows: [BankReviewRow]?
     @State private var summary: BankReviewSummary?
+    /// The file as the import read it: what it marked or left out, besides the rows reviewed.
+    @State private var statement: BankStatement?
     @State private var decisions: [Int: String] = [:]
     /// The budget revision the rows were checked against.
     @State private var previewRevision: String?
@@ -54,6 +56,9 @@ struct AssistantImportReview: View {
                         if summary.allIn && !flipSigns {
                             Notice(text: String(localized: "Every row came out as money in. If these are purchases, the file writes them as positive numbers."),
                                    tone: "attention", icon: "arrow.up.arrow.down", action: String(localized: "Reverse signs")) { flipSigns = true }
+                        }
+                        if let statement, statement.attention > 0 || statement.leftOutCount > 0 {
+                            Notice(text: BankStatementText.notImported(statement), tone: "info", icon: "tablecells")
                         }
                     }
                     BankReviewNotes(summary: summary, undecided: counts.undecided)
@@ -95,26 +100,35 @@ struct AssistantImportReview: View {
         error = nil
         rows = nil
         summary = nil
+        statement = nil
         decisions = [:]
         let revision = store.revision
-        let params: JSON = ["accountId": .string(account), "content": .string(request.file.text("csv")), "format": "csv",
-                            "dateFormat": "ymd", "flipSigns": .bool(flipSigns)]
+        let content = request.file.text("csv")
         do {
-            let result = try await store.query("bankPreview", params)
+            // Read as a bank file's import reads one (bankSession, then bankImportPreview): a line
+            // that doesn't read is marked, and the others still come in.
+            var session = try await store.query("bankSession", ["accountId": .string(account), "content": .string(content),
+                                                                 "sessionId": .string(UUID().uuidString.lowercased()), "budgetId": "", "prepared": true])
+            session["structure"]["flipSigns"] = .bool(flipSigns)
+            let result = try await store.query("bankImportPreview", ["accountId": .string(account), "content": .string(content),
+                                                                     "session": session, "problemsOnly": true])
             try Task.checkCancellation()
-            let prepared = try await Task.detached(priority: .userInitiated) { () throws -> [BankReviewRow] in
-                try BankReview.prepare(rows: result.rows("items"), budget: budget, allowIdlessDuplicate: true, candidateSets: result["candidateSets"].array)
+            let prepared = try await Task.detached(priority: .userInitiated) { () throws -> ([BankReviewRow], BankStatement) in
+                let review = result["review"]
+                let rows = try BankReview.prepare(rows: review.rows("items"), budget: budget, allowIdlessDuplicate: true, candidateSets: review["candidateSets"].array)
+                return (rows, BankStatement(result["statement"]))
             }.value
             try Task.checkCancellation()
             guard store.revision == revision else { throw AppError(String(localized: "Your budget changed. Preview this statement again.")) }
-            rows = prepared
-            summary = BankReview.summarize(prepared)
+            rows = prepared.0
+            summary = BankReview.summarize(prepared.0)
+            statement = prepared.1
             previewRevision = revision
-            if prepared.isEmpty { error = String(localized: "The file has no transactions to import.") }
+            if prepared.0.isEmpty { error = String(localized: "The file has no transactions to import.") }
         } catch is CancellationError {
             return
         } catch {
-            self.error = BudgetStore.readable(error)
+            self.error = error.localizedDescription
         }
         loading = false
     }
@@ -151,7 +165,7 @@ struct AssistantImportReview: View {
                 onImported()
                 dismiss()
             } catch {
-                self.error = BudgetStore.readable(error)
+                self.error = error.localizedDescription
                 saving = false
                 // Checked again against the budget as it is now.
                 if store.revision != revision { await preview() }

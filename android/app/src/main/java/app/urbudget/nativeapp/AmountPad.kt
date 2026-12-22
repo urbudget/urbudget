@@ -27,7 +27,8 @@ object AmountPad {
         val m = amountPattern.matchEntire(text.replace(",", "")) ?: return null
         val (sign, whole, part) = m.destructured
         if (whole.isEmpty() && part.isEmpty()) return null
-        val value = (whole.ifEmpty { "0" }.toLongOrNull() ?: return null) * 100 + part.padEnd(2, '0').toLong()
+        // Past what a Long holds is no amount, rather than one that wrapped around.
+        val value = runCatching { Math.addExact(Math.multiplyExact(whole.ifEmpty { "0" }.toLongOrNull() ?: return null, 100L), part.padEnd(2, '0').toLong()) }.getOrNull() ?: return null
         return if (sign.isNotEmpty()) -value else value
     }
 
@@ -53,7 +54,8 @@ object AmountPad {
             } else values.add(v)
         }
         var total = values.first()
-        for (i in 1 until values.size) total = if (ops[i - 1] == "−") total - values[i] else total + values[i]
+        // A sum past what a Long holds doesn't work out (null), rather than wrapping round to another amount.
+        for (i in 1 until values.size) total = runCatching { if (ops[i - 1] == "−") Math.subtractExact(total, values[i]) else Math.addExact(total, values[i]) }.getOrNull() ?: return null
         return total
     }
 

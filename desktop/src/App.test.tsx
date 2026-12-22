@@ -1,26 +1,22 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { demoBudget } from "./demo";
+import { demoBudget } from "./demo.fixture";
+import { engineRow, engineSummary } from "./summary.fixture";
+import { requestBudgetAction } from "./Guide";
 import { today, type Budget } from "./types";
+import { apply as applyPatch } from "./patch";
 // Whether the budget has loaded yet; until it has, App shows its loading screen.
-const state = vi.hoisted(() => ({ loaded: true, transform: vi.fn(), edit: vi.fn(), retry: vi.fn(), budget: null as (() => Budget) | null,
+const state = vi.hoisted(() => ({ loaded: true, transform: vi.fn(), saved: { read: vi.fn(), commit: vi.fn() }, edit: vi.fn(), retry: vi.fn(), budget: null as (() => Budget) | null, demo: null as Budget | null,
   calculated: true, display: false, calculationError: "", rejectedMonth: "", canUndo: false,
-  undo: vi.fn(), fetch: vi.fn(), dirty: false }));
+  undo: vi.fn(), travelNow: vi.fn(), fetch: vi.fn(), dirty: false,
+  edits: { done: [] as number[], undone: [] as number[] } }));
 vi.mock("./useBudget", async (importOriginal) => ({
   ...await importOriginal<typeof import("./useBudget")>(),
   useBudget: (month: string) => ({
-    budget: state.loaded ? (state.budget?.() ?? demoBudget()) : null,
-    summary: state.loaded && state.calculated && month !== state.rejectedMonth ? {
-      readyToAssign: 0,
-      assigned: 0,
-      activity: 0,
-      available: 0,
-      income: 0,
-      netWorth: 0,
-      accounts: [],
-      categories: [],
-    } : null,
-    displaySummary: state.loaded && state.display ? { readyToAssign: 0, assigned: 0, activity: 0, available: 0, income: 0, netWorth: 0, accounts: [], categories: [] } : null,
+    // One budget object until an edit, as useBudget keeps it: a new one is a new snapshot to read.
+    budget: state.loaded ? (state.budget?.() ?? (state.demo ??= demoBudget())) : null,
+    summary: state.loaded && state.calculated && month !== state.rejectedMonth ? engineSummary() : null,
+    displaySummary: state.loaded && state.display ? engineSummary() : null,
     calculationError: month === state.rejectedMonth ? "This calculation exceeds the supported history size." : state.calculationError,
     retryCalculation: state.retry,
     sync: "pending",
@@ -28,8 +24,12 @@ vi.mock("./useBudget", async (importOriginal) => ({
     metadata: null,
     edit: state.edit,
     transform: state.transform,
+    saved: state.saved,
     canUndo: state.canUndo,
     undo: state.undo,
+    travelNow: state.travelNow,
+    edits: state.edits,
+    lastEdit: () => state.edits.done.at(-1) ?? null,
     fetchDatabase: state.fetch,
     dirty: () => state.dirty,
     setExitTask: () => {},
@@ -41,7 +41,18 @@ vi.mock("./useBudget", async (importOriginal) => ({
 vi.mock("./bridge", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./bridge")>();
   const projection = { months: 13, totalInterest: 41234, totalFees: 0, payoffDate: "2027-10-01", schedule: [] };
-  return { ...actual, api: { ...actual.api, projectLoan: vi.fn(async () => projection), export: vi.fn(), exportRecoveryDraft: vi.fn() } };
+  // The engine's loan quote (loanSummary) and planner read (loanSchedule), brief 06.
+  const quote = { loanAccountId: "loan", asOfDate: "2026-10-20", basis: "terms", state: "ready", balance: 1200000, owed: 1200000,
+    estimate: { regularMonthly: 100000, firstDueDate: "2026-11-01", firstRemaining: 100000, payoffDate: "2027-10-01", paymentsLeft: 13,
+      lastAmount: 41234, remainingInterest: 41234, remainingFees: 0 },
+    funded: null, remaining: null, reviews: [], repairs: [], ids: { loanAccountId: "loan" }, incomplete: false, previewKey: "lp1:x", defaultSource: "checking" };
+  // And the engine's money-back marks for the demo budget, which has none.
+  const { marksOf } = await import("./reimbursements.fixture");
+  const engineRead = vi.fn(async (_b: unknown, method: string) =>
+    method === "reimbursements" ? marksOf("demo") : method === "loanSchedule" ? { quote, current: projection } : quote);
+  return { ...actual, api: { ...actual.api, engineRead,
+    cardPaymentPreview: vi.fn(async () => ({ cardEligible: true, sources: ["checking"], defaultSource: "checking", revision: "test", owed: 20000, aside: 0 })),
+    export: vi.fn(), exportRecoveryDraft: vi.fn() } };
 });
 // What App tells automatic updates is safe to interrupt.
 const automatic = vi.hoisted(() => ({ safe: null as (() => boolean) | null, install: vi.fn(), offer: false }));
@@ -87,9 +98,10 @@ import { assistant, type Proposal } from "./assistant/api";
 import { forgetComposers } from "./assistant/composer";
 import { api } from "./bridge";
 import { ToastProvider } from "./ui";
-import { AppliedChangeError } from "./useBudget";
+import { runSteps, stepsOf } from "./engineSteps.fixture";
+import type { Work } from "./useBudget";
 
-beforeEach(() => { state.loaded = true; state.calculated = true; state.display = false; state.calculationError = ""; state.rejectedMonth = ""; state.canUndo = false; state.dirty = false; state.edit.mockClear(); state.retry.mockClear(); state.undo.mockReset(); state.fetch.mockReset(); automatic.offer = false; automatic.install.mockReset(); });
+beforeEach(() => { state.demo = null; state.loaded = true; state.calculated = true; state.display = false; state.calculationError = ""; state.rejectedMonth = ""; state.canUndo = false; state.dirty = false; state.edit.mockClear(); state.retry.mockClear(); state.undo.mockReset(); state.travelNow.mockReset(); state.edits = { done: [], undone: [] }; state.fetch.mockReset(); automatic.offer = false; automatic.install.mockReset(); });
 afterEach(cleanup);
 it("doesn't update by itself over an unfinished import, on its page or after leaving it (Codex review R2)", async () => {
   render(<ToastProvider><App /></ToastProvider>);
@@ -293,8 +305,9 @@ it("exports a rejected draft through recovery export rather than validated backu
 
 it.each(["monthly", "yearly"])("keeps an inline draft's repeat through More options, then saves %s", async (frequency) => {
   let saved: Budget | undefined;
-  state.transform.mockImplementation(async (fn: (b: Budget) => Promise<Budget>) => {
-    saved = await fn(demoBudget());
+  // The engine's saveSchedule, stood in (engineSteps.fixture.ts).
+  state.transform.mockImplementation(async (work: Work) => {
+    saved = await runSteps(demoBudget(), await stepsOf(demoBudget(), work));
   });
   render(<App />);
   fireEvent.click(screen.getByRole("button", { name: /^All transactions/ }));
@@ -325,12 +338,10 @@ it.each(["monthly", "yearly"])("keeps an inline draft's repeat through More opti
 });
 
 it("opens a loan's register and payoff planner from its account menu, with no Loan planner page", async () => {
-  state.budget = () => {
-    const b = demoBudget();
-    b.accounts.push({ id: "loan", name: "Car loan", kind: "tracking", accountType: "autoLoan", openingBalance: -1200000, archived: false });
-    b.loans = [{ accountId: "loan", categoryId: "", annualRateBasisPoints: 650, monthlyPayment: 100000, monthlyFees: 0 }];
-    return b;
-  };
+  const b = demoBudget();
+  b.accounts.push({ id: "loan", name: "Car loan", kind: "tracking", accountType: "autoLoan", openingBalance: -1200000, archived: false });
+  b.loans = [{ accountId: "loan", categoryId: "", annualRateBasisPoints: 650, monthlyPayment: 100000, monthlyFees: 0 }];
+  state.budget = () => b;
   try {
     render(<App />);
     expect(screen.queryByRole("button", { name: "Loan planner" })).toBeNull();
@@ -344,22 +355,22 @@ it("opens a loan's register and payoff planner from its account menu, with no Lo
   }
 });
 
-it.each(["card", "loan"])("keeps the %s payment draft and save-only retry mounted through recalculation", async (kind) => {
+it.each(["card", "loan"])("keeps the %s payment form and what was typed mounted through recalculation after a refused save", async (kind) => {
   const b = demoBudget();
   b.accounts.push({ id: "loan", name: "Car loan", kind: "tracking", accountType: "autoLoan", openingBalance: -1200000, archived: false });
   b.loans = [{ accountId: "loan", categoryId: "groceries", annualRateBasisPoints: 650, monthlyPayment: 100000, monthlyFees: 0 }];
   state.budget = () => b;
-  const retry = vi.fn().mockResolvedValue(undefined);
-  state.transform.mockReset().mockRejectedValue(new AppliedChangeError(retry));
+  // Refused, an edit saves nothing (edit_history.rs): the form stays, to try again.
+  state.transform.mockReset().mockRejectedValueOnce(new Error("The disk is full.")).mockResolvedValue(undefined);
   try {
     const view = render(<App />);
     fireEvent.click(screen.getByRole("button", { name: kind === "card" ? /^Credit card\d/ : /^Car loan\d/ }));
-    fireEvent.click(screen.getByRole("button", { name: kind === "card" ? "Make payment" : "Record payment" }));
+    // A loan's buttons come with the engine's quote, which says it's still owed.
+    fireEvent.click(await screen.findByRole("button", { name: kind === "card" ? "Make payment" : "Record payment" }));
     const amount = screen.getByLabelText("Payment amount");
     fireEvent.change(amount, { target: { value: "50" } });
 
-    // The native transform applies the draft before its save completes. The resulting
-    // calculation must not recreate the form and lose its payment identity or typed amount.
+    // A recalculation meanwhile must not recreate the form and lose its payment identity or typed amount.
     state.calculated = false;
     state.display = true;
     view.rerender(<App />);
@@ -368,19 +379,21 @@ it.each(["card", "loan"])("keeps the %s payment draft and save-only retry mounte
     state.calculated = true;
     view.rerender(<App />);
     expect(screen.getByLabelText("Payment amount")).toHaveProperty("value", "50");
+    await waitFor(() => expect((screen.getByRole("button", { name: /^Pay 50\.00/ }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByRole("button", { name: /^Pay 50\.00/ }));
-    const saving = await screen.findByRole("button", { name: "Retry saving" });
+    expect(await screen.findByText("The disk is full.")).toBeTruthy();
+    const pay = screen.getByRole("button", { name: /^Pay 50\.00/ });
 
     state.calculated = false;
     view.rerender(<App />);
-    expect(screen.getByRole("button", { name: "Retry saving" })).toBe(saving);
-    expect(saving.closest("[inert]")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Pay 50\.00/ })).toBe(pay);
+    expect(pay.closest("[inert]")).toBeTruthy();
     state.calculated = true;
     view.rerender(<App />);
-    fireEvent.click(screen.getByRole("button", { name: "Retry saving" }));
+    await waitFor(() => expect((screen.getByRole("button", { name: /^Pay 50\.00/ }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole("button", { name: /^Pay 50\.00/ }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(state.transform).toHaveBeenCalledTimes(1);
-    expect(retry).toHaveBeenCalledTimes(1);
+    expect(state.transform).toHaveBeenCalledTimes(2);
   } finally {
     state.budget = null;
   }
@@ -407,18 +420,18 @@ const assistantCard = (status: Proposal["status"] = "proposed"): Proposal => ({
 const assistantSpies: { mockRestore: () => void }[] = [];
 /**
  * The window with the assistant open on a conversation that holds a change, and a budget that
- * changes as the window's does: `commit` is what saving a change does with it. The core's side
+ * changes as the window's does: `commit` is what saving the card's change does with it (the
+ * runtime's `assistant_apply_commit`, which marks the card applied as it saves). The core's side
  * keeps where the card stands, and `done` lists what was asked of it, in order.
  */
 async function withAssistantCard(
-  commit: (work: (b: Budget) => Promise<Budget>, held: { budget: Budget }, done: string[]) => Promise<void>,
+  commit: (held: { budget: Budget }, done: string[]) => Promise<void>,
   status: Proposal["status"] = "proposed",
 ) {
   const held = { budget: demoBudget() };
   const done: string[] = [];
   const core = { status };
   state.budget = () => held.budget;
-  state.transform.mockReset().mockImplementation((work: (b: Budget) => Promise<Budget>) => commit(work, held, done));
   localStorage.setItem("lb:assistant:open", "1");
   // (The window's budget has no id here, so that's the name its conversation is remembered under.)
   localStorage.setItem("lb:assistant:thread:undefined", "t_1");
@@ -430,7 +443,10 @@ async function withAssistantCard(
   }));
   const apply = vi.spyOn(assistant, "apply").mockImplementation(async () => {
     done.push("apply");
-    return { patch: { name: "Covered" }, proposal: assistantCard(core.status) };
+    await commit(held, done);
+    core.status = "applied";
+    const patch = { name: "Covered" };
+    return { token: "t", savedAt: "", databasePath: "", undoAvailable: true, redoAvailable: false, summary: null, budget: held.budget, patch, proposal: assistantCard(core.status) };
   });
   const mark = vi.spyOn(assistant, "mark").mockImplementation(async (_thread, _id, to) => {
     done.push(`mark ${to}`);
@@ -463,51 +479,54 @@ const withoutAssistantCard = () => {
 /** Whether the page marks this category for the assistant. */
 const marksCategory = (id: string) => [...document.querySelectorAll("style")].some((s) => s.textContent?.includes(`[data-category="${id}"]`));
 
-it("marks an assistant's card applied only once its change is in the budget, and follows the window's Undo and Redo", async () => {
+it("applies an assistant's card as one saved change that marks it, and follows the window's Undo and Redo", async () => {
   try {
-    const { held, done, apply, mark, card, again } = await withAssistantCard(async (work, held, done) => {
-      held.budget = await work(held.budget);
+    const { held, done, apply, mark, card, again } = await withAssistantCard(async (held, done) => {
+      held.budget = applyPatch(held.budget, { name: "Covered" });
+      // One edit in the engine's history (edit_history.rs), the window's newest.
+      state.edits = { done: [...state.edits.done, 1], undone: [] };
       done.push("commit");
     });
-    const before = held.budget;
     fireEvent.click(within(card()).getByRole("button", { name: "Apply" }));
-    // The change is made as a patch, committed in the window, and only then is the card marked.
-    await waitFor(() => expect(done).toEqual(["apply", "commit", "mark applied"]));
-    expect(apply).toHaveBeenCalledWith(before, "t_1", "p_1");
-    expect(mark).toHaveBeenCalledWith("t_1", "p_1", "applied");
-    const after = held.budget;
-    expect(after.name).toBe("Covered");
+    // The change is saved as one edit through the window's saves, the card marked applied with it.
+    await waitFor(() => expect(done).toEqual(["apply", "commit"]));
+    expect(apply).toHaveBeenCalledWith(state.saved, "t_1", "p_1");
+    expect(mark).not.toHaveBeenCalled();
+    expect(held.budget.name).toBe("Covered");
     expect(await screen.findByText("Applied: Cover dining")).toBeTruthy();
     again();
     // Its Undo is there while the change is the budget's latest.
     expect(await within(card()).findByRole("button", { name: "Undo" })).toBeTruthy();
-    // The window's own Undo (Ctrl+Z, the header's button) takes the change back: the card is marked to match,
-    held.budget = before;
+    // The window's own Undo (Ctrl+Z, the header's button) takes the edit back: the card is marked to match,
+    state.edits = { done: [], undone: [1] };
     again();
-    await waitFor(() => expect(done).toEqual(["apply", "commit", "mark applied", "mark undone"]));
+    await waitFor(() => expect(done).toEqual(["apply", "commit", "mark undone"]));
     // and its Redo makes it again.
-    held.budget = after;
+    state.edits = { done: [1], undone: [] };
     again();
-    await waitFor(() => expect(done).toEqual(["apply", "commit", "mark applied", "mark undone", "mark applied"]));
-    // A budget that's neither says nothing of the card.
-    held.budget = { ...after, name: "Edited since" };
+    await waitFor(() => expect(done).toEqual(["apply", "commit", "mark undone", "mark applied"]));
+    // An edit made since says nothing of the card, and neither does its Undo.
+    state.edits = { done: [1, 2], undone: [] };
     again();
-    held.budget = after;
+    state.edits = { done: [1], undone: [2] };
     again();
-    expect(done).toHaveLength(5);
+    expect(done).toHaveLength(4);
     // The card's own Undo marks it undone only when the window's Undo ran.
-    state.undo.mockReturnValue(false);
+    state.travelNow.mockResolvedValue("busy");
     fireEvent.click(within(card()).getByRole("button", { name: "Undo" }));
     expect(await screen.findByText("Finish the current operation or recovery first.")).toBeTruthy();
-    expect(done).toHaveLength(5);
-    state.undo.mockImplementation(() => ((held.budget = before), true));
+    expect(done).toHaveLength(4);
+    state.travelNow.mockImplementation(async () => {
+      state.edits = { done: [], undone: [2, 1] };
+      return "moved";
+    });
     await waitFor(() => expect(within(card()).getByRole("button", { name: "Undo" })).toHaveProperty("disabled", false));
     fireEvent.click(within(card()).getByRole("button", { name: "Undo" }));
-    await waitFor(() => expect(done).toEqual(["apply", "commit", "mark applied", "mark undone", "mark applied", "mark undone"]));
+    await waitFor(() => expect(done).toEqual(["apply", "commit", "mark undone", "mark applied", "mark undone"]));
     expect(await within(card()).findByText("Undone")).toBeTruthy();
     again();
-    // Marked by the button, not a second time by the budget going back.
-    expect(done).toHaveLength(6);
+    // Marked by the button, not a second time by the history moving.
+    expect(done).toHaveLength(5);
   } finally {
     withoutAssistantCard();
   }
@@ -515,8 +534,7 @@ it("marks an assistant's card applied only once its change is in the budget, and
 
 it("leaves an assistant's card as it was when its change couldn't be made, and says so", async () => {
   try {
-    const { thread, apply, mark, card } = await withAssistantCard(async (work, held) => {
-      await work(held.budget);
+    const { thread, apply, mark, card } = await withAssistantCard(async () => {
       throw new Error("The budget couldn't be checked.");
     });
     fireEvent.click(within(card()).getByRole("button", { name: "Apply" }));
@@ -527,22 +545,6 @@ it("leaves an assistant's card as it was when its change couldn't be made, and s
     // It shows what the core has, read again, and can be applied again.
     await waitFor(() => expect(thread).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(within(card()).getByRole("button", { name: "Apply" })).toHaveProperty("disabled", false));
-  } finally {
-    withoutAssistantCard();
-  }
-}, 30000);
-
-it("marks an assistant's card applied when its change is in the draft though it couldn't be saved", async () => {
-  try {
-    const { mark, card } = await withAssistantCard(async (work, held) => {
-      held.budget = await work(held.budget);
-      throw new AppliedChangeError(async () => {});
-    });
-    fireEvent.click(within(card()).getByRole("button", { name: "Apply" }));
-    // Applying it again would make the change twice: the card says applied, and the save's problem is said.
-    await waitFor(() => expect(mark).toHaveBeenCalledWith("t_1", "p_1", "applied"));
-    expect(await screen.findByText(/already applied to your draft but could not be saved/)).toBeTruthy();
-    expect(await within(card()).findByText("Applied")).toBeTruthy();
   } finally {
     withoutAssistantCard();
   }
@@ -582,4 +584,54 @@ it("puts the reports in the page header, after its title, and opens on the overv
   expect(screen.getByRole("tablist", { name: "View" }).closest(".app-header")).toBeNull();
   expect(screen.queryByRole("navigation", { name: "Reports" })).toBeNull();
   sessionStorage.clear();
+});
+
+it("keeps an unapplied plan across sidebar navigation and defers updates until discard", async () => {
+  const b = demoBudget();
+  const c = { id: "monthly", name: "Test bill", group: "Bills", target: 10000, goal: null };
+  b.categories.push(c);
+  state.budget = () => b;
+  state.transform.mockClear();
+  const month = today().slice(0, 7);
+  const next = (await import("./format")).shiftMonth(month, 1);
+  const plan = vi.spyOn(api, "budgetPlan").mockResolvedValue({
+    currentMonth: month,
+    months: [{ month: next, planned: true, targets: 10000, expected: [], categories: [
+      engineRow({ id: c.id, assigned: 10000, activity: -15000, available: -5000, monthTarget: 10000, availableIndicator: "cash" }),
+    ] }],
+    shortfalls: [{ categoryId: c.id, from: next, month: next, amount: 5000, perMonth: 5000 }],
+    targetVersions: { [c.id]: [{ from: null, addsUp: true }] },
+  } as Awaited<ReturnType<typeof api.budgetPlan>>);
+  const treatment = vi.spyOn(api, "forecastTreatment").mockResolvedValue({
+    categoryId: c.id, offer: false, automatic: "everyday",
+  } as Awaited<ReturnType<typeof api.forecastTreatment>>);
+  try {
+    render(<ToastProvider><App /></ToastProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: "Calendar" }));
+    fireEvent.click(await within(await screen.findByRole("table")).findByRole("button", { name: c.name }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Cover it,/ }));
+    await screen.findByRole("region", { name: "Changes not applied yet" });
+    fireEvent.click(screen.getByRole("button", { name: "Reports" }));
+    expect(automatic.safe!()).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Budget" }));
+    let restored = await screen.findByRole("region", { name: "Changes not applied yet" });
+    expect(state.transform).not.toHaveBeenCalled();
+    // Budget again goes back to the table, and what isn't applied yet waits in the calendar.
+    fireEvent.click(screen.getByRole("button", { name: "Budget", current: "page" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Calendar" }));
+    restored = await screen.findByRole("region", { name: "Changes not applied yet" });
+    // So does what search or a tip asks of the table.
+    vi.stubGlobal("CSS", { escape: (id: string) => id });
+    act(() => requestBudgetAction({ kind: "select", categoryId: c.id }));
+    await waitFor(() => expect(document.querySelector(`.budget-row[data-category="${c.id}"]`)?.className).toMatch(/selected/));
+    fireEvent.click(screen.getByRole("button", { name: "Calendar" }));
+    restored = await screen.findByRole("region", { name: "Changes not applied yet" });
+    fireEvent.click(within(restored).getByRole("button", { name: "Discard" }));
+    expect(automatic.safe!()).toBe(true);
+  } finally {
+    state.budget = null;
+    vi.unstubAllGlobals();
+    plan.mockRestore();
+    treatment.mockRestore();
+  }
 });

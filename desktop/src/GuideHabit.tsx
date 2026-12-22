@@ -20,33 +20,13 @@ import {
   useGuideActions,
   useGuideList,
   useJourneyHidden,
-  type Checkin,
-  type Journey,
   type Milestone,
-  type TaskState,
   type TipAction,
 } from "./guideState";
-import { Popover, SlowSpinner, useToast } from "./ui";
+import { Popover, SlowSpinner, usePageData, useToast } from "./ui";
 import { t, useLanguage } from "./i18n";
 import { today, type Budget } from "./types";
-
-/** Asks the engine again whenever the budget changes; errors leave the last answer. */
-function useAsk<T>(ask: (signal: AbortSignal) => Promise<T>, deps: unknown[]): T | undefined {
-  const [found, setFound] = useState<T>();
-  useEffect(() => {
-    const abort = new AbortController();
-    (async () => {
-      try {
-        const value = await ask(abort.signal);
-        if (!abort.signal.aborted) setFound(value);
-      } catch {
-        // The guide is never worth an error: without an answer the page is as it was.
-      }
-    })();
-    return () => abort.abort();
-  }, deps);
-  return found;
-}
+import { forgetViews } from "./savedViews";
 
 /**
  * The bar across the top while the practice budget is open: the task, what to do or what
@@ -57,11 +37,14 @@ export function PracticeBar({ budget }: { budget: Budget }) {
   const done = useGuideList("tasks");
   const actions = useGuideActions();
   const toast = useToast();
-  const language = useLanguage();
+  useLanguage();
   const [picked, setPicked] = useState(practice.task);
   const [list, setList] = useState(false);
   const listButton = useRef<HTMLButtonElement>(null);
-  const states = useAsk<TaskState[]>((signal) => api.guideTasks(budget, today().slice(0, 7), signal), [budget, language]);
+  // Asked again whenever the budget changes; an error leaves the last answer (the guide is never
+  // worth an error), here and below.
+  const month = today().slice(0, 7);
+  const states = usePageData("guideTasks", month, (signal) => api.guideTasks(budget, month, signal), [budget]).data;
   // A task the engine says is done stays done here, even if the budget later changes.
   useEffect(() => {
     for (const s of states ?? []) if (s.done) addToList("tasks", s.id);
@@ -97,6 +80,7 @@ export function PracticeBar({ budget }: { budget: Budget }) {
       if (old && old !== practice.id()) {
         await api.deleteBudget(old);
         await api.purgeBudget(old);
+        forgetViews(old);
       }
     } catch (e) {
       toast({ message: errorText(e), tone: "error" });
@@ -203,13 +187,13 @@ export function JourneyCard({ budget, budgetId, month }: { budget: Budget; budge
   const hidden = useJourneyHidden(budgetId);
   const ticks = useGuideList("ticks", budgetId);
   const kept = useGuideList("milestones", budgetId);
-  const language = useLanguage();
+  useLanguage();
   const [open, setOpen] = useState(false);
   const thisMonth = month === today().slice(0, 7);
   // The milestones this device keeps done go with the ticks: the engine counts them done, so the
   // summary comes once the card shows all five, and stays.
   const asked = [...ticks, ...kept.filter((id) => !ticks.includes(id))];
-  const journey = useAsk<Journey | null>((signal) => (hidden || !thisMonth ? Promise.resolve(null) : api.guideJourney(budget, today(), asked, signal)), [budget, asked.join(","), hidden, thisMonth, language]);
+  const journey = usePageData("guideJourney", today(), hidden || !thisMonth ? null : (signal) => api.guideJourney(budget, today(), asked, signal), [budget, asked.join(",")]).data;
   useEffect(() => {
     for (const m of journey?.milestones ?? []) if (m.done) addToList("milestones", m.id, budgetId);
   }, [journey]);
@@ -292,10 +276,10 @@ export function JourneyCard({ budget, budgetId, month }: { budget: Budget; budge
 
 /** The weekly check-in: five steps, each done or with what to do, and a line to end on. */
 export function CheckinDialog({ budget, close, toBudget }: { budget: Budget; close: () => void; toBudget: () => void }) {
-  const language = useLanguage();
+  useLanguage();
   const actions = useGuideActions();
   const toast = useToast();
-  const checkin = useAsk<Checkin>((signal) => api.guideCheckin(budget, today(), signal), [budget, language]);
+  const checkin = usePageData("guideCheckin", today(), (signal) => api.guideCheckin(budget, today(), signal), [budget]).data;
   const run = (a: TipAction, about: { categoryId?: string; accountId?: string }) => {
     close();
     // When what the step opens is done with, the check-in comes back for the next step.

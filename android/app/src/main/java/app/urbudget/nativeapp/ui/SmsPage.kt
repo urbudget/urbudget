@@ -393,7 +393,7 @@ internal class SmsPage(private val context: Context, val identity: String, priva
             try {
                 val items = withContext(Dispatchers.Default) { current.items(SmsAccounts.of(budget, mappings, current.starts(budget))) }
                 val resolved = current.resolved(items)
-                val known = smsKnown(vm.smsPreview(budget, current, resolved), items, budget)
+                val known = vm.smsReviewed(budget, current, resolved).known
                 val result = smsSort(current, items, known)
                 if (result.needs > 0 || batch !== current) {
                     if (batch === current) {

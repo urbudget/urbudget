@@ -2,6 +2,19 @@ import SwiftUI
 
 private enum CardPaymentRoute: Hashable { case from }
 
+struct CardQuote: Equatable {
+    let read: JSON
+    let requested: String?
+    var sources: [String] { read["sources"].array.map(\.string) }
+    var source: String { requested ?? read.text("defaultSource") }
+    func revision(card: String, from: String) -> String? {
+        let value = read.text("revision")
+        guard read.text("cardId") == card, read.flag("cardEligible"), !value.isEmpty,
+              from == source, sources.contains(from) else { return nil }
+        return value
+    }
+}
+
 /// Paying a credit card, as the desktop's payment form does: what's set aside in its payment
 /// category, the whole balance, or another amount on the keypad, from the cash account that paid it
 /// last. It's a transfer, so it isn't spending: it uses up what's set aside and lowers what's owed.
@@ -19,8 +32,7 @@ struct CardPaymentSheet: View {
     }
 }
 
-/// The card payment's form. It starts on `PlanningCardMath.opening`'s values, and they're its own
-/// from then on.
+/// Use the opening figures while loading. Only a current engine quote can be submitted.
 private struct CardPaymentForm: View {
     @Environment(BudgetStore.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -28,22 +40,27 @@ private struct CardPaymentForm: View {
 
     init(accountId: String, opening: PlanningCardMath.Opening) {
         self.accountId = accountId
-        _owed = State(initialValue: opening.owed)
-        _aside = State(initialValue: opening.aside)
-        _from = State(initialValue: opening.from)
-        _choice = State(initialValue: opening.choice)
+        self.opening = opening
         // With nothing set aside and nothing owed it opens on the keypad, which rises with the sheet.
         _keypad = State(initialValue: opening.choice == "other")
     }
 
-    // Fixed when the sheet opens, so the choices don't move while it's open.
-    @State private var owed: Int64
-    @State private var aside: Int64
+    private let opening: PlanningCardMath.Opening
     @State private var paymentId = UUID().uuidString.lowercased()
-    @State private var from: String
-    /// Whether the account that paid this card last has been looked for.
-    @State private var sourceSought = false
-    @State private var choice: String
+    @State private var selected: String?
+    @State private var loaded = Loaded<CardQuote>()
+    @State private var picked: String?
+    private var quote: CardQuote? {
+        guard loaded.current, loaded.error == nil, loaded.value?.requested == selected else { return nil }
+        return loaded.value
+    }
+    private var owed: Int64 { quote?.read.long("owed") ?? opening.owed }
+    private var aside: Int64 { quote?.read.long("aside") ?? opening.aside }
+    private var from: String { selected ?? quote?.source ?? "" }
+    private var choice: String {
+        get { picked ?? (aside > 0 ? "aside" : owed > 0 ? "balance" : "other") }
+        nonmutating set { picked = newValue }
+    }
     @State private var pad = PadState(nil)
     @State private var keypad: Bool
     @State private var date = Dates.today
@@ -51,10 +68,16 @@ private struct CardPaymentForm: View {
     @State private var error: String?
     @State private var saving = false
     @State private var route: [CardPaymentRoute] = []
+    private var revision: String? { quote?.revision(card: accountId, from: from) }
+    @State private var revisionRead = 0
 
     private var card: JSON? { store.budget?.row("accounts", id: accountId) }
     private var category: JSON? { store.budget?.rows("categories").first { $0.text("paymentAccountId") == accountId } }
-    private var sources: [JSON] { (store.budget?.rows("accounts") ?? []).filter { $0.text("kind") == "cash" && !$0.flag("archived") } }
+    private var sources: [JSON] {
+        (quote?.sources ?? []).compactMap { store.budget?.row("accounts", id: $0) }
+    }
+    /// An account being added from here, when none can pay the card.
+    @State private var adding: AccountFormRequest?
     private var amount: Int64 {
         switch choice {
         case "aside": return aside
@@ -73,20 +96,12 @@ private struct CardPaymentForm: View {
         .sheetDetents([.large])
         .interactiveDismissDisabled(saving)
         .retainingEditorDraft("cardPayment", values: ["accountId": .string(accountId), "from": .string(from), "choice": .string(choice), "amountExpression": .string(pad.text), "date": .string(date), "memo": .string(memo)])
-        .task {
-            // The account that paid this card last is looked for among every transaction, so off
-            // the main thread. The form opens on the usual account meanwhile, and keeps an
-            // account chosen before the answer comes.
-            guard !sourceSought, let budget = store.budget else { return }
-            sourceSought = true
-            let usual = from
-            let cardId = accountId
-            let sources = sources
-            let balances = store.planningBalances
-            let last = await Task.detached(priority: .userInitiated) {
-                PlanningCardMath.defaultSource(budget, cardId: cardId, sources: sources, balances: balances)
-            }.value
-            if from == usual { from = last }
+        .pageProgress(loaded)
+        .loadPage("cardPaymentPreview", scope: [accountId, selected ?? ""], version: DayVersion(store.version),
+                  attempt: revisionRead, into: $loaded) { [selected] in
+            var ask: JSON = ["cardId": .string(accountId)]
+            if let selected { ask["fromId"] = .string(selected) }
+            return CardQuote(read: try await store.query("cardPaymentPreview", ask), requested: selected)
         }
     }
 
@@ -102,8 +117,9 @@ private struct CardPaymentForm: View {
                            color: category != nil && aside >= owed && owed > 0 ? .urPositive : .primary, alignment: .trailing)
                 }
                 .accessibilityElement(children: .combine)
-                if category != nil && owed > aside {
-                    Text("\(money(owed - aside, currency)) of the balance isn't set aside yet.").font(.footnote).foregroundStyle(Color.urWarning)
+                // The engine's `notSetAside`: null without a payment category, shown once the quote is in.
+                if let short = quote.flatMap({ $0.read["notSetAside"].isNull ? nil : $0.read.long("notSetAside") }), short > 0 {
+                    Text(amounts: String(localized: "\(money(short, currency)) of the balance isn't set aside yet.")).font(.footnote).foregroundStyle(Color.urWarning)
                 }
             }
             Section("Amount") {
@@ -121,7 +137,7 @@ private struct CardPaymentForm: View {
                         mark(choice == "other")
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Another amount").foregroundStyle(Color.primary)
-                            Text(otherAmount(currency))
+                            Text(amounts: otherAmount(currency))
                                 .font(.footnote).monospacedDigit().foregroundStyle(choice == "other" ? Color.urAccent : .secondary)
                         }
                         Spacer()
@@ -131,9 +147,15 @@ private struct CardPaymentForm: View {
                 .accessibilityAddTraits(choice == "other" ? .isSelected : [])
             }
             Section {
-                if sources.isEmpty {
-                    Notice(text: String(localized: "Add a cash account in your budget to pay the card from."), tone: "info")
-                } else {
+                if let quoteError = loaded.error {
+                    Notice(text: quoteError, tone: "info", action: String(localized: "Try again")) { revisionRead += 1 }
+                } else if quote != nil && !sources.isEmpty && revision == nil {
+                    FormErrorView(message: String(localized: "Choose the account the payment comes from."))
+                }
+                if quote != nil && sources.isEmpty {
+                    Notice(text: String(localized: "Add a cash account in your budget to pay the card from."), tone: "info",
+                           action: String(localized: "Add account")) { adding = AccountFormRequest(type: "checking") }
+                } else if !sources.isEmpty {
                     NavigationLink(value: CardPaymentRoute.from) {
                         PlanningPickerRow(icon: "building.columns", label: String(localized: "From"), value: source?.text("name"),
                                           placeholder: String(localized: "Choose account"))
@@ -150,11 +172,12 @@ private struct CardPaymentForm: View {
         }
         .navigationTitle("Pay \(card.text("name"))")
         .inlineTitle()
+        .sheet(item: $adding) { AccountForm(request: $0) }
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
             ToolbarItem(placement: .confirmationAction) {
                 SlowSpinner(busy: saving) {
-                    Button("Pay", action: pay).fontWeight(.semibold).disabled(amount <= 0 || sources.isEmpty || keypad && pad.cents == nil)
+                    Button("Pay", action: pay).fontWeight(.semibold).disabled(saving || amount <= 0 || revision == nil || keypad && pad.cents == nil)
                 }
             }
         }
@@ -167,6 +190,7 @@ private struct CardPaymentForm: View {
                         .font(.headline)
                         .frame(maxWidth: .infinity, minHeight: 50)
                 }
+                .accessibilityLabel(Text("Pay \(spokenMoney(amount, currency))"))
                 .buttonStyle(.borderedProminent)
                 .buttonBorderShape(.capsule)
                 .padding(.horizontal)
@@ -182,7 +206,9 @@ private struct CardPaymentForm: View {
     /// Another amount's line: the sum or amount on the keypad once chosen, else how to enter one.
     private func otherAmount(_ currency: String) -> String {
         guard choice == "other" else { return String(localized: "Type it on the keypad") }
-        return pad.isSum ? AppLanguage.leftToRight(pad.display) : money(pad.cents ?? 0, currency)
+        // Hidden amounts (AmountPrivacy): a figure it opened with is masked; what's typed shows.
+        if pad.isSum { return AppLanguage.leftToRight(pad.display) }
+        return AmountPrivacy.shared.hidden && pad.fresh && (pad.cents ?? 0) != 0 ? AmountPrivacy.mask : Money.exact(pad.cents ?? 0, currency: currency)
     }
 
     /// What the payment is recorded as, and when it waits for its date.
@@ -207,7 +233,7 @@ private struct CardPaymentForm: View {
                     Text(detail).font(.footnote).foregroundStyle(Color.secondary)
                 }
                 Spacer()
-                Text(money(figure, currency)).monospacedDigit().lineLimit(1).layoutPriority(1).fontWeight(.semibold).foregroundStyle(Color.primary)
+                Text(amounts: money(figure, currency)).monospacedDigit().lineLimit(1).layoutPriority(1).fontWeight(.semibold).foregroundStyle(Color.primary)
             }
         }
         .accessibilityAddTraits(choice == id ? .isSelected : [])
@@ -226,14 +252,14 @@ private struct CardPaymentForm: View {
         return AppList(sources, id: \.idText) { account in
             let id = account.text("id")
             Button {
-                from = id
+                selected = id
                 route = []
             } label: {
                 HStack(spacing: 12) {
-                    AccountIcon(account: account, balance: balances[id] ?? 0)
+                    AccountIcon(account: account)
                     Text(account.text("name")).foregroundStyle(Color.primary)
                     Spacer()
-                    Text(money(balances[id] ?? 0, currency)).monospacedDigit().lineLimit(1).layoutPriority(1)
+                    Text(amounts: money(balances[id] ?? 0, currency)).monospacedDigit().lineLimit(1).layoutPriority(1)
                         .foregroundStyle((balances[id] ?? 0) < 0 ? Color.urNegative : .primary)
                     if id == from { Image(systemName: "checkmark").foregroundStyle(Color.urAccent).fontWeight(.semibold) }
                 }
@@ -242,21 +268,23 @@ private struct CardPaymentForm: View {
         .groupedList()
         .navigationTitle("Pay from")
         .inlineTitle()
+        .task(id: store.version) { await AccountsKeep.shared.load(store) }
     }
 
     private func pay() {
         attempt($error) {
             guard let card else { throw AppError(String(localized: "This account was deleted.")) }
-            guard sources.contains(where: { $0.text("id") == from }) else { throw AppError(String(localized: "Choose the account the payment comes from.")) }
+            guard let revision, sources.contains(where: { $0.text("id") == from }) else { throw AppError(String(localized: "Choose the account the payment comes from.")) }
             guard choice != "other" || pad.cents != nil else { throw AppError(String(localized: "Finish the sum first.")) }
             let value = amount
             guard value > 0 else { throw AppError(String(localized: "Enter an amount to pay.")) }
             guard Dates.day(date) != nil else { throw AppError(String(localized: "Choose a date.")) }
-            let record: JSON = [
-                "id": .string(paymentId), "accountId": .string(from), "date": .string(date), "payee": "", "memo": .string(memo),
-                "amount": .int(-value), "status": "uncleared", "approved": true, "flag": .null,
-                "transferAccountId": .string(accountId), "transferStatus": "uncleared",
-                "splits": [["categoryId": .null, "unassigned": false, "amount": .int(-value)]],
+            // A transfer with no category line, checked and recorded in the engine (accounts.rs card_payment):
+            // not income, it uses up what's set aside. An account that can't pay it is refused, never swapped.
+            let payment: JSON = [
+                "revision": .string(revision), "choice": .string(choice),
+                "id": .string(paymentId), "cardId": .string(accountId), "fromId": .string(from), "amount": .int(value),
+                "date": .string(date), "memo": .string(memo), "status": "uncleared", "through": .string(Dates.today),
             ]
             let name = card.text("name")
             let currency = store.currency
@@ -266,14 +294,16 @@ private struct CardPaymentForm: View {
             Task {
                 defer { saving = false }
                 do {
-                    try await store.planningCommand("saveTransaction", ["transaction": record, "through": .string(Dates.today)])
+                    try await store.committing("cardPayment", payment)
                     let paid = money(value, currency)
                     store.showToast(ahead ? String(localized: "Scheduled \(paid) to \(name) for \(Money.date(when)).")
                                     : String(localized: "Paid \(paid) to \(name)."), undo: true)
                     dismiss()
                 } catch {
-                    self.error = BudgetStore.readable(error)
-                    // The same payment id stays, so a retry saves one payment, not two.
+                    self.error = error.localizedDescription
+                    // The same payment id stays, so a retry saves one payment, not two; what it
+                    // depends on is read again for that retry.
+                    revisionRead += 1
                 }
             }
         }

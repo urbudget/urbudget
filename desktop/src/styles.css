@@ -925,6 +925,19 @@ tr.muted td {
   letter-spacing: 0.05em;
   text-transform: uppercase;
 }
+/* A card's chart concealed while amounts are hidden: its caption as the full charts' (not a label),
+   on one line in the chart's own room. */
+.report-cards .concealed-chart {
+  min-height: 56px;
+  margin-top: 12px;
+  padding: 0 8px;
+}
+.report-cards .concealed-chart span {
+  font-size: 13px;
+  font-weight: 400;
+  letter-spacing: normal;
+  text-transform: none;
+}
 .rta small,
 .stat small,
 .inspector-amount small {
@@ -1003,17 +1016,33 @@ tr.muted td {
 }
 
 /* ---------- Money back for an expense (Reimburse.tsx) ---------- */
+/* The expense, as a .pay-facts tile: a muted line saying what it was, then who and how much. */
 .reimburse-expense {
   display: flex;
-  align-items: center;
-  gap: 12px;
+  flex-direction: column;
+  gap: 2px;
   margin-bottom: 14px;
   padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface-2);
 }
-.reimburse-expense > span,
+.reimburse-expense > small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.reimburse-expense > span {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+.reimburse-expense strong {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
 .reimburse-so-far li > span,
 .reimburse .pay-option > span {
   display: flex;
@@ -1037,7 +1066,6 @@ tr.muted td {
 }
 .reimburse-expense b {
   font-size: 17px;
-  font-weight: 650;
 }
 .reimburse-so-far {
   margin-bottom: 14px;
@@ -1078,6 +1106,39 @@ tr.muted td {
 .reimburse-so-far li strong {
   font-weight: 500;
 }
+/* Less detail: each category's share on one line, listed as Reimbursed so far lists its payments. */
+.reimburse-reduced {
+  margin-bottom: 14px;
+}
+.reimburse-reduced > p {
+  margin: 6px 0;
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+.reimburse-reduced ul {
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--border);
+  list-style: none;
+}
+.reimburse-reduced li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 2px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+.reimburse-reduced li > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.reimburse-reduced li b {
+  font-weight: 500;
+}
 .reimburse-confirm {
   display: flex;
   flex: 1 0 100%;
@@ -1087,22 +1148,6 @@ tr.muted td {
 }
 .reimburse-confirm strong {
   margin-inline-end: auto;
-}
-.reimburse-account {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 10px 12px;
-  margin-bottom: 14px;
-  background: var(--accent-soft);
-  border: 1px solid var(--accent);
-  border-radius: var(--radius);
-  color: var(--accent);
-  font-weight: 600;
-}
-.reimburse-account select {
-  width: 100%;
-  font-weight: 600;
 }
 .reimburse-done {
   display: flex;
@@ -1143,6 +1188,20 @@ tr.muted td {
 }
 .reimburse-money > .form-grid {
   margin: 0;
+}
+/* A new debt's balance: owed or a positive balance, and the balance it starts at (AccountForm). */
+.balance-mode {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-bottom: 12px;
+}
+.balance-mode > .segmented {
+  margin-bottom: 0;
+}
+.balance-mode > .num {
+  font-size: 12.5px;
 }
 .reimburse-hint {
   margin: 0;
@@ -1275,8 +1334,14 @@ tr.muted td {
   margin-bottom: 6px;
 }
 .split-row select,
-.split-row .combobox {
+.split-row .combobox,
+.split-row > .with-subcategory-note {
   flex: 1 1 200px;
+}
+/* A category field with its "Subcategory unavailable" note under it (Pickers.tsx): the wrapper
+   takes the field's room in the line, and the field keeps its own height in the wrapper's column. */
+.split-row .with-subcategory-note > .combobox {
+  flex: none;
 }
 .split-row .combobox input {
   width: 100%;
@@ -1367,6 +1432,11 @@ tr.muted td {
   background: var(--negative-soft);
   color: var(--negative);
 }
+/* Something to look at, not an error: the warning colour, as the loan card's "Late:" line (A6-F38). */
+.notice.warning {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
 .alert span,
 .notice span {
   flex: 1;
@@ -1445,6 +1515,7 @@ table.fixed :is(th, td)[aria-hidden] + :is(th, td) {
     .account-name > span:first-child,
     .budget-switcher-text strong,
     .category-name .name,
+    .subcategory-name,
     .group-name span,
     .qa-name,
     .reg-row > span:not(.num),

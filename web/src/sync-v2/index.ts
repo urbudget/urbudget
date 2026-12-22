@@ -1,3 +1,4 @@
+import { enabled, fastSaves, notify, subscribe } from "./live";
 import { Hono, type Context } from "hono";
 import { requireUser } from "../auth";
 import type { AppEnv } from "../env";
@@ -5,7 +6,7 @@ import { refreshGooglePurchases } from "../billing/google";
 import { syncActive } from "../sync";
 import { ApiError, now, rateLimit } from "../util";
 import { counter, hasBlob, manifestDigest, parseCancellationManifest, parseManifest, sealedKey, validId, validRecovery, type Head, type Manifest } from "./protocol";
-import { account, cancelUnprepared, checkSequence, finish, headJson, installation, mutationState, prepare, register, requireProtocolAccess, requirePublication, staged, statement } from "./repository";
+import { account, bootstrapAccount, cancelUnprepared, receiptFor, finish, headJson, installation, mutationState, prepare, register, requireProtocolAccess, requirePublication, staged, statement } from "./repository";
 import { uploadCiphertext } from "./upload";
 
 export const syncV2 = new Hono<AppEnv>();
@@ -49,14 +50,26 @@ async function scope(c: Context<AppEnv>) {
   if (generation !== a.key_generation || epoch !== a.catalog_epoch) throw new ApiError(409, "scope_changed", "The account key or catalog changed. Bootstrap again.", { keyGeneration: a.key_generation, catalogEpoch: a.catalog_epoch });
   return a;
 }
+syncV2.get("/live", async c => {
+  if (!enabled(c.env, user(c))) return c.body(null, 404);
+  if (c.get("viaCookie") || c.req.header("Origin") || new URL(c.req.url).search) return c.body(null, 403);
+  if (c.req.header("Upgrade")?.toLowerCase() !== "websocket") return c.body(null, 400);
+  const id = installationId(c), a = await scope(c);
+  await rateLimit(c.env.DB, `sync-live:${user(c)}`, 360, 3600);
+  if (!a.key_generation || (await installation(c.env.DB, user(c), id))?.status !== "active") return c.body(null, 403);
+  return subscribe(c.env, { recipient: user(c), installation: id, epoch: a.catalog_epoch,
+    generation: a.key_generation, session: c.get("session").id });
+});
+
 syncV2.get("/bootstrap", async c => {
   // Clients gate new publication on bootstrap, so renewal verification must run
   // here too. The shared refresh is leased, cached and bounded to three seconds.
   await refreshGooglePurchases(c.env, user(c));
-  const a = await account(c.env.DB, user(c));
+  const a = await bootstrapAccount(c.env.DB, user(c));
   const legacy = !a || a.protocol === 1 ? await statement(c.env.DB, "SELECT CAST(generation AS TEXT) AS generation,salt,key_check FROM sync_keys WHERE user_id=$user", { user: user(c) }).first<{ generation: string; salt: string; key_check: string }>() : null;
   const keyGeneration = a?.protocol === 2 ? a.key_generation : legacy?.generation ?? null;
-  return c.json({ accountId: user(c), protocol: a?.protocol ?? 1, keyGeneration,
+  return c.json({ prepareRetryAt: a?.blocked_window ? new Date(Date.parse(a.blocked_window)+3600000).toISOString() : null,
+    budgetIdentities: 1, orderedEdits: 1, editReceipts: 1, editProofs: 1, effects: c.env.SYNC_EFFECTS_ENABLED === "1", convertLegacy: c.env.SYNC_EFFECTS_ENABLED === "1" && c.env.SYNC_V2_PUBLICATION_PAUSED !== "1", actions: c.env.SYNC_ACTIONS_ENABLED === "1", live: enabled(c.env, user(c)), fastSaves: fastSaves(c.env, user(c)), accountId: user(c), protocol: a?.protocol ?? 1, keyGeneration,
     salt: a?.protocol === 2 ? a.salt : legacy?.salt ?? null, check: a?.protocol === 2 ? a.key_check : legacy?.key_check ?? null,
     // What the key is made from, so a device knows what to ask for: a recovery code the app made
     // ("code") or a passphrase someone chose. `recovery` is a replacement recovery code's copy of the key.
@@ -175,6 +188,7 @@ syncV2.delete("/installations/:id", async c => {
   const row = await installation(c.env.DB, user(c), id);
   if (!row) throw new ApiError(404, "installation_required", "The installation is not registered.");
   if (row.status !== "retired") throw new ApiError(409, "pending_mutation", "Resolve or cancel the pending mutation before retiring this installation.");
+  if (enabled(c.env, user(c))) c.executionCtx.waitUntil(notify(c.env, user(c)));
   return c.json({ installationId: id, status: "retired" });
 });
 syncV2.get("/installations/:id/receipt", async c => {
@@ -243,6 +257,39 @@ syncV2.get("/trash", async c => {
   const page = rows.results.slice(0, 100);
   return c.json({ catalogEpoch: a.catalog_epoch, budgets: page.map(r => JSON.parse(r.head)), next: rows.results.length > 100 ? page.at(-1)!.budget_id : null });
 });
+// Resolve a restored journal against one authenticated prefix, even after
+// checkpoint rotation. The server stores opaque, account-keyed tags only.
+syncV2.post("/budgets/:id/receipts", async c => {
+  const a = await scope(c);
+  const { ids, incarnation, through } = await jsonBody(c.req.raw);
+  if (!validId(incarnation) || !Array.isArray(ids) || !ids.length || ids.length > 512 || !ids.every(validId))
+    throw new ApiError(400, "invalid_body", "Invalid receipt lookup.");
+  const rows = await statement(c.env.DB, `SELECT e.edit_id AS id, e.version, e.ordinal,
+      json_extract(p.receipt,'$.editProofs[' || e.ordinal || ']') AS proof
+    FROM sync_edit_receipts e JOIN sync_action_receipts p USING(user_id,budget_id,incarnation,operation_id)
+    JOIN sync_heads_v2 h USING(user_id,budget_id,incarnation)
+    WHERE e.user_id=$user AND e.budget_id=$budget AND e.incarnation=$incarnation
+      AND h.key_generation=$generation AND h.state='active'
+      AND CAST(e.version AS INTEGER)<=CAST($through AS INTEGER)
+      AND e.edit_id IN (SELECT value FROM json_each($ids))`,
+    { user: user(c), budget: c.req.param("id"), incarnation, generation: a.key_generation,
+      through: counter(through), ids: JSON.stringify(ids) }).all();
+  return c.json({ receipts: rows.results });
+});
+
+syncV2.get("/budgets/:id/edits/:edit", async c => {
+  const a = await scope(c);
+  const receipt = await statement(c.env.DB, `SELECT e.edit_id AS id,e.version,e.ordinal,e.operation_id AS operationId,p.digest
+    FROM sync_edit_receipts e JOIN sync_action_receipts p USING(user_id,budget_id,incarnation,operation_id)
+    JOIN sync_heads_v2 h USING(user_id,budget_id,incarnation)
+    WHERE e.user_id=$user AND e.budget_id=$budget AND e.incarnation=$incarnation AND e.edit_id=$edit
+      AND h.key_generation=$generation AND h.state='active'`,
+    { user: user(c), budget: c.req.param("id"), incarnation: c.req.query("incarnation") ?? "",
+      edit: c.req.param("edit"), generation: a.key_generation }).first();
+  if (!receipt) throw new ApiError(404, "unknown_edit", "No receipt for this edit.");
+  return c.json(receipt);
+});
+
 syncV2.get("/budgets/:id/content", async c => {
   const a = await scope(c);
   const expected = counter(c.req.query("version"), "version"), incarnation = c.req.query("incarnation");
@@ -252,7 +299,21 @@ syncV2.get("/budgets/:id/content", async c => {
   if (!head) throw new ApiError(404, "unknown_budget", "The account has no such budget identity.");
   if (head.version !== expected || head.incarnation !== incarnation) throw new ApiError(409, "version_changed", "The budget head changed.", { head });
   if (!row!.object_key || head.state === "purged" || (head.state === "trashed" && (!head.retainedUntil || head.retainedUntil <= now()))) throw new ApiError(410, "gone", "The retained payload is no longer available.", { head });
-  const object = await c.env.SYNC.get(row!.object_key);
+  // The current head check above fences concurrent restore and compaction.
+  // A reader may walk back only within this authenticated incarnation.
+  const at = c.req.query("at");
+  let key = row!.object_key;
+  let payload = head.payload;
+  if (at !== undefined) {
+    const page = await statement(c.env.DB, `SELECT object_key,payload FROM sync_action_history
+      WHERE user_id=$user AND budget_id=$budget AND incarnation=$incarnation AND version=$at`,
+      { user: user(c), budget: head.budgetId, incarnation: head.incarnation, at: counter(at, "at") })
+      .first<{object_key: string; payload: string}>();
+    if (!page) throw new ApiError(409, "version_changed", "Reload the stream from its latest checkpoint.");
+    key = page.object_key;
+    payload = JSON.parse(page.payload);
+  }
+  const object = await c.env.SYNC.get(key);
   await scope(c);
   if (!object) {
     const latest = await read();
@@ -261,13 +322,13 @@ syncV2.get("/budgets/:id/content", async c => {
   }
   return new Response(object.body, { headers: { "Content-Type": "application/octet-stream", "Content-Length": String(object.size), "Cache-Control": "no-store",
     "X-Sync-Generation": a.key_generation!, "X-Sync-Epoch": a.catalog_epoch, "X-Sync-Incarnation": head.incarnation, "X-Sync-Version": head.version,
-    "X-Sync-Payload": JSON.stringify(head.payload) } });
+    "X-Sync-Payload": JSON.stringify(payload) } });
 });
 
 syncV2.post("/mutations/:sequence/prepare", async c => {
   const id = installationId(c), seq = counter(c.req.param("sequence"), "sequence");
   const m = parseManifest(await jsonBody(c.req.raw), user(c), id), hash = await manifestDigest(m);
-  const old = checkSequence(await installation(c.env.DB, user(c), id), seq, hash);
+  const old = await receiptFor(c.env.DB, user(c), id, seq, hash);
   if (old) return c.json({ state: "terminal", receipt: old });
   await requireProtocolAccess(c.env, user(c));
   requirePublication(c.env, m.kind);
@@ -277,7 +338,7 @@ syncV2.post("/mutations/:sequence/prepare", async c => {
 });
 syncV2.put("/mutations/:sequence/blob", async c => {
   const id = installationId(c), seq = counter(c.req.param("sequence"), "sequence"), hash = digest(c.req.header("X-Sync-Digest"));
-  const old = checkSequence(await installation(c.env.DB, user(c), id), seq, hash);
+  const old = await receiptFor(c.env.DB, user(c), id, seq, hash);
   if (old) return c.json({ state: "terminal", receipt: old });
   const s = await staged(c.env.DB, user(c), id);
   if (!s || s.sequence !== seq || s.digest !== hash || !s.object_key) throw new ApiError(409, "prepare_required", "Prepare the payload manifest first.");
@@ -303,16 +364,17 @@ syncV2.put("/mutations/:sequence/blob", async c => {
 });
 syncV2.post("/mutations/:sequence/commit", async c => {
   const id = installationId(c), seq = counter(c.req.param("sequence"), "sequence"), body = await jsonBody(c.req.raw);
-  const hash = digest(body.digest), old = checkSequence(await installation(c.env.DB, user(c), id), seq, hash);
+  const hash = digest(body.digest), old = await receiptFor(c.env.DB, user(c), id, seq, hash);
   if (old) return c.json({ state: "terminal", receipt: old });
   const pending = await staged(c.env.DB, user(c), id);
   if (pending?.sequence === seq && pending.digest === hash && hasBlob((JSON.parse(pending.manifest) as Manifest).kind))
     await refreshGooglePurchases(c.env, user(c));
-  return c.json(await finish(c.env, user(c), id, seq, hash));
+  const defer = enabled(c.env, user(c)) ? (job: Promise<void>) => c.executionCtx.waitUntil(job) : undefined;
+  return c.json(await finish(c.env, user(c), id, seq, hash, "commit", defer));
 });
 syncV2.post("/mutations/:sequence/cancel", async c => {
   const id = installationId(c), seq = counter(c.req.param("sequence"), "sequence"), body = await jsonBody(c.req.raw), hash = digest(body.digest);
-  const old = checkSequence(await installation(c.env.DB, user(c), id), seq, hash);
+  const old = await receiptFor(c.env.DB, user(c), id, seq, hash);
   if (old) return c.json({ state: "terminal", receipt: old });
   if (!await staged(c.env.DB, user(c), id)) {
     if (!body.manifest || typeof body.manifest !== "object" || Array.isArray(body.manifest)) throw new ApiError(400, "manifest_required", "Cancelling an unprepared sequence requires its manifest.");

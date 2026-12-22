@@ -328,14 +328,9 @@ func envelopeRows(_ snapshot: WidgetSnapshot, show: EnvelopesShow, pinned: [Stri
     case .attention:
         break
     }
-    let rank = { (c: WidgetSnapshot.Category) -> Int in
-        // Fully spent or empty categories come after the ones still being spent from.
-        switch c.status { case "negative": return 0; case "credit": return 1; case "underfunded": return 2; case "positive": return 3; default: return 4 }
-    }
-    return snapshot.ordinary.sorted {
-        (rank($0), $0.status == "negative" ? $0.available : 0, -$0.spentWeek, -$0.spent, $0.name)
-            < (rank($1), $1.status == "negative" ? $1.available : 0, -$1.spentWeek, -$1.spent, $1.name)
-    }
+    // What needs attention first, in the engine's order; a file an earlier app wrote has none.
+    guard let order = snapshot.attention else { return snapshot.ordinary }
+    return order.compactMap { snapshot.category($0) }
 }
 
 struct EnvelopesView: View {
@@ -354,7 +349,7 @@ struct EnvelopesView: View {
             VStack(alignment: .leading, spacing: 0) {
                 Link(destination: WidgetLink.budget) { header(snapshot, c) }
                 if let nudge {
-                    NudgeCard(nudge: nudge, context: c).padding(.top, 10)
+                    NudgeCard(nudge: nudge, context: c).privacySensitive(c.prefs.hideWhileLocked).padding(.top, 10)
                 }
                 if rows.isEmpty {
                     Spacer()
@@ -750,12 +745,16 @@ struct ComingUpView: View {
     }
 
     private func list(_ bills: [WidgetSnapshot.Bill], _ c: WidgetContext) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let rows = family == .systemLarge ? 7 : 3
+        let more = c.moreBills(shown: min(rows, bills.count))
+        return VStack(alignment: .leading, spacing: 0) {
+            // The heading goes to Scheduled, where the bills it has no room for are too.
             Link(destination: WidgetLink.scheduled) {
                 HStack {
                     WidgetCaption(text: c.t("Coming up"), symbol: nil)
                     Spacer()
-                    Text(c.t("Next 14 days")).font(.system(size: 12.5)).foregroundStyle(Color.wgMuted)
+                    Text(more > 0 ? c.t("Next 14 days") + " · " + c.t("\(more) more") : c.t("Next 14 days"))
+                        .font(.system(size: 12.5)).foregroundStyle(Color.wgMuted).lineLimit(1).minimumScaleFactor(0.8)
                 }
             }
             if bills.isEmpty {
@@ -764,7 +763,7 @@ struct ComingUpView: View {
                 Spacer()
             } else {
                 VStack(spacing: family == .systemLarge ? (bills.count > 6 ? 9 : 12) : 6) {
-                    ForEach(Array(bills.prefix(family == .systemLarge ? 7 : 3).enumerated()), id: \.offset) { _, bill in row(bill, c) }
+                    ForEach(Array(bills.prefix(rows).enumerated()), id: \.offset) { _, bill in row(bill, c) }
                 }
                 .padding(.top, 8)
                 Spacer(minLength: 0)
@@ -793,12 +792,13 @@ struct ComingUpView: View {
     }
 
     private func row(_ bill: WidgetSnapshot.Bill, _ c: WidgetContext) -> some View {
-        let link = bill.status == "short" && bill.categoryId != nil ? WidgetLink.assign(bill.categoryId!, amount: bill.short) : WidgetLink.scheduled
+        let link = bill.link
         return Link(destination: link) {
             HStack(spacing: 10) {
+                // The day it was due, which a late bill keeps.
                 VStack(spacing: 0) {
-                    Text(WidgetDates.weekday(bill.date, c.locale)).font(.system(size: 9.5, weight: .bold)).foregroundStyle(Color.wgNegative)
-                    Text(WidgetDates.dayNumber(bill.date)).font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.wgText)
+                    Text(WidgetDates.weekday(c.tileDay(bill), c.locale)).font(.system(size: 9.5, weight: .bold)).foregroundStyle(Color.wgNegative)
+                    Text(WidgetDates.dayNumber(c.tileDay(bill))).font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.wgText)
                 }
                 .frame(width: 34)
                 .widgetAccentable()
@@ -814,6 +814,14 @@ struct ComingUpView: View {
     }
 
     @ViewBuilder private func status(_ bill: WidgetSnapshot.Bill, _ c: WidgetContext) -> some View {
+        if c.overdue(bill) {
+            Text(c.dueWords(bill)).foregroundStyle(Color.wgWarning)
+        } else {
+            standing(bill, c)
+        }
+    }
+
+    @ViewBuilder private func standing(_ bill: WidgetSnapshot.Bill, _ c: WidgetContext) -> some View {
         switch bill.status {
         case "short": Text(c.t("\(c.money(bill.short)) short")).foregroundStyle(Color.wgWarning).privacySensitive(c.prefs.hideWhileLocked)
         case "funded": Text(c.t("Money set aside")).foregroundStyle(Color.wgPositive)
@@ -864,7 +872,7 @@ struct MonthView: View {
                             Link(destination: nudge.link) {
                                 HStack(spacing: 8) {
                                     Circle().fill(nudge.tone == .attention ? Color.wgAttention : nudge.tone.ink).frame(width: 8, height: 8).widgetAccentable()
-                                    Text(nudge.short).font(.system(size: 12.5)).foregroundStyle(Color.wgText).lineLimit(1)
+                                    Text(nudge.short).privacySensitive(c.prefs.hideWhileLocked).font(.system(size: 12.5)).foregroundStyle(Color.wgText).lineLimit(1)
                                 }
                             }
                         }
@@ -938,10 +946,11 @@ struct NeedsYouView: View {
                 if let nudge = c.nudges.first {
                     WidgetCaption(text: nudge.assistant ? c.t("Assistant") : c.t("Needs you"), symbol: nudge.assistant ? "sparkles" : nil, brand: nudge.assistant)
                     NudgeIcon(nudge: nudge, size: 34).padding(.top, 8)
-                    Text(nudge.short).font(.system(size: 15, weight: .bold)).foregroundStyle(Color.wgText)
+                    Text(nudge.short).privacySensitive(c.prefs.hideWhileLocked).font(.system(size: 15, weight: .bold)).foregroundStyle(Color.wgText)
                         .lineLimit(3).minimumScaleFactor(0.8).padding(.top, 8)
                     Spacer(minLength: 4)
                     WidgetButton(text: nudge.fix, style: nudge.assistant ? .ask : .solid, sparkles: nudge.assistant, full: true)
+                        .privacySensitive(c.prefs.hideWhileLocked)
                         .widgetURL(nudge.link)
                 } else {
                     WidgetCaption(text: c.t("Needs you"), symbol: nil)
@@ -951,8 +960,9 @@ struct NeedsYouView: View {
                         .widgetAccentable()
                         .padding(.top, 8)
                     Text(c.t("All clear")).font(.system(size: 15, weight: .bold)).foregroundStyle(Color.wgText).padding(.top, 8)
-                    Text(c.t("Nothing overspent, and this week's bills have what they need."))
-                        .font(.system(size: 12)).foregroundStyle(Color.wgMuted).lineLimit(3).padding(.top, 2)
+                    if let detail = c.allClearDetail {
+                        Text(detail).font(.system(size: 12)).foregroundStyle(Color.wgMuted).lineLimit(3).padding(.top, 2)
+                    }
                     Spacer(minLength: 0)
                 }
             }
@@ -1033,13 +1043,13 @@ struct AssistantSmallView: View {
                         .lineLimit(1).minimumScaleFactor(0.6).padding(.top, 10).widgetAccentable()
                     Text(c.t("waiting for you")).font(.system(size: 12.5)).foregroundStyle(Color.wgMuted)
                     if let first = waiting.titles.first {
-                        Text(first).font(.system(size: 12)).foregroundStyle(Color.wgMuted).lineLimit(1).padding(.top, 2)
+                        Text(first).privacySensitive(c.prefs.hideWhileLocked).font(.system(size: 12)).foregroundStyle(Color.wgMuted).lineLimit(1).padding(.top, 2)
                     }
                     Spacer(minLength: 4)
                     WidgetButton(text: c.t("Review"), style: .ask, full: true)
                         .widgetURL(WidgetLink.assistant(thread: waiting.threadId))
                 } else if c.prefs.weeklyNote, let note = assistant.note {
-                    Text(note.text).font(.system(size: 12.5)).foregroundStyle(Color.wgText).lineLimit(5).minimumScaleFactor(0.85).padding(.top, 6)
+                    Text(note.text).privacySensitive(c.prefs.hideWhileLocked).font(.system(size: 12.5)).foregroundStyle(Color.wgText).lineLimit(5).minimumScaleFactor(0.85).padding(.top, 6)
                     Spacer(minLength: 2)
                     Text(c.t("Ask more ›")).font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.wgBrand)
                         .widgetURL(WidgetLink.assistant(thread: note.threadId))
@@ -1072,7 +1082,7 @@ struct WeeklyNoteView: View {
                     }
                 }
                 if c.file.assistant.connected, c.prefs.weeklyNote, let note = c.file.assistant.note {
-                    Text(note.text).font(.system(size: 14)).foregroundStyle(Color.wgText).lineLimit(4).minimumScaleFactor(0.85).padding(.top, 8)
+                    Text(note.text).privacySensitive(c.prefs.hideWhileLocked).font(.system(size: 14)).foregroundStyle(Color.wgText).lineLimit(4).minimumScaleFactor(0.85).padding(.top, 8)
                     Spacer(minLength: 4)
                     HStack {
                         Text(c.t("From your assistant")).foregroundStyle(Color.wgMuted)
@@ -1091,6 +1101,124 @@ struct WeeklyNoteView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+    }
+}
+
+// MARK: - Shopping run
+
+// The shopping run's Live Activity (UrBudgetWidgets.swift) draws its figures with these, here so
+// the app's tests can render them. Each follows the run's state, which carries Settings ›
+// Widgets' privacy switches (`ShoppingRuns.content`): a figure that's there is privacy-sensitive
+// while "Hide amounts while locked" is on, and with "Show colours without amounts" there's none,
+// only how the category stands, in its colour.
+
+/// A run's words, from the app's catalog in the language the run was started in.
+struct ShoppingRunWords {
+    var language: String
+
+    func callAsFunction(_ key: String.LocalizationValue) -> String {
+        String(localized: key, bundle: WidgetL10n.bundle(language))
+    }
+
+    /// How the category stands, in place of its figures: the widgets' own words for it.
+    func standing(_ standing: ShoppingRunAttributes.ContentState.Standing) -> String {
+        switch standing {
+        case .left: return self("On track")
+        case .spent: return self("Fully spent")
+        case .empty: return self("Nothing assigned")
+        case .over: return self("Overspent")
+        }
+    }
+}
+
+extension ShoppingRunAttributes.ContentState {
+    /// Green while there's money left, red once it's over, on the run's dark background.
+    var ink: Color { over ? Color(red: 1, green: 0.5, blue: 0.47) : Color(red: 0.34, green: 0.78, blue: 0.5) }
+}
+
+/// The Lock Screen's and StandBy's figures: what's left, large, with what was assigned under it.
+/// The amount never gives way: it shrinks before it's cut, and its words go under it.
+struct ShoppingRunFigures: View {
+    var state: ShoppingRunAttributes.ContentState
+    var stale: Bool
+    var words: ShoppingRunWords
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            switch state.headline {
+            case .amount(let left):
+                Text(left).font(.title.weight(.bold)).monospacedDigit()
+                    .lineLimit(1).minimumScaleFactor(0.6)
+                    .foregroundStyle(state.ink)
+                    .privacySensitive(state.sensitive)
+            case .standing(let standing):
+                Text(words.standing(standing)).font(.title2.weight(.bold))
+                    .lineLimit(1).minimumScaleFactor(0.6)
+                    .foregroundStyle(state.ink)
+            }
+            switch state.caption(stale: stale) {
+            case .leftOf(let assigned):
+                Text(words("left of \(assigned)")).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    .privacySensitive(state.sensitive)
+            case .ended:
+                Text(words("Ended")).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+            case .none:
+                EmptyView()
+            }
+        }
+    }
+}
+
+/// The expanded Dynamic Island's trailing side: what's left, or how the category stands.
+struct ShoppingRunIslandAmount: View {
+    var state: ShoppingRunAttributes.ContentState
+    var words: ShoppingRunWords
+
+    var body: some View {
+        switch state.headline {
+        case .amount(let left):
+            Text(left).font(.title3.weight(.bold)).monospacedDigit()
+                .foregroundStyle(state.ink)
+                .privacySensitive(state.sensitive)
+        case .standing(let standing):
+            Text(words.standing(standing)).font(.subheadline.weight(.semibold))
+                .lineLimit(1).minimumScaleFactor(0.7)
+                .foregroundStyle(state.ink)
+        }
+    }
+}
+
+/// The words beside the expanded Dynamic Island's buttons: what was assigned, when there are figures.
+struct ShoppingRunIslandCaption: View {
+    var state: ShoppingRunAttributes.ContentState
+    var words: ShoppingRunWords
+
+    var body: some View {
+        switch state.caption(stale: false) {
+        case .leftOf(let assigned):
+            Text(words("left of \(assigned)")).font(.caption).foregroundStyle(.secondary)
+                .privacySensitive(state.sensitive)
+        case .ended, .none:
+            EmptyView()
+        }
+    }
+}
+
+/// The compact Dynamic Island's trailing side: what's left, or, with no figures, the spent share
+/// as a ring in the category's colour.
+struct ShoppingRunCompact: View {
+    var state: ShoppingRunAttributes.ContentState
+
+    var body: some View {
+        switch state.compact {
+        case .amount(let left):
+            Text(left).font(.caption.weight(.semibold)).monospacedDigit()
+                .foregroundStyle(state.over ? .red : .green)
+                .privacySensitive(state.sensitive)
+        case .ring(let spent):
+            ProgressView(value: spent).progressViewStyle(.circular)
+                .tint(state.over ? .red : .green)
         }
     }
 }

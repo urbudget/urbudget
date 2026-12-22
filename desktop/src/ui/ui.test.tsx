@@ -2,7 +2,8 @@ import { cleanup, fireEvent, render, renderHook, screen, act } from "@testing-li
 import { afterEach, expect, it, vi } from "vitest";
 import { useState } from "react";
 import { CategoryPicker, PayeeInput, ToastProvider, useHeldView, useToast } from ".";
-import { demoBudget } from "../demo";
+import { demoBudget } from "../demo.fixture";
+import { settled } from "../testEngine";
 
 afterEach(cleanup);
 
@@ -50,7 +51,7 @@ it("category picker offers a new category before anything is typed", () => {
   expect(onCreate).toHaveBeenCalledWith("");
 });
 
-it("payee input keeps a new name as typed, and still completes one that starts the same", () => {
+it("payee input keeps a new name as typed, and still completes one that starts the same", async () => {
   const b = { ...demoBudget(), payees: [{ id: "walmart", name: "Walmart" }] };
   const onPick = vi.fn();
   const onKeyDown = vi.fn();
@@ -59,6 +60,7 @@ it("payee input keeps a new name as typed, and still completes one that starts t
     return <PayeeInput budget={b} value={value} onChange={setValue} onPick={onPick} onKeyDown={onKeyDown} />;
   }
   render(<Harness />);
+  await settled();
   const input = screen.getByRole("combobox", { name: "Payee" }) as HTMLInputElement;
   // "Mart" is inside "Walmart", not how it starts: the new payee is the one highlighted.
   fireEvent.change(input, { target: { value: "Mart" } });
@@ -77,7 +79,7 @@ it("payee input keeps a new name as typed, and still completes one that starts t
   expect(input.value).toBe("Walmart");
 });
 
-it("payee input suggests known payees and reports their last category", () => {
+it("payee input suggests known payees and reports their last category", async () => {
   const b = demoBudget();
   const payee = b.transactions.find((t) => t.payee && t.splits.length === 1)!;
   const onPick = vi.fn();
@@ -86,6 +88,7 @@ it("payee input suggests known payees and reports their last category", () => {
     return <PayeeInput budget={b} value={value} onChange={setValue} onPick={onPick} />;
   }
   render(<Harness />);
+  await settled();
   const input = screen.getByRole("combobox", { name: "Payee" });
   fireEvent.change(input, { target: { value: payee.payee.slice(0, 3) } });
   fireEvent.keyDown(input, { key: "Enter" });

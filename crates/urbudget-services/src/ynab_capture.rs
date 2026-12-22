@@ -55,6 +55,9 @@ pub struct Pending {
 }
 #[derive(Default)]
 pub struct PendingImport(pub Mutex<Option<Pending>>);
+#[cfg(test)]
+#[path = "ynab_refresh_tests.rs"]
+mod refresh_tests;
 fn progress(stage: &str) { crate::host::emit("ynab-import-progress", json!(stage)); }
 fn client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
@@ -328,6 +331,9 @@ fn finish(
             });
             return Ok(ImportResult { review_id: Some(id), conflicts, ..ImportResult::of(snapshot, started, incremental) });
         }
+        // YNAB's new amount for a payment matched here would leave the match on other cents:
+        // refused, as the same edit is in the app (review 3, A3-3).
+        urbudget_core::loan_records::validate_write(Some(&local), &merged)?;
         merged
     };
     let directory = state.store()?.folder().join("imports");
@@ -355,7 +361,11 @@ fn finish(
         return Err(t!("CONFLICT: Database changed during import. Nothing was overwritten."));
     }
     let backup = store.backup()?;
-    store.save(&budget, expected_token)?;
+    if replace {
+        store.save(&budget, expected_token)?;
+    } else {
+        store.save_checked(&budget, expected_token)?;
+    }
     let snapshot = store.load()?;
     Ok(ImportResult { backup: Some(backup), ..ImportResult::of(snapshot, started, incremental) })
 }
@@ -415,17 +425,30 @@ pub async fn resolve_ynab(
         let Review::Conflicts { remote } = pending.review else {
             return Err(t!("This import is waiting for its differences from YNAB to be accepted."));
         };
-        let (budget, conflicts) = import_sync::merge_review(&pending.local, remote, choices)?;
+        let (budget, conflicts) = import_sync::merge_review(&pending.local, remote, choices.clone())?;
         if !conflicts.is_empty() {
             return Err(t!("Choose Local or YNAB for every conflict."));
         }
+        urbudget_core::loan_records::validate_write(Some(&pending.local), &budget)?;
         let state = db;
         let mut store = state.store()?;
         if store.status()?.token != expected_token {
             return Err(t!("CONFLICT: Database changed before import. Nothing was overwritten."));
         }
         let backup = store.backup()?;
-        store.save(&budget, &expected_token)?;
+        // The token-bound import review already asked about protected entries.
+        let review = store.preview_budget(&expected_token, budget.clone())?;
+        let approval = if let Some(impact) = &review.reconciled {
+            // A protected posting may be accepted only by its own explicit YNAB choice.
+            for change in &impact.changes {
+                let key = format!("Reconciled transaction {}", change.transaction_id);
+                if choices.get(&key).map(String::as_str) != Some("remote") {
+                    return Err(urbudget_core::edit_review::confirm_reconciled());
+                }
+            }
+            Some(urbudget_core::edit_review::Approval { preview_key: review.preview_key })
+        } else { None };
+        store.approved(approval, |s| s.save_checked(&budget, &expected_token))?;
         let snapshot = store.load()?;
         *pending_import.0.lock().map_err(|e| e.to_string())? = None;
         Ok(ImportResult { backup: Some(backup), ..ImportResult::of(snapshot, started, pending.incremental) })

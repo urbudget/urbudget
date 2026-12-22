@@ -1,0 +1,65 @@
+/* A category's subcategories in its inspector (SubcategoryManager.tsx). No margin of its own: the
+   inspector's gap spaces it as it does the sections around it. */
+.subcategory-manager {
+  margin: 0;
+}
+.subcategory-manager > p.muted {
+  margin: 0 0 6px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.subcategory-manager .subcategory-learn {
+  height: auto;
+  padding: 0;
+  font-size: 12px;
+  vertical-align: baseline;
+}
+.subcategory-manager ul {
+  margin: 0 0 6px;
+  padding: 0;
+  list-style: none;
+}
+.subcategory-manager li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  padding-block: 2px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12.5px;
+}
+.subcategory-manager li:last-child {
+  border-bottom: none;
+}
+/* A long name wraps rather than being cut: the inspector doesn't widen with the window (A6-F35). */
+.subcategory-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  unicode-bidi: isolate;
+}
+form.subcategory-add,
+.subcategory-rename {
+  display: flex;
+  flex: 1;
+  gap: 6px;
+  min-width: 0;
+}
+form.subcategory-add input,
+.subcategory-rename input {
+  flex: 1;
+  min-width: 0;
+}
+form.subcategory-add button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.subcategory-archived {
+  margin-top: 6px;
+}
+.subcategory-archived summary {
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}

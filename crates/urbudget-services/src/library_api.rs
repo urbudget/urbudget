@@ -1,6 +1,67 @@
 //! Host-neutral library and editor commands. UI adapters must not invent lifecycle semantics.
-use crate::{store::Store, Database, Library};
+use crate::{cloud::{self, Cloud}, edit_history::{opened, Histories}, store::{Snapshot, Store}, t, Database, Library};
 use serde_json::{json, Value};
+
+/// One of the library's methods (`library_*`) or the open editors' recovery copies (`editor_*`),
+/// by the name the apps send, for every host. A budget it opens or leaves open comes back with
+/// what can be undone and redone there. An editor's copy is the open budget's unless the call
+/// names another (`budgetId`). `library_purge` deletes a trashed budget for good, folder and all
+/// (the desktop's practice budget replaced by Start over, which never leaves the device).
+pub async fn dispatch(cloud: &Cloud, db: &Database, library: &Library, histories: &Histories, method: &str, p: &Value) -> Result<Value, String> {
+    let text = |key: &str| p.get(key).and_then(Value::as_str).map(str::to_owned).ok_or_else(|| format!("Missing {key}."));
+    let budget = || p.get("budgetId").and_then(Value::as_str).map_or_else(|| library.lock().current().to_owned(), str::to_owned);
+    let mut reply = match method {
+        "library_snapshot" => return snapshot(db, library),
+        "library_open" => {
+            let mut active = cloud::v2::open(cloud, db, library, &text("id")?).await.map_err(cloud::told::answer)?;
+            histories.mark(db, &mut active);
+            return Ok(active);
+        }
+        "library_empty_trash" => empty_trash(db, library)?,
+        "library_trash" | "library_restore" | "library_evict" | "library_recover" | "library_purge" => {
+            lifecycle(cloud, db, library, method.trim_start_matches("library_"), &text("id")?).await?
+        }
+        "editor_checkpoint" => {
+            checkpoint(db, library, &budget(), text("id")?, text("epoch")?, p["target"].clone(), p["baseline"].clone(), p["values"].clone())?;
+            return Ok(Value::Null);
+        }
+        "editor_discard" => {
+            let (budget, id, epoch) = (budget(), text("id")?, text("epoch")?);
+            if p["onlyIfActive"] == true {
+                discard_checkpoint_if_active(db, library, &budget, &id, &epoch)?;
+            } else {
+                discard_checkpoint(db, library, &budget, &id, &epoch)?;
+            }
+            return Ok(Value::Null);
+        }
+        "editor_recovery" => return editor_recovery(db, library, &budget()),
+        _ => return Err(format!("Unknown library method: {method}")),
+    };
+    if let Some(active) = reply.get_mut("active") { histories.mark(db, active); }
+    Ok(reply)
+}
+
+/// Fresh Start (`fresh_start::create`): a new budget in the library from the open one, with its
+/// accounts' settled history as opening balances on `as_of` and its pending activity kept. With
+/// `expected`, the open budget must still be at that revision. With `local_only` it stays on this
+/// device, as a new budget can. Returns the new budget's id.
+pub fn fresh_start(cloud: &Cloud, db: &Database, library: &Library, name: &str, as_of: &str, expected: Option<&str>, local_only: bool) -> Result<String, String> {
+    let (source_id, source) = {
+        let mut store = db.store()?;
+        let id = store.id().to_owned();
+        let source = match expected { Some(token) => store.fresh_start_source(None, token)?, None => store.full_draft(None)? };
+        (id, source)
+    };
+    let next = crate::fresh_start::create(&source, name, as_of)?;
+    let mut catalog = library.lock();
+    let id = if local_only {
+        catalog.create_device_only()?
+    } else {
+        catalog.create_copy(&source_id, cloud.selected_account().as_deref())?
+    };
+    fill_new(&mut catalog, &id, &next)?;
+    Ok(id)
+}
 
 pub fn empty_snapshot() -> Value {
     json!({"budget":null,"token":"","savedAt":"","databasePath":"","isNew":true,
@@ -65,6 +126,72 @@ pub fn repair_local_catalog(catalog: &mut crate::budgets::Budgets) -> Result<(),
     Ok(())
 }
 
+/// Opens a budget's store, remembering in the library whether a newer UrBudget made its file.
+/// Such a file is never opened for writing: `Store::read_only` is how it's shown. A budget whose
+/// cloud copy a newer UrBudget made opens with the library's hold on it (`Budgets::update_hold`),
+/// so sync can still read it but nothing writes it; that mark stays (plan 5.4).
+pub fn open_store(library: &mut crate::budgets::Budgets, path: &std::path::Path, id: &str) -> Result<Store, String> {
+    match Store::open_budget(path, id) {
+        Ok(store) => {
+            // This build opens the file, so it isn't newer any more. Only the file's mark goes.
+            if library.update_required(id)? {
+                library.set_newer_file(id, false)?;
+            }
+            Ok(store.with_backup_preferences(library.data_dir()).with_update_hold(library.update_hold(id)?))
+        }
+        Err(error) => {
+            if crate::format::is_update_required(&error) {
+                library.set_newer_file(id, true)?;
+            }
+            Err(error)
+        }
+    }
+}
+
+/// Saves `budget` as the first revision of `id`, a budget the library has just made, and lists it
+/// as ready. One that can't be saved is forgotten. Its store comes back open.
+pub fn fill_new(library: &mut crate::budgets::Budgets, id: &str, budget: &urbudget_core::domain::Budget) -> Result<Store, String> {
+    let path = library.database(id)?;
+    let saved = open_store(library, &path, id).and_then(|mut store| {
+        let token = store.status()?.token;
+        store.save(budget, &token)?;
+        Ok(store)
+    });
+    match saved {
+        Ok(store) => {
+            library.mark_available(id)?;
+            Ok(store)
+        }
+        Err(error) => {
+            library.forget_new(id)?;
+            Err(error)
+        }
+    }
+}
+
+/// The store of the budget the library had open, at launch. One a newer UrBudget made, its file
+/// or its cloud copy, is left closed and remembered as needing the update, so the app still
+/// starts and the copy here isn't opened for writing.
+pub fn open_current(library: &mut crate::budgets::Budgets) -> Result<Option<Store>, String> {
+    let id = library.current().to_owned();
+    if id.is_empty() {
+        return Ok(None);
+    }
+    let path = library.database(&id)?;
+    if !path.is_file() || library.cloud_update_required(&id)? {
+        library.clear_current()?;
+        return Ok(None);
+    }
+    match open_store(library, &path, &id) {
+        Ok(store) => Ok(Some(store)),
+        Err(error) if crate::format::is_update_required(&error) => {
+            library.clear_current()?;
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
 /// Lock order is library then Store. No guard escapes into an HTTP request.
 pub(crate) fn with_store<T>(
     db: &Database,
@@ -72,7 +199,7 @@ pub(crate) fn with_store<T>(
     id: &str,
     f: impl FnOnce(&mut Store) -> Result<T, String>,
 ) -> Result<T, String> {
-    let library = library.lock();
+    let mut library = library.lock();
     if let Ok(mut store) = db.store() {
         if store.id() == id {
             return f(&mut store);
@@ -80,9 +207,9 @@ pub(crate) fn with_store<T>(
     }
     let path = library.database(id)?;
     if !path.exists() {
-        return Err("Download this budget before opening it.".into());
+        return Err(t!("Download this budget before opening it."));
     }
-    let mut store = Store::open_budget(&path, id)?.with_backup_preferences(library.data_dir());
+    let mut store = open_store(&mut library, &path, id)?;
     f(&mut store)
 }
 
@@ -127,7 +254,7 @@ pub fn discard_checkpoint(
 /// Normal editor unmount discards only the active, live editor. Remote trash/switch keeps recovery.
 pub fn discard_checkpoint_if_active(db: &Database, library: &Library, budget_id: &str, id: &str, epoch: &str) -> Result<(), String> {
     let catalog = library.lock();
-    if !catalog.try_list_all()?.iter().any(|e| e.id == budget_id && e.lifecycle == "active") { return Ok(()); }
+    if catalog.lifecycle(budget_id)?.as_deref() != Some("active") { return Ok(()); }
     if let Ok(store) = db.store() {
         if store.id() == budget_id { store.clear_editor_checkpoint(id, epoch)?; }
     }
@@ -148,21 +275,20 @@ pub fn editor_recovery(db: &Database, library: &Library, budget_id: &str) -> Res
 
 pub fn open_local(db: &Database, library: &Library, id: &str) -> Result<Value, String> {
     let mut library = library.lock();
-    if db.store().is_ok_and(|s| s.has_unsaved_draft()) {
-        return Err("Save or discard your changes before opening another budget.".into());
-    }
     let path = library.database(id)?;
     if !path.exists() {
-        return Err("Download this budget before opening it.".into());
+        return Err(t!("Download this budget before opening it."));
     }
-    let mut store = Store::open_budget(&path, id)?.with_backup_preferences(library.data_dir());
+    // A newer UrBudget's cloud copy: the copy here isn't opened for editing (plan 5.4).
+    if library.cloud_update_required(id)? {
+        return Err(crate::format::newer_cloud_copy());
+    }
+    let mut store = open_store(&mut library, &path, id)?;
     let snapshot = store.load_light()?;
     library.set_current(id)?;
     db.replace(Some(store));
-    Ok(
-        json!({"budget":snapshot.budget,"token":snapshot.token,"savedAt":snapshot.saved_at,
-        "databasePath":snapshot.database_path,"isNew":snapshot.saved_at.is_empty(),"undoAvailable":false,"redoAvailable":false}),
-    )
+    // What can be undone is the host's to say (`dispatch`).
+    Ok(opened(&snapshot, false, false))
 }
 
 pub fn snapshot(db: &Database, library: &Library) -> Result<Value, String> {
@@ -177,7 +303,7 @@ fn active_snapshot(db: &Database) -> Result<Value, String> {
     let mut store = db.store()?;
     let budget = store.snapshot_draft(None)?;
     let status = store.status()?;
-    Ok(json!({"budget":budget,"token":status.token,"savedAt":status.saved_at,"databasePath":status.database_path,"isNew":status.saved_at.is_empty(),"undoAvailable":false,"redoAvailable":false}))
+    Ok(opened(&Snapshot { budget, token: status.token, saved_at: status.saved_at, database_path: status.database_path }, false, false))
 }
 
 pub async fn lifecycle(
@@ -189,9 +315,7 @@ pub async fn lifecycle(
 ) -> Result<Value, String> {
     let entry = library
         .lock()
-        .try_list_all()?
-        .into_iter()
-        .find(|e| e.id == id)
+        .sync_entry(id)?
         .ok_or("That budget no longer exists.")?;
     let mut recovered = None;
     match kind {
@@ -199,21 +323,7 @@ pub async fn lifecycle(
             // Logical deletion is durable before editor invalidation or file cleanup.
             library.lock().remove(id)?;
             if !entry.missing {
-                with_store(db, library, id, |s| {
-                    if s.has_unsaved_draft() {
-                        let draft =
-                            serde_json::to_value(s.full_draft(None)?).map_err(|e| e.to_string())?;
-                        s.checkpoint_editor(&urbudget_core::sync_storage::EditorCheckpoint {
-                            editor_id: format!("closed-budget-draft-{}", process_owner()),
-                            epoch: s.status()?.token,
-                            process_owner: process_owner(),
-                            target: json!({"kind":"budget"}),
-                            baseline: json!({}),
-                            draft,
-                        })?;
-                    }
-                    s.set_sync_blocked(true)
-                })?;
+                with_store(db, library, id, |s| s.set_sync_blocked(true))?;
             }
             if db.store().is_ok_and(|s| s.id() == id) {
                 db.replace(None);
@@ -222,17 +332,9 @@ pub async fn lifecycle(
         "restore" => {
             if let Some(account) = entry.account_id.as_deref() {
                 if cloud.selected_account().as_deref() != Some(account) {
-                    return Err("Sign in to the account that owns this budget.".into());
+                    return Err(t!("Sign in to the account that owns this budget."));
                 }
-                let job = crate::budgets::LifecycleJob {
-                    operation_id: crate::budgets::new_id(),
-                    local_budget_id: Some(id.into()),
-                    kind: "restore".into(),
-                    payload: json!({"accountId":account}),
-                    state: "pending".into(),
-                    receipt: None,
-                };
-                library.lock().enqueue_job(&job)?;
+                library.lock().queue_restore(id, account)?;
             } else {
                 if !entry.missing {
                     with_store(db, library, id, |s| s.set_sync_blocked(false))?;
@@ -244,11 +346,10 @@ pub async fn lifecycle(
             if db.store().is_ok_and(|s| s.id() == id) {
                 with_store(db, library, id, |s| {
                     if s.sync_dirty()?
-                        || s.has_unsaved_draft()
                         || s.read_recovery()?.is_some()
                         || !s.editor_checkpoints()?.is_empty()
                     {
-                        Err("Save, sync and resolve recovery before removing this download.".into())
+                        Err(t!("Sync this budget and finish what you're editing in it before removing its download."))
                     } else {
                         Ok(())
                     }
@@ -274,7 +375,7 @@ pub async fn lifecycle(
             }
             budget.name = format!("{} (Recovered)", budget.name);
             let mut catalog = library.lock();
-            let new_id = catalog.create()?;
+            let new_id = catalog.create_copy(id, cloud.selected_account().as_deref())?;
             let path = catalog.database(&new_id)?;
             let mut store =
                 Store::open_budget(&path, &new_id)?.with_backup_preferences(catalog.data_dir());
@@ -305,7 +406,7 @@ pub async fn lifecycle(
 pub fn empty_trash(db: &Database, library: &Library) -> Result<Value, String> {
     let trashed: Vec<String> = library
         .lock()
-        .try_list_all()?
+        .sync_entries()?
         .into_iter()
         .filter(|e| e.lifecycle == "trashed" && e.account_id.is_none())
         .map(|e| e.id)
@@ -336,5 +437,101 @@ mod responsiveness_tests {
             tokio::time::timeout(std::time::Duration::from_millis(500),runtime.dispatch("library_open",json!({"id":id}))).await.expect("cached open waited for network lock").unwrap();
             tokio::time::timeout(std::time::Duration::from_millis(500),runtime.dispatch("library_trash",json!({"id":id}))).await.expect("local trash waited for network lock").unwrap();
         });
+    }
+
+    /// A budget a newer UrBudget saved: the app still starts, the library remembers it needs the
+    /// update and nothing writes it; once this build can open it again, the mark goes.
+    #[test]
+    fn a_budget_from_a_newer_app_is_remembered_and_never_opened_for_writing() {
+        let folder = tempfile::tempdir().unwrap();
+        let runtime = crate::runtime::Runtime::new(folder.path()).unwrap();
+        call_create(&runtime);
+        let (id, path) = {
+            let library = runtime.library.lock();
+            let id = library.current().to_owned();
+            (id.clone(), library.database(&id).unwrap())
+        };
+        drop(runtime);
+        let newer = rusqlite::Connection::open(&path).unwrap();
+        newer.pragma_update(None, "user_version", crate::format::MAX_STORAGE_PROTOCOL + 1).unwrap();
+        let shape = |c: &rusqlite::Connection| -> Vec<String> {
+            let mut q = c.prepare("SELECT COALESCE(sql,name) FROM sqlite_master ORDER BY name").unwrap();
+            q.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
+        };
+        let before = shape(&newer);
+
+        let runtime = crate::runtime::Runtime::new(folder.path()).expect("the app starts");
+        assert!(runtime.db.store().is_err(), "nothing is open for writing");
+        {
+            let library = runtime.library.lock();
+            let listing = library.list().into_iter().find(|b| b.id == id).unwrap();
+            assert!(listing.update_required);
+            assert!(library.update_required(&id).unwrap());
+        }
+        let refused = runtime.call("library_open", json!({"id": id})).unwrap_err();
+        assert!(crate::format::is_update_required(&refused), "{refused}");
+        assert_eq!((newer.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), shape(&newer)), (crate::format::MAX_STORAGE_PROTOCOL + 1, before));
+        let access = Store::read_only(&path, &id, true).unwrap();
+        assert!(access.update_required && access.budget.is_some());
+
+        // Back at a version this build writes (as after a restore): opened, and the mark goes.
+        newer.pragma_update(None, "user_version", 3).unwrap();
+        runtime.call("library_open", json!({"id": id})).unwrap();
+        assert!(!runtime.library.lock().update_required(&id).unwrap());
+    }
+    /// Plan 5.4 (review A2-F1): a budget whose cloud copy a newer UrBudget made. Its file here
+    /// opens fine, but the library's mark outlives every open and restart: the editor never
+    /// opens it, sync can read it, nothing writes it, and its row says it needs the update. Only
+    /// sync reading the cloud's copy again (`cloud::v2::decrypt_entry`) lets it go.
+    #[test]
+    fn a_budget_whose_cloud_copy_is_newer_stays_unwritable_until_sync_reads_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let runtime = crate::runtime::Runtime::new(folder.path()).unwrap();
+        let id = runtime.call("create_budget", json!({"budget": urbudget_core::test_support::sample()})).unwrap();
+        let id = id.as_str().unwrap().to_owned();
+        runtime.call("library_open", json!({"id": id})).unwrap();
+        let path = runtime.library.lock().database(&id).unwrap();
+        runtime.library.lock().set_update_required(&id, true).unwrap();
+        let listed = |runtime: &crate::runtime::Runtime| runtime.library.lock().list().into_iter().find(|b| b.id == id).unwrap();
+        assert!(listed(&runtime).update_required);
+        // In this session the open budget is read, not written; upkeep posts nothing.
+        let loaded = runtime.call("load_budget", json!({})).unwrap();
+        let steps = json!({"expectedToken": loaded["token"], "month": "2026-10", "steps": [{"patch": {"name": "Stale"}}]});
+        assert!(crate::format::is_update_required(&runtime.call("edit_budget", steps).unwrap_err()));
+        let due = json!({"expectedToken": loaded["token"], "steps": [{"method": "applySchedules", "params": {"through": "2026-10-21"}}]});
+        assert!(crate::format::is_update_required(&runtime.call("edit_budget", due).unwrap_err()));
+        assert_eq!(runtime.call("native_budget_status", json!({})).unwrap()["token"], loaded["token"]);
+        let revision = |path: &std::path::Path| Store::existing_status(path, "").unwrap().revision;
+        let saved = revision(&path);
+        drop(runtime);
+
+        // Restarted: the app starts with nothing open, and the row still says so.
+        let runtime = crate::runtime::Runtime::new(folder.path()).expect("the app starts");
+        assert!(runtime.db.store().is_err(), "the stale copy isn't open for writing");
+        assert!(runtime.library.lock().current().is_empty());
+        assert!(runtime.library.lock().cloud_update_required(&id).unwrap());
+        assert!(listed(&runtime).update_required);
+        let refused = runtime.call("library_open", json!({"id": id})).unwrap_err();
+        assert!(crate::format::is_update_required(&refused), "{refused}");
+        // Sync still reads the copy here, which can't be written either.
+        let held = with_store(&runtime.db, &runtime.library, &id, |s| {
+            let (budget, status) = s.saved()?;
+            Ok((s.update_held()?, s.save(&budget, &status.token).unwrap_err()))
+        })
+        .unwrap();
+        assert!(held.0 && crate::format::is_update_required(&held.1), "{held:?}");
+        assert!(runtime.library.lock().cloud_update_required(&id).unwrap(), "opening it for sync kept the mark");
+        assert_eq!(revision(&path), saved, "nothing was written");
+
+        // Sync reads the cloud's copy: the budget opens and saves again.
+        runtime.library.lock().set_update_required(&id, false).unwrap();
+        assert!(!listed(&runtime).update_required);
+        let opened = runtime.call("library_open", json!({"id": id})).unwrap();
+        let steps = json!({"expectedToken": opened["token"], "steps": [{"patch": {"name": "Edited after the update"}}]});
+        assert_eq!(runtime.call("edit_budget", steps).unwrap()["undoAvailable"], true);
+    }
+    fn call_create(runtime: &crate::runtime::Runtime) {
+        let budget = urbudget_core::test_support::sample();
+        runtime.call("save_budget", json!({"budget": budget, "expectedToken": ""})).unwrap();
     }
 }

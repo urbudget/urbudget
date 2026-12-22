@@ -1,0 +1,130 @@
+Selected output from the synthetic review suite, 21 December 2026.
+Each observer transaction shows ID, account, amount in cents, memo, status, splits and bank row keys.
+Each split shows category, transfer destination and amount in cents. Pending flags are A, B and observer.
+Device names, timings and stack traces are omitted. The first section includes observer state for protocol 2.
+
+Protocol 2 with live enabled
+----------------------------
+OBS first collision [["error","A split transfer must connect two different accounts."]]
+OBS ENDA pending [false,true,false] observer [["T","house",-1000,"","uncleared",[["food",null,-600],[null,"savings",-400]],[]]]
+FAIL ENDA  a split endpoint race cannot block later purchases
+OBS ADDA pending [false,false,false] observer [["T","checking",-1100,"","uncleared",[["food",null,-600],["dining",null,-400],["coffee",null,-100]],[]]]
+FAIL ADDA  insertion and correction to a different keyed line both survive
+OBS TWINSA pending [false,false,false] observer [["T","checking",-1250,"","uncleared",[["food",null,-500],["food",null,-500],["dining",null,-250]],[]]]
+FAIL TWINSA  an unkeyed pair keeps a category change and an independent expansion
+OBS first collision [["error","A split transfer must connect two different accounts."]]
+OBS ENDB pending [true,false,false] observer [["T","checking",-1000,"","uncleared",[["food",null,-600],[null,"house",-400]],[]]]
+FAIL ENDB  a split endpoint race cannot block later purchases
+OBS ADDB pending [false,false,false] observer [["T","checking",-2000,"","uncleared",[["food",null,-1600],["dining",null,-400]],[]]]
+FAIL ADDB  insertion and correction to a different keyed line both survive
+OBS TWINSB pending [false,false,false] observer [["T","checking",-1000,"","uncleared",[["coffee",null,-500],["food",null,-500]],[]]]
+FAIL TWINSB  an unkeyed pair keeps a category change and an independent expansion
+OBS restored {"accountId":"checking","amount":-1000,"date":"2026-10-10","id":"T","memo":"","payee":"T","splits":[{"amount":-1000,"categoryId":"food"}],"status":"uncleared","transferAccountId":null,"transferStatus":null} []
+OBS UNDO1 pending [false,false,false] observer [["T","checking",-1000,"remote","uncleared",[["food",null,-1000]],[]],["NEXT","checking",-1000,"","uncleared",[["food",null,-1000]],[]]]
+PASS UNDO1  undo before publication cannot overwrite another device's memo
+OBS restored {"accountId":"checking","amount":-1000,"date":"2026-10-10","id":"T","memo":"","payee":"T","splits":[{"amount":-1000,"categoryId":"food"}],"status":"uncleared","transferAccountId":null,"transferStatus":null} [ 2, 5 ]
+OBS UNDO2 pending [false,false,false] observer [["T","checking",-1000,"","uncleared",[["food",null,-1000]],[]],["NEXT","checking",-1000,"","uncleared",[["food",null,-1000]],[]]]
+FAIL UNDO2  undo before publication cannot overwrite another device's memo
+OBS MATCHamount pending [false,false,false] observer [["X","checking",-1000,"","uncleared",[["food",null,-1000]],[]],["Y","checking",-9900,"","uncleared",[["food",null,-9900]],[]]]
+OBS repeat import amount false [ 'X' ]
+FAIL MATCHamount  an invalid pending claim cannot displace an accepted match
+OBS MATCHmove pending [false,false,false] observer [["X","checking",-1000,"","uncleared",[["food",null,-1000]],[]],["Y","house",-1000,"","uncleared",[["food",null,-1000]],[]]]
+OBS repeat import move false [ 'X' ]
+FAIL MATCHmove  an invalid pending claim cannot displace an accepted match
+OBS REIMPORTA pending [false,false,false] observer [["X","checking",-1000,"","cleared",[["food",null,-1000]],["bank:2f6e18b7587438660f07772977b8da01cd638511fa6b1da858a1c8efbc97126b"]],["Y","checking",-1000,"","cleared",[["food",null,-1000]],["bank:3b5d0688dffe38a79a63f1878637eefe9aaab2dd7c89769060504a8bc92a3e9d"]],["NEXT","checking",-1000,"","uncleared",[["food",null,-1000]],[]]]
+PASS REIMPORTA  both confirmed bank IDs are still recognized after ownership settles
+OBS REIMPORTB pending [false,false,false] observer [["X","checking",-1000,"","cleared",[["food",null,-1000]],["bank:2f6e18b7587438660f07772977b8da01cd638511fa6b1da858a1c8efbc97126b","bank:3b5d0688dffe38a79a63f1878637eefe9aaab2dd7c89769060504a8bc92a3e9d"]],["Y","checking",-1000,"","uncleared",[["food",null,-1000]],[]],["NEXT","checking",-1000,"","uncleared",[["food",null,-1000]],[]]]
+PASS REIMPORTB  both confirmed bank IDs are still recognized after ownership settles
+OBS SINGLEA pending [false,false,false] observer [["T","checking",-1250,"","uncleared",[["food",null,-1000],["dining",null,-250]],[]]]
+FAIL SINGLEA  categorizing an ordinary purchase survives adding another line
+OBS SAMEA pending [false,false,false] observer [["T","house",-1000,"kept","uncleared",[["food",null,-1000]],[]]]
+FAIL SAMEA  an identical move cannot undo a clear of the new account
+OBS AWAYA pending [false,false,false] observer [["T","checking",-1000,"kept","uncleared",[["food",null,-1000]],[]]]
+PASS AWAYA  a clear cannot cross a move away and back
+OBS SINGLEB pending [false,false,false] observer [["T","checking",-1000,"","uncleared",[["coffee",null,-1000]],[]]]
+FAIL SINGLEB  categorizing an ordinary purchase survives adding another line
+OBS SAMEB pending [false,false,false] observer [["T","house",-1000,"kept","cleared",[["food",null,-1000]],[]]]
+PASS SAMEB  an identical move cannot undo a clear of the new account
+OBS AWAYB pending [false,false,false] observer [["T","checking",-1000,"kept","uncleared",[["food",null,-1000]],[]]]
+PASS AWAYB  a clear cannot cross a move away and back
+OBS repair before retry checking savings [ 2, 3, 4 ]
+OBS REPAIR pending [false,true,false] observer [["T","house",-1000,"","uncleared",[["food",null,-600],[null,"savings",-400]],[]]]
+FAIL REPAIR  correcting a conflicting transfer lets the queue drain
+OBS FRESH pending [false,false,false] observer [["T","checking",-1250,"","uncleared",[["food",null,-1000],["dining",null,-250]],[]]]
+FAIL FRESH  a single line created after enrollment keeps its new category on expansion
+OBS INSERT pending [false,false,false] observer [["T","checking",-1250,"","uncleared",[["food",null,-600],["dining",null,-400],["coffee",null,-250]],[]]]
+FAIL INSERT  two new identified lines both survive
+OBS GROUPED pending [false,false,false] observer [["X","checking",-1000,"","cleared",[["food",null,-1000]],["bank:d994919da636e44ecb6d4550fab1a2fa670593b8e463de4ccd2bb898ac29a52a"]],["Y","checking",-9900,"","uncleared",[["food",null,-9900]],[]]]
+PASS GROUPED  a correction in the same save as a bank match keeps the other owner
+OBS RETENTION pending [false,false,false] observer [["X","checking",-1000,"revision-24","cleared",[["food",null,-1000]],["bank:d994919da636e44ecb6d4550fab1a2fa670593b8e463de4ccd2bb898ac29a52a"]]]
+PASS RETENTION  only one readable backup after upgrade and 24 clean incoming edits
+SUMMARY 8 passed, 15 failed, 0 not run
+
+Protocol 2 with live off
+------------------------
+OBS first collision [["error","A split transfer must connect two different accounts."]]
+FAIL ENDA  a split endpoint race cannot block later purchases
+FAIL ADDA  insertion and correction to a different keyed line both survive
+FAIL TWINSA  an unkeyed pair keeps a category change and an independent expansion
+OBS first collision [["error","A split transfer must connect two different accounts."]]
+FAIL ENDB  a split endpoint race cannot block later purchases
+FAIL ADDB  insertion and correction to a different keyed line both survive
+FAIL TWINSB  an unkeyed pair keeps a category change and an independent expansion
+OBS restored {"accountId":"checking","amount":-1000,"date":"2026-10-10","id":"T","memo":"","payee":"T","splits":[{"amount":-1000,"categoryId":"food"}],"status":"uncleared","transferAccountId":null,"transferStatus":null} []
+PASS UNDO1  undo before publication cannot overwrite another device's memo
+OBS restored {"accountId":"checking","amount":-1000,"date":"2026-10-10","id":"T","memo":"","payee":"T","splits":[{"amount":-1000,"categoryId":"food"}],"status":"uncleared","transferAccountId":null,"transferStatus":null} [ 2, 5 ]
+FAIL UNDO2  undo before publication cannot overwrite another device's memo
+OBS repeat import amount false [ 'X' ]
+FAIL MATCHamount  an invalid pending claim cannot displace an accepted match
+OBS repeat import move false [ 'X' ]
+FAIL MATCHmove  an invalid pending claim cannot displace an accepted match
+PASS REIMPORTA  both confirmed bank IDs are still recognized after ownership settles
+PASS REIMPORTB  both confirmed bank IDs are still recognized after ownership settles
+FAIL SINGLEA  categorizing an ordinary purchase survives adding another line
+FAIL SAMEA  an identical move cannot undo a clear of the new account
+PASS AWAYA  a clear cannot cross a move away and back
+FAIL SINGLEB  categorizing an ordinary purchase survives adding another line
+PASS SAMEB  an identical move cannot undo a clear of the new account
+PASS AWAYB  a clear cannot cross a move away and back
+OBS repair before retry checking savings [ 2, 3, 4 ]
+FAIL REPAIR  correcting a conflicting transfer lets the queue drain
+FAIL FRESH  a single line created after enrollment keeps its new category on expansion
+FAIL INSERT  two new identified lines both survive
+PASS GROUPED  a correction in the same save as a bank match keeps the other owner
+PASS RETENTION  only one readable backup after upgrade and 24 clean incoming edits
+SUMMARY 8 passed, 15 failed, 0 not run
+
+Protocol 1
+----------
+OBS first collision [["error","A split transfer must connect two different accounts."]]
+FAIL ENDA  a split endpoint race cannot block later purchases
+FAIL ADDA  insertion and correction to a different keyed line both survive
+FAIL TWINSA  an unkeyed pair keeps a category change and an independent expansion
+OBS first collision [["error","A split transfer must connect two different accounts."]]
+FAIL ENDB  a split endpoint race cannot block later purchases
+FAIL ADDB  insertion and correction to a different keyed line both survive
+FAIL TWINSB  an unkeyed pair keeps a category change and an independent expansion
+OBS restored {"accountId":"checking","amount":-1000,"date":"2026-10-10","id":"T","memo":"","payee":"T","splits":[{"amount":-1000,"categoryId":"food"}],"status":"uncleared","transferAccountId":null,"transferStatus":null} [ 2, 3 ]
+FAIL UNDO1  undo before publication cannot overwrite another device's memo
+OBS restored {"accountId":"checking","amount":-1000,"date":"2026-10-10","id":"T","memo":"","payee":"T","splits":[{"amount":-1000,"categoryId":"food"}],"status":"uncleared","transferAccountId":null,"transferStatus":null} [ 2, 3, 4, 5 ]
+FAIL UNDO2  undo before publication cannot overwrite another device's memo
+OBS repeat import amount false [ 'X' ]
+FAIL MATCHamount  an invalid pending claim cannot displace an accepted match
+OBS repeat import move false [ 'X' ]
+FAIL MATCHmove  an invalid pending claim cannot displace an accepted match
+PASS REIMPORTA  both confirmed bank IDs are still recognized after ownership settles
+PASS REIMPORTB  both confirmed bank IDs are still recognized after ownership settles
+FAIL SINGLEA  categorizing an ordinary purchase survives adding another line
+FAIL SAMEA  an identical move cannot undo a clear of the new account
+PASS AWAYA  a clear cannot cross a move away and back
+FAIL SINGLEB  categorizing an ordinary purchase survives adding another line
+PASS SAMEB  an identical move cannot undo a clear of the new account
+PASS AWAYB  a clear cannot cross a move away and back
+OBS repair before retry checking savings [ 2, 3, 4 ]
+OBS REPAIR pending [false,false,false] observer [["T","house",-1000,"","uncleared",[["food",null,-600],[null,"savings",-400]],[]]]
+FAIL REPAIR  correcting a conflicting transfer lets the queue drain
+FAIL FRESH  a single line created after enrollment keeps its new category on expansion
+FAIL INSERT  two new identified lines both survive
+PASS GROUPED  a correction in the same save as a bank match keeps the other owner
+PASS RETENTION  only one readable backup after upgrade and 24 clean incoming edits
+SUMMARY 7 passed, 16 failed, 0 not run

@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.selection.selectable
@@ -22,6 +23,7 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.ShowChart
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -29,6 +31,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -36,8 +39,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.VectorGroup
 import androidx.compose.ui.graphics.vector.VectorNode
 import androidx.compose.ui.graphics.vector.VectorPath
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -214,12 +219,13 @@ private fun FloatingSheet(onDismiss: () -> Unit, content: @Composable ColumnScop
  */
 @Composable
 private fun PaneSheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    val paneLabel = stringResource(R.string.sheet_pane)
     androidx.activity.compose.BackHandler(onBack = onDismiss)
     val shown = remember { androidx.compose.animation.core.MutableTransitionState(false).apply { targetState = true } }
     androidx.compose.animation.AnimatedVisibility(shown, enter = panelEnter()) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(RailInsets.only(WindowInsetsSides.Vertical + WindowInsetsSides.End))
             .padding(top = 8.dp, end = PanelMargin, bottom = PanelMargin)
-            .floatingPanel(ur.surface, ur.dark, ur.border).imePadding().padding(top = 14.dp, bottom = 8.dp)) {
+            .floatingPanel(ur.surface, ur.dark, ur.border).semantics { paneTitle = paneLabel }.imePadding().padding(top = 14.dp, bottom = 8.dp)) {
             CompositionLocalProvider(LocalSheet provides true, LocalSheetPane provides false, LocalSheetFills provides true, LocalSheetBack provides null,
                 LocalContentColor provides ur.text) { content() }
         }
@@ -282,8 +288,17 @@ internal fun Modifier.floatingPanel(fill: Color, dark: Boolean, edge: Color): Mo
     val shape = RoundedCornerShape(28.dp)
     return this.floating(shape, dark, edge).clip(shape).background(fill)
         .then(if (dark) Modifier.border(1.dp, edge, shape) else Modifier)
-        .clickable(null, null) {}
+        .holdsTaps()
 }
+
+/**
+ * Keeps taps on a panel or a cover from reaching what's behind it. Not an empty `clickable`: that makes
+ * one button of everything inside, so a screen reader reads a whole sheet's words as one lump and offers
+ * a tap that does nothing, and Tab stops on it. A cover in the page's own window is named a [pane], which
+ * is what hides the page under it from the reader, and says it has opened.
+ */
+internal fun Modifier.holdsTaps(pane: String? = null): Modifier =
+    semantics { isTraversalGroup = true; if (pane != null) paneTitle = pane }.pointerInput(Unit) { detectTapGestures { } }
 
 /**
  * The transaction form on a large screen when it isn't beside the register: a panel floating at the
@@ -308,9 +323,9 @@ private fun SidePanelBody(content: @Composable () -> Unit) {
     val width = panelWidth(max = 480.dp)
     val shown = remember { androidx.compose.animation.core.MutableTransitionState(false).apply { targetState = true } }
     androidx.compose.animation.AnimatedVisibility(shown, enter = androidx.compose.animation.EnterTransition.None, exit = androidx.compose.animation.ExitTransition.None) {
-        Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().holdsTaps(stringResource(R.string.sheet_pane))) {
             Box(Modifier.fillMaxSize().animateEnterExit(androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(180)), androidx.compose.animation.ExitTransition.None)
-                .background(ur.scrim).clickable(null, null) {})
+                .background(ur.scrim))
             // Inside the bars, so the form's own bar padding has nothing left to add; the keyboard's it still takes.
             Box(Modifier.align(Alignment.CenterEnd).animateEnterExit(panelEnter(), androidx.compose.animation.ExitTransition.None)
                 .windowInsetsPadding(RailInsets).padding(PanelMargin).width(width).fillMaxHeight().floatingPanel(ur.bg, ur.dark, ur.border)) {
@@ -324,19 +339,49 @@ private fun SidePanelBody(content: @Composable () -> Unit) {
 @Composable
 internal fun SheetHeader(title: String, onCancel: (() -> Unit)?, confirm: String?, onConfirm: (() -> Unit)?, enabled: Boolean = true,
                          onBack: (() -> Unit)? = null, cancelFirst: Boolean = false, help: FormTour? = null) {
-    Box(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 6.dp)) {
+    // The title stays centred, 96 dp clear of the edges for the header's buttons (a header with none: 10,
+    // or a ?'s room with a tour). A title longer than that takes a second line. Buttons wider than that, as
+    // large text makes them, keep their own width clear, and a title with no room left between goes under them.
+    val buttons = onBack != null || onCancel != null || (confirm != null && onConfirm != null)
+    val clear = if (buttons) 96.dp else if (help != null) 52.dp else 10.dp
+    androidx.compose.ui.layout.Layout(contents = listOf<@Composable () -> Unit>({
         when {
-            onBack != null -> IconButton(onBack, Modifier.align(Alignment.CenterStart)) { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, stringResource(R.string.common_back), tint = ur.accent) }
-            onCancel != null && (confirm != null || cancelFirst) -> TextButton(onCancel, Modifier.align(Alignment.CenterStart)) { Text(stringResource(R.string.common_cancel), color = ur.accent, fontWeight = FontWeight.Normal) }
+            onBack != null -> IconButton(onBack) { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, stringResource(R.string.common_back), tint = ur.accent) }
+            onCancel != null && (confirm != null || cancelFirst) -> TextButton(onCancel) { Text(stringResource(R.string.common_cancel), color = ur.accent, fontWeight = FontWeight.Normal) }
         }
-        if (help != null) TitleWithHelp(96.dp, Modifier.align(Alignment.Center).fillMaxWidth(), title = {
-            Text(Money.own(title), style = MaterialTheme.typography.titleMedium, color = ur.text, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-        }) { FormHelpButton(help) }
-        else Text(Money.own(title), Modifier.align(Alignment.Center).padding(horizontal = 96.dp), style = MaterialTheme.typography.titleMedium, color = ur.text,
-            maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-        if (confirm != null && onConfirm != null) TextButton(onConfirm, Modifier.align(Alignment.CenterEnd), enabled = enabled) {
-            Text(confirm, color = if (enabled) ur.accent else ur.muted, fontWeight = FontWeight.Bold)
-        } else if (onCancel != null && !cancelFirst) TextButton(onCancel, Modifier.align(Alignment.CenterEnd)) { Text(stringResource(R.string.common_done), color = ur.accent, fontWeight = FontWeight.Bold) }
+    }, {
+        Text(Money.own(title), Modifier.spokenAmounts(title), style = MaterialTheme.typography.titleMedium, color = ur.text, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+    }, { if (help != null) FormHelpButton(help) }, {
+        if (confirm != null && onConfirm != null) TextButton(onConfirm, enabled = enabled) {
+            Text(confirm, Modifier.spokenAmounts(confirm), color = if (enabled) ur.accent else ur.muted, fontWeight = FontWeight.Bold)
+        } else if (onCancel != null && !cancelFirst) TextButton(onCancel) { Text(stringResource(R.string.common_done), color = ur.accent, fontWeight = FontWeight.Bold) }
+    }), modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 6.dp)) { (starts, titles, helps, ends), constraints ->
+        val width = constraints.maxWidth
+        val loose = androidx.compose.ui.unit.Constraints(maxWidth = width)
+        val start = starts.firstOrNull()?.measure(loose)
+        val end = ends.firstOrNull()?.measure(loose)
+        val ask = helps.firstOrNull()?.measure(loose)
+        val widest = maxOf(start?.width ?: 0, end?.width ?: 0)
+        val between = (width - 2 * maxOf(clear.roundToPx(), widest)).coerceAtLeast(0)
+        val label = titles.first()
+        // Two lines hold a little less than twice the width: a word that doesn't fit the first goes whole to the second.
+        val under = widest > clear.roundToPx() && (label.minIntrinsicWidth(Int.MAX_VALUE) > between || label.maxIntrinsicWidth(Int.MAX_VALUE) > between * 1.7f)
+        val side = if (under) (if (help != null) 52.dp else 10.dp).roundToPx() else 0
+        val shown = label.measure(androidx.compose.ui.unit.Constraints(maxWidth = if (under) (width - 2 * side).coerceAtLeast(0) else between))
+        val row = maxOf(start?.height ?: 0, end?.height ?: 0)
+        val titled = maxOf(shown.height, ask?.height ?: 0)
+        val height = maxOf(if (under) row + titled + 8.dp.roundToPx() else maxOf(row, titled), constraints.minHeight)
+        layout(width, height) {
+            // Placed from the start edge, mirrored for right to left: the ? follows the title the way it reads.
+            val line = if (under) row else height
+            start?.placeRelative(0, (line - start.height) / 2)
+            end?.placeRelative(width - end.width, (line - end.height) / 2)
+            val top = if (under) row else 0
+            val across = if (under) titled else height
+            val left = (width - shown.width) / 2
+            shown.placeRelative(left, top + (across - shown.height) / 2)
+            ask?.placeRelative(left + shown.width, top + (across - ask.height) / 2)
+        }
     }
 }
 
@@ -361,6 +406,105 @@ internal fun TitleWithHelp(side: Dp, modifier: Modifier = Modifier, title: @Comp
     }
 }
 
+/**
+ * [start] and [end] on one line while [start] fits beside [end] without a word broken, in at most
+ * [startLines] lines (null: any); otherwise [start] takes the width and [end] goes under it, at the
+ * start edge or with [underAtEnd] the end. [end] keeps its own width while it fits the line, so a
+ * figure stays whole at the largest text: a label over its figure, as the budget rows' large layout.
+ *
+ * The check reads [start]'s intrinsic sizes, which can't see two things: lines a maxLines leaves out
+ * (a name cut to one line always "fits" one), and a hyphen, where Compose's widest word ends but
+ * Android never breaks a line ("High-Yield" is two words to the one and one to the other, so it's
+ * broken inside: "High-Yiel / d"). So a [start] of one text lets it wrap; one that is cut, or holds a
+ * name over its detail, answers [fits] itself, from its own words laid out in the room it would
+ * have beside [end] ([keepsWords]).
+ */
+@Composable
+internal fun BesideOrUnder(modifier: Modifier = Modifier, gap: Dp = 10.dp, startLines: Int? = 2, underAtEnd: Boolean = false,
+                           fits: ((room: Int) -> Boolean)? = null, start: @Composable () -> Unit, end: @Composable () -> Unit) {
+    androidx.compose.ui.layout.Layout(contents = listOf(start, end), modifier = modifier) { (starts, ends), constraints ->
+        val first = starts.firstOrNull()
+        val second = ends.firstOrNull()
+        val width = if (constraints.hasBoundedWidth) constraints.maxWidth else
+            (first?.maxIntrinsicWidth(Int.MAX_VALUE) ?: 0) + (second?.maxIntrinsicWidth(Int.MAX_VALUE) ?: 0) + gap.roundToPx()
+        val endWidth = minOf(second?.maxIntrinsicWidth(Int.MAX_VALUE) ?: 0, width)
+        val room = width - endWidth - (if (second != null) gap.roundToPx() else 0)
+        val beside = first == null || second == null || room > 0 && (fits?.invoke(room) ?: (first.minIntrinsicWidth(Int.MAX_VALUE) <= room && (startLines == null || run {
+            val oneLine = first.minIntrinsicHeight(first.maxIntrinsicWidth(Int.MAX_VALUE).coerceAtLeast(1))
+            first.minIntrinsicHeight(room) <= oneLine * startLines + oneLine / 2
+        })))
+        val loose = androidx.compose.ui.unit.Constraints(maxWidth = width)
+        if (beside) {
+            val e = second?.measure(loose)
+            val s = first?.measure(androidx.compose.ui.unit.Constraints(maxWidth = if (e == null) width else (width - e.width - gap.roundToPx()).coerceAtLeast(0)))
+            val height = maxOf(s?.height ?: 0, e?.height ?: 0, constraints.minHeight)
+            layout(width, height) {
+                s?.placeRelative(0, (height - s.height) / 2)
+                e?.placeRelative(width - e.width, (height - e.height) / 2)
+            }
+        } else {
+            val s = first!!.measure(loose)
+            val e = second!!.measure(loose)
+            val between = 2.dp.roundToPx()
+            val height = maxOf(s.height + between + e.height, constraints.minHeight)
+            val top = (height - s.height - between - e.height) / 2
+            layout(width, height) {
+                s.placeRelative(0, top)
+                e.placeRelative(if (underAtEnd) width - e.width else 0, top + s.height + between)
+            }
+        }
+    }
+}
+
+/**
+ * Whether [text] in [style], [width] px wide, takes at most [lines] lines with no word broken, laid
+ * out as a Text lays it out: for [BesideOrUnder]'s [fits], where a maxLines or a hyphen would hide it.
+ */
+internal fun androidx.compose.ui.text.TextMeasurer.keepsWords(text: String, style: TextStyle, width: Int, lines: Int): Boolean {
+    val layout = measure(text, style, constraints = androidx.compose.ui.unit.Constraints(maxWidth = width.coerceAtLeast(0)))
+    return fitsWhole(text, (0 until layout.lineCount - 1).map { layout.getLineEnd(it) }, lines)
+}
+
+/** Whether [text], its lines ending at [ends] (each line's but the last), takes at most [lines] lines with no word broken. */
+internal fun fitsWhole(text: String, ends: List<Int>, lines: Int): Boolean = ends.size < lines && wholeWords(text, ends)
+
+/**
+ * Whether lines ending at [ends] (where each line but the last ends in [text]) break it only where
+ * its language lets a line break: between words, or between the characters of Chinese and Japanese.
+ * A word too wide for its line is broken anywhere ("High-Yiel / d"), which is never such a place.
+ */
+internal fun wholeWords(text: String, ends: List<Int>, locale: java.util.Locale = java.util.Locale.getDefault()): Boolean {
+    if (ends.isEmpty()) return true
+    val breaks = java.text.BreakIterator.getLineInstance(locale).apply { setText(text) }
+    return ends.all { it <= 0 || it >= text.length || breaks.isBoundary(it) }
+}
+
+/**
+ * Buttons side by side at equal widths while each fits its share on one line; otherwise each on a line
+ * of its own, the full width, so "Reconcile" never reads "Reconcil / e" at the largest text. Without
+ * [fill], stacked ones keep their own width, at the start (figures rather than buttons).
+ */
+@Composable
+internal fun EvenOrStacked(modifier: Modifier = Modifier, gap: Dp = 10.dp, fill: Boolean = true, content: @Composable () -> Unit) {
+    androidx.compose.ui.layout.Layout(content, modifier) { buttons, constraints ->
+        val width = constraints.maxWidth
+        val space = gap.roundToPx()
+        if (buttons.isEmpty()) return@Layout layout(width, 0) {}
+        val share = ((width - space * (buttons.size - 1)) / buttons.size).coerceAtLeast(0)
+        if (buttons.all { it.maxIntrinsicWidth(Int.MAX_VALUE) <= share }) {
+            val placed = buttons.map { it.measure(androidx.compose.ui.unit.Constraints.fixedWidth(share)) }
+            val height = placed.maxOf { it.height }
+            layout(width, height) { placed.forEachIndexed { i, b -> b.placeRelative(i * (share + space), (height - b.height) / 2) } }
+        } else {
+            val placed = buttons.map { it.measure(if (fill) androidx.compose.ui.unit.Constraints.fixedWidth(width) else androidx.compose.ui.unit.Constraints(maxWidth = width)) }
+            layout(width, placed.sumOf { it.height } + space * (placed.size - 1)) {
+                var y = 0
+                placed.forEach { b -> b.placeRelative(0, y); y += b.height + space }
+            }
+        }
+    }
+}
+
 @Composable
 internal fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
                            color: Color = ur.accent, icon: ImageVector? = null) {
@@ -369,7 +513,7 @@ internal fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier
             disabledContainerColor = ur.zeroSoft, disabledContentColor = ur.muted),
         contentPadding = PaddingValues(horizontal = 22.dp)) {
         if (icon != null) { Icon(icon, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)) }
-        Text(text, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+        Text(text, Modifier.spokenAmounts(text), fontWeight = FontWeight.Bold, fontSize = 16.sp)
     }
 }
 
@@ -380,7 +524,7 @@ internal fun SecondaryButton(text: String, onClick: () -> Unit, modifier: Modifi
         border = BorderStroke(1.dp, ur.borderStrong), colors = ButtonDefaults.outlinedButtonColors(containerColor = ur.surface, contentColor = color),
         contentPadding = PaddingValues(horizontal = 18.dp)) {
         if (icon != null) { Icon(icon, null, Modifier.size(19.dp)); Spacer(Modifier.width(8.dp)) }
-        Text(text, fontWeight = FontWeight.SemiBold)
+        Text(text, Modifier.spokenAmounts(text), fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -425,7 +569,7 @@ internal fun PhoneTopBar(title: String? = null, subtitle: String? = null, onBack
                     BasicText(Money.own(title), style = style.merge(TextStyle(color = ur.text)), maxLines = 1, overflow = TextOverflow.Ellipsis,
                         autoSize = TextAutoSize.StepBased(minFontSize = minOf(size.value, 18f).sp, maxFontSize = size, stepSize = 1.sp))
                 }
-                subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                subtitle?.let { Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             }
             actions()
         }
@@ -457,7 +601,8 @@ internal fun AvailablePill(amount: Long, currency: String, status: String, modif
         .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClickLabel = label, onClick = onClick) else Modifier)
         .padding(horizontal = 11.dp), verticalAlignment = Alignment.CenterVertically) {
         if (status == "credit") { Icon(Icons.Outlined.CreditCard, null, Modifier.size(13.dp), tint = colors.content); Spacer(Modifier.width(4.dp)) }
-        Text(money(amount, currency), color = colors.content, fontSize = 15.sp, fontWeight = FontWeight.Bold, style = Tabular, maxLines = 1)
+        val shown = money(amount, currency)
+        Text(shown, Modifier.spokenAmounts(shown), color = colors.content, fontSize = 15.sp, fontWeight = FontWeight.Bold, style = Tabular, maxLines = 1)
     }
 }
 
@@ -494,14 +639,17 @@ internal fun Hairline(modifier: Modifier = Modifier, start: Dp = 0.dp) {
 /**
  * A row of a card: an optional round icon, the title over a detail line, a value, and a chevron.
  * The detail stops at `subtitleLines` lines; one that must be read whole, such as what a privacy
- * switch sends, can take more.
+ * switch sends, can take more. A [total] row (the sum of the rows under it) is in bold.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ListRow(title: String, modifier: Modifier = Modifier, subtitle: String? = null, value: String? = null, valueColor: Color = ur.text,
                      icon: ImageVector? = null, iconTint: Color = ur.accent, iconFill: Color = ur.accentSoft, titleColor: Color = ur.text,
                      onClick: (() -> Unit)? = null, onLongClick: (() -> Unit)? = null, chevron: Boolean = onClick != null,
-                     divider: Boolean = false, subtitleLines: Int = 3, trailing: (@Composable () -> Unit)? = null) {
+                     divider: Boolean = false, subtitleLines: Int = 3, stackable: Boolean = false, total: Boolean = false,
+                     trailing: (@Composable () -> Unit)? = null) {
+    val titleWeight = if (total) FontWeight.Bold else FontWeight.Medium
+    val valueWeight = if (total) FontWeight.Bold else FontWeight.SemiBold
     Column(modifier) {
         Row(Modifier.fillMaxWidth()
             .then(if (onClick != null || onLongClick != null) Modifier.combinedClickable(onClick = { onClick?.invoke() }, onLongClick = onLongClick) else Modifier)
@@ -512,13 +660,38 @@ internal fun ListRow(title: String, modifier: Modifier = Modifier, subtitle: Str
                 }
                 Spacer(Modifier.width(14.dp))
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            // [stackable]: the value and trailing go under the words when they'd leave them too little
+            // room for a word (the largest text), rather than breaking names and dates inside a word.
+            // The name and its detail are laid out in the room beside to tell: their lines are cut
+            // (two for the name) and a hyphen hides a word's width from the intrinsic check (A6-F67).
+            // In either layout a before-and-after detail ("••• → •••") lifts its arrow to the masks (A6-F101).
+            if (stackable && (value != null || trailing != null)) {
+                val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+                val titleStyle = MaterialTheme.typography.bodyLarge.copy(fontWeight = titleWeight)
+                val detailStyle = MaterialTheme.typography.bodySmall
+                val name = Money.own(title)
+                BesideOrUnder(Modifier.weight(1f), fits = { room ->
+                    measurer.keepsWords(name, titleStyle, room, 2) && (subtitle == null || measurer.keepsWords(subtitle, detailStyle, room, subtitleLines))
+                }, start = {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(name, Modifier.spokenAmounts(title), style = titleStyle, color = titleColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        subtitle?.let { Text(maskArrows(it), Modifier.spokenAmounts(it), style = detailStyle, color = ur.muted, maxLines = subtitleLines, overflow = TextOverflow.Ellipsis) }
+                    }
+                }) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (value != null) Text(value, Modifier.spokenAmounts(value), style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = valueWeight, color = valueColor, maxLines = 1)
+                        trailing?.let { Box(Modifier.padding(start = if (value != null) 10.dp else 0.dp)) { it() } }
+                    }
+                }
+            } else Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 // A name the person gave (an account, a payee) keeps its own direction in Arabic.
-                Text(Money.own(title), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = titleColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = subtitleLines, overflow = TextOverflow.Ellipsis) }
+                Text(Money.own(title), Modifier.spokenAmounts(title), style = MaterialTheme.typography.bodyLarge, fontWeight = titleWeight, color = titleColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                subtitle?.let { Text(maskArrows(it), Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = subtitleLines, overflow = TextOverflow.Ellipsis) }
             }
-            if (value != null) Text(value, Modifier.padding(start = 10.dp), style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold, color = valueColor, maxLines = 1)
-            trailing?.let { Box(Modifier.padding(start = 10.dp)) { it() } }
+            if (!stackable || (value == null && trailing == null)) {
+                if (value != null) Text(value, Modifier.padding(start = 10.dp).spokenAmounts(value), style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = valueWeight, color = valueColor, maxLines = 1)
+                trailing?.let { Box(Modifier.padding(start = 10.dp)) { it() } }
+            }
             if (chevron) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.padding(start = 4.dp).size(20.dp), tint = ur.muted)
         }
         if (divider) Hairline(start = if (icon != null) 68.dp else 16.dp)
@@ -528,8 +701,8 @@ internal fun ListRow(title: String, modifier: Modifier = Modifier, subtitle: Str
 /** A row with a switch, for settings in a card. */
 @Composable
 internal fun SwitchRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit, subtitle: String? = null, enabled: Boolean = true, divider: Boolean = false,
-                       subtitleLines: Int = 3) {
-    ListRow(title, subtitle = subtitle, onClick = if (enabled) ({ onChange(!checked) }) else null, chevron = false, divider = divider, subtitleLines = subtitleLines) {
+                       subtitleLines: Int = 3, icon: ImageVector? = null) {
+    ListRow(title, subtitle = subtitle, icon = icon, onClick = if (enabled) ({ onChange(!checked) }) else null, chevron = false, divider = divider, subtitleLines = subtitleLines) {
         Switch(checked, onChange, enabled = enabled, colors = SwitchDefaults.colors(checkedTrackColor = ur.positive, checkedThumbColor = Color.White,
             uncheckedTrackColor = ur.zeroSoft, uncheckedBorderColor = ur.zeroSoft, uncheckedThumbColor = Color.White))
     }
@@ -541,7 +714,7 @@ internal fun CheckRow(text: String, checked: Boolean, onChange: (Boolean) -> Uni
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(enabled) { onChange(!checked) }.padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Checkbox(checked, onChange, enabled = enabled, colors = CheckboxDefaults.colors(checkedColor = ur.accent))
-        Text(text, style = MaterialTheme.typography.bodyMedium, color = ur.text)
+        Text(text, Modifier.spokenAmounts(text), style = MaterialTheme.typography.bodyMedium, color = ur.text)
     }
 }
 
@@ -585,6 +758,15 @@ internal fun Segmented(options: List<Pair<String, String>>, selected: String, on
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     BoxWithConstraints(modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (ur.dark) Color(0xFF0A0C15) else Color(0xFFE4E4EA)).padding(3.dp)) {
         val each = maxWidth / maxOf(options.size, 1)
+        // Long names (the reports' groups on a narrow phone) shrink to fit rather than be cut off, all to the size the longest needs.
+        val style = LocalTextStyle.current
+        val measurer = rememberTextMeasurer()
+        val room = with(LocalDensity.current) { (each - 8.dp).toPx() }
+        val size = remember(options, room, style, measurer) {
+            (30 downTo 22).firstOrNull { half -> options.all { (_, label) ->
+                measurer.measure(label, style.merge(TextStyle(fontSize = (half / 2f).sp, fontWeight = FontWeight.Bold)), softWrap = false, maxLines = 1).size.width <= room
+            } } ?: 22
+        } / 2f
         if (index >= 0) Box(Modifier.offset { androidx.compose.ui.unit.IntOffset((each.toPx() * at).roundToInt(), 0) }.width(each).height(36.dp)
             .clip(RoundedCornerShape(9.dp)).background(if (ur.dark) Color(0xFF2A2F47) else Color.White))
         Row(Modifier.fillMaxWidth()) {
@@ -594,10 +776,7 @@ internal fun Segmented(options: List<Pair<String, String>>, selected: String, on
                 Box(Modifier.weight(1f).height(36.dp).clip(RoundedCornerShape(9.dp))
                     .selectable(chosen, role = Role.Tab) { if (!chosen) { haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.SegmentTick); onSelect(id) } },
                     contentAlignment = Alignment.Center) {
-                    // A long name among four options (the reports' groups on a narrow phone) shrinks to fit rather than be cut off.
-                    androidx.compose.foundation.text.BasicText(label, Modifier.padding(horizontal = 4.dp),
-                        style = androidx.compose.material3.LocalTextStyle.current.merge(androidx.compose.ui.text.TextStyle(color = ink, fontWeight = if (chosen) FontWeight.Bold else FontWeight.Medium)),
-                        maxLines = 1, autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = 15.sp, stepSize = .5.sp))
+                    Text(label, Modifier.padding(horizontal = 4.dp), color = ink, fontSize = size.sp, fontWeight = if (chosen) FontWeight.Bold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -609,7 +788,7 @@ internal fun Segmented(options: List<Pair<String, String>>, selected: String, on
 internal fun TagChip(text: String, modifier: Modifier = Modifier, fill: Color = ur.zeroSoft, color: Color = ur.text, icon: ImageVector? = null) {
     Row(modifier.heightIn(min = 26.dp).clip(RoundedCornerShape(8.dp)).background(fill).padding(horizontal = 9.dp), verticalAlignment = Alignment.CenterVertically) {
         if (icon != null) { Icon(icon, null, Modifier.size(14.dp), tint = color); Spacer(Modifier.width(4.dp)) }
-        Text(Money.own(text), color = color, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(Money.own(text), Modifier.spokenAmounts(text), color = color, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -618,7 +797,7 @@ internal fun TagChip(text: String, modifier: Modifier = Modifier, fill: Color = 
 internal fun SmallAction(text: String, onClick: () -> Unit, primary: Boolean = false) {
     Box(Modifier.heightIn(min = 32.dp).clip(RoundedCornerShape(16.dp)).background(if (primary) ur.accentSoft else ur.zeroSoft)
         .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
-        Text(text, color = if (primary) ur.accent else ur.text2, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(text, Modifier.spokenAmounts(text), color = if (primary) ur.accent else ur.text2, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
@@ -629,7 +808,7 @@ internal fun FilterPill(text: String, active: Boolean, onClick: () -> Unit, icon
         .border(1.dp, if (active) ur.accent.copy(alpha = .35f) else ur.border, RoundedCornerShape(17.dp))
         .clickable(onClick = onClick).padding(horizontal = 13.dp), verticalAlignment = Alignment.CenterVertically) {
         if (icon != null) { Icon(icon, null, Modifier.size(16.dp), tint = if (active) ur.accent else ur.text2); Spacer(Modifier.width(5.dp)) }
-        Text(text, color = if (active) ur.accent else ur.text2, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(text, Modifier.spokenAmounts(text), color = if (active) ur.accent else ur.text2, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
@@ -657,10 +836,14 @@ internal fun ClearedMark(status: String, modifier: Modifier = Modifier, onClick:
     }
 }
 
+/** A search field's fill: More's Search UrBudget field has it too (Request 70). */
+@Composable
+internal fun searchFieldFill(): Color = if (ur.dark) ur.surface2 else Color(0xFFE6E6EB)
+
 /** A search box: grey, rounded, with the magnifier and a clear button. */
 @Composable
 internal fun SearchField(value: String, onChange: (String) -> Unit, placeholder: String, modifier: Modifier = Modifier, inputModifier: Modifier = Modifier) {
-    Row(modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(12.dp)).background(if (ur.dark) ur.surface2 else Color(0xFFE6E6EB)).padding(horizontal = 12.dp),
+    Row(modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(12.dp)).background(searchFieldFill()).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Outlined.Search, null, Modifier.size(20.dp), tint = ur.muted)
         Spacer(Modifier.width(8.dp))
@@ -684,7 +867,7 @@ internal fun FlagDot(color: String, modifier: Modifier = Modifier, size: Dp = 12
 internal fun Figure(label: String, value: String, modifier: Modifier = Modifier, color: Color = ur.text, alignEnd: Boolean = false, lines: Int = 1) {
     Column(modifier, horizontalAlignment = if (alignEnd) Alignment.End else Alignment.Start) {
         Text(Money.own(label), style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = 1)
-        Text(value, style = MaterialTheme.typography.titleMedium.merge(Tabular), color = color, maxLines = lines)
+        Text(maskArrows(value), Modifier.spokenAmounts(value), style = MaterialTheme.typography.titleMedium.merge(Tabular), color = color, maxLines = lines)
     }
 }
 
@@ -698,13 +881,14 @@ internal fun Notice(text: String, modifier: Modifier = Modifier, tone: String = 
     val fill = when (tone) { "negative" -> ur.negativeSoft; "positive" -> ur.positiveSoft; "info" -> ur.accentSoft; else -> ur.warningSoft }
     val ink = when (tone) { "negative" -> ur.negative; "positive" -> ur.positive; "info" -> ur.accent; else -> ur.warning }
     val shown = action?.takeIf { onAction != null }
-    val below = shown != null && shown.length > NoticeActionBeside
+    // At the largest text sizes any action goes under, so the sentence keeps the card's width (A6-F57).
+    val below = shown != null && (shown.length > NoticeActionBeside || LocalDensity.current.fontScale >= NoticeActionUnderScale)
     Row(modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(fill).padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = if (below) 4.dp else 10.dp),
         verticalAlignment = if (below) Alignment.Top else Alignment.CenterVertically) {
         Icon(icon, null, Modifier.padding(top = if (below) 4.dp else 0.dp).size(20.dp), tint = ink)
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
-            Text(text, Modifier.padding(vertical = 4.dp), style = MaterialTheme.typography.bodyMedium, color = ur.text)
+            Text(text, Modifier.padding(vertical = 4.dp).spokenAmounts(text), style = MaterialTheme.typography.bodyMedium, color = ur.text)
             if (below && onAction != null) TextButton(onAction, contentPadding = PaddingValues(horizontal = 0.dp, vertical = 8.dp)) {
                 Text(shown!!, color = ink, fontWeight = FontWeight.Bold)
             }
@@ -715,6 +899,9 @@ internal fun Notice(text: String, modifier: Modifier = Modifier, tone: String = 
 
 /** The longest action, in characters, that sits beside a notice's text ("Review", "Set up"). */
 private const val NoticeActionBeside = 16
+
+/** From this font scale on, a notice's action is under its text whatever its length. */
+private const val NoticeActionUnderScale = 1.5f
 
 /**
  * A screen of its own over the app (adding or editing a transaction takes the whole screen). It is a
@@ -731,7 +918,7 @@ internal fun FullScreenDialog(onDismiss: () -> Unit, content: @Composable () -> 
     androidx.compose.animation.AnimatedVisibility(shown, enter = androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(240)) { it / 6 } +
         androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(200))) {
         // On a large screen the form keeps the pages' readable width, centred (Adaptive.kt).
-        Box(Modifier.fillMaxSize().background(ur.bg).clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null) {},
+        Box(Modifier.fillMaxSize().background(ur.bg).holdsTaps(stringResource(R.string.sheet_pane)),
             contentAlignment = Alignment.TopCenter) { Box(Modifier.widthIn(max = ReadableWidth).fillMaxSize()) { content() } }
     }
     } }
@@ -770,7 +957,7 @@ internal fun ScreenWindow(onDismiss: () -> Unit, wide: Boolean = false, content:
 @Composable
 internal fun FormPane(onDismiss: () -> Unit, content: @Composable () -> Unit) {
     androidx.activity.compose.BackHandler(onBack = onDismiss)
-    Box(Modifier.fillMaxSize().background(ur.bg).clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null) {}) { content() }
+    Box(Modifier.fillMaxSize().background(ur.bg).holdsTaps(stringResource(R.string.sheet_pane))) { content() }
 }
 
 /** The shadow floating elements cast on the light theme; dark gets an edge instead. */

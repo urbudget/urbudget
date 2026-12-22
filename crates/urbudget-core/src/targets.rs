@@ -3,6 +3,10 @@ use crate::t;
 use crate::domain::*;
 use chrono::{Datelike, Duration, Months, NaiveDate};
 use std::collections::{BTreeMap, HashMap};
+/// A category's target in a month: the base or a change from a later month (Request 59,
+/// `target_changes.rs`). Every read of a target for a month goes through `for_month`; the
+/// functions here that take a month resolve it themselves.
+pub use crate::target_changes::{for_month, TargetChange};
 
 /// Per-category cumulative assignments. One index serves every historical month and target.
 pub struct AssignmentIndex<'a>(HashMap<&'a str, Vec<(&'a str, i64)>>);
@@ -34,10 +38,18 @@ pub(crate) fn validate_goal(c: &Category) -> Result<(), String> {
     let Some(goal) = c.extra.get("goal").filter(|v| !v.is_null()) else { return Ok(()) };
     let invalid = |field: &str| t!("Category “{name}” ({id}) has invalid target field {field}.", name = c.name, id = c.id, field);
     let goal = goal.as_object().ok_or_else(|| invalid("goal"))?;
+    check_goal(goal).map_err(|(field, value)| match value {
+        Some(value) => t!("{problem} It reads “{value}”.", problem = invalid(field), value),
+        None => invalid(field),
+    })
+}
+
+/// `validate_goal` of a goal on its own: the field that's invalid, and for a snooze what it reads.
+pub(crate) fn check_goal(goal: &serde_json::Map<String, serde_json::Value>) -> Result<(), (&'static str, Option<String>)> {
     for field in ["goal_creation_month", "goal_target_date", "goal_target_month"] {
         if let Some(value) = goal.get(field).filter(|v| !v.is_null()) {
             if !value.as_str().is_some_and(|s| valid_month(s) || valid_date(s)) {
-                return Err(invalid(field));
+                return Err((field, None));
             }
         }
     }
@@ -49,20 +61,46 @@ pub(crate) fn validate_goal(c: &Category) -> Result<(), String> {
             || (s.get(..10).is_some_and(valid_date)
                 && (chrono::DateTime::parse_from_rfc3339(s).is_ok()
                     || chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S%.f").is_ok())));
-        if !valid { return Err(t!("{problem} It reads “{value}”.", problem = invalid("goal_snoozed_at"), value)); }
+        if !valid { return Err(("goal_snoozed_at", Some(value.to_string()))); }
     }
     for (field, maximum) in [("goal_cadence", 14), ("goal_cadence_frequency", 100), ("goal_day", 31)] {
         if let Some(value) = goal.get(field).filter(|v| !v.is_null()) {
-            if !value.as_u64().is_some_and(|n| n <= maximum) { return Err(invalid(field)); }
+            if !value.as_u64().is_some_and(|n| n <= maximum) { return Err((field, None)); }
         }
     }
     if goal.get("goal_type").is_some_and(|v| !v.is_null() && !v.is_string()) {
-        return Err(invalid("goal_type"));
+        return Err(("goal_type", None));
     }
     if goal.get("goal_needs_whole_amount").is_some_and(|v| !v.is_null() && !v.is_boolean()) {
-        return Err(invalid("goal_needs_whole_amount"));
+        return Err(("goal_needs_whole_amount", None));
     }
     Ok(())
+}
+
+/// Typed view over the original provider object. Missing and null values have the
+/// same calculation defaults, while the original fields survive edits and sync.
+#[derive(Clone, Copy)]
+pub(crate) struct Goal<'a>(&'a serde_json::Value);
+
+impl<'a> Goal<'a> {
+    pub(crate) fn read(c: &'a Category) -> Option<Self> {
+        c.extra.get("goal").filter(|g| g.is_object()).map(Self)
+    }
+    pub(crate) fn kind(self) -> &'a str { self.0["goal_type"].as_str().unwrap_or("MF") }
+    pub(crate) fn cadence(self) -> u64 { self.0["goal_cadence"].as_u64().unwrap_or(1) }
+    pub(crate) fn frequency(self) -> u32 { self.0["goal_cadence_frequency"].as_u64().unwrap_or(1).clamp(1, 100) as u32 }
+    pub(crate) fn due(self) -> Option<&'a str> {
+        self.0["goal_target_date"].as_str().or_else(|| self.0["goal_target_month"].as_str())
+    }
+    fn created(self) -> Option<NaiveDate> { self.0["goal_creation_month"].as_str().and_then(month_date) }
+    /// Snoozed for `month` ("YYYY-MM"): only the snooze's month counts, whatever form it has.
+    pub(crate) fn snoozed(self, month: &str) -> bool { self.0["goal_snoozed_at"].as_str().is_some_and(|d| d.starts_with(month)) }
+    fn refill(self) -> bool { self.0["goal_needs_whole_amount"].as_bool() == Some(false) }
+}
+
+/// Whether `c`'s target is snoozed for `month`: the one place the engine reads a snooze.
+pub(crate) fn snoozed_in(c: &Category, month: &str) -> bool {
+    Goal::read(c).is_some_and(|g| g.snoozed(month))
 }
 
 fn month_date(s: &str) -> Option<NaiveDate> {
@@ -100,17 +138,31 @@ fn weekly_dates(goal: &serde_json::Value, date: NaiveDate, created: NaiveDate) -
         .collect()
 }
 
+/// How many times a weekly need (the month's version) asks for its target in `month`, as its
+/// funding counts them: the plan spends that many weeks of it (plan.rs).
+pub(crate) fn weeks_in(c: &Category, month: &str) -> i64 {
+    let Some(goal) = Goal::read(c) else { return 0 };
+    let Some(date) = month_date(month) else { return 0 };
+    let created = goal.created().unwrap_or(date);
+    if date < created { return 0; }
+    weekly_dates(goal.0, date, created).len() as i64
+}
+
 /// Additional assignment required by each weekly deadline, measured from the same
 /// starting row. Cumulative amounts let other dated bills fit between occurrences
 /// without counting existing assignments, refill carry, or earlier funding twice.
 pub fn weekly_funding_checkpoints(
     c: &Category, month: &str, assigned: i64, carry: i64, as_of: &str,
 ) -> Option<Vec<(String, i64)>> {
+    let version = for_month(c, month);
+    let c = &*version;
     let g = c.extra.get("goal")?;
     if g["goal_type"] != "NEED" || g["goal_cadence"].as_i64() != Some(2) { return None; }
+    // As in funding_with_available: no amount, nothing to fund by any week.
+    if c.target <= 0 { return Some(vec![]); }
     let date = month_date(month)?;
     let created = g["goal_creation_month"].as_str().and_then(month_date).unwrap_or(date);
-    if date < created || g["goal_snoozed_at"].as_str().is_some_and(|d| d.starts_with(month)) {
+    if date < created || Goal(g).snoozed(month) {
         return Some(vec![]);
     }
     let inherited = if g["goal_needs_whole_amount"].as_bool() == Some(false) && month <= as_of { carry } else { 0 };
@@ -149,12 +201,29 @@ pub fn needed_indexed(
     needed_indexed_at(c, month, assigned, available, carry, history, assignments, &as_of)
 }
 
+/// The monthly funding requirement already includes the cadence, earlier
+/// contributions and carry. Balance goals protect their balance instead.
+/// Scheduled obligations and negative activity constrain the same money.
+pub(crate) fn removable(c: &Category, row: &crate::domain::CategorySummary, funding: &Funding) -> i64 {
+    if let Some(n) = crate::funding::removable(row) { return n; }
+    let bills = row.upcoming + row.earlier_scheduled;
+    if c.payment_account().is_some() {
+        if c.target > 0 || c.extra.get("goal").is_some_and(|g| !g.is_null()) { return 0; }
+        return (row.available - row.target_funding_required.max(bills).max(0)).max(0);
+    }
+    if row.assigned <= 0 || row.available <= 0 || funding.period.is_none() { return 0; }
+    let before = row.available - row.assigned;
+    let required = if undated_balance(c) { c.target - before } else { funding.required };
+    let keep = required.max(bills - before).max(-before).max(0);
+    (row.assigned - keep).clamp(0, row.available)
+}
+
 /// Evaluate rollover against the same reference month used by the budget calculation.
 pub fn needed_indexed_at(
     c: &Category, month: &str, assigned: i64, available: i64, carry: i64,
     history: &BTreeMap<String, Summary>, assignments: &AssignmentIndex, as_of: &str,
 ) -> i64 {
-    funding_with_available(c, month, assigned, available, carry, |previous| {
+    funding_with_available(c, None, month, assigned, available, carry, |previous| {
         history.get(previous).and_then(|s| s.categories.iter().find(|x| x.id == c.id))
             .map(|x| x.available).unwrap_or(0)
     }, assignments, as_of).needed
@@ -170,6 +239,16 @@ pub(crate) struct Funding {
     pub month_target: i64,
     pub period: Option<TargetPeriod>,
 }
+/// A dated balance must still be there after outstanding bills from prior months clear.
+/// Keep the ledger balance unchanged for display and for the schedule shortfall itself.
+pub(crate) fn target_balance(c: &Category, available: i64, reserved: i64) -> i64 {
+    if c.extra.get("goal").is_some_and(|g| g["goal_type"] == "TBD") {
+        available - reserved
+    } else {
+        available
+    }
+}
+
 impl Funding {
     fn monthly(total: i64, assigned: i64, carry: i64) -> Self {
         let funded = assigned + carry;
@@ -188,7 +267,9 @@ impl Funding {
         let required = share(prior + inherited);
         let funded = (prior + inherited + assigned).clamp(0, total);
         Self {
-            needed: (required - assigned).max(0),
+            // Money moved out asks back only what the goal is then short, so a balance still
+            // past its goal stays met and needs nothing.
+            needed: (required - assigned).max(0).min((total - prior - inherited - assigned).max(0)),
             required,
             month_target: share(prior),
             period: Some(TargetPeriod { funded, total }),
@@ -200,45 +281,36 @@ impl Funding {
 /// other category rows, or previously evaluated targets. The engine supplies its
 /// compact month/category index; existing callers can keep using full summaries.
 pub(crate) fn funding_with_available(
-    c: &Category, month: &str, assigned: i64, available: i64, carry: i64,
+    c: &Category, change: Option<&TargetChange>, month: &str, assigned: i64, available: i64, carry: i64,
     previous_available: impl Fn(&str) -> i64, assignments: &AssignmentIndex, as_of: &str,
 ) -> Funding {
+    let version = for_month(c, month);
+    let changed = change.is_some() || matches!(version, std::borrow::Cow::Owned(_));
+    let c = &*version;
     // Moving carried money out is not a funding obligation when there is no target.
     // The engine separately accounts for overspending, schedules, and card debt.
     if c.target <= 0 { return Funding::default(); }
-    let Some(g) = c.extra.get("goal").filter(|g| !g.is_null()) else {
-        return Funding::monthly(c.target, assigned, 0);
-    };
-    if g["goal_snoozed_at"]
-        .as_str()
-        .is_some_and(|d| d.starts_with(month))
-    {
-        return Funding::default();
-    }
+    let Some(goal) = Goal::read(c) else { return Funding::monthly(c.target, assigned, 0) };
+    if goal.snoozed(month) { return Funding::default(); }
     let Some(date) = month_date(month) else { return Funding::default() };
-    let created = g["goal_creation_month"]
-        .as_str()
-        .and_then(month_date)
-        .unwrap_or(date);
+    let created = goal.created().unwrap_or(date);
     if date < created {
         return Funding::default();
     }
-    let kind = g["goal_type"].as_str().unwrap_or("MF");
+    let kind = goal.kind();
     if kind == "TB" {
         return Funding { month_target: 0, ..Funding::monthly(c.target, available, 0) };
     }
     if kind == "MF" || kind == "DEBT" {
         return Funding::monthly(c.target, assigned, 0);
     }
-    let cadence = g["goal_cadence"].as_i64().unwrap_or(1);
-    let frequency = g["goal_cadence_frequency"]
-        .as_u64()
-        .unwrap_or(1)
-        .clamp(1, 100) as u32;
+    let cadence = goal.cadence();
+    let frequency = goal.frequency();
     // Future refill targets cannot rely on carryover that may still be spent.
-    let refill = g["goal_needs_whole_amount"].as_bool() == Some(false) && month <= as_of;
+    let refill = goal.refill() && month <= as_of;
     if kind == "NEED" && cadence == 2 {
-        let count = weekly_dates(g, date, created).len() as i64;
+        let count = weekly_dates(goal.0, date, created).len() as i64;
+        if count == 0 { return Funding::default(); }
         return Funding::monthly(c.target * count, assigned, if refill { carry } else { 0 });
     }
     let repeat = match cadence {
@@ -248,10 +320,7 @@ pub(crate) fn funding_with_available(
         14 => 24,
         _ => 0,
     };
-    let target = g["goal_target_date"]
-        .as_str()
-        .or(g["goal_target_month"].as_str())
-        .and_then(month_date);
+    let target = goal.due().and_then(month_date);
     let mut due = target.unwrap_or(date);
     if kind == "TBD" {
         if date > due { return Funding::default(); }
@@ -272,7 +341,10 @@ pub(crate) fn funding_with_available(
         let cycles = (span(due, date) as u32 + repeat - 1) / repeat;
         let Some(next_start) = due.checked_add_months(Months::new((cycles - 1) * repeat + 1)) else { return Funding::default() };
         let Some(next_due) = due.checked_add_months(Months::new(cycles * repeat)) else { return Funding::default() };
-        start = next_start;
+        // The cycle keeps its phase, but a change counts money from the month it starts: one from
+        // January to a June cycle doesn't count December's (target_changes.rs). The first target
+        // counts its whole cycle, also when the month it was made in came later.
+        start = if changed { next_start.max(created) } else { next_start };
         due = next_due;
     }
     let start_key = start.format("%Y-%m").to_string();
@@ -293,22 +365,23 @@ pub(crate) fn funding_with_available(
 
 /// The applicable due date in the selected month/cycle, for quick-assign priority.
 pub fn due_date(c: &Category, month: &str) -> String {
+    let version = for_month(c, month);
+    let c = &*version;
     let Some(date) = month_date(month) else { return "9999-12-31".into() };
     let last = date.checked_add_months(Months::new(1)).and_then(|d| d.pred_opt()).unwrap_or(date);
     let format_due = |d: NaiveDate| if (0..=9999).contains(&d.year()) { d.to_string() } else { "9999-12-31".into() };
-    let Some(g) = c.extra.get("goal") else { return last.to_string() };
-    let kind = g["goal_type"].as_str().unwrap_or("MF");
-    let cadence = g["goal_cadence"].as_u64().unwrap_or(1);
-    let frequency = g["goal_cadence_frequency"].as_u64().unwrap_or(1).clamp(1, 100) as u32;
+    let Some(goal) = Goal::read(c) else { return last.to_string() };
+    let g = goal.0;
+    let (kind, cadence, frequency) = (goal.kind(), goal.cadence(), goal.frequency());
     if kind == "NEED" && cadence == 2 {
-        let created = g["goal_creation_month"].as_str().and_then(month_date).unwrap_or(date);
+        let created = goal.created().unwrap_or(date);
         let Some(anchor) = weekly_anchor(g, created) else { return last.to_string() };
         // The first due date in the month it was created comes on or after its creation day.
         let from = creation_day(g).filter(|d| *d > date).unwrap_or(date);
         let offset = (anchor - from).num_days().rem_euclid(7 * frequency as i64);
         return from.checked_add_signed(Duration::days(offset)).map(format_due).unwrap_or_else(|| last.to_string());
     }
-    let target = g["goal_target_date"].as_str().or(g["goal_target_month"].as_str())
+    let target = goal.due()
         .and_then(|s| if valid_date(s) { NaiveDate::parse_from_str(s, "%Y-%m-%d").ok() } else { month_date(s) });
     // Until a monthly target's first due month, it is funded like any later-dated target.
     let first_due_later = kind == "NEED" && target.is_some_and(|d| d > last);
@@ -331,6 +404,8 @@ pub fn due_date(c: &Category, month: &str) -> String {
 /// this month: a savings builder or balance has none, a weekly target has several, and a
 /// dated target due later asks only for this month's share ("needed this month").
 pub fn target_due(c: &Category, month: &str) -> Option<TargetDue> {
+    let version = for_month(c, month);
+    let c = &*version;
     if c.target <= 0 { return None; }
     let monthly = match c.extra.get("goal").filter(|g| !g.is_null()) {
         None => true,
@@ -361,6 +436,15 @@ mod tests {
             target: 12000,
             extra: serde_json::from_value(json!({"goal":goal})).unwrap(),
         }
+    }
+    #[test]
+    fn a_repeating_target_made_after_its_first_due_date_counts_its_whole_cycle() {
+        let mut c = cat(json!({"goal_type":"NEED","goal_cadence":13,"goal_target_date":"2025-12-31","goal_creation_month":"2026-11-01"}));
+        c.target = 120000;
+        let assignments: Vec<_> = (1..=11).map(|m| Assignment { month: format!("2026-{m:02}"), category_id: "c".into(), amount: 10000, extra: Default::default() }).collect();
+        let b = Budget { categories: vec![c], assignments, ..Budget::default() };
+        let row = crate::engine::calculate_at(&b, "2026-12", "2026-12").unwrap().categories.remove(0);
+        assert_eq!(row.needed, 10000, "eleven months are already put aside");
     }
     #[test]
     fn malformed_target_dates_and_consumed_metadata_are_rejected_before_calculation() {
@@ -538,6 +622,21 @@ mod tests {
             ),
             2000
         );
+    }
+    #[test]
+    fn money_moved_out_of_a_balance_still_past_its_goal_is_not_asked_back() {
+        // 120.00 goal by December, 180.00 put in by October. Moving 30.00 out in November
+        // leaves 150.00: still met, nothing needed. Moving 90.00 out asks back the 30.00 short.
+        let c = cat(json!({"goal_type":"TBD","goal_target_date":"2026-12-31"}));
+        let b = Budget::default();
+        assert_eq!(needed(&b, &c, "2026-11", -3000, 15000, 18000, &BTreeMap::new()), 0);
+        assert_eq!(needed(&b, &c, "2026-11", -9000, 9000, 18000, &BTreeMap::new()), 3000);
+    }
+    #[test]
+    fn a_weekly_target_with_no_amount_has_no_checkpoints_to_fund() {
+        let mut c = cat(json!({"goal_type":"NEED","goal_cadence":2,"goal_day":0}));
+        c.target = 0;
+        assert_eq!(weekly_funding_checkpoints(&c, "2026-10", -5000, 10000, "2026-10"), Some(vec![]));
     }
     #[test]
     fn dated_balance_stops_requesting_funds_after_its_due_month() {

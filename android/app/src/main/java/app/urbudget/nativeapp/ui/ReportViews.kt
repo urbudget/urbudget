@@ -58,6 +58,8 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Payments
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.Checkbox
@@ -113,6 +115,7 @@ import app.urbudget.nativeapp.DrillLine
 import app.urbudget.nativeapp.DrillTarget
 import app.urbudget.nativeapp.FigureRow
 import app.urbudget.nativeapp.FilterGroup
+import app.urbudget.nativeapp.ForecastDueRow
 import app.urbudget.nativeapp.ForecastRow
 import app.urbudget.nativeapp.ForecastView
 import app.urbudget.nativeapp.HeatModel
@@ -123,7 +126,7 @@ import app.urbudget.nativeapp.NetWorthView
 import app.urbudget.nativeapp.OverTimeView
 import app.urbudget.nativeapp.PayeeRow
 import app.urbudget.nativeapp.PayeeView
-import app.urbudget.nativeapp.RangePreset
+import app.urbudget.nativeapp.allDates
 import app.urbudget.nativeapp.ReportColors
 import app.urbudget.nativeapp.ReportView
 import app.urbudget.nativeapp.SecurityInfo
@@ -136,13 +139,14 @@ import app.urbudget.nativeapp.RowStyle
 import app.urbudget.nativeapp.Tile
 import app.urbudget.nativeapp.Tone
 import app.urbudget.nativeapp.customRange
+import app.urbudget.nativeapp.customTo
+import app.urbudget.nativeapp.customToLimits
 import app.urbudget.nativeapp.filterIsOn
 import app.urbudget.nativeapp.filterToggle
 import app.urbudget.nativeapp.FOLD_ROWS
 import app.urbudget.nativeapp.foldRows
 import app.urbudget.nativeapp.shownRows
 import app.urbudget.nativeapp.folds
-import app.urbudget.nativeapp.rangeFor
 import app.urbudget.nativeapp.PeriodKind
 import app.urbudget.nativeapp.period
 import app.urbudget.nativeapp.periodAnchor
@@ -183,6 +187,8 @@ internal class ReportActions(
     val setUpHoldings: ((String) -> Unit)? = null,
     /** Spending by category in place of by group, on the Category view. */
     val setFlat: (Boolean) -> Unit = {},
+    /** Brief 06: opens an account's register (a Balance sheet loan row's "Open register"). */
+    val openRegister: ((String) -> Unit)? = null,
 )
 
 /**
@@ -200,6 +206,8 @@ internal class ChartPick {
     var performance by mutableStateOf(false)
     var statement by mutableStateOf(false)
     var account by mutableStateOf<String?>(null)
+    /** Brief 06: the loan whose row actions are open; not kept, as an open menu isn't. */
+    var loan by mutableStateOf<String?>(null)
 
     /** All of it as text, to keep or to come back to. */
     fun snapshot(): List<String> =
@@ -315,11 +323,11 @@ internal fun Modifier.disclosure(open: Boolean, toggle: () -> Unit, words: FoldW
 @Composable
 private fun Disclosure(title: String, fold: Fold, content: @Composable ColumnScope.() -> Unit) {
     Column {
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).disclosure(fold.open, fold.toggle, foldWords(title))
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).disclosure(fold.open, fold.toggle, foldWords(spokenAmounts(title)))
             .heightIn(min = 48.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Chevron(fold.open, Modifier.size(20.dp), tint = ur.accent)
             Spacer(Modifier.width(6.dp))
-            Text(title, color = ur.accent, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            Text(title, Modifier.spokenAmounts(title), color = ur.accent, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
         }
         AnimatedVisibility(fold.open, enter = expandVertically(tween(200, easing = FastOutSlowInEasing)) + fadeIn(tween(200)),
             exit = shrinkVertically(tween(200, easing = FastOutSlowInEasing)) + fadeOut(tween(160))) {
@@ -350,6 +358,7 @@ internal fun ReportInspection(
         val account = if (view is AllocationView && view.by == "account") pick.key else pick.account
         HoldingDetails(detail, account, actions.openHoldings) { pick.security = null }
     }
+    if (view is BalanceSheetView) pick.loan?.let { id -> LoanRowActions(id, actions.openRegister) { pick.loan = null } }
     val performance = when (view) {
         is BalanceSheetView -> view.performance
         is NetWorthView -> view.performance
@@ -410,13 +419,13 @@ internal fun CardPart(top: Boolean, bottom: Boolean, modifier: Modifier = Modifi
 internal fun PanelTitle(title: String, aside: String? = null) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(title, color = ur.text, style = MaterialTheme.typography.titleMedium)
-        aside?.let { Text(it, color = ur.muted, style = MaterialTheme.typography.bodySmall) }
+        aside?.let { Text(it, Modifier.spokenAmounts(it), color = ur.muted, style = MaterialTheme.typography.bodySmall) }
     }
 }
 
 @Composable
 internal fun HelpText(text: String, modifier: Modifier = Modifier) {
-    Text(text, modifier, color = ur.muted, style = MaterialTheme.typography.bodySmall)
+    Text(text, modifier.spokenAmounts(text), color = ur.muted, style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable
@@ -579,9 +588,9 @@ internal fun FigureRowView(row: FigureRow, onClick: (() -> Unit)?, divider: Bool
                 Text(Money.own(row.title), color = if (row.style == RowStyle.Muted) ur.muted else if (child) ur.text2 else ur.text,
                     style = if (child) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
                     fontWeight = if (strong) FontWeight.Bold else if (child) FontWeight.Normal else FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                row.subtitle?.let { Text(it, color = ur.muted, style = MaterialTheme.typography.bodySmall.merge(Tabular), maxLines = 3, overflow = TextOverflow.Ellipsis) }
+                row.subtitle?.let { Text(it, Modifier.spokenAmounts(it), color = ur.muted, style = MaterialTheme.typography.bodySmall.merge(Tabular), maxLines = 3, overflow = TextOverflow.Ellipsis) }
             }
-            if (row.value.isNotEmpty()) Text(row.value, Modifier.padding(start = 10.dp),
+            if (row.value.isNotEmpty()) Text(row.value, Modifier.padding(start = 10.dp).spokenAmounts(row.value),
                 color = when (row.tone) { Tone.Negative -> ur.negative; Tone.Positive -> ur.positive; Tone.None -> if (child) ur.text2 else ur.text },
                 style = (if (child) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge).merge(Tabular),
                 fontWeight = if (strong) FontWeight.Bold else if (child) FontWeight.Medium else FontWeight.SemiBold, maxLines = 1)
@@ -702,8 +711,10 @@ private fun LazyListScope.categoryBody(v: CategoryView, a: ReportActions, pick: 
             Segmented(listOf("group" to stringResource(R.string.group_label), "category" to stringResource(R.string.category_label)), if (v.flat) "category" else "group",
                 { a.setFlat(it == "category") })
         }
+        // The ring opens its slices even while a reload holds its taps back ([opens]), so a link under
+        // it at large text keeps its line.
         if (v.rows.isNotEmpty()) Donut(v.slices, v.centerValue, v.centerLabel, chosen, { pick.key = it }, if (LocalStale.current) null else open, Modifier.align(Alignment.CenterHorizontally),
-            openLabel = stringResource(if (v.group != null || v.flat) R.string.chart_see_transactions else R.string.chart_see_categories))
+            openLabel = stringResource(if (v.group != null || v.flat) R.string.chart_see_transactions else R.string.chart_see_categories), opens = true)
         else EmptyText(stringResource(R.string.reports_no_spending))
     }, foot = { HelpText(v.help) }) { row, divider ->
         BarRowView(row, 0, live { if (pickedRow(row.key) == true) open(row.key) else pick.key = row.key }, pickedRow(row.key))
@@ -750,9 +761,9 @@ private fun LazyListScope.payeeBody(v: PayeeView, a: ReportActions, query: Strin
                 .padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(p.label, color = ur.text, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(p.detail, color = ur.muted, style = MaterialTheme.typography.bodySmall.merge(Tabular), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(p.detail, Modifier.spokenAmounts(p.detail), color = ur.muted, style = MaterialTheme.typography.bodySmall.merge(Tabular), maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
-                Text(p.amountText, Modifier.padding(start = 10.dp), color = ur.text, style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(p.amountText, Modifier.padding(start = 10.dp).spokenAmounts(p.amountText), color = ur.text, style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold, maxLines = 1)
             }
             if (divider) Hairline(start = 16.dp)
         }
@@ -767,6 +778,11 @@ private fun LazyListScope.overTimeBody(v: OverTimeView, a: ReportActions, folds:
         ColumnChart(v.chart, v.legend, pin = pick)
         PointStepper(v.chart.keys, v.chart.titles, pick)
     }) { row, divider -> FigureRowView(row, null, divider) }
+    // The pinned month's categories, largest first, each opening its transactions that month (as on the desktop).
+    val month = pick.month?.takeIf { !v.monthCategories[it].isNullOrEmpty() }
+    if (month != null) card("trends:categories", v.monthCategories[month].orEmpty(), { it.key }, "figure", fold = folds.of("trends:categories"), head = {
+        PanelTitle(stringResource(R.string.reports_spending_by_category), pinnedTitle(v.chart.keys, v.chart.titles, month))
+    }) { row, divider -> FigureRowView(row, row.drill?.let { t -> { a.drill(t) } }, divider) }
 }
 
 /** The payee picked on the map: its figures, and the way to its transactions. */
@@ -780,9 +796,9 @@ private fun PickedPayee(item: app.urbudget.nativeapp.TreemapItem, open: (() -> U
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(Money.own(item.label), Modifier.weight(1f), color = ur.text, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(item.valueText, Modifier.padding(start = 8.dp), color = ur.text, style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(item.valueText, Modifier.padding(start = 8.dp).spokenAmounts(item.valueText), color = ur.text, style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold, maxLines = 1)
             }
-            Text("${item.detail} · ${item.more}", color = ur.muted, style = MaterialTheme.typography.bodySmall.merge(Tabular), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text("${item.detail} · ${item.more}", Modifier.spokenAmounts("${item.detail} · ${item.more}"), color = ur.muted, style = MaterialTheme.typography.bodySmall.merge(Tabular), maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (open != null) Text(stringResource(R.string.chart_see_transactions), color = ur.accent, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
         }
         if (open != null) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.padding(start = 4.dp).size(20.dp), tint = ur.accent)
@@ -798,8 +814,9 @@ private fun HeatPanel(heat: HeatModel, drill: (DrillTarget) -> Unit) {
     val open = { i: Int -> if (!stale && heat.spent[i]) drill(DrillTarget(heat.titles[i], "day", heat.days[i], heat.days[i], heat.days[i])) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 22.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(if (day in heat.days.indices) stringResource(if (heat.spent[day]) R.string.reports_heat_spent else R.string.reports_heat_nothing, heat.titles[day], heat.amounts[day])
-                else stringResource(R.string.reports_heat_help), Modifier.weight(1f), color = if (day >= 0) ur.text else ur.muted, style = MaterialTheme.typography.bodySmall)
+            val said = if (day in heat.days.indices) stringResource(if (heat.spent[day]) R.string.reports_heat_spent else R.string.reports_heat_nothing, heat.titles[day], heat.amounts[day])
+                else stringResource(R.string.reports_heat_help)
+            Text(said, Modifier.weight(1f).spokenAmounts(said), color = if (day >= 0) ur.text else ur.muted, style = MaterialTheme.typography.bodySmall)
             if (day in heat.days.indices && heat.spent[day] && !stale) Text(stringResource(R.string.chart_see_transactions),
                 Modifier.padding(start = 8.dp).clip(RoundedCornerShape(8.dp)).clickable { open(day) }.padding(4.dp),
                 color = ur.accent, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
@@ -940,7 +957,6 @@ internal fun LazyListScope.balanceSheetBody(v: BalanceSheetView, folds: Folds, p
         if (row.style == RowStyle.Group) visible = folds.of(row.key).open
         when (row.style) {
             RowStyle.Child, RowStyle.More -> visible
-            RowStyle.Note -> row.key != "note:Assets:0" || v.performance == null
             else -> true
         }
     }
@@ -964,7 +980,9 @@ internal fun LazyListScope.balanceSheetBody(v: BalanceSheetView, folds: Folds, p
             FigureRowView(row.copy(expand = row.key), group.toggle, divider, group.open, after[row.key], bar = v.bars[row.key])
         } else {
             val id = row.security
-            FigureRowView(row, id?.takeIf { it in v.securities }?.let { { pick.account = row.positionAccount; pick.security = it } }, divider && row.style != RowStyle.Section, next = after[row.key])
+            val loan = v.loans[row.key]
+            FigureRowView(row, id?.takeIf { it in v.securities }?.let { { pick.account = row.positionAccount; pick.security = it } } ?: loan?.let { { pick.loan = it } },
+                divider && row.style != RowStyle.Section, next = after[row.key])
         }
     }
     // How the investments changed: start, money put in, gain and value, what the figures can't say under them, then
@@ -989,7 +1007,7 @@ internal fun LazyListScope.balanceSheetBody(v: BalanceSheetView, folds: Folds, p
 internal fun FigureTitle(title: String, figure: String) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(title, Modifier.weight(1f), color = ur.text, style = MaterialTheme.typography.titleMedium)
-        Text(figure, Modifier.padding(start = 12.dp), color = ur.text, style = MaterialTheme.typography.titleMedium.merge(Tabular), fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(figure, Modifier.padding(start = 12.dp).spokenAmounts(figure), color = ur.text, style = MaterialTheme.typography.titleMedium.merge(Tabular), fontWeight = FontWeight.Bold, maxLines = 1)
     }
 }
 
@@ -1053,7 +1071,7 @@ private fun LazyListScope.reportNotes(key: String, notes: List<ReportNote>, a: R
                 Icon(Icons.Outlined.Info, null, Modifier.padding(top = 2.dp).size(18.dp), tint = ur.accent)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(note.text, style = MaterialTheme.typography.bodyMedium, color = ur.text2)
+                    Text(note.text, Modifier.spokenAmounts(note.text), style = MaterialTheme.typography.bodyMedium, color = ur.text2)
                     if (setUp != null) TextButton(live(setUp) ?: {}, contentPadding = PaddingValues(horizontal = 0.dp, vertical = 8.dp), enabled = !LocalStale.current) {
                         Text(stringResource(R.string.holdings_set_up), color = ur.accent, fontWeight = FontWeight.Bold)
                     }
@@ -1167,23 +1185,46 @@ private fun LazyListScope.investIncomeBody(v: InvestIncomeView, a: ReportActions
 }
 
 @Composable
-private fun ForecastRowView(row: ForecastRow, divider: Boolean) {
+private fun ForecastRowView(row: ForecastRow, divider: Boolean, opens: Boolean = false) {
     Column {
         Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(Money.own(row.title), color = ur.text, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(row.detail, color = ur.muted, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                // Two lines, as the detail under it: a planned loan payment's title says so after the loan's name.
+                Text(Money.own(row.title), color = ur.text, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(row.detail, Modifier.spokenAmounts(row.detail), color = ur.muted, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                // Money already due keeps its original date; the row is dated the day it's counted on.
+                row.due?.let { Text(it, color = ur.warning, style = MaterialTheme.typography.bodySmall, maxLines = 1) }
             }
             Column(Modifier.padding(start = 10.dp), horizontalAlignment = Alignment.End) {
-                Text(row.amount, color = if (row.amountPositive) ur.positive else ur.text, style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold, maxLines = 1)
-                Text(row.balance, color = if (row.balanceNegative) ur.negative else ur.muted, style = MaterialTheme.typography.bodySmall.merge(Tabular), maxLines = 1)
+                Text(row.amount, Modifier.spokenAmounts(row.amount), color = if (row.amountPositive) ur.positive else ur.text, style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(row.balance, Modifier.spokenAmounts(row.balance), color = if (row.balanceNegative) ur.negative else ur.muted, style = MaterialTheme.typography.bodySmall.merge(Tabular), maxLines = 1)
             }
+            // A row that opens something else (a loan's plan) says so, as other report rows that open do.
+            if (opens) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.padding(start = 4.dp).size(20.dp), tint = ur.muted)
         }
         if (divider) Hairline(start = 16.dp)
     }
 }
 
-/** The forecast's body: what's known ahead, the line with everyday spending, and what's coming up. */
+/** A line of Due now (B02): what it is and since when, the amount, and where the line counts it. */
+@Composable
+private fun DueNowRowView(row: ForecastDueRow, divider: Boolean) {
+    Column {
+        Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                // Two lines, as the rows coming up under it: a long payee reads the same in both lists.
+                Text(Money.own(row.title), color = ur.text, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(row.due, color = ur.warning, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                Text(row.counted, Modifier.spokenAmounts(row.counted), color = ur.muted, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            Text(row.amount, Modifier.padding(start = 10.dp).spokenAmounts(row.amount), color = if (row.amountPositive) ur.positive else ur.text,
+                style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold, maxLines = 1)
+        }
+        if (divider) Hairline(start = 16.dp)
+    }
+}
+
+/** The forecast's body: what's known ahead, the line with everyday spending, what's due now, and what's coming up. */
 internal fun LazyListScope.forecastBody(
     v: ForecastView?, ahead: Int, setAhead: (Int) -> Unit, error: String?, retry: () -> Unit, editEveryday: () -> Unit, useSuggested: () -> Unit,
     editIncome: () -> Unit, eventsOpen: Boolean, pick: ChartPick, toggleEvents: () -> Unit,
@@ -1197,7 +1238,7 @@ internal fun LazyListScope.forecastBody(
                 LinesChart(v.chart, v.legend, height = 260.dp, pin = pick)
                 PointStepper(v.chart.keys, v.chart.titles, pick)
                 AssumedAmount(stringResource(R.string.reports_everyday_a_month), v.everydayText, stringResource(R.string.reports_change_everyday), editEveryday.takeIf { v.wholeBudget }, "forecast-everyday")
-                v.suggestion?.let { TextButton(useSuggested) { Text(it, color = ur.accent, fontWeight = FontWeight.SemiBold) } }
+                v.suggestion?.let { TextButton(useSuggested) { Text(it, Modifier.spokenAmounts(it), color = ur.accent, fontWeight = FontWeight.SemiBold) } }
                 if (v.help.isNotEmpty()) HelpText(v.help)
                 AssumedAmount(stringResource(R.string.reports_income_a_month), v.incomeText, stringResource(R.string.reports_change_income), editIncome.takeIf { v.wholeBudget }, "forecast-income")
                 if (v.incomeHelp.isNotEmpty()) HelpText(v.incomeHelp)
@@ -1210,6 +1251,11 @@ internal fun LazyListScope.forecastBody(
             else -> DelayedSpinner(Modifier.fillMaxWidth().height(120.dp))
         }
     }
+    // Due now and not entered (B02): counted once on the first future day, never backdated into today.
+    if (v != null && (v.dueNow.isNotEmpty() || v.incomplete)) card("forecast:due", v.dueNow, { it.key }, "due", head = {
+        PanelTitle(stringResource(R.string.forecast_due_now), stringResource(R.string.forecast_due_now_detail))
+        if (v.incomplete) HelpText(stringResource(R.string.forecast_loan_incomplete))
+    }) { row, divider -> DueNowRowView(row, divider) }
     val events = v?.rows.orEmpty().filter { row -> pick.month == null || row.key.substringAfter(":").substringBefore(":") == pick.month }
     if (v != null) card("forecast:events", events, { it.key }, "event", fold = Fold(eventsOpen, toggleEvents), head = {
         PanelTitle(stringResource(R.string.reports_coming_up), pinnedTitle(v.chart.keys, v.chart.titles, pick.month) ?: v.count)
@@ -1222,9 +1268,17 @@ internal fun LazyListScope.forecastBody(
         val date = row.key.substringAfter(":").substringBefore(":")
         val pinned = pick.month == date
         val wash by animateColorAsState(if (pinned) ur.accentSoft else Color.Transparent, tween(110), label = "pinned event")
-        Box(Modifier.background(wash).clickable(role = Role.Button, onClickLabel = stringResource(if (pinned) R.string.inspect_whole_range else R.string.common_show)) {
-            pick.month = date.takeUnless { pinned }
-        }.semantics { selected = pinned }) { ForecastRowView(row, divider) }
+        // A planned loan payment opens its loan's payoff plan instead (brief 06).
+        val loans = LocalLoanActions.current
+        val loan = row.loanAccountId?.let { id -> loans?.find?.invoke(id) }
+        val opens = loan?.let { a -> loans?.setup?.let { { it(a) } } ?: { loans!!.plan(a) } }
+        Box(Modifier.background(wash).clickable(role = Role.Button, onClickLabel = stringResource(when {
+            opens != null -> R.string.payoff_open_plan
+            pinned -> R.string.inspect_whole_range
+            else -> R.string.common_show
+        })) {
+            if (opens != null) opens() else pick.month = date.takeUnless { pinned }
+        }.semantics { selected = pinned }) { ForecastRowView(row, divider, opens = opens != null) }
     }
 }
 
@@ -1236,7 +1290,7 @@ private fun AssumedAmount(label: String, amount: String, changeLabel: String, ed
         .testTag(tag).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(label, color = ur.muted, style = MaterialTheme.typography.bodySmall)
-            Text(amount, color = ur.text, style = MaterialTheme.typography.titleMedium.merge(Tabular))
+            Text(amount, Modifier.spokenAmounts(amount), color = ur.text, style = MaterialTheme.typography.titleMedium.merge(Tabular))
         }
         if (edit != null) Text(stringResource(R.string.common_change), color = ur.accent, fontWeight = FontWeight.SemiBold)
     }
@@ -1269,7 +1323,7 @@ internal fun PeriodSheet(range: MonthRange, earliest: String, onPick: (MonthRang
             choice(stringResource(R.string.period_3_months), kind == PeriodKind.Months(3), true) { period(PeriodKind.Months(3), anchor, today) }
             choice(stringResource(R.string.period_6_months), kind == PeriodKind.Months(6), true) { period(PeriodKind.Months(6), anchor, today) }
             choice(stringResource(R.string.period_12_months), kind == PeriodKind.Months(12), true) { period(PeriodKind.Months(12), anchor, today) }
-            choice(stringResource(R.string.range_all_dates), kind == PeriodKind.All, false) { rangeFor(RangePreset.All, now, earliest) }
+            choice(stringResource(R.string.range_all_dates), kind == PeriodKind.All, false) { allDates(now, earliest) }
         }
         ListCard {
             ListRow(stringResource(R.string.period_go_to_month), onClick = onMonth, divider = true)
@@ -1286,8 +1340,9 @@ internal fun RangeSheet(range: MonthRange, earliest: String, onPick: (MonthRange
     var to by remember { mutableStateOf(range.to.ifEmpty { now.toString() }) }
     FormDialog(stringResource(R.string.range_custom), onDismiss, confirm = stringResource(R.string.common_apply), onConfirm = { onPick(customRange(from, to)) }) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.weight(1f)) { MonthField(from, { from = it }, stringResource(R.string.date_from)) }
-            Box(Modifier.weight(1f)) { MonthField(to, { to = it }, stringResource(R.string.move_to_label)) }
+            // From after To moves To with it; To's sheet starts at From (Request 65).
+            Box(Modifier.weight(1f)) { MonthField(from, { from = it; to = customTo(it, to) }, stringResource(R.string.date_from)) }
+            Box(Modifier.weight(1f)) { MonthField(to, { to = it }, stringResource(R.string.move_to_label), customToLimits(from)) }
         }
         HelpText(stringResource(R.string.reports_range_help))
     }
@@ -1338,9 +1393,35 @@ internal fun DrillLineRow(line: DrillLine, onClick: () -> Unit) {
                 Text(Money.own(line.payee), color = ur.text, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(line.detail, color = ur.muted, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-            Text(line.amount, Modifier.padding(start = 10.dp), color = if (line.positive) ur.positive else ur.text,
+            Text(line.amount, Modifier.padding(start = 10.dp).spokenAmounts(line.amount), color = if (line.positive) ur.positive else ur.text,
                 style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
         Hairline()
+    }
+}
+
+/**
+ * A Balance sheet loan row's actions (brief 06, 08's open item; Wealth.tsx's "Open in register"):
+ * its register, the loan's details and payoff, and recording a payment, as its register's header has.
+ */
+@Composable
+private fun LoanRowActions(accountId: String, openRegister: ((String) -> Unit)?, close: () -> Unit) {
+    val loans = LocalLoanActions.current
+    // The account as the open budget has it now; one gone since closes the menu.
+    val account = loans?.find?.invoke(accountId)
+    if (account == null && openRegister == null) return LaunchedEffect(Unit) { close() }
+    val open = !(account?.optBoolean("archived") ?: true)
+    FormDialog(account?.text("name") ?: stringResource(R.string.payoff_open_register), close, onConfirm = null) {
+        ListCard {
+            if (openRegister != null) ListRow(stringResource(R.string.payoff_open_register), icon = Icons.AutoMirrored.Outlined.ReceiptLong, divider = account != null,
+                onClick = { close(); openRegister(accountId) })
+            if (loans != null && account != null) {
+                // Without details, each opens the account form at them (App's LoanActions). Named as the
+                // register header's button that opens the same planner.
+                ListRow(stringResource(R.string.loan_planner), icon = RisingChart, divider = open,
+                    onClick = { close(); loans.plan(account) })
+                if (open) ListRow(stringResource(R.string.loan_record_payment), icon = Icons.Outlined.Payments, onClick = { close(); loans.record(account) })
+            }
+        }
     }
 }

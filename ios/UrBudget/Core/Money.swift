@@ -66,21 +66,48 @@ enum Money {
 
     /// Cents as text in the budget's format: no floating point, and no abs(Int64.min). In Arabic the
     /// amount is kept left to right as a whole, so its sign and symbol stay where the budget puts them.
+    /// While amounts are hidden (AmountPrivacy), the mask; `exact` is the figure whatever the setting.
     static func format(_ amount: Int64, currency: String) -> String {
-        AppLanguage.leftToRight(plain(amount, currency: currency))
+        AmountPrivacy.shared.hidden ? AmountPrivacy.mask : exact(amount, currency: currency)
     }
 
     /// `format` without the direction marks, for text that's built on further (a sign added in front).
     static func plain(_ amount: Int64, currency: String) -> String {
+        AmountPrivacy.shared.hidden ? AmountPrivacy.mask : plainExact(amount, currency: currency)
+    }
+
+    /// `format`'s figure even while amounts are hidden: for what's kept, searched, sent or typed.
+    static func exact(_ amount: Int64, currency: String) -> String {
+        AppLanguage.leftToRight(plainExact(amount, currency: currency))
+    }
+
+    /// `plain`'s figure even while amounts are hidden.
+    static func plainExact(_ amount: Int64, currency: String) -> String {
         let style = format
         return CurrencyText.format(amount, currency: currency, decimal: style.decimal, group: style.group,
                                    placement: style.symbol, symbol: currencySymbol(currency))
     }
 
-    /// Text typed in a field ("1,200.50", "-12", "7") in cents.
-    static func parse(_ text: String) throws -> Int64 {
+    /// `plain` without the currency, for a table with more columns of amounts than a phone has room for.
+    static func bare(_ amount: Int64, currency: String) -> String {
+        if AmountPrivacy.shared.hidden { return AmountPrivacy.mask }
         let style = format
+        return CurrencyText.format(amount, currency: currency, decimal: style.decimal, group: style.group, placement: "none", symbol: "")
+    }
+
+    /// A gain with its "+" ("+12.00"), as `format` writes everything else; the mask has no sign.
+    static func plus(_ amount: Int64, currency: String) -> String {
+        AmountPrivacy.shared.hidden ? AmountPrivacy.mask
+            : amount > 0 ? AppLanguage.leftToRight("+" + plainExact(amount, currency: currency)) : exact(amount, currency: currency)
+    }
+
+    /// Text typed in a field ("1,200.50", "-12", "7") in cents, in the open budget's format or `style`.
+    static func parse(_ text: String, style: Format = format) throws -> Int64 {
         var normalized = text.trimmingCharacters(in: .whitespaces)
+            // A figure copied from the app groups thousands with a no-break space (CurrencyText.space).
+            .replacingOccurrences(of: CurrencyText.space, with: " ")
+            // and keeps a sign with a symbol after it by a word joiner.
+            .replacingOccurrences(of: "\u{2060}", with: "")
             .replacingOccurrences(of: "\u{066B}", with: style.decimal)
             .replacingOccurrences(of: "\u{066C}", with: style.group)
         // Digits from other scripts (Arabic-Indic and others) count as their values.
@@ -127,6 +154,29 @@ enum Money {
     }
 
     static var monthFirst: Bool { lock.withLock { dateFormat } == "mdy" }
+
+    /// "Jan 2027", the month as `date` writes it in "21 Jan 2027".
+    private static let namedMonth: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "UTC")
+        formatter.dateFormat = "MMM yyyy"
+        return formatter
+    }()
+
+    /// A month ("2027-01") in the budget's chosen date format, as a month field shows it (Request
+    /// 65): "01/2027" where dates are written with digits day or month first, "2027-01" in ISO, and
+    /// "Jan 2027" where they name the month. In Arabic it's kept left to right, as `date` keeps a day.
+    static func month(_ month: String) -> String {
+        guard Dates.isMonth(month) else { return month }
+        let text: String
+        switch lock.withLock({ dateFormat }) {
+        case "dmy", "mdy": text = "\(month.dropFirst(5))/\(month.prefix(4))"
+        case "dmmmy": text = Dates.day(month + "-01").map(namedMonth.string(from:)) ?? month
+        default: text = month
+        }
+        return AppLanguage.leftToRight(text)
+    }
 }
 
 /// Money as the budget writes it.

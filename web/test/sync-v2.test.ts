@@ -55,6 +55,170 @@ beforeEach(async () => {
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); env.DB.sqlite.close(); });
 
 describe("sync v2 publication", () => {
+  it("retains effect parents, checks receipts and fences earlier writers through rotation", async () => {
+    await setup();
+    const initial = await content("2");
+    await perform("2", initial.m, initial.bytes);
+    env.SYNC_ACTIONS_ENABLED = "1";
+    const update = async (sequence:number, parent:number, writer:string) => {
+      const page = await content(String(sequence), {kind:"update", incarnation:"incarnation_2", expectedVersion:String(parent), newIncarnation:undefined});
+      page.m.payload!.context.writer = writer;
+      page.m.editIds = ["save_"+sequence];
+      page.m.editProofs = ["Y".repeat(43)];
+      return (await perform(String(sequence),page.m,page.bytes)).receipt;
+    };
+    expect((await update(3,1,"effects-base-1")).code).toBe("activation_disabled");
+    env.SYNC_EFFECTS_ENABLED = "1";
+    expect((await update(4,1,"effects-1")).code).toBe("upgrade_required");
+    expect((await update(5,1,"effects-base-1")).budget.version).toBe("2");
+    env.SYNC_EFFECTS_ENABLED = "0";
+    expect((await update(6,2,"effects-1")).budget.version).toBe("3");
+    const count = async () => (await env.DB.prepare("SELECT COUNT(*) AS n FROM sync_action_history").first<{n:number}>())?.n;
+    expect(await count()).toBe(1);
+    expect((await update(7,3,"actions-base-1")).code).toBe("upgrade_required");
+    expect((await update(8,3,"effects-base-1")).budget.version).toBe("4");
+    expect(await count()).toBe(0);
+    const read = await call("/budgets/budget_a/receipts", {method:"POST",headers:await scope(),
+      body:JSON.stringify({ids:["save_5","save_6","save_8"],through:"4",incarnation:"incarnation_2"})});
+    expect((await read.json()).receipts).toHaveLength(3);
+    // Rotate across the production boundary, retaining all edit receipts
+    // after every parent blob in the suffix has been released.
+    for (let parent = 4; parent < 32; parent++) {
+      expect((await update(parent + 5, parent, "effects-1")).budget.version).toBe(String(parent + 1));
+    }
+    expect(await count()).toBe(28);
+    expect((await update(37, 32, "effects-base-1")).budget.version).toBe("33");
+    expect(await count()).toBe(0);
+    const receipts = await call("/budgets/budget_a/receipts", {
+      method: "POST", headers: await scope(), body: JSON.stringify({
+        ids: ["save_5", "save_6", "save_35", "save_36", "save_37"], through: "33", incarnation: "incarnation_2"
+      })
+    });
+    expect((await receipts.json()).receipts).toHaveLength(5);
+    const trash: Manifest = { ...initial.m, kind: "trash", incarnation: "incarnation_2", expectedVersion: "33",
+      operationId: "legacy_trash", writer: "actions-1" };
+    delete trash.payload;
+    delete trash.newIncarnation;
+    expect((await perform("38", trash)).receipt.code).toBe("upgrade_required");
+    expect((await perform("39", { ...trash, operationId: "effects_trash", writer: "effects-1" })).receipt.budget.state).toBe("trashed");
+    const restore = async (seq: string, writer: string) => {
+      const page = await content(seq, { kind: "restore", incarnation: "incarnation_2", expectedVersion: "34",
+        source: { incarnation: "incarnation_2", version: "34", sha256: initial.m.payload!.sha256 } });
+      page.m.payload!.context.writer = writer;
+      return (await perform(seq, page.m, page.bytes)).receipt;
+    };
+    expect((await restore("40", "actions-base-1")).code).toBe("upgrade_required");
+    expect((await restore("41", "effects-base-1")).budget).toMatchObject({
+      incarnation: "incarnation_41", state: "active", version: "35"
+    });
+  });
+
+  it("matches opaque edit proofs to a scoped prefix after compaction", async () => {
+    await setup();
+    env.SYNC_ACTIONS_ENABLED = "1";
+    const initial = await content("2");
+    await perform("2", initial.m, initial.bytes);
+    const page = await content("3", {kind:"update", incarnation:"incarnation_2", expectedVersion:"1", newIncarnation:undefined});
+    page.m.payload!.context.writer = "actions-1";
+    page.m.editIds = ["first","second"];
+    page.m.editProofs = ["X".repeat(43)];
+    expect((await post("/mutations/3/prepare",page.m)).status).toBe(400);
+    page.m.editProofs.push("Z".repeat(43));
+    const accepted = await perform("3",page.m,page.bytes);
+    expect(accepted.receipt.editProofs).toEqual(page.m.editProofs);
+    const checkpoint = await content("4", {kind:"update",incarnation:"incarnation_2",expectedVersion:"2",newIncarnation:undefined});
+    checkpoint.m.payload!.context.writer = "actions-base-1";
+    checkpoint.m.editIds = ["third"];
+    checkpoint.m.editProofs = ["Y".repeat(43)];
+    await perform("4",checkpoint.m,checkpoint.bytes);
+    const read = async (through:string,incarnation="incarnation_2") =>
+      (await call("/budgets/budget_a/receipts", {method:"POST",headers:await scope(),
+        body:JSON.stringify({ids:["third","second","absent"],through,incarnation})})).json();
+    expect(await read("1")).toEqual({receipts:[]});
+    expect(await read("3","another")).toEqual({receipts:[]});
+    expect(await read("2")).toEqual({receipts:[{id:"second",version:"2",ordinal:1,proof:"Z".repeat(43)}]});
+    expect((await read("3")).receipts).toHaveLength(2);
+  });
+
+  it("orders concurrent encrypted action pages once and fences replacement checkpoints", async () => {
+    await setup();
+    const initial = await content("2");
+    await perform("2", initial.m, initial.bytes);
+    await registered("device_b");
+    const update = async (seq: string, device: string, version: string, writer: string, data: string) => {
+      const next = await content(seq, { installationId: device, kind: "update", incarnation: "incarnation_2",
+        newIncarnation: undefined, expectedVersion: version }, data);
+      next.m.payload!.context.writer = writer;
+      if (writer.startsWith("actions")) next.m.editIds = [`first_${device}_${seq}`, `second_${device}_${seq}`];
+      return perform(seq, next.m, next.bytes);
+    };
+    const read = async (version: string, at: string) =>
+      call(`/budgets/budget_a/content?version=${version}&incarnation=incarnation_2&at=${at}`, { headers: await scope() });
+    const append = (seq: string, device: string) => update(seq, device, "1", "actions-1", device);
+    expect((await append("3", installationId)).receipt.code).toBe("activation_disabled");
+    env.SYNC_ACTIONS_ENABLED = "1";
+    const first = await append("4", installationId);
+    expect(first.receipt.budget.version).toBe("2");
+    env.SYNC_ACTIONS_ENABLED = "0";
+    const rejected = await append("1", "device_b");
+    expect(rejected.receipt.code).toBe("conflict");
+    expect(await append("1", "device_b")).toEqual(rejected);
+    const retry = () => update("2", "device_b", "2", "actions-1", "device_b");
+    const second = await retry();
+    expect(second.receipt.budget.version).toBe("3");
+    expect(await retry()).toEqual(second);
+    const history = await env.DB.prepare("SELECT object_key FROM sync_action_history").all<{object_key:string}>();
+    expect(history.results).toHaveLength(2);
+    await reclaimObjects(env, history.results.map(row => row.object_key));
+    expect(await (await read("3", "1")).text()).toBe("synthetic encrypted snapshot");
+    expect(await (await read("3", "2")).text()).toBe(installationId);
+    expect((await read("2", "1")).status).toBe(409);
+    expect((await update("5", installationId, "3", "ordered-1", "legacy")).receipt.code).toBe("upgrade_required");
+    expect((await update("6", installationId, "2", "actions-base-1", "stale")).receipt.code).toBe("conflict");
+    expect((await update("7", installationId, "3", "actions-base-1", "checkpoint")).receipt.budget.version).toBe("4");
+    expect((await read("4", "2")).status).toBe(409);
+    expect(await env.DB.prepare("SELECT * FROM sync_action_history").first()).toBeNull();
+    expect(await append("4", installationId)).toEqual(first);
+    // A new delivery sequence cannot reuse that immutable page ID.
+    const copy = await content("8", { operationId: "operation_4", kind: "update",
+      incarnation: "incarnation_2", newIncarnation: undefined, expectedVersion: "4" });
+    copy.m.payload!.context.writer = "actions-1";
+    copy.m.editIds = ["fresh_edit"];
+    expect((await perform("8", copy.m, copy.bytes)).receipt.code).toBe("operation_reused");
+    const ids = [`first_${installationId}_4`, `second_${installationId}_4`];
+    expect(first.receipt.edits).toEqual(ids.map((id, ordinal) => ({ id, ordinal })));
+    const lookup = async (id: string, incarnation = "incarnation_2") =>
+      call(`/budgets/budget_a/edits/${id}?incarnation=${incarnation}`, { headers: await scope() });
+    expect(await (await lookup(ids[1])).json()).toMatchObject({ id: ids[1], ordinal: 1, version: "2", operationId: "operation_4" });
+    expect((await lookup(ids[0], "other")).status).toBe(404);
+    copy.m.operationId = "different_id";
+    copy.m.payload!.context.operationId = copy.m.operationId;
+    copy.m.editIds.push(ids[0]);
+    const reused = await perform("9", copy.m, copy.bytes);
+    expect(reused.receipt.code).toBe("edit_reused");
+    expect(reused.receipt.edits).toEqual([]);
+    expect((await lookup("fresh_edit")).status).toBe(404);
+  });
+  it("rejects malformed edit lists before reserving the installation slot", async () => {
+    await setup();
+    const initial = await content("2");
+    await perform("2", initial.m, initial.bytes);
+    env.SYNC_ACTIONS_ENABLED = "1";
+    const next = await content("3", { kind: "update", incarnation: "incarnation_2",
+      newIncarnation: undefined, expectedVersion: "1" });
+    next.m.payload!.context.writer = "actions-1";
+    for (const editIds of [undefined, [], ["same", "same"], [""], [1], Array.from({ length: 513 }, (_, i) => "a" + i)]) {
+      const response = await post("/mutations/3/prepare", { ...next.m, editIds });
+      expect(response.status).toBe(400);
+    }
+    next.m.editIds = Array.from({ length: 512 }, (_, i) => "a" + i);
+    const accepted = await perform("3", next.m, next.bytes);
+    expect(accepted.receipt.edits).toHaveLength(512);
+    expect(accepted.receipt.edits.at(-1)).toEqual({ id: "a511", ordinal: 511 });
+    const rows = await env.DB.prepare("SELECT count(*) AS n FROM sync_edit_receipts").first<{ n: number }>();
+    expect(rows?.n).toBe(512);
+  });
+
   it("sets up an empty account and exposes no fabricated budget", async () => {
     expect((await boot()).keyGeneration).toBeNull();
     const result = await setup();
@@ -120,12 +284,30 @@ describe("sync v2 publication", () => {
     const b = await content("4", { budgetId: "budget_b" });
     expect((await perform("4", b.m)).receipt.code).toBe("subscription_required");
   });
+  it("assigns independent resource IDs even for identical personal addresses", async () => {
+    await setup();
+    const a = await content("2");
+    const created = await perform("2", a.m, a.bytes);
+    const uid = created.receipt.budget.budgetUid;
+    expect(uid).toMatch(/^[0-9a-f]{32}$/);
+    const other = "second_owner";
+    await env.DB.prepare("INSERT INTO users (id,email,created_at) VALUES (?1,?2,?3)").bind(other,"other@example.test",new Date().toISOString()).run();
+    await env.DB.prepare(`INSERT INTO sync_heads_v2(user_id,budget_id,incarnation,version,key_generation,state,updated_sequence,updated_at,applied_by)
+      SELECT ?1,budget_id,incarnation,version,key_generation,'purged',updated_sequence,updated_at,applied_by FROM sync_heads_v2 WHERE user_id=?2`).bind(other,accountId).run();
+    const otherUid = await env.DB.prepare("SELECT budget_uid FROM sync_budget_identities WHERE user_id=?1").bind(other).first<string>("budget_uid");
+    expect(otherUid).toMatch(/^[0-9a-f]{32}$/);
+    expect(otherUid).not.toBe(uid);
+    const status = await call("/catalog/snapshot", { headers: { ...headers(), ...await scope() } });
+    const body = await status.json();
+    expect(body.budgets).toMatchObject([{ budgetUid: uid, budgetId: "budget_a" }]);
+  });
   it("restores under a new incarnation and refuses stale writers or ID recreation", async () => {
     await setup(); const a = await content("2"); await perform("2", a.m, a.bytes);
     const trash: Manifest = { ...a.m, operationId: "trash", kind: "trash", incarnation: "incarnation_2", expectedVersion: "1" }; delete trash.payload; delete trash.newIncarnation;
-    await perform("3", trash);
+    const uid = (await perform("3", trash)).receipt.budget.budgetUid;
+    expect(uid).toMatch(/^[0-9a-f]{32}$/);
     const restore = await content("4", { kind: "restore", incarnation: "incarnation_2", expectedVersion: "2", source: { incarnation: "incarnation_2", version: "2", sha256: a.m.payload!.sha256 } }, "resealed restored bytes");
-    expect((await perform("4", restore.m, restore.bytes)).receipt.budget).toMatchObject({ incarnation: "incarnation_4", version: "3", state: "active" });
+    expect((await perform("4", restore.m, restore.bytes)).receipt.budget).toMatchObject({ budgetUid: uid, incarnation: "incarnation_4", version: "3", state: "active" });
     const stale = await content("5", { kind: "update", newIncarnation: undefined, incarnation: "incarnation_2", expectedVersion: "3" });
     expect((await perform("5", stale.m)).receipt.code).toBe("conflict");
     const recreate = await content("6"); expect((await perform("6", recreate.m)).receipt.code).toBe("identity_exists");
@@ -198,6 +380,111 @@ describe("sync v2 account controls and retention", () => {
     await expect(env.DB.prepare("UPDATE sync_keys SET generation=generation+1 WHERE user_id=?1").bind(accountId).run()).rejects.toThrow("sync_upgrade_required");
     await expect(env.DB.prepare("INSERT INTO sync_budgets(user_id,budget_id,revision,object_key,size,updated_at) VALUES (?1,'resurrect',1,'bad',1,'2026-01-01')").bind(accountId).run()).rejects.toThrow("sync_upgrade_required");
     expect((await app.request("/api/v1/sync/key", { headers: auth }, env)).status).toBe(426);
+  });
+  it("uses one v2 receipt for an explicit reset during import and fences stale generations", async () => {
+    await env.DB.prepare("INSERT INTO sync_keys(user_id,salt,key_check,created_at,generation) VALUES (?1,'abcdefghijklmnop','old','2026-01-01',7)").bind(accountId).run();
+    await env.DB.prepare("INSERT INTO sync_budgets(user_id,budget_id,revision,object_key,size,updated_at) VALUES (?1,'budget_a',1,'old-key-object',12,'2026-01-01')").bind(accountId).run();
+    await registered();
+    const before=await boot();
+    const reset:Manifest={ accountId,installationId,kind:"keyReset",operationId:"explicit",expectedProtocol:1,
+      catalogEpoch:before.catalogEpoch,keyGeneration:"7",key:{salt:"ponmlkjihgfedcba",check:"replacement"} };
+    const stale = await perform("1",{...reset,keyGeneration:"6",operationId:"stale"});
+    expect(stale.receipt.code).toBe("invalidated_generation");
+    expect(await env.DB.prepare("SELECT COUNT(*) n FROM sync_budgets").first("n")).toBe(1);
+    const r=await perform("2",reset);
+    expect(r.receipt).toMatchObject({outcome:"accepted",keyGeneration:"8",protocol:2});
+    expect((await perform("2",reset)).receipt).toEqual(r.receipt);
+    expect((await boot()).catalogEpoch).not.toBe(before.catalogEpoch);
+    expect(await env.DB.prepare("SELECT COUNT(*) n FROM sync_budgets").first("n")).toBe(0);
+    expect(await env.DB.prepare("SELECT COUNT(*) n FROM sync_heads_v2").first("n")).toBe(0);
+  });
+  it("keeps a released app syncing until an updated device moves the budget", async () => {
+    await setup();
+    const a = await content("2");
+    const before=await (await post("/mutations/2/prepare",a.m)).json();
+    expect(before.state).toBe("prepared");
+    env.SYNC_EFFECTS_ENABLED="1";
+    const r=await perform("2",a.m,a.bytes);
+    expect(r.receipt.outcome).toBe("accepted");
+    expect((await perform("2",a.m,a.bytes)).receipt).toEqual(r.receipt);
+    // Nobody has to update first: released apps go on creating and saving budgets.
+    const old=await content("3",{budgetId:"old"});
+    expect((await perform("3",old.m,old.bytes)).receipt.outcome).toBe("accepted");
+    const save=async (sequence:string,budget:string,version:string,created:string,writer?:string)=>{
+      const next=await content(sequence,{kind:"update",budgetId:budget,incarnation:`incarnation_${created}`,newIncarnation:undefined,expectedVersion:version,
+        ...(writer?{editIds:[`edit_${sequence}`],editProofs:["Y".repeat(43)]}:{})});
+      if (writer) next.m.payload!.context.writer=writer;
+      return (await perform(sequence,next.m,next.bytes)).receipt;
+    };
+    expect((await save("4","old","1","3")).outcome).toBe("accepted");
+    // An updated device moves one budget. A released app is refused there, and only there.
+    expect((await save("5","old","2","3","effects-base-1")).outcome).toBe("accepted");
+    expect((await save("6","old","3","3")).code).toBe("upgrade_required");
+    expect((await save("7","budget_a","1","2")).outcome).toBe("accepted");
+    expect((await save("8","old","3","3","effects-base-1")).outcome).toBe("accepted");
+    for (const method of ["GET","PUT","DELETE"]) {
+      expect((await app.request("/api/v1/sync/budgets/budget_a",{method,headers:auth},env)).status).toBe(426);
+    }
+  });
+  it("conditionally converts seven active and two retained heads without restoring or extending trash", async () => {
+    env.SYNC_EFFECTS_ENABLED = "1";
+    env.SYNC_ACTIONS_ENABLED = "0";
+    await env.DB.prepare("INSERT INTO sync_keys(user_id,salt,key_check,created_at,generation) VALUES (?1,'abcdefghijklmnop','check','2026-01-01',7)").bind(accountId).run();
+    for (let n=0;n<9;n++) {
+      await env.SYNC.put(`source_${n}`, "legacy bytes");
+      await env.DB.prepare("INSERT INTO sync_budgets(user_id,budget_id,revision,object_key,size,updated_at) VALUES (?1,?2,42,?3,12,'2026-01-01')").bind(accountId,`b_${n}`,`source_${n}`).run();
+    }
+    await registered();
+    await perform("1",{ accountId, installationId, operationId:"migrate", kind:"migrateProtocol", keyGeneration:"7", catalogEpoch:(await boot()).catalogEpoch, expectedProtocol:1 });
+    const b = await boot();
+    expect(b).toMatchObject({effects:true, convertLegacy:true, actions:false});
+    env.SYNC_V2_PUBLICATION_PAUSED = "1";
+    expect(await boot()).toMatchObject({effects:true, convertLegacy:false, publicationPaused:true});
+    delete env.SYNC_V2_PUBLICATION_PAUSED;
+    const snapshot = async () => (await (await call("/catalog/snapshot", {headers:await scope()})).json()).budgets;
+    const heads = await snapshot();
+    let seq=1;
+    for (const h of heads.slice(7)) {
+      const r = await perform(String(++seq), { accountId,installationId,kind:"trash",operationId:`delete_${seq}`,keyGeneration:"7",catalogEpoch:b.catalogEpoch,budgetId:h.budgetId,incarnation:h.incarnation,expectedVersion:h.version });
+      Object.assign(h,r.receipt.budget);
+      expect(h.state).toBe("trashed");
+    }
+    await registered("other");
+    for (const h of heads) {
+      const id=String(++seq);
+      const {m,bytes}=await content(id,{kind:"convertLegacy",budgetId:h.budgetId,incarnation:h.incarnation,expectedVersion:h.version,newIncarnation:undefined});
+      expect((await post(`/mutations/${id}/prepare`,m)).status).toBe(400);
+      m.payload!.context.writer="effects-base-1";
+      const stale={...m,installationId:"other"};
+      if (id==="4") expect((await (await post("/mutations/1/prepare",stale,"other")).json()).state).toBe("prepared");
+      const r=await perform(id,m,bytes);
+      expect(r.receipt).toMatchObject({outcome:"accepted",budget:{state:h.state,legacy:h.legacy,incarnation:h.incarnation,
+        deletedAt:h.deletedAt,retainedUntil:h.retainedUntil,device:h.device,version:String(Number(h.version)+1),payload:m.payload}});
+      expect((await perform(id,m,bytes)).receipt).toEqual(r.receipt);
+      if (id==="4") {
+        const lost=await post("/mutations/1/commit",{digest:await manifestDigest(stale)},"other");
+        expect((await lost.json()).receipt.code).toBe("conflict");
+      }
+    }
+    expect(await snapshot()).toHaveLength(7);
+    expect(await env.DB.prepare("SELECT count(*) n FROM sync_heads_v2 WHERE state='trashed' AND json_extract(payload,'$.context.writer')='effects-base-1'").first("n")).toBe(2);
+    expect(await env.DB.prepare("SELECT count(*) n FROM sync_edit_receipts").first("n")).toBe(0);
+    await cleanupSyncObjects(env);
+    for(let i=0;i<9;i++) expect(env.SYNC.objects.has(`source_${i}`)).toBe(true);
+    expect(await env.DB.prepare(`SELECT count(*) n FROM sync_conversion_backups b JOIN sync_heads_v2 h USING(user_id,budget_id)
+      WHERE b.expires_at<=strftime('%Y-%m-%dT%H:%M:%fZ',h.updated_at,'+14 days')
+        AND (h.retained_until IS NULL OR b.expires_at<=h.retained_until)`).first("n")).toBe(9);
+    const purged = heads[8];
+    const removal = await perform(String(++seq), { accountId, installationId, kind:"purge", writer:"effects-1",
+      operationId:"purge_converted", keyGeneration:"7", catalogEpoch:b.catalogEpoch, budgetId:purged.budgetId,
+      incarnation:purged.incarnation, expectedVersion:String(Number(purged.version)+1) });
+    expect(removal.receipt.outcome).toBe("accepted");
+    await cleanupSyncObjects(env);
+    expect(await env.DB.prepare("SELECT count(*) n FROM sync_conversion_backups").first("n")).toBe(8);
+    expect(env.SYNC.objects.has("source_"+purged.budgetId.slice(2))).toBe(false);
+    await env.DB.prepare("UPDATE sync_conversion_backups SET expires_at='2000-01-01'").run();
+    await maintainSyncV2(env); await cleanupSyncObjects(env);
+    for(let i=0;i<9;i++) expect(env.SYNC.objects.has(`source_${i}`)).toBe(false);
   });
   it("keeps a migrated head's v1 origin through updates, and a restore stops matching it", async () => {
     await env.DB.prepare("INSERT INTO sync_keys(user_id,salt,key_check,created_at,generation) VALUES (?1,'abcdefghijklmnop','check','2026-01-01',7)").bind(accountId).run();
@@ -574,6 +861,38 @@ describe("release review server fences and cleanup", () => {
   });
 });
 
+it("backfills resource IDs without rewriting personal history or changing trash", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { readFileSync, readdirSync } = await import("node:fs");
+  const db = new DatabaseSync(":memory:");
+  try {
+    const directory = new URL("../migrations/", import.meta.url);
+    for (const name of readdirSync(directory).sort().filter(name => name < "0026")) {
+      db.exec(readFileSync(new URL(name, directory), "utf8"));
+    }
+    db.exec(`PRAGMA foreign_keys=ON;
+      INSERT INTO users(id,email,created_at) VALUES ('owner','owner@example.test','2026-01-01');
+      INSERT INTO sync_events_v2 VALUES ('owner','1','epoch','{"type":"budget"}','2026-01-01');`);
+    const insert = db.prepare(`INSERT INTO sync_heads_v2
+      (user_id,budget_id,incarnation,version,key_generation,state,payload,size,updated_sequence,updated_at,applied_by)
+      VALUES ('owner',?,'original','42','7',?,json_object('format','legacy-v1'),1,'1','2026-11-22','marker')`);
+    for (const state of ["active", "trashed", "purged"]) insert.run(state, state);
+    const before = db.prepare("SELECT * FROM sync_heads_v2 ORDER BY budget_id").all();
+    db.exec(readFileSync(new URL("0026_budget_identity.sql", directory), "utf8"));
+    expect(db.prepare("SELECT * FROM sync_heads_v2 ORDER BY budget_id").all()).toEqual(before);
+    expect(db.prepare("SELECT event FROM sync_events_v2").all()).toEqual([{ event: '{"type":"budget"}' }]);
+    // A Worker compiled before 0026 still creates a valid identity atomically.
+    insert.run("older-writer", "active");
+    const count = db.prepare("SELECT COUNT(DISTINCT budget_uid) AS n FROM sync_budget_identities");
+    expect(count.get()?.n).toBe(4);
+    db.exec("DELETE FROM sync_heads_v2 WHERE budget_id='older-writer'");
+    expect(count.get()?.n).toBe(3);
+    expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+  } finally {
+    db.close();
+  }
+});
+
 it("gives heads moved before 0016 their origin while they keep the incarnation the move gave them", async () => {
   const { DatabaseSync } = await import("node:sqlite");
   const { readFileSync, readdirSync } = await import("node:fs");
@@ -817,5 +1136,106 @@ describe("what a key is made from, and the recovery copy", () => {
     await registered(); const b = await boot();
     await perform("1", { accountId, installationId, operationId: "migrate", kind: "migrateProtocol", keyGeneration: "7", catalogEpoch: b.catalogEpoch, expectedProtocol: 1 });
     expect(await boot()).toMatchObject({ protocol: 2, keyGeneration: "7", salt: "abcdefghijklmnop", check: "check", secret: "passphrase", recovery: null });
+  });
+});
+
+describe("live recipient feeds", () => {
+  function enable() {
+    const deliver = vi.fn(async () => new Response(null, { status: 204 }));
+    const idFromName = vi.fn((id: string) => id);
+    env.SYNC_LIVE_ENABLED = "1";
+    env.SYNC_LIVE = { idFromName, get: () => ({ fetch: deliver }) } as unknown as DurableObjectNamespace;
+    return { deliver, idFromName };
+  }
+  it("keeps account cohorts stable across installs and rolls save timing out independently", async () => {
+    await setup();
+    const {deliver} = enable();
+    const {enabled, fastSaves, notify} = await import("../src/sync-v2/live");
+    env.SYNC_FAST_SAVES = "1";
+    env.SYNC_LIVE_PERCENT = "0";
+    expect(await boot()).toMatchObject({live:false,fastSaves:true});
+    expect((await call("/live", {headers:{...headers(),...await scope(),Upgrade:"websocket"}})).status).toBe(404);
+    await notify(env, accountId, {epoch:"test",through:"1"});
+    expect(deliver).not.toHaveBeenCalled();
+    env.SYNC_LIVE_PERCENT = "100";
+    env.SYNC_FAST_SAVES_PERCENT = "0";
+    expect(await boot()).toMatchObject({live:true,fastSaves:false});
+    env.SYNC_LIVE_PERCENT = "25";
+    env.SYNC_FAST_SAVES_PERCENT = "5";
+    const recipients = Array.from({length:500}, (_,i) => "synthetic-" + i);
+    const cohort = recipients.filter(id => enabled(env,id));
+    expect(cohort.length).toBeGreaterThan(0);
+    expect(cohort.length).toBeLessThan(recipients.length);
+    expect(recipients.filter(id => enabled({...env},id))).toEqual(cohort);
+    expect(recipients.filter(id => fastSaves(env,id)).every(id => cohort.includes(id))).toBe(true);
+    env.SYNC_LIVE_PERCENT = "invalid";
+    expect(enabled(env,accountId)).toBe(false);
+  });
+  it("requires authenticated native headers and routes only by the principal", async () => {
+    await setup();
+    const upgrade = { ...headers(), ...await scope(), Upgrade: "websocket" };
+    expect((await call("/live", {headers:upgrade})).status).toBe(404);
+    const {deliver, idFromName} = enable();
+    expect((await app.request("/api/v2/sync/live", {headers:{Upgrade:"websocket"}},env)).status).toBe(401);
+    await env.DB.prepare("INSERT INTO sessions(id,user_id,kind,created_at,last_seen_at,expires_at) VALUES (?1,?2,'web','2026-01-01','2099-01-01','2099-12-31')").bind(await sha256("web-session"),accountId).run();
+    expect((await app.request("/api/v2/sync/live", {headers:{...upgrade,Authorization:"",Cookie:"ub_session=web-session"}},env)).status).toBe(403);
+    expect((await call("/live", {headers:{...upgrade,Origin:"https://example.test"}})).status).toBe(403);
+    expect((await call("/live?token=test", {headers:upgrade})).status).toBe(403);
+    expect((await call("/live", {headers:{...upgrade,"X-Sync-Installation":"unregistered"}})).status).toBe(403);
+    expect((await call("/live", {headers:{...upgrade,"X-Sync-Epoch":"old"}})).status).toBe(409);
+    expect(deliver).not.toHaveBeenCalled();
+    expect((await call("/live",{headers:{...upgrade,"X-Lease":"forged"}})).status).toBe(204);
+    expect(idFromName).toHaveBeenCalledWith(accountId);
+    const details = JSON.stringify(deliver.mock.calls);
+    expect(details).not.toContain("forged");
+    expect(details).not.toContain("v2-test-session");
+  });
+
+  it("announces only an actual new event and never fails the receipt on delivery failure", async () => {
+    await setup();
+    const {deliver,idFromName} = enable();
+    const {m,bytes} = await content("2");
+    const digest = await manifestDigest(m);
+    await post("/mutations/2/prepare",m);
+    await call("/mutations/2/blob", {method:"PUT",headers:{...headers(),"X-Sync-Digest":digest},body:bytes});
+    expect(deliver).not.toHaveBeenCalled();
+    const jobs: Promise<unknown>[] = [];
+    const ctx = {waitUntil:(job: Promise<unknown>) => jobs.push(job)} as ExecutionContext;
+    const commit = () => app.request("/api/v2/sync/mutations/2/commit", {
+      method:"POST",headers:json(null, { "X-Sync-Installation":installationId }),body:JSON.stringify({digest}),
+    },env,ctx);
+    vi.spyOn(console,"warn").mockImplementation(() => {});
+    deliver.mockRejectedValueOnce(new Error("dropped"));
+    const receipt = await (await commit()).json();
+    await Promise.all(jobs);
+    expect(receipt.receipt?.outcome, JSON.stringify(receipt)).toBe("accepted");
+    expect(await (await commit()).json()).toEqual(receipt);
+    expect(idFromName).toHaveBeenCalledWith(accountId);
+    expect(deliver).toHaveBeenCalledTimes(1);
+    const request = (deliver.mock.calls[0] as unknown as [string,RequestInit])[1];
+    expect(JSON.parse(String(request.body))).toEqual({epoch:(await boot()).catalogEpoch,through:"2"});
+  });
+
+  it("revalidates hibernated attachments on every delivery, even after logout or removal", async () => {
+    await setup();
+    const {SyncLive} = await import("../src/sync-v2/live");
+    const bootstrap = await boot();
+    enable();
+    const valid = {session:await sha256("v2-test-session"),recipient:accountId,installation:installationId,
+      expires:Date.now()+15000,epoch:bootstrap.catalogEpoch,generation:bootstrap.keyGeneration};
+    const sockets = [valid,{...valid,recipient:"different"},{...valid,expires:0},{...valid,generation:"old"},{...valid,installation:"gone"}]
+      .map(lease=>({deserializeAttachment:()=>lease,send:vi.fn(),close:vi.fn()}));
+    const room = new SyncLive({getWebSockets:()=>sockets} as unknown as DurableObjectState,env);
+    const publish = () => room.fetch(new Request("https://live/notify",{method:"POST",body:JSON.stringify({epoch:valid.epoch,through:"8"})}));
+    await publish();
+    expect(sockets[0].send).toHaveBeenCalledWith(JSON.stringify({v:1,type:"changed",epoch:valid.epoch,through:"8"}));
+    for (const s of sockets.slice(1)) {
+      expect(s.send).not.toHaveBeenCalled();
+      expect(s.close).toHaveBeenCalled();
+    }
+    await env.DB.prepare("DELETE FROM sessions WHERE id=?1").bind(valid.session).run();
+    await publish();
+    expect(sockets[0].send).toHaveBeenCalledTimes(1);
+    expect(sockets[0].close).toHaveBeenCalled();
   });
 });

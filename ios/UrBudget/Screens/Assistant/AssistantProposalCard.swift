@@ -60,8 +60,17 @@ struct AssistantProposalCard: View {
     /// end, so the card is read where it stands.
     var onOpen: ((Bool) -> Void)? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Hidden amounts (AmountPrivacy): the card, title and all, is kept off the screen until its
+    /// eye shows it to review; under that reveal its figures are written exactly.
+    @State private var amounts = AmountReveal()
+    @Environment(\.amountsRevealed) private var revealedAbove
 
     private static let pageSize = 20
+
+    /// `money()`, following this card's reveal.
+    private func money(_ cents: Int64, _ currency: String) -> String {
+        amounts.revealed || revealedAbove ? Money.exact(cents, currency: currency) : Money.format(cents, currency: currency)
+    }
 
     private var id: String { proposal.text("id") }
     /// A finished card's rows are open to read.
@@ -87,6 +96,10 @@ struct AssistantProposalCard: View {
     }
 
     var body: some View {
+        MaskedBlock(reveal: amounts, label: "Card hidden while amounts are hidden", show: "Show card") { card }
+    }
+
+    @ViewBuilder private var card: some View {
         let done = AssistantCard.finished(proposal)
         let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
         // A card that's done with turns into its folded line where it is: the card eases to its
@@ -483,7 +496,7 @@ struct AssistantProposalCard: View {
                             .font(.footnote)
                             .monospacedDigit()
                             .foregroundStyle(Color.secondary)
-                            .accessibilityLabel("From \(money(row.long("before"), currency)) to \(money(after, currency))")
+                            .accessibilityLabel("From \(spokenMoney(row.long("before"), currency)) to \(spokenMoney(after, currency))")
                     }
                     if !row.text("badge").isEmpty {
                         let tone: Color = row.text("tone") == "warn" ? .urWarning : .urAccent
@@ -497,7 +510,7 @@ struct AssistantProposalCard: View {
                 }
                 Spacer(minLength: 8)
                 if row.has("amount") {
-                    Text(money(row.long("amount"), currency))
+                    Text(amounts: money(row.long("amount"), currency))
                         .font(total ? .subheadline.weight(.bold) : .subheadline.weight(.semibold))
                         .monospacedDigit()
                         .lineLimit(1)
@@ -533,7 +546,7 @@ struct AssistantProposalCard: View {
         let open = AppLanguage.isRightToLeft ? "\u{2066}" : ""
         let close = AppLanguage.isRightToLeft ? "\u{2069}" : ""
         let ink: Color = after < 0 ? .urNegative : .primary
-        let amounts: Text = Text(money(before, currency)) + Text(" → ") + Text(money(after, currency)).foregroundStyle(ink)
+        let amounts: Text = Text(amounts: money(before, currency)) + Text(" → ") + Text(amounts: money(after, currency)).foregroundStyle(ink)
         return Text(verbatim: open) + amounts + Text(verbatim: close)
     }
 
@@ -804,6 +817,8 @@ struct AssistantRowEditor: View {
                         TextField("Amount", text: $amount)
                             .decimalKeyboard()
                             .accessibilityLabel("Amount for \(label)")
+                            // Hidden amounts (AmountPrivacy): the row's figure shows once the field is tapped, as every amount field's does.
+                            .privateAmount(amount, title: String(localized: "Amount for \(label)"), alignment: .leading)
                             .onChange(of: amount) { _, _ in error = nil }
                     }
                 } footer: {
@@ -818,7 +833,7 @@ struct AssistantRowEditor: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Save", action: save).fontWeight(.semibold) }
             }
             .navigationDestination(for: Route.self) { _ in
-                CategoryPicker(title: String(localized: "Category for \(label)"), month: store.month, selected: category, includeUnassigned: true, includePayment: false) { picked in
+                CategoryPicker(title: String(localized: "Category for \(label)"), selected: category, includeUnassigned: true, includePayment: false) { picked in
                     category = picked
                     route = []
                 }
@@ -832,7 +847,7 @@ struct AssistantRowEditor: View {
             if let change = try ProposalChoices.edit(row, category: category == Unassigned ? nil : category, amount: amount) { onSave(change) }
             dismiss()
         } catch {
-            self.error = BudgetStore.readable(error)
+            self.error = error.localizedDescription
         }
     }
 }

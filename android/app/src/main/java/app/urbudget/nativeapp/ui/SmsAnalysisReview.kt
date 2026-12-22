@@ -94,9 +94,10 @@ internal fun SmsReview(budget: JSONObject, vm: BudgetViewModel, batch: SmsBatch,
     LaunchedEffect(budget, resolved, attempt) {
         error = null; previewFailed = false; loading = true
         try {
-            val rows = vm.smsPreview(budget, batch, resolved)
+            val reviewed = vm.smsReviewed(budget, batch, resolved)
+            val rows = reviewed.rows
             asks = rows.filterValues { it.initial == "review" }.keys
-            preview = SmsPreviewed(batch.messages, budget, resolved, rows)
+            preview = SmsPreviewed(batch.messages, budget, resolved, rows, reviewed.suggestions, reviewed.known)
             loading = false
         }
         // Cancelled, a newer check is under way: it says when it's done.
@@ -109,7 +110,7 @@ internal fun SmsReview(budget: JSONObject, vm: BudgetViewModel, batch: SmsBatch,
     val prepared = preview?.takeIf { it.messages === batch.messages }?.rows
     // Checked against the budget and the review as they are now: until then nothing can be added.
     val checked = preview?.let { it.budget === state.budget && it.resolved === resolved && it.messages === batch.messages } == true
-    val known = remember(prepared, items, budget) { smsKnown(prepared, items, budget) }
+    val known = preview?.takeIf { it.messages === batch.messages }?.known.orEmpty()
     // Read through state, so a row the list didn't redraw still shows the review as it is now.
     val latest = rememberUpdatedState(batch)
     val changeNow = rememberUpdatedState(change)
@@ -130,8 +131,11 @@ internal fun SmsReview(budget: JSONObject, vm: BudgetViewModel, batch: SmsBatch,
     val existingRows = remember(existing) { listOf("" to existing) }
     // The cards and accounts to set up, and what's suggested for each; the rows they answer wait under them.
     val typeNames = remember(languageKey()) { accountTypes().toMap() }
-    val candidates = remember(items, batch.dismissed) { smsSetupCandidates(batch, items) }
-    val suggested = remember(candidates, budget, typeNames) { smsSetupSuggestions(candidates, budget) { typeNames[it].orEmpty() } }
+    // What each type makes an account, and the budget's accounts' types, are the engine's (accountView):
+    // nothing is set up until they're read.
+    val accountsView = rememberAccountView(vm, budget)
+    val candidates = remember(items, batch.dismissed, accountsView == null) { if (accountsView == null) emptyList() else smsSetupCandidates(batch, items) }
+    val suggested = remember(candidates, budget, typeNames, accountsView) { accountsView?.let { view -> smsSetupSuggestions(candidates, budget, view) { typeNames[it].orEmpty() } }.orEmpty() }
     val plans = remember(candidates, suggested, batch.setup, accounts) { smsSetupPlans(candidates, batch.setup, suggested, accounts.map { it.first }.toSet()) }
     val inSetup = remember(candidates) { candidates.flatMap { c -> (c.items + c.via).map { it.index } }.toSet() }
     val choosing = remember(waiting, inSetup) { waiting.filter { it.index !in inSetup } }
@@ -143,6 +147,11 @@ internal fun SmsReview(budget: JSONObject, vm: BudgetViewModel, batch: SmsBatch,
         prepared?.let { rows -> (ready + existing + holds).filter { it.needs == null && it.tickedIn(batch) }.mapNotNull { item ->
             rows[item.index]?.takeIf { !it.locked }?.let { row -> item.index to smsDecision(row, batch.decisions[item.index], known[item.index]) }?.takeIf { it.second != "skip" }
         } }.orEmpty()
+    }
+    // The subcategory each row adds with, shown before Add and sent as reviewed: the user's choice, else a payee rule's.
+    val shownLabels = remember(items, batch.labels, preview) {
+        val suggestions = preview?.takeIf { it.messages === batch.messages }?.suggestions.orEmpty()
+        items.mapNotNull { item -> smsShownLabel(item, batch, suggestions[item.index])?.let { item.index to it } }.toMap()
     }
     val undecided = adding.count { it.second == "review" }
     val matching = adding.count { it.second.startsWith("match:") }
@@ -169,10 +178,18 @@ internal fun SmsReview(budget: JSONObject, vm: BudgetViewModel, batch: SmsBatch,
         val outcomes = smsOutcomes(settled, adding, batch.dismissed)
         if (adding.isEmpty()) { finish(handled, rest, outcomes); return }
         saving = true
-        val choices = smsDecisions(adding)
+        // A row left to the review sends its suggestion back for the core to check again; one the user chose doesn't.
+        val choices = smsDecisions(adding, suggested = { index -> prepared?.get(index)?.let { row -> smsOwnChoice(row, batch.decisions[index], known[index]) == null && row.suggested.isNotEmpty() } == true },
+            label = { shownLabels[it] })
         val count = adding.count { it.second == "new" }.toLong()
         val failures = vm.operationFailureEpoch
-        vm.runCommand("smsBatchApply", batch.params(resolved).put("decisions", choices)) { if (count > 0) toast(Words.count(R.plurals.sms_added, count), false); finish(handled, rest, outcomes) }
+        // The children the rows showed: one gone stale since is added under its category alone, and marked so in its outcome.
+        val children = adding.filter { it.second == "new" }.mapNotNull { (index, _) -> shownLabels[index]?.subcategoryId?.let { index to it } }.toMap()
+        val added = items.filter { it.index in children }
+        vm.runCommand("smsBatchApply", batch.params(resolved).put("decisions", choices)) {
+            if (count > 0) toast(Words.count(R.plurals.sms_added, count), false)
+            finish(handled, rest, smsMarkFallbacks(outcomes, added, children, vm.state.value.budget))
+        }
         // It failed, whatever it said: the same message twice changes nothing to see, and Add must come back.
         vm.afterPending { if (vm.operationFailureEpoch != failures) { saving = false; error = vm.state.value.error ?: error } }
     }
@@ -184,10 +201,11 @@ internal fun SmsReview(budget: JSONObject, vm: BudgetViewModel, batch: SmsBatch,
      * card remembered with its account and transfers to an untracked one made spending or income.
      */
     fun applySetup() {
-        val changes = runCatching { smsSetupChanges(candidates, plans, ::ticked) { java.util.UUID.randomUUID().toString() } }.getOrElse { error = it.message; return }
+        val view = accountsView ?: return
+        val changes = runCatching { smsSetupChanges(candidates, plans, view, ::ticked) { java.util.UUID.randomUUID().toString() } }.getOrElse { error = it.message; return }
         val ids = changes.accounts.map { it.text("id") }
         val answered = candidates.map { it.key }.toSet()
-        if (ids.isNotEmpty()) vm.saveAccounts(changes.accounts)
+        if (ids.isNotEmpty()) vm.createAccounts(changes.accounts)
         vm.afterPending {
             if (ids.any { vm.state.value.budget?.row("accounts", it) == null }) return@afterPending
             runCatching { changes.remember.fold(mappingsNow.value) { kept, r -> smsRememberCard(kept, r.sender, r.ref, r.account, r.kind) } }
@@ -225,6 +243,7 @@ internal fun SmsReview(budget: JSONObject, vm: BudgetViewModel, batch: SmsBatch,
                 changeNow.value { it.edit(item.index) { json -> json.getJSONObject("transaction").put("amount", smsDecimal(if (out) -cents else cents)) } }
             },
             dismiss = { index -> changeNow.value { it.copy(dismissed = it.dismissed + index) } },
+            pick = { item, pick -> changeNow.value { it.labelled(item, pick) } },
         )
     }
 
@@ -266,9 +285,9 @@ internal fun SmsReview(budget: JSONObject, vm: BudgetViewModel, batch: SmsBatch,
                 } }
             }
             // With rows ready to add, Add is the page's button and setting up is the list's, a quieter one.
-            if (candidates.isNotEmpty()) smsSetupSection(candidates, plans, budget, accounts, typeNames, !saving, ::ticked,
+            if (candidates.isNotEmpty() && accountsView != null) smsSetupSection(candidates, plans, budget, accounts, typeNames, accountsView, !saving, ::ticked,
                 { key, plan -> change { it.copy(setup = it.setup + (key to plan)) } }, { settingUp = it }, if (setupNext) null else ::applySetup)
-            rowSection("asking", askingTitle, askingDetail, asking, askingRows, names, prepared, ::decision, ::ticked, shown, !saving, actions,
+            rowSection("asking", askingTitle, askingDetail, asking, askingRows, names, prepared, ::decision, ::ticked, shown, !saving, actions, shownLabels,
                 tickAll = { tickAll(asking, it) }, fromDay = { fromDay = ready })
             if (choosing.isNotEmpty()) {
                 item(key = "choose") { Box(pageItem()) { SectionTitle(stringResource(R.string.sms_section_choose), stringResource(R.string.sms_section_choose_detail)) } }
@@ -285,9 +304,9 @@ internal fun SmsReview(budget: JSONObject, vm: BudgetViewModel, batch: SmsBatch,
                     else SmsTransactionRow(item, names, null, null, null, item.index in shown, !saving, actions, canDismiss = true)
                 } }
             }
-            rowSection("ready", readyTitle, null, readyShown, readyDays, names, prepared, ::decision, ::ticked, shown, !saving, actions,
+            rowSection("ready", readyTitle, null, readyShown, readyDays, names, prepared, ::decision, ::ticked, shown, !saving, actions, shownLabels,
                 tickAll = { tickAll(ready, it) }, fromDay = { fromDay = ready })
-            rowSection("holds", holdsTitle, holdsDetail, holdsShown, holdDays, names, prepared, ::decision, ::ticked, shown, !saving, actions,
+            rowSection("holds", holdsTitle, holdsDetail, holdsShown, holdDays, names, prepared, ::decision, ::ticked, shown, !saving, actions, shownLabels,
                 tickAll = { tickAll(holds, it) }, fromDay = { fromDay = holds })
             // What changes nothing in the budget is handled without a question, and open to look at.
             if (existing.isNotEmpty() || skipped.isNotEmpty()) {
@@ -297,7 +316,7 @@ internal fun SmsReview(budget: JSONObject, vm: BudgetViewModel, batch: SmsBatch,
                             trailing = { Text(stringResource(if (others) R.string.sms_hide else R.string.sms_show), color = ur.accent, fontWeight = FontWeight.SemiBold) })
                     } }
                 } }
-                if (others && existing.isNotEmpty()) rowSection("known", knownTitle, knownDetail, existing, existingRows, names, prepared, ::decision, ::ticked, shown, !saving, actions)
+                if (others && existing.isNotEmpty()) rowSection("known", knownTitle, knownDetail, existing, existingRows, names, prepared, ::decision, ::ticked, shown, !saving, actions, shownLabels)
                 if (others && skipped.isNotEmpty()) {
                     item(key = "skipped") { Box(pageItem()) { SectionTitle(skippedTitle, null) } }
                     itemsIndexed(skipped, key = { _, it -> "skip:${it.index}" }) { i, item -> Box(pageItem()) {
@@ -351,13 +370,16 @@ internal fun SmsReview(budget: JSONObject, vm: BudgetViewModel, batch: SmsBatch,
         DatePickerSheet(java.time.LocalDate.now().toString(), { day -> tickFrom(rows, day); fromDay = null }) { fromDay = null }
     }
     creating?.let { request -> SmsNewAccountDialog(request, budget, vm) { creating = null } }
-    settingUp?.let { key -> candidates.firstOrNull { it.key == key } }?.let { c ->
+    if (accountsView != null) settingUp?.let { key -> candidates.firstOrNull { it.key == key } }?.let { c ->
         val plan = plans.getValue(c.key)
-        SmsSetupDialog(plan, smsSetupBalance(plan, smsOpening(smsSetupMembers(c.key, candidates, plans), ::ticked, smsPlanLimit(plan))), currency, { settingUp = null }) { answer ->
+        SmsSetupDialog(plan, smsSetupBalance(plan, smsOpening(smsSetupMembers(c.key, candidates, plans), ::ticked, smsPlanLimit(plan, accountsView)), accountsView), currency, accountsView, { settingUp = null }) { answer ->
             change { it.copy(setup = it.setup + (c.key to answer)) }
         }
     }
     editing?.let { index -> items.firstOrNull { it.index == index } }?.let { item ->
+        // The subcategory as the editor's own review-only picker has it (03a), kept with the row on save: the form stays parent-only.
+        var picked by remember(item.index) { mutableStateOf(smsReviewPick(batch.label(item))) }
+        val ruleChild = shownLabels[item.index]?.takeIf { it.source == "rule" }?.subcategoryId
         TransactionDialog(smsEditable(item, currency), budget, "", vm, close = { editing = null }, dialogTitle = stringResource(R.string.sms_check_title), saveOverride = { record ->
             val (fields, category) = smsChanged(item, record)
             // The other rows with the bank's name for this payee follow, unless the user set theirs: said, with Undo.
@@ -370,7 +392,12 @@ internal fun SmsReview(budget: JSONObject, vm: BudgetViewModel, batch: SmsBatch,
             if (fields.isNotEmpty()) edited(item, fields, record.text("payee"), category)
             // Money to or from a person the user made a transfer: the bank's name for their own account at another bank.
             smsOwnName(item, record)?.let { name -> runCatching { saveCards(smsRememberCard(mappings, item.sender, name, record.text("transferAccountId"), SmsForOwn)) } }
-        }, extraFields = { SmsSources(item, item.template?.let { accuracy[it] }) }, categorizeTransfers = false)
+            // The subcategory picked, for the category it's saved with (after the edit, which may have changed it).
+            smsEditorPick(picked, record.text("categoryId"), budget)?.let { pick -> change { it.labelled(item, pick, record.text("categoryId")) } }
+        }, extraFields = {
+            SmsSources(item, item.template?.let { accuracy[it] })
+            SubcategoryReviewPicker(picked, ruleChild) { picked = it }
+        }, categorizeTransfers = false, allowSubcategories = false)
     }
     if (noting) {
         var note by remember { mutableStateOf("") }
@@ -381,31 +408,86 @@ internal fun SmsReview(budget: JSONObject, vm: BudgetViewModel, batch: SmsBatch,
     }
 }
 
-/** The review's rows as last checked against the budget: for which texts, budget and resolved analysis. */
-private class SmsPreviewed(val messages: List<BankSms>, val budget: JSONObject, val resolved: JSONObject, val rows: Map<Int, BankReviewRow>)
+/**
+ * The review's rows as last checked against the budget: for which texts, budget and resolved analysis, with each row's rule child
+ * ([smsShownLabel]) and the texts the budget surely has already ([SmsReviewedRows.known]).
+ */
+private class SmsPreviewed(val messages: List<BankSms>, val budget: JSONObject, val resolved: JSONObject, val rows: Map<Int, BankReviewRow>,
+                           val suggestions: Map<Int, JSONObject> = emptyMap(), val known: Map<Int, String> = emptyMap())
 
 /** A row's decision: the user's answer while the row still offers it, else what the phone is sure of, else the row's own. */
-internal fun smsDecision(row: BankReviewRow, answer: String?, known: String?): String =
-    row.decision(answer?.takeIf { d -> row.options.any { it.first == d } } ?: known)
+internal fun smsDecision(row: BankReviewRow, answer: String?, known: String?): String = row.decision(smsOwnChoice(row, answer, known))
+
+/** The user's answer while the row still offers it, else what the phone is sure of: null when the row's own suggestion decides. */
+internal fun smsOwnChoice(row: BankReviewRow, answer: String?, known: String?): String? = answer?.takeIf { d -> row.options.any { it.first == d } } ?: known
+
+/**
+ * The subcategory a row adds with, as the review shows it and sends it (`reviewedSubcategory`): [source] "manual" for a
+ * child the user picked, "none" for the parent alone on purpose, "rule" for a payee rule's child of the reviewed category.
+ */
+internal data class SmsShownLabel(val source: String, val categoryId: String, val subcategoryId: String?, val ruleId: String? = null) {
+    fun json(): JSONObject = JSONObject().put("source", source).put("categoryId", categoryId).also { json ->
+        ruleId?.let { json.put("ruleId", it) }
+        subcategoryId?.let { json.put("subcategoryId", it) }
+    }
+}
+
+/**
+ * What a row adds with under its category: the user's choice for it while it's for the same texts and category, else the
+ * rule's suggestion the preview gave for that category. Only a whole purchase or deposit with a category has one; the
+ * analysis and what's learned from it stay parent-only.
+ */
+internal fun smsShownLabel(item: SmsItem, batch: SmsBatch, suggestion: JSONObject?): SmsShownLabel? {
+    val t = item.transaction ?: return null
+    val category = t.text("categoryId")
+    if (category.isBlank() || t.text("kind") == "transfer" || item.splits.isNotEmpty()) return null
+    batch.label(item)?.let { return SmsShownLabel(if (it.subcategoryId == null) "none" else "manual", category, it.subcategoryId) }
+    return suggestion?.takeIf { it.text("categoryId") == category && it.text("subcategoryId").isNotBlank() && it.text("ruleId").isNotBlank() }
+        ?.let { SmsShownLabel("rule", category, it.text("subcategoryId"), it.text("ruleId")) }
+}
+
+/** A row's subcategory choice ([SmsBatch.label]) as the editor's picker starts with it: untouched when there is none. */
+internal fun smsReviewPick(label: SmsLabelChoice?): ReviewSubcategory = when {
+    label == null -> ReviewSubcategory.Untouched
+    label.subcategoryId == null -> ReviewSubcategory.ParentOnly
+    else -> ReviewSubcategory.Child(label.subcategoryId)
+}
+
+/**
+ * The editor's picker answer as the row keeps it, for the [category] the row is saved with: nothing to keep while it's
+ * untouched, and a child only while it's an active one of that category (the form may have moved to another since).
+ */
+internal fun smsEditorPick(pick: ReviewSubcategory, category: String, budget: JSONObject): SmsSubcategoryPick? = when (pick) {
+    ReviewSubcategory.Untouched -> null
+    ReviewSubcategory.ParentOnly -> SmsSubcategoryPick.ParentOnly.takeIf { category.isNotBlank() }
+    is ReviewSubcategory.Child -> SubcategoryIndex.of(budget).get(pick.id)?.takeIf { it.categoryId == category && !it.archived && category.isNotBlank() }
+        ?.let { SmsSubcategoryPick.Child(it.id) }
+}
 
 /** What a row shows of the budget, worked out once for all of them: its currency, and accounts and categories by id. */
 @Immutable
 internal class SmsRowNames(val currency: String, val accounts: Map<String, String>, val categories: Map<String, String>,
-                           private val tracking: Set<String> = emptySet()) {
+                           private val tracking: Set<String> = emptySet(), val subcategories: Map<String, String> = emptyMap(),
+                           /** Categories with active subcategories to choose from. */
+                           val withChildren: Set<String> = emptySet()) {
     /** Whether money with no category is income, for Unassigned, as it's added: money into an account on the budget (ledger::classify). */
     fun income(accountId: String, amount: Long?) = (amount ?: 0) > 0 && accountId !in tracking
 
     companion object {
         fun of(budget: JSONObject) = SmsRowNames(budget.text("currency"), budget.rows("accounts").associate { it.text("id") to it.text("name") },
             budget.rows("categories").associate { it.text("id") to it.text("name") },
-            budget.rows("accounts").filter { it.text("kind") == "tracking" || !it.optBoolean("onBudget", true) }.map { it.text("id") }.toSet())
+            budget.rows("accounts").filter { it.text("kind") == "tracking" || !it.optBoolean("onBudget", true) }.map { it.text("id") }.toSet(),
+            budget.rows("subcategories").associate { it.text("id") to it.text("name") },
+            SubcategoryIndex.of(budget).let { index -> budget.rows("categories").map { it.text("id") }.filter { index.activeChildren(it).isNotEmpty() }.toSet() })
     }
 }
 
 /** What a row's taps do, the same for every row: by the item's index, or the item itself. */
 @Stable
 internal class SmsRowActions(val show: (Int) -> Unit, val tick: (SmsItem, Boolean) -> Unit, val decide: (Int, String) -> Unit, val open: (Int) -> Unit,
-                             val enterAmount: (SmsItem, Long) -> Unit, val dismiss: (Int) -> Unit)
+                             val enterAmount: (SmsItem, Long) -> Unit, val dismiss: (Int) -> Unit,
+                             /** The subcategory picker's answer for a row (brief 03a's callback contract). */
+                             val pick: (SmsItem, SmsSubcategoryPick) -> Unit = { _, _ -> })
 
 /** Rows under the day they're dated, in the order they come. */
 internal fun smsByDay(rows: List<SmsItem>): List<Pair<String, List<SmsItem>>> = rows.groupBy { it.transaction?.text("date").orEmpty() }.toList()
@@ -443,7 +525,8 @@ private fun SmsBalances(rows: List<SmsBalanceRow>, more: Int, currency: String) 
             Row(Modifier.fillMaxWidth().testTag("sms-balance:${row.account}"), verticalAlignment = Alignment.CenterVertically) {
                 Text(Money.own(row.name), Modifier.weight(1f).padding(end = 10.dp), style = MaterialTheme.typography.bodySmall,
                     color = ur.text2, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(stringResource(R.string.sms_balance_change, money(row.before, currency), money(row.after, currency)), style = MaterialTheme.typography.bodySmall.merge(Tabular),
+                val change = stringResource(R.string.sms_balance_change, money(row.before, currency), money(row.after, currency))
+                Text(change, Modifier.spokenAmounts(change), style = MaterialTheme.typography.bodySmall.merge(Tabular),
                     fontWeight = FontWeight.SemiBold, color = if (row.after < 0 && row.before >= 0) ur.warning else ur.text, maxLines = 1)
             }
             // The bank's own figure, from the latest text in the review that gives one, against the budget at that text.
@@ -455,7 +538,7 @@ private fun SmsBalances(rows: List<SmsBalanceRow>, more: Int, currency: String) 
                     check.held != 0L && check.difference == check.held -> stringResource(R.string.sms_bank_held, figure, day, money(kotlin.math.abs(check.held), currency)) to ur.muted
                     else -> stringResource(R.string.sms_bank_differs, figure, day, money(kotlin.math.abs(check.difference), currency)) to ur.warning
                 }
-                Text(words, Modifier.fillMaxWidth().testTag("sms-bank-check:${row.account}"), style = MaterialTheme.typography.bodySmall, color = tone, maxLines = 2)
+                Text(words, Modifier.fillMaxWidth().testTag("sms-bank-check:${row.account}").spokenAmounts(words), style = MaterialTheme.typography.bodySmall, color = tone, maxLines = 2)
             }
         }
         if (more > 0) Text(countText(R.plurals.sms_balance_more, more), style = MaterialTheme.typography.bodySmall, color = ur.muted)
@@ -481,64 +564,41 @@ internal fun smsSort(batch: SmsBatch, items: List<SmsItem>, known: Map<Int, Stri
 }
 
 /**
- * Texts for purchases the budget already has (a bank file brought them in), each to the one
- * transaction the bank review offers that is surely it, even when that import claimed it or the
- * same amount recurs on other days (the 8.00 laundry every few days). Two texts that would match
- * the same transaction, a possible duplicate or a transfer aren't here, and still ask.
+ * The bank review's rows by item; the child category a payee rule gives each item's reviewed category (`suggestion`), by item;
+ * and each text for a purchase the budget already has, as the match for the transaction the engine says it surely is (`known`,
+ * sms_import.rs `known`), by item.
  */
-internal fun smsKnown(prepared: Map<Int, BankReviewRow>?, items: List<SmsItem>, budget: JSONObject): Map<Int, String> {
-    val open = prepared.orEmpty().filterValues { row ->
-        !row.locked && !row.possibleDuplicate && row.transfer == null && (row.initial == "review" || row.initial.startsWith("match:"))
-    }.mapValues { (_, row) -> row.options.map { it.first }.filter { it.startsWith("match:") } }
-    val wanted = open.values.flatten().map { it.removePrefix("match:") }.toSet()
-    val saved = budget.rows("transactions").filter { it.text("id") in wanted }.associateBy { it.text("id") }
-    val texts = items.associateBy { it.index }
-    val imported = budget.optJSONArray("smsImportedMessageIds").let { ids -> (0 until (ids?.length() ?: 0)).map { ids!!.getString(it) } }
-    val claimed = mutableMapOf<String, Set<String>>()
-    val sure = open.mapNotNull { (index, matches) ->
-        val t = texts[index]?.transaction ?: return@mapNotNull null
-        val taken = claimed.getOrPut(t.text("accountId")) { smsBankIds(t.text("accountId"), imported) }
-        matches.filter { match -> saved[match.removePrefix("match:")]?.let { smsSameTransaction(t, it, taken) } == true }.singleOrNull()?.let { index to it }
-    }
-    val shared = sure.groupingBy { it.second }.eachCount()
-    return sure.filter { shared[it.second] == 1 }.toMap()
-}
+internal class SmsReviewedRows(val rows: Map<Int, BankReviewRow>, val suggestions: Map<Int, JSONObject>, val known: Map<Int, String>)
 
-/** The bank review's rows for the review's items that can be added, by item. Comes back on the main thread: callers set Compose state with them. */
-internal suspend fun BudgetViewModel.smsPreview(budget: JSONObject, batch: SmsBatch, resolved: JSONObject): Map<Int, BankReviewRow> = withContext(Dispatchers.Main.immediate) {
+/** The bank review's rows for the review's items that can be added, with each item's rule child and sure match. Comes back on the main thread: callers set Compose state with them. */
+internal suspend fun BudgetViewModel.smsReviewed(budget: JSONObject, batch: SmsBatch, resolved: JSONObject): SmsReviewedRows = withContext(Dispatchers.Main.immediate) {
     // A review can hold a phone's whole history: what's asked is put together off the main thread.
     val params = withContext(Dispatchers.Default) { batch.params(resolved) }
     val raw = smsQuery("smsBatchPreview", params).rows("items")
     val rows = withContext(Dispatchers.Default) { prepareBankReview(raw.map { it.getJSONObject("row") }, budget, false) }
-    raw.mapIndexed { i, item -> item.getInt("index") to rows[i] }.toMap()
+    SmsReviewedRows(raw.mapIndexed { i, item -> item.getInt("index") to rows[i] }.toMap(),
+        raw.mapNotNull { item -> item.optJSONObject("suggestion")?.let { item.getInt("index") to it } }.toMap(),
+        raw.mapNotNull { item -> item.optString("known").takeIf { it.isNotEmpty() }?.let { item.getInt("index") to "match:$it" } }.toMap())
 }
 
 /** Each item's decision as the core takes it: add it new, or match an existing transaction. */
-internal fun smsDecisions(adding: List<Pair<Int, String>>): JSONArray = JSONArray(adding.map { (index, d) ->
-    JSONObject().put("index", index).put("action", if (d.startsWith("match:")) "match" else d).put("matchId", if (d.startsWith("match:")) d.removePrefix("match:") else JSONObject.NULL)
+internal fun smsDecisions(adding: List<Pair<Int, String>>): JSONArray = JSONArray(adding.map { (index, d) -> smsDecisionJson(index, d) })
+
+/**
+ * The review's decisions: each one [suggested] when it's the core's own suggestion left untouched (checked again as it's
+ * added), and a row added new with the subcategory it showed ([label]). The assistant's path sends neither.
+ */
+internal fun smsDecisions(adding: List<Pair<Int, String>>, suggested: (Int) -> Boolean, label: (Int) -> SmsShownLabel?): JSONArray = JSONArray(adding.map { (index, d) ->
+    smsDecisionJson(index, d).put("suggested", suggested(index)).also { json -> if (d == "new") label(index)?.let { json.put("reviewedSubcategory", it.json()) } }
 })
+
+private fun smsDecisionJson(index: Int, d: String): JSONObject =
+    JSONObject().put("index", index).put("action", if (d.startsWith("match:")) "match" else d).put("matchId", if (d.startsWith("match:")) d.removePrefix("match:") else JSONObject.NULL)
 
 /** "17 already in your budget · 24 codes · 4 security alerts". */
 @Composable
 internal fun handledSummary(existing: Int, skipped: List<SmsItem>): String =
     listOfNotNull(if (existing > 0) countText(R.plurals.sms_known, existing) else null, if (skipped.isNotEmpty()) skipSummary(skipped) else null).joinToString(" · ")
-
-/**
- * Whether a text's transaction is surely `there`, an existing transaction of the same amount
- * within ten days the bank review offers: in the same account on the same day, or the same
- * transfer entered from its other account's side (the card payment entered from the current
- * account). Its payee may be the user's own name for it (the restaurant behind a HungerStation
- * order). On another day it may be last week's identical coffee, and one another text already
- * matched (`claimed`, the engine's ids for the texts imported into that account) is a second
- * purchase, so neither is.
- */
-internal fun smsSameTransaction(text: JSONObject, there: JSONObject, claimed: Set<String>): Boolean {
-    val ids = there.optJSONArray("bankImportIds")
-    val account = text.text("accountId")
-    val other = text.text("transferAccountId")
-    val same = there.text("accountId") == account || (other.isNotBlank() && there.text("accountId") == other && there.text("transferAccountId") == account)
-    return same && there.text("date") == text.text("date") && (0 until (ids?.length() ?: 0)).none { ids!!.optString(it) in claimed }
-}
 
 /** The ids the bank import gives texts it took into `account`: "bank:" and the SHA-256 of "account|fit:sms:…". */
 internal fun smsBankIds(account: String, smsIds: List<String>): Set<String> {
@@ -553,7 +613,7 @@ internal fun smsBankIds(account: String, smsIds: List<String>): Set<String> {
  */
 private fun LazyListScope.rowSection(key: String, title: String?, detail: String?, rows: List<SmsItem>, groups: List<Pair<String, List<SmsItem>>>, names: SmsRowNames,
                                      prepared: Map<Int, BankReviewRow>?, decision: (Int, BankReviewRow) -> String, ticked: (SmsItem) -> Boolean, shown: Set<Int>, enabled: Boolean,
-                                     actions: SmsRowActions, tickAll: ((Boolean) -> Unit)? = null, fromDay: (() -> Unit)? = null) {
+                                     actions: SmsRowActions, labels: Map<Int, SmsShownLabel> = emptyMap(), tickAll: ((Boolean) -> Unit)? = null, fromDay: (() -> Unit)? = null) {
     if (rows.isEmpty()) return
     // Two or more rows to tick are ticked or unticked together, or from a day on.
     val tickable = rows.filter { it.needs == null }
@@ -578,7 +638,7 @@ private fun LazyListScope.rowSection(key: String, title: String?, detail: String
         itemsIndexed(group, key = { _, it -> "$key:${it.index}" }) { _, item -> Box(pageItem()) {
             val row = prepared?.get(item.index)
             SmsTransactionRow(item, names, row, row?.let { decision(item.index, it) }, if (item.needs == null) ticked(item) && row?.locked != true else null,
-                item.index in shown, enabled && row != null && !row.locked, actions)
+                item.index in shown, enabled && row != null && !row.locked, actions, label = labels[item.index])
         } }
     }
 }
@@ -608,7 +668,8 @@ private fun SmsNewAccountDialog(request: SmsNewAccount, budget: JSONObject, vm: 
     FormDialog(stringResource(R.string.sms_new_account_title), close, confirm = stringResource(R.string.common_add), enabled = name.isNotBlank(), onConfirm = {
         runCatching {
             val id = java.util.UUID.randomUUID().toString()
-            vm.saveAccount(id, name.trim(), AccountTypes.kindFor(type), amountValue(balance), type)
+            vm.saveAccountChange("accountCreate", JSONObject().put("id", id).put("name", name.trim()).put("accountType", type)
+                .put("balance", amountValue(balance)).put("balanceMode", "signed"))
             // Chosen once the budget has it, so the review checks against an account that's there.
             vm.afterPending { if (vm.state.value.budget?.row("accounts", id) != null) request.made(id) }
             close()
@@ -663,8 +724,8 @@ private fun SmsTransferChoice(group: List<SmsItem>, budget: JSONObject, accounts
         }
         // What moved, and when: each opens to check or change it.
         group.take(4).forEach { item ->
-            Text(listOfNotNull(Money.date(item.transaction?.text("date").orEmpty()), item.amount?.let { money(it, currency) }).joinToString(" · "),
-                Modifier.fillMaxWidth().clickable(role = Role.Button) { open(item.index) }.testTag("sms-transfer-row:${item.index}"),
+            val line = listOfNotNull(Money.date(item.transaction?.text("date").orEmpty()), item.amount?.let { money(it, currency) }).joinToString(" · ")
+            Text(line, Modifier.fillMaxWidth().clickable(role = Role.Button) { open(item.index) }.testTag("sms-transfer-row:${item.index}").spokenAmounts(line),
                 style = MaterialTheme.typography.bodyMedium.merge(Tabular), color = ur.text2)
         }
         if (group.size > 4) Text("+" + countText(R.plurals.sms_transaction_count, group.size - 4), style = MaterialTheme.typography.bodySmall, color = ur.muted)
@@ -684,12 +745,15 @@ private fun SmsTransferChoice(group: List<SmsItem>, budget: JSONObject, accounts
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SmsTransactionRow(item: SmsItem, names: SmsRowNames, row: BankReviewRow?, decision: String?, ticked: Boolean?, showing: Boolean, enabled: Boolean,
-                              actions: SmsRowActions, canDismiss: Boolean = false) {
+                              actions: SmsRowActions, canDismiss: Boolean = false, label: SmsShownLabel? = null) {
     val t = item.transaction ?: return
     val currency = names.currency
     val amount = item.amount
     val transfer = t.text("transferAccountId").ifBlank { null }?.let { names.accounts[it] }
-    val category = t.text("categoryId").ifBlank { null }?.let { names.categories[it] }
+    val parent = t.text("categoryId").ifBlank { null }?.let { names.categories[it] }
+    // Added new, the subcategory it's added with shows beside its category: "Food › Coffee".
+    val child = label?.subcategoryId?.takeIf { decision == "new" }?.let { names.subcategories[it] }
+    val category = parent?.let { p -> child?.let { "$p › ${Money.own(it)}" } ?: p }
     // What opens or closes inside a row (its text shown, the choice of a match, a chip) grows or shrinks it smoothly.
     Column(Modifier.cardSegment(0, 1, cardFill()).animateContentSize().testTag("sms-row:${item.index}")) {
         Row(Modifier.padding(start = if (ticked != null) 4.dp else 16.dp, end = 16.dp, top = 10.dp, bottom = 12.dp), verticalAlignment = Alignment.Top) {
@@ -703,7 +767,9 @@ private fun SmsTransactionRow(item: SmsItem, names: SmsRowNames, row: BankReview
                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(Money.own(t.text("payee")), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = ur.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(amount?.let { money(it, currency) } ?: (t.text("currency") + " " + t.text("writtenAmount")), Modifier.padding(start = 10.dp),
+                    // Without a budget amount yet, the text's own figure in its currency: masked as well while amounts are hidden.
+                    val shown = amount?.let { money(it, currency) } ?: (t.text("currency") + " " + if (AmountPrivacy.hidden) AmountPrivacy.MASK else t.text("writtenAmount"))
+                    Text(shown, Modifier.padding(start = 10.dp).spokenAmounts(shown),
                         style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold, color = if ((amount ?: 0) > 0) ur.positive else if (amount == null) ur.muted else ur.text, maxLines = 1)
                 }
                 val account = names.accounts[t.text("accountId")]
@@ -729,6 +795,16 @@ private fun SmsTransactionRow(item: SmsItem, names: SmsRowNames, row: BankReview
                     if (t.text("kind") != "transfer" && !matching && lines.isNotEmpty()) SmsSplitChips(item.index, lines, names, t.text("accountId"))
                     else if (t.text("kind") != "transfer" && !matching) TagChip(category ?: stringResource(if (t.optBoolean("unassigned") || names.income(t.text("accountId"), amount)) R.string.category_unassigned else R.string.sms_uncategorized),
                         fill = if (category == null) (if (checkCategory) ur.warningSoft else ur.zeroSoft) else ur.accentSoft, color = if (category == null) (if (checkCategory) ur.warning else ur.text2) else ur.accent)
+                    if (child != null && label?.source == "rule" && !matching) TagChip(stringResource(R.string.sms_label_from_rule), Modifier.testTag("sms-rule-child:${item.index}"))
+                    // The category alone, on purpose: the analysis stays as it was, and the choice stays with this row.
+                    if (child != null && !matching) TagChip(stringResource(R.string.sms_label_none),
+                        Modifier.testTag("sms-no-child:${item.index}").clickable(enabled = enabled, role = Role.Button) { actions.pick(item, SmsSubcategoryPick.ParentOnly) }, color = ur.accent)
+                    // Another subcategory, or one again after No subcategory: in the row's editor, beside its category.
+                    if (decision == "new" && !matching && lines.isEmpty() && t.text("kind") != "transfer" && t.text("categoryId") in names.withChildren) {
+                        val spoken = stringResource(R.string.sms_label_change_spoken)
+                        TagChip(stringResource(R.string.common_change), Modifier.testTag("sms-change-child:${item.index}").semantics { contentDescription = spoken }
+                            .clickable(enabled = enabled, role = Role.Button) { actions.open(item.index) }, color = ur.accent)
+                    }
                     if (item.disposition == "pending") TagChip(stringResource(R.string.sms_hold))
                     if (item.early && !matching) TagChip(stringResource(R.string.sms_before_start), fill = ur.warningSoft, color = ur.warning)
                     // Found from where such money usually goes, or from what the text says the account is: worth a look.
@@ -743,9 +819,10 @@ private fun SmsTransactionRow(item: SmsItem, names: SmsRowNames, row: BankReview
                 // Unticked, there's nothing to ask: it won't be added either way.
                 if (row != null && !row.locked && ticked != false && decision != null && (decision == "review" || row.options.any { it.first.startsWith("match:") }))
                     SmsDecision(row, decision, enabled) { actions.decide(item.index, it) }
-                if (item.needs == "amount") SmsAmountField(currency, t.text("currency") + " " + t.text("writtenAmount")) { actions.enterAmount(item, it) }
+                if (item.needs == "amount") SmsAmountField(currency, t.text("currency") + " " + if (AmountPrivacy.hidden) AmountPrivacy.MASK else t.text("writtenAmount")) { actions.enterAmount(item, it) }
                 if (canDismiss) Box(Modifier.padding(top = 6.dp).testTag("sms-dont-add:${item.index}")) { SmallAction(stringResource(R.string.sms_dont_add), { actions.dismiss(item.index) }) }
-                if (showing) item.sources.forEach { Text(it.body, Modifier.padding(top = 4.dp), style = SmsBodyStyle, color = ur.text2) }
+                // The bank's words hold its figures: while amounts are hidden they stay behind their own eye.
+                if (showing) SmsBodies(item) { item.sources.forEach { Text(it.body, Modifier.padding(top = 4.dp), style = SmsBodyStyle, color = ur.text2) } }
             }
         }
     }
@@ -807,7 +884,8 @@ private fun SmsDecision(row: BankReviewRow, decision: String, enabled: Boolean, 
     } else Row(Modifier.fillMaxWidth().padding(top = 4.dp).heightIn(min = 48.dp).clip(shape).background(ur.surface2)
         .clickable(enabled, role = Role.Button) { open = true }.testTag("sms-decision").padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(Money.own(row.options.firstOrNull { it.first == decision }?.second.orEmpty()), Modifier.weight(1f),
+        val chosen = row.options.firstOrNull { it.first == decision }?.second.orEmpty()
+        Text(Money.own(chosen), Modifier.weight(1f).spokenAmounts(chosen),
             style = MaterialTheme.typography.bodyMedium, color = ur.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text(stringResource(R.string.common_change), Modifier.padding(end = 4.dp), color = ur.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
@@ -827,10 +905,10 @@ private fun SmsDecisionSheet(row: BankReviewRow, decision: String, close: () -> 
             ListCard { Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(Money.own(row.payee), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = ur.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(row.amountText, Modifier.padding(start = 10.dp), style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold,
+                    Text(row.amountText, Modifier.padding(start = 10.dp).spokenAmounts(row.amountText), style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold,
                         color = if (row.amount > 0) ur.positive else ur.text, maxLines = 1)
                 }
-                if (row.detail.isNotEmpty()) Text(row.detail, style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (row.detail.isNotEmpty()) Text(row.detail, Modifier.spokenAmounts(row.detail), style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
             } }
             Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.options.filter { it.first != "review" && it.first != "skip" }.forEach { (id, name) ->
@@ -840,7 +918,7 @@ private fun SmsDecisionSheet(row: BankReviewRow, decision: String, close: () -> 
                         .selectable(chosen, role = Role.RadioButton) { choose(id) }.testTag("sms-decision-option:$id").padding(start = 8.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         RadioButton(chosen, null, Modifier.padding(horizontal = 8.dp), colors = RadioButtonDefaults.colors(selectedColor = ur.accent, unselectedColor = ur.muted))
-                        Text(Money.own(name), Modifier.padding(start = 4.dp), style = MaterialTheme.typography.bodyLarge, color = ur.text)
+                        Text(Money.own(name), Modifier.padding(start = 4.dp).spokenAmounts(name), style = MaterialTheme.typography.bodyLarge, color = ur.text)
                     }
                 }
             }
@@ -877,7 +955,7 @@ private fun SmsUnclearRow(item: SmsItem, index: Int, count: Int, enter: () -> Un
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             // A skipped text is said by its reason; the assistant writes no note for it.
             Text(item.note.ifBlank { stringResource(smsSkipLabel(item.skip)) }, style = MaterialTheme.typography.bodyLarge.copy(textDirection = androidx.compose.ui.text.style.TextDirection.Content), fontWeight = FontWeight.SemiBold, color = ur.text)
-            item.sources.forEach { Text(it.body, style = SmsBodyStyle, color = ur.text2, maxLines = 6, overflow = TextOverflow.Ellipsis) }
+            SmsBodies(item) { item.sources.forEach { Text(it.body, style = SmsBodyStyle, color = ur.text2, maxLines = 6, overflow = TextOverflow.Ellipsis) } }
             Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SmallAction(stringResource(if (dismiss != null) R.string.sms_enter else R.string.sms_is_transaction), enter, primary = dismiss != null)
                 dismiss?.let { SmallAction(stringResource(R.string.sms_dismiss), it) }
@@ -894,11 +972,23 @@ private fun SmsSources(item: SmsItem, accuracy: Int?) {
         if (item.template != null) Text(listOfNotNull(stringResource(R.string.sms_from_template),
             accuracy?.let { stringResource(R.string.sms_template_accuracy, Money.count(it.toLong())) }).joinToString(" "),
             Modifier.testTag("sms-from-template"), style = MaterialTheme.typography.bodySmall, color = ur.muted)
-        item.sources.forEach { source ->
-            Text(Money.own(source.sender) + " · " + Money.date(source.receivedDate), style = MaterialTheme.typography.bodySmall, color = ur.muted)
-            Text(source.body, style = SmsBodyStyle, color = ur.text2)
-        }
+        SmsBodies(item) { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item.sources.forEach { source ->
+                Text(Money.own(source.sender) + " · " + Money.date(source.receivedDate), style = MaterialTheme.typography.bodySmall, color = ur.muted)
+                Text(source.body, style = SmsBodyStyle, color = ur.text2)
+            }
+        } }
     } }
+}
+
+/**
+ * A row's bank texts: the bank's words, figures and all. While amounts are hidden (AmountPrivacy) they
+ * are kept off the screen whole behind their own eye, never filtered; the reveal is this row's alone.
+ */
+@Composable
+private fun SmsBodies(item: SmsItem, content: @Composable () -> Unit) {
+    if (item.sources.isEmpty()) return
+    MaskedBlock(rememberAmountReveal(), stringResource(R.string.privacy_amount_hidden), stringResource(R.string.privacy_show_amounts)) { content() }
 }
 
 /**

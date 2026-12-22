@@ -236,6 +236,7 @@ struct ReportsView: View {
     @State private var cache = ReportBudgetCache()
     @State private var span = WindowSpan()
     @Environment(\.fold) private var fold
+    @Environment(\.searchHost) private var search
 
     init() {}
 
@@ -268,6 +269,7 @@ struct ReportsView: View {
                         ToolbarItem(placement: .trailingBar) { AssistantBarButton(page: "reports") }
                         ToolbarItem(placement: .trailingBar) { BudgetActionsMenu() }
                     }
+                    .searchResults(.reports)
                     // The page's tour starts on the Overview, where its stops are.
                     .startsGuideTour("reports") { path = [] }
                     .navigationDestination(for: ReportNav.self) { nav in
@@ -277,13 +279,19 @@ struct ReportsView: View {
                             ReportPage(id: id, group: group, filters: filters, cache: cache,
                                        switchTo: wide && group == nil ? { path = [.report($0, group: nil)] } : nil) { path.append($0) }
                                 .id(nav)
+                                .searchResults()
                         case .drill(let request):
                             ReportDrillView(request: request, cache: cache)
+                                // A result found from a drill-down goes above it (Request 57, S12).
+                                .searchResults()
                         default:
                             ReportNavPage(nav: nav, cache: cache)
+                                .searchResults()
                         }
                     }
             }
+            // A report search found, with its period (Request 57).
+            .onChange(of: search?.reportRequest?.id, initial: true) { _, _ in openSearched() }
         }
         .measuringSpan($span)
         .onAppear {
@@ -293,6 +301,14 @@ struct ReportsView: View {
             path = [.report(String(route.dropFirst(7)), group: nil)]
         }
         .belowTopTabs(wide && split?.hinge != true)
+    }
+
+    /// Opens the report search asked for, over the period the destination names.
+    private func openSearched() {
+        guard let request = search?.reportRequest, case .report(let id) = request.target else { return }
+        search?.reportRequest = nil
+        if let from = request.args.from, let to = request.args.to { filters.range = ReportRange(preset: .custom, from: from, to: to) }
+        path = [.report(id, group: nil)]
     }
 
     /// The report the pane is on (whatever was opened from it since), or nil on the Overview.
@@ -367,6 +383,7 @@ private struct PushedReport: View {
             }
         }
         .navigationDestination(item: $next) { PushedReport(nav: $0, filters: filters, cache: cache) }
+        .searchResults()
     }
 }
 
@@ -455,11 +472,15 @@ private struct ReportsOverview: View {
 
     private func workAhead() async {
         let owner = store.pageOwner, version = DayVersion(store.version), month = store.month
+        let hidden = AmountPrivacy.shared.hidden
         for next in [Dates.addMonths(month, -1), Dates.addMonths(month, 1)] {
-            let kept: PageKeep.Kept<ReportOverviewModel?>? = PageKeep.shared.kept(Self.page, scope: next, owner: owner)
+            // Under the scope the page asks for, hidden amounts and all (AmountPrivacy.scope).
+            let scope = AmountPrivacy.scope(next, hidden: hidden)
+            let kept: PageKeep.Kept<ReportOverviewModel?>? = PageKeep.shared.kept(Self.page, scope: scope, owner: owner)
             guard kept?.version != AnyHashable(version) else { continue }
-            guard let model = try? await Self.compute(store: store, month: next, cache: cache), !Task.isCancelled else { return }
-            PageKeep.shared.keep(Self.page, scope: next, version: version, owner: owner, model)
+            guard let model = try? await Self.compute(store: store, month: next, cache: cache), !Task.isCancelled,
+                  hidden == AmountPrivacy.shared.hidden else { return }
+            PageKeep.shared.keep(Self.page, scope: scope, version: version, owner: owner, model)
         }
     }
 
@@ -469,7 +490,7 @@ private struct ReportsOverview: View {
         let version = store.version
         let from = Dates.addMonths(month, -5)
         let today = Dates.today
-        let filter: JSON = ["from": .string(from), "to": .string(month), "accountIds": [], "categoryIds": []]
+        let filter: JSON = ["from": .string(from), "to": .string(month), "accountIds": [], "categoryIds": [], "today": .string(today)]
         let json = try await store.query("reports", filter)
         // The holdings' figures for the same months, and the forecast the Forecast report reads:
         // a card whose figures can't be had is left out.
@@ -527,7 +548,7 @@ private struct ReportsOverview: View {
                     }
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(series.label)
-                    .accessibilityValue(index < series.texts.count ? series.texts[index] : "")
+                    .accessibilityValue(AmountPrivacy.spoken(index < series.texts.count ? series.texts[index] : ""))
                 }
             }
         }
@@ -538,7 +559,7 @@ private struct ReportsOverview: View {
     }
 
     private func bigFigure(_ text: String, negative: Bool) -> some View {
-        Text(text).font(.title.weight(.heavy)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
+        Text(amounts: text).font(.title.weight(.heavy)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
             .foregroundStyle(negative ? Color.urNegative : Color.primary)
     }
 
@@ -583,7 +604,8 @@ private struct ReportsOverview: View {
         if let bars = card.bars {
             ReportMiniBars(model: bars, selected: at) { picked[card.id] = $0 }
                 .onTapAway { if picked[card.id] != nil { picked[card.id] = nil } }
-            if bars.series.count > 1 {
+            // No key to a chart concealed while amounts are hidden, as on Android.
+            if bars.series.count > 1 && !AmountPrivacy.shared.hidden {
                 ReportLegendView(items: bars.series.map { ReportLegendItem(label: $0.label, color: $0.color) })
             }
         } else if let parts = card.parts {
@@ -624,7 +646,10 @@ struct ReportKey: Hashable, Sendable {
     var attempt: Int
     var wealthAccounts: [String]? = nil
 
-    var filter: JSON { ["from": .string(from), "to": .string(to), "accountIds": JSON(accounts), "categoryIds": JSON(categories)] }
+    /// The report's months and filters; `today` ends the calendar and says which month is still going.
+    var filter: JSON {
+        ["from": .string(from), "to": .string(to), "accountIds": JSON(accounts), "categoryIds": JSON(categories), "today": .string(today)]
+    }
     /// The same months and accounts, as the engine's investments report takes them.
     var portfolioFilter: JSON { ["today": .string(today), "from": .string(from), "to": .string(to), "accountIds": JSON(wealthAccounts ?? accounts)] }
 
@@ -644,7 +669,7 @@ struct ReportKey: Hashable, Sendable {
 /// The last few reports' figures, by their exact request (kept in `PageKeep`, so another report
 /// page or a later visit has them too): stepping back to a period, or to one fetched ahead, needs
 /// no new request. A request names its snapshot, so an edit misses it.
-@MainActor private struct ReportFigures {
+@MainActor private struct ReportFiguresCache {
     var owner: String?
 
     subscript(key: ReportKey) -> ReportData? {
@@ -669,6 +694,21 @@ struct ReportKey: Hashable, Sendable {
             guard let newValue else { return }
             // Another snapshot's is never asked for again.
             PageKeep.shared.keep("report.portfolio", scope: key, version: key.version, owner: owner, newValue, onlyThisVersion: true)
+        }
+    }
+}
+
+/// The engine's balance sheet for the last few requests, kept as the reports' figures are: a
+/// period stepped to, or back to, shows at once with it in hand.
+@MainActor private struct ReportSheets {
+    var owner: String?
+
+    subscript(key: ReportKey) -> ReportSheet? {
+        get { PageKeep.shared.kept("report.sheet", scope: key, owner: owner, as: ReportSheet.self)?.value }
+        nonmutating set {
+            guard let newValue else { return }
+            // Another snapshot's is never asked for again.
+            PageKeep.shared.keep("report.sheet", scope: key, version: key.version, owner: owner, newValue, onlyThisVersion: true)
         }
     }
 }
@@ -714,11 +754,13 @@ private struct ReportViewKey: Hashable {
     var id: String
     var options: ReportOptions
     var scope: ReportScope
+    /// Amounts hidden (AmountPrivacy): a view worked out with the other setting never shows.
+    var hidden = AmountPrivacy.shared.hidden
 
     /// What the view is of, whatever the snapshot: a view held from an earlier snapshot of this
     /// stands in while the new one is worked out; one of another period, filter or view never does.
     var shows: Shows {
-        Shows(id: id, options: options, scope: scope, from: data.from, to: data.to, accounts: data.accounts, categories: data.categories)
+        Shows(id: id, options: options, scope: scope, from: data.from, to: data.to, accounts: data.accounts, categories: data.categories, hidden: hidden)
     }
 
     struct Shows: Hashable {
@@ -729,6 +771,7 @@ private struct ReportViewKey: Hashable {
         var to: String
         var accounts: [String]
         var categories: [String]
+        var hidden: Bool
     }
 }
 
@@ -753,6 +796,8 @@ private struct ReportForecastAsked: Hashable {
 
 private struct ReportForecastViewKey: Hashable {
     var data: ReportForecastKey
+    /// As ReportViewKey's.
+    var hidden = AmountPrivacy.shared.hidden
 }
 
 private struct ReportTaskKey<Key: Hashable>: Hashable {
@@ -780,7 +825,7 @@ private struct ReportChip: View {
         .background(active ? Color.urAccent.opacity(0.14) : Color.cardBackground, in: Capsule())
         .contentShape(Capsule())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(title): \(text)")
+        .accessibilityLabel("\(title): \(AmountPrivacy.spoken(text))")
     }
 }
 
@@ -862,6 +907,8 @@ private struct ReportPage: View {
     @State private var forecastShown: ReportScoped<ReportForecastViewKey, ReportForecastModel>?
     @State private var portfolio: ReportScoped<ReportKey, Portfolio>?
     @State private var portfolioFailure: ReportScoped<ReportKey, String>?
+    @State private var sheet: ReportScoped<ReportKey, ReportSheet>?
+    @State private var sheetFailure: ReportScoped<ReportKey, String>?
     @State private var choosingFilters = false
     /// Export CSV was chosen in the filters' sheet: the file is asked for once the sheet has closed.
     @State private var exportAsked = false
@@ -870,6 +917,8 @@ private struct ReportPage: View {
     @State private var exportFile: TextFile?
     @State private var exportName = "urbudget-report.csv"
     @State private var exporting = false
+    /// Asks before the file leaves while amounts are hidden (AmountPrivacy).
+    @State private var realValues: RealValuesRequest?
     @State private var exportError: String?
 
     init(id: String, group: String?, filters: ReportFilters, cache: ReportBudgetCache, switchTo: ((String) -> Void)? = nil,
@@ -882,11 +931,12 @@ private struct ReportPage: View {
         self.navigate = navigate
     }
 
-    private var figures: ReportFigures { ReportFigures(owner: store.pageOwner) }
+    private var figures: ReportFiguresCache { ReportFiguresCache(owner: store.pageOwner) }
     private var forecasts: ReportForecasts { ReportForecasts(owner: store.pageOwner) }
     /// The Forecast's pills: how many months ahead it looks.
     private static let forecastLengths = [3, 6, 12]
     private var portfolios: ReportPortfolios { ReportPortfolios(owner: store.pageOwner) }
+    private var sheets: ReportSheets { ReportSheets(owner: store.pageOwner) }
     /// The months chosen and the filters ticked that the page goes by: the reports' shared ones
     /// on screen, and off screen the ones it went with (`away`). Everything the page draws or
     /// asks for reads them here, so that off screen it doesn't follow the shared ones at all.
@@ -899,9 +949,11 @@ private struct ReportPage: View {
     /// Allocation is today's holdings and the forecast runs from today: neither takes a range of months.
     private var takesRange: Bool { !isForecast && id != "allocation" }
     private var hasHoldings: Bool { ReportInfo.hasHoldings(store.budget) }
-    /// The Investments reports are made of the engine's investments report, and the balance sheet
-    /// groups what is owned with it.
-    private var wantsPortfolio: Bool { isInvestments || ((id == "balance" || id == "networth") && hasHoldings) }
+    /// The Investments reports are made of the engine's investments report, and Net worth splits
+    /// its change with it.
+    private var wantsPortfolio: Bool { isInvestments || (id == "networth" && hasHoldings) }
+    /// The balance sheet is made of the engine's balance sheet alone.
+    private var isSheet: Bool { id == "balance" }
     /// The months in force: those chosen, else the budget's month for a view with the strip of
     /// months over it, and the twelve ending with it for the rest.
     private var range: ReportRange { range(for: id) }
@@ -947,20 +999,26 @@ private struct ReportPage: View {
         ReportForecastKey(version: store.version, today: Dates.today, months: ahead, accounts: inForce.accounts.sorted(), attempt: attempt)
     }
 
-    /// The accounts to choose from: only those with holdings for the Investments reports.
+    /// The accounts to choose from: only those with holdings for the Investments reports, else
+    /// in the groups the engine's `accountView` puts them in.
     private var accountGroups: [ReportFilterGroup] {
         guard let context else { return [] }
-        return isInvestments ? ReportMath.holdingsFilterGroups(context) : ReportMath.accountFilterGroups(context, budgetOnly: isForecast)
+        if isInvestments { return ReportMath.holdingsFilterGroups(context) }
+        let read = AccountsKeep.shared.latest(store)?.accounts ?? []
+        let groups = Dictionary(read.map { ($0.id, $0.reportGroup) }, uniquingKeysWith: { first, _ in first })
+        return ReportMath.accountFilterGroups(context, groups: groups, budgetOnly: isForecast)
     }
 
     /// Why this report's figures couldn't be had, for exactly these filters.
     private func problem(_ key: ReportKey) -> String? {
-        isInvestments ? portfolioFailure?.forScope(key) : failure?.forScope(key)
+        if isSheet { return sheetFailure?.forScope(key) }
+        return isInvestments ? portfolioFailure?.forScope(key) : failure?.forScope(key)
     }
 
-    /// Whether everything this report is built from has arrived for these filters. The balance
-    /// sheet goes ahead without the investments report when that can't be had.
+    /// Whether everything this report is built from has arrived for these filters. Net worth goes
+    /// ahead without the investments report when that can't be had.
     private func figuresReady(_ key: ReportKey) -> Bool {
+        if isSheet { return sheet?.scope == key }
         let held = portfolio?.scope == key
         if isInvestments { return held }
         if wantsPortfolio { return data?.scope == key && (held || portfolioFailure?.scope == key) }
@@ -1071,7 +1129,7 @@ private struct ReportPage: View {
         ScrollViewReader { proxy in
             content(key: key, viewKey: viewKey, proxy: proxy)
         }
-        .navigationTitle(group ?? topic.label)
+        .navigationTitle(group.map(ReportMath.groupLabel) ?? topic.label)
         .inlineTitle()
         .modifier(ReportTitleMenu(enabled: group == nil, current: topic.id, holdings: hasHoldings) { next in open(next) })
         .toolbar { toolbar(key: key, viewKey: viewKey) }
@@ -1087,12 +1145,16 @@ private struct ReportPage: View {
             data = nil
             strip = nil
             portfolio = nil
+            sheet = nil
             forecastData = nil
             forecastShown = nil
         }
         .task(id: store.version) { await loadContext() }
-        .task(id: ReportTaskKey(key: key, active: !isForecast && !isInvestments)) { await loadData(key) }
+        // The accounts filter's groups (`accountView`), read once for the snapshot with every page.
+        .task(id: store.version) { await AccountsKeep.shared.load(store) }
+        .task(id: ReportTaskKey(key: key, active: !isForecast && !isInvestments && !isSheet)) { await loadData(key) }
         .task(id: ReportTaskKey(key: key, active: wantsPortfolio)) { await loadPortfolio(key) }
+        .task(id: ReportTaskKey(key: key, active: isSheet)) { await loadSheet(key) }
         .task(id: ReportTaskKey(key: stripKey(key), active: showsStrip && stripKey(key) != key)) { await loadStrip(stripKey(key)) }
         .task(id: ReportTaskKey(key: viewKey, active: figuresReady(key))) { await buildView(viewKey) }
         .task(id: ReportTaskKey(key: key, active: fetchesAhead(key))) { await fetchAhead(key) }
@@ -1120,6 +1182,7 @@ private struct ReportPage: View {
         .sheet(isPresented: $editingIncome) {
             ReportIncomeSheet(expected: forecastShown?.value.expected, payday: forecastShown?.value.payday ?? 0) { try await setForecast($0) }
         }
+        .realValuesConfirmation($realValues)
         .fileExporter(isPresented: $exporting, document: exportFile, contentType: .commaSeparatedText, defaultFilename: exportName) { result in
             if case .failure(let error) = result { exportError = error.localizedDescription }
         }
@@ -1305,7 +1368,9 @@ private struct ReportPage: View {
         let failed = forecastFailure?.forScope(key)
         // A forecast of these accounts from today stands in while this one is worked out again,
         // whatever its length: the page keeps its tiles, chart and rows, and doesn't empty.
-        let held = forecastShown.flatMap { held in held.scope.data.today == key.today && held.scope.data.accounts == key.accounts ? held : nil }
+        let held = forecastShown.flatMap { held in
+            held.scope.data.today == key.today && held.scope.data.accounts == key.accounts && held.scope.hidden == AmountPrivacy.shared.hidden ? held : nil
+        }
         let stale = held != nil && held?.scope.data != key
         return ReportForecastBody(model: held?.value, stale: stale, slow: slow, error: failed,
                                   ahead: Binding(get: { ahead }, set: { showForecast(months: $0) }),
@@ -1316,8 +1381,11 @@ private struct ReportPage: View {
             .environment(\.reportFiguresFor, held.map { ReportForecastAsked($0.scope.data).hashValue } ?? 0)
     }
 
+    /// A category opened for one month (Over time's pinned month) reads that month's lines, breakdown and
+    /// export alone; every other drill reads the report's months.
     private func drillRequest(_ key: ReportKey, _ target: ReportDrillTarget) -> ReportDrillRequest {
-        ReportDrillRequest(from: key.from, to: key.to, accounts: key.accounts, categories: key.categories, target: target)
+        let months = ReportMath.drillMonths(target)
+        return ReportDrillRequest(from: months?.from ?? key.from, to: months?.to ?? key.to, accounts: key.accounts, categories: key.categories, target: target)
     }
 
     private func actions(_ key: ReportKey, proxy: ScrollViewProxy) -> ReportActions {
@@ -1357,9 +1425,9 @@ private struct ReportPage: View {
                 guard key == currentKey() else { return }
                 exportFile = TextFile(data: Data(csv.string.utf8))
                 exportName = investments ? "urbudget-investments-\(key.from)-\(key.to).csv" : "urbudget-report-\(key.from)-\(key.to).csv"
-                exporting = true
+                RealValuesRequest.ask(.export, into: $realValues) { exporting = true }
             } catch {
-                if key == currentKey() { exportError = BudgetStore.readable(error) }
+                if key == currentKey() { exportError = error.localizedDescription }
             }
         }
     }
@@ -1401,6 +1469,10 @@ private struct ReportPage: View {
             portfolio = ReportScoped(scope: viewKey.data, value: kept)
             if portfolioFailure?.scope == viewKey.data { portfolioFailure = nil }
         }
+        if isSheet, sheet?.scope != viewKey.data, let kept = sheets[viewKey.data] {
+            sheet = ReportScoped(scope: viewKey.data, value: kept)
+            if sheetFailure?.scope == viewKey.data { sheetFailure = nil }
+        }
         return .some(built)
     }
 
@@ -1413,7 +1485,10 @@ private struct ReportPage: View {
         // The investments report, the page's own or one kept from before or fetched ahead.
         let held = portfolio?.forScope(viewKey.data) ?? (wantsPortfolio ? portfolios[viewKey.data] : nil)
         let built: ReportBody?
-        if ReportInfo.find(viewKey.id).report == ReportTopic.investments {
+        if viewKey.id == "balance" {
+            guard let held = sheet?.forScope(viewKey.data) ?? sheets[viewKey.data] else { return nil }
+            built = .balance(ReportMath.balanceSheetView(held, context, current: String(viewKey.scope.today.prefix(7))))
+        } else if ReportInfo.find(viewKey.id).report == ReportTopic.investments {
             guard let held else { return nil }
             built = ReportMath.investmentsView(viewKey.id, held, context, today: viewKey.scope.today)
         } else {
@@ -1443,7 +1518,7 @@ private struct ReportPage: View {
 
     /// A report belongs to its exact snapshot and filters; new labels must never describe old figures.
     private func loadData(_ key: ReportKey) async {
-        guard !isForecast, !isInvestments, data?.scope != key, key.version == store.version, store.budget != nil else { return }
+        guard !isForecast, !isInvestments, !isSheet, data?.scope != key, key.version == store.version, store.budget != nil else { return }
         // Figures in hand, fetched before or ahead, are shown at once.
         if let held = figures[key] {
             data = ReportScoped(scope: key, value: held)
@@ -1470,7 +1545,7 @@ private struct ReportPage: View {
             if failure?.scope == key { failure = nil }
         } catch {
             guard !Task.isCancelled else { return }
-            failure = ReportScoped(scope: key, value: BudgetStore.readable(error))
+            failure = ReportScoped(scope: key, value: error.localizedDescription)
         }
     }
 
@@ -1484,6 +1559,7 @@ private struct ReportPage: View {
     /// investments report; the Forecast, with figures of its own, has none to wait for.
     private func fetchesAhead(_ key: ReportKey) -> Bool {
         if isForecast { return true }
+        if isSheet { return sheet?.scope == key }
         return isInvestments ? portfolio?.scope == key : data?.scope == key
     }
 
@@ -1494,9 +1570,11 @@ private struct ReportPage: View {
         let earliest = context?.earliestMonth ?? today
         let shown = ReportRange(preset: range.preset, from: key.from, to: key.to)
         // What this view is made of: an Investments report of the investments report alone, the
-        // balance sheet (once an account has holdings) of that and the reports' figures, the
-        // rest of the reports' figures alone.
+        // balance sheet of the engine's balance sheet alone, Net worth (once an account has
+        // holdings) of the investments report and the reports' figures, the rest of the reports'
+        // figures alone.
         let investments = isInvestments
+        let balance = isSheet
         let holdings = wantsPortfolio
         // The Forecast has no period to step, nor has Allocation: only their report's other
         // views are fetched for them.
@@ -1507,7 +1585,9 @@ private struct ReportPage: View {
             var nextKey = key
             nextKey.from = next.from
             nextKey.to = next.to
-            if !investments {
+            if balance {
+                guard await fetchSheet(nextKey) else { return }
+            } else if !investments {
                 guard await fetch(nextKey) else { return }
             }
             if holdings {
@@ -1520,7 +1600,9 @@ private struct ReportPage: View {
         for view in topic.views where view.id != id && view.id != "forecast" {
             let nextKey = dataKey(for: view.id)
             guard isForecast || nextKey != key, nextKey.version == key.version else { continue }
-            if investments {
+            if view.id == "balance" {
+                guard await fetchSheet(nextKey) else { return }
+            } else if investments {
                 guard await fetchPortfolio(nextKey) else { return }
             } else {
                 guard await fetch(nextKey) else { return }
@@ -1552,6 +1634,20 @@ private struct ReportPage: View {
         guard !Task.isCancelled else { return false }
         guard let json else { return true }
         let parsed = await Task.detached(priority: .utility) { ReportMath.parsePortfolio(json) }.value
+        guard !Task.isCancelled else { return false }
+        kept[key] = parsed
+        return true
+    }
+
+    /// The same for a balance sheet: fetched ahead and kept, unless it is in hand already. False
+    /// once the page has moved on and the fetching is to stop.
+    private func fetchSheet(_ key: ReportKey) async -> Bool {
+        let kept = sheets
+        guard kept[key] == nil else { return true }
+        let json = try? await store.query("balanceSheet", key.filter)
+        guard !Task.isCancelled else { return false }
+        guard let json else { return true }
+        let parsed = await Task.detached(priority: .utility) { ReportMath.parseSheet(json) }.value
         guard !Task.isCancelled else { return false }
         kept[key] = parsed
         return true
@@ -1595,7 +1691,36 @@ private struct ReportPage: View {
             if portfolioFailure?.scope == key { portfolioFailure = nil }
         } catch {
             guard !Task.isCancelled else { return }
-            portfolioFailure = ReportScoped(scope: key, value: BudgetStore.readable(error))
+            portfolioFailure = ReportScoped(scope: key, value: error.localizedDescription)
+        }
+    }
+
+    /// The engine's balance sheet for these exact filters.
+    private func loadSheet(_ key: ReportKey) async {
+        guard isSheet, sheet?.scope != key, key.version == store.version, store.budget != nil else { return }
+        // In hand, fetched before or ahead: shown at once.
+        if let held = sheets[key] {
+            sheet = ReportScoped(scope: key, value: held)
+            if sheetFailure?.scope == key { sheetFailure = nil }
+            return
+        }
+        // Kept for the budget asked about, before anything is awaited.
+        let kept = sheets
+        // Filters ticked in quick succession ask the engine once, for the last of them.
+        if sheet != nil {
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+        }
+        do {
+            let json = try await store.query("balanceSheet", key.filter)
+            let parsed = await Task.detached(priority: .userInitiated) { ReportMath.parseSheet(json) }.value
+            guard !Task.isCancelled else { return }
+            kept[key] = parsed
+            sheet = ReportScoped(scope: key, value: parsed)
+            if sheetFailure?.scope == key { sheetFailure = nil }
+        } catch {
+            guard !Task.isCancelled else { return }
+            sheetFailure = ReportScoped(scope: key, value: error.localizedDescription)
         }
     }
 
@@ -1616,6 +1741,21 @@ private struct ReportPage: View {
         let budget = store.budget
         let cache = cache
         let held = portfolio?.forScope(viewKey.data)
+        // The balance sheet is made of the engine's balance sheet alone.
+        if viewKey.id == "balance" {
+            guard let sheet = sheet?.forScope(viewKey.data) else { return }
+            let built = await Task.detached(priority: .userInitiated) {
+                ReportBody.balance(ReportMath.balanceSheetView(sheet, cache.get(version: viewKey.data.version, budget: budget),
+                                                               current: String(viewKey.scope.today.prefix(7))))
+            }.value
+            guard !Task.isCancelled, owner == store.pageOwner else { return }
+            let sameView = shown.map { $0.scope.id == viewKey.id && $0.scope.options == viewKey.options } ?? false
+            withAnimation(sameView ? .smooth(duration: 0.45) : nil) {
+                shown = ReportScoped(scope: viewKey, value: built)
+            }
+            keepShown(owner: owner)
+            return
+        }
         // An Investments report is made of the investments report alone.
         if ReportInfo.find(viewKey.id).report == ReportTopic.investments {
             guard let held else { return }
@@ -1658,7 +1798,7 @@ private struct ReportPage: View {
                 forecasts[key] = parsed
             } catch {
                 guard !Task.isCancelled else { return }
-                forecastFailure = ReportScoped(scope: key, value: BudgetStore.readable(error))
+                forecastFailure = ReportScoped(scope: key, value: error.localizedDescription)
                 return
             }
         }
@@ -1952,8 +2092,9 @@ private struct ReportRangeSheet: View {
         NavigationStack {
             CompactForm {
                 Section {
-                    MonthRow(title: String(localized: "From"), month: $from)
-                    MonthRow(title: String(localized: "To"), month: $to)
+                    // From on or before To (Request 65): picking one past the other swapped them.
+                    MonthRow(title: String(localized: "From"), month: $from, limits: MonthLimits(latest: to))
+                    MonthRow(title: String(localized: "To"), month: $to, limits: MonthLimits(earliest: from))
                 } footer: {
                     Text("Reports cover whole months, from the start of the first to the end of the last.")
                 }
@@ -1985,7 +2126,7 @@ private struct ReportFilterSheet: View {
     var body: some View {
         let text = query.trimmingCharacters(in: .whitespaces)
         let shownGroups = text.isEmpty ? groups : groups.map { group in
-            ReportFilterGroup(name: group.name, items: group.items.filter { $0.label.localizedCaseInsensitiveContains(text) })
+            ReportFilterGroup(name: group.name, items: group.items.filter { $0.label.localizedCaseInsensitiveContains(text) }, key: group.key)
         }.filter { !$0.items.isEmpty }
         NavigationStack {
             AppList {
@@ -2082,7 +2223,7 @@ private struct ReportEverydaySheet: View {
                                 if amount != current { try await onSave(amount) }
                                 dismiss()
                             } catch {
-                                self.error = BudgetStore.readable(error)
+                                self.error = error.localizedDescription
                             }
                         }
                     }
@@ -2145,7 +2286,7 @@ private struct ReportIncomeSheet: View {
                                 if !changes.isEmpty { try await onSave(changes) }
                                 dismiss()
                             } catch {
-                                self.error = BudgetStore.readable(error)
+                                self.error = error.localizedDescription
                             }
                         }
                     }
@@ -2159,7 +2300,10 @@ private struct ReportIncomeSheet: View {
 // MARK: The transactions behind a figure
 
 /// The transactions behind a report figure, newest first; one opens in the editor, or all of
-/// them in the register.
+/// them in the register. A category with subcategories lists its spending by them above the lines
+/// (spending::breakdown); picking a row narrows the lines, the figures, the register and the export
+/// to it. The choice is this page's, so Back from the register or the editor finds it as it was,
+/// worked out again from the budget as it is.
 private struct ReportDrillView: View {
     @Environment(BudgetStore.self) private var store
     var request: ReportDrillRequest
@@ -2170,9 +2314,28 @@ private struct ReportDrillView: View {
     @State private var attempt = 0
     @State private var editing: TransactionEditorRequest?
     @State private var search = ""
+    /// A category's subcategory choice, and its rows (for the whole category, whatever is chosen).
+    @State private var choice: SubcategoryChoice = .all
+    @State private var rows = Loaded<[ReportSubcategoryRow]>()
+    @State private var rowsAttempt = 0
+    @State private var exportFile: TextFile?
+    @State private var exporting = false
+    @State private var exportError: String?
+    /// Asks before the file leaves while amounts are hidden, as the report's own CSV does (F16).
+    @State private var realValues: RealValuesRequest?
     private var error: String? { model.error }
 
+    /// The category whose lines can be told apart by subcategory, when this is a category's drill.
+    private var parent: String? {
+        request.target.dimension == "category" && request.target.key != ReportMath.uncategorized ? request.target.key : nil
+    }
+    private var children: SubcategoryIndex { SubcategoryIndex(budget: store.budget ?? .null) }
+    /// The choice while it still holds: a child deleted or moved since falls back to the whole category.
+    private var chosen: SubcategoryChoice { parent.map { choice.current(in: children, parent: $0) } ?? .all }
+
     var body: some View {
+        let detail = parent.map { SubcategoryChoice.has(children, parent: $0) } ?? false
+        let chosen = chosen
         let drill = model.value
         let query = search.trimmingCharacters(in: .whitespaces)
         let lines = (drill?.lines ?? []).filter {
@@ -2184,7 +2347,7 @@ private struct ReportDrillView: View {
                 if let drill { Text(drill.range).font(.subheadline).foregroundStyle(Color.secondary) }
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .top) { figures(drill) }
-                    VStack(alignment: .leading, spacing: 10) { figures(drill) }
+                    VStack(alignment: .leading, spacing: 10) { figures(drill, stacked: true) }
                 }
                 .padding(.vertical, 4)
                 if let register = registerTarget {
@@ -2192,6 +2355,7 @@ private struct ReportDrillView: View {
                     NavigationLink { TransactionsList(target: register) } label: { Label("Open in register", systemImage: "list.bullet.rectangle") }
                 }
             }
+            if detail { subcategorySection(chosen) }
             if let error {
                 Section {
                     FormErrorView(message: error)
@@ -2218,7 +2382,109 @@ private struct ReportDrillView: View {
         .navigationTitle(request.target.title)
         .inlineTitle()
         .cover(item: $editing) { TransactionEditor(request: $0) }
-        .loadPage("report.drill", scope: request, version: store.version, attempt: attempt, into: $model) { try await load() }
+        .loadPage("report.drill", scope: ReportDrillScope(request: request, choice: chosen), version: store.version, attempt: attempt,
+                  into: $model) { try await load(chosen) }
+        .loadPage("report.subcategories", scope: request, version: store.version, attempt: rowsAttempt, into: $rows) { try await loadRows() }
+        .realValuesConfirmation($realValues)
+        .fileExporter(isPresented: $exporting, document: exportFile, contentType: .commaSeparatedText,
+                      defaultFilename: "urbudget-subcategories-\(request.from)-\(request.to).csv") { result in
+            // A file that couldn't be saved says why, as the report's own export does.
+            if case .failure(let error) = result { exportError = error.localizedDescription }
+        }
+    }
+
+    /// The rows, chosen like tabs: All transactions, each child (archived ones marked), then No subcategory.
+    @ViewBuilder private func subcategorySection(_ chosen: SubcategoryChoice) -> some View {
+        Section("Subcategories") {
+            if let failed = rows.error, rows.value == nil {
+                FormErrorView(message: failed)
+                Button("Try again") { rowsAttempt += 1 }
+            } else if let list = rows.value {
+                choiceRow(String(localized: "All transactions"), amount: nil, about: nil, selected: chosen == .all) { choice = .all }
+                ForEach(list) { row in
+                    let about = [String(localized: "\(row.count) transactions", locale: .app), row.archived ? String(localized: "Archived") : nil]
+                        .compactMap { $0 }.joined(separator: " · ")
+                    choiceRow(row.name, amount: row.amount, about: about, selected: chosen == row.choice, negative: row.negative) { choice = row.choice }
+                }
+                if !list.isEmpty {
+                    Button { export(chosen) } label: { Label("Export CSV", systemImage: "square.and.arrow.up") }
+                }
+                if let exportError { FormErrorView(message: exportError) }
+            } else if rows.slow {
+                // Once the rows are slow to come, a row says so; quick work shows nothing, so the lines don't jump.
+                ProgressRow(text: nil)
+            }
+        }
+        .heldStill(rows.held)
+    }
+
+    private func choiceRow(_ name: String, amount: String?, about: String?, selected: Bool, negative: Bool = false, choose: @escaping () -> Void) -> some View {
+        Button(action: choose) {
+            HStack(spacing: 10) {
+                // The amount beside the name and count while each fits on its line; else under them at
+                // the end, as Delete category's figures go, the two wrapping whole words: neither the
+                // count nor the amount is ever cut.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) {
+                        choiceNames(name, about: about, selected: selected)
+                        Spacer(minLength: 10)
+                        choiceAmount(amount, negative: negative)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        choiceNames(name, about: about, selected: selected).fixedSize(horizontal: false, vertical: true)
+                        if amount != nil { choiceAmount(amount, negative: negative).frame(maxWidth: .infinity, alignment: .trailing) }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(Color.accentColor).opacity(selected ? 1 : 0)
+                    .accessibilityHidden(true)
+            }
+            .foregroundStyle(Color.primary)
+            .contentShape(Rectangle())
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func choiceNames(_ name: String, about: String?, selected: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(name).fontWeight(selected ? .semibold : .regular)
+            if let about, !about.isEmpty { Text(about).font(.footnote).foregroundStyle(Color.secondary) }
+        }
+    }
+
+    @ViewBuilder private func choiceAmount(_ amount: String?, negative: Bool) -> some View {
+        if let amount {
+            Text(amounts: amount).fontWeight(.semibold).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                .foregroundStyle(negative ? Color.urPositive : Color.primary)
+        }
+    }
+
+    private func loadRows() async throws -> [ReportSubcategoryRow] {
+        guard let parent, let budget = store.budget, SubcategoryChoice.has(children, parent: parent) else { return [] }
+        let version = store.version
+        let cache = cache
+        let json = try await store.query("subcategoryBreakdown", ReportMath.subcategoryRequest(
+            from: request.from, to: request.to, accounts: request.accounts, categories: request.categories, parent: parent))
+        return await Task.detached(priority: .userInitiated) { ReportMath.subcategoryRows(json, cache.get(version: version, budget: budget)) }.value
+    }
+
+    /// The engine writes the chosen rows by month, then the system asks where to save them; while
+    /// amounts are hidden, the file's real figures are asked about first (plan 8.7).
+    private func export(_ chosen: SubcategoryChoice) {
+        guard let parent else { return }
+        exportError = nil
+        Task {
+            do {
+                let json = try await store.query("subcategoryCsv", ReportMath.subcategoryRequest(
+                    from: request.from, to: request.to, accounts: request.accounts, categories: request.categories, parent: parent, choice: chosen))
+                exportFile = TextFile(data: Data(json.string.utf8))
+                RealValuesRequest.ask(.export, into: $realValues) { exporting = true }
+            } catch {
+                // In the engine's words, as the report's own export says it.
+                exportError = error.localizedDescription
+            }
+        }
     }
 
     /// Where the register shows the figure's transactions (Android's registerTarget): its category
@@ -2231,7 +2497,8 @@ private struct ReportDrillView: View {
         let account = request.accounts.count == 1 ? request.accounts[0] : ""
         switch target.dimension {
         case "category":
-            return RegisterTarget(category: target.key == ReportMath.uncategorized ? NeedsCategory : target.key, account: account, from: from, through: through)
+            return RegisterTarget(category: target.key == ReportMath.uncategorized ? NeedsCategory : target.key, account: account, from: from, through: through,
+                                  subcategory: target.key == ReportMath.uncategorized ? "" : chosen.key)
         case "payee":
             return target.key.isEmpty ? nil : RegisterTarget(account: account, from: from, through: through, search: target.key)
         case "day":
@@ -2241,23 +2508,24 @@ private struct ReportDrillView: View {
         }
     }
 
-    @ViewBuilder private func figures(_ drill: ReportDrillModel?) -> some View {
+    /// `stacked`: one under another, every figure starts at the edge, Average too (A6-F97).
+    @ViewBuilder private func figures(_ drill: ReportDrillModel?, stacked: Bool = false) -> some View {
         let income = request.target.dimension == "income"
         Figure(label: drill?.figureLabel ?? (income ? String(localized: "Received") : String(localized: "Spent")), value: drill?.figure ?? "—")
-        Spacer(minLength: 12)
+        if !stacked { Spacer(minLength: 12) }
         Figure(label: String(localized: "Transactions"), value: drill?.count ?? "—")
-        Spacer(minLength: 12)
-        Figure(label: String(localized: "Average"), value: drill?.average ?? "—", alignment: .trailing)
+        if !stacked { Spacer(minLength: 12) }
+        Figure(label: String(localized: "Average"), value: drill?.average ?? "—", alignment: stacked ? .leading : .trailing)
     }
 
     private func row(_ line: ReportDrillLine) -> some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(line.payee).lineLimit(1)
-                Text(line.detail).font(.footnote).foregroundStyle(Color.secondary).lineLimit(2)
+                Text(amounts: line.detail).font(.footnote).foregroundStyle(Color.secondary).lineLimit(2)
             }
             Spacer(minLength: 10)
-            Text(line.amount).fontWeight(.semibold).monospacedDigit().lineLimit(1)
+            Text(amounts: line.amount).fontWeight(.semibold).monospacedDigit().lineLimit(1)
                 .foregroundStyle(line.positive ? Color.urPositive : Color.primary)
         }
         .foregroundStyle(Color.primary)
@@ -2273,26 +2541,23 @@ private struct ReportDrillView: View {
         }
     }
 
-    private func load() async throws -> ReportDrillModel {
+    /// The engine's lines and figures for the figure, narrowed to the category's choice of lines.
+    private func load(_ choice: SubcategoryChoice) async throws -> ReportDrillModel {
         let version = store.version
         guard let budget = store.budget else { throw CancellationError() }
         let request = request
         let cache = cache
-        let built: ReportDrillModel
-        if request.target.dimension == "income" {
-            // The engine's details cover spending; income lines come from the same snapshot here.
-            built = await Task.detached(priority: .userInitiated) {
-                ReportMath.incomeDrill(budget, cache.get(version: version, budget: budget), payee: request.target.key,
-                                       fromMonth: request.from, toMonth: request.to, accounts: Set(request.accounts))
-            }.value
-        } else {
-            let json = try await store.query("reportDetails", request.params)
-            built = await Task.detached(priority: .userInitiated) {
-                ReportMath.drillFromDetails(json.array, budget, cache.get(version: version, budget: budget),
-                                            from: request.target.from ?? ReportMath.firstDay(request.from),
-                                            to: request.target.to ?? ReportMath.lastDay(request.to), accounts: Set(request.accounts))
-            }.value
-        }
-        return built
+        let json = try await store.query("reportDrill", ReportMath.drillRequest(request.params, choice: parent == nil ? .all : choice))
+        return await Task.detached(priority: .userInitiated) {
+            ReportMath.drill(json, budget, cache.get(version: version, budget: budget), income: request.target.dimension == "income",
+                             from: request.target.from ?? ReportMath.firstDay(request.from),
+                             to: request.target.to ?? ReportMath.lastDay(request.to), accounts: Set(request.accounts))
+        }.value
     }
+}
+
+/// A drill's lines are kept per figure and choice of a category's lines.
+private struct ReportDrillScope: Hashable {
+    var request: ReportDrillRequest
+    var choice: SubcategoryChoice
 }

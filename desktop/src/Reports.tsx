@@ -14,16 +14,18 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import { api, read, type ReportFilter } from "./bridge";
+import { api, engineRead, type ReportFilter } from "./bridge";
 import { errorText, money, shiftMonth } from "./format";
 import { UNCATEGORIZED_CATEGORY } from "./accounting";
 import { NEEDS_CATEGORY } from "./uncategorized";
 import { groupNames } from "./categories";
 import { HeaderSlot, PageHidden, Placeholder, PageProgress, Popover, Tabs, useBack, useKeptRoom, usePageData, useToast, warmPage, type WarmOptions } from "./ui";
 import { today, type Budget } from "./types";
+import { reportGroupOf } from "./accounts";
 import type { RegisterFilter } from "./Register";
-import { OTHER, SERIES, firstDay, fmt, lastDay, type Figure, type ReportData, type Scope } from "./reports/shared";
+import { OTHER, SERIES, firstDay, fmt, groupLabel, lastDay, type Figure, type ReportData, type Scope } from "./reports/shared";
 import { TransactionsDialog, type LineQuery } from "./reports/TransactionsDialog";
+import { currentSelector, hasDetail, type SubcategoryRequest } from "./reports/subcategoryBreakdown";
 import { ByCategory, ByPayee, OverTime, SpendingCalendar } from "./reports/Spending";
 import { CashFlow, IncomeBreakdown, IncomeExpense } from "./reports/Income";
 import { AgeOfMoney, BalanceSheet, Balances, NetWorth } from "./reports/Wealth";
@@ -33,7 +35,7 @@ import { Overview, warmOverviewCards } from "./reports/Overview";
 import { holdingAccounts } from "./reports/portfolio";
 import { chosen, hiddenIn, useHidden, type Hidden } from "./reports/filters";
 import { MonthStrip, PeriodBar } from "./reports/PeriodBar";
-import { defaultPeriod, groupSpending, period as periodOf, showsStrip, stepPeriod, stripWindow, type Period } from "./reports/period";
+import { customPeriod, defaultPeriod, period as periodOf, showsStrip, stepPeriod, stripWindow, type Period } from "./reports/period";
 import { msg, t, tn, tnc, useLanguage } from "./i18n";
 import "./reports.css";
 
@@ -240,32 +242,40 @@ type FilterGroup = { name: string; items: { id: string; label: string }[] };
 
 /** A report's figures for `filter`, as Reports keeps them (usePageData): by the filter, of the budget as it stands. */
 const FIGURES = "reports";
+// With today, the calendar's days end on it and its month, still going, isn't compared (figures.rs).
 const readFigures = (budget: Budget, key: string) => (signal: AbortSignal) =>
-  read<ReportData>(budget, "calculate_reports", { filter: JSON.parse(key) }, signal);
+  engineRead<ReportData>(budget, "reports", { ...JSON.parse(key), today: today() }, signal);
 
 /** The accounts reports can cover, in their groups, before the groups' names are put in the language in use. */
 function accountGroupsOf(budget: Budget, investing: boolean, forecasting: boolean, held: Set<string>) {
-  return [
-    { name: msg("Budget"), items: budget.accounts.filter((a) => !a.archived && a.kind !== "tracking") },
-    { name: msg("Tracking"), items: budget.accounts.filter((a) => !a.archived && a.kind === "tracking") },
-    { name: msg("Closed"), items: budget.accounts.filter((a) => a.archived) },
-  ]
+  // By budget membership (accounts.ts), not the sidebar's sections: an account set outside the
+  // budget is with Tracking, and the forecast keeps the Budget group by its id.
+  return ([
+    { id: "budget", name: msg("Budget") },
+    { id: "tracking", name: msg("Tracking") },
+    { id: "closed", name: msg("Closed") },
+  ] as const)
+    .map((g) => ({ ...g, items: budget.accounts.filter((a) => reportGroupOf(a) === g.id) }))
     // The forecast is of budget accounts, and the investment views of accounts with holdings.
     .map((g) => ({ ...g, items: g.items.filter((a) => !investing || held.has(a.id)) }))
-    .filter((g) => g.items.length && (!forecasting || g.name === "Budget"));
+    .filter((g) => g.items.length && (!forecasting || g.id === "budget"));
 }
 
-/** Groups that can hold spending, in budget order, with spending that has no category as its own group. */
-function spendingGroupsOf(budget: Budget, needsCategory: string) {
-  return [...new Set([...groupNames(budget).filter((g) => budget.categories.some((c) => c.group === g && !c.paymentAccountId)), needsCategory])];
+/**
+ * Groups that can hold spending, in budget order, with spending that has no category as a group of
+ * its own: the engine's key for it (`__uncategorized`), never its name, so a group someone named
+ * "Needs a category" stays apart from it. `groupLabel` says what a group reads as.
+ */
+function spendingGroupsOf(budget: Budget) {
+  return [...groupNames(budget).filter((g) => budget.categories.some((c) => c.group === g && !c.paymentAccountId)), UNCATEGORIZED_CATEGORY];
 }
 const withUncategorized = (budget: Budget, needsCategory: string): Budget["categories"] => [
   ...budget.categories,
-  { id: UNCATEGORIZED_CATEGORY, name: needsCategory, group: needsCategory, target: 0 },
+  { id: UNCATEGORIZED_CATEGORY, name: needsCategory, group: UNCATEGORIZED_CATEGORY, target: 0 },
 ];
 const categoryIdsOf = (budget: Budget, needsCategory: string) => {
   const all = withUncategorized(budget, needsCategory);
-  return spendingGroupsOf(budget, needsCategory).flatMap((g) => all.filter((c) => c.group === g && !c.paymentAccountId).map((c) => c.id));
+  return spendingGroupsOf(budget).flatMap((g) => all.filter((c) => c.group === g && !c.paymentAccountId).map((c) => c.id));
 };
 
 /** The overview's request: the six months to this one, under what the budget's reports leave out. */
@@ -506,6 +516,7 @@ export function Reports({
   onOpenAccount,
   edit,
   away = false,
+  open,
 }: {
   budget: Budget;
   /** Keys what the reports leave out, which each budget remembers. */
@@ -522,9 +533,16 @@ export function Reports({
    * open in it and any dialog), to come back to with its scroll positions and focus.
    */
   away?: boolean;
+  /**
+   * Search's way in (Request 57): a report, its view and a period, applied each time `key` changes.
+   * With a category (an answer's "spent on Groceries"), Spending by category opens on that
+   * category's group with its transactions listed, as choosing it there would.
+   */
+  open?: { key: number; place: string; view?: string; from?: string; to?: string; month?: string; categoryId?: string; subcategoryId?: string };
 }) {
   const toast = useToast();
-  const language = useLanguage();
+  // Groups' and categories' names are shown in the language in use.
+  useLanguage();
   const earliest = useMemo(
     () => budget.transactions.reduce((m, t) => (t.date < m ? t.date : m), today()).slice(0, 7),
     [budget.transactions],
@@ -555,6 +573,8 @@ export function Reports({
   const main = () => root.current?.querySelector<HTMLElement>(".report-main") ?? null;
   // Each place keeps where it was scrolled to while Reports is open; one opened afresh starts at its top.
   const scrolled = useRef(new Map<Place, number>());
+  // The category search opened Spending by category on, until its figures are in (below).
+  const [opening, setOpening] = useState<{ categoryId: string; subcategoryId?: string } | null>(null);
   // A report opened from the overview's card goes back to the overview (Back), scrolled as it was.
   const [cameFrom, setCameFrom] = useState<Place | null>(null);
   const go = (place: Place, to?: ViewId, from?: Place) => {
@@ -576,6 +596,14 @@ export function Reports({
     if (scroller) scroller.scrollTop = scrolled.current.get(at.place) ?? 0;
   }, [at.place]);
   useBack(!away && report && cameFrom ? () => go(cameFrom) : null);
+  useEffect(() => {
+    if (!open) return;
+    const to = REPORTS.find((r) => r.id === open.place);
+    go(to ? (to.id as Place) : "overview", to?.views.find((v) => v.id === open.view)?.id);
+    if (open.from && open.to) setPeriod(customPeriod(open.from.slice(0, 7), open.to.slice(0, 7)));
+    else if (open.month) setPeriod(customPeriod(open.month, open.month));
+    setOpening(open.categoryId ? { categoryId: open.categoryId, subcategoryId: open.subcategoryId } : null);
+  }, [open?.key]);
 
   // What was in view when a page was opened from here (the scroll of the report, a dialog and a
   // wide table, and the control the keyboard was on), put back when Back returns.
@@ -617,11 +645,11 @@ export function Reports({
   const reportCategories = useMemo(() => withUncategorized(budget, needsCategory), [budget.categories, needsCategory]);
   const groupOf = useMemo(() => new Map(reportCategories.map((c) => [c.id, c.group])), [reportCategories]);
   const nameOf = useMemo(() => new Map(reportCategories.map((c) => [c.id, c.name])), [reportCategories]);
-  const spendingGroups = useMemo(() => spendingGroupsOf(budget, needsCategory), [budget.categories, budget.groupOrder, needsCategory, language]);
+  const spendingGroups = useMemo(() => spendingGroupsOf(budget), [budget.categories, budget.groupOrder]);
   const accountGroups: FilterGroup[] = accountGroupsOf(budget, investing, forecasting, held)
     .map((g) => ({ name: t(g.name), items: g.items.map((a) => ({ id: a.id, label: a.name })) }));
   const categoryGroups: FilterGroup[] = spendingGroups.map((g) => ({
-    name: g,
+    name: groupLabel(g),
     items: reportCategories
       .filter((c) => c.group === g && !c.paymentAccountId)
       .map((c) => ({ id: c.id, label: c.name })),
@@ -683,20 +711,44 @@ export function Reports({
   const stripRoom = useKeptRoom<HTMLDivElement>(strips && !stripMonths);
   // Another view, or another budget, opens with no group.
   useEffect(() => setOpenGroup(null), [view?.id, budgetId]);
+  // A category search opened (after the reset above): its group, and its transactions' dialog for
+  // the period opened, once that period's figures are the ones shown. Another report drops it.
+  useEffect(() => {
+    if (!opening) return;
+    if (view?.id !== "categories") return setOpening(null);
+    if (!data) return;
+    setOpening(null);
+    const g = groupOf.get(opening.categoryId);
+    if (g) setOpenGroup(g);
+    setFigure({
+      title: nameOf.get(opening.categoryId) ?? opening.categoryId,
+      categoryId: opening.categoryId,
+      ...(opening.subcategoryId ? { subcategory: { mode: "id" as const, id: opening.subcategoryId } } : {}),
+    });
+    // The figure is for this key, the period just opened.
+  }, [opening, view?.id, key, data]);
   const group = view?.id === "categories" ? openGroup : null;
-  const stripShown = group && stripMonths ? groupSpending(stripMonths, groupOf, group) : stripMonths;
+  // The open group's spending each month, as the engine groups it.
+  const stripShown = group && stripMonths ? stripMonths.map((m) => ({ month: m.month, spending: m.groups[group] ?? 0 })) : stripMonths;
 
+  // A group's colour: its slot among the engine's folded groups (figures.rs `folds`), else Other's.
+  const slots = new Map((data?.folds.groups.parts ?? []).map((p) => [p.key, p.slot]));
   const colorOf = (group: string) => {
-    const i = spendingGroups.indexOf(group);
-    return i >= 0 && i < 7 ? SERIES(i) : OTHER;
+    const slot = slots.get(group);
+    return slot === undefined || slot === null ? OTHER : SERIES(slot);
   };
   const inspect = (f: RegisterFilter, back?: string) =>
     leave(() => onInspect({ ...f, from: f.from ?? firstDay(filter.from), to: f.to ?? lastDay(filter.to) }, back ?? here));
-  // The figure whose transactions are listed in a dialog, and the query that finds them.
-  const [selection, setSelection] = useState<{ budget: Budget; key: string; figure: Figure } | null>(null);
-  const figure = data && view && !own && selection?.budget === budget && selection.key === key ? selection.figure : null;
-  const setFigure = (figure: Figure | null) => setSelection(figure ? { budget, key, figure } : null);
+  // The figure whose transactions are listed in a dialog, and the query that finds them. It's kept
+  // by what it is (the budget's id and the filters), not by one revision of the budget: Back from
+  // an edit made in the register finds it open, worked out again from the budget as it is now.
+  const [selection, setSelection] = useState<{ budget: string; key: string; figure: Figure } | null>(null);
+  const figure = data && view && !own && selection?.budget === budgetId && selection.key === key ? selection.figure : null;
+  const setFigure = (figure: Figure | null) => setSelection(figure ? { budget: budgetId, key, figure } : null);
   const chosenCategories = byCategory && categories.size ? new Set([...categories].filter(Boolean)) : undefined;
+  // A child chosen in a category's dialog, while it's still that category's; else the whole category.
+  const parent = figure?.categoryId && !figure.income && !figure.payee ? figure.categoryId : undefined;
+  const subcategory = parent ? currentSelector(budget, parent, figure?.subcategory) : undefined;
   const lineQuery: LineQuery | null = figure && {
     from: figure.from ?? firstDay(filter.from),
     to: figure.to ?? lastDay(filter.to),
@@ -704,7 +756,14 @@ export function Reports({
     income: figure.income,
     accountIds: accounts,
     categoryIds: figure.categoryId ? new Set([figure.categoryId]) : figure.income ? undefined : chosenCategories,
+    ...(subcategory ? { subcategory } : {}),
   };
+  // Its rows by subcategory, for the same months, accounts and categories as the figure (an empty
+  // choice is all of them, as for the figures). None chosen (filters.ts `chosen`) asks for nothing.
+  const none = accounts.has("") || (byCategory && categories.has(""));
+  const breakdown: SubcategoryRequest | null = parent && lineQuery && !none && hasDetail(budget, parent)
+    ? { from: lineQuery.from.slice(0, 7), to: lineQuery.to.slice(0, 7), accountIds: [...accounts], categoryIds: filter.categoryIds, parentCategoryId: parent }
+    : null;
 
   const exportCsv = async () => {
     const fail = (e: unknown) => toast({ message: errorText(e), tone: "error" });
@@ -770,7 +829,7 @@ export function Reports({
     .join(" · ");
   // Money moved into or out of investment accounts is neither spending nor income: the reports
   // on those say how much of it they leave out.
-  const invested = data && (report?.id === "spending" || report?.id === "income") ? (data.invested ?? 0) : 0;
+  const invested = data && (report?.id === "spending" || report?.id === "income") ? data.invested : 0;
   const investedNote =
     invested > 0
       ? t("{amount} moved into investments isn't counted here.", { amount: fmt(invested) })
@@ -812,7 +871,6 @@ export function Reports({
               current={figures.current}
               from={filter.from}
               to={filter.to}
-              accounts={accounts}
               hidden={hidden.accounts}
               open={(id) => go(id, undefined, "overview")}
             />
@@ -875,7 +933,7 @@ export function Reports({
               {stripShown && (
                 <MonthStrip
                   months={stripShown}
-                  label={group ? t("Spending in {group}", { group }) : t("Spending by month")}
+                  label={group ? t("Spending in {group}", { group: groupLabel(group) }) : t("Spending by month")}
                   from={filter.from}
                   to={filter.to}
                   today={thisMonth}
@@ -892,6 +950,8 @@ export function Reports({
             budget={budget}
             title={figure.title}
             query={lineQuery}
+            breakdown={breakdown}
+            onSubcategory={(s) => setFigure({ ...figure, subcategory: s })}
             onClose={() => setFigure(null)}
             // The dialog stays open under the register, for Back to return to.
             onOpenRegister={() => inspect({ reportQuery: lineQuery, from: lineQuery.from, to: lineQuery.to }, figure.title)}

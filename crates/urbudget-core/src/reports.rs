@@ -1,9 +1,11 @@
 use crate::{i18n::tr, t};
-use crate::{domain::*, ledger, schedules};
+use crate::{domain::*, ledger, schedules, spending};
 use chrono::{Datelike, Months, NaiveDate};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+pub mod balance_sheet;
+pub mod figures;
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Filter {
@@ -14,7 +16,7 @@ pub struct Filter {
     #[serde(default)]
     pub category_ids: Vec<String>,
 }
-#[derive(Serialize)]
+#[derive(Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Month {
     pub month: String,
@@ -40,6 +42,9 @@ pub struct Month {
     /// What each investment account owed its broker at the month's end (`investment_stats::margin`):
     /// counted in `debt`, and in `assets` on top of the account's balance, which is net of it.
     pub margin: BTreeMap<String, i64>,
+    /// Its group totals, net flow, surplus rate, running totals and net worth change (figures.rs).
+    #[serde(flatten)]
+    pub figures: figures::MonthFigures,
 }
 #[derive(Serialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -47,13 +52,15 @@ pub struct PayeeTotal {
     pub amount: i64,
     /// Transactions with spending at this payee.
     pub count: i64,
+    /// `amount` a transaction (over `count`, at least one), rounded half up.
+    pub average: i64,
     /// The category most of it went to, so a chart can colour the payee by its group.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub category: Option<String>,
     #[serde(skip)]
     by_category: BTreeMap<String, i64>,
 }
-#[derive(Serialize)]
+#[derive(Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Report {
     pub months: Vec<Month>,
@@ -76,6 +83,13 @@ pub struct Report {
     pub opening_margin: BTreeMap<String, i64>,
     /// Age of money at the end of each month in the range (None until there is an outflow to age).
     pub age_of_money_by_month: BTreeMap<String, Option<i64>>,
+    /// The headline figures of each report (figures.rs `Figures`), beside these fields in JSON.
+    #[serde(flatten)]
+    pub figures: figures::Figures,
+    /// The accounts short just before the range (`investment_stats::short`), for the opening's
+    /// assets and debt.
+    #[serde(skip)]
+    pub(crate) opening_short: HashSet<String>,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -88,35 +102,112 @@ pub struct Contribution {
     pub category_id: String,
     pub payee: String,
     pub memo: String,
-    /// Spending is positive and refunds negative, exactly as in the report totals.
+    /// Spending is positive and refunds negative, exactly as in the report totals. In the
+    /// `income` dimension money received is positive and money taken back out negative, as the
+    /// report's `incomeSources` count it (and `categoryId` is empty).
     pub amount: i64,
+    /// The contributing line within this revision: the saved record's id and the split's position
+    /// in it (`spending::Line::line_key`). An edit can move lines, so it names nothing across revisions.
+    pub line_key: String,
+    /// The subcategory the line counts under in this revision (archived ones included), left out
+    /// for the parent's own spending: a plain line, or a reference that doesn't hold here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subcategory_id: Option<String>,
 }
-/// Drilldowns visit the same accounting-filtered parts as totals, including split
-/// transfers, refunds, payment exclusions and the original saved record identity.
-/// Ordinary reports avoid allocating these rows.
+impl Contribution {
+    fn of(line: &spending::Line, child: Option<&str>) -> Self {
+        Contribution {
+            transaction_id: line.saved_id.into(), date: line.entry.date.clone(), account_id: line.account_id.into(),
+            category_id: line.category_id.into(), payee: line.payee().into(), memo: line.memo().into(), amount: line.amount,
+            line_key: line.line_key(), subcategory_id: child.map(Into::into),
+        }
+    }
+}
+/// Drilldowns visit the same accounting-filtered parts as totals (`spending::visit`), including
+/// split transfers, refunds, payment exclusions and the original saved record identity, and only
+/// the entries in the filter's months.
 pub fn details(b: &Budget, f: &Filter, dimension: &str, key: &str) -> Result<Vec<Contribution>, String> {
-    if !matches!(dimension, "category" | "payee" | "day") {
+    details_of(b, f, dimension, key, None)
+}
+/// `details`, narrowed for a category to all, plain or one child's lines (`reportDetails` with
+/// `selector`). A selector on a payee or day, or one that isn't the category's, is refused.
+/// The `income` dimension lists one income source's lines (its `key` is the payee, as in
+/// `incomeSources`), money received positive.
+pub fn details_of(b: &Budget, f: &Filter, dimension: &str, key: &str, selector: Option<&spending::LineSelector>) -> Result<Vec<Contribution>, String> {
+    if !matches!(dimension, "category" | "payee" | "day" | "income") {
         return Err(t!("Choose a category, payee or day for the report detail."));
     }
+    let children = match selector {
+        Some(selector) => spending::check_detail(b, dimension, key, selector)?,
+        None => spending::Children::new(b),
+    };
     let mut rows = vec![];
-    calculate_with(b, f, |t, saved_id, account_id, part, category_id, amount| {
-        let payee = ledger::split_payee(t, part);
-        let matches = match dimension { "category" => category_id == key, "payee" => payee == key, _ => t.date == key };
-        if matches && amount != 0 {
-            rows.push(Contribution {
-                transaction_id: saved_id.into(), date: t.date.clone(), account_id: account_id.into(),
-                category_id: category_id.into(), payee: payee.into(),
-                memo: part.extra.get("memo").and_then(serde_json::Value::as_str).unwrap_or(&t.memo).into(), amount,
-            });
+    if dimension == "income" {
+        spending::visit_income(b, f, |line| {
+            if line.payee() == key && line.amount != 0 {
+                rows.push(Contribution::of(line, None));
+            }
+        })?;
+        return Ok(rows);
+    }
+    spending::visit(b, f, |line| {
+        let matches = match dimension { "category" => line.category_id == key, "payee" => line.payee() == key, _ => line.entry.date == key };
+        if matches && line.amount != 0 {
+            let child = children.of(line).map(|d| d.id.as_str());
+            if selector.is_none_or(|s| s.takes(child)) {
+                rows.push(Contribution::of(line, child));
+            }
         }
     })?;
     Ok(rows)
 }
-pub fn calculate(b: &Budget, f: &Filter) -> Result<Report, String> {
-    calculate_with(b, f, |_, _, _, _, _, _| {})
+/// A drill-down's lines with what they add up to (`reportDrill`).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Drill {
+    /// Newest first, as the register lists them (`newest_first`).
+    pub items: Vec<Contribution>,
+    /// What the lines add up to, signed as they are: spending positive, or in the `income`
+    /// dimension money received positive. Narrowed by `selector`, the narrowed lines' total.
+    pub total: i64,
+    /// Distinct saved transactions among the lines.
+    pub transaction_count: usize,
+    /// `total` a transaction, rounded half up; none without lines.
+    pub average: Option<i64>,
+    /// With a `selector`, the whole category's total beside the narrowed one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub whole: Option<i64>,
+}
+/// A drill's lines newest first, as the register lists their transactions: by date, then by when
+/// each saved transaction was added, then its id (`domain::added_order`), reversed. A stable sort
+/// first, so one transaction's lines come out in the reverse of the report's order.
+fn newest_first(b: &Budget, mut items: Vec<Contribution>) -> Vec<Contribution> {
+    let saved: HashMap<&str, &Transaction> = b.transactions.iter().map(|t| (t.id.as_str(), t)).collect();
+    let added = |c: &Contribution| saved.get(c.transaction_id.as_str()).and_then(|t| t.created_at());
+    items.sort_by(|x, y| {
+        x.date.cmp(&y.date).then_with(|| match (added(x), added(y)) {
+            (None, None) => x.transaction_id.cmp(&y.transaction_id),
+            (p, q) => p.cmp(&q),
+        })
+    });
+    items.reverse();
+    items
+}
+/// `details_of` newest first, with its total, transaction count and average, and the whole
+/// category's total when a selector narrows it.
+pub fn drill(b: &Budget, f: &Filter, dimension: &str, key: &str, selector: Option<&spending::LineSelector>) -> Result<Drill, String> {
+    let items = newest_first(b, details_of(b, f, dimension, key, selector)?);
+    let total: i64 = items.iter().map(|c| c.amount).sum();
+    let transaction_count = items.iter().map(|c| c.transaction_id.as_str()).collect::<HashSet<_>>().len();
+    let whole = match selector {
+        Some(_) => Some(details_of(b, f, dimension, key, None)?.iter().map(|c| c.amount).sum()),
+        None => None,
+    };
+    let average = (transaction_count > 0).then(|| figures::round_div(total, transaction_count as i64));
+    Ok(Drill { items, total, transaction_count, average, whole })
 }
 /// The first day of a filter's first and last months, once both are months and in order.
-fn span(f: &Filter) -> Result<(NaiveDate, NaiveDate), String> {
+pub(crate) fn span(f: &Filter) -> Result<(NaiveDate, NaiveDate), String> {
     let date = |s: &str| -> Result<NaiveDate, &str> {
         if s.len() != 7 { return Err(tr("Choose valid months.")); }
         let date = NaiveDate::parse_from_str(&format!("{s}-01"), "%Y-%m-%d")
@@ -140,33 +231,18 @@ pub(crate) fn months_in(f: &Filter) -> Result<Vec<String>, String> {
     }
     Ok(months)
 }
-/// Whether a part counts under a report's categories (`Filter::category_ids`, empty for all).
-/// The filter chooses spending: a part in a category, or one that needs a category. Income, money
-/// to or from Unassigned, has no category to leave out, so it always counts, in cash flow as in
-/// `income`; leaving out one category of spending never takes the income out of Money in.
-fn counts_under(cats: &HashSet<&str>, flow: ledger::Flow) -> bool {
-    match flow {
-        ledger::Flow::Income => true,
-        ledger::Flow::Opening => false,
-        _ if cats.is_empty() => true,
-        ledger::Flow::Expense(c) => cats.contains(c),
-        ledger::Flow::Uncategorized => cats.contains(ledger::UNCATEGORIZED_CATEGORY),
-    }
+/// The whole report from one pass over the ledger: balances and cash age beside the spending,
+/// income and investing each entry is (`spending::Scope`).
+pub fn calculate(b: &Budget, f: &Filter) -> Result<Report, String> {
+    calculate_on(b, f, None)
 }
-fn calculate_with(b: &Budget, f: &Filter, mut contribution: impl FnMut(&Transaction, &str, &str, &Split, &str, i64)) -> Result<Report, String> {
-    validate(b)?;
+/// `calculate`, its calendar ending on `today` ("YYYY-MM-DD") and the month it falls in left out
+/// of the last-month comparison while it's still going (`reports` with `today`).
+pub fn calculate_on(b: &Budget, f: &Filter, today: Option<&str>) -> Result<Report, String> {
+    let scope = spending::Scope::new(b, f)?;
     let (mut current, end) = span(f)?;
-    let selected: HashSet<_> = f.account_ids.iter().map(String::as_str).collect();
-    let cats: HashSet<_> = f.category_ids.iter().map(String::as_str).collect();
-    let include = |id: &str| selected.is_empty() || selected.contains(id);
-    let month_count = ((end.year() - current.year()) * 12 + end.month() as i32 - current.month() as i32 + 1) as usize;
-    let category_count = b.categories.iter().filter(|c| cats.is_empty() || cats.contains(c.id.as_str())).count()
-        + usize::from(cats.is_empty() || cats.contains(ledger::UNCATEGORIZED_CATEGORY));
-    validate_history_workload(month_count, category_count, b.accounts.iter().filter(|a| include(&a.id)).count(), 0)?;
+    let include = |id: &str| scope.includes(id);
     let accounts: HashMap<_, _> = b.accounts.iter().map(|a| (a.id.as_str(), a)).collect();
-    let payment_categories: HashSet<_> = b.categories.iter().filter(|c| c.payment_account().is_some())
-        .map(|c| c.id.as_str()).collect();
-    let investment_accounts = crate::investments::invested_accounts(b);
     let mut entries = ledger::transactions(b);
     // Share the chronological ledger with cash aging, and visit each entry only once
     // for period totals and running balances instead of rescanning history each month.
@@ -209,7 +285,14 @@ fn calculate_with(b: &Budget, f: &Filter, mut contribution: impl FnMut(&Transact
     let margin_at = |month: &str| -> BTreeMap<String, i64> {
         held.iter().map(|h| (h.account_id.clone(), crate::investment_stats::margin(h, month))).filter(|(_, owed)| *owed > 0).collect()
     };
-    let opening_margin = current.checked_sub_months(Months::new(1)).map(|before| margin_at(&before.format("%Y-%m").to_string())).unwrap_or_default();
+    // One short at a month's end (a kind of holding below zero) stays among the assets below
+    // zero, as the balance sheet keeps it, rather than counting as a debt.
+    let short_at = |month: &str| -> HashSet<String> {
+        held.iter().filter(|h| crate::investment_stats::short(h, month)).map(|h| h.account_id.clone()).collect()
+    };
+    let before = current.checked_sub_months(Months::new(1)).map(|before| before.format("%Y-%m").to_string());
+    let opening_margin = before.as_deref().map(margin_at).unwrap_or_default();
+    let opening_short = before.as_deref().map(short_at).unwrap_or_default();
     while current <= end {
         let month = current.format("%Y-%m").to_string();
         let mut row = Month {
@@ -228,6 +311,7 @@ fn calculate_with(b: &Budget, f: &Filter, mut contribution: impl FnMut(&Transact
             income_sources: BTreeMap::new(),
             accounts: BTreeMap::new(),
             margin: margin_at(&month),
+            figures: figures::MonthFigures::default(),
         };
         while let Some(t) = pending.next_if(|t| t.date[..7] <= month[..]) {
             if let Some(n) = balances.get_mut(&t.account_id) {
@@ -241,96 +325,54 @@ fn calculate_with(b: &Budget, f: &Filter, mut contribution: impl FnMut(&Transact
                     *n -= t.amount;
                 }
             }
-            let a = accounts[t.account_id.as_str()];
-            let mut direction = 1;
-            // Money moved between the budget and an investment account: in neither spending
-            // nor income, but in `invested`.
-            let mut investing = false;
-            let budget_id = if let Some(peer) = t.transfer_account_id.as_ref() {
-                let other = accounts[peer.as_str()];
-                if a.on_budget() == other.on_budget() {
-                    continue;
-                }
-                if a.on_budget() {
-                    investing = investment_accounts.contains(peer.as_str());
-                    &t.account_id
-                } else {
-                    direction = -1;
-                    investing = investment_accounts.contains(t.account_id.as_str());
-                    peer
-                }
-            } else {
-                if !a.on_budget() {
-                    continue;
-                }
-                &t.account_id
-            };
-            if !include(budget_id) {
-                continue;
-            }
+            let Some(side) = scope.side(t) else { continue };
             // Starting balances initialize the ledger rather than period cash flow.
-            let flow: i64 = if ledger::starting_balance(t) { 0 } else if cats.is_empty() {
-                t.amount * direction
-            } else {
-                t.splits.iter().filter(|p| counts_under(&cats, ledger::classify(t, p, p.amount * direction)))
-                    .map(|p| p.amount * direction).sum()
-            };
+            let flow = scope.cash_flow(t, &side);
             if flow > 0 {
                 row.inflow += flow;
             } else {
                 row.outflow -= flow;
             }
             for part in &t.splits {
-                let amount = part.amount * direction;
                 let payee_name = ledger::split_payee(t, part);
-                let flow = ledger::classify(t, part, amount);
-                if !counts_under(&cats, flow) { continue; }
-                let category = match flow {
-                    // Taken out of investments to be assigned: whatever the category filter, as income would be.
-                    ledger::Flow::Income if investing => {
-                        row.invested -= amount;
+                let (category, amount) = match scope.part(t, &side, part) {
+                    spending::Part::Skipped => continue,
+                    spending::Part::Invested(amount) => {
+                        row.invested += amount;
                         continue;
                     }
-                    ledger::Flow::Income => {
+                    spending::Part::Income(amount) => {
                         row.income += amount;
                         *row.income_sources.entry(payee_name.to_owned()).or_default() += amount;
                         continue;
                     }
-                    ledger::Flow::Opening => continue,
-                    ledger::Flow::Uncategorized => ledger::UNCATEGORIZED_CATEGORY,
-                    ledger::Flow::Expense(category) => category,
+                    spending::Part::Spending { category, amount } => (category, amount),
                 };
-                if payment_categories.contains(category) { continue; }
-                // Filtered by category as spending is, and kept out of it, its drill-downs and its counts.
-                if investing {
-                    row.invested -= amount;
-                    continue;
-                }
-                contribution(t, ledger::saved_id(t), budget_id, part, category, -amount);
-                *row.categories.entry(category.to_owned()).or_default() -= amount;
-                row.spending -= amount;
+                *row.categories.entry(category.to_owned()).or_default() += amount;
+                row.spending += amount;
                 if amount != 0 {
                     let payee = payees.entry(payee_name.to_owned()).or_default();
-                    payee.amount -= amount;
-                    *payee.by_category.entry(category.to_owned()).or_default() -= amount;
+                    payee.amount += amount;
+                    *payee.by_category.entry(category.to_owned()).or_default() += amount;
                     let parent = ledger::saved_id(t).to_owned();
                     payee_transactions.entry(payee_name.to_owned()).or_default().insert(parent.clone());
                     spending_transactions.insert(parent);
-                    *days.entry(t.date.clone()).or_default() -= amount;
+                    *days.entry(t.date.clone()).or_default() += amount;
                 }
             }
         }
         // Accounts opted out of net worth still report their balances, but not as assets or debt.
         // What an account owes on margin is debt, and its balance without that is what it holds.
+        let short = short_at(&month);
         let counted = || {
             balances
                 .iter()
                 .filter(|(id, _)| accounts.get(id.as_str()).is_some_and(|a| a.in_net_worth()))
-                .map(|(id, n)| *n + row.margin.get(id).copied().unwrap_or(0))
+                .map(|(id, n)| (*n + row.margin.get(id).copied().unwrap_or(0), short.contains(id)))
         };
         let borrowed: i64 = row.margin.values().sum();
-        row.assets = counted().filter(|n| *n > 0).sum();
-        row.debt = borrowed - counted().filter(|n| *n < 0).sum::<i64>();
+        row.assets = counted().filter(|(n, short)| *n > 0 || (*n < 0 && *short)).map(|(n, _)| n).sum();
+        row.debt = borrowed - counted().filter(|(n, short)| *n < 0 && !short).map(|(n, _)| n).sum::<i64>();
         row.net_worth = row.assets - row.debt;
         row.accounts = balances.clone();
         row.net_income = row.income - row.spending;
@@ -352,13 +394,14 @@ fn calculate_with(b: &Budget, f: &Filter, mut contribution: impl FnMut(&Transact
     let (age_of_money, age_of_money_by_month) = cash_age_history(b, &entries, &accounts, &range, &f.to);
     for (payee, total) in &mut payees {
         total.count = payee_transactions.get(payee).map_or(0, |ids| ids.len() as i64);
+        total.average = figures::round_div(total.amount, total.count.max(1));
         // The most spent, the first by id when two tie.
         total.category = total.by_category.iter().filter(|(_, n)| **n > 0).fold(None::<(&String, i64)>, |best, (id, n)| match best {
             Some((_, most)) if most >= *n => best,
             _ => Some((id, *n)),
         }).map(|(id, _)| id.clone());
     }
-    Ok(Report {
+    let mut report = Report {
         months,
         categories: total,
         income_sources: sources,
@@ -372,7 +415,11 @@ fn calculate_with(b: &Budget, f: &Filter, mut contribution: impl FnMut(&Transact
         opening_accounts,
         opening_margin,
         age_of_money_by_month,
-    })
+        figures: figures::Figures::default(),
+        opening_short,
+    };
+    figures::fill(b, &mut report, today);
+    Ok(report)
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -403,6 +450,67 @@ pub struct ForecastEvent {
     pub needs_category: bool,
     /// What Reports count of it as income: its parts to Unassigned from outside the budget.
     pub income: i64,
+    /// `spending`'s parts in categories, each split in its own (`category_id` is the first's).
+    #[serde(skip)]
+    pub(crate) by_category: Vec<(String, i64)>,
+    /// For a scheduled payment already due: its original due date (the earliest, for several),
+    /// while `date` is the first future day the forecast counts it on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub due_date: Option<String>,
+    /// How many unentered occurrences it stands for, when more than one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub count: Option<usize>,
+}
+
+/// Unentered money already due: a schedule's occurrences or a planned loan's installments on or
+/// before today, grouped.
+#[derive(Serialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DueNow {
+    /// "schedule" or "loan".
+    pub kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schedule_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub loan_account_id: Option<String>,
+    pub payee: String,
+    /// The budget account it moves money in or out of; empty for a loan without a source.
+    pub account_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub category_id: Option<String>,
+    /// Signed for `account_id`: all of the occurrences together.
+    pub amount: i64,
+    /// The first and last original due dates, and how many.
+    pub due_date: String,
+    pub latest: String,
+    pub count: usize,
+    /// The first future day the forecast counts it on, when the forecast reaches it. Scheduled
+    /// income already due is listed but never counted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub date: Option<String>,
+}
+
+/// A plan's own one-line schedule leg as posting enters it: `enters` of the template's
+/// `magnitude` (the residual after a part payment). Any other leg is entered whole.
+fn entering(t: &Transaction, enters: i64, magnitude: i64) -> Transaction {
+    let mut t = t.clone();
+    if enters != magnitude && t.splits.len() <= 1 && t.amount.saturating_abs() == magnitude {
+        let sign = t.amount.signum();
+        t.amount = sign * enters;
+        for s in &mut t.splits {
+            s.amount = sign * enters;
+        }
+    }
+    t
+}
+/// `t` with every amount `n` times over: several unentered occurrences as one.
+fn times(t: &Transaction, n: i64) -> Option<Transaction> {
+    let mut t = t.clone();
+    t.amount = t.amount.checked_mul(n)?;
+    for s in &mut t.splits {
+        s.amount = s.amount.checked_mul(n)?;
+    }
+    Some(t)
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -412,12 +520,24 @@ pub struct Forecast {
     /// Balances after every forecast event, calculated once for all native clients.
     pub closing_balances: BTreeMap<String, i64>,
     /// Money in and out of budget accounts after today, through the last day asked for:
-    /// transactions already entered for later dates, and scheduled ones. In date order.
+    /// transactions already entered for later dates, and scheduled ones. In date order. A
+    /// scheduled payment already due and not entered is here once, on the first future day, with
+    /// its original due date (B02).
     pub events: Vec<ForecastEvent>,
+    /// What is due today or overdue and not entered, for the chosen accounts: each schedule's and
+    /// each planned loan's, grouped, with whether the line counts it on the first future day.
+    pub due_now: Vec<DueNow>,
+    /// A planned loan couldn't be projected, so its payments are missing.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub incomplete: bool,
     /// Average monthly spending in the three full months before this one.
     pub recent_spending: i64,
     /// What the forecast assumes beyond these events, for the accounts asked for (ahead.rs).
     pub ahead: crate::ahead::Ahead,
+    /// The accounts' opening, daily balances, lowest point, month ends and Coming up's running
+    /// balance (figures.rs `ForecastFigures`), beside these fields in JSON.
+    #[serde(flatten)]
+    pub figures: figures::ForecastFigures,
 }
 #[derive(Default)]
 struct ForecastWork {
@@ -445,6 +565,13 @@ pub fn forecast(b: &Budget, today: &str, through: &str) -> Result<Forecast, Stri
     forecast_for_accounts(b, today, through, &[])
 }
 pub fn forecast_for_accounts(b: &Budget, today: &str, through: &str, account_ids: &[String]) -> Result<Forecast, String> {
+    project(b, today, through, account_ids, None)
+}
+
+/// The calendar consumes the same occurrences as the cash graph, before
+/// projection into account events loses the identity of transfers and splits.
+pub(crate) fn project(b: &Budget, today: &str, through: &str, account_ids: &[String],
+    mut scheduled: Option<&mut Vec<Transaction>>) -> Result<Forecast, String> {
     validate(b)?;
     let day = |s: &str| {
         if !valid_date(s) { return Err(t!("Choose valid dates.")); }
@@ -473,8 +600,16 @@ pub fn forecast_for_accounts(b: &Budget, today: &str, through: &str, account_ids
     let mut work = ForecastWork { absolute_total: balances.values().map(|n| i128::from(*n).abs()).sum(), ..Default::default() };
     if work.absolute_total > i128::from(MAX_SAFE_TOTAL) { return Err(t!("Forecast balances exceed the safe numeric range.")); }
     // One event for each budget account the money moves in or out of.
-    let push =
-        |events: &mut Vec<ForecastEvent>, work: &mut ForecastWork, t: &Transaction, date: &str, schedule: Option<&str>| -> Result<(), String> {
+    // Complete the last month for income and bill coverage. A known paycheck
+    // later in that month must offset an earlier estimated payday even when
+    // the requested graph ends between the two dates.
+    let coverage_end = crate::calendar::month_end(end).to_string();
+    let ids: HashSet<String> = balances.keys().filter(|id| account_ids.is_empty() || account_ids.contains(id)).cloned().collect();
+    let mut bills_by_month = HashMap::<String, HashMap<String, i64>>::new();
+    let mut income_by_month = HashMap::<String, i64>::new();
+    let mut push =
+        |events: &mut Vec<ForecastEvent>, work: &mut ForecastWork, t: &Transaction, date: &str, schedule: Option<&str>,
+         due: Option<(&str, usize)>| -> Result<(), String> {
             let category = t.splits.iter().find_map(|s| s.category_id.clone());
             // Each side with the sign its account sees: the other side of a transfer sees it reversed.
             let sides = [
@@ -507,12 +642,35 @@ pub fn forecast_for_accounts(b: &Budget, today: &str, through: &str, account_ids
                         _ => 0,
                     }).sum()
                 };
+                let by_category = if !crosses || invested { vec![] } else {
+                    t.splits.iter().filter_map(|p| match ledger::classify(t, p, p.amount * direction) {
+                        ledger::Flow::Expense(c) if !payment_categories.contains(c) => Some((c.to_owned(), -p.amount * direction)),
+                        _ => None,
+                    }).collect()
+                };
                 let income = if !crosses || invested { 0 } else {
                     t.splits.iter().map(|p| match ledger::classify(t, p, p.amount * direction) {
                         ledger::Flow::Income => p.amount * direction,
                         _ => 0,
                     }).sum()
                 };
+                // Reports already include all entered income in today's month.
+                if income != 0 && ids.contains(account) && (schedule.is_some() || date[..7] != today[..7]) {
+                    let v = income_by_month.entry(date[..7].to_owned()).or_default();
+                    *v = v.checked_add(income).ok_or_else(|| t!("Forecast totals exceed the safe numeric range."))?;
+                }
+                // Include later payments and refunds when deciding what is still due.
+                // Current-month entered activity is already in Reports. The separate
+                // overdue accumulator uses the original due month, not tomorrow's date.
+                if due.is_none() && ids.contains(account) && !by_category.is_empty()
+                    && (schedule.is_some() || date[..7] != today[..7]) {
+                    let month = bills_by_month.entry(date[..7].to_owned()).or_default();
+                    for (id, amount) in &by_category {
+                        let total = month.entry(id.clone()).or_default();
+                        *total = total.checked_add(*amount).ok_or_else(|| t!("Forecast totals exceed the safe numeric range."))?;
+                    }
+                }
+                if date > through { continue; }
                 work.event(amount)?;
                 events.push(ForecastEvent {
                     date: date.into(),
@@ -526,14 +684,26 @@ pub fn forecast_for_accounts(b: &Budget, today: &str, through: &str, account_ids
                     spending,
                     needs_category: crosses && t.splits.iter().any(|p| ledger::needs_category(b, t, p)),
                     income,
+                    by_category,
+                    due_date: due.map(|(d, _)| d.to_owned()),
+                    count: due.map(|(_, n)| n).filter(|n| *n > 1),
                 });
             }
             Ok(())
         };
+    let whole = b.accounts.iter().filter(|a| a.on_budget() && !a.archived).all(|a| ids.contains(&a.id));
+    let tomorrow = start.succ_opt().ok_or_else(|| t!("Invalid date"))?.to_string();
+    let counted = tomorrow.as_str() <= through;
+    let mut due_now = vec![];
+    let mut overdue_this_month = HashMap::<String, i64>::new();
     let mut events = vec![];
-    for t in entries.iter().filter(|t| t.date.as_str() > today && t.date.as_str() <= through) {
-        push(&mut events, &mut work, t, &t.date, None)?;
+    for t in entries.iter().filter(|t| t.date.as_str() > today && t.date <= coverage_end) {
+        push(&mut events, &mut work, t, &t.date, None, None)?;
     }
+    // Planned loans: what entered and scheduled payments leave of each installment, and what a
+    // plan's own schedule enters for each occurrence (funding.rs).
+    let loan = crate::funding::loan_forecast(b, today, through);
+    let posted: HashSet<(&str, &str)> = schedules::posted_occurrences(b).collect();
     for s in schedules::read(b)?.into_iter().filter(|s| !s.paused) {
         // A scheduled split with transfers moves money in legs, like an entered one.
         let one = Budget {
@@ -547,8 +717,13 @@ pub fn forecast_for_accounts(b: &Budget, today: &str, through: &str, account_ids
             .collect();
         let mut next_date = s.next_date.clone();
         let mut count = 0;
+        let magnitude = s.transaction.amount.saturating_abs();
+        // Unentered occurrences already due: (earliest, latest, how many, what they enter, and
+        // whether each enters the whole template).
+        let mut current_due = 0_i64;
+        let mut overdue: Option<(String, String, usize, i64, bool)> = None;
         while let Some(due) = next_date {
-            if due.as_str() > through {
+            if due > coverage_end {
                 break;
             }
             count += 1;
@@ -556,14 +731,130 @@ pub fn forecast_for_accounts(b: &Budget, today: &str, through: &str, account_ids
             if count > 10_000 {
                 return Err(t!("A schedule repeats too often to forecast."));
             }
-            if due.as_str() > today {
-                for leg in &legs {
-                    push(&mut events, &mut work, leg, &due, Some(&s.id))?;
+            // A plan's own schedule enters what payments leave of the occurrence, as posting
+            // does; nothing once they cover it. Any other occurrence is the template.
+            let enters = loan.posts.get(&(s.id.clone(), due.clone())).copied();
+            let enters_whole = enters.is_none_or(|n| n == magnitude);
+            let enters = enters.unwrap_or(magnitude);
+            if posted.contains(&(s.id.as_str(), due.as_str())) {
+                // Entered already, before the schedule moved on: the entry is the cash flow.
+            } else if !enters_whole && enters == 0 {
+                // Covered already: nothing more to enter.
+            } else if due.as_str() > today {
+                if let Some(rows) = scheduled.as_deref_mut().filter(|_| due.as_str() <= through) {
+                    rows.push(entering(&schedules::occurrence(&s, &due, &due), enters, magnitude));
                 }
+                for leg in &legs {
+                    let leg = entering(leg, enters, magnitude);
+                    push(&mut events, &mut work, &leg, &due, Some(&s.id), None)?;
+                }
+            } else {
+                if due.get(..7) == today.get(..7) {
+                    current_due = current_due.checked_add(enters)
+                        .ok_or_else(|| t!("Forecast totals exceed the safe numeric range."))?;
+                }
+                overdue = Some(match overdue {
+                    Some((earliest, _, n, total, whole)) => (earliest, due.clone(), n + 1, total.saturating_add(enters), whole && enters_whole),
+                    None => (due.clone(), due.clone(), 1, enters, enters_whole),
+                });
             }
             next_date = schedules::next(&due, &s.anchor_date, &s.frequency)?;
         }
+        // Still owed: an outflow counts once, on the first future day, never before today's
+        // actual balance; income already due is listed but not counted (B02).
+        if let Some((earliest, latest, n, total, whole)) = overdue {
+            let template = &s.transaction;
+            // Either register can own the transfer. An overdue credit on a card
+            // still draws from checking. Money that comes in overall is income, even when part of
+            // it moves on to another account: listed, never counted before it arrives.
+            let (mut net, mut leaves) = (0i128, false);
+            for (_, amount, _) in legs.iter().flat_map(ledger::postings).filter(|(id, ..)| on_budget(id)) {
+                net += i128::from(amount);
+                leaves |= amount < 0;
+            }
+            let count_it = counted && leaves && net <= 0;
+            if count_it {
+                if let Some(rows) = scheduled.as_deref_mut() {
+                    let occurrence = schedules::occurrence(&s, &earliest, &tomorrow);
+                    rows.push(if whole {
+                        times(&occurrence, n as i64).ok_or_else(|| t!("Forecast totals exceed the safe numeric range."))?
+                    } else { entering(&occurrence, total, magnitude) });
+                }
+                for leg in &legs {
+                    let leg = if whole {
+                        times(leg, n as i64).ok_or_else(|| t!("Forecast totals exceed the safe numeric range."))?
+                    } else {
+                        entering(leg, total, magnitude)
+                    };
+                    let start = events.len();
+                    push(&mut events, &mut work, &leg, &tomorrow, Some(&s.id), Some((&earliest, n)))?;
+                    // One cash event can cover several months. Only this month's occurrences
+                    // offset this month's bill. Whole templates scale by count, partial loan
+                    // payments have one line and scale by their actual remaining amounts.
+                    if total > 0 && current_due > 0 {
+                        for event in &events[start..] {
+                            if !ids.contains(&event.account_id) { continue; }
+                            for (id, amount) in &event.by_category {
+                                let part = i128::from(*amount) * i128::from(current_due) / i128::from(total);
+                                *overdue_this_month.entry(id.clone()).or_default() += part as i64;
+                            }
+                        }
+                    }
+                }
+            }
+            // Show the parent once when selected, otherwise aggregate its selected
+            // transfer legs by receiving account (including repeated split peers).
+            let mut selected = BTreeMap::<&str, i64>::new();
+            if ids.contains(&template.account_id) {
+                selected.insert(&template.account_id, template.amount);
+            } else {
+                for leg in &legs {
+                    if let Some(peer) = leg.transfer_account_id.as_deref().filter(|id| ids.contains(*id)) {
+                        *selected.entry(peer).or_default() -= leg.amount;
+                    }
+                }
+            }
+            for (account_id, amount) in selected {
+                let amount = if whole {
+                    amount.checked_mul(n as i64).ok_or_else(|| t!("Forecast totals exceed the safe numeric range."))?
+                } else { total * amount.signum() };
+                due_now.push(DueNow {
+                    kind: "schedule",
+                    schedule_id: Some(s.id.clone()),
+                    loan_account_id: None,
+                    payee: template.payee.clone(),
+                    account_id: account_id.to_owned(),
+                    category_id: (account_id == template.account_id)
+                        .then(|| template.splits.iter().find_map(|p| p.category_id.clone())).flatten(),
+                    amount,
+                    due_date: earliest.clone(),
+                    latest: latest.clone(),
+                    count: n,
+                    date: count_it.then(|| tomorrow.clone()),
+                });
+            }
+        }
     }
+    let incomplete = loan.incomplete;
+    let loans: Vec<_> = loan.payments.into_iter()
+        .filter(|p| p.source_account_id.as_ref().map_or(whole, |a| ids.contains(a)))
+        .collect();
+    for p in loans.iter().filter(|p| p.due_date.as_str() <= today) {
+        due_now.push(DueNow {
+            kind: "loan",
+            schedule_id: None,
+            loan_account_id: Some(p.loan_account_id.clone()),
+            payee: b.accounts.iter().find(|a| a.id == p.loan_account_id).map(|a| a.name.clone()).unwrap_or_default(),
+            account_id: p.source_account_id.clone().unwrap_or_default(),
+            category_id: p.category_id.clone(),
+            amount: -p.amount,
+            due_date: p.due_date.clone(),
+            latest: p.latest.clone(),
+            count: p.count,
+            date: (p.date.as_str() <= through).then(|| p.date.clone()),
+        });
+    }
+    due_now.sort_by(|a, b| (&a.due_date, a.kind, &a.schedule_id, &a.loan_account_id).cmp(&(&b.due_date, b.kind, &b.schedule_id, &b.loan_account_id)));
     events.sort_by(|a, b| a.date.cmp(&b.date).then(b.amount.cmp(&a.amount)));
     let month = start.with_day(1).ok_or_else(|| t!("Invalid date"))?;
     let shift = |n: u32| {
@@ -582,14 +873,17 @@ pub fn forecast_for_accounts(b: &Budget, today: &str, through: &str, account_ids
             category_ids: vec![],
         },
     )?;
-    let ids: HashSet<String> = balances.keys().filter(|id| account_ids.is_empty() || account_ids.contains(id)).cloned().collect();
     let ahead = crate::ahead::ahead(b, &crate::ahead::Known {
         today: start,
         through: end,
         ids: &ids,
         events: &events,
+        overdue_this_month: &overdue_this_month,
+        income_by_month: &income_by_month,
+        bills_by_month: &bills_by_month,
         months: &recent.months,
         entries: &entries,
+        loans: &loans,
     })?;
     let mut closing_balances = balances.clone();
     for event in &events {
@@ -598,12 +892,16 @@ pub fn forecast_for_accounts(b: &Budget, today: &str, through: &str, account_ids
             *balance = balance.checked_add(event.amount).ok_or_else(|| t!("Forecast balance exceeds the supported range."))?;
         }
     }
+    let figures = figures::forecast(&balances, &ids, &events, &ahead, start, end);
     Ok(Forecast {
         balances,
         closing_balances,
         events,
+        due_now,
+        incomplete,
         recent_spending: recent.months[..3].iter().map(|m| m.spending).sum::<i64>() / 3,
         ahead,
+        figures,
     })
 }
 #[cfg(test)]
@@ -727,14 +1025,7 @@ pub fn csv(budget: &Budget, report: &Report) -> Result<String, String> {
         "Net worth",
     ])
     .map_err(|e| e.to_string())?;
-    let money = |n: i64| {
-        format!(
-            "{}{}.{:02}",
-            if n < 0 { "-" } else { "" },
-            n.abs() / 100,
-            n.abs() % 100
-        )
-    };
+    let money = crate::domain::decimal;
     for m in &report.months {
         w.write_record([
             m.month.clone(),
@@ -996,6 +1287,32 @@ mod tests {
         f.account_ids = vec!["card".into()];
         assert!(details(&b, &f, "category", "food").unwrap().is_empty());
         assert!(details(&b, &f, "unsupported", "food").is_err());
+    }
+    #[test]
+    fn a_drill_lists_its_lines_newest_first_as_the_register_does() {
+        let mut b = sample();
+        for (id, date, added) in [("b", "2026-10-15", None), ("a", "2026-10-15", None), ("late", "2026-10-15", Some("2026-10-15T09:00:00Z")),
+            ("early", "2026-10-15", Some("2026-10-15T08:00:00Z")), ("first", "2026-10-02", Some("2026-10-20T00:00:00Z"))] {
+            let mut t = purchase();
+            (t.id, t.date, t.account_id) = (id.into(), date.into(), "cash".into());
+            if let Some(at) = added {
+                t.extra.insert("createdAt".into(), serde_json::json!(at));
+            }
+            b.transactions.push(t);
+        }
+        let mut split = purchase();
+        (split.id, split.date, split.account_id, split.amount) = ("split".into(), "2026-10-20".into(), "cash".into(), -3_000);
+        split.splits = serde_json::from_value(serde_json::json!([
+            {"categoryId": "food", "amount": -1_000, "memo": "one"}, {"categoryId": "food", "amount": -2_000, "memo": "two"}
+        ])).unwrap();
+        b.transactions.push(split);
+        let keys = |items: &[Contribution]| items.iter().map(|c| c.line_key.clone()).collect::<Vec<_>>();
+        // By date, then when each was added (one without a time is older), then by id, newest first;
+        // a split's lines in the reverse of the report's order.
+        let drilled = drill(&b, &october(&[]), "category", "food", None).unwrap();
+        assert_eq!(keys(&drilled.items), ["split:1", "split:0", "late:0", "early:0", "b:0", "a:0", "first:0"]);
+        // The lines themselves stay in the report's order.
+        assert_eq!(keys(&details(&b, &october(&[]), "category", "food").unwrap()), ["first:0", "a:0", "b:0", "early:0", "late:0", "split:0", "split:1"]);
     }
     #[test]
     fn drilldown_tracking_origin_uses_budget_side_amount_and_account() {
@@ -1595,6 +1912,22 @@ mod tests {
         assert_eq!(f.events[1].category_id.as_deref(), Some("food"));
         assert_eq!(f.recent_spending, 0);
         assert!(forecast(&b, "2026-10-16", "2026-10-01").is_err());
+    }
+    #[test]
+    fn an_overdue_paycheck_that_moves_part_to_savings_has_not_arrived() {
+        let b: Budget = serde_json::from_value(serde_json::json!({"schemaVersion":2,"name":"B","currency":"USD",
+            "accounts":[{"id":"cash","name":"Checking","kind":"cash","openingBalance":100000,"archived":false},
+                {"id":"savings","name":"Savings","kind":"cash","openingBalance":0,"archived":false}],
+            "categories":[],"transactions":[],"assignments":[],
+            "schedules":[{"id":"pay","nextDate":"2026-10-15","anchorDate":"2026-10-15","frequency":"monthly",
+                "transaction":{"id":"pay-t","date":"2026-10-15","accountId":"cash","payee":"Work","memo":"","amount":900000,"status":"uncleared",
+                    "splits":[{"categoryId":null,"amount":1000000},{"categoryId":null,"amount":-100000,"transferAccountId":"savings","transferStatus":"uncleared"}],
+                    "transferAccountId":null,"transferStatus":null}}]})).unwrap();
+        crate::domain::validate(&b).unwrap();
+        let f = forecast(&b, "2026-10-20", "2026-10-31").unwrap();
+        assert!(f.events.is_empty(), "{:?}", f.events.iter().map(|e| e.amount).collect::<Vec<_>>());
+        assert_eq!(f.due_now.len(), 1);
+        assert_eq!(f.due_now[0].date, None, "listed, not counted");
     }
     #[test]
     fn forecast_events_count_spending_as_reports_do_so_none_counts_twice() {

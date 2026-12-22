@@ -414,8 +414,40 @@ fn take<'a>(open: &mut HashMap<Key<'a>, VecDeque<usize>>, used: &mut [bool], key
     None
 }
 
-/// A new budget from YNAB's export files. `order` is "ymd", "dmy" or "mdy" when the user
-/// chose one; `fallback_currency` applies when the amounts carry no recognizable symbol.
+/// The display formats a budget made from an import (YNAB's files or its export) takes from the
+/// open budget, `like` (`{currency, numberFormat?, dateFormat?}` as that budget has them): its date
+/// format, and its number format whole for the same `currency`. In another currency only its
+/// separators carry over, and its choice to hide the currency; the symbol's place is otherwise left
+/// out, which every app reads as that currency's usual one. A field left out of the reply is left
+/// as the import made it (`import_formats`).
+pub fn formats_like(currency: &str, like: &Value) -> Map<String, Value> {
+    let mut out = Map::new();
+    if let Some(format) = like.get("numberFormat").and_then(Value::as_object) {
+        let same = like.get("currency").and_then(Value::as_str) == Some(currency);
+        let kept: Map<String, Value> = if same {
+            format.clone()
+        } else {
+            let mut kept: Map<String, Value> = ["decimal", "group"].iter()
+                .filter_map(|key| format.get(*key).filter(|v| v.is_string()).map(|v| ((*key).to_owned(), v.clone())))
+                .collect();
+            if format.get("symbol").and_then(Value::as_str) == Some("none") {
+                kept.insert("symbol".into(), json!("none"));
+            }
+            kept
+        };
+        if !kept.is_empty() {
+            out.insert("numberFormat".into(), Value::Object(kept));
+        }
+    }
+    if let Some(date) = like.get("dateFormat").filter(|d| d.is_string()) {
+        out.insert("dateFormat".into(), date.clone());
+    }
+    out
+}
+
+/// A new budget from YNAB's export files, at `NEW_BUDGET_SCHEMA` (Request 35). `order` is "ymd",
+/// "dmy" or "mdy" when the user chose one; `fallback_currency` applies when the amounts carry no
+/// recognizable symbol.
 pub fn import_files(files: &[ExportFile], order: Option<&str>, fallback_currency: &str) -> Result<Budget, String> {
     let tables = tables(files)?;
     let register = tables
@@ -766,7 +798,7 @@ pub fn import_files(files: &[ExportFile], order: Option<&str>, fallback_currency
         .or_else(|| plan_name(&register.name))
         .unwrap_or_else(|| t!("Imported from YNAB"));
     let mut b = Budget {
-        schema_version: SCHEMA_VERSION,
+        schema_version: crate::domain::NEW_BUDGET_SCHEMA,
         name,
         currency,
         accounts,
@@ -1341,5 +1373,20 @@ mod tests {
         assert!(import(&REGISTER.replace("$1,234.56", "KD 1.234"), PLAN).unwrap_err().contains("two decimal places"));
         // Only one of the two files.
         assert!(import_files(&[file("Register.csv", REGISTER)], None, "SAR").unwrap_err().contains("Plan file is missing"));
+    }
+
+    #[test]
+    fn an_import_keeps_the_open_budgets_formats_and_its_currencys_own_symbol_place() {
+        let like = json!({"currency": "EUR", "numberFormat": {"decimal": ",", "group": ".", "symbol": "after"}, "dateFormat": "dmy"});
+        // The same currency: the number format whole.
+        assert_eq!(Value::Object(formats_like("EUR", &like)), json!({"numberFormat": {"decimal": ",", "group": ".", "symbol": "after"}, "dateFormat": "dmy"}));
+        // Another: the separators, and the symbol where that currency usually has it (left out).
+        assert_eq!(Value::Object(formats_like("USD", &like)), json!({"numberFormat": {"decimal": ",", "group": "."}, "dateFormat": "dmy"}));
+        // A hidden currency stays hidden.
+        let hidden = json!({"currency": "EUR", "numberFormat": {"symbol": "none"}});
+        assert_eq!(Value::Object(formats_like("USD", &hidden)), json!({"numberFormat": {"symbol": "none"}}));
+        // Nothing to take: nothing changes.
+        assert!(formats_like("USD", &json!({"currency": "EUR", "numberFormat": {"symbol": "before"}})).is_empty());
+        assert!(formats_like("USD", &json!({})).is_empty());
     }
 }

@@ -26,6 +26,10 @@ class InvestmentsTest {
     private fun account(id: String, kind: String, type: String? = null, archived: Boolean = false) =
         JSONObject().put("id", id).put("name", id).put("kind", kind).put("openingBalance", 0).put("archived", archived).apply { type?.let { put("accountType", it) } }
 
+    /** The accounts' types as the engine reads them (accountView): an untyped tracking account worth nothing is Other asset. */
+    private fun viewOf(budget: JSONObject) = testAccountView(budget.getJSONArray("accounts").let { list -> (0 until list.length()).map(list::getJSONObject) }
+        .associate { it.getString("id") to it.optString("accountType").ifEmpty { "otherAsset" } })
+
     private fun budget() = JSONObject().put("schemaVersion", 2).put("name", "Test").put("currency", "USD")
         .put("accounts", JSONArray().put(account("cash", "cash", "checking")).put(account("broker", "tracking", "investment")).put(account("pension", "tracking", "retirement"))
             .put(account("house", "tracking", "property")).put(account("car loan", "tracking", "autoLoan")).put(account("old", "tracking", "investment", archived = true)))
@@ -37,15 +41,10 @@ class InvestmentsTest {
             .put(JSONObject(change("deposit", "2026-10-05", 100000, "change").toString()).apply { remove("investment") }))
         .put(Investments.KEY, JSONArray().put(held()))
 
-    @Test fun anAccountsHoldingsGainAndStartAreReadFromTheBudget() {
+    @Test fun anAccountsHoldingsAreReadFromTheBudget() {
         val b = budget()
         assertEquals("U1234567", Investments.of(b, "broker")?.optString("sourceAccount"))
         assertNull(Investments.of(b, "pension"))
-        // The starting value and a deposit aren't gains; the two months' changes are.
-        assertEquals(279250L, Investments.gain(b, "broker"))
-        assertNull("No market change yet", Investments.gain(b, "pension"))
-        assertEquals("2026-09-30", Investments.since(held()))
-        assertNull(Investments.since(JSONObject().put("values", JSONArray())))
     }
 
     @Test fun pricesAreStaleOnceTheyArePastAWeekend() {
@@ -71,7 +70,7 @@ class InvestmentsTest {
 
     @Test fun onlyOpenTrackingAssetsWithoutABrokerCanTakeOne() {
         // Not the cash account, the one already filled, a loan, or a closed account.
-        assertEquals(listOf("pension", "house"), Investments.targets(budget()).map { it.optString("id") })
+        assertEquals(listOf("pension", "house"), budget().let { Investments.targets(it, viewOf(it)) }.map { it.optString("id") })
     }
 
     @Test fun theDailySyncRunsOnceADayForABudgetInteractiveBrokersFills() {
@@ -91,7 +90,7 @@ class InvestmentsTest {
 
     @Test fun onlyAnOpenInvestmentAccountNoBrokerFillsIsAskedAbout() {
         val b = budget().apply { getJSONArray("accounts").put(account("brokerage", "tracking", "investment")) }
-        fun asked(id: String) = Investments.promptable(b.getJSONArray("accounts").let { list -> (0 until list.length()).map { list.getJSONObject(it) }.first { it.optString("id") == id } }, b)
+        fun asked(id: String) = Investments.promptable(b.getJSONArray("accounts").let { list -> (0 until list.length()).map { list.getJSONObject(it) }.first { it.optString("id") == id } }, b, viewOf(b))
         assertTrue(asked("brokerage"))
         // Not the one already filled, a closed one, a pension, a house or a cash account.
         assertEquals(listOf(false, false, false, false, false), listOf("broker", "old", "pension", "house", "cash").map(::asked))
@@ -166,55 +165,13 @@ class InvestmentsTest {
         assertEquals(0, Investments.fresh(null))
     }
 
-    /** As `BudgetRepository.edit` runs a transform: on a shallow copy, sending what changed. */
-    private fun edited(base: JSONObject, transform: (JSONObject) -> Unit): Pair<JSONObject, JSONObject> {
-        val copy = base.shallowCopy()
-        transform(copy)
-        val patch = budgetPatch(base, copy)
-        return patch to applyBudgetPatch(base, patch)
-    }
-
-    @Test fun editsElsewhereLeaveHoldingsAndTheirTransactionsAsTheyWere() {
-        val base = budget()
-        // Renaming an account says nothing of the holdings: they stay the same objects.
-        val (patch, after) = edited(base) { it.upsertRecord("accounts", JSONObject().put("id", "pension").put("name", "Pension fund")) }
-        assertFalse(patch.has("extras"))
-        assertSame(base.get(Investments.KEY), after.get(Investments.KEY))
-        assertEquals(279250L, Investments.gain(after, "broker"))
-        // Editing a market change's memo keeps what marks it, so the gain still counts it.
-        val (memo, noted) = edited(base) { it.upsertRecord("transactions", JSONObject().put("id", "investment-change:broker:2026-10").put("memo", "Noted")) }
-        val sent = memo.getJSONObject("transactions").getJSONArray("upsert").getJSONObject(0)
-        assertEquals("change", sent.optString("investment"))
-        assertEquals("Noted", sent.optString("memo"))
-        assertEquals(279250L, Investments.gain(noted, "broker"))
-        // Fields this app doesn't know come through with the entry.
-        assertTrue(Investments.of(noted, "broker")!!.getJSONObject("futureField").getBoolean("kept"))
-    }
-
-    @Test fun unlinkingTakesOnlyThatAccountsHoldingsAndKeepsItsHistory() {
-        val two = budget().apply { put(Investments.KEY, JSONArray().put(held()).put(held("pension", "U7654321"))) }
-        val (patch, after) = edited(two) { Investments.unlink(it, "broker") }
-        val kept = patch.getJSONObject("extras").getJSONObject("set").getJSONArray(Investments.KEY)
-        assertEquals(1, kept.length())
-        assertEquals("pension", kept.getJSONObject(0).optString("accountId"))
-        assertNull(Investments.of(after, "broker"))
-        assertNotNull(Investments.of(after, "pension"))
-        assertEquals("Its transactions stay, so its balance does", two.getJSONArray("transactions").length(), after.getJSONArray("transactions").length())
-        // The last one takes the list away rather than leaving it empty, as the engine does.
-        val (last, none) = edited(after) { Investments.unlink(it, "pension") }
-        assertEquals(Investments.KEY, last.getJSONObject("extras").getJSONArray("delete").getString(0))
-        assertFalse(none.has(Investments.KEY))
-        // Unlinking an account that has none changes nothing.
-        assertEquals(0, edited(none) { Investments.unlink(it, "broker") }.first.length())
-    }
-
     @Test fun theInvestmentsPageListsWhatCanHoldInvestmentsAndWhatSomethingFills() {
         val b = budget().apply {
             getJSONArray("accounts").put(account("untyped", "tracking")).put(account("savings", "cash", "savings"))
             // A cash account something fills is listed too, so it can be unlinked.
             put(Investments.KEY, JSONArray().put(held()).put(held("savings").put("source", "manual")))
         }
-        assertEquals(listOf("broker", "pension", "untyped", "savings"), Investments.rows(b).map { it.optString("id") })
+        assertEquals(listOf("broker", "pension", "untyped", "savings"), Investments.rows(b, viewOf(b)).map { it.optString("id") })
         assertEquals("Interactive Brokers", Investments.sourceName(held()))
         assertEquals(listOf("Bank connection", "Positions file", "Value you type in"),
             listOf("simplefin", "file", "manual").map { Investments.sourceName(JSONObject().put("source", it)) })

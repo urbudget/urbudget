@@ -5,17 +5,20 @@ import kotlinx.coroutines.ensureActive
 import org.json.JSONObject
 import java.util.Locale
 
-/** Read-only presentation index, prepared on a worker once per published budget snapshot. */
+/**
+ * Read-only presentation index, prepared on a worker once per published budget snapshot. Which
+ * receipts match a search or filter is the shared matcher's (`register_query`); this scopes them to
+ * an account, orders them and keeps what drawing a row needs.
+ */
 internal class RegisterIndex private constructor(private val entries: List<Entry>) {
-    data class Side(val memo: String, val flag: String, val terms: List<String>)
+    data class Side(val memo: String, val flag: String)
 
     data class Entry(
         val transaction: JSONObject, val id: String, val date: String, val created: String,
         val payeeOrder: String, val amount: Long, val accountAmounts: Map<String, Long>,
         val status: String, val accountStatuses: Map<String, List<String>>, val approved: Boolean,
-        val categories: Set<String>, val searchFields: List<String>,
         val primary: Side, val receiving: Map<String, Side>,
-        /** Which lines need a category (desktop's uncategorized rule), by split index. */
+        /** Which lines need a category (the engine's `needsCategory`), by split index. */
         val needsCategory: Set<Int> = emptySet(),
         /** An expense that has had money back: what it spent and what came back (Reimbursements). */
         val back: Reimbursements.Back? = null,
@@ -30,49 +33,35 @@ internal class RegisterIndex private constructor(private val entries: List<Entry
         val account: String = "", val status: String = "", val category: String = "", val flag: String = "",
         val from: String = "", val through: String = "", val minimum: Long? = null, val maximum: Long? = null,
         val invalidAmount: Boolean = false, val search: String = "", val order: String = "newest",
+        /** With [category], which of its lines (SubcategoryChoice): all of them, the plain ones, or one child's, on a single line. */
+        val subcategory: String = "",
     )
 
     /** How many transactions wait for approval in an account (or all of them). */
     fun awaitingApproval(account: String = "") = entries.count { !it.approved && (account.isBlank() || account in it.accountAmounts) }
 
-    suspend fun matching(filter: Filter): List<Entry> {
+    /**
+     * The receipts in [members] (the shared matcher's, Request 57; null for every one) that this
+     * register's account shows, in [order].
+     */
+    suspend fun select(members: Set<String>?, account: String, order: String): List<Entry> {
         val context = currentCoroutineContext()
-        context.ensureActive()
-        if (filter.invalidAmount) return emptyList()
-        val found = ArrayList<Entry>()
-        val terms = filter.search.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+        val found = ArrayList<Entry>(minOf(members?.size ?: entries.size, entries.size))
         entries.forEachIndexed { index, row ->
-            if (index % 256 == 0) context.ensureActive()
-            if (filter.account.isNotEmpty() && filter.account !in row.accountAmounts) return@forEachIndexed
-            val statuses = if (filter.account.isBlank()) listOf(row.status) else row.accountStatuses[filter.account].orEmpty()
-            when (filter.status) {
-                "" -> Unit
-                "approval" -> if (row.approved) return@forEachIndexed
-                "notReconciled" -> if ("reconciled" in statuses) return@forEachIndexed
-                else -> if (filter.status !in statuses) return@forEachIndexed
-            }
-            if (filter.category.isNotEmpty() && filter.category !in row.categories) return@forEachIndexed
-            val side = row.side(filter.account)
-            when (filter.flag) {
-                "" -> Unit
-                "__any" -> if (side.flag.isEmpty()) return@forEachIndexed
-                "__none" -> if (side.flag.isNotEmpty()) return@forEachIndexed
-                else -> if (side.flag != filter.flag) return@forEachIndexed
-            }
-            if (filter.from.isNotBlank() && row.date < filter.from || filter.through.isNotBlank() && row.date > filter.through) return@forEachIndexed
-            // Amounts match by size, so a range finds outflows and inflows alike, as on the desktop.
-            val size = kotlin.math.abs(row.amountFor(filter.account))
-            if (filter.minimum != null && size < kotlin.math.abs(filter.minimum) || filter.maximum != null && size > kotlin.math.abs(filter.maximum)) return@forEachIndexed
-            // Every word must appear in some field.
-            if (terms.isNotEmpty() && terms.any { term ->
-                row.searchFields.none { it.contains(term, ignoreCase = true) } &&
-                    side.terms.none { it.contains(term, ignoreCase = true) }
-            }) return@forEachIndexed
-            found.add(row)
+            if (index % 1024 == 0) context.ensureActive()
+            if ((members == null || row.id in members) && (account.isEmpty() || account in row.accountAmounts)) found.add(row)
         }
-        val comparison = when (filter.order) {
+        return sorted(found, order, account)
+    }
+
+    /** The entry with [id], for a focused receipt; null when it's gone. */
+    fun entry(id: String): Entry? = entries.firstOrNull { it.id == id }
+
+    private suspend fun sorted(found: ArrayList<Entry>, order: String, account: String): List<Entry> {
+        val context = currentCoroutineContext()
+        val comparison = when (order) {
             "oldest" -> compareBy<Entry> { it.date }
-            "amount" -> compareBy { it.amountFor(filter.account) }
+            "amount" -> compareBy { it.amountFor(account) }
             "payee" -> compareBy { it.payeeOrder }
             else -> compareByDescending<Entry> { it.date }.thenByDescending { it.created }
         }
@@ -86,14 +75,19 @@ internal class RegisterIndex private constructor(private val entries: List<Entry
     }
 
     companion object {
-        /** [reimbursements]: what has come back for each expense in [budget], when it's been worked out already. */
-        suspend fun build(budget: JSONObject, reimbursements: Reimbursements = Reimbursements.of(budget)): RegisterIndex {
+        /** The day the register reads the Needs-a-category set through: every date, later ones too. */
+        const val NEEDS_ALL_DAYS = "9999-12-31"
+
+        /** A category and one of its subcategories (none: its plain lines) as a single key. */
+        fun pair(category: String, child: String?) = "$category\u0000${child.orEmpty()}"
+
+        /**
+         * [reimbursements]: the engine's money-back marks for [budget] (none when it hasn't been read).
+         * [needs]: the engine's Needs-a-category set for [budget] with no day limit ([NEEDS_ALL_DAYS]):
+         * what a line is doesn't wait for its date, as the desktop register says (none when unread).
+         */
+        suspend fun build(budget: JSONObject, reimbursements: Reimbursements = Reimbursements.None, needs: Uncategorized.Counts? = null): RegisterIndex {
             val context = currentCoroutineContext()
-            val accounts = budget.records("accounts").associate { it.indexText("id") to it.indexText("name") }
-            val categories = budget.records("categories").associate { it.indexText("id") to it.indexText("name") }
-            // What a line is doesn't wait for its date: spending dated later needs a category too (the
-            // counts wait until it has happened), as the engine and the desktop register say.
-            val uncategorized = Uncategorized(budget, "9999-12-31")
             val transactions = budget.optJSONArray("transactions")
             val entries = ArrayList<Entry>(transactions?.length() ?: 0)
             for (index in 0 until (transactions?.length() ?: 0)) {
@@ -105,41 +99,25 @@ internal class RegisterIndex private constructor(private val entries: List<Entry
                     transaction.indexText("transferAccountId").takeIf { !transaction.isNull("transferAccountId") && it.isNotBlank() }?.let(::add)
                     splits.forEach { part -> part.indexText("transferAccountId").takeIf { !part.isNull("transferAccountId") && it.isNotBlank() }?.let(::add) }
                 }
-                val needs = HashSet<Int>()
-                val tags = buildSet {
-                    splits.forEachIndexed { i, part ->
-                        // A category wins over a mark left from before it was given one.
-                        if (uncategorized.unassigned(transaction, part)) add("__rta")
-                        val category = part.indexText("categoryId").takeUnless { part.isNull("categoryId") || it.isBlank() }
-                        if (category != null) add(category)
-                        // "Uncategorized" means what desktop counts: money leaving the budget with no category.
-                        if (uncategorized.needs(transaction, part)) { add("__none"); needs.add(i) }
-                    }
-                }
                 val amount = transaction.optLong("amount")
                 val amounts = accountIds.associateWith { registerAmount(transaction, it) }
                 val memo = transaction.indexText("memo")
-                fun side(text: String, flag: String, value: Long): Side {
-                    val size = kotlin.math.abs(value)
-                    return Side(text, flag, listOf(text, Money.editable(size), Money.format(size, budget.optString("currency"))))
-                }
                 val receiving = if (accountIds.size == 1) emptyMap() else
                     (accountIds - transaction.indexText("accountId")).associateWith { id ->
                         val sources = if (transaction.indexText("transferAccountId") == id)
                             listOfNotNull(transaction.optJSONObject("transferSource"))
                         else splits.filter { it.indexText("transferAccountId") == id }.mapNotNull { it.optJSONObject("transferSource") }
                         fun first(key: String) = sources.firstNotNullOfOrNull { it.indexText(key).takeIf(String::isNotBlank) }.orEmpty()
-                        side(first("memo").ifBlank { memo }, first("flag_color"), amounts.getValue(id))
+                        Side(first("memo").ifBlank { memo }, first("flag_color"))
                     }
+                val back = reimbursements.of(transaction)?.takeIf { it.reimbursed > 0 }
+                val reimbursement = reimbursements.isReimbursement(transaction)
                 entries.add(Entry(transaction, transaction.indexText("id"), transaction.indexText("date"), transaction.indexText("createdAt"),
                     transaction.indexText("payee").lowercase(Locale.ROOT), amount,
                     amounts, transaction.indexText("status"),
-                    accountIds.associateWith { registerStatuses(transaction, it) }, transaction.optBoolean("approved", true), tags,
-                    listOf(transaction.indexText("payee"), transaction.indexText("date"),
-                        accounts[transaction.indexText("accountId")].orEmpty(), accounts[transaction.indexText("transferAccountId")].orEmpty(),
-                        splits.joinToString(" ") { "${categories[it.indexText("categoryId")].orEmpty()} ${it.indexText("memo")} ${it.indexText("payee")}" }),
-                    side(memo, transaction.indexText("flag"), amount), receiving,
-                    needs, reimbursements.of(transaction)?.takeIf { it.reimbursed > 0 }, reimbursements.isReimbursement(transaction)))
+                    accountIds.associateWith { registerStatuses(transaction, it) }, transaction.optBoolean("approved", true),
+                    Side(memo, transaction.indexText("flag")), receiving,
+                    needs?.lines?.get(transaction.indexText("id")).orEmpty(), back, reimbursement))
             }
             context.ensureActive()
             return RegisterIndex(entries)

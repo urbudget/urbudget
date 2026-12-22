@@ -26,17 +26,20 @@ const imported = {
 vi.mock("./bridge", () => ({
   api: {
     importYnabFiles: vi.fn(async () => imported),
+    // The engine's import_formats: what the import takes from the open budget.
+    importFormats: vi.fn(async () => ({})),
     createBudget: vi.fn(async () => "new-id"),
   },
 }));
 import { api } from "./bridge";
 import { YnabFileImport } from "./YnabFileImport";
-import { demoBudget } from "./demo";
+import { demoBudget } from "./demo.fixture";
 import { configureFormat } from "./format";
 
 afterEach(cleanup);
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(api.importFormats).mockResolvedValue({});
   configureFormat(demoBudget());
 });
 
@@ -53,6 +56,10 @@ it("previews YNAB's export, then saves it as a new budget and opens it", async (
     null,
     current.currency,
   );
+  // One of a thing reads as one in English ("1 category", "1 month"), never "1 months".
+  expect(screen.getByText("Household").closest("p")!.textContent).toBe(
+    "Household: 2 accounts (1 budget, 0 credit, 1 tracking), 1 category, 0 transactions and 1 month of assignments.",
+  );
   expect(screen.getByText(/1 amounts differ/)).toBeTruthy();
   expect(screen.getByText(/Food, 2026-10: available/)).toBeTruthy();
   expect(screen.getByText(/Tracking accounts: Brokerage/)).toBeTruthy();
@@ -63,28 +70,25 @@ it("previews YNAB's export, then saves it as a new budget and opens it", async (
   expect(screen.getByText(/Created “Household”/)).toBeTruthy();
 });
 
+// What an import takes from the open budget is the engine's rule (ynab_files.rs `formats_like`, with
+// its own tests): its answer is what the preview shows and the budget is made with.
 it.each([
-  { symbol: "after" as const, expected: "available $9,00 here, $10,00 in YNAB", saved: "before" },
-  { symbol: "none" as const, expected: "available 9,00 here, 10,00 in YNAB", saved: "none" },
-])("uses the imported currency and preserves $symbol visibility in preview and saved budget", async ({ symbol, expected, saved }) => {
-  const current = {
-    ...demoBudget(),
-    currency: "EUR",
-    numberFormat: { decimal: "," as const, group: "." as const, symbol },
-  };
+  { formats: { numberFormat: { decimal: ",", group: "." }, dateFormat: "dmy" }, expected: "available $9,00 here, $10,00 in YNAB" },
+  { formats: { numberFormat: { decimal: ",", group: ".", symbol: "none" } }, expected: "available 9,00 here, 10,00 in YNAB" },
+] as const)("shows and saves the import in the formats the engine gives it: $expected", async ({ formats, expected }) => {
+  const current = { ...demoBudget(), currency: "EUR", numberFormat: { decimal: "," as const, group: "." as const, symbol: "after" as const } };
   configureFormat(current);
+  vi.mocked(api.importFormats).mockResolvedValue(formats);
   render(<YnabFileImport budget={current} openBudget={vi.fn(async () => {})} />);
   fireEvent.change(screen.getByLabelText("YNAB export file"), {
     target: { files: [new File(["Account"], "Register.csv")] },
   });
   const difference = await screen.findByText(/Food, 2026-10: available/);
+  expect(api.importFormats).toHaveBeenCalledWith("USD", current);
   expect(difference.textContent).toContain(expected);
   expect(difference.textContent).not.toContain("€");
   fireEvent.click(screen.getByRole("button", { name: "Create “Household” and open it" }));
-  await waitFor(() => expect(api.createBudget).toHaveBeenCalledWith(expect.objectContaining({
-    currency: "USD",
-    numberFormat: { decimal: ",", group: ".", symbol: saved },
-  })));
+  await waitFor(() => expect(api.createBudget).toHaveBeenCalledWith(expect.objectContaining({ currency: "USD", ...formats })));
 });
 
 it("reads the files again in the date order chosen", async () => {
@@ -133,13 +137,15 @@ it("passes the import to the welcome flow without creating or opening another bu
   const openBudget = vi.fn(async () => {});
   const onBudget = vi.fn(async () => {});
   const current = demoBudget();
+  // The formats it takes from the open budget (the engine's import_formats) go with it.
+  vi.mocked(api.importFormats).mockResolvedValue({ dateFormat: "dmy" });
   render(<YnabFileImport budget={current} openBudget={openBudget} onBudget={onBudget} />);
   fireEvent.change(screen.getByLabelText("YNAB export file"), {
     target: { files: [new File(["Account"], "Register.csv")] },
   });
   fireEvent.click(await screen.findByRole("button", { name: "Import “Household”" }));
   await waitFor(() => expect(onBudget).toHaveBeenCalledWith(expect.objectContaining({
-    name: "Household", currency: "USD", dateFormat: current.dateFormat,
+    name: "Household", currency: "USD", dateFormat: "dmy",
   })));
   expect(api.createBudget).not.toHaveBeenCalled();
   expect(openBudget).not.toHaveBeenCalled();

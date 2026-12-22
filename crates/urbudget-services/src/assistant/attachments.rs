@@ -311,13 +311,7 @@ fn cell_text(d: &Data) -> String {
         Data::Empty => String::new(),
         Data::String(s) => s.trim().to_owned(),
         Data::Int(i) => i.to_string(),
-        Data::Float(f) => {
-            if f.fract() == 0.0 && f.abs() < 1e15 {
-                format!("{}", *f as i64)
-            } else {
-                format!("{f}")
-            }
-        }
+        Data::Float(f) => urbudget_core::bank_csv::number(*f),
         Data::Bool(b) => if *b { "TRUE" } else { "FALSE" }.into(),
         Data::DateTime(dt) => match dt.as_datetime() {
             Some(t) if t.time() == chrono::NaiveTime::MIN => t.date().format("%Y-%m-%d").to_string(),
@@ -504,7 +498,7 @@ pub struct Mapping {
 }
 
 /// Converts every data row with the mapping. Rows that can't be read are listed, not guessed.
-pub fn convert(files: &Files, id: &str, m: &Mapping) -> Result<(Vec<ImportRow>, Vec<String>), String> {
+pub fn convert(files: &Files, id: &str, m: &Mapping, currency: &str) -> Result<(Vec<ImportRow>, Vec<String>), String> {
     let table = read_table(files, id, m.sheet.as_deref())?;
     let col = |name: &str, c: &str| column_index(c).ok_or_else(|| format!("{name} column \u{201c}{c}\u{201d} isn't a column letter."));
     let date = col("The date", &m.date)?;
@@ -527,11 +521,11 @@ pub fn convert(files: &Files, id: &str, m: &Mapping) -> Result<(Vec<ImportRow>, 
             continue;
         }
         let get = |i: usize| r.cells.get(i).map(String::as_str).unwrap_or_default();
-        let value = |i: Option<usize>| -> Result<i64, ()> {
+        let value = |i: Option<usize>| -> Result<i64, String> {
             match i {
                 None => Ok(0),
                 Some(i) if get(i).is_empty() => Ok(0),
-                Some(i) => parse_amount(get(i)).ok_or(()),
+                Some(i) => urbudget_core::bank_import::money(get(i), currency),
             }
         };
         let money = match amount {
@@ -552,68 +546,17 @@ pub fn convert(files: &Files, id: &str, m: &Mapping) -> Result<(Vec<ImportRow>, 
                     transfer_account_id: transfer.map(|i| get(i).trim()).filter(|id| !id.is_empty()).map(str::to_owned),
                 });
             }
-            (None, _) if get(date).is_empty() => {
+            (None, money) if get(date).is_empty() => {
                 // A note or a blank line between transactions.
                 if money.is_ok_and(|a| a != 0) {
                     skipped.push(t!("row {row} has an amount but no date", row = r.number));
                 }
             }
             (None, _) => skipped.push(t!("row {row}: \u{201c}{text}\u{201d} isn't a date", row = r.number, text = truncate(get(date), 20))),
-            (_, Err(())) => skipped.push(t!("row {row}: the amount isn't a number", row = r.number)),
+            (_, Err(reason)) => skipped.push(format!("{} ({reason})", t!("row {row}: the amount isn't a number", row = r.number))),
         }
     }
     Ok((rows, skipped))
-}
-
-/// Reads amounts the way banks write them: 1,234.56 · 1.234,56 · (12.00) · 12.00- · 12.00 DR · SAR 5.
-pub fn parse_amount(text: &str) -> Option<i64> {
-    let mut s = text.trim().to_uppercase();
-    if s.is_empty() {
-        return None;
-    }
-    let mut negative = false;
-    if s.starts_with('(') && s.ends_with(')') {
-        negative = true;
-        s = s[1..s.len() - 1].to_string();
-    }
-    let trimmed = s.trim_end();
-    if let Some(rest) = trimmed.strip_suffix("DR") {
-        negative = !negative;
-        s = rest.to_string();
-    } else if let Some(rest) = trimmed.strip_suffix("CR") {
-        s = rest.to_string();
-    }
-    let s = s.trim();
-    if s.ends_with('-') {
-        negative = !negative;
-    }
-    if s.trim_start_matches(|c: char| !c.is_ascii_digit() && c != '-').starts_with('-') {
-        negative = !negative;
-    }
-    let digits: String = s.chars().filter(|c| c.is_ascii_digit() || *c == '.' || *c == ',').collect();
-    if !digits.chars().any(|c| c.is_ascii_digit()) {
-        return None;
-    }
-    let (dot, comma) = (digits.rfind('.'), digits.rfind(','));
-    let decimal = match (dot, comma) {
-        (Some(d), Some(c)) => Some(d.max(c)),
-        (Some(d), None) => (digits.matches('.').count() == 1).then_some(d),
-        (None, Some(c)) => (digits.matches(',').count() == 1 && digits.len() - c - 1 <= 2).then_some(c),
-        (None, None) => None,
-    };
-    let (whole, fraction) = match decimal {
-        Some(i) => (&digits[..i], &digits[i + 1..]),
-        None => (digits.as_str(), ""),
-    };
-    let whole: String = whole.chars().filter(char::is_ascii_digit).collect();
-    let whole: i64 = if whole.is_empty() { 0 } else { whole.parse().ok()? };
-    let mut thousandths: String = fraction.chars().take(3).collect();
-    while thousandths.len() < 3 {
-        thousandths.push('0');
-    }
-    let cents = (thousandths.parse::<i64>().ok()? + 5) / 10;
-    let value = whole.checked_mul(100)?.checked_add(cents)?;
-    Some(if negative { -value } else { value })
 }
 
 /// Reads a date: ISO always; otherwise in the order given, with numbers or month names.
@@ -656,6 +599,7 @@ mod tests {
 
     #[test]
     fn amounts_as_banks_write_them() {
+        let parse_amount = |cell: &str| urbudget_core::bank_import::money(cell, "SAR").ok();
         assert_eq!(parse_amount("1,234.56"), Some(123456));
         assert_eq!(parse_amount("1.234,56"), Some(123456));
         assert_eq!(parse_amount("(12.00)"), Some(-1200));
@@ -697,7 +641,7 @@ mod tests {
             "headerRow": 2, "date": "A", "payee": "B", "outflow": "C", "inflow": "D", "dateOrder": "dmy", "skipRows": [3]
         }))
         .unwrap();
-        let (rows, skipped) = convert(&files, &meta.id, &mapping).unwrap();
+        let (rows, skipped) = convert(&files, &meta.id, &mapping, "USD").unwrap();
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0], ImportRow { date: "2026-10-03".into(), payee: "Bistro, Riyadh".into(), memo: String::new(), amount: -124000, transfer_account_id: None });
         assert_eq!(rows[1].amount, 1800000);
@@ -717,7 +661,7 @@ mod tests {
         let mapping: Mapping = serde_json::from_value(serde_json::json!({
             "headerRow": 1, "date": "A", "payee": "B", "amount": "C", "transferAccountId": "D", "dateOrder": "ymd"
         })).unwrap();
-        let (rows, skipped) = convert(&files, &meta.id, &mapping).unwrap();
+        let (rows, skipped) = convert(&files, &meta.id, &mapping, "USD").unwrap();
         assert!(skipped.is_empty());
         assert_eq!(rows[0].transfer_account_id.as_deref(), Some("card"));
         assert_eq!(rows[1].transfer_account_id, None);

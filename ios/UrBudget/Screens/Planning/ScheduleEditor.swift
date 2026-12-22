@@ -2,7 +2,8 @@ import SwiftUI
 
 private enum ScheduleRoute: Hashable { case payee, category, account, splitCategory(Int) }
 
-/// One split line of a scheduled transaction: its share of the total, without a sign.
+/// One split line of a scheduled transaction: its share of the total, without a sign. `original`
+/// is the saved line it came from, with all it carries, or empty for a new line.
 struct ScheduleSplitDraft: Identifiable {
     let id = UUID()
     var original: JSON = [:]
@@ -11,6 +12,8 @@ struct ScheduleSplitDraft: Identifiable {
     var memo = ""
     var transfer = ""
     var payee = ""
+    /// The line's subcategory, chosen with its category (its saved line's own until changed).
+    var subcategory: String?
 }
 
 /// What the schedule editor shows as it opens: a new schedule's starting values, or the fields of
@@ -29,11 +32,16 @@ struct ScheduleOpening {
     var amount: Int64?
     var direction = "out"
     var category = ""
+    /// The category and where it came from: a new schedule's suggestion follows its payee.
+    var choice = PayeeChoices.Choice()
     var splitMode = false
     var splits: [ScheduleSplitDraft] = []
+    /// The date it repeats from, as the form works it out (`ScheduleForm.anchorDate`).
+    var anchorDate: String
 
     init(schedule: JSON?, budget: JSON, today: String = Dates.today) {
         nextDate = Dates.addDays(today, 1)
+        anchorDate = nextDate
         guard let schedule else {
             // A new schedule starts on the first account in the budget, else the first there is.
             let accounts = budget.rows("accounts").filter { !$0.flag("archived") }
@@ -46,6 +54,7 @@ struct ScheduleOpening {
         payee = t.text("payee")
         transfer = t.text("transferAccountId")
         if !schedule.text("nextDate").isEmpty { nextDate = schedule.text("nextDate") }
+        if nextDate == schedule.text("nextDate") { anchorDate = schedule.text("anchorDate", nextDate) }
         let saved = schedule.text("frequency")
         frequency = ScheduleFrequency.all.contains { $0.id == saved } ? saved : "never"
         paused = schedule.flag("paused")
@@ -59,11 +68,13 @@ struct ScheduleOpening {
         let uncategorized = Uncategorized(budget: budget)
         let unassigned = { (part: JSON) in uncategorized.unassigned(t, part) }
         if let first = parts.first { category = unassigned(first) ? Unassigned : first.text("categoryId") }
+        choice = PayeeChoices.opening(isNew: false, splits: parts.count, own: category, ownChild: parts.first?.text("subcategoryId"))
         let sign: Int64 = t.long("amount") < 0 ? -1 : 1
         splits = parts.map { part in
             ScheduleSplitDraft(original: part, category: unassigned(part) ? Unassigned : part.text("categoryId"),
                                amount: Money.editable(part.long("amount") * sign), memo: part.text("memo"),
-                               transfer: part.text("transferAccountId"), payee: part.text("payee"))
+                               transfer: part.text("transferAccountId"), payee: part.text("payee"),
+                               subcategory: part.text("subcategoryId").isEmpty ? nil : part.text("subcategoryId"))
         }
     }
 }
@@ -109,9 +120,12 @@ private struct ScheduleForm: View {
         // A new schedule opens on its keypad, which rises with the form.
         _keypad = State(initialValue: schedule == nil)
         _direction = State(initialValue: opening.direction)
-        _category = State(initialValue: opening.category)
+        _choice = State(initialValue: opening.choice)
+        _committedPayee = State(initialValue: opening.payee)
         _splitMode = State(initialValue: opening.splitMode)
         _splits = State(initialValue: opening.splits)
+        // Read as it opens, so the first frame has the footer's dates.
+        _following = State(initialValue: ScheduleMath.following(opening.nextDate, anchor: opening.anchorDate, frequency: opening.frequency))
     }
 
     @State private var id: String
@@ -126,7 +140,13 @@ private struct ScheduleForm: View {
     @State private var pad: PadState
     @State private var keypad: Bool
     @State private var direction: String
-    @State private var category: String
+    /// The category ("" for none, Unassigned) and where it came from (PayeeChoices), as the
+    /// transaction form keeps it.
+    @State private var choice: PayeeChoices.Choice
+    @State private var choices: PayeeChoices.Projection?
+    /// The footer's dates after the next one (the engine's `scheduleDates`).
+    @State private var following: [String]
+    @State private var committedPayee: String
     @State private var splitMode: Bool
     @State private var splits: [ScheduleSplitDraft]
     @State private var error: String?
@@ -138,6 +158,12 @@ private struct ScheduleForm: View {
     private var budget: JSON { store.budget ?? [:] }
     private var today: String { Dates.today }
     private var template: JSON { original?["transaction"] ?? [:] }
+    private var category: String { choice.category }
+
+    /// Where a payee's suggestion is looked up: this account's context, money in or out.
+    private func choiceKey(_ name: String, transfer: String) -> String {
+        PayeeChoices.key(PayeeChoices.context(AccountsKeep.shared.latest(store), account: account, transfer: transfer), direction == "in" ? "inflow" : "outflow", name)
+    }
     /// A transfer between two budget accounts (or two tracking ones) moves money without a category.
     private var needsCategory: Bool {
         transfer.isEmpty || (budget.row("accounts", id: account)?.text("kind") == "tracking") != (budget.row("accounts", id: transfer)?.text("kind") == "tracking")
@@ -148,6 +174,19 @@ private struct ScheduleForm: View {
     private var due: Bool { !paused && nextDate <= today }
 
     private func accountName(_ id: String) -> String? { budget.row("accounts", id: id)?.text("name") }
+
+    // Subcategories (Request 35): offered where the line can carry one, shown as the category's path while the child holds.
+    private func carries(_ lineTransfer: String = "") -> Bool {
+        let peer = lineTransfer.isEmpty ? transfer : lineTransfer
+        return store.subcategories.carries(account: account, transfer: peer.isEmpty ? nil : peer)
+    }
+    private func held(_ category: String, _ child: String?, _ lineTransfer: String = "") -> Subcategory? {
+        guard let child, let s = store.subcategories.get(child), s.categoryId == category, carries(lineTransfer) else { return nil }
+        return s
+    }
+    private func lineLabel(_ category: String, _ child: String?, _ lineTransfer: String = "") -> String? {
+        held(category, child, lineTransfer).map(store.subcategories.pathText) ?? planningCategoryName(store.budget, category)
+    }
 
     /// The payee row's value: the payee, or the transfer it makes.
     private var payeeValue: String? {
@@ -184,7 +223,7 @@ private struct ScheduleForm: View {
                         .padding(.vertical, 8)
                     }
                     .listRowBackground(keypad ? Color.urAccent.opacity(0.12) : Color.cardBackground)
-                    .accessibilityLabel("Amount, \(money(pad.cents ?? 0, currency)). Edit amount")
+                    .accessibilityLabel(Text("Amount, \(pad.spoken(currency)). Edit amount"))
                 }
                 if accounts.isEmpty {
                     Notice(text: String(localized: "Create an account in Accounts before scheduling a transaction."), tone: "info")
@@ -196,8 +235,8 @@ private struct ScheduleForm: View {
                     }
                     if !splitMode && needsCategory {
                         NavigationLink(value: ScheduleRoute.category) {
-                            PlanningPickerRow(icon: "tag", label: String(localized: "Category"), value: planningCategoryName(store.budget, category),
-                                              placeholder: String(localized: "Choose category"), attention: category.isEmpty)
+                            PlanningPickerRow(icon: "tag", label: String(localized: "Category"), value: lineLabel(category, choice.subcategory),
+                                              placeholder: String(localized: "Choose category"), attention: category.isEmpty, lines: 2)
                         }
                     }
                     NavigationLink(value: ScheduleRoute.account) {
@@ -256,16 +295,43 @@ private struct ScheduleForm: View {
             }
         }
         .interactiveDismissDisabled(saving)
-        .retainingEditorDraft("schedule", values: ["account": .string(account), "payee": .string(payee), "transfer": .string(transfer), "nextDate": .string(nextDate), "frequency": .string(frequency), "paused": .bool(paused), "memo": .string(memo), "flag": .string(flag), "amountExpression": .string(pad.text), "direction": .string(direction), "category": .string(category), "splitMode": .bool(splitMode), "splits": .array(splits.map { part in ["category": .string(part.category), "amount": .string(part.amount), "memo": .string(part.memo), "transfer": .string(part.transfer), "payee": .string(part.payee)] })])
+        .retainingEditorDraft("schedule", values: ["account": .string(account), "payee": .string(payee), "transfer": .string(transfer), "nextDate": .string(nextDate), "frequency": .string(frequency), "paused": .bool(paused), "memo": .string(memo), "flag": .string(flag), "amountExpression": .string(pad.text), "direction": .string(direction), "category": .string(category), "categoryChoice": choiceDraft, "splitMode": .bool(splitMode), "splits": .array(splits.map { part in
+            var line: JSON = ["category": .string(part.category), "amount": .string(part.amount), "memo": .string(part.memo), "transfer": .string(part.transfer), "payee": .string(part.payee)]
+            if !part.original.text("id").isEmpty { line["line"] = .string(part.original.text("id")) }
+            if let child = part.subcategory { line["subcategory"] = .string(child) }
+            return line
+        })])
         .task(id: store.version) {
-            let budget = budget
-            payees = await Task.detached(priority: .userInitiated) { payeeIndex(budget) }.value
+            if let found = try? await PayeeList.load(store), !Task.isCancelled { payees = found }
+        }
+        // Whether the account's money is in the budget, which picks the suggestions' context.
+        .task(id: store.version) { await AccountsKeep.shared.load(store) }
+        // A new schedule's category comes from the engine's suggestions, as a new transaction's does.
+        .task(id: store.version) {
+            choices = nil
+            guard original == nil, let found = await PayeeChoices.fetch(store) else { return }
+            choices = found
+            if let pending = choice.pending { choice = PayeeChoices.answered(choice, pending, found) }
+        }
+        .onChange(of: choiceKey(committedPayee, transfer: transfer)) { _, key in choice = PayeeChoices.reevaluated(choice, key, choices) }
+        // The footer's dates, read again off the main thread as the date or the frequency changes;
+        // it keeps the last ones until the new ones are in.
+        .task(id: [nextDate, anchorDate, frequency]) {
+            let (next, anchor, often) = (nextDate, anchorDate, frequency)
+            let dates = await Task.detached(priority: .userInitiated) { ScheduleMath.following(next, anchor: anchor, frequency: often) }.value
+            if !Task.isCancelled { following = dates }
         }
     }
 
+    /// Where the category came from, with the payee it was looked up for.
+    private var choiceDraft: JSON {
+        var d = choice.draft
+        d["payee"] = .string(committedPayee)
+        return d
+    }
+
     private var scheduleSection: some View {
-        let following = ScheduleMath.dates(from: nextDate, anchor: anchorDate, frequency: frequency, count: 4).dropFirst()
-        return Section {
+        Section {
             DayField(iso: $nextDate) {
                 Label { Text(due ? "Next date · Due" : "Next date") } icon: { Image(systemName: "calendar") }
             }
@@ -301,22 +367,26 @@ private struct ScheduleForm: View {
         switch route {
         case .payee:
             PayeePicker(payees: payees, account: account, payee: payee, transfer: transfer, onPayee: { name in
+                let before = choice
                 payee = name
                 transfer = ""
-                // The payee's usual category fills in when none is chosen yet; its usual "none" is Unassigned only for income.
-                if let usual = payees.first(where: { $0.name == name })?.category, !splitMode, category.isEmpty {
-                    if usual == Unassigned || usual.isEmpty { if direction == "in" { category = Unassigned } }
-                    else if budget.row("categories", id: usual)?.text("paymentAccountId").isEmpty ?? false { category = usual }
-                }
-                self.route = category.isEmpty && !splitMode ? [.category] : []
+                committedPayee = name
+                // Its saved default, else its latest category, for an untouched category; a payee with none clears what an
+                // earlier one suggested. The category's list opens next only when there was none to clear and none is on its way.
+                choice = PayeeChoices.committed(choice, choiceKey(name, transfer: ""), choices)
+                self.route = choice.category.isEmpty && before.category.isEmpty && choice.pending == nil && !splitMode ? [.category] : []
             }, onTransfer: { other in
                 transfer = other
                 self.route = []
             })
         case .category:
-            CategoryPicker(title: String(localized: "Category"), month: String(nextDate.prefix(7)), selected: category, includeUnassigned: true,
-                           includeUncategorized: true, includePayment: false, onSplit: { self.route = []; startSplit() }) { picked in
-                category = picked
+            CategoryPicker(title: String(localized: "Category"), selected: category, includeUnassigned: true,
+                           includeUncategorized: true, includePayment: false, onSplit: { self.route = []; startSplit() },
+                           children: ChildOffer(selected: choice.subcategory, eligible: carries()) { parent, child in
+                choice = PayeeChoices.picked(parent, subcategory: child)
+                self.route = []
+            }) { picked in
+                choice = PayeeChoices.picked(picked)
                 self.route = []
             }
         case .account:
@@ -326,9 +396,13 @@ private struct ScheduleForm: View {
                 self.route = []
             }
         case .splitCategory(let index):
-            CategoryPicker(title: String(localized: "Split category"), month: String(nextDate.prefix(7)), selected: splits.indices.contains(index) ? splits[index].category : "",
-                           includeUnassigned: true, includeUncategorized: true, includePayment: false) { picked in
-                if splits.indices.contains(index) { splits[index].category = picked }
+            CategoryPicker(title: String(localized: "Split category"), selected: splits.indices.contains(index) ? splits[index].category : "",
+                           includeUnassigned: true, includeUncategorized: true, includePayment: false,
+                           children: splits.indices.contains(index) ? ChildOffer(selected: splits[index].subcategory, eligible: carries(splits[index].transfer)) { parent, child in
+                if splits.indices.contains(index) { splits[index].category = parent; splits[index].subcategory = child }
+                self.route = []
+            } : nil) { picked in
+                if splits.indices.contains(index) { splits[index].category = picked; splits[index].subcategory = nil }
                 self.route = []
             }
         }
@@ -337,8 +411,14 @@ private struct ScheduleForm: View {
     private func startSplit() {
         splitMode = true
         if splits.count < 2 {
-            splits = [ScheduleSplitDraft(category: category, amount: Money.editable(pad.cents ?? 0)), ScheduleSplitDraft(amount: Money.editable(0))]
+            // The one line it has stays the first, with what is stored on it; the second starts empty.
+            var first = splits.first ?? ScheduleSplitDraft()
+            first.category = category
+            first.subcategory = choice.subcategory
+            first.amount = Money.editable(pad.cents ?? 0)
+            splits = [first, ScheduleSplitDraft(amount: Money.editable(0))]
         }
+        choice = PayeeChoices.Choice(provenance: "split")
     }
 
     private func splitSection(_ currency: String) -> some View {
@@ -354,6 +434,7 @@ private struct ScheduleForm: View {
                             HStack {
                                 Text(splitTitle(part))
                                     .fontWeight(.semibold)
+                                    .multilineTextAlignment(.leading)
                                     .foregroundStyle(part.category.isEmpty && part.transfer.isEmpty ? Color.urWarning : .primary)
                                 Image(systemName: "chevron.forward").font(.caption.weight(.bold)).foregroundStyle(Color.urTertiary)
                             }
@@ -369,9 +450,9 @@ private struct ScheduleForm: View {
                         AmountField(title: String(localized: "Amount"), text: $part.amount, labeled: false).frame(maxWidth: 130)
                         TextField("Memo", text: $part.memo)
                     }
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.filled)
                     if left != 0 && ((try? Money.parse(part.amount)) ?? 0) == 0 {
-                        Button("Use the \(money(Int64(left.magnitude), currency)) left") { part.amount = Money.editable(left) }
+                        Button(amounts: String(localized: "Use the \(money(Int64(left.magnitude), currency)) left")) { part.amount = Money.editable(left) }
                             .font(.subheadline).buttonStyle(.borderless)
                     }
                 }
@@ -380,8 +461,9 @@ private struct ScheduleForm: View {
             Button { splits.append(ScheduleSplitDraft(amount: Money.editable(0))) } label: { Label("Add line", systemImage: "plus") }
             if splits.count <= 1 {
                 Button("Undo split") {
+                    // The line left is the one kept, even when the first was taken away.
                     splitMode = false
-                    category = splits.first?.category ?? ""
+                    choice = PayeeChoices.collapsed(isNew: original == nil, splits.first?.category ?? "", subcategory: splits.first?.subcategory)
                 }
             }
         } header: {
@@ -401,14 +483,14 @@ private struct ScheduleForm: View {
     /// A split line's title: its category, or Transfer.
     private func splitTitle(_ part: ScheduleSplitDraft) -> String {
         if !part.transfer.isEmpty { return String(localized: "Transfer") }
-        return planningCategoryName(store.budget, part.category) ?? String(localized: "Choose category")
+        return lineLabel(part.category, part.subcategory, part.transfer) ?? String(localized: "Choose category")
     }
 
     /// How much of the total the split lines leave, or go over it by.
     private func splitStatus(left: Int64, total: Int64, currency: String) -> Text {
         let amount = money(Int64(left.magnitude), currency)
         if left == 0 { return Text("Fully split") }
-        return (total < 0) == (left < 0) ? Text("\(amount) left to split") : Text("\(amount) over the total")
+        return (total < 0) == (left < 0) ? Text(amounts: String(localized: "\(amount) left to split")) : Text(amounts: String(localized: "\(amount) over the total"))
     }
 
     /// The schedule as edited, keeping every field of the original this editor doesn't show.
@@ -430,10 +512,14 @@ private struct ScheduleForm: View {
         t["flag"] = JSON.text(orNull: flag)
         t["transferAccountId"] = JSON.text(orNull: transfer)
         t["transferStatus"] = transfer.isEmpty ? .null : "uncleared"
-        let single = template.rows("splits").count == 1 ? template.rows("splits")[0] : JSON.object([:])
+        // The one line is the line the form kept (the saved one, or the one a split was taken back
+        // to), never another line's records.
+        let kept = splits.count == 1 ? SplitIdentity.surviving(original: splits[0].original, memo: splits[0].memo) : nil
+        // An untouched suggestion answers the payee as it is now.
+        let final = PayeeChoices.saving(choice, choiceKey(payee, transfer: transfer), choices)
         var parts: [JSON]
         if !needsCategory {
-            var part = single
+            var part = SplitIdentity.kept(kept, category: "")
             part["categoryId"] = .null
             part["unassigned"] = false
             part["amount"] = .int(cents)
@@ -441,7 +527,7 @@ private struct ScheduleForm: View {
         } else if splitMode {
             guard splits.count >= 2 else { throw AppError(String(localized: "Add at least two split lines.")) }
             parts = try splits.map { draft in
-                var part = draft.original
+                var part = SplitIdentity.kept(draft.original, category: draft.category)
                 part["categoryId"] = draft.category.isEmpty || draft.category == Unassigned ? .null : .string(draft.category)
                 part["unassigned"] = .bool(draft.category == Unassigned)
                 part["amount"] = .int(try Money.parse(draft.amount) * sign)
@@ -449,15 +535,24 @@ private struct ScheduleForm: View {
                 part["payee"] = JSON.text(orNull: draft.payee)
                 part["transferAccountId"] = JSON.text(orNull: draft.transfer)
                 part["transferStatus"] = draft.transfer.isEmpty ? .null : "uncleared"
-                return part
+                return SplitIdentity.withChild(part, draft.category.isEmpty || draft.category == Unassigned ? nil : draft.subcategory)
             }
             guard parts.reduce(Int64(0), { $0 + $1.long("amount") }) == cents else { throw AppError(String(localized: "The split amounts must equal the transaction total.")) }
         } else {
-            var part = single
-            part["categoryId"] = category.isEmpty || category == Unassigned ? .null : .string(category)
-            part["unassigned"] = .bool(category == Unassigned)
+            var part = SplitIdentity.kept(kept, category: final.category)
+            part["categoryId"] = final.category.isEmpty || final.category == Unassigned ? .null : .string(final.category)
+            part["unassigned"] = .bool(final.category == Unassigned)
             part["amount"] = .int(cents)
-            parts = [part]
+            parts = [SplitIdentity.withChild(part, final.category.isEmpty || final.category == Unassigned ? nil : final.subcategory)]
+        }
+        // Each line keeps the child chosen with its category only where it holds (its saved line's own as it was
+        // stays); a payee's suggested child only while it's active.
+        let savedLines: [JSON?] = needsCategory && splitMode ? splits.map { $0.original } : [kept]
+        let index = store.subcategories
+        for i in parts.indices {
+            let saved = savedLines.indices.contains(i) ? savedLines[i] : nil
+            parts[i] = SplitIdentity.withChild(parts[i], index.childToSave(transaction: t, line: parts[i], saved: saved,
+                                                                            activeOnly: !splitMode && final.provenance == "suggested"))
         }
         t["splits"] = .array(parts)
         var schedule = original ?? [:]
@@ -475,7 +570,7 @@ private struct ScheduleForm: View {
         do {
             schedule = try record()
         } catch {
-            self.error = BudgetStore.readable(error)
+            self.error = error.localizedDescription
             return
         }
         let enter = due
@@ -493,12 +588,8 @@ private struct ScheduleForm: View {
                 // A due schedule is entered with the save, as one change: every occurrence of it up
                 // to today, each on its own date. Only this one: others that are due wait for
                 // their own entering.
-                try await store.planningEdit(original: guarded, then: enter ? [("applySchedules", ["through": .string(today), "only": .string(id)])] : []) { budget in
-                    if !isNew && budget.row("schedules", id: id) == nil {
-                        throw AppError(String(localized: "This schedule was entered or deleted since you opened it. Close the editor to see the latest."))
-                    }
-                    try budget.upsertRecord("schedules", schedule)
-                }
+                let entering: [(String, JSON)] = enter ? [("applySchedules", ["through": .string(today), "only": .string(id)])] : []
+                try await store.committing([("workflow", ["action": ScheduleActions.save(schedule)])] + entering, original: guarded)
                 if enter {
                     store.showToast(entered, undo: true)
                 } else if isNew {
@@ -506,7 +597,7 @@ private struct ScheduleForm: View {
                 }
                 dismiss()
             } catch {
-                self.error = BudgetStore.readable(error)
+                self.error = error.localizedDescription
             }
         }
     }
@@ -519,11 +610,11 @@ private struct ScheduleForm: View {
         Task {
             defer { saving = false }
             do {
-                try await store.planningEdit(original: guarded) { try $0.removeRecord("schedules", id: id) }
+                try await store.committingWorkflow(ScheduleActions.delete(id: id), original: guarded)
                 store.showToast(String(localized: "Deleted the schedule."), undo: true)
                 dismiss()
             } catch {
-                self.error = BudgetStore.readable(error)
+                self.error = error.localizedDescription
             }
         }
     }

@@ -1,0 +1,16 @@
+# Desktop window checks: English inventory
+
+Search review (Request 57), the desktop window checks (`reports/checks-desktop-window.md`). English only; nothing here was translated.
+
+**No key was added, removed or reworded.** Every fix reuses an existing desktop key. The table below lists the existing keys that now appear in one more place, so a translator can check that the wording still fits there.
+
+“Available”, “Overspent”, “Underfunded”, “Needs a category” and “Flagged” are already translated in all 13 catalogs. The others (“Movement history”, “Pay a card”, “Bills to fund”, “Scheduled date”, and the other attention group names) come from search's own English (`routes.ts`, `answers.tsx`). Like the rest of that English, they aren't in any catalog yet, so translating them belongs to search's English, not to these checks.
+
+| Brief and surface | Source path and key | Action and draft English | Meaning and interaction | Substitutions and variants | Constraints |
+| --- | --- | --- | --- | --- | --- |
+| Search UrBudget · desktop search dialog, Related links | `desktop/src/search/answers.tsx`, `RELATED_LABELS.available` → existing key `Available` | Reuse “Available” | A link under a category's answer that asks how much is available in it. Also the Budget column heading. | None | Same word as the column. |
+| Search UrBudget · desktop search dialog, Related links | `desktop/src/search/answers.tsx`, `RELATED_LABELS.moves` → existing key `Movement history` (the `budget.moves` destination's title in `routes.ts`) | Reuse “Movement history” | A link under “How it adds up” that opens the category's money moves for the month. | None | Same as the destination's title. |
+| Search UrBudget · desktop search dialog, Related links | `desktop/src/search/answers.tsx`, `RELATED_LABELS.payCard` → existing key `Pay a card` (`accounts.payCard`'s title) | Reuse “Pay a card” | A link under the card-payment answer that opens the card payment form. | None | Same as the destination's title. |
+| Search UrBudget · desktop search dialog, Related links | `desktop/src/search/answers.tsx`, `RELATED_LABELS.shortBills` → existing key `Bills to fund` (`bills.funding`'s title) | Reuse “Bills to fund” | A link under “What's due…” that asks which of those bills are short. | None | Same as the destination's title. |
+| Search UrBudget · desktop search dialog, Related links | `desktop/src/search/answers.tsx`, `ATTENTION_LABELS` → existing keys `Overspent`, `Underfunded`, `Overdue bills`, `Funding to review`, `Needs a category`, `Unapproved`, `Flagged`, `Loans to review`, `Forecast gaps`, `Sync to review`, `Imports to review`, `Saved views to repair`, `Bank messages to review` | Reuse each | The links under “What needs attention?”, one per group; each opens that group. They were labelled “Open”. The same keys already name the groups in the answer's sentence. | None | A group's name, as in the sentence above it. |
+| Search UrBudget · desktop search dialog, Related links | `desktop/src/search/answers.tsx`, `RELATED_LABELS.occurrence` → existing key `Scheduled date` (`schedules.occurrence`'s title in `routes.ts`) | Reuse “Scheduled date” | A link under a bill's result that opens its next date in Scheduled. It was labelled “Open”. | None | Same as the destination's title. |

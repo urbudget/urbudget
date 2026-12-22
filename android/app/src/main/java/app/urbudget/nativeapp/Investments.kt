@@ -68,13 +68,13 @@ internal object Investments {
     /**
      * The accounts the Investments page lists: the open ones that can hold investments (an
      * investment or retirement account, or a tracking asset with no type of its own), and any
-     * other account something already fills.
+     * other account something already fills. Types are the engine's ([view]).
      */
-    fun rows(budget: JSONObject): List<JSONObject> {
+    fun rows(budget: JSONObject, view: AccountView): List<JSONObject> {
         val filled = budget.records(KEY).mapTo(HashSet()) { it.optString("accountId") }
         return budget.records("accounts").filter {
             !it.optBoolean("archived") && (it.optString("id") in filled ||
-                (it.optString("kind") == "tracking" && AccountTypes.infer(it) in setOf("investment", "retirement", "otherAsset")))
+                (it.optString("kind") == "tracking" && view[it.optString("id")]?.type in setOf("investment", "retirement", "otherAsset")))
         }
     }
 
@@ -133,35 +133,16 @@ internal object Investments {
     }
 
     /** An open investment account nothing fills yet: the one that's offered a way to see what it holds. */
-    fun promptable(account: JSONObject, budget: JSONObject): Boolean =
-        account.optString("kind") == "tracking" && !account.optBoolean("archived") && AccountTypes.infer(account) == "investment" &&
+    fun promptable(account: JSONObject, budget: JSONObject, view: AccountView): Boolean =
+        account.optString("kind") == "tracking" && !account.optBoolean("archived") && view[account.optString("id")]?.type == "investment" &&
             of(budget, account.optString("id")) == null
 
     /** An account's holdings, when a broker fills it. */
     fun of(budget: JSONObject, accountId: String): JSONObject? = budget.records(KEY).firstOrNull { it.optString("accountId") == accountId }
 
-    /** What the account gained or lost beyond the money put in or taken out: its market changes added up. None before the first. */
-    fun gain(budget: JSONObject, accountId: String): Long? {
-        var total = 0L
-        var any = false
-        for (t in budget.records("transactions")) {
-            if (t.optString("accountId") == accountId && t.optString("investment") == "change") { total += t.optLong("amount"); any = true }
-        }
-        return if (any) total else null
-    }
-
-    /** The first day the broker valued the account: where its gain is counted from. */
-    fun since(holdings: JSONObject): String? = holdings.optJSONArray("values")?.optJSONArray(0)?.optString(0)?.ifBlank { null }
-
     /** Prices more than four days old: past a weekend, the broker has newer ones. */
     fun stale(asOf: String, today: LocalDate = LocalDate.now()): Boolean =
         runCatching { LocalDate.parse(asOf).isBefore(today.minusDays(4)) }.getOrDefault(false)
-
-    /** The budget without an account's holdings: it stops following its broker, and its transactions stay. For an `editBudget`. */
-    fun unlink(budget: JSONObject, accountId: String) {
-        val kept = budget.records(KEY).filter { it.optString("accountId") != accountId }
-        if (kept.isEmpty()) budget.remove(KEY) else budget.put(KEY, JSONArray(kept))
-    }
 
     /** A quantity or price as the broker wrote it, to at most `places` decimals, grouped as the budget writes amounts. */
     fun plain(text: String, places: Int = 4): String {
@@ -173,11 +154,11 @@ internal object Investments {
         return sign + whole + (parts.getOrNull(1)?.let { Money.decimalMark() + it } ?: "")
     }
 
-    /** Tracking accounts a broker account could fill: open, not a loan, and not already filled. */
-    fun targets(budget: JSONObject): List<JSONObject> {
+    /** Tracking accounts a broker account could fill: open, not a loan (by the engine's types, [view]), and not already filled. */
+    fun targets(budget: JSONObject, view: AccountView): List<JSONObject> {
         val filled = budget.records(KEY).mapTo(HashSet()) { it.optString("accountId") }
         return budget.records("accounts").filter {
-            it.optString("kind") == "tracking" && !it.optBoolean("archived") && it.optString("id") !in filled && !AccountTypes.isLoanType(AccountTypes.infer(it))
+            it.optString("kind") == "tracking" && !it.optBoolean("archived") && it.optString("id") !in filled && !view.loanType(view[it.optString("id")]?.type.orEmpty())
         }
     }
 

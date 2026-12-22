@@ -1,0 +1,1085 @@
+{
+  "version": 1,
+  "language": "ja",
+  "status": "complete",
+  "about": "Search UrBudget's phrase catalog for one language (Request 57). Phrases are matched after folding (lowercase, no accents or marks, punctuation removed). Slots: {subject} is a record or term the budget or Learn names; {period} is a phrase from `periods` or `monthTemplates`, optionally after a word from `periodPrefixes`; {any} is ignored text. Budget names in examples are the test fixture's (search/tests.rs) and stay in English in every language: they are the person's data, not app text.",
+  "destinations": {
+    "reports.overview": [
+      "レポート",
+      "概要",
+      "グラフ",
+      "チャート"
+    ],
+    "report.spending.categories": [
+      "お金の使い道",
+      "支出",
+      "支出レポート",
+      "カテゴリ別支出",
+      "カテゴリレポート"
+    ],
+    "report.spending.payees": [
+      "支払先別支出",
+      "よく払う支払先",
+      "支払先ランキング"
+    ],
+    "report.spending.trends": [
+      "支出の推移",
+      "支出トレンド",
+      "月別の支出"
+    ],
+    "report.spending.calendar": [
+      "支出カレンダー",
+      "日別の支出"
+    ],
+    "report.income.incomeExpense": [
+      "収支",
+      "収入と支出",
+      "収入対支出",
+      "収支バランス"
+    ],
+    "report.income.sources": [
+      "収入源",
+      "収入の内訳",
+      "収入元"
+    ],
+    "report.income.cashflow": [
+      "入出金",
+      "キャッシュフロー",
+      "お金の流れ"
+    ],
+    "report.networth.networth": [
+      "純資産",
+      "純資産の推移",
+      "資産合計"
+    ],
+    "report.networth.balances": [
+      "口座別純資産",
+      "口座別残高",
+      "口座残高の推移"
+    ],
+    "report.balance.balance": [
+      "貸借対照表",
+      "資産と負債",
+      "バランスシート"
+    ],
+    "report.investments.performance": [
+      "投資パフォーマンス",
+      "投資成績",
+      "運用成績",
+      "リターン"
+    ],
+    "report.investments.allocation": [
+      "資産配分",
+      "ポートフォリオ配分",
+      "アセットアロケーション"
+    ],
+    "report.investments.earnings": [
+      "配当",
+      "受取利息",
+      "投資収益"
+    ],
+    "report.forecast.forecast": [
+      "予測",
+      "今後の見通し",
+      "将来の残高"
+    ],
+    "report.forecast.age": [
+      "資金の滞留日数",
+      "キャッシュエイジ"
+    ],
+    "budget.month": [
+      "予算",
+      "月へ移動"
+    ],
+    "budget.unassigned": [
+      "割り当て可能",
+      "未割り当て",
+      "割り当て待ち"
+    ],
+    "budget.moves": [
+      "移動履歴",
+      "資金の移動履歴",
+      "最近の変更"
+    ],
+    "budget.moveMoney": [
+      "資金を移動",
+      "お金を移動",
+      "超過分を補填"
+    ],
+    "budget.undo": [
+      "元に戻す",
+      "取り消し"
+    ],
+    "budget.redo": [
+      "やり直す",
+      "やり直し"
+    ],
+    "budget.quickAssign": [
+      "クイック割り当て",
+      "自動割り当て",
+      "目標に割り当て"
+    ],
+    "budget.reduceOverfunding": [
+      "資金超過を減らす",
+      "資金超過"
+    ],
+    "budget.onlyAvailable": [
+      "残高のみ使用",
+      "使えるお金だけ使う"
+    ],
+    "budget.snooze": [
+      "スヌーズ",
+      "目標をスヌーズ"
+    ],
+    "budget.newGroup": [
+      "新しいグループ",
+      "グループを追加"
+    ],
+    "budget.newCategory": [
+      "新しいカテゴリ",
+      "カテゴリを追加"
+    ],
+    "budget.subcategories": [
+      "サブカテゴリ",
+      "サブカテゴリを管理",
+      "サブカテゴリを追加"
+    ],
+    "budget.forecastTreatment": [
+      "予測での扱い",
+      "予測の扱い方"
+    ],
+    "budget.hiddenGroup": [
+      "非表示カテゴリ",
+      "非表示グループ"
+    ],
+    "accounts.add": [
+      "口座を追加",
+      "新しい口座"
+    ],
+    "accounts.closeReopen": [
+      "口座を閉じる",
+      "口座を再開",
+      "口座をアーカイブ"
+    ],
+    "accounts.edit": [
+      "口座を編集",
+      "口座名を変更"
+    ],
+    "accounts.reconciledConfirm": [
+      "照合済みの仕訳を変更する前に確認する",
+      "照合済みの仕訳を保護"
+    ],
+    "accounts.cardPayment": [
+      "カード支払い",
+      "クレジットカード支払い"
+    ],
+    "accounts.payCard": [
+      "カードを支払う",
+      "クレジットカードを支払う",
+      "カード引き落とし"
+    ],
+    "accounts.reconcile": [
+      "照合",
+      "銀行残高と照合",
+      "残高照合"
+    ],
+    "transactions.add": [
+      "取引を追加",
+      "支出を追加",
+      "新しい取引",
+      "購入を追加",
+      "支出を記録"
+    ],
+    "transactions.addIncome": [
+      "収入を追加",
+      "収入を記録",
+      "給料を記録"
+    ],
+    "transactions.transfer": [
+      "振替",
+      "口座間で移動"
+    ],
+    "transactions.all": [
+      "取引",
+      "取引一覧",
+      "すべての取引"
+    ],
+    "transactions.needsCategory": [
+      "カテゴリ未設定",
+      "未分類",
+      "カテゴリなし"
+    ],
+    "transactions.unapproved": [
+      "未承認",
+      "要承認"
+    ],
+    "transactions.flagged": [
+      "フラグ付き",
+      "フラグ"
+    ],
+    "transactions.splits": [
+      "分割",
+      "分割取引"
+    ],
+    "transactions.inflow": [
+      "入金",
+      "入金額"
+    ],
+    "transactions.outflow": [
+      "出金",
+      "出金額"
+    ],
+    "transactions.transfers": [
+      "振替一覧",
+      "口座振替"
+    ],
+    "schedules.list": [
+      "予定取引",
+      "定期取引",
+      "スケジュール",
+      "請求",
+      "固定費"
+    ],
+    "loans.setup": [
+      "プランを設定",
+      "返済プランを設定",
+      "返済プラン",
+      "ローンプラン",
+      "プラン"
+    ],
+    "loans.editPlan": [
+      "プランを編集",
+      "返済プランを変更"
+    ],
+    "loans.recordPayment": [
+      "支払いを記録",
+      "ローン支払い"
+    ],
+    "loans.changePayment": [
+      "毎月の支払額を変更"
+    ],
+    "loans.scenario": [
+      "1回限りの追加支払い",
+      "追加返済シミュレーション"
+    ],
+    "loans.compare": [
+      "ローンを比較",
+      "負債を比較",
+      "負債返済",
+      "アバランチ",
+      "スノーボール"
+    ],
+    "payees.rules": [
+      "支払先",
+      "支払先ルール",
+      "ルール",
+      "支払先とルール"
+    ],
+    "payees.bankNames": [
+      "銀行の明細名",
+      "銀行名表記",
+      "インポート時の支払先"
+    ],
+    "settings.flagNames": [
+      "フラグ名",
+      "フラグの名前を変更"
+    ],
+    "imports.bankFile": [
+      "銀行ファイルをインポート",
+      "明細をインポート",
+      "csvインポート",
+      "ofxインポート",
+      "インポート"
+    ],
+    "imports.bankSync": [
+      "銀行同期",
+      "銀行連携",
+      "銀行を接続",
+      "連携口座"
+    ],
+    "imports.simplefin": [
+      "simplefin",
+      "シンプルフィン"
+    ],
+    "imports.ibkr": [
+      "interactive brokers",
+      "ibkr",
+      "投資",
+      "証券口座"
+    ],
+    "imports.ynab": [
+      "ynab",
+      "ynabからインポート",
+      "ynabインポート"
+    ],
+    "imports.bankMessages": [
+      "銀行メッセージ",
+      "銀行sms",
+      "sms"
+    ],
+    "account.settings": [
+      "アカウント",
+      "マイアカウント",
+      "サインイン",
+      "サインアウト"
+    ],
+    "account.devices": [
+      "デバイス",
+      "新しい端末",
+      "デバイスを追加",
+      "デバイスをペアリング",
+      "複数デバイス"
+    ],
+    "account.recovery": [
+      "復旧",
+      "復旧キー",
+      "紛失したデバイス"
+    ],
+    "account.moveSync": [
+      "新しい同期へ移行",
+      "新しい同期"
+    ],
+    "account.sync": [
+      "同期",
+      "同期中",
+      "同期設定"
+    ],
+    "account.billing": [
+      "プラン",
+      "アカウントを管理",
+      "サブスクリプションを管理",
+      "サブスクリプション",
+      "課金",
+      "料金"
+    ],
+    "account.delete": [
+      "アカウントを削除",
+      "退会"
+    ],
+    "library.open": [
+      "予算一覧",
+      "予算を切り替え",
+      "予算ライブラリ",
+      "予算を開く"
+    ],
+    "library.create": [
+      "新しい予算",
+      "予算を作成"
+    ],
+    "library.practice": [
+      "練習",
+      "練習用予算"
+    ],
+    "library.freshStart": [
+      "やり直す",
+      "フレッシュスタート",
+      "最初からやり直す"
+    ],
+    "library.trash": [
+      "ゴミ箱",
+      "予算を復元",
+      "削除済みの予算"
+    ],
+    "data.backups": [
+      "バックアップ",
+      "バックアップ履歴",
+      "バックアップから復元"
+    ],
+    "data.backupRetention": [
+      "バックアップの保持",
+      "バックアップを保持",
+      "保持するバックアップ数"
+    ],
+    "export.register": [
+      "取引をエクスポート",
+      "csvをエクスポート",
+      "取引一覧をエクスポート"
+    ],
+    "export.report": [
+      "レポートをエクスポート"
+    ],
+    "export.ynabPlan": [
+      "プランをエクスポート",
+      "プランcsv",
+      "プラン"
+    ],
+    "export.ynab": [
+      "ynab用にエクスポート",
+      "ynabエクスポート"
+    ],
+    "export.budget": [
+      "予算をエクスポート",
+      "完全バックアップ",
+      "バックアップファイル",
+      "すべてエクスポート"
+    ],
+    "settings.theme": [
+      "テーマ",
+      "ダークモード",
+      "ライトモード",
+      "外観"
+    ],
+    "settings.language": [
+      "言語",
+      "言語を変更"
+    ],
+    "settings.currency": [
+      "通貨",
+      "通貨を変更"
+    ],
+    "settings.numberFormat": [
+      "数値形式",
+      "小数点区切り"
+    ],
+    "settings.dateFormat": [
+      "日付形式"
+    ],
+    "settings.hideAmounts": [
+      "金額を隠す",
+      "プライバシー",
+      "プライバシーとデータ"
+    ],
+    "settings.feedback": [
+      "フィードバック",
+      "フィードバックを送信",
+      "サポートに連絡",
+      "問題を報告"
+    ],
+    "settings.shortcuts": [
+      "キーボードショートカット",
+      "ショートカット",
+      "ホットキー"
+    ],
+    "settings.resetLayout": [
+      "レイアウトをリセット"
+    ],
+    "settings.updates": [
+      "アップデート",
+      "アップデートを確認"
+    ],
+    "settings.aiConnectors": [
+      "aiコネクタ",
+      "mcp",
+      "コネクタ"
+    ],
+    "settings.widgets": [
+      "ウィジェット",
+      "ホーム画面ウィジェット"
+    ],
+    "settings.dueWithin": [
+      "支払期限の通知",
+      "請求の警告",
+      "不足請求の警告"
+    ],
+    "assistant.open": [
+      "アシスタント",
+      "アシスタントに質問",
+      "チャット"
+    ],
+    "assistant.settings": [
+      "アシスタント設定",
+      "apiキー"
+    ],
+    "learn.home": [
+      "学ぶ",
+      "レッスン",
+      "チュートリアル"
+    ],
+    "learn.startHere": [
+      "はじめに",
+      "スタートガイド",
+      "最初のステップ"
+    ],
+    "learn.milestones": [
+      "最初の1か月",
+      "マイルストーン"
+    ],
+    "learn.checkin": [
+      "毎週のチェックイン",
+      "チェックイン",
+      "週次レビュー"
+    ],
+    "learn.checkinReminder": [
+      "チェックインリマインダー",
+      "チェックイン通知"
+    ],
+    "help.contextual": [
+      "ヘルプ",
+      "この画面のヘルプ"
+    ],
+    "attention.overview": [
+      "確認が必要な項目",
+      "要確認"
+    ],
+    "budget.overspent": [
+      "予算超過",
+      "予算超過のカテゴリ"
+    ],
+    "budget.underfunded": [
+      "資金不足",
+      "資金不足のカテゴリ"
+    ],
+    "schedules.missed": [
+      "未払いの予定",
+      "期限超過の請求",
+      "支払い忘れの請求",
+      "期限超過"
+    ],
+    "loans.repairs": [
+      "要確認のローン",
+      "ローンの修復",
+      "ローンを修正"
+    ],
+    "bills.funding": [
+      "資金が必要な請求",
+      "資金不足の請求"
+    ],
+    "reports.forecast": [
+      "予測の空白",
+      "不完全な予測"
+    ],
+    "sync.review": [
+      "要確認の同期",
+      "同期の問題"
+    ],
+    "imports.review": [
+      "要確認のインポート",
+      "インポートの問題"
+    ],
+    "savedViews.repair": [
+      "要修復の保存済みビュー",
+      "壊れた保存済みビュー"
+    ],
+    "bankMessages.pending": [
+      "要確認の銀行メッセージ",
+      "保留中の銀行メッセージ"
+    ]
+  },
+  "intents": {
+    "spending": {
+      "patterns": [
+        "{period}に{subject}にいくら使いましたか",
+        "{period}に{subject}でいくら使いましたか",
+        "{period}の{subject}にいくら使いましたか",
+        "{period}の{subject}の支出はいくらですか",
+        "{period}の{subject}の支出はいくら",
+        "{period}の{subject}の支出",
+        "{period}{subject}にいくら使いましたか",
+        "{subject}に{period}いくら使いましたか",
+        "{subject}で{period}いくら使いましたか",
+        "{subject}の{period}の支出",
+        "{subject}にいくら使いましたか",
+        "{subject}でいくら使いましたか",
+        "{subject}の支出はいくらですか",
+        "{subject}の支出はいくら",
+        "{period}にいくら使いましたか",
+        "{period}はいくら使いましたか",
+        "{period}の支出はいくらですか",
+        "{period}の支出はいくら"
+      ],
+      "examples": {
+        "positive": [
+          "先月のGroceriesにいくら使いましたか？",
+          "2026年12月にGroceriesにいくら使いましたか？"
+        ],
+        "ambiguous": [
+          "先月のFuelにいくら使いましたか？"
+        ]
+      }
+    },
+    "available": {
+      "patterns": [
+        "{subject}にいくら残っていますか",
+        "{subject}はいくら残っていますか",
+        "{subject}の残りはいくらですか",
+        "{subject}の残りはいくら",
+        "{subject}はあといくら使えますか",
+        "{subject}にあといくらありますか",
+        "{subject}でいくら使えますか",
+        "{subject}の残り",
+        "{subject}の利用可能額",
+        "{subject}の予算残高"
+      ],
+      "examples": {
+        "positive": [
+          "Groceriesにいくら残っていますか？",
+          "Groceriesの残りはいくらですか？"
+        ],
+        "ambiguous": [
+          "Fuelにいくら残っていますか？"
+        ]
+      }
+    },
+    "explain": {
+      "patterns": [
+        "{subject}の計算内訳は",
+        "{subject}の内訳を教えて",
+        "{subject}の合計はどうなっていますか",
+        "{subject}を説明して",
+        "{subject}について説明して",
+        "{subject}が予算超過なのはなぜですか",
+        "{subject}が予算超過なのはなぜ",
+        "{subject}がマイナスなのはなぜですか",
+        "{subject}がマイナスなのはなぜ",
+        "{subject}が{any}になった理由は",
+        "{subject}はどう計算されていますか"
+      ],
+      "examples": {
+        "positive": [
+          "Groceriesの計算内訳は？"
+        ],
+        "ambiguous": [
+          "Fuelの計算内訳は？"
+        ]
+      }
+    },
+    "define": {
+      "patterns": [
+        "{subject}とはどういう意味ですか",
+        "{subject}とは何ですか",
+        "{subject}とはなんですか",
+        "{subject}の意味は何ですか",
+        "{subject}の意味を教えて",
+        "{subject}の意味",
+        "{subject}の定義",
+        "{subject}とは"
+      ],
+      "examples": {
+        "positive": [
+          "残高とはどういう意味ですか？"
+        ],
+        "ambiguous": [
+          "Mapleとはどういう意味ですか？"
+        ]
+      }
+    },
+    "howTo": {
+      "patterns": [
+        "{subject}の方法を教えて",
+        "{subject}の方法は",
+        "{subject}の方法",
+        "{subject}のやり方",
+        "{subject}はどうやってやりますか",
+        "{subject}はどうすればいいですか",
+        "{subject}をするには",
+        "{subject}するには",
+        "どうやって{subject}しますか",
+        "どうやって{subject}できますか",
+        "どうやって{subject}"
+      ],
+      "examples": {
+        "positive": [
+          "分割取引の方法を教えて",
+          "どうやって取引を分割しますか？"
+        ],
+        "ambiguous": [
+          "xyzzyの方法を教えて"
+        ]
+      }
+    },
+    "open": {
+      "patterns": [
+        "{subject}を開く",
+        "{subject}を開いて",
+        "{subject}に移動",
+        "{subject}に移動して",
+        "{subject}へ移動",
+        "{subject}を表示",
+        "{subject}を見せて"
+      ],
+      "examples": {
+        "positive": [
+          "レポートを開く"
+        ],
+        "ambiguous": [
+          "プランを開く"
+        ]
+      }
+    },
+    "payeeCategory": {
+      "patterns": [
+        "{subject}は今日どのカテゴリになりますかその理由は",
+        "{subject}は今日どのカテゴリになりますか",
+        "{subject}はどのカテゴリになりますか",
+        "{subject}のカテゴリはどう決まりますか",
+        "なぜ{subject}は{any}に入りましたか",
+        "なぜ{subject}は{any}に入っていますか",
+        "{subject}が{any}に入った理由は",
+        "{subject}が{any}に入っている理由は"
+      ],
+      "examples": {
+        "positive": [
+          "Maple Marketは今日どのカテゴリになりますか？",
+          "なぜMaple MarketはGroceriesに入りましたか？"
+        ],
+        "ambiguous": [
+          "Mapleは今日どのカテゴリになりますか？"
+        ]
+      }
+    },
+    "refunds": {
+      "patterns": [
+        "あの返金はどこに行きましたか",
+        "返金はどこに行きましたか",
+        "返金はどこにいきましたか",
+        "返金の行方は",
+        "返金はどこに反映されましたか",
+        "返金はどこ"
+      ],
+      "examples": {
+        "positive": [
+          "あの返金はどこに行きましたか？"
+        ],
+        "ambiguous": [
+          "あのお金はどこに行きましたか？"
+        ]
+      }
+    },
+    "cardPayment": {
+      "patterns": [
+        "{subject}の支払いが足りないのはなぜですか",
+        "{subject}の支払いが足りない理由は",
+        "{subject}の支払い額が足りないのはなぜですか",
+        "{subject}の支払いが不足しているのはなぜですか",
+        "なぜ{subject}の支払いが足りないのですか",
+        "{subject}の支払い不足"
+      ],
+      "examples": {
+        "positive": [
+          "Visaの支払いが足りないのはなぜですか？"
+        ],
+        "ambiguous": [
+          "カードの支払いが足りないのはなぜですか？"
+        ]
+      }
+    },
+    "billsDue": {
+      "patterns": [
+        "{period}の支払予定は",
+        "{period}に支払いがある請求は",
+        "{period}が期限の請求は",
+        "{period}が期限の支払い",
+        "{period}の支払い",
+        "{period}の請求",
+        "これからの請求",
+        "今後の支払予定",
+        "支払予定の請求は",
+        "期限が近い請求"
+      ],
+      "examples": {
+        "positive": [
+          "今後7日間の支払予定は？",
+          "今後7日間が期限の請求は？"
+        ],
+        "ambiguous": [
+          "03/04の支払予定は？"
+        ]
+      }
+    },
+    "shortBills": {
+      "patterns": [
+        "資金が足りない請求はどれですか",
+        "資金が足りない請求は",
+        "不足している請求はどれですか",
+        "不足している請求は",
+        "支払えない請求はどれですか",
+        "カバーできない請求",
+        "資金不足の請求"
+      ],
+      "examples": {
+        "positive": [
+          "資金が足りない請求はどれですか？"
+        ],
+        "ambiguous": [
+          "不足"
+        ]
+      }
+    },
+    "billPaid": {
+      "patterns": [
+        "{subject}は支払いましたか",
+        "{subject}を支払いましたか",
+        "{subject}は払いましたか",
+        "{subject}を払いましたか",
+        "{subject}は支払い済みですか",
+        "{subject}は支払済みですか",
+        "{subject}は払った"
+      ],
+      "examples": {
+        "positive": [
+          "Rentは支払いましたか？"
+        ],
+        "ambiguous": [
+          "Insuranceは支払いましたか？"
+        ]
+      }
+    },
+    "loanPayoff": {
+      "patterns": [
+        "{subject}はいつ完済できますか",
+        "{subject}はいつ終わりますか",
+        "{subject}はいつ完済しますか",
+        "{subject}をいつ完済できますか",
+        "{subject}をいつ払い終わりますか",
+        "{subject}の完済予定日",
+        "{subject}の完済日"
+      ],
+      "examples": {
+        "positive": [
+          "Mortgageはいつ完済できますか？"
+        ],
+        "ambiguous": [
+          "ローンはいつ完済できますか？"
+        ]
+      }
+    },
+    "loanOwed": {
+      "patterns": [
+        "{period}はいくら返済が必要ですか",
+        "{period}にいくら返済する必要がありますか",
+        "{period}の返済額はいくらですか",
+        "{period}のローン返済額は",
+        "{period}に{subject}でいくら払いますか",
+        "{subject}は{period}いくら払いますか",
+        "{subject}の{period}の返済額はいくらですか",
+        "{subject}の残債はいくらですか",
+        "{subject}の残債はいくら",
+        "{subject}の残債",
+        "{subject}はあといくら返済が必要ですか"
+      ],
+      "examples": {
+        "positive": [
+          "今月はいくら返済が必要ですか？"
+        ],
+        "ambiguous": [
+          "ローンの残債はいくらですか？"
+        ]
+      }
+    },
+    "extraPayment": {
+      "patterns": [
+        "{subject}に追加支払いをする",
+        "{subject}に追加返済をする",
+        "{subject}に追加支払い",
+        "{subject}に追加返済",
+        "{subject}に多めに支払う",
+        "追加支払いをする",
+        "追加返済をする",
+        "追加支払い",
+        "追加返済"
+      ],
+      "examples": {
+        "positive": [
+          "Mortgageに追加返済"
+        ],
+        "ambiguous": [
+          "ローンに追加返済"
+        ]
+      }
+    },
+    "holding": {
+      "patterns": [
+        "{subject}の評価額はいくらですか",
+        "{subject}の評価額はいくら",
+        "{subject}の評価額",
+        "{subject}の時価はいくらですか",
+        "{subject}の価値はいくらですか",
+        "{subject}の時価"
+      ],
+      "examples": {
+        "positive": [
+          "AAPLの評価額はいくらですか？"
+        ],
+        "ambiguous": [
+          "VTIの評価額はいくらですか？"
+        ]
+      }
+    },
+    "attention": {
+      "patterns": [
+        "確認が必要なことはありますか",
+        "要確認の項目はありますか",
+        "確認が必要な項目は",
+        "今日確認すべきことはありますか",
+        "何か確認することはありますか",
+        "何を確認すればいいですか",
+        "要確認の項目"
+      ],
+      "examples": {
+        "positive": [
+          "確認が必要なことはありますか？"
+        ],
+        "ambiguous": [
+          "要確認"
+        ]
+      }
+    },
+    "balance": {
+      "patterns": [
+        "{subject}にいくら入っていますか",
+        "{subject}にはいくら入っていますか",
+        "{subject}の残高はいくらですか",
+        "{subject}の残高はいくら",
+        "{subject}の口座残高はいくらですか",
+        "{subject}の口座残高",
+        "{subject}の残高"
+      ],
+      "examples": {
+        "positive": [
+          "Checkingにいくら入っていますか？"
+        ],
+        "ambiguous": [
+          "Brokerageにいくら入っていますか？"
+        ]
+      }
+    }
+  },
+  "periods": {
+    "today": [
+      "今日",
+      "きょう",
+      "本日"
+    ],
+    "yesterday": [
+      "昨日",
+      "きのう"
+    ],
+    "thisWeek": [
+      "今週",
+      "こんしゅう"
+    ],
+    "lastWeek": [
+      "先週",
+      "せんしゅう"
+    ],
+    "thisMonth": [
+      "今月",
+      "こんげつ"
+    ],
+    "lastMonth": [
+      "先月",
+      "せんげつ"
+    ],
+    "next7Days": [
+      "今後7日間",
+      "次の7日間",
+      "これから7日間",
+      "7日間",
+      "来週",
+      "らいしゅう"
+    ],
+    "next3Days": [
+      "今後3日間",
+      "次の3日間",
+      "これから3日間",
+      "3日間"
+    ],
+    "next14Days": [
+      "今後14日間",
+      "次の14日間",
+      "これから14日間",
+      "14日間",
+      "今後2週間",
+      "次の2週間"
+    ],
+    "last30Days": [
+      "過去30日間",
+      "直近30日間",
+      "この30日間",
+      "30日間"
+    ],
+    "thisYear": [
+      "今年",
+      "ことし",
+      "本年"
+    ],
+    "lastYear": [
+      "昨年",
+      "去年",
+      "きょねん",
+      "さくねん"
+    ]
+  },
+  "periodPrefixes": [
+    "この",
+    "直近",
+    "過去",
+    "今後",
+    "次の",
+    "これから"
+  ],
+  "months": [
+    "1月",
+    "2月",
+    "3月",
+    "4月",
+    "5月",
+    "6月",
+    "7月",
+    "8月",
+    "9月",
+    "10月",
+    "11月",
+    "12月"
+  ],
+  "monthsShort": [
+    "1月",
+    "2月",
+    "3月",
+    "4月",
+    "5月",
+    "6月",
+    "7月",
+    "8月",
+    "9月",
+    "10月",
+    "11月",
+    "12月"
+  ],
+  "monthTemplates": [
+    "{month}",
+    "{year}年{month}",
+    "{year} {month}"
+  ],
+  "fillers": [
+    "の",
+    "に",
+    "で",
+    "を",
+    "は",
+    "が",
+    "へ",
+    "私"
+  ],
+  "slots": {
+    "loan": [
+      "ローン",
+      "負債",
+      "借入",
+      "借金"
+    ],
+    "card": [
+      "カード",
+      "クレジットカード",
+      "クレカ"
+    ]
+  },
+  "cues": {
+    "learn": [
+      "どうやって",
+      "方法",
+      "やり方",
+      "とは",
+      "意味",
+      "説明",
+      "解説"
+    ],
+    "open": [
+      "開く",
+      "開いて",
+      "移動",
+      "表示",
+      "見せて"
+    ]
+  }
+}

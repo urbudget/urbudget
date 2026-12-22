@@ -49,15 +49,68 @@ The keypad, stored hundredths, imports and exports keep their existing scale.
 
 Where the catalogs are:
 
-- desktop: `desktop/src/i18n/{ar,es,de,fr,pt-BR,ja,ko,it,tr,pl,ru,zh-Hant,zh-Hans}.ts`, with `t()` and `tn()` in `desktop/src/i18n/index.ts`;
-- Android: `android/app/src/main/res/values-{ar,es,de,fr,pt-rBR,ja,ko,it,tr,pl,ru,b+zh+Hant,b+zh+Hans}/strings.xml`;
-- iOS: `ios/UrBudget/Localizable.xcstrings`, `InfoPlist.xcstrings` and `AppShortcuts.xcstrings`,
-  checked by `ios/scripts/check-translations.mjs`;
+- every app's words: `shared/strings/`, one catalog for the desktop, Android and iOS (below). The
+  desktop reads it itself, in `desktop/src/i18n/index.ts` (`t()`, `tn()`); Android's
+  `android/app/src/main/res/values*/strings.xml` and iOS's `ios/UrBudget/Localizable.xcstrings`
+  are written from it;
+- iOS also has `InfoPlist.xcstrings` (the app's name, why it asks for access) and
+  `AppShortcuts.xcstrings` (Siri's phrases), edited where they are. `ios/scripts/check-translations.mjs`
+  checks all three String Catalogs, and `ios/scripts/check-catalog-coverage.mjs` checks them against
+  the code after a build (every string the compiler extracts has an entry, and every entry is used);
 - engine: `crates/urbudget-core/src/i18n/{arabic,spanish,german,french,portuguese_br,japanese,korean,italian,turkish,polish,russian,chinese_hant,chinese_hans}.rs`,
   which also covers `desktop/src-tauri`.
 
 Each has a test that fails when an English string lacks a translation, placeholders differ, or a
 plural misses one of that language's forms.
+
+## One catalog for every app
+
+Every string the desktop, Android or iOS shows is in `shared/strings/`. `en.json` holds one line
+per string: its id, the English and the key of each app that shows it (`"transfer_to": {"en":
+"Transfer to {account}", "desktop": "Transfer to {account}", "android": "transfer_to", "ios":
+"Transfer to %@"}`; a string one app shows names only that app). `<language>.json` has the same ids
+with that language's text.
+
+- **Keys:** the desktop's is the English the code passes to `t()` (with ` (context)` after it for
+  `tc()`); Android's is the resource name (several names may share one entry); iOS's is the String
+  Catalog key, the English the code writes or an identifier such as `reports.shareOfGroup`.
+- **Placeholders** are `{name}`, as on desktop. Each app's English decides which argument a name is
+  there, by order of appearance, so `%2$s` and `%lld` keep working; `{name}` is also an App Intents
+  parameter, `${name}`, in an iOS parameter summary.
+- **Counts** are their plural forms (`{"one": …, "other": …}`), each language with its own. An iOS
+  string with plural substitutions (`%lld of %lld payees`) is `{"text": "{arg1} of {payees}",
+  "plurals": {"payees": {"one": "{count} payee", "other": "{count} payees"}}}`: each substitution's
+  forms, with `{count}` for its number.
+- **Ids** are an Android name, an iOS identifier or the English in a few words; they only have to be
+  unique. Two apps' strings share an entry when they mean the same and say it the same way in every
+  language.
+
+**To add a string,** write the code with its key, add its line to `en.json` with the key of each app
+that shows it, and its text to every language file, then run `node scripts/strings.mjs write`. It
+writes Android's and iOS's files, in every language (Arabic isolates, `%1$s` and `%@` included), and
+puts the source's files back in their order: one line per string, sorted by id. The desktop needs
+nothing more.
+
+**To change one,** edit its text in `shared/strings/` and run `write`. **To remove one,** take the
+app's key off its entry (the whole entry, in every file, when no other app shows it) and run
+`node scripts/strings.mjs write --prune`, which takes it out of Android's and iOS's files and prints
+each string it removes. `desktop/src/i18n/catalog.test.ts` fails on a desktop key no code uses,
+`ios/scripts/check-catalog-coverage.mjs` on an iOS key, and Android lint (UnusedResources) warns on
+an Android name.
+
+Plain `write` never removes anything: when an app's files hold a string the source lacks (one added
+straight to `strings.xml`, or a key Xcode has just extracted from the code into
+`Localizable.xcstrings`), it lists them and writes nothing, so that work isn't lost. Add each one to
+`shared/strings/`, or run `write --prune` if it should go.
+
+Never edit a string in an app's files: `node scripts/strings.mjs check`, which
+`desktop/src/i18n/shared-strings.test.ts` runs in CI, fails when they hold a string the source lacks
+or a different text, and applies each app's own placeholder, plural and Arabic rules to the source.
+`write` leaves the rest of those files as they are: comments, order, iOS's translator comments,
+Android's `translatable="false"` strings (names, written the same in every language) and
+`language_code`, and the plural forms Android keeps beyond a language's own (a Spanish, French,
+Italian or Portuguese `many`, «1 millón de …»), which follow `other` when they only repeat it.
+`node --test scripts/strings.test.mjs` tests the script.
 
 ## The shared engine
 
@@ -68,8 +121,8 @@ It has its own copy of the strings and a process-wide language:
   `"pt-BR"`, `"ja"`, `"ko"`, `"it"`, `"tr"`, `"pl"`, `"ru"`, `"zh-Hant"` or `"zh-Hans"` (anything else is
   English; `"pt"`/`"pt_BR"` map to `"pt-BR"`, `"zh-TW"`/`"zh-HK"`/`"zh-MO"`/`"zh-Hant"` map to
   `"zh-Hant"`, and `"zh-CN"`/`"zh-SG"`/`"zh-Hans"`/`"zh"` map to `"zh-Hans"`);
-- mobile apps call the service method `set_language` with `{ "language": code }`, and the
-  desktop app the Tauri command `set_language` with `{ language }`;
+- every app calls the runtime method `set_language` with `{ "language": code }`: the phones
+  directly, the desktop through its host's `engine_call` (`desktop/src/i18n/index.ts`);
 - each app calls it at startup and whenever its resolved language changes, with the resolved
   code (never `"system"`), and ignores a failure.
 
@@ -254,3 +307,24 @@ Use these everywhere. If a term you need isn't here, choose one, use it consiste
 | refund; pair (transfers) | عملية استرداد؛ إقران | |
 | reimburse; reimbursement; reimbursed | استرداد؛ استرداد؛ مُسترَد | money paid back for an expense: «استُرد {amount}», «مُسترَد بالكامل» |
 | batch; entry (a booked line) | حزمة؛ قيد | never مجموعة, which is a category group |
+| subcategory; subcategories | فئة فرعية؛ فئات فرعية | |
+| installment; installments | قسط؛ أقساط | |
+| waive; waived | إعفاء؛ مُعفى | loan charge or installment waiver |
+| estimated (interest and fees) | تقديري؛ تقديرية | calculated by the app, not yet lender-confirmed |
+| hide amounts; amount hidden | إخفاء المبالغ؛ المبلغ مخفي | |
+| saved view; saved views | عرض محفوظ؛ العروض المحفوظة | |
+| check-in; weekly check-in | المراجعة؛ المراجعة الأسبوعية | |
+| extra principal | سداد إضافي لأصل الدين | |
+| minimum payment | الحد الأدنى للدفعة | |
+| shopping run | جولة تسوّق | |
+| past due; overdue | متأخر؛ متأخرة | |
+| unpaid | غير مسدَّد | |
+| Search UrBudget | البحث في UrBudget | |
+| All (search scope); Go to (search scope) | الكل؛ الانتقال إلى | |
+| Related; Did you mean | ذو صلة؛ هل تقصد | |
+| Matched memo | تطابق في البيان | shown when amounts are hidden |
+| Show amounts in this answer | إظهار المبالغ في هذه الإجابة | |
+| Overdue bills; Bills to fund | فواتير متأخرة؛ فواتير تحتاج إلى تمويل | attention groups |
+| Underfunded categories; Forecast gaps | فئات ناقصة التمويل؛ فجوات في التوقعات | attention groups |
+| Imports to review; Saved views to repair | عمليات استيراد للمراجعة؛ عروض محفوظة تحتاج إلى إصلاح | attention groups |
+| change from a later month; changes ahead | تغيير من شهر لاحق؛ تغييرات قادمة | target changes |

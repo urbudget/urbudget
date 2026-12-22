@@ -26,6 +26,8 @@ SHA-256 hashes in a local cleanup manifest, and list the evidence kept. Do not r
 worktrees, signing directories, private imports, or application data based on filename patterns.
 The October 19 manifests are in `reports/docs-cleanup-20261019/cleanup-manifest.json`
 and `cleanup-session-manifest.json` (the latter covers this session's fixture/profile and QA binary).
+The plans' screenshots and generated inventories, taken out of `docs/plans/` on 21 December 2026,
+are in `reports/plans-evidence/`, listed with sizes and hashes in its `manifest.json`.
 
 New capture sessions should use isolated fixture/profile directories and close only the processes
 they started. Remove their temporary profiles after retaining screenshot provenance and results.

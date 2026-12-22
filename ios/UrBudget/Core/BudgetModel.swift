@@ -52,6 +52,9 @@ struct CategoryRowModel: Identifiable, Equatable, Sendable {
 struct GroupModel: Identifiable, Equatable, Sendable {
     var name: String
     var rows: [CategoryRowModel]
+    /// The group's Assigned and Available over all its categories, the engine's (`summary.groups`).
+    var assigned: Int64 = 0
+    var available: Int64 = 0
     var id: String { name }
 }
 
@@ -60,7 +63,8 @@ struct BudgetModel: Equatable, Sendable {
     var groups: [GroupModel]
     var uncategorized: Int64
     var uncategorizedCredit: Int64
-    var needsCategory: Uncategorized.Counts
+    /// The engine's Needs-a-category set through today, or nil until it has been read.
+    var needsCategory: Uncategorized.Counts?
     var shortfalls: [(month: String, amount: Int64)]
     var futureAssigned: Int64
     var futureReadyToAssign: Int64
@@ -128,10 +132,9 @@ func orderedGroups(_ budget: JSON, include: (JSON) -> Bool = { _ in true }) -> [
 }
 
 /// What needs a category in the whole budget, kept for the budget as it stands. Every month's
-/// list shows the same count, and counting it reads every transaction: kept, it's counted once
-/// for a snapshot rather than again with each month's list, so a month opened for the first time
-/// works out only its own categories. An edit is another snapshot, counted afresh; so is the next
-/// day, when a transaction dated ahead comes due.
+/// list shows the same count, the engine's one set (`needsCategory`): kept, it's read once for a
+/// snapshot rather than again with each month's list. An edit is another snapshot, read afresh;
+/// so is the next day, when a transaction dated ahead comes due.
 @MainActor enum NeedsCategoryKeep {
     /// What a count is for: the open budget, its snapshot and the day.
     struct Key: Equatable {
@@ -152,25 +155,28 @@ func orderedGroups(_ budget: JSON, include: (JSON) -> Bool = { _ in true }) -> [
     static func keep(_ counts: Uncategorized.Counts, for key: Key, in pages: PageKeep? = nil) {
         (pages ?? .shared).keep(name, scope: "", version: key.version, owner: key.owner, counts)
     }
+
+    /// The count for the budget as it stands today: kept, or read from the engine's one set
+    /// (`needsCategory`, attention.rs) through the local day and kept while the budget still
+    /// stands as it was read. Nil when the engine couldn't say: never counted any other way.
+    static func load(_ store: BudgetStore) async -> Uncategorized.Counts? {
+        let key = key(store)
+        if let known = counts(key) { return known }
+        guard let read = try? await store.query("needsCategory", ["asOfDate": .string(key.version.today)]) else { return nil }
+        let counts = Uncategorized.Counts(read: read)
+        if key == Self.key(store) { keep(counts, for: key) }
+        return counts
+    }
 }
 
 /// Builds the list's model off the main thread, once per budget snapshot and month.
-/// `needsCategory`: what needs a category in the whole budget, where it has already been counted
-/// for this snapshot (`NeedsCategoryKeep`). Counting it reads every transaction, which nothing
-/// else in a month's list does.
+/// `needsCategory`: what needs a category in the whole budget, the engine's set read for this
+/// snapshot (`NeedsCategoryKeep`), or nil when it hasn't been: the list never counts it itself.
 func buildBudgetModel(budget: JSON, summary: JSON, month: String, needsCategory: Uncategorized.Counts? = nil) -> BudgetModel {
     let currency = budget.text("currency")
     let monthFirst = budget.text("dateFormat") == "mdy"
     var totals: [String: JSON] = [:]
     for row in summary.rows("categories") { totals[row.text("id")] = row }
-    // Categories with money moved to or from another one this month get a marker by Assigned.
-    var moved: Set<String> = []
-    for move in budget.rows("moneyMoves") where move.text("month") == month {
-        let changes = move.rows("changes")
-        if move.text("kind") == "merge" || move.text("kind") == "move" && changes.count > 1 {
-            for change in changes where change.long("amount") != 0 { moved.insert(change.text("categoryId")) }
-        }
-    }
     var ranks: [String: Int] = [:]
     for (index, id) in budget["categoryOrder"].array.enumerated() { ranks[id.string] = index }
     let categories = budget.rows("categories").enumerated()
@@ -179,49 +185,61 @@ func buildBudgetModel(budget: JSON, summary: JSON, month: String, needsCategory:
     let rows: [CategoryRowModel] = categories.map { category in
         let id = category.text("id")
         let total = totals[id]
-        let state = CategoryStatus(category: category, summary: total, month: month)
+        let state = CategoryStatus(summary: total)
         let available = total?.long("available") ?? 0
         let assigned = total?.long("assigned") ?? 0
-        let words = state.status == "underfunded" || state.eventually > 0 || state.indicator == "progress"
-            ? state.targetWords(category: category, summary: total, monthFirst: monthFirst) : nil
+        // The engine's words, in the order the desktop's row says them: what's still needed, an
+        // undated balance's rest, what it holds beyond its target (snoozed or not), how it's on track.
+        let line = state.line.flatMap { $0.onRow ? $0 : nil }
+        // What Reduce overfunding would take, by the Overfunded view's own rule (Request 69).
+        let surplus = total.map { EffectiveTarget.overfundedBy(category: category, summary: $0) } ?? 0
         let detail: String?
         if state.status == "credit" { detail = String(localized: "Overspent on a card") }
         else if state.status == "negative" { detail = String(localized: "Overspent") }
-        else if let words { detail = words.amount.map { "\(money($0, currency)) \(words.words)" } ?? words.words }
+        else if let line { detail = line.words(currency: currency, monthFirst: monthFirst) }
         else if state.snoozed { detail = String(localized: "Snoozed") }
         else { detail = nil }
         let tone: Tone
         if state.status == "negative" || state.status == "credit" { tone = .negative }
         else if state.status == "underfunded" { tone = .warning }
-        else if let words, words.amount == nil { tone = .positive }
+        else if line?.kind == "onTrack" { tone = .positive }
         else { tone = .muted }
         return CategoryRowModel(
             id: id, name: category.text("name"), group: category.text("group", "Everyday"), hidden: category.flag("hidden"),
             payment: !category.text("paymentAccountId").isEmpty, detail: detail,
-            // What targets still need (words) hides with the setting; "Snoozed" and overspending always show, as before.
-            needs: state.status != "credit" && state.status != "negative" && words != nil, tone: tone, snoozed: state.snoozed,
+            // What targets still need hides with the setting; "Snoozed", "more than needed" and overspending always show.
+            needs: state.status != "credit" && state.status != "negative" && line?.needs == true, tone: tone, snoozed: state.snoozed,
             progress: state.progress, indicator: state.indicator, optionalBalance: state.eventually > 0,
             status: state.status, assigned: assigned, assignedText: money(assigned, currency),
             available: available, availableText: money(available, currency), underfunded: state.status == "underfunded",
-            overfunded: category.long("target") > 0 && available > category.long("target"), moved: moved.contains(id),
+            overfunded: surplus > 0,
+            // Money moved to or from another category this month gets a marker by Assigned.
+            moved: total?.flag("moved") ?? false,
             note: category.text("note").trimmingCharacters(in: .whitespacesAndNewlines))
     }
     var byGroup: [String: [CategoryRowModel]] = [:]
     for row in rows where !row.hidden { byGroup[row.group, default: []].append(row) }
-    var groups = groupNames(budget).map { GroupModel(name: $0, rows: byGroup[$0] ?? []) }
+    // Each group's totals are the engine's, the hidden categories' last (a nameless entry).
+    var groupTotals: [String: JSON] = [:]
+    for group in summary.rows("groups") { groupTotals[group.flag("hidden") ? HiddenGroup : group.text("name")] = group }
+    func model(_ name: String, _ rows: [CategoryRowModel]) -> GroupModel {
+        GroupModel(name: name, rows: rows, assigned: groupTotals[name]?.long("assigned") ?? 0,
+                   available: groupTotals[name]?.long("available") ?? 0)
+    }
+    var groups = groupNames(budget).map { model($0, byGroup[$0] ?? []) }
     let hidden = rows.filter(\.hidden)
-    if !hidden.isEmpty { groups.append(GroupModel(name: HiddenGroup, rows: hidden)) }
+    if !hidden.isEmpty { groups.append(model(HiddenGroup, hidden)) }
     var assignedTexts = rows.map(\.assignedText) + [money(0, currency)]
     var availableTexts = rows.map(\.availableText) + [money(summary.long("uncategorized"), currency)]
     for group in groups {
-        assignedTexts.append(money(group.rows.reduce(0) { $0 + $1.assigned }, currency))
-        availableTexts.append(money(group.rows.reduce(0) { $0 + $1.available }, currency))
+        assignedTexts.append(money(group.assigned, currency))
+        availableTexts.append(money(group.available, currency))
     }
     let note = budget.rows("ynabMonths").first { $0.text("month").hasPrefix(month) }?.text("note")
     return BudgetModel(
         readyToAssign: summary.long("readyToAssign"), groups: groups,
         uncategorized: summary.long("uncategorized"), uncategorizedCredit: summary.long("uncategorizedCredit"),
-        needsCategory: needsCategory ?? Uncategorized(budget: budget).counts(budget),
+        needsCategory: needsCategory,
         shortfalls: summary.rows("futureShortfalls").map { ($0.text("month"), $0.long("amount")) },
         futureAssigned: summary.long("futureAssigned"), futureReadyToAssign: summary.long("futureReadyToAssign"),
         monthNote: note?.isEmpty == false ? note : nil,
@@ -231,7 +249,7 @@ func buildBudgetModel(budget: JSON, summary: JSON, month: String, needsCategory:
 
 /// A category's moves in a month, oldest first, named by where the money came from or went
 /// (desktop/src/moves.ts). When they don't add up to Assigned, a first line makes up the difference.
-struct MoveLine: Identifiable {
+struct MoveLine: Identifiable, Equatable {
     var id: String
     var at: String?
     var what: String
@@ -239,34 +257,33 @@ struct MoveLine: Identifiable {
     var amount: Int64
 }
 
-func categoryMoves(_ budget: JSON, category: String, month: String, assigned: Int64) -> [MoveLine] {
+/// The engine's `categoryMoves` for `category` in `month` (search/moves.rs): its moves in the
+/// order they were made, with "Earlier changes" first when they don't add up to Assigned.
+@MainActor func categoryMoves(_ store: BudgetStore, category: String, month: String) async throws -> [MoveLine] {
+    let read = try await store.query("categoryMoves", ["categoryId": .string(category), "month": .string(month)])
+    return moveLines(read, budget: store.budget ?? [:])
+}
+
+/// The read's lines, named: only the names come from the budget.
+func moveLines(_ read: JSON, budget: JSON) -> [MoveLine] {
     var names: [String: String] = [:]
     for c in budget.rows("categories") { names[c.text("id")] = c.text("name") }
-    var lines: [MoveLine] = []
-    for (index, move) in budget.rows("moneyMoves").enumerated() where move.text("month") == month {
-        let changes = move.rows("changes")
-        let amount = changes.first { $0.text("categoryId") == category }?.long("amount") ?? 0
-        guard amount != 0 else { continue }
-        let other = changes.first { $0.text("categoryId") != category }
+    var lines: [MoveLine] = read.rows("moves").map { move in
+        let amount = move.long("amount")
+        let other = move.text("otherCategoryId")
         let what: String
         switch move.text("kind") {
         case "quickAssign": what = quickAssignMove(move.text("detail"))
         case "merge": what = mergedMove(move.text("detail"))
-        case "move":
-            if let other {
-                what = movedMove(names[other.text("categoryId")], from: amount > 0)
-            } else {
-                what = amount > 0 ? String(localized: "Assigned") : String(localized: "Returned to Unassigned")
-            }
-        case "assign": what = amount > 0 ? String(localized: "Assigned") : String(localized: "Returned to Unassigned")
+        case "move" where !other.isEmpty: what = movedMove(names[other], from: amount > 0)
+        case "move", "assign": what = amount > 0 ? String(localized: "Assigned") : String(localized: "Returned to Unassigned")
         default: what = move.text("description")
         }
-        lines.append(MoveLine(id: "\(index)", at: move.text("at"), what: what, detail: nil, amount: amount))
+        return MoveLine(id: "\(move.long("index"))", at: move.text("at"), what: what, detail: nil, amount: amount)
     }
-    let recorded = lines.reduce(0) { $0 + $1.amount }
-    if !lines.isEmpty && recorded != assigned {
+    if !read["earlier"].isNull {
         lines.insert(MoveLine(id: "earlier", at: nil, what: String(localized: "Earlier changes"),
-                              detail: String(localized: "Not itemised"), amount: assigned - recorded), at: 0)
+                              detail: String(localized: "Not itemised"), amount: read.long("earlier")), at: 0)
     }
     return lines
 }

@@ -1,3 +1,6 @@
+import CoreText
+import SwiftUI
+import UIKit
 import XCTest
 @testable import UrBudget
 
@@ -10,36 +13,13 @@ final class JSONTests: XCTestCase {
         XCTAssertTrue(parsed["d"].isNull && parsed.has("d"))
         XCTAssertEqual(try JSON.parse(parsed.serialized()), parsed)
     }
-
-    func testUpsertMergesFieldsIntoTheRecord() throws {
-        var budget: JSON = ["accounts": [["id": "a", "name": "Old", "futureField": "kept"]]]
-        try budget.upsertRecord("accounts", ["id": "a", "name": "New"])
-        XCTAssertEqual(budget.rows("accounts").first?.text("name"), "New")
-        XCTAssertEqual(budget.rows("accounts").first?.text("futureField"), "kept")
-        XCTAssertThrowsError(try budget.upsertRecord("unknown", ["id": "x"]))
-    }
 }
 
 final class CreditLimitTests: XCTestCase {
-    /// A new card or loan starts with what's owed as debt, typed with a minus sign or without; an
-    /// account being edited, or one that isn't a debt, keeps the sign typed.
-    func testANewCardOrLoanStartsInDebtWhateverTheSign() {
-        XCTAssertEqual(AccountTypes.openingBalance(30_000, type: "creditCard", new: true), -30_000)
-        XCTAssertEqual(AccountTypes.openingBalance(-30_000, type: "creditCard", new: true), -30_000)
-        XCTAssertEqual(AccountTypes.openingBalance(500_000, type: "mortgage", new: true), -500_000)
-        XCTAssertEqual(AccountTypes.openingBalance(0, type: "creditCard", new: true), 0)
-        XCTAssertEqual(AccountTypes.openingBalance(30_000, type: "creditCard", new: false), 30_000)
-        XCTAssertEqual(AccountTypes.openingBalance(-30_000, type: "checking", new: true), -30_000)
-        XCTAssertEqual(AccountTypes.openingBalance(30_000, type: "checking", new: true), 30_000)
-    }
-
-    func testCreditLeftIsTheLimitPlusTheBalance() {
+    func testACardsLimitIsKeptInCents() {
         let card: JSON = ["id": "visa", "kind": "credit", "accountType": "creditCard", "creditLimit": 1_000_000]
         XCTAssertEqual(AccountTypes.creditLimit(card), 1_000_000)
-        XCTAssertEqual(AccountTypes.creditLeft(card, balance: -154_500), 845_500)
-        XCTAssertEqual(AccountTypes.creditLeft(card, balance: -1_100_000), -100_000, "Over the limit")
-        XCTAssertNil(AccountTypes.creditLeft(["id": "visa", "kind": "credit"], balance: -154_500), "No limit, no credit left")
-        XCTAssertNil(AccountTypes.creditLeft(["id": "checking", "kind": "cash", "creditLimit": 1_000_000], balance: 0), "Only credit accounts")
+        XCTAssertNil(AccountTypes.creditLimit(["id": "visa", "kind": "credit"]), "No limit")
     }
 
     func testATypedLimitIsOptionalAndAboveZero() throws {
@@ -62,12 +42,6 @@ final class CreditLimitTests: XCTestCase {
         XCTAssertEqual(visa.text("name"), "Visa card")
         XCTAssertEqual(AccountTypes.creditLimit(visa), 1_000_000)
         XCTAssertEqual(visa.text("futureField"), "kept")
-        // A new limit replaces it; clearing the field removes the key and nothing else.
-        AccountTypes.setCreditLimit(500_000, account: "visa", in: &budget)
-        XCTAssertEqual(budget.row("accounts", id: "visa")?["creditLimit"], .int(500_000))
-        AccountTypes.setCreditLimit(nil, account: "visa", in: &budget)
-        XCTAssertEqual(budget.row("accounts", id: "visa")?.has("creditLimit"), false)
-        XCTAssertEqual(budget.row("accounts", id: "visa")?.text("futureField"), "kept")
     }
 }
 
@@ -76,10 +50,11 @@ final class MoneyTests: XCTestCase {
         defer { Money.configure(budget: ["currency": "SAR"]) }
         Money.configure(budget: ["currency": "VND", "numberFormat": ["decimal": ",", "group": ".", "symbol": "after"]])
         let dong = Money.currencySymbol("VND")
-        XCTAssertEqual(money(-2_500_000, "VND"), "-25.000 \(dong)")
-        XCTAssertEqual(money(0, "VND"), "0 \(dong)")
-        XCTAssertEqual(money(2_500_050, "VND"), "25.000,50 \(dong)")
-        XCTAssertEqual(money(2_500_000, "USD"), "25.000,00 $")
+        // A6-F15: a no-break space keeps the symbol with its amount.
+        XCTAssertEqual(money(-2_500_000, "VND"), "-25.000\u{00A0}\(dong)")
+        XCTAssertEqual(money(0, "VND"), "0\u{00A0}\(dong)")
+        XCTAssertEqual(money(2_500_050, "VND"), "25.000,50\u{00A0}\(dong)")
+        XCTAssertEqual(money(2_500_000, "USD"), "25.000,00\u{00A0}$")
         XCTAssertEqual(Money.editable(-2_500_000), "-25000")
         XCTAssertEqual(Money.editable(500, isRate: true), "5,00")
         for amount: Int64 in [0, 1, -5, -2_500_000, 2_500_050, 1_000_000_000_000] {
@@ -100,9 +75,10 @@ final class MoneyTests: XCTestCase {
     func testFormatsAndParsesInTheBudgetsFormat() throws {
         Money.configure(budget: ["currency": "USD"])
         XCTAssertEqual(money(123_456, "USD"), "$1,234.56")
-        XCTAssertEqual(money(-5, "USD"), "-$0.05")
+        // A6-F59: a word joiner keeps the minus with the symbol after it.
+        XCTAssertEqual(money(-5, "USD"), "-\u{2060}$0.05")
         Money.configure(budget: ["currency": "SAR"])
-        XCTAssertEqual(money(123_456, "SAR"), "1,234.56 SAR")
+        XCTAssertEqual(money(123_456, "SAR"), "1,234.56\u{00A0}SAR")
         XCTAssertEqual(try Money.parse("1,234.5"), 123_450)
         XCTAssertEqual(try Money.parse("-12"), -1200)
         XCTAssertThrowsError(try Money.parse("12.345"))
@@ -112,7 +88,7 @@ final class MoneyTests: XCTestCase {
 
     func testDecimalCommaBudgets() throws {
         Money.configure(budget: ["currency": "EUR", "numberFormat": ["decimal": ",", "group": ".", "symbol": "after"]])
-        XCTAssertEqual(money(123_456, "EUR"), "1.234,56 €")
+        XCTAssertEqual(money(123_456, "EUR"), "1.234,56\u{00A0}€")
         XCTAssertEqual(try Money.parse("1.234,56"), 123_456)
         Money.configure(budget: ["currency": "SAR"])
     }
@@ -183,6 +159,23 @@ final class MoneyTests: XCTestCase {
         XCTAssertEqual(Dates.addDays("2024-02-28", 2), "2024-03-01")
         XCTAssertEqual(Dates.addMonths("2026-12", 1), "2027-01")
     }
+
+    /// An empty day field (`DayField`, a payoff plan's first due date before its suggestion) takes
+    /// today when its calendar opens, as the calendar shows it chosen, kept inside the days the
+    /// field allows; the calendar shows it at its local midnight, the moment a tap on a day gives,
+    /// not the time it was opened. A day already set starts on itself.
+    func testAnEmptyDaysCalendarStartsOnTodaysLocalMidnight() {
+        XCTAssertEqual(Dates.pickerStart("", today: "2026-12-20"), "2026-12-20")
+        XCTAssertEqual(Dates.pickerStart("", earliest: "2027-01-05", today: "2026-12-20"), "2027-01-05")
+        XCTAssertEqual(Dates.pickerStart("", latest: "2026-12-01", today: "2026-12-20"), "2026-12-01")
+        XCTAssertEqual(Dates.pickerStart("", earliest: "2026-11-20", latest: "2026-12-31", today: "2026-12-20"), "2026-12-20")
+        XCTAssertEqual(Dates.pickerStart("", earliest: "", latest: "", today: "2026-12-20"), "2026-12-20")
+        XCTAssertEqual(Dates.pickerStart("2026-03-04", earliest: "2026-12-01", today: "2026-12-20"), "2026-03-04")
+        // By default today on this device, as the picker shows it: its local midnight, and back.
+        let start = Dates.pickerDate(Dates.pickerStart(""))
+        XCTAssertEqual(start, Calendar.current.startOfDay(for: Date()))
+        XCTAssertEqual(Dates.fromPicker(start), Dates.today)
+    }
 }
 
 final class CategoryStatusTests: XCTestCase {
@@ -192,8 +185,9 @@ final class CategoryStatusTests: XCTestCase {
             ["id": "b", "group": "Home", "name": "Repairs"]
         ]]
         let summary: JSON = ["categories": [
-            ["id": "a", "assigned": 2500, "available": 2500, "needed": 0, "targetProgress": 25, "availableIndicator": "progress"],
-            ["id": "b", "available": -300, "availableIndicator": "cash"]
+            ["id": "a", "assigned": 2500, "available": 2500, "needed": 0, "targetProgress": 25, "availableIndicator": "progress",
+             "hasTarget": true, "targetLine": ["kind": "onTrack", "text": "On track"]],
+            ["id": "b", "available": -300, "availableIndicator": "cash", "status": "negative"]
         ]]
         let rows = buildBudgetModel(budget: budget, summary: summary, month: "2026-10").groups.flatMap(\.rows)
         let partial = rows.first { $0.id == "a" }
@@ -205,27 +199,173 @@ final class CategoryStatusTests: XCTestCase {
         XCTAssertEqual(overspent?.needs, false)
     }
 
-    func testMonthlyShareCanBeFundedWithMoreLeftToSave() {
-        let category: JSON = ["target": 10_000, "goal": ["goal_type": "TBD"]]
-        let s: JSON = ["assigned": 2500, "available": 2500, "needed": 0, "targetFundingRequired": 2500,
-                       "targetFundingFunded": 2500, "targetProgress": 25, "availableIndicator": "progress"]
-        let state = CategoryStatus(category: category, summary: s, month: "2026-10")
+    /// A balance by a date, its month's share set aside: on track, with more left to save. The
+    /// progress and the words are the engine's row's.
+    func testMonthlyShareCanBeFundedWithMoreLeftToSave() throws {
+        let budget: JSON = ["schemaVersion": 2, "name": "Share", "currency": "USD", "transactions": [], "accounts": [],
+                            "assignments": [["month": "2026-10", "categoryId": "trip", "amount": 2500]],
+                            "categories": [["id": "trip", "name": "Trip", "group": "Saving", "target": 10_000,
+                                            "goal": ["goal_type": "TBD", "goal_target_date": "2027-01-31", "goal_creation_month": "2026-10-01"]]]]
+        let summary = try NativeCore.engine("calculate", budget: budget, params: ["month": "2026-10", "asOfMonth": "2026-10"])
+        let state = CategoryStatus(summary: try XCTUnwrap(summary.rows("categories").first { $0.text("id") == "trip" }))
         XCTAssertEqual(state.progress, 25)
-        XCTAssertEqual(state.status, "positive")
-        XCTAssertEqual(state.targetWords(category: category, summary: s, monthFirst: false)?.words, "On track")
-        let inactive = CategoryStatus(category: category, summary: ["availableIndicator": "none", "needed": 0], month: "2026-09")
+        XCTAssertEqual(state.line?.kind, "onTrack")
+        XCTAssertEqual(state.line?.words(currency: "USD", monthFirst: false), "On track")
+        let inactive = CategoryStatus(summary: ["availableIndicator": "none", "needed": 0])
         XCTAssertNil(inactive.progress)
-        XCTAssertNil(inactive.targetWords(category: category, summary: nil, monthFirst: false))
+        XCTAssertNil(inactive.line)
     }
 
-    func testStatusesFollowTheDesktopRules() {
-        let category: JSON = ["id": "food", "target": 10_000]
-        XCTAssertEqual(CategoryStatus(category: category, summary: ["available": -500, "assigned": 0], month: "2026-10").status, "negative")
-        let short = CategoryStatus(category: category, summary: ["available": 2000, "assigned": 2000, "needed": 8000], month: "2026-10")
+    /// The pill's state, what's needed and the words are the engine's (domain.rs `CategoryStatus`,
+    /// funding/row_words.rs); the app fills in the amount in its money format.
+    func testTheStateAndTheWordsAreTheEngines() throws {
+        let budget: JSON = ["schemaVersion": 2, "name": "States", "currency": "USD", "transactions": [], "accounts": [],
+                            "assignments": [["month": "2026-10", "categoryId": "food", "amount": 2000]],
+                            "categories": [["id": "food", "name": "Food", "group": "Everyday", "target": 10_000]]]
+        let summary = try NativeCore.engine("calculate", budget: budget, params: ["month": "2026-10"])
+        let row = try XCTUnwrap(summary.rows("categories").first { $0.text("id") == "food" })
+        let short = CategoryStatus(summary: row)
         XCTAssertEqual(short.status, "underfunded")
-        XCTAssertEqual(short.targetWords(category: category, summary: ["available": 2000, "assigned": 2000], monthFirst: false)?.words, "more needed this month")
-        XCTAssertEqual(CategoryStatus(category: [:], summary: ["available": 100], month: "2026-10").status, "positive")
-        XCTAssertEqual(CategoryStatus(category: [:], summary: ["available": -100, "creditOverspending": 100], month: "2026-10").status, "credit")
+        XCTAssertEqual(short.needed, 8000)
+        XCTAssertEqual(short.line?.words(currency: "USD", monthFirst: false),
+                       "\(money(8000, "USD")) more needed by the 31st", "a monthly target is due on the month's last day")
+    }
+
+    /// The Assign keypad's "Needed": a card payment category's too, the engine's figure for what
+    /// the card needs, as its Budget row says it.
+    func testTheAssignKeypadsNeededForACardIsTheEngines() throws {
+        let budget: JSON = ["schemaVersion": 2, "name": "Card", "currency": "USD", "transactions": [], "assignments": [
+            ["month": "2026-12", "categoryId": "pay-card", "amount": 10_000],
+        ], "accounts": [
+            ["id": "card", "name": "Card", "kind": "credit", "accountType": "creditCard", "onBudget": true, "openingBalance": -30_000, "archived": false],
+            ["id": "checking", "name": "Checking", "kind": "cash", "accountType": "checking", "onBudget": true, "openingBalance": 100_000, "archived": false],
+        ], "categories": [
+            ["id": "pay-card", "name": "Card", "group": "Credit Card Payments", "target": 0, "paymentAccountId": "card"],
+        ]]
+        let summary = try NativeCore.engine("calculate", budget: budget, params: ["month": "2026-12"])
+        let row = try XCTUnwrap(summary.rows("categories").first { $0.text("id") == "pay-card" })
+        let state = CategoryStatus(summary: row)
+        XCTAssertEqual(row.long("needed"), 20_000, "what the card owes beyond what's set aside")
+        XCTAssertEqual(state.needed, 20_000, "the same Needed the Budget row shows")
+    }
+
+    /// Reduce overfunding leaves what earlier months' bills not entered yet (`earlierScheduled`)
+    /// will take: the engine's removable surplus says so, and the row reads it.
+    func testEarlierMonthsBillsCountWithTheMonthsSchedules() {
+        let food: JSON = ["id": "food", "target": 10_000]
+        var over: JSON = ["removableSurplus": 2_000, "assigned": 12_000, "available": 17_000, "targetFundingRequired": 10_000, "upcoming": 0,
+                          "targetPeriod": ["funded": 10_000, "total": 10_000]]
+        XCTAssertTrue(EffectiveTarget.overfunded(category: food, summary: over))
+        over["earlierScheduled"] = 18_000
+        over["removableSurplus"] = 0
+        XCTAssertFalse(EffectiveTarget.overfunded(category: food, summary: over), "the bills take 13,000 of this month's 12,000")
+        // A card payment's too.
+        let card: JSON = ["id": "pay-card", "target": 0, "paymentAccountId": "card"]
+        var paid: JSON = ["removableSurplus": 2_000, "assigned": 5_000, "available": 5_000, "targetFundingRequired": 3_000, "upcoming": 0]
+        XCTAssertTrue(EffectiveTarget.overfunded(category: card, summary: paid))
+        paid["earlierScheduled"] = 6_000
+        paid["removableSurplus"] = 0
+        XCTAssertFalse(EffectiveTarget.overfunded(category: card, summary: paid))
+    }
+
+    /// What Reduce overfunding would take (Request 69), as desktop's effectiveTarget.test.ts has
+    /// it: the budget's Overfunded view counts exactly the categories with some.
+    func testOverfundedBySaysWhatReduceOverfundingWouldTake() {
+        func check(_ category: JSON, _ row: JSON, _ amount: Int64, _ why: String) {
+            XCTAssertEqual(EffectiveTarget.overfundedBy(category: category, summary: row), amount, why)
+            XCTAssertEqual(EffectiveTarget.overfunded(category: category, summary: row), amount > 0, why)
+        }
+        // 100.00 a month, 150.00 assigned: 50.00 more than needed.
+        let food: JSON = ["id": "food", "target": 10_000, "goal": ["goal_type": "NEED", "goal_cadence": 1]]
+        let funded: JSON = ["removableSurplus": 5_000, "assigned": 15_000, "available": 15_000, "targetFundingRequired": 10_000, "upcoming": 0,
+                            "targetPeriod": ["funded": 15_000, "total": 10_000]]
+        check(food, funded, 5_000, "a monthly target funded beyond its amount")
+        check(food, ["assigned": 10_000, "available": 10_000, "targetFundingRequired": 10_000, "targetPeriod": ["funded": 10_000, "total": 10_000]],
+              0, "funded to the target exactly")
+        // 1,200.00 a year is 100.00 this month: 500.00 assigned, 300.00 of it spent, leaves 200.00 to take.
+        let yearly: JSON = ["id": "gifts", "target": 120_000, "goal": ["goal_type": "NEED", "goal_cadence": 13]]
+        check(yearly, ["removableSurplus": 20_000, "assigned": 50_000, "activity": -30_000, "available": 20_000, "targetFundingRequired": 10_000,
+                       "targetPeriod": ["funded": 50_000, "total": 120_000]], 20_000, "never more than is available")
+        // A balance of 1,000.00 with 200.00 carried in needs 800.00 assigned: 1,000.00 is 200.00 over.
+        let balance: JSON = ["id": "fund", "target": 100_000, "goal": ["goal_type": "TB"]]
+        check(balance, ["removableSurplus": 20_000, "assigned": 100_000, "carried": 20_000, "available": 120_000, "targetFundingRequired": 100_000,
+                        "targetPeriod": ["funded": 120_000, "total": 100_000]], 20_000, "a balance target")
+        // A linked loan goal: its removable surplus, which the engine puts on the row as well.
+        let loan: JSON = ["id": "auto", "target": 0, "goal": ["goal_type": "LOAN"]]
+        check(loan, ["assigned": 60_000, "available": 50_000, "removableSurplus": 5_000, "effectiveTarget": ["amount": 45_000, "removableSurplus": 5_000]],
+              5_000, "a linked loan goal")
+        check(loan, ["assigned": 60_000, "available": 50_000, "effectiveTarget": ["amount": 45_000, "removableSurplus": 0]], 0, "a loan's plan kept whole")
+        // No target: nothing to take, however much it holds.
+        check(["id": "fun", "target": 0], ["assigned": 30_000, "available": 30_000], 0, "a category without a target")
+        // Snoozed targets can still have a surplus.
+        let snoozed: JSON = ["id": "food", "target": 10_000, "goal": ["goal_type": "NEED", "goal_cadence": 1, "goal_snoozed_at": "2026-12-01"]]
+        check(snoozed, ["assigned": 30_000, "available": 30_000, "targetFundingRequired": 0, "availableIndicator": "snoozed", "removableSurplus": 20_000], 20_000, "a snoozed target")
+        // A card payment without a target of its own holds 300.00 for 100.00 owed; with one, nothing.
+        let card: JSON = ["id": "pay", "target": 0, "paymentAccountId": "visa"]
+        check(card, ["removableSurplus": 20_000, "assigned": 0, "available": 30_000, "targetFundingRequired": 10_000], 20_000, "a card payment without a target")
+        var targeted = card
+        targeted["target"] = 10_000
+        check(targeted, ["assigned": 30_000, "available": 30_000, "targetFundingRequired": 10_000, "targetPeriod": ["funded": 30_000, "total": 10_000]],
+              0, "a card payment with its own target")
+    }
+
+    /// A category with a target that holds more than it needs says so under its name, in the
+    /// secondary colour and whatever Settings hides of what targets need (Request 69); a card
+    /// payment without a target of its own is counted by the view but not labelled.
+    func testABudgetRowSaysHowMuchMoreThanNeededItHolds() {
+        let budget: JSON = ["currency": "USD", "categories": [
+            ["id": "food", "group": "Home", "name": "Groceries", "target": 10_000, "goal": ["goal_type": "NEED", "goal_cadence": 1]],
+            ["id": "rent", "group": "Home", "name": "Rent", "target": 50_000, "goal": ["goal_type": "NEED", "goal_cadence": 1]],
+            ["id": "pay", "group": "Credit Card Payments", "name": "Visa", "paymentAccountId": "visa"],
+        ]]
+        let more: JSON = ["kind": "moreThanNeeded", "text": "{amount} more than needed", "amount": 5_000]
+        let summary: JSON = ["categories": [
+            ["id": "food", "removableSurplus": 5_000, "assigned": 15_000, "available": 15_000, "targetFundingRequired": 10_000, "targetFundingFunded": 10_000,
+             "targetProgress": 100, "targetPeriod": ["funded": 15_000, "total": 10_000], "availableIndicator": "met", "status": "positive",
+             "hasTarget": true, "targetLine": more],
+            ["id": "rent", "assigned": 20_000, "available": 20_000, "needed": 30_000, "targetFundingRequired": 50_000, "targetFundingFunded": 20_000,
+             "targetProgress": 40, "targetPeriod": ["funded": 20_000, "total": 50_000], "availableIndicator": "progress", "status": "underfunded",
+             "hasTarget": true, "targetLine": ["kind": "needed", "text": "{amount} more needed this month", "amount": 30_000]],
+            ["id": "pay", "removableSurplus": 20_000, "assigned": 0, "available": 30_000, "targetFundingRequired": 10_000, "availableIndicator": "none",
+             "status": "positive"],
+        ]]
+        let rows = buildBudgetModel(budget: budget, summary: summary, month: "2026-12").groups.flatMap(\.rows)
+        let food = rows.first { $0.id == "food" }
+        XCTAssertEqual(food?.detail, String(localized: "\(money(5_000, "USD")) more than needed"))
+        XCTAssertEqual(food?.tone, .muted)
+        XCTAssertEqual(food?.needs, false, "not hidden with what targets still need")
+        XCTAssertEqual(food?.inView("overfunded"), true)
+        // Still short: what it needs is said, not what's over.
+        let rent = rows.first { $0.id == "rent" }
+        XCTAssertEqual(rent?.inView("overfunded"), false)
+        XCTAssertEqual(rent?.detail?.contains("more than needed"), false)
+        let card = rows.first { $0.id == "pay" }
+        XCTAssertEqual(card?.inView("overfunded"), true)
+        XCTAssertNil(card?.detail)
+    }
+
+    /// Decision 2: a snoozed target with money beyond it says how much more than needed, as the
+    /// desktop's row does; one with nothing over says it's snoozed. "Funded" and "Fully spent"
+    /// are the category sheet's, never a row's (the engine's words, each app's own gating).
+    func testASnoozedRowSaysMoreThanNeededAndRowsLeaveFundedToTheSheet() {
+        let budget: JSON = ["currency": "USD", "categories": [
+            ["id": "over", "group": "Home", "name": "Gifts"], ["id": "asleep", "group": "Home", "name": "Trips"],
+            ["id": "done", "group": "Home", "name": "Rent"], ["id": "spent", "group": "Home", "name": "Phone"],
+        ]]
+        let summary: JSON = ["categories": [
+            ["id": "over", "available": 7_000, "status": "positive", "snoozed": true, "hasTarget": true, "removableSurplus": 2_000,
+             "targetLine": ["kind": "moreThanNeeded", "text": "{amount} more than needed", "amount": 2_000]],
+            ["id": "asleep", "available": 0, "status": "zero", "snoozed": true, "hasTarget": true],
+            ["id": "done", "available": 50_000, "status": "positive", "hasTarget": true, "targetProgress": 100, "targetLine": ["kind": "funded", "text": "Funded"]],
+            ["id": "spent", "available": 0, "status": "zero", "hasTarget": true, "targetProgress": 100, "targetLine": ["kind": "fullySpent", "text": "Fully spent"]],
+        ]]
+        let rows = Dictionary(uniqueKeysWithValues: buildBudgetModel(budget: budget, summary: summary, month: "2026-12").groups.flatMap(\.rows).map { ($0.id, $0) })
+        XCTAssertEqual(rows["over"]?.detail, "\(money(2_000, "USD")) more than needed")
+        XCTAssertEqual(rows["over"]?.snoozed, true)
+        XCTAssertEqual(rows["asleep"]?.detail, String(localized: "Snoozed"))
+        XCTAssertNil(rows["done"]?.detail)
+        XCTAssertNil(rows["spent"]?.detail)
+        XCTAssertEqual(CategoryStatus(summary: summary.rows("categories")[2]).line?.text, "Funded", "the sheet shows it")
     }
 }
 
@@ -245,6 +385,10 @@ final class RepositoryTests: XCTestCase {
         XCTAssertEqual(model.groups.map(\.name), ["Credit Card Payments", "Essentials", "Everyday joys", "Saving for later"])
         XCTAssertEqual(model.groups[0].rows.map(\.payment), [true])
         XCTAssertEqual(model.groups.flatMap(\.rows).filter { $0.available < 0 }.map(\.name), ["Gifts"], "One category is overspent, to try covering")
+        // Request 35: Groceries and Dining out have subcategories, so it's made at schema 3, with no
+        // upgrade to ask about.
+        XCTAssertEqual(budget.long("schemaVersion"), 3)
+        XCTAssertEqual(budget.rows("subcategories").map { $0.text("name") }, ["Fresh food", "Pantry", "Dinners", "Lunches"])
         let groceries = try XCTUnwrap(model.groups[1].rows.first { $0.name == "Groceries" })
 
         snapshot = try await repository.command("workflow", ["action": ["type": "assignAmount", "month": .string(snapshot.month),
@@ -257,7 +401,7 @@ final class RepositoryTests: XCTestCase {
                                  "amount": -450, "status": "uncleared", "transferAccountId": .null, "transferStatus": .null,
                                  "splits": [["categoryId": .string(groceries.id), "amount": -450]]]
         snapshot = try await repository.command("saveTransaction", ["transaction": transaction, "through": .string(Dates.today)])
-        XCTAssertEqual(RegisterIndex(budget: try XCTUnwrap(snapshot.budget)).matching(.init(search: "corner")).map(\.id), ["tx"])
+        XCTAssertEqual(RegisterIndex(budget: try XCTUnwrap(snapshot.budget)).entries.first { $0.id == "tx" }?.transaction.text("payee"), "Corner Cafe")
 
         // An editor can't save over a record that changed after it opened.
         let opened = try XCTUnwrap(snapshot.budget?.row("transactions", id: "tx"))
@@ -348,24 +492,14 @@ final class SyncStandingTests: XCTestCase {
         XCTAssertEqual(standing(unlocked: false, enabled: false, nil), .idle, "Sync never set up isn't paused")
         XCTAssertEqual(standing(["state": "ok", "budgets": [["state": "synced"], ["state": "locked"]]]), .paused)
         // Needing a decision comes before everything but a pause and a run under way.
-        XCTAssertEqual(standing(["state": "ok", "budgets": [["state": "synced"], ["state": "conflict"]]]), .attention)
-        XCTAssertEqual(standing(["state": "offline", "budgets": [["state": "deletion_conflict"]]]), .attention)
+        XCTAssertEqual(standing(["state": "ok", "budgets": [["state": "synced"], ["state": "queued"]]]), .waiting)
+        XCTAssertEqual(standing(["state": "offline", "budgets": [["state": "recovery"]]]), .attention)
         XCTAssertEqual(standing(["state": "failed", "budgets": []]), .attention)
-        XCTAssertEqual(standing(syncing: true, ["state": "ok", "budgets": [["state": "conflict"]]]), .syncing)
+        XCTAssertEqual(standing(syncing: true, ["state": "ok", "budgets": [["state": "error"]]]), .syncing)
     }
 }
 
 final class SyncInvalidationTests: XCTestCase {
-    func testLockedV2StillReconcilesButLegacyRequiresKey() {
-        var status: JSON = ["email": "qa@example.test", "sync": ["protocol": 2, "unlocked": false]]
-        XCTAssertTrue(syncCanReconcile(status))
-        status["sync"]["protocol"] = 1
-        XCTAssertFalse(syncCanReconcile(status))
-        status["sync"]["unlocked"] = true
-        XCTAssertTrue(syncCanReconcile(status))
-        status["email"] = .null
-        XCTAssertFalse(syncCanReconcile(status))
-    }
     private let library: JSON = ["activeId": "current", "entries": [["id": "former", "path": "/former"], ["id": "current", "path": "/current"]]]
     func testTargetedChangesRespectTheIdentityAtCompletion() {
         let report: JSON = ["openChanged": true, "changedBudgets": [["id": "former", "revision": "next"]]]
@@ -553,7 +687,7 @@ final class UnassignedLineTests: XCTestCase {
                 "transferAccountId": transfer.map { .string($0) } ?? .null, "splits": [split]]
     }
 
-    private func unassigned(_ t: JSON) -> Bool { Uncategorized(budget: budget, today: "2026-10-21").unassigned(t, t.rows("splits")[0]) }
+    private func unassigned(_ t: JSON) -> Bool { Uncategorized(budget: budget).unassigned(t, t.rows("splits")[0]) }
 
     func testIncomeWithNoCategoryIsUnassignedMarkedOrNot() {
         XCTAssertTrue(unassigned(tx("a", "checking", 500)))
@@ -566,30 +700,18 @@ final class UnassignedLineTests: XCTestCase {
         XCTAssertTrue(unassigned(tx("a", "loan", -500, transfer: "checking")), "into the budget from tracking")
     }
 
-    func testTheRegistersUnassignedFilterFindsUnmarkedIncome() {
-        var b = budget
-        b["transactions"] = [tx("salary", "checking", 300_000), tx("rta", "checking", -500, unassigned: true), tx("spent", "checking", -500)]
-        let index = RegisterIndex(budget: b)
-        XCTAssertEqual(Set(index.matching(.init(category: Unassigned)).map(\.id)), ["salary", "rta"])
-        XCTAssertEqual(index.matching(.init(category: NeedsCategory)).map(\.id), ["spent"])
-    }
-
-    func testACategoryWinsOverAStaleMarkAndLaterSpendingNeedsOne() {
-        var b = budget
-        var later = tx("later", "checking", -500)
-        later["date"] = "2999-01-01"
+    /// Which lines need a category is the engine's (`needsCategory`; ledger.rs
+    /// `needs_category_follows_the_budget_side_and_unassigned_on_purpose`).
+    func testACategoryWinsOverAStaleMark() {
         // Categorized after being left to Unassigned by an older build: Groceries, not Unassigned.
-        b["transactions"] = [tx("stale", "checking", -500, category: "food", unassigned: true), later]
-        let index = RegisterIndex(budget: b)
-        XCTAssertEqual(index.matching(.init(category: "food")).map(\.id), ["stale"])
-        XCTAssertTrue(index.matching(.init(category: Unassigned)).isEmpty)
-        // Dated later, it still needs a category, as the engine and the desktop say.
-        XCTAssertEqual(index.matching(.init(category: NeedsCategory)).map(\.id), ["later"])
+        XCTAssertFalse(unassigned(tx("stale", "checking", -500, category: "food", unassigned: true)))
     }
 }
 
-/// Money back for spending, as the register and the editor read it from the budget
-/// (crates/urbudget-core/src/reimburse.rs decides the same things for the engine).
+/// Money back for spending, as the register and the editor read it: the engine's `reimbursements`
+/// (crates/urbudget-core/src/reimburse.rs decides what counts; its tests cover which spending can
+/// come back, what an expense spent, stale links on money out and transfers, partial and full
+/// amounts, and links to spending that's gone).
 final class ReimbursementsTests: XCTestCase {
     private func line(_ category: String?, _ amount: Int64, reimburses: String? = nil, transfer: String? = nil) -> JSON {
         var line: JSON = ["categoryId": JSON.text(orNull: category), "amount": .int(amount)]
@@ -599,16 +721,28 @@ final class ReimbursementsTests: XCTestCase {
     }
 
     private func transaction(_ id: String, _ account: String, _ amount: Int64, _ lines: [JSON], extra: JSON = [:]) -> JSON {
-        var t: JSON = ["id": .string(id), "date": "2026-10-15", "accountId": .string(account), "payee": .string(id.capitalized),
-                       "amount": .int(amount), "transferAccountId": .null, "splits": .array(lines)]
+        var t: JSON = ["id": .string(id), "date": "2026-10-15", "accountId": .string(account), "payee": .string(id.capitalized), "memo": "",
+                       "amount": .int(amount), "status": "cleared", "transferAccountId": .null, "transferStatus": .null, "splits": .array(lines)]
         for (key, value) in extra.object { t[key] = value }
+        if !t.text("transferAccountId").isEmpty { t["transferStatus"] = "uncleared" }
         return t
     }
 
+    private func with(_ budget: JSON, _ more: [JSON]) -> JSON {
+        var b = budget
+        b["transactions"] = .array(budget["transactions"].array + more)
+        return b
+    }
+
     private var budget: JSON {
-        ["accounts": [["id": "cash", "name": "Cash", "kind": "cash"], ["id": "card", "name": "Card", "kind": "credit"],
-                      ["id": "house", "name": "House", "kind": "tracking"], ["id": "aside", "name": "Aside", "kind": "cash", "onBudget": false]],
-         "categories": [["id": "food", "name": "Food"], ["id": "travel", "name": "Travel"], ["id": "home", "name": "Home"]],
+        ["schemaVersion": 2, "name": "Money back", "currency": "USD", "assignments": [],
+         "accounts": [["id": "cash", "name": "Cash", "kind": "cash", "openingBalance": 0, "archived": false],
+                      ["id": "card", "name": "Card", "kind": "credit", "openingBalance": 0, "archived": false],
+                      ["id": "house", "name": "House", "kind": "tracking", "openingBalance": 0, "archived": false],
+                      ["id": "aside", "name": "Aside", "kind": "cash", "openingBalance": 0, "archived": false, "onBudget": false]],
+         "categories": [["id": "food", "name": "Food", "group": "Everyday", "target": 0], ["id": "travel", "name": "Travel", "group": "Everyday", "target": 0],
+                        ["id": "home", "name": "Home", "group": "Everyday", "target": 0],
+                        ["id": "card-pay", "name": "Card", "group": "Credit Card Payments", "target": 0, "paymentAccountId": "card"]],
          "transactions": [
             transaction("dinner", "card", -12_000, [line("food", -12_000)]),
             transaction("taxi", "cash", -8_000, [line("travel", -8_000)]),
@@ -630,104 +764,34 @@ final class ReimbursementsTests: XCTestCase {
 
     private func row(_ id: String) throws -> JSON { try XCTUnwrap(budget.row("transactions", id: id)) }
 
-    func testStaleLinksOnOutflowsAndTransfersAreIgnored() {
-        let expense = transaction("meal", "cash", -4000, [line("food", -4000)])
-        let out = transaction("out", "cash", -4000, [line("food", -4000, reimburses: "meal")])
-        let move = transaction("move", "cash", 4000, [line(nil, 4000, reimburses: "meal")],
-                               extra: ["transferAccountId": "card"])
-        var b = budget
-        b["transactions"] = .array([expense, out, move])
-        let index = Reimbursements(budget: b)
-        XCTAssertNil(index.returned["meal"])
-        XCTAssertFalse(index.isReimbursement(move))
-        XCTAssertFalse(index.isReimbursement(out))
-    }
-
-    func testWhatHasComeBackIsTheSumOfTheLinesNamingIt() throws {
-        let all = Reimbursements(budget: budget)
-        XCTAssertEqual(all.returned["dinner"], 4_000)
-        XCTAssertEqual(all.returned["taxi"], 8_000)
-        XCTAssertNil(all.returned["deleted"], "A line naming spending that's gone counts for nothing")
-        XCTAssertNil(all.returned["itself"], "A transaction's own line doesn't pay it back")
-        XCTAssertNil(all.returned["lunch"])
-
-        XCTAssertEqual(all.status(try row("dinner")), .partial(4_000), "Part of it, on a card: a card is a budget account")
-        XCTAssertEqual(all.status(try row("taxi")), .full)
-        XCTAssertEqual(all.status(try row("lunch")), Reimbursements.Status.none)
-    }
-
-    func testOnlySpendingFromABudgetAccountByThePersonCanComeBack() throws {
-        let all = Reimbursements(budget: budget)
-        for id in ["move", "valuation", "outside", "broker", "opening", "pay", "sam", "payday"] {
-            XCTAssertNil(all.status(try row(id)), id)
-            XCTAssertFalse(all.eligible(try row(id)), id)
-        }
-        // Money out that's only transfer lines spent nothing that can come back.
-        let lines = transaction("split-move", "cash", -500, [line(nil, -500, transfer: "card")])
-        XCTAssertEqual(Reimbursements.spent(lines), 0)
-        XCTAssertFalse(all.eligible(lines))
-        // A starting balance is the app's only when it's marked and named so.
-        var named = try row("opening")
-        named["startingBalance"] = false
-        XCTAssertTrue(all.eligible(named))
-        XCTAssertTrue(Reimbursements.writtenByApp(try row("opening")))
-    }
-
-    func testSpentIsTheMoneyOutLinesThatArentTransfers() throws {
-        let mixed = transaction("mixed", "cash", -7_000, [line("food", -5_000), line(nil, -3_000, transfer: "card"), line("home", 1_000)])
-        XCTAssertEqual(Reimbursements.spent(mixed), 5_000)
-        XCTAssertEqual(Reimbursements.spent(try row("itself")), 1_000)
-        XCTAssertEqual(Reimbursements.categories(mixed), ["food"])
-        let split = transaction("split", "cash", -3_000, [line("food", -1_000), line("home", -1_000), line("food", -500), line(nil, -500)])
-        XCTAssertEqual(Reimbursements.categories(split), ["food", "home", nil])
-    }
-
-    func testStatusByWhatCameBack() {
-        XCTAssertEqual(Reimbursements.Status(spent: 100, reimbursed: 0), Reimbursements.Status.none)
-        XCTAssertEqual(Reimbursements.Status(spent: 100, reimbursed: -5), Reimbursements.Status.none)
-        XCTAssertEqual(Reimbursements.Status(spent: 100, reimbursed: 1), .partial(1))
-        XCTAssertEqual(Reimbursements.Status(spent: 100, reimbursed: 99), .partial(99))
-        XCTAssertEqual(Reimbursements.Status(spent: 100, reimbursed: 100), .full)
-        XCTAssertEqual(Reimbursements.Status(spent: 100, reimbursed: 150), .full)
+    /// The engine's read as the app takes it: each expense's state, with what came back for part of it.
+    func testTheReadsStates() {
+        let read = Reimbursements(read: ["expenses": ["a": ["spent": 100, "reimbursed": 0, "state": "none"],
+                                                      "b": ["spent": 100, "reimbursed": 40, "state": "partial"],
+                                                      "c": ["spent": 100, "reimbursed": 150, "state": "full"]],
+                                         "deposits": ["d"]])
+        XCTAssertEqual(read.status("a"), Reimbursements.Status.none)
+        XCTAssertEqual(read.status("b"), .partial(40))
+        XCTAssertEqual(read.status("c"), .full)
+        XCTAssertNil(read.status("d"))
+        XCTAssertTrue(read.isReimbursement("d"))
+        XCTAssertFalse(read.isReimbursement("a"))
     }
 
     func testWhatADepositPaysBack() throws {
-        let all = Reimbursements(budget: budget)
-        let claim = transaction("claim", "cash", 9_000, [line("food", 3_000, reimburses: "dinner"), line("travel", 2_000, reimburses: "taxi"),
+        let claim = transaction("claim", "cash", 10_000, [line("food", 3_000, reimburses: "dinner"), line("travel", 2_000, reimburses: "taxi"),
                                                          line("food", 1_000, reimburses: "dinner"), line(nil, 3_000), line("food", 0, reimburses: ""),
                                                          line("food", 500, reimburses: "deleted"), line("food", 500, reimburses: "move")])
-        XCTAssertEqual(all.paysBack(claim), ["dinner", "taxi"], "Only spending that's there and can be paid back")
+        let blank = transaction("blank", "cash", 10, [line(nil, 10, reimburses: "")])
+        let b = with(budget, [claim, blank])
+        let all = Reimbursements(budget: b)
+        XCTAssertEqual(Reimbursements.Links(budget: b, transaction: "claim").pays.map(\.id), ["dinner", "taxi"],
+                       "Only spending that's there and can be paid back")
         XCTAssertTrue(all.isReimbursement(claim))
         XCTAssertFalse(all.isReimbursement(try row("pay")))
-        XCTAssertFalse(all.isReimbursement(transaction("blank", "cash", 10, [line(nil, 10, reimburses: "")])))
+        XCTAssertFalse(all.isReimbursement(blank))
         XCTAssertFalse(all.isReimbursement(try row("orphan")), "A link to spending that's gone is no reimbursement")
         XCTAssertFalse(all.isReimbursement(try row("itself")), "Nor is a link to its own transaction")
-    }
-
-    /// A link counts only while the spending it names is there and can be paid back: deleting it, or
-    /// making it a transfer, leaves the deposit plain money in, and undoing that brings the link back.
-    func testLinksToSpendingThatsGoneOrNoLongerPayableAreInert() throws {
-        var deleted = budget
-        try deleted.removeRecord("transactions", id: "dinner")
-        let sam = try row("sam")
-        XCTAssertFalse(Reimbursements(budget: deleted).isReimbursement(sam))
-        XCTAssertTrue(Reimbursements(budget: budget).isReimbursement(sam), "The dinner back, the link counts again")
-        XCTAssertEqual(RegisterIndex(budget: deleted).entries.first { $0.id == "sam" }?.reimbursement, false)
-        XCTAssertTrue(Reimbursements.Links(budget: deleted, transaction: "sam").pays.isEmpty)
-
-        var moved = budget
-        var rows = moved["transactions"].array
-        let taxi = try XCTUnwrap(rows.firstIndex { $0.text("id") == "taxi" })
-        rows[taxi]["transferAccountId"] = "card"
-        moved["transactions"] = .array(rows)
-        let all = Reimbursements(budget: moved)
-        let payday = try row("payday")
-        XCTAssertEqual(all.paysBack(payday), [])
-        XCTAssertFalse(all.isReimbursement(payday))
-        XCTAssertNil(all.returned["taxi"])
-        XCTAssertNil(all.status(rows[taxi]), "A transfer can't be reimbursed")
-        XCTAssertEqual(RegisterIndex(budget: moved).entries.first { $0.id == "payday" }?.reimbursement, false)
-        XCTAssertTrue(Reimbursements.Links(budget: moved, transaction: "payday").pays.isEmpty)
     }
 
     /// The register's index carries each row's money back, worked out once with it.
@@ -798,37 +862,13 @@ final class RegisterSidesTests: XCTestCase {
         XCTAssertEqual(registerFlag(shop, account: "card"), "", "An account it isn't in has none")
     }
 
-    func testSearchUsesTheVisibleMemoAndAmount() {
-        let index = RegisterIndex(budget: budget)
-        func found(_ account: String, _ text: String) -> [String] {
-            index.matching(.init(account: account, search: text)).map(\.id)
-        }
-        XCTAssertEqual(found("savings", "Rainyday"), ["move"])
-        XCTAssertEqual(found("card", "Vault \(Money.editable(2000))"), ["split"])
-        XCTAssertEqual(found("card", Money.editable(3000)), [])
-        XCTAssertEqual(found("checking", "Rainyday"), [])
-    }
-
-    func testAnAccountsFlagFilterFindsWhatItsRowsShow() {
-        let index = RegisterIndex(budget: budget)
-        func found(_ account: String, _ flag: String) -> Set<String> { Set(index.matching(.init(account: account, flag: flag)).map(\.id)) }
-        let entries = Dictionary(uniqueKeysWithValues: index.entries.map { ($0.id, $0) })
+    func testAnAccountsRowsShowItsSideOfTheFlag() {
+        let entries = Dictionary(uniqueKeysWithValues: RegisterIndex(budget: budget).entries.map { ($0.id, $0) })
         XCTAssertEqual(entries["move"]?.flag(for: "savings"), "blue")
         XCTAssertEqual(entries["move"]?.flag(for: "checking"), "")
         XCTAssertEqual(entries["split"]?.flag(for: "card"), "purple")
-        XCTAssertEqual(entries["split"]?.flag(for: ""), "green")
-
-        XCTAssertEqual(found("savings", "blue"), ["move"])
-        XCTAssertEqual(found("savings", "__any"), ["move"])
-        XCTAssertEqual(found("savings", "__none"), [])
-        XCTAssertEqual(found("card", "purple"), ["split"])
-        XCTAssertEqual(found("card", "green"), [], "The split's own flag is its own account's")
-        XCTAssertEqual(found("checking", "__any"), ["shop", "split"])
-        XCTAssertEqual(found("checking", "__none"), ["move"])
-        XCTAssertEqual(found("checking", "blue"), [])
         // Every account's register goes by the transaction's own flag.
-        XCTAssertEqual(found("", "__any"), ["shop", "split"])
-        XCTAssertEqual(found("", "blue"), [])
+        XCTAssertEqual(entries["split"]?.flag(for: ""), "green")
     }
 
     func testASelectionKeepsToTheRowsListed() {
@@ -849,5 +889,287 @@ final class RegisterSidesTests: XCTestCase {
         XCTAssertTrue(TransactionsList.picksAtOnce(rows: TransactionsList.mostRowsPickedAtOnce))
         XCTAssertFalse(TransactionsList.picksAtOnce(rows: TransactionsList.mostRowsPickedAtOnce + 1))
         XCTAssertFalse(TransactionsList.picksAtOnce(rows: 20_000))
+    }
+}
+
+/// Needs a category is the engine's one set (attention.rs `needsCategory`, whose tests hold the
+/// search review's seven measured cases and shared/fixtures/needs-category.json): the count
+/// Budget's notice, the account badges, the register's drill-down and its line chips all take it.
+final class NeedsCategorySetTests: XCTestCase {
+    /// The read as the app takes it: the count, the badges by the budget account a line spends (a
+    /// tracking account's entry spends Checking), and the drill-down through the day.
+    func testTheReadGivesTheCountBadgesAndDrillDown() {
+        let read: JSON = ["asOfDate": "2026-12-17", "count": 1, "amount": 2000, "byAccount": ["checking": 1],
+                          "transactions": [["transactionId": "small", "date": "2026-12-17", "accountId": "savings", "budgetAccountIds": ["checking"],
+                                            "amount": 2000, "lines": [["ordinal": 0, "lineKey": "small:0", "accountId": "checking", "amount": 2000]]]]]
+        let set = Uncategorized.Counts(read: read)
+        XCTAssertEqual(set, Uncategorized.Counts(total: 1, amount: 2000, byAccount: ["checking": 1], ids: ["small"], day: "2026-12-17"))
+        XCTAssertEqual(RegisterTarget.needsCategory(on: set.day), RegisterTarget(category: NeedsCategory, through: "2026-12-17"))
+        XCTAssertEqual(AccountBadges(budget: ["transactions": []], needs: set).uncategorized, ["checking": 1])
+        XCTAssertEqual(Uncategorized.lines(read), ["small": [0]])
+    }
+
+    /// Every case of shared/fixtures/needs-category.json: the register marks exactly the lines the
+    /// engine's read names, and no others.
+    func testTheRegisterMarksTheLinesTheReadNames() throws {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "needs-category", withExtension: "json"))
+        let fixture = try JSON.parse(Data(contentsOf: url))
+        for c in fixture.rows("cases") {
+            let index = RegisterIndex(budget: c["budget"], reads: .init(needs: Uncategorized.lines(c["read"])))
+            for entry in index.entries {
+                let lines = c["read"].rows("transactions").first { $0.text("transactionId") == entry.id }?.rows("lines").map { Int($0.long("ordinal")) } ?? []
+                XCTAssertEqual(entry.needsCategory, Set(lines), c.text("name"))
+            }
+        }
+    }
+}
+
+/// Review area 6's iPhone and iPad fixes (Requests 35, 36): what can be checked without a screen.
+final class VisualReviewFixesTests: XCTestCase {
+    override func tearDown() {
+        AmountPrivacy.shared.setHidden(false)
+        super.tearDown()
+    }
+
+    /// A6-F1: in Arabic a path starts with a right-to-left mark, so the parent is drawn on the
+    /// right and the path reads parent first, Latin names too; elsewhere it has none.
+    func testAnArabicPathIsDrawnParentFirstFromTheRight() {
+        XCTAssertFalse(subcategoryPath("Groceries", "Produce", rightToLeft: false).hasPrefix("\u{200F}"))
+        XCTAssertFalse(subcategoryPath("Groceries", "Produce").hasPrefix("\u{200F}"), "The tests run in English")
+        for (parent, child) in [("بقالة", "خضار"), ("Groceries", "Produce")] {
+            let path = subcategoryPath(parent, child, rightToLeft: true)
+            XCTAssertTrue(path.hasPrefix("\u{200F}"))
+            let text = path as NSString
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: path))
+            let parentAt = CTLineGetOffsetForStringIndex(line, text.range(of: parent).location, nil)
+            let childAt = CTLineGetOffsetForStringIndex(line, text.range(of: child).location, nil)
+            XCTAssertGreaterThan(parentAt, childAt, "\(parent) is drawn right of \(child)")
+        }
+        XCTAssertTrue(pathIsRightToLeft(bundle: .main, locale: Locale(identifier: "ar")))
+        XCTAssertFalse(pathIsRightToLeft(bundle: .main, locale: Locale(identifier: "en")))
+    }
+
+    /// A6-F15, A6-F59: an amount never breaks from its code or symbol, inside its digits, or after its sign.
+    func testAnAmountKeepsItsPartsTogether() throws {
+        XCTAssertEqual(CurrencyText.format(10_706, currency: "SAR", decimal: ".", group: ",", placement: "after", symbol: "SAR"), "107.06\u{00A0}SAR")
+        XCTAssertEqual(CurrencyText.format(-188_300, currency: "USD", decimal: ".", group: ",", placement: "before", symbol: "$"), "-\u{2060}$1,883.00")
+        XCTAssertEqual(CurrencyText.format(188_300, currency: "USD", decimal: ".", group: ",", placement: "before", symbol: "$"), "$1,883.00")
+        XCTAssertEqual(CurrencyText.format(-5, currency: "CHF", decimal: ".", group: "'", placement: "before", symbol: "CHF"), "-\u{2060}CHF\u{00A0}0.05")
+        XCTAssertEqual(CurrencyText.format(123_456, currency: "EUR", decimal: ",", group: " ", placement: "after", symbol: "€"), "1\u{00A0}234,56\u{00A0}€")
+        XCTAssertEqual(CurrencyText.format(-123_456, currency: "", decimal: ".", group: ","), "-1,234.56")
+        // A figure copied from the app reads back.
+        Money.configure(budget: ["currency": "USD"])
+        XCTAssertEqual(try Money.parse("-\u{2060}1,883.00"), -188_300)
+    }
+
+    /// A6-F14, A6-F95: names are listed as a sentence lists them; a change reads before, then after.
+    func testListsAndChangesReadInTheAppsLanguage() {
+        XCTAssertEqual(AppLanguage.list(["Rent"]), "Rent")
+        XCTAssertEqual(AppLanguage.list(["Rent", "Salary"]), "Rent and Salary")
+        XCTAssertTrue(AppLanguage.list(["Rent", "Salary", "Insurance"]).hasSuffix("Salary, and Insurance"))
+        XCTAssertEqual(AppLanguage.change("$10.00", "$25.00"), "$10.00 → $25.00")
+    }
+
+    /// A6-F6, A6-F13, A6-F14: the close-account question names three schedules and counts the
+    /// rest, and says how many loan plans use the account in a sentence, not "Loans: 2".
+    func testAnAccountsImpactNamesAFewSchedulesAndCountsItsLoanPlans() {
+        let names = ["Rent", "Salary", "Insurance", "Phone", "Gym"]
+        XCTAssertEqual(EditReview.firstNames(names), ["Rent", "Salary", "Insurance", "2 more"])
+        XCTAssertEqual(EditReview.firstNames(Array(names.prefix(4))), Array(names.prefix(4)), "One more is named, not counted")
+        let budget: JSON = ["schedules": .array(names.enumerated().map { i, name in ["id": .string("s\(i)"), "transaction": ["payee": .string(name)]] })]
+        let impact: JSON = ["schedules": .array((0..<5).map { .string("s\($0)") }),
+                            "loans": [["loanAccountId": "car", "role": "source"], ["loanAccountId": "home", "role": "source"]]]
+        let lines = EditReview.impactLines(impact, budget: budget)
+        XCTAssertEqual(lines, [
+            "Scheduled transactions that use this account stay as they are: \(AppLanguage.list(["Rent", "Salary", "Insurance", "2 more"])).",
+            "2 loan payoff plans use this account.",
+        ])
+        XCTAssertFalse(lines.contains { $0.hasPrefix("Loans") })
+        XCTAssertEqual(EditReview.impactLines(["loans": [["loanAccountId": "car", "role": "loan"]]], budget: budget),
+                       ["1 loan payoff plan uses this account."])
+    }
+
+    /// A6-F12: a linked loan target whose date has passed says it's past due (the engine's words);
+    /// the app fills in the amount and the date as its deadlines read.
+    func testAPassedLoanDateIsWordedAsPastDue() throws {
+        let line = try XCTUnwrap(TargetLine(["kind": "needed", "text": "{amount} more needed, past due since {date}", "amount": 15_000, "date": "2026-11-28"]))
+        XCTAssertEqual(line.words(currency: "USD", monthFirst: false),
+                       "\(money(15_000, "USD")) more needed, past due since \(Dates.deadline("2026-11-28", monthFirst: false))")
+        XCTAssertTrue(line.onRow)
+        XCTAssertTrue(line.needs)
+    }
+
+    /// A6-F50, A6-F51: a transfer with no payee is named after the account at its other end from
+    /// where it's seen, in Forecast as in the register.
+    func testATransferIsNamedAfterItsOtherEnd() {
+        let budget: JSON = ["accounts": [["id": "checking", "name": "Everyday Checking"], ["id": "car", "name": "Auto Loan", "kind": "tracking"]],
+                            "schedules": [["id": "plan", "transaction": ["accountId": "checking", "transferAccountId": "car", "amount": -32_000]],
+                                          ["id": "rent", "transaction": ["accountId": "checking", "payee": "Rent", "amount": -100_000]]]]
+        let ctx = ReportMath.parseBudget(budget, today: "2026-12-17")
+        XCTAssertEqual(ctx.transferTitle(schedule: "plan", from: "checking", amount: -32_000), transferLabel(amount: -32_000, "Auto Loan"))
+        XCTAssertEqual(ctx.transferTitle(schedule: "plan", from: "car", amount: 32_000), transferLabel(amount: 32_000, "Everyday Checking"))
+        XCTAssertEqual(ctx.transferTitle(schedule: "plan", from: "checking", amount: -32_000), "To: Auto Loan")
+        XCTAssertNil(ctx.transferTitle(schedule: "rent", from: "checking", amount: -100_000))
+        XCTAssertEqual(ctx.transferTitle(schedule: nil, peer: "car", from: "checking", amount: -500), "To: Auto Loan")
+    }
+
+    /// A6-F77: the Scheduled band says which masked figure comes in and which goes out.
+    @MainActor
+    func testTheScheduledBandLabelsItsMaskedFigures() {
+        AmountPrivacy.shared.setHidden(false)
+        XCTAssertEqual(TransactionsList.bandFigures(incoming: 540_000, outgoing: -38_700, currency: "USD"),
+                       [Money.plus(540_000, currency: "USD"), AppLanguage.leftToRight(money(-38_700, "USD"))])
+        AmountPrivacy.shared.setHidden(true)
+        let hidden = TransactionsList.bandFigures(incoming: 540_000, outgoing: -38_700, currency: "USD")
+        XCTAssertEqual(hidden, ["\(AmountPrivacy.mask) in", "\(AmountPrivacy.mask) out"])
+        XCTAssertFalse(hidden.joined().contains { $0.isNumber }, "No figure shows while hidden")
+        XCTAssertEqual(TransactionsList.bandFigures(incoming: 0, outgoing: -38_700, currency: "USD"), ["\(AmountPrivacy.mask) out"])
+    }
+
+    /// A6-F36: Compare debts left empty compares at the minimums together.
+    @MainActor
+    func testAnEmptyCompareAmountMeansTheMinimums() {
+        XCTAssertTrue(LoanCompareView.atMinimums(""))
+        XCTAssertTrue(LoanCompareView.atMinimums("  "))
+        XCTAssertFalse(LoanCompareView.atMinimums("500"))
+        XCTAssertEqual(LoanMath.plannerAmount(""), 0)
+    }
+
+    /// A6-F53: the Scheduled band's figures wrap at the largest text only between them, never
+    /// inside one: not after a sign, nor between a mask and its "in" or "out".
+    @MainActor
+    func testTheScheduledBandWrapsBetweenItsFiguresOnly() {
+        let font = UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: UITraitCollection(preferredContentSizeCategory: .accessibilityExtraLarge))
+        AmountPrivacy.shared.setHidden(false)
+        let shown = TransactionsList.bandFigures(incoming: 540_000, outgoing: -271_708, currency: "USD")
+        AmountPrivacy.shared.setHidden(true)
+        let masked = TransactionsList.bandFigures(incoming: 540_000, outgoing: -271_708, currency: "USD")
+        AmountPrivacy.shared.setHidden(false)
+        for figures in [shown, masked] {
+            let line = "30 days: " + TransactionsList.bandLine(figures)
+            let widest = figures.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+            // From a column just wide enough for the widest figure to the whole line.
+            for width in stride(from: widest + 12, through: widest * 3, by: 9) {
+                let lines = Self.wrapped(line, width: width, font: font)
+                for figure in figures {
+                    let kept = TransactionsList.bandLine([figure])
+                    XCTAssertTrue(lines.contains { $0.contains(kept) }, "\(figure) broken at \(width): \(lines)")
+                }
+            }
+        }
+    }
+
+    /// The lines `text` wraps into at `width`, as Core Text breaks them.
+    private static func wrapped(_ text: String, width: CGFloat, font: UIFont) -> [String] {
+        let typesetter = CTTypesetterCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font]))
+        let string = text as NSString
+        var lines: [String] = [], start = 0
+        while start < string.length {
+            let count = max(1, CTTypesetterSuggestLineBreak(typesetter, start, Double(width)))
+            lines.append(string.substring(with: NSRange(location: start, length: count)))
+            start += count
+        }
+        return lines
+    }
+
+    /// A6-F26: the bank review's menu shows the scheduled choice with its occurrence as the item's
+    /// subtitle ("Rent · due 5 Jan 2027"), and ticks the choice made. A picker's items had no
+    /// subtitle, so the name and date never showed in the menu.
+    @MainActor
+    func testTheScheduledChoiceNamesItsOccurrenceInTheMenu() throws {
+        guard #available(iOS 17.4, *) else { throw XCTSkip("Opening a menu from code needs iOS 17.4") }
+        let preview = try JSON.parse(#"""
+        {"items":[{"id":"a","date":"2027-01-06","payee":"ACME","memo":"","amount":-9000,"duplicate":false,"candidateSet":0,
+                   "suggestedAction":"new","matchReason":"noCandidates",
+                   "scheduleLink":{"scheduleId":"rent","scheduledDate":"2027-01-05","payee":"Rent"}}],
+         "candidateSets":[{"candidates":[],"previouslyMatchedCandidates":[],"candidateDetails":[],"transferCandidates":[],"transferSure":false}]}
+        """#)
+        let row = try XCTUnwrap(BankReview.prepare(rows: preview.rows("items"), budget: ["currency": "USD"], allowIdlessDuplicate: false,
+                                                   candidateSets: preview["candidateSets"].array).first)
+        let option = try XCTUnwrap(row.options.first { $0.id == "schedule" })
+        var chosen: [String] = []
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        let host = UIHostingController(rootView: BankReviewItem(row: row, decision: "new", enabled: true) { chosen.append($0) })
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        host.view.layoutIfNeeded()
+        func views(_ view: UIView) -> [UIView] { [view] + view.subviews.flatMap(views) }
+        let button = try XCTUnwrap(views(host.view).compactMap { $0 as? UIButton }.first { $0.menu != nil }, "The choice is a menu")
+        button.performPrimaryAction()
+        defer { button.contextMenuInteraction?.dismissMenu() }
+        func actions(_ element: UIMenuElement) -> [UIAction] {
+            (element as? UIAction).map { [$0] } ?? (element as? UIMenu)?.children.flatMap(actions) ?? []
+        }
+        // The menu's items are made as it opens.
+        let until = Date().addingTimeInterval(5)
+        while actions(button.menu!).isEmpty && Date() < until { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
+        let items = actions(button.menu!)
+        let schedule = try XCTUnwrap(items.first { $0.title == option.label }, "\(items.map(\.title))")
+        XCTAssertEqual(schedule.subtitle, "Rent · due \(Money.date("2027-01-05"))")
+        XCTAssertEqual(schedule.state, .off)
+        XCTAssertEqual(items.filter { $0.state == .on }.map(\.title), [row.options.first { $0.id == "new" }?.label])
+        XCTAssertEqual(items.map(\.title), row.options.map(\.label), "Every choice, in order")
+        button.sendAction(schedule)
+        XCTAssertEqual(chosen, ["schedule"])
+    }
+}
+
+/// Month fields (Request 65): what they show for each date format, and which months their grid
+/// offers and opens on.
+final class MonthFieldTests: XCTestCase {
+    override func tearDown() {
+        Money.configure(budget: ["currency": "SAR"])
+        super.tearDown()
+    }
+
+    /// They showed "January 2027" whatever the setting; a day's field showed it the budget's way.
+    func testAMonthIsWrittenAsTheBudgetWritesDates() {
+        for (format, written) in ["iso": "2027-01", "dmy": "01/2027", "mdy": "01/2027", "dmmmy": "Jan 2027"] {
+            Money.configure(budget: ["currency": "USD", "dateFormat": .string(format)])
+            XCTAssertEqual(Money.month("2027-01"), written, format)
+        }
+        Money.configure(budget: ["currency": "USD", "dateFormat": "dmmmy"])
+        XCTAssertTrue(Money.date("2027-12-21").hasSuffix(Money.month("2027-12")), "as a day writes its month")
+        Money.configure(budget: ["currency": "USD", "dateFormat": "dmy"])
+        XCTAssertEqual(Money.month("2027-12"), "12/2027")
+        XCTAssertTrue(Money.date("2027-12-21").hasSuffix(Money.month("2027-12")))
+        XCTAssertEqual(Money.month(""), "", "no month yet")
+        Money.configure(budget: ["currency": "USD"])
+        XCTAssertEqual(Money.month("2027-01"), "2027-01", "ISO unless another is chosen")
+    }
+
+    /// A report's From after its To was swapped without a word, and Settings' report CSV refused
+    /// it; a loan's rate change could take another's month, which its save refuses.
+    func testTheGridOffersOnlyTheMonthsAFieldCanTake() {
+        let from = MonthLimits(latest: "2027-03")
+        XCTAssertTrue(from.allows("2027-03"))
+        XCTAssertFalse(from.allows("2027-04"))
+        XCTAssertTrue(from.allows("2019-04"))
+        XCTAssertTrue(from.reaches(2027))
+        XCTAssertFalse(from.reaches(2028))
+        let to = MonthLimits(earliest: "2027-03")
+        XCTAssertFalse(to.allows("2027-02"))
+        XCTAssertTrue(to.allows("2031-11"))
+        XCTAssertFalse(to.reaches(2026))
+        let rate = MonthLimits(taken: ["2027-01", "2027-02"])
+        XCTAssertFalse(rate.allows("2027-02"))
+        XCTAssertTrue(rate.allows("2027-03"))
+        XCTAssertTrue(rate.reaches(2027))
+        // Only months a budget can store: the year arrows went on past four digits.
+        XCTAssertFalse(MonthLimits().allows("2027-13"))
+        XCTAssertFalse(MonthLimits().allows(""))
+        XCTAssertFalse(MonthLimits().reaches(10_000))
+        XCTAssertFalse(MonthLimits().reaches(1599))
+    }
+
+    /// It opens on the field's month; with none yet it opened on 2026 whatever the year.
+    func testTheGridOpensOnTheFieldsMonth() {
+        XCTAssertEqual(MonthLimits().openingYear("2031-05", current: "2026-12"), 2031)
+        XCTAssertEqual(MonthLimits().openingYear("", current: "2028-02"), 2028)
+        // A year with nothing to choose: the nearest one that has.
+        XCTAssertEqual(MonthLimits(earliest: "2029-04").openingYear("", current: "2026-12"), 2029)
+        XCTAssertEqual(MonthLimits(latest: "2024-04").openingYear("2026-01", current: "2026-12"), 2024)
+        XCTAssertEqual(MonthLimits(earliest: "2027-01").openingYear("2027-06", current: "2026-12"), 2027)
     }
 }

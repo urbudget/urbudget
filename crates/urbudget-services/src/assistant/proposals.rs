@@ -9,7 +9,7 @@ use super::{money, new_id};
 use crate::domain::*;
 use crate::i18n::{comma, list_separator};
 use crate::patch::Patch;
-use crate::{bank_import, engine, investments, ledger, loans, t, workflows};
+use crate::{bank_import, engine, investments, ledger, t, workflows};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::cmp::Ordering;
@@ -155,30 +155,7 @@ pub enum AccountOp {
     Opening { id: String, amount: i64 },
 }
 
-/// The account types the apps offer, each with the kind it makes an account (`accounts.ts`).
-pub const ACCOUNT_TYPES: [(&str, AccountKind); 17] = [
-    ("checking", AccountKind::Cash),
-    ("savings", AccountKind::Cash),
-    ("cash", AccountKind::Cash),
-    ("creditCard", AccountKind::Credit),
-    ("lineOfCredit", AccountKind::Credit),
-    ("investment", AccountKind::Tracking),
-    ("retirement", AccountKind::Tracking),
-    ("property", AccountKind::Tracking),
-    ("vehicle", AccountKind::Tracking),
-    ("receivable", AccountKind::Tracking),
-    ("otherAsset", AccountKind::Tracking),
-    ("mortgage", AccountKind::Tracking),
-    ("autoLoan", AccountKind::Tracking),
-    ("studentLoan", AccountKind::Tracking),
-    ("personalLoan", AccountKind::Tracking),
-    ("medicalDebt", AccountKind::Tracking),
-    ("otherDebt", AccountKind::Tracking),
-];
-/// The kind an account of this type is; none for a type the apps don't have.
-pub fn kind_of(account_type: &str) -> Option<AccountKind> {
-    ACCOUNT_TYPES.iter().find(|(key, _)| *key == account_type).map(|(_, kind)| *kind)
-}
+pub use urbudget_core::accounts::{TYPES as ACCOUNT_TYPES, kind_for_type as kind_of};
 /// An account type as a card names it, in a card's small words.
 pub fn type_label(account_type: &str) -> String {
     match account_type {
@@ -202,10 +179,6 @@ pub fn type_label(account_type: &str) -> String {
         other => other.to_owned(),
     }
 }
-fn account_mut<'a>(b: &'a mut Budget, id: &str) -> Result<&'a mut Account, String> {
-    b.accounts.iter_mut().find(|a| a.id == id).ok_or_else(|| t!("An account in this proposal is gone."))
-}
-
 /// How often a schedule repeats, as a card says it.
 pub fn frequency_label(frequency: &str) -> String {
     match frequency {
@@ -681,7 +654,33 @@ pub fn build_report(title: String, period: Option<String>, body: String) -> Prop
     }
 }
 
+impl Move {
+    fn action(&self, month: &str) -> Value {
+        json!({
+            "type": "moveMoney", "month": month,
+            "from": self.from.as_deref().unwrap_or("__rta"),
+            "to": self.to.as_deref().unwrap_or("__rta"), "amount": self.amount,
+        })
+    }
+}
+
 impl Change {
+    /// Give every host the same validated commands the card displayed.
+    /// Quick Assign has already selected exact amounts. Keep those cells
+    /// fixed even if the calendar advances between preview and commit.
+    pub(super) fn funding_steps(&self, patch: &Patch) -> Option<Value> {
+        match self {
+            Self::Moves { month, moves } => {
+                let steps: Vec<_> = moves.iter().map(|m| json!({
+                    "method": "workflow", "params": {"action":m.action(month)}
+                })).collect();
+                Some(json!({"month":month, "steps":steps}))
+            }
+            Self::AutoAssign { month, .. } => Some(json!({"month":month, "steps":[{"patch":patch}]})),
+            _ => None,
+        }
+    }
+
     pub fn kind(&self) -> &'static str {
         match self {
             Change::Moves { .. } | Change::AutoAssign { .. } => "budget",
@@ -702,33 +701,24 @@ impl Change {
             Change::Moves { month, moves } => {
                 for m in moves {
                     let source = Names::new(&b).category_shown(m.from.as_deref());
-                    b = workflows::apply(
-                        b,
-                        &json!({
-                            "type": "moveMoney",
-                            "month": month,
-                            "from": m.from.as_deref().unwrap_or("__rta"),
-                            "to": m.to.as_deref().unwrap_or("__rta"),
-                            "amount": m.amount,
-                        }),
-                    )
+                    b = workflows::apply(b, &m.action(month))
                     .map_err(|e| t!("Moving {amount} from {source}: {problem}", amount = money(m.amount), source, problem = e))?;
                 }
             }
             Change::AutoAssign { month, method, categories } => {
                 b = workflows::apply(
                     b,
-                    &json!({ "type": "autoAssign", "month": month, "mode": method, "categories": categories }),
+                    // Never more than Ready to Assign holds, in the app's order of priority, as the
+                    // app's own Quick assign does for the whole budget.
+                    &json!({ "type": "autoAssign", "month": month, "mode": method, "categories": categories, "limitToAvailable": true }),
                 )?;
             }
             Change::Edits { edits, rules } => {
                 let in_budget: HashSet<String> = b.accounts.iter().filter(|a| a.on_budget()).map(|a| a.id.clone()).collect();
                 for e in edits {
-                    let t = b
-                        .transactions
-                        .iter_mut()
-                        .find(|t| t.id == e.id)
+                    let mut updated = b.transactions.iter().find(|t| t.id == e.id).cloned()
                         .ok_or_else(|| t!("A transaction in this proposal was deleted."))?;
+                    let t = &mut updated;
                     // A reconciled transaction stays in the account and on the day its balance was
                     // checked against.
                     if t.status == Cleared::Reconciled && (e.date.is_some() || e.account.is_some()) {
@@ -759,7 +749,7 @@ impl Change {
                         if parts.is_empty() || total != t.amount {
                             return Err(t!("The parts for {payee} on {date} add up to {total}, not {amount}.", payee = t.payee, date = t.date, total = money(total), amount = money(t.amount)));
                         }
-                        t.splits = parts.iter().map(|(category, amount, memo)| part(category, *amount, memo)).collect();
+                        t.splits = reparted(&t.splits, parts);
                         unassigned_rest(t);
                     }
                     if let Some(date) = &e.date {
@@ -783,6 +773,7 @@ impl Change {
                             }
                             Some(_) => {}
                             None if !inside => t.splits.iter_mut().for_each(|s| {
+                                urbudget_core::subcategories::set_child(s, None);
                                 s.category_id = None;
                                 s.extra.remove("unassigned");
                             }),
@@ -793,7 +784,8 @@ impl Change {
                         if t.transfer_account_id.is_some() || t.splits.len() != 1 || ledger::transfer(&t.splits[0]).is_some() {
                             return Err(t!("{payee} on {date} is now a split or a transfer.", payee = t.payee, date = t.date));
                         }
-                        ledger::set_category(&mut t.splits[0], category.clone());
+                        // A new parent drops the old one's subcategory; the same parent keeps it.
+                        urbudget_core::subcategories::restate(&mut t.splits[0], category.clone());
                     }
                     if let Some(p) = &e.payee {
                         t.payee = p.clone();
@@ -812,20 +804,16 @@ impl Change {
                     if let Some(flag) = &e.flag {
                         t.extra.insert("flag".into(), json!(flag));
                     }
+                    b = workflows::upsert_transaction(b, updated)?;
                 }
-                add_rules(&mut b, rules);
+                add_rules(&mut b, rules)?;
             }
             Change::Add { account, transactions, .. } => {
-                let mut ids = HashSet::new();
-                let now = stamp_now();
+                let mut added = vec![];
                 for n in transactions {
                     let plain = n.transfer.as_ref().is_some_and(|other| plain_transfer(&b, account, other));
-                    let mut t = Transaction {
-                        extra: serde_json::Map::from_iter([
-                            ("approved".to_string(), json!(true)),
-                            ("createdAt".to_string(), json!(now)),
-                        ])
-                        .into(),
+                    added.push(Transaction {
+                        extra: serde_json::Map::from_iter([("approved".to_string(), json!(true))]).into(),
                         id: n.id.clone(),
                         date: n.date.clone(),
                         account_id: account.clone(),
@@ -836,88 +824,55 @@ impl Change {
                         splits: if plain { vec![] } else { n.splits.iter().map(|(category, amount, memo)| part(category, *amount, memo)).collect() },
                         transfer_account_id: n.transfer.clone(),
                         transfer_status: n.transfer.as_ref().map(|_| Cleared::Uncleared),
-                    };
-                    // A payee rule fills a part left without a category, as it does for one
-                    // added in the app; what it doesn't fill is Ready to Assign's, as the card says.
-                    workflows::apply_payee_rules(&b, &mut t);
-                    unassigned_rest(&mut t);
-                    ids.insert(t.id.clone());
-                    b.transactions.push(t);
+                    });
                 }
-                loans::apply_new_payments(&mut b, &ids)?;
+                // Added as the app adds them: a payee rule fills a part left without a category.
+                // What it doesn't fill is Ready to Assign's, as the card says.
+                b = workflows::add_transactions(b, added, None)?;
+                let new: HashSet<&str> = transactions.iter().map(|n| n.id.as_str()).collect();
+                for t in b.transactions.iter_mut().filter(|t| new.contains(t.id.as_str())) {
+                    unassigned_rest(t);
+                }
             }
             Change::Payees { renames, rules, removed } => {
                 for r in renames {
                     b = workflows::apply(b, &json!({ "type": "renamePayee", "from": r.from, "to": r.to }))?;
                 }
-                if !removed.is_empty() {
-                    let list = b.extra.get_mut("payeeRules").and_then(Value::as_array_mut).ok_or_else(|| t!("A payee rule in this proposal is gone."))?;
-                    for id in removed {
-                        let at = list.iter().position(|r| r["id"] == json!(id)).ok_or_else(|| t!("A payee rule in this proposal is gone."))?;
-                        list.remove(at);
+                for id in removed {
+                    if !b.extra.get("payeeRules").and_then(Value::as_array).is_some_and(|rows| rows.iter().any(|r| r["id"] == id.as_str())) {
+                        return Err(t!("A payee rule in this proposal is gone."));
                     }
+                    urbudget_core::payee_rules::delete_rule(&mut b, &json!({"id":id}))?;
                 }
-                add_rules(&mut b, rules);
+                add_rules(&mut b, rules)?;
             }
             Change::Accounts { ops } => {
+                use urbudget_core::accounts::{self, AccountUpdate, NewAccount};
                 for op in ops {
-                    match op {
+                    let edit = match op {
                         AccountOp::Add { id, payment_category, name, account_type, opening_balance, credit_limit, note } => {
-                            let kind = kind_of(account_type).ok_or_else(|| t!("Choose an account type."))?;
                             if b.accounts.iter().any(|a| !a.archived && a.name.to_lowercase() == name.to_lowercase()) {
                                 return Err(t!("You already have an account named {name}.", name));
                             }
-                            let card = kind == AccountKind::Credit;
-                            let mut extra = serde_json::Map::from_iter([
-                                ("accountType".to_owned(), json!(account_type)),
-                                ("netWorth".to_owned(), json!(true)),
-                                ("onBudget".to_owned(), json!(kind != AccountKind::Tracking)),
-                            ]);
-                            if !note.is_empty() {
-                                extra.insert("note".into(), json!(note));
-                            }
-                            if let Some(limit) = credit_limit.filter(|limit| card && *limit > 0) {
-                                extra.insert("creditLimit".into(), json!(limit));
-                            }
-                            b.accounts.push(Account { extra, id: id.clone(), name: name.clone(), kind, opening_balance: *opening_balance, archived: false });
-                            // A card's payment category, named after the card, as the apps' own account form makes it.
-                            if card {
-                                b.categories.push(Category {
-                                    extra: serde_json::Map::from_iter([("paymentAccountId".to_owned(), json!(id))]),
-                                    id: payment_category.clone(),
-                                    name: name.clone(),
-                                    group: urbudget_core::setup::CARD_PAYMENTS.to_owned(),
-                                    target: 0,
-                                });
-                            }
+                            b = accounts::create(b, NewAccount {
+                                id: id.clone(), name: name.clone(), account_type: account_type.clone(),
+                                balance: *opening_balance, balance_mode: None, net_worth: Some(true),
+                                note: Some(note.clone()), credit_limit: credit_limit.filter(|n| *n > 0),
+                                payment_category_id: Some(payment_category.clone()),
+                            })?;
+                            continue;
                         }
-                        AccountOp::Rename { id, name } => {
-                            account_mut(&mut b, id)?.name = name.clone();
-                            // A card's payment category follows the card's name.
-                            if let Some(payment) = b.categories.iter_mut().find(|c| c.payment_account() == Some(id.as_str())) {
-                                payment.name = name.clone();
-                            }
-                        }
-                        AccountOp::Type { id, account_type } => {
-                            let a = account_mut(&mut b, id)?;
-                            if kind_of(account_type) != Some(a.kind) {
-                                return Err(t!("Create a new account to change how {name} affects your budget.", name = a.name));
-                            }
-                            a.extra.insert("accountType".into(), json!(account_type));
-                        }
-                        AccountOp::Close { id, closed } => account_mut(&mut b, id)?.archived = *closed,
-                        AccountOp::Limit { id, limit } => {
-                            let a = account_mut(&mut b, id)?;
-                            if a.kind != AccountKind::Credit {
-                                return Err(t!("{name} isn't a credit account, so it has no credit limit.", name = a.name));
-                            }
-                            match limit.filter(|limit| *limit > 0) {
-                                Some(limit) => a.extra.insert("creditLimit".into(), json!(limit)),
-                                None => a.extra.remove("creditLimit"),
-                            };
-                        }
-                        AccountOp::Opening { id, amount } => account_mut(&mut b, id)?.opening_balance = *amount,
+                        AccountOp::Rename { id, name } => AccountUpdate { id: id.clone(), name: Some(name.clone()), ..Default::default() },
+                        AccountOp::Type { id, account_type } => AccountUpdate { id: id.clone(), account_type: Some(account_type.clone()), ..Default::default() },
+                        AccountOp::Close { id, closed } => AccountUpdate { id: id.clone(), archived: Some(*closed), ..Default::default() },
+                        AccountOp::Limit { id, limit } => AccountUpdate { id: id.clone(), credit_limit: Some(limit.filter(|n| *n > 0)), ..Default::default() },
+                        AccountOp::Opening { id, amount } => AccountUpdate { id: id.clone(), opening_balance: Some(*amount), ..Default::default() },
+                    };
+                    let a = b.accounts.iter().find(|a| a.id == edit.id).ok_or_else(|| t!("An account in this proposal is gone."))?;
+                    if edit.credit_limit.is_some() && a.kind != AccountKind::Credit {
+                        return Err(t!("{name} isn't a credit account, so it has no credit limit.", name = a.name));
                     }
+                    b = accounts::update(b, edit)?;
                 }
             }
             Change::Categories { ops } => {
@@ -927,21 +882,19 @@ impl Change {
                             if b.categories.iter().any(|c| c.group == *group && c.name.to_lowercase() == name.to_lowercase()) {
                                 return Err(t!("{group} already has a category named {name}.", group, name));
                             }
-                            b.categories.push(Category { extra: Default::default(), id: id.clone(), name: name.clone(), group: group.clone(), target: 0 });
-                            b = workflows::apply(b, &json!({ "type": "organizeCategory", "id": id, "group": group }))?;
+                            b = workflows::apply(b, &json!({ "type": "saveCategory", "id": id, "name": name, "group": group }))?;
                         }
-                        CategoryOp::Rename { id, name } => category_mut(&mut b, id)?.name = name.clone(),
+                        CategoryOp::Rename { id, name } => {
+                            category_mut(&mut b, id)?;
+                            b = workflows::apply(b, &json!({ "type": "saveCategory", "id": id, "name": name }))?;
+                        }
                         CategoryOp::Move { id, group } => {
                             category_mut(&mut b, id)?;
-                            b = workflows::apply(b, &json!({ "type": "organizeCategory", "id": id, "group": group }))?;
+                            b = workflows::apply(b, &json!({ "type": "saveCategory", "id": id, "group": group }))?;
                         }
                         CategoryOp::Hide { id, hidden } => {
-                            let c = category_mut(&mut b, id)?;
-                            if *hidden {
-                                c.extra.insert("hidden".into(), json!(true));
-                            } else {
-                                c.extra.remove("hidden");
-                            }
+                            category_mut(&mut b, id)?;
+                            b = workflows::apply(b, &json!({ "type": "saveCategory", "id": id, "hidden": hidden }))?;
                         }
                         CategoryOp::RenameGroup { from, to } => {
                             if !b.categories.iter().any(|c| c.group == *from) {
@@ -955,39 +908,45 @@ impl Change {
                         }
                         CategoryOp::Target { id, amount, kind, by, since } => {
                             let c = category_mut(&mut b, id)?;
+                            if urbudget_core::funding::is_linked(c) {
+                                return Err(t!("A loan's payoff plan sets this target. Change the plan instead."));
+                            }
                             if c.payment_account().is_some() {
                                 return Err(t!("{name} pays a credit card: its target is set from the card.", name = c.name));
                             }
                             match amount {
                                 None => {
-                                    c.target = 0;
-                                    c.extra.remove("goal");
+                                    b = workflows::apply(b, &json!({"type":"removeTarget", "categoryId":id}))?;
                                 }
                                 Some(amount) => {
-                                    // The goal as the apps' own target editor writes it: an amount in
-                                    // thousandths, the month it was set, and how it's funded.
-                                    let mut goal = c.extra.get("goal").and_then(Value::as_object).cloned().unwrap_or_default();
-                                    let (kind_of, whole) = match kind.as_str() {
-                                        "refill" => ("NEED", json!(false)),
-                                        "balance" => ("TB", Value::Null),
-                                        "byDate" => ("TBD", Value::Null),
-                                        _ => ("NEED", json!(true)),
-                                    };
-                                    goal.insert("goal_type".into(), json!(kind_of));
-                                    goal.insert("goal_needs_whole_amount".into(), whole);
-                                    goal.insert("goal_target".into(), json!(amount * 10));
-                                    goal.entry("goal_creation_month").or_insert(json!(format!("{since}-01")));
-                                    if kind_of == "NEED" {
-                                        goal.insert("goal_cadence".into(), json!(1));
-                                        goal.insert("goal_cadence_frequency".into(), json!(1));
+                                    use urbudget_core::target_changes::form::{stored, Fields, Form};
+                                    // A change from a later month in effect in `since` is the target
+                                    // then, so that's the one set, as the apps' editors do on that month.
+                                    let from = urbudget_core::target_changes::in_effect(c, since).map(|change| change.from);
+                                    // The apps' target editor, filled in as a person would in `since`
+                                    // (`target_changes::form`): as it opens, with the behaviour asked for
+                                    // and a by-date's date. What that leaves as it was stays as stored.
+                                    // Snooze off: a target the assistant sets counts again.
+                                    let mut form = Form { fields: Fields::opening(None, since, from.as_deref()), opened: None, amount: *amount,
+                                        month: since.clone(), from: from.clone(), new_change: false, snoozed: Some(false) };
+                                    let opened = Fields::opening(stored(c, &form).goal.as_ref(), since, from.as_deref());
+                                    let mut fields = opened.clone();
+                                    match kind.as_str() {
+                                        "setAside" => fields.behaviour = "set".into(),
+                                        "refill" => fields.behaviour = "refill".into(),
+                                        "balance" => fields.behaviour = "TB".into(),
+                                        "byDate" => fields.behaviour = "TBD".into(),
+                                        // No kind keeps the target's own: only its amount changes.
+                                        _ => {}
                                     }
-                                    match by.as_ref().filter(|_| kind_of == "TBD") {
-                                        Some(date) => goal.insert("goal_target_date".into(), json!(date)),
-                                        None => goal.remove("goal_target_date"),
-                                    };
-                                    goal.remove("goal_snoozed_at");
-                                    c.target = *amount;
-                                    c.extra.insert("goal".into(), Value::Object(goal));
+                                    if let (Some(by), "TBD") = (by, fields.behaviour.as_str()) {
+                                        fields.due = Some(by.clone());
+                                    }
+                                    (form.fields, form.opened) = (fields, Some(opened));
+                                    b = workflows::apply(b, &match from {
+                                        Some(from) => json!({ "type": "setTargetChange", "categoryId": id, "from": from, "form": form }),
+                                        None => json!({ "type": "setTarget", "categoryId": id, "form": form }),
+                                    })?;
                                 }
                             }
                         }
@@ -998,52 +957,30 @@ impl Change {
                 for op in ops {
                     match op {
                         ScheduleOp::Add { schedule } => {
-                            let list = b.extra.entry("schedules").or_insert(json!([]));
-                            list.as_array_mut().ok_or_else(|| t!("Invalid schedules: {error}", error = "not a list"))?.push(schedule.clone());
+                            // Proposals stay parent-only: a subcategory is the person's to choose.
+                            let mut schedule = schedule.clone();
+                            if let Some(transaction) = schedule.get_mut("transaction") {
+                                urbudget_core::subcategories::strip_json(transaction);
+                            }
+                            b = workflows::apply(b, &json!({ "type": "saveSchedule", "schedule": schedule }))?;
                         }
                         ScheduleOp::Change { id, amount, payee, category, frequency, next_date } => {
-                            let s = schedule_mut(&mut b, id)?;
-                            let name = s["transaction"]["payee"].as_str().unwrap_or_default().to_owned();
-                            let parts = s["transaction"]["splits"].as_array().map_or(0, Vec::len);
-                            // A transfer inside the budget has no parts: its amount is its own, and it has no category.
-                            let whole = parts == 0 && s["transaction"]["transferAccountId"].is_string();
-                            if category.is_some() && whole {
-                                return Err(t!("A scheduled transfer inside the budget has no category."));
-                            }
-                            if (amount.is_some() || category.is_some()) && parts != 1 && !whole {
-                                return Err(t!("{payee} is split between categories. Change it in Scheduled.", payee = name));
-                            }
-                            if let Some(amount) = amount {
-                                if *amount == 0 {
-                                    return Err(t!("Enter an amount other than zero."));
-                                }
-                                s["transaction"]["amount"] = json!(amount);
-                                if !whole {
-                                    s["transaction"]["splits"][0]["amount"] = json!(amount);
-                                }
-                            }
-                            if let Some(category) = category {
-                                // Ready to Assign chosen is marked, as `ledger::set_category` marks it.
-                                s["transaction"]["splits"][0]["categoryId"] = json!(category);
-                                s["transaction"]["splits"][0]["unassigned"] = json!(category.is_none());
-                            }
-                            if let Some(payee) = payee {
-                                s["transaction"]["payee"] = json!(payee);
-                            }
-                            if let Some(frequency) = frequency {
-                                s["frequency"] = json!(frequency);
-                            }
-                            if let Some(date) = next_date {
-                                s["nextDate"] = json!(date);
-                                s["transaction"]["date"] = json!(date);
-                            }
+                            schedule_mut(&mut b, id)?;
+                            let mut action = json!({ "type": "changeSchedule", "id": id });
+                            if let Some(amount) = amount { action["amount"] = json!(amount); }
+                            if let Some(category) = category { action["category"] = json!(category); }
+                            if let Some(payee) = payee { action["payee"] = json!(payee); }
+                            if let Some(frequency) = frequency { action["frequency"] = json!(frequency); }
+                            if let Some(date) = next_date { action["nextDate"] = json!(date); }
+                            b = workflows::apply(b, &action)?;
                         }
-                        ScheduleOp::Pause { id, paused } => schedule_mut(&mut b, id)?["paused"] = json!(paused),
+                        ScheduleOp::Pause { id, paused } => {
+                            schedule_mut(&mut b, id)?;
+                            b = workflows::apply(b, &json!({ "type": "setSchedulePaused", "id": id, "paused": paused }))?;
+                        }
                         ScheduleOp::Delete { id } => {
                             schedule_mut(&mut b, id)?;
-                            if let Some(list) = b.extra.get_mut("schedules").and_then(Value::as_array_mut) {
-                                list.retain(|s| s["id"] != json!(id));
-                            }
+                            b = workflows::apply(b, &json!({ "type": "deleteSchedule", "id": id }))?;
                         }
                         ScheduleOp::Enter { id } | ScheduleOp::Skip { id } => {
                             let due = crate::schedules::read(&b)?
@@ -1065,7 +1002,7 @@ impl Change {
                         return Err(t!("{payee} on {date} is reconciled. Delete it in the register if you mean to.", payee = t.payee, date = t.date));
                     }
                 }
-                b.transactions.retain(|t| !ids.contains(&t.id));
+                b = workflows::apply(b, &json!({ "type": "bulk", "operation": "delete", "ids": ids }))?;
             }
             Change::Deposits { account, picks } => {
                 let rows = waiting(&b, account)?;
@@ -1074,6 +1011,8 @@ impl Change {
                     // One brought in since (in the app's own review, say) is simply done.
                     let Some(row) = rows.iter().find(|r| r.id == p.row) else { continue };
                     let mut row = row.clone();
+                    // The assistant's pick, read against the review as it is now: a choice, not a suggestion taken.
+                    row.suggested_action.clear();
                     if row.transfer_account_id.is_none() && p.matching.is_none() {
                         row.transfer_account_id = p.other.clone();
                     }
@@ -1112,6 +1051,45 @@ fn part(category: &Option<String>, amount: i64, memo: &str) -> Split {
     }
 }
 
+/// An existing transaction's lines made again from a proposal's parts, keeping each line's
+/// identity (`split_identity::rebuild`): a part continues the first unused line with its category,
+/// else the unused line in its place. Bank evidence, reimbursement links, loan facts and a
+/// subcategory of a line that keeps its category stay with it; new parts start clean. Each part
+/// says its own memo.
+fn reparted(original: &[Split], parts: &[(Option<String>, i64, String)]) -> Vec<Split> {
+    use urbudget_core::split_identity::{rebuild, Line};
+    let open = |j: usize, used: &HashSet<usize>| j < original.len() && !used.contains(&j) && ledger::transfer(&original[j]).is_none();
+    let mut used = HashSet::new();
+    // First the parts that keep a line's category, then the rest by place.
+    let mut from: Vec<Option<usize>> = parts
+        .iter()
+        .map(|(category, _, _)| {
+            let j = (0..original.len()).find(|j| open(*j, &used) && original[*j].category_id == *category)?;
+            used.insert(j);
+            Some(j)
+        })
+        .collect();
+    for (i, line) in from.iter_mut().enumerate() {
+        if line.is_none() && open(i, &used) {
+            used.insert(i);
+            *line = Some(i);
+        }
+    }
+    let plan = parts.iter().zip(from).map(|((category, amount, _), from)| Line { from, category_id: category.clone(), amount: *amount });
+    let mut splits = rebuild(original, plan);
+    for (split, (category, _, memo)) in splits.iter_mut().zip(parts) {
+        if category.is_some() {
+            split.extra.remove("unassigned");
+        }
+        if memo.is_empty() {
+            split.extra.remove("memo");
+        } else {
+            split.extra.insert("memo".into(), json!(memo));
+        }
+    }
+    splits
+}
+
 /// A proposal's part with no category is Ready to Assign (the card says so, and choosing it on a
 /// row gives none): written as the editors write that choice (`ledger::set_category`), so money
 /// out is taken from Unassigned rather than left needing a category.
@@ -1121,19 +1099,13 @@ fn unassigned_rest(t: &mut Transaction) {
     }
 }
 
-fn add_rules(b: &mut Budget, rules: &[Rule]) {
-    if rules.is_empty() {
-        return;
+fn add_rules(b: &mut Budget, rules: &[Rule]) -> Result<(), String> {
+    for r in rules {
+        urbudget_core::payee_rules::save_rule(b, &json!({
+            "id":r.id, "match":r.matching, "payee":r.payee, "categoryId":r.category
+        }))?;
     }
-    let list = b.extra.entry("payeeRules").or_insert(json!([]));
-    if !list.is_array() {
-        *list = json!([]);
-    }
-    if let Some(list) = list.as_array_mut() {
-        for r in rules {
-            list.push(json!({ "id": r.id, "match": r.matching, "payee": r.payee, "categoryId": r.category }));
-        }
-    }
+    Ok(())
 }
 
 /// The patch as JSON, without the timestamps budget moves log or the times new transactions
@@ -2000,7 +1972,8 @@ fn card_as(change: &Change, before: &Budget, after: &Budget, single: Option<bool
                     CategoryOp::RenameGroup { from, to } => Row { label: t!("Group: {from} → {to}", from, to), detail: Some(t!("rename")), key, ..Row::default() },
                     CategoryOp::Target { id, amount: Some(amount), kind, by, .. } => Row {
                         label: name(id),
-                        detail: Some(match by.as_ref().filter(|_| kind == "byDate") {
+                        // No kind: only the amount changes, which the row shows.
+                        detail: (!kind.is_empty()).then(|| match by.as_ref().filter(|_| kind == "byDate") {
                             Some(date) => t!("Target: {kind}, {date}", kind = target_label(kind), date = short_date(date)),
                             None => t!("Target: {kind}", kind = target_label(kind)),
                         }),
@@ -2281,9 +2254,14 @@ pub fn build_import(
     let inflow: i64 = file.rows.iter().filter(|r| r.amount > 0).map(|r| r.amount).sum();
     let first = file.rows.iter().map(|r| r.date.as_str()).min().unwrap_or_default();
     let last = file.rows.iter().map(|r| r.date.as_str()).max().unwrap_or_default();
-    let preview = bank_import::preview(budget, account, &file.csv()?, "csv", "ymd", false)?;
-    let duplicates = preview.iter().filter(|r| r.duplicate).count();
-    let matches = preview.iter().filter(|r| !r.duplicate && !r.candidates.is_empty()).count();
+    // Use the same row identities and duplicate evidence as the import screen.
+    let csv = file.csv()?;
+    let session = crate::bank_statement::start_prepared(&csv, account, "proposal", "");
+    let preview = crate::bank_statement::preview_statement(budget, account, &csv, &session)?.review;
+    let duplicates = preview.items.iter().filter(|item| item.row.duplicate).count();
+    let matches = preview.items.iter().filter(|item| {
+        !item.row.duplicate && !preview.candidate_sets[item.candidate_set].candidates.is_empty()
+    }).count();
     let mut problems = vec![];
     if let Some(n) = expected.count.filter(|n| *n != file.rows.len()) {
         problems.push(t!("{expected} rows expected, {found} found", expected = n, found = file.rows.len()));
@@ -2667,6 +2645,36 @@ mod tests {
         assert_eq!(row(&r, "t:t2").edit.as_ref().unwrap().category_id, None);
     }
 
+    #[test]
+    fn splitting_an_existing_transaction_keeps_its_line_identity() {
+        let mut b = sample();
+        // The saved line carries a bank row, a stable leg and a memo of its own.
+        let line = &mut b.transactions[0].splits[0];
+        line.extra.insert("bankImportIds".into(), json!(["bank-1"]));
+        line.extra.insert("legId".into(), json!("lg-1"));
+        line.extra.insert("memo".into(), json!("dinner"));
+        let parts = vec![(Some("coffee".into()), -4000, "tip".to_string()), (Some("dining".into()), -120000, String::new())];
+        let p = build(Change::Edits {
+            edits: vec![Edit { id: "t1".into(), splits: Some(parts), ..Default::default() }],
+            rules: vec![],
+        }, "Split the dinner".into(), &b).unwrap();
+        let after = applied(&p, &b);
+        let splits = &after.transactions[0].splits;
+        assert_eq!(splits.len(), 2);
+        // The dining part continues the dining line, wherever it stands: it keeps its identity.
+        assert_eq!((splits[1].category_id.as_deref(), splits[1].amount), (Some("dining"), -120000));
+        assert_eq!(splits[1].extra.get("bankImportIds"), Some(&json!(["bank-1"])));
+        assert_eq!(splits[1].extra.get("legId"), Some(&json!("lg-1")));
+        // A part says its own memo: none here.
+        assert!(splits[1].extra.get("memo").is_none());
+        // The new part starts clean, with its memo.
+        assert_eq!((splits[0].category_id.as_deref(), splits[0].amount), (Some("coffee"), -4000));
+        assert!(splits[0].extra.get("bankImportIds").is_none() && splits[0].extra.get("legId").is_none());
+        assert_eq!(splits[0].extra.get("memo"), Some(&json!("tip")));
+        // Applying it again on the same budget is the same change.
+        assert!(matches!(recheck(&p, &b), Recheck::Same(_)));
+    }
+
     fn amount_edit(b: &Budget, amount: i64) -> Proposal {
         build(Change::Edits {
             edits: vec![Edit {
@@ -2883,3 +2891,7 @@ mod tests {
         assert_eq!(back.card, p.card);
     }
 }
+
+#[cfg(test)]
+#[path = "proposal_parity.rs"]
+mod parity;

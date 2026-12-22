@@ -1,33 +1,22 @@
 package app.urbudget.nativeapp
 
 import org.json.JSONObject
-import java.time.LocalDate
 
 /**
- * Spending with no category yet, as YNAB's "This needs a category" (desktop/src/uncategorized.ts).
- * Only money leaving the budget needs one: money coming in with none is income for Unassigned, and
- * a transfer between budget accounts needs none. Categories named "Uncategorized" (YNAB's) count
- * as none. Scheduled transactions aren't counted until they're entered.
+ * Lines with no category, as the budget reads them. Which ones need a category is never worked out
+ * here: it's the engine's one set (`needsCategory`, attention.rs; ledger::needs_category per line),
+ * read as [Counts], whose [Counts.lines] say which lines of a transaction need one. This keeps only
+ * the money's side of a line with none: Unassigned's income, or a line taken from Unassigned on
+ * purpose ([unassigned]), for a row's label.
  */
-class Uncategorized(budget: JSONObject, private val today: String = LocalDate.now().toString()) {
+class Uncategorized(budget: JSONObject) {
     private val onBudget = HashMap<String, Boolean>()
-    private val tracking = HashSet<String>()
-    private val placeholders = HashSet<String>().apply { add("local-uncategorized") }
 
     init {
         budget.optJSONArray("accounts")?.let { accounts ->
             for (i in 0 until accounts.length()) {
                 val a = accounts.optJSONObject(i) ?: continue
-                val budgetSide = a.optString("kind") != "tracking" && a.optBoolean("onBudget", true)
-                onBudget[a.optString("id")] = budgetSide
-                if (!budgetSide) tracking.add(a.optString("id"))
-            }
-        }
-        budget.optJSONArray("categories")?.let { categories ->
-            for (i in 0 until categories.length()) {
-                val c = categories.optJSONObject(i) ?: continue
-                val name = c.optString("name")
-                if (name == "Uncategorized" || name == "Uncategorized Transactions") placeholders.add(c.optString("id"))
+                onBudget[a.optString("id")] = a.optString("kind") != "tracking" && a.optBoolean("onBudget", true)
             }
         }
     }
@@ -54,19 +43,6 @@ class Uncategorized(budget: JSONObject, private val today: String = LocalDate.no
         return if (self == other) null else if (self) line else -line
     }
 
-    /** How much a line spends with no category: its money out, seen from the budget, or 0. */
-    fun missing(t: JSONObject, s: JSONObject): Long {
-        if (t.optString("date") > today) return 0
-        val amount = budgetAmount(t, s) ?: return 0
-        if (amount >= 0) return 0
-        val category = s.textOrNull("categoryId")
-        val splits = t.optJSONArray("splits")
-        val none = if (category == null) !leftUnassigned(t, s, (splits?.length() ?: 0) == 1) else category in placeholders
-        return if (none) -amount else 0
-    }
-
-    fun needs(t: JSONObject, s: JSONObject) = missing(t, s) > 0
-
     /**
      * Whether a line is Unassigned's, as ledger::classify's income: no category and no transfer of
      * its own, and money into the budget, or money out taken from Unassigned on purpose. Money in
@@ -79,39 +55,27 @@ class Uncategorized(budget: JSONObject, private val today: String = LocalDate.no
         return amount >= 0 || leftUnassigned(t, s, (t.optJSONArray("splits")?.length() ?: 0) == 1)
     }
 
-    fun needs(t: JSONObject): Boolean {
-        val splits = t.optJSONArray("splits") ?: return false
-        for (i in 0 until splits.length()) if (missing(t, splits.optJSONObject(i) ?: continue) > 0) return true
-        return false
-    }
-
-    /** How many entered transactions need a category, how much they spend, and how many per budget account. */
-    data class Counts(val total: Int, val amount: Long, val byAccount: Map<String, Int>)
-
-    fun counts(budget: JSONObject): Counts {
-        val transactions = budget.optJSONArray("transactions") ?: return Counts(0, 0, emptyMap())
-        var total = 0
-        var amount = 0L
-        val byAccount = HashMap<String, Int>()
-        for (i in 0 until transactions.length()) {
-            val t = transactions.optJSONObject(i) ?: continue
-            val splits = t.optJSONArray("splits") ?: continue
-            var spent = 0L
-            val affected = HashSet<String>()
-            for (j in 0 until splits.length()) {
-                val s = splits.optJSONObject(j) ?: continue
-                val m = missing(t, s)
-                if (m <= 0) continue
-                spent += m
-                // A tracking-side split spends the budget account on the other side.
-                val account = if (t.optString("accountId") in tracking) s.textOrNull("transferAccountId") ?: t.textOrNull("transferAccountId") else t.optString("accountId")
-                if (account != null) affected.add(account)
+    /**
+     * The engine's Needs-a-category set through a day (`needsCategory`, attention.rs): how many
+     * transactions, how much they spend, how many per budget account, and which ([ids], newest
+     * first), with the lines of each that need one ([lines]: the splits' places in the saved record)
+     * and the budget accounts whose money they spend ([accounts]).
+     */
+    data class Counts(val total: Int, val amount: Long, val byAccount: Map<String, Int>, val ids: List<String> = emptyList(), val day: String = "",
+                      val lines: Map<String, Set<Int>> = emptyMap(), val accounts: Map<String, List<String>> = emptyMap()) {
+        companion object {
+            /** The engine's reply to `needsCategory`. */
+            fun of(read: JSONObject): Counts {
+                val byAccount = HashMap<String, Int>()
+                read.optJSONObject("byAccount")?.let { counts -> counts.keys().forEach { byAccount[it] = counts.optInt(it) } }
+                val entries = read.records("transactions")
+                val ids = entries.map { it.optString("transactionId") }
+                val lines = entries.associate { e -> e.optString("transactionId") to e.records("lines").mapTo(HashSet()) { it.optInt("ordinal") } }
+                val accounts = entries.associate { e ->
+                    e.optString("transactionId") to e.optJSONArray("budgetAccountIds").let { a -> (0 until (a?.length() ?: 0)).map { a!!.optString(it) } }
+                }
+                return Counts(read.optInt("count"), read.optLong("amount"), byAccount, ids, read.optString("asOfDate"), lines, accounts)
             }
-            if (spent == 0L) continue
-            total++
-            amount += spent
-            affected.forEach { byAccount[it] = (byAccount[it] ?: 0) + 1 }
         }
-        return Counts(total, amount, byAccount)
     }
 }

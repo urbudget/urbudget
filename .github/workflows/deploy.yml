@@ -1,16 +1,14 @@
-# Deploys the website and API (web/) to Cloudflare when a push to main changes them: tests,
-# database migrations, then `wrangler deploy`, then an IndexNow ping for the changed pages. It runs nothing else; app builds (release.yml) and
+# Deploys the website and API (web/) to Cloudflare: tests, database migrations, then
+# `wrangler deploy`, then an IndexNow ping for the changed pages.
+# Started by hand (Actions > Deploy site > Run workflow) until the December 2026 release: main holds that
+# release's sync server and migrations 0022-0026, which go live together with the apps. After it, put
+# back the push trigger: push to main, paths "web/**", "!web/*.md", "!web/scripts/**".
+# It runs nothing else; app builds (release.yml) and
 # installer publishing (publish.yml) have their own triggers. Worker secrets stay as they are.
 # Needs CLOUDFLARE_API_TOKEN with Workers Scripts, D1 and Workers Routes (urbudget.app) edit access.
 name: Deploy site
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "web/**"
-      - "!web/*.md"
-      - "!web/scripts/**"
   workflow_dispatch:
 
 concurrency:

@@ -1,8 +1,8 @@
 import { describe, it, expect, vi } from "vitest";
 vi.mock("./bridge", () => ({desktop:false, api:{}}));
-import { syncInvalidatesActive, syncCanReconcile, syncCadence } from "./cloud";
+import { syncInvalidatesActive, syncCanReconcile } from "./cloud";
 describe("sync invalidations", () => {
-  it("reconciles locked v2 catalogs without enabling legacy locked sync", () => {
+  it("reconciles locked v2 catalogs, and asks for an account still on protocol 1 only where its key is", () => {
     const status = {email:"qa@example.test",sync:{protocol:2,unlocked:false,last:null}};
     expect(syncCanReconcile(status)).toBe(true);
     expect(syncCanReconcile({...status,email:null})).toBe(false);
@@ -22,10 +22,4 @@ describe("sync invalidations", () => {
     expect(syncInvalidatesActive({openChanged:true},"current","old")).toBe(true);
     expect(syncInvalidatesActive({openChanged:true,changedBudgets:[]},"current","old")).toBe(false);
   });
-});
-
-it("preserves the legacy automatic network cadence until v2 is enabled", () => {
-  expect(syncCadence(1)).toEqual({poll:300000,afterSave:8000,focus:60000});
-  expect(syncCadence()).toEqual(syncCadence(1));
-  expect(syncCadence(2)).toEqual({poll:30000,afterSave:2000,focus:5000});
 });

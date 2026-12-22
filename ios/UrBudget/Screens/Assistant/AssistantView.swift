@@ -333,6 +333,9 @@ struct AssistantView: View {
     @State private var importReview: AssistantSheetItem<AssistantImportRequest>?
     @State private var replyReport: AssistantSheetItem<AssistantReplyReport>?
     @State private var share: AssistantSheetItem<URL>?
+    /// Hidden amounts (AmountPrivacy): a file shared from here (a conversation, a card's spreadsheet
+    /// or converted CSV) has the real figures, so it's asked about first.
+    @State private var realValues: RealValuesRequest?
     @State private var changing: AssistantSheetItem<AssistantRowChange>?
     @State private var preview: URL?
     @State private var localError: String?
@@ -477,7 +480,7 @@ struct AssistantView: View {
                 if urls.count > room { localError = String(localized: "Attach up to five files per message.") }
                 controller.attach(files: Array(urls.prefix(room)))
             case .failure(let error):
-                localError = BudgetStore.readable(error)
+                localError = error.localizedDescription
             }
         }
         .photosPicker(isPresented: $choosingPhotos, selection: $photoItems,
@@ -524,6 +527,7 @@ struct AssistantView: View {
             }
         }
         .sheet(item: $share) { AssistantShareSheet(items: [$0.value]) { share = nil }.sheetDetents([.medium, .large]) }
+        .realValuesConfirmation($realValues)
         .quickLookPreview($preview)
         .alert("Couldn’t complete that", isPresented: Binding(get: {
             (controller.error != nil || localError != nil) && !settingsShown && !sheetShown
@@ -939,7 +943,7 @@ struct AssistantView: View {
             spreadsheet: { open in
                 controller.spreadsheet(id, opening: open) { path in
                     if open {
-                        do { preview = try AssistantExport.savedFile(path) } catch { localError = BudgetStore.readable(error) }
+                        do { preview = try AssistantExport.savedFile(path) } catch { localError = error.localizedDescription }
                     } else {
                         shareFile(path)
                     }
@@ -1016,7 +1020,12 @@ struct AssistantView: View {
     }
 
     private func shareFile(_ path: String) {
-        do { share = AssistantSheetItem(value: try AssistantExport.savedFile(path)) } catch { localError = BudgetStore.readable(error) }
+        do {
+            let item = AssistantSheetItem(value: try AssistantExport.savedFile(path))
+            RealValuesRequest.ask(.share, into: $realValues) { share = item }
+        } catch {
+            localError = error.localizedDescription
+        }
     }
 
     private func exportConversation() {
@@ -1028,9 +1037,9 @@ struct AssistantView: View {
                     let text = AssistantExport.conversationMarkdown(thread, currency: currency)
                     return try AssistantExport.temporaryFile(named: AssistantExport.fileName(thread.text("title"), extension: "md"), data: Data(text.utf8))
                 }.value
-                share = AssistantSheetItem(value: url)
+                RealValuesRequest.ask(.share, into: $realValues) { share = AssistantSheetItem(value: url) }
             } catch {
-                localError = BudgetStore.readable(error)
+                localError = error.localizedDescription
             }
         }
     }
@@ -1447,7 +1456,8 @@ private struct AssistantWorkingRow: View {
             // A reply always takes a while: this shows from the start, with what it's doing.
             AssistantWorkingLine(text: doing.isEmpty ? String(localized: "Working…") : doing)
             // The latest line of its thinking: one line, however long it thinks.
-            if !thinking.isEmpty {
+            // Its thinking can say figures: while amounts are hidden, it isn't shown.
+            if !thinking.isEmpty && !AmountPrivacy.shared.hidden {
                 Text("Thinking: \(thinking)").font(.caption).foregroundStyle(Color.secondary).lineLimit(1).truncationMode(.tail)
                     .transition(.opacity)
             }
@@ -1555,8 +1565,14 @@ private struct AssistantSteps: View {
     /// folded again, a different height, on coming back.
     var cards: AssistantCards
     var id: Int
+    /// Hidden amounts (AmountPrivacy): the engine's lines can say figures, so they're kept off the screen whole.
+    @State private var amounts = AmountReveal()
 
     var body: some View {
+        MaskedBlock(reveal: amounts, label: "Steps hidden while amounts are hidden", show: "Show steps") { list }
+    }
+
+    @ViewBuilder private var list: some View {
         let name = AssistantCards.steps(id)
         let open = cards.opened(name)
         let shown = AssistantRows.shown(steps, open: open)
@@ -1742,8 +1758,16 @@ private struct AssistantReply: View {
     var toolsArrived: (() -> Void)?
     var report: (String) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Hidden amounts (AmountPrivacy): a reply is kept off the screen whole until its eye shows it.
+    @State private var amounts = AmountReveal()
+    @State private var realValues: RealValuesRequest?
 
     var body: some View {
+        MaskedBlock(reveal: amounts, label: "Reply hidden while amounts are hidden", show: "Show reply") { reply }
+            .realValuesConfirmation($realValues)
+    }
+
+    @ViewBuilder private var reply: some View {
         // An earlier reply's buttons were asked for: asked only of a reply that folds them, so
         // bringing one reply's out draws no other reply again.
         let unfolded = AssistantCards.replyTools(id)
@@ -1774,8 +1798,9 @@ private struct AssistantReply: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .contextMenu {
-            Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = text }
-            ShareLink(item: text) { Label("Share", systemImage: "square.and.arrow.up") }
+            Button("Copy", systemImage: "doc.on.doc") { RealValuesRequest.ask(.copy, into: $realValues) { UIPasteboard.general.string = text } }
+            // While amounts are hidden, a reply isn't shared from here: Copy asks first.
+            if !AmountPrivacy.shared.hidden { ShareLink(item: text) { Label("Share", systemImage: "square.and.arrow.up") } }
             Button("Report reply", systemImage: "flag") { report(String(text.prefix(4000))) }
         }
     }
@@ -1821,13 +1846,17 @@ private struct AssistantReplyActions: View {
     @State private var copied = false
     @State private var upFills = 0
     @State private var downFills = 0
+    @State private var realValues: RealValuesRequest?
 
     var body: some View {
         HStack(spacing: 18) {
             Button {
-                UIPasteboard.general.string = text
-                copies += 1
-                withAnimation(.snappy(duration: 0.25)) { copied = true }
+                // While amounts are hidden, it asks first: what's copied has the real figures.
+                RealValuesRequest.ask(.copy, into: $realValues) {
+                    UIPasteboard.general.string = text
+                    copies += 1
+                    withAnimation(.snappy(duration: 0.25)) { copied = true }
+                }
             } label: {
                 // The checkmark takes the copy icon's room, so the buttons beside it stay put.
                 Image(systemName: "doc.on.doc").hidden().overlay {
@@ -1836,8 +1865,10 @@ private struct AssistantReplyActions: View {
                 }
             }
             .accessibilityLabel("Copy reply")
-            ShareLink(item: text) { Image(systemName: "square.and.arrow.up") }
-                .accessibilityLabel("Share reply")
+            if !AmountPrivacy.shared.hidden {
+                ShareLink(item: text) { Image(systemName: "square.and.arrow.up") }
+                    .accessibilityLabel("Share reply")
+            }
             Button { report(String(text.prefix(4000))) } label: { Image(systemName: "flag") }
                 .accessibilityLabel("Report reply")
             if let rate {
@@ -1848,6 +1879,7 @@ private struct AssistantReplyActions: View {
         .font(.footnote)
         .foregroundStyle(Color.secondary)
         .buttonStyle(.borderless)
+        .realValuesConfirmation($realValues)
         .sensoryFeedback(.success, trigger: copies)
         .task(id: copies) {
             // The checkmark says it's copied for a moment, then it's Copy again.
@@ -1890,10 +1922,25 @@ private struct AssistantLiveReply: View {
     var id: Int
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Hidden amounts (AmountPrivacy): the reply being written is kept off the screen too.
+    @State private var amounts = AmountReveal()
 
     var body: some View {
         let reveal = controller.reveal
         let blocks = reveal.blocks
+        MaskedBlock(reveal: amounts, label: "Reply hidden while amounts are hidden", show: "Show reply") {
+            written(blocks: blocks, reveal: reveal)
+        }
+        .onChange(of: blocks) { _, _ in
+            // The conversation glides after new text frame by frame (`AssistantScroll.glide`).
+            // Without its scroll view to move, it goes to the end with the text, only while the
+            // end of the conversation is on screen.
+            guard scroll.scrollView == nil, scroll.following else { return }
+            proxy.scrollTo("bottom", anchor: .bottom)
+        }
+    }
+
+    @ViewBuilder private func written(blocks: [AssistantMarkdownBlock], reveal: AssistantReveal) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             if !blocks.isEmpty {
                 // Spaced as a finished reply's blocks are. The last ends with the writing dot,
@@ -1908,13 +1955,6 @@ private struct AssistantLiveReply: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 AssistantReply.room
             }
-        }
-        .onChange(of: blocks) { _, _ in
-            // The conversation glides after new text frame by frame (`AssistantScroll.glide`).
-            // Without its scroll view to move, it goes to the end with the text, only while the
-            // end of the conversation is on screen.
-            guard scroll.scrollView == nil, scroll.following else { return }
-            proxy.scrollTo("bottom", anchor: .bottom)
         }
     }
 }

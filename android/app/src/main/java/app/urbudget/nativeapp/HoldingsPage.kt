@@ -15,8 +15,6 @@ import kotlin.math.pow
  * whole run, the chart's axis and dates, the holdings in the order asked for.
  */
 internal object HoldingsPage {
-    /** A month, three, since January, a year, or since tracking began: the engine's own names. */
-    val PERIODS = listOf("1m", "3m", "ytd", "1y", "all")
     /** Holdings listed before "Show N more holdings". */
     const val FIRST = 10
 
@@ -53,6 +51,7 @@ internal object HoldingsPage {
      * the decimals the statement gave it, and left to right in an Arabic line too.
      */
     fun amountIn(amount: String, currency: String): String {
+        if (AmountPrivacy.hidden) return AmountPrivacy.MASK
         val code = currency.trim().uppercase(Locale.ROOT)
         val plain = amount.trim().toBigDecimalOrNull()?.toPlainString() ?: return Money.ltr("${amount.trim()} $code".trim())
         val parts = plain.removePrefix("-").split('.')
@@ -99,16 +98,14 @@ internal object HoldingsPage {
     /** A period's days, the value on each, and the gain so far on each: it starts at nothing. */
     class Series(val days: List<String>, val values: List<Long>, val gains: List<Long>)
 
-    /** A period's days out of the page's whole run: its gains are the run's, less the figure on its first day. */
+    /** A period's days and values out of the page's whole run, from its first; its gains are the period's own, from nothing on that day. */
     fun series(page: JSONObject, period: JSONObject): Series {
         val days = page.optJSONArray("days")
         val values = page.optJSONArray("values")
-        val gains = page.optJSONArray("gains")
-        val count = minOf(days?.length() ?: 0, values?.length() ?: 0, gains?.length() ?: 0)
-        val first = period.optInt("first").coerceIn(0, maxOf(0, count - 1))
-        val base = gains?.optLong(first) ?: 0L
-        val range = first until count
-        return Series(range.map { days!!.optString(it) }, range.map { values!!.optLong(it) }, range.map { gains!!.optLong(it) - base })
+        val gains = period.optJSONArray("gains")
+        val first = period.optInt("first").coerceAtLeast(0)
+        val range = 0 until minOf((days?.length() ?: 0) - first, (values?.length() ?: 0) - first, gains?.length() ?: 0).coerceAtLeast(0)
+        return Series(range.map { days!!.optString(first + it) }, range.map { values!!.optLong(first + it) }, range.map { gains!!.optLong(it) })
     }
 
     /**
@@ -196,6 +193,8 @@ internal object HoldingsPage {
     /** A holding's own line: its symbol when that adds to its name, then "120.5 × 141.9087 USD". */
     fun line(row: JSONObject): String {
         val shown = shownSymbol(row.optString("symbol"), row.optString("name"))?.let { "$it · " }.orEmpty()
+        // Quantity times price is the holding's worth: while amounts are hidden, a mask (AmountPrivacy).
+        if (AmountPrivacy.hidden) return "$shown${AmountPrivacy.MASK}"
         return "$shown${Investments.plain(row.optString("quantity"))} × ${Investments.plain(row.optString("price"))} ${row.optString("currency")}"
     }
 }

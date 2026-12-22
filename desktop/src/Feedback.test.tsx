@@ -2,7 +2,8 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 const native = vi.hoisted(() => ({ invoke: vi.fn(async (_command: string) => {}) }));
-vi.mock("@tauri-apps/api/core", () => ({ invoke: native.invoke }));
+// The tests' engine stand-ins (testSetup.ts) load the bridge, which asks whether it's in the app.
+vi.mock("@tauri-apps/api/core", () => ({ invoke: native.invoke, isTauri: () => false }));
 import { SendFeedbackRow } from "./Feedback";
 import { ToastProvider } from "./ui";
 

@@ -880,7 +880,7 @@ fn holdings(b: &Budget, account: &str, s: &flex::Account, manual: Option<&str>, 
         }
     }
     income_by.sort_by(|a, b| a.month.cmp(&b.month).then_with(|| a.key.cmp(&b.key)));
-    if let Some(oldest) = income_by.last().and_then(|row| shifted(&row.month, 1 - INCOME_BY_MONTHS)) {
+    if let Some(oldest) = income_by.last().and_then(|row| crate::calendar::shift_month(&row.month, 1 - INCOME_BY_MONTHS)) {
         income_by.retain(|row| row.month >= oldest);
     }
     // What its trades realised and cost by month, when the statement lists them. Every month
@@ -897,7 +897,7 @@ fn holdings(b: &Budget, account: &str, s: &flex::Account, manual: Option<&str>, 
                 if !(current.as_str() < whole_from.as_str() && had(&current)) {
                     by_month.entry(current.clone()).or_insert_with(|| MonthTrades { extra: Default::default(), month: current.clone(), ..MonthTrades::default() });
                 }
-                month = shifted(&current, 1);
+                month = crate::calendar::shift_month(&current, 1);
             }
             for t in listed {
                 let month = t.date[..7].to_owned();
@@ -979,12 +979,6 @@ fn keep_month(snapshots: &mut Vec<MonthEnd>, made_of: MonthEnd) {
         None => snapshots.push(made_of),
     }
     snapshots.sort_by(|a, b| a.month.cmp(&b.month));
-}
-/// The month (2026-11) so many months after, or before when negative.
-fn shifted(month: &str, by: i32) -> Option<String> {
-    let first = chrono::NaiveDate::parse_from_str(&format!("{month}-01"), "%Y-%m-%d").ok()?;
-    let moved = if by < 0 { first.checked_sub_months(chrono::Months::new(by.unsigned_abs())) } else { first.checked_add_months(chrono::Months::new(by.unsigned_abs())) };
-    moved.map(|d| d.format("%Y-%m").to_string())
 }
 /// The day so many days after `date`, or before when negative; `date` itself when it doesn't read.
 #[cfg(test)]
@@ -1091,6 +1085,9 @@ pub fn market_change(t: &Transaction) -> bool {
 /// Holdings from before the broker's flows were kept have only the first two, and their market
 /// change is whatever the budget's own records leave. Without holdings there is nothing to do.
 pub fn revalue(b: &mut Budget, account: &str) -> Result<(), String> {
+    revalue_at(b, account, &stamp_now())
+}
+fn revalue_at(b: &mut Budget, account: &str, now: &str) -> Result<(), String> {
     let Some(holdings) = find(b, account) else { return Ok(()) };
     let Some(opening) = b.accounts.iter().find(|a| a.id == account).map(|a| a.opening_balance) else { return Ok(()) };
     let Some((first_day, first_value)) = holdings.values.first().cloned() else { return Ok(()) };
@@ -1169,7 +1166,6 @@ pub fn revalue(b: &mut Budget, account: &str) -> Result<(), String> {
     if wanted.iter().any(|w| !valid_money(w.3)) {
         return Err(unreadable());
     }
-    let now = stamp_now();
     b.transactions.retain(|t| !(generated(t) && t.account_id == account) || wanted.iter().any(|w| w.0 == t.id));
     for (id, kind, date, amount, memo) in wanted {
         let split = Split { extra: Map::from_iter([("unassigned".to_string(), Value::Bool(true))]).into(), category_id: None, amount };
@@ -1286,7 +1282,7 @@ pub fn apply(mut b: Budget, account: &str, s: &flex::Account, manual: Option<&st
 
 /// An amount of the budget's currency in hundredths, as a decimal.
 fn decimal(cents: i64) -> Dec {
-    Dec::parse(&format!("{}{}.{:02}", if cents < 0 { "-" } else { "" }, cents.unsigned_abs() / 100, cents.unsigned_abs() % 100)).unwrap_or(Dec::ZERO)
+    Dec::parse(&crate::domain::decimal(cents)).unwrap_or(Dec::ZERO)
 }
 
 /// Records what an account holds on a day from a source other than Interactive Brokers (see
@@ -1512,7 +1508,7 @@ pub fn pending(b: &Budget, account: &str) -> Vec<(BankTransaction, i64)> {
 /// The ids the review gives an account's rows, in order (see `bank_import::Counter`).
 fn row_ids(account: &str, raw: &[(BankTransaction, i64)]) -> Vec<String> {
     let mut counter = bank_import::Counter::default();
-    raw.iter().map(|(t, _)| bank_import::bank_id_of(account, &counter.identity(t, true).signature)).collect()
+    raw.iter().map(|(t, _)| bank_import::bank_id(account, &counter.identity(t, true).signature)).collect()
 }
 
 /// Brings reviewed rows into the budget like a bank's, then works every broker account's lines
@@ -1538,6 +1534,8 @@ pub fn import(b: Budget, account: &str, choices: Vec<Choice>) -> Result<Budget, 
         }
         let place = ids.iter().position(|id| *id == c.row.id).ok_or_else(changed)?;
         let mut row = current.iter().find(|r| r.id == c.row.id).cloned().ok_or_else(changed)?;
+        // The suggestion the person saw: one taken is applied only while it's still the suggestion.
+        (row.suggested_action, row.suggested_match_id) = (c.row.suggested_action.clone(), c.row.suggested_match_id.clone());
         if c.action == "new" {
             if row.transfer_account_id.is_none() {
                 row.transfer_account_id = c.row.transfer_account_id.clone().filter(|other| !other.is_empty());
@@ -1589,8 +1587,12 @@ pub fn import(b: Budget, account: &str, choices: Vec<Choice>) -> Result<Budget, 
 /// (a transfer typed in, a transaction deleted): the account's balance stays the broker's
 /// value. An account whose lines can't be written is left as it was.
 pub fn settle(b: &mut Budget) {
+    settle_at(b, &stamp_now());
+}
+/// [`settle`] with the time recorded in an edit, so every device that applies it writes the same.
+pub(crate) fn settle_at(b: &mut Budget, now: &str) {
     for held in read(b) {
-        let _ = revalue(b, &held.account_id);
+        let _ = revalue_at(b, &held.account_id, now);
     }
 }
 

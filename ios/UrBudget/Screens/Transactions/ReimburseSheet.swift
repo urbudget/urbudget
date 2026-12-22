@@ -41,6 +41,9 @@ struct ReimburseSheet: View {
     @State private var error: String?
     @State private var saving = false
     @State private var confirming: JSON?
+    /// Money back that fits the deposit only with less detail, as the engine's preview shows it
+    /// for the person to confirm (brief 03b, reimburse.rs).
+    @State private var reduced: JSON?
     @State private var route: [ReimburseRoute] = []
     /// The desktop's "New transactions start cleared" (Settings), as the transaction editor has it.
     @AppStorage("newCleared") private var newCleared = false
@@ -52,9 +55,9 @@ struct ReimburseSheet: View {
     private var chosen: JSON? { existing ? candidates.first { $0.text("transactionId") == candidate } : nil }
     /// What's recorded: the amount, or what the chosen deposit has free when that's less.
     private var recorded: Int64 { chosen.map { min(amount, $0.long("free")) } ?? amount }
-    /// Where a new deposit can go: the open budget accounts.
-    private static func open(_ account: JSON) -> Bool { AccountTypes.onBudget(account) && !account.flag("archived") }
-    private var accounts: [JSON] { (store.budget?.rows("accounts") ?? []).filter(Self.open) }
+    /// Where a new deposit can go: the open budget accounts (the engine's `purchaseEligible`).
+    private func takesDeposit(_ account: JSON) -> Bool { AccountsKeep.shared.latest(store)?.account(account.text("id"))?.purchaseEligible == true }
+    private var accounts: [JSON] { (store.budget?.rows("accounts") ?? []).filter(takesDeposit) }
     private var valid: Bool {
         guard details != nil, !(partial && pad.cents == nil), amount > 0, amount <= remaining else { return false }
         // Money that came back has come: a later date would wait in Scheduled, out of sight.
@@ -69,7 +72,7 @@ struct ReimburseSheet: View {
                 .navigationDestination(for: ReimburseRoute.self) { destination in
                     switch destination {
                     case .account:
-                        AccountPicker(selected: account, include: Self.open) { id in
+                        AccountPicker(selected: account, include: takesDeposit) { id in
                             account = id
                             route = []
                         }
@@ -92,9 +95,9 @@ struct ReimburseSheet: View {
                                                     "from": .string(from), "memo": .string(memo), "candidate": .string(candidate)],
                               amount: "amountExpression", on: pad)
         .task(id: store.version) { await load() }
+        .task(id: store.version) { await AccountsKeep.shared.load(store) }
         .task(id: store.version) {
-            guard let budget = store.budget else { return }
-            payees = await Task.detached(priority: .userInitiated) { payeeIndex(budget) }.value
+            if let found = try? await PayeeList.load(store), !Task.isCancelled { payees = found }
         }
         .whenSlow(details == nil && loadError == nil, $slowLoad)
     }
@@ -109,7 +112,7 @@ struct ReimburseSheet: View {
         } catch {
             guard !Task.isCancelled else { return }
             details = nil
-            loadError = BudgetStore.readable(error)
+            loadError = error.localizedDescription
         }
     }
 
@@ -151,8 +154,8 @@ struct ReimburseSheet: View {
                     Notice(text: String(localized: "Reimbursed in full"), tone: "positive", icon: "checkmark.circle.fill")
                         .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
                 } else {
-                    destination
                     amountSections(currency)
+                    destination
                     moneyIn(currency)
                 }
             } else if let loadError {
@@ -160,8 +163,11 @@ struct ReimburseSheet: View {
             } else if slowLoad {
                 Section { ProgressRow() }
             }
+            if let reduced, remaining > 0 { reducedSection(reduced, currency) }
             if let error { FormErrorView(message: error) }
         }
+        // A consent belongs to the request it was given for: any change to it asks again.
+        .onChange(of: "\(existing)|\(candidate)|\(account)|\(date)|\(recorded)") { _, _ in reduced = nil }
         .navigationTitle("Reimburse")
         .inlineTitle()
         .toolbar {
@@ -171,7 +177,10 @@ struct ReimburseSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.lockedWhileSaving(saving) }
                 ToolbarItem(placement: .confirmationAction) {
                     // Whether a part can be recorded follows the keypad.
-                    PadReader { SaveButton(title: String(localized: "Record"), saving: saving, action: record).disabled(!valid) }
+                    PadReader {
+                        SaveButton(title: reduced == nil ? String(localized: "Record") : String(localized: "Confirm and record"), saving: saving, action: record)
+                            .disabled(!valid)
+                    }
                 }
             }
         }
@@ -184,7 +193,7 @@ struct ReimburseSheet: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: { back in
-            Text([back.text("payee"), accountName(back.text("accountId")), Money.date(back.text("date")),
+            Text(amounts: [back.text("payee"), accountName(back.text("accountId")), Money.date(back.text("date")),
                   money(back.long("amount"), currency)].filter { !$0.isEmpty }.joined(separator: " · "))
         }
         .safeAreaInset(edge: .bottom) {
@@ -209,7 +218,7 @@ struct ReimburseSheet: View {
                     HStack(spacing: 8) {
                         Text(payee.isEmpty ? String(localized: "No payee") : payee).font(.body.weight(.semibold)).lineLimit(1)
                         Spacer(minLength: 8)
-                        Text(money(expense.long("amount"), currency)).figure(17, weight: .semibold).lineLimit(1).layoutPriority(1)
+                        Text(amounts: money(expense.long("amount"), currency)).figure(17, weight: .semibold).lineLimit(1).layoutPriority(1)
                     }
                     HStack(spacing: 6) {
                         TagChip(text: categoryLabel(expense))
@@ -247,7 +256,7 @@ struct ReimburseSheet: View {
                                 .frame(width: proxy.size.width * (spent > 0 ? min(1, CGFloat(reimbursed) / CGFloat(spent)) : 0))
                         }
                     }
-                Text("\(money(reimbursed, currency)) of \(money(spent, currency)) reimbursed")
+                Text(amounts: String(localized: "\(money(reimbursed, currency)) of \(money(spent, currency)) reimbursed"))
                     .font(.subheadline).monospacedDigit().foregroundStyle(Color.secondary)
             }
             .padding(.vertical, 4)
@@ -261,7 +270,7 @@ struct ReimburseSheet: View {
                             .font(.footnote).foregroundStyle(Color.secondary).lineLimit(1)
                     }
                     Spacer(minLength: 8)
-                    Text(AppLanguage.leftToRight("+" + Money.plain(back.long("amount"), currency: currency)))
+                    Text(amounts: Money.plus(back.long("amount"), currency: currency))
                         .monospacedDigit().fontWeight(.semibold).foregroundStyle(Color.urPositive).lineLimit(1).layoutPriority(1)
                 }
                 .accessibilityElement(children: .combine)
@@ -318,11 +327,11 @@ struct ReimburseSheet: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
                     }
-                    .accessibilityLabel("Amount, \(money(pad.cents ?? 0, currency)). Edit amount")
+                    .accessibilityLabel(Text("Amount, \(pad.spoken(currency)). Edit amount"))
                 }
                 .listRowBackground(keypad ? Color.urAccent.opacity(0.12) : Color.cardBackground)
             } else {
-                Text(AppLanguage.leftToRight("+" + Money.plain(remaining, currency: currency)))
+                Text(amounts: Money.plus(remaining, currency: currency))
                     .font(.system(size: 42, weight: .heavy)).monospacedDigit()
                     .foregroundStyle(Color.urPositive)
                     .lineLimit(1).minimumScaleFactor(0.5)
@@ -333,15 +342,16 @@ struct ReimburseSheet: View {
             if partial {
                 PadReader {
                     if let typed = pad.cents, typed > remaining {
-                        Text("That's more than the \(money(remaining, currency)) left to reimburse.").foregroundStyle(Color.urNegative)
+                        Text(amounts: String(localized: "That's more than the \(money(remaining, currency)) left to reimburse.")).foregroundStyle(Color.urNegative)
                     } else if let typed = pad.cents, typed > 0, typed < remaining {
-                        Text("\(money(remaining - typed, currency)) left to reimburse after this")
+                        Text(amounts: String(localized: "\(money(remaining - typed, currency)) left to reimburse after this"))
                     }
                 }
             }
         }
     }
 
+    /// A new deposit or money in already recorded, asked only when there's recorded money to choose.
     @ViewBuilder private var destination: some View {
         if !candidates.isEmpty {
             Section {
@@ -356,20 +366,6 @@ struct ReimburseSheet: View {
                 Text("Money in")
             }
         }
-        if !existing {
-            Section {
-                NavigationLink(value: ReimburseRoute.account) {
-                    Label {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Into account").font(.subheadline).foregroundStyle(.secondary)
-                            Text(account.isEmpty ? String(localized: "Choose account") : accountName(account))
-                                .font(.body.weight(.semibold)).foregroundStyle(Color.urAccent)
-                        }
-                    } icon: { Image(systemName: "building.columns").foregroundStyle(Color.urAccent) }
-                }
-                .listRowBackground(Color.urAccent.opacity(0.12))
-            }
-        }
     }
 
     @ViewBuilder private func moneyIn(_ currency: String) -> some View {
@@ -382,7 +378,7 @@ struct ReimburseSheet: View {
                         // How much of a part it covers follows the keypad.
                         PadReader {
                             if chosen.long("free") < amount {
-                                Text("This deposit covers \(money(chosen.long("free"), currency)) of it.").foregroundStyle(Color.urWarning)
+                                Text(amounts: String(localized: "This deposit covers \(money(chosen.long("free"), currency)) of it.")).foregroundStyle(Color.urWarning)
                             }
                         }
                     }
@@ -398,7 +394,13 @@ struct ReimburseSheet: View {
                 }
                 .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
             }
+            // The account it comes into is an ordinary row beside the date, as Pay card's is.
             Section {
+                NavigationLink(value: ReimburseRoute.account) {
+                    PlanningPickerRow(icon: "building.columns", label: String(localized: "Into account"),
+                                      value: account.isEmpty ? nil : accountName(account),
+                                      placeholder: String(localized: "Choose account"))
+                }
                 DayField(iso: $date, latest: Dates.today) {
                     Label("Date", systemImage: "calendar")
                 }
@@ -445,10 +447,10 @@ struct ReimburseSheet: View {
                         Text(deposit.text("payee").isEmpty ? String(localized: "No payee") : deposit.text("payee")).foregroundStyle(Color.primary).lineLimit(1)
                         if deposit.flag("exact") { TagChip(text: String(localized: "Match"), positive: true) }
                     }
-                    Text(detail.joined(separator: " · ")).font(.footnote).foregroundStyle(Color.secondary).lineLimit(1)
+                    Text(amounts: detail.joined(separator: " · ")).font(.footnote).foregroundStyle(Color.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                Text(AppLanguage.leftToRight("+" + Money.plain(deposit.long("amount"), currency: currency)))
+                Text(amounts: Money.plus(deposit.long("amount"), currency: currency))
                     .monospacedDigit().fontWeight(.semibold).foregroundStyle(Color.urPositive).lineLimit(1).layoutPriority(1)
             }
         }
@@ -464,10 +466,27 @@ struct ReimburseSheet: View {
         return Text("Recorded as money back into the categories it was spent from, so the spending there nets out.")
     }
 
+    /// The shares the engine would write with less detail, for the person to confirm.
+    private func reducedSection(_ preview: JSON, _ currency: String) -> some View {
+        Section {
+            ForEach(Array(preview.rows("allocations").enumerated()), id: \.offset) { _, share in
+                HStack {
+                    Text(categoryName(share.text("categoryId")))
+                    Spacer()
+                    AmountText(share.long("amount"), currency).monospacedDigit()
+                }
+            }
+        } header: {
+            Text("Less detail")
+        } footer: {
+            Text("This deposit can only take 100 lines, so each category's share goes on one line without its subcategories.")
+        }
+    }
+
     // MARK: Changes
 
     private func record() {
-        guard valid else { return }
+        guard valid, !saving else { return }
         let value = recorded
         var params: JSON = ["expenseId": .string(expenseId), "amount": .int(value)]
         if existing {
@@ -481,13 +500,38 @@ struct ReimburseSheet: View {
         }
         let payee = expense?.text("payee") ?? ""
         let currency = store.currency
+        let asking = params
+        if let reduced { params["confirmedPreviewKey"] = .string(reduced.text("previewKey")) }
         keypad = false
-        attempt($error, saving: $saving) {
-            try await store.committing("reimburse", params)
-            let back = money(value, currency)
-            store.showToast(payee.isEmpty ? String(localized: "Recorded \(back) back.") : String(localized: "Recorded \(back) back for \(payee)."), undo: true)
-            dismiss()
-            // The same deposit id stays when it fails, so a retry records one deposit, not two.
+        saving = true
+        error = nil
+        Task { @MainActor in
+            defer { saving = false }
+            do {
+                try await store.committing("reimburse", params)
+                let back = money(value, currency)
+                store.showToast(payee.isEmpty ? String(localized: "Recorded \(back) back.") : String(localized: "Recorded \(back) back for \(payee)."), undo: true)
+                dismiss()
+                // The same deposit id stays when it fails, so a retry records one deposit, not two.
+            } catch {
+                // The engine's coded refusals, read before any formatting: nothing was written.
+                // Read afresh what would be, and ask again; never retried by itself.
+                let code = error.serviceCode
+                guard code == EngineCodes.reduced || code == EngineCodes.stale else {
+                    self.error = error.localizedDescription
+                    return
+                }
+                reduced = nil
+                do {
+                    let fresh = try await store.query("reimbursementPreview", asking)
+                    if fresh.flag("reducedDetail") { reduced = fresh }
+                    if code == EngineCodes.stale {
+                        self.error = String(localized: "The expense or the deposit changed since you checked. Check what will be recorded and confirm again.")
+                    }
+                } catch {
+                    self.error = error.localizedDescription
+                }
+            }
         }
     }
 
@@ -499,6 +543,12 @@ struct ReimburseSheet: View {
             store.showToast(delete ? String(localized: "Deleted the transaction.") : String(localized: "Unlinked the reimbursement."), undo: true)
         }
     }
+}
+
+/// The engine's coded refusals that sheets answer themselves (edit_review.rs, reimburse.rs).
+enum EngineCodes {
+    static let reduced = "CONFIRM_REDUCED_DETAIL"
+    static let stale = "STALE_PREVIEW"
 }
 
 private extension JSON {

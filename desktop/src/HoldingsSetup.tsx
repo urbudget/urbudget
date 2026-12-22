@@ -7,8 +7,8 @@ import { holdings, plain, type PositionsFile } from "./holdings";
 import { t, tn } from "./i18n";
 import { today, type Account, type Budget } from "./types";
 import { BusyLabel, DateInput, SlowSpinner } from "./ui";
+import type { Transform } from "./useBudget";
 
-type Transform = (work: (b: Budget) => Promise<Budget>) => Promise<void>;
 
 /** A plain decimal ("1234.5") in hundredths. */
 const cents = (text: string) => Math.round(Number(text || 0) * 100);
@@ -88,8 +88,8 @@ export function PositionsFileDialog({
           setBusy(true);
           setError("");
           try {
-            await transform((b) =>
-              holdings.record(b, account.id, {
+            await transform([
+              holdings.record(account.id, {
                 source: "file",
                 sourceAccount: file.name,
                 asOf: date,
@@ -98,7 +98,7 @@ export function PositionsFileDialog({
                 positions: read.positions,
                 cash: read.cash,
               }),
-            );
+            ]);
             onDone();
           } catch (err) {
             setError(errorText(err));
@@ -227,7 +227,7 @@ export function TypedValueDialog({
           setError("");
           try {
             const amount = evaluateAmount(value);
-            await transform((b) => holdings.record(b, account.id, { source: "manual", asOf: date, total: (amount / 100).toFixed(2) }));
+            await transform([holdings.record(account.id, { source: "manual", asOf: date, total: (amount / 100).toFixed(2) })]);
             onDone();
           } catch (err) {
             setError(errorText(err));

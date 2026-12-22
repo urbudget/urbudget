@@ -19,7 +19,7 @@ fn csv(target: &str, amount: &str) -> String {
 }
 
 fn rows(b: &Budget, account: &str, file: &str) -> Vec<Row> {
-    bank_import::preview(b, account, file, "csv", "ymd", false).unwrap()
+    common::bank_rows(b, account, file, "csv", "ymd", false).unwrap()
 }
 
 fn save(b: Budget, account: &str, row: Row, matched: Option<String>) -> Result<Budget, String> {

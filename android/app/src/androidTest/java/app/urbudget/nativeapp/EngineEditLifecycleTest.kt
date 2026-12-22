@@ -112,8 +112,8 @@ class EngineEditLifecycleTest {
         val row = plainRows(vm).first()
         vm.runCommand("workflow", Edits.bulk(listOf(row), "memo", "A command"))
         check("after a command")
-        vm.upsert("categories", JSONObject().put("id", "c-home-1").put("name", "An edit block"))
-        check("after an edit block")
+        vm.saveCategory("c-home-1", name = "A category edit")
+        check("after a category edit")
         vm.undo()
         check("after an undo")
         vm.redo()
@@ -126,7 +126,7 @@ class EngineEditLifecycleTest {
         check("after a refresh")
     }
 
-    /** The acceptance line, and what's worked out from the app's copy: the same without `source`, which only the store holds. */
+    /** The acceptance line, and what's worked out from the app's copy: the same without `source`, which only the store holds. Income lines are the engine's (`reportDrill`). */
     @Test fun aLightCopyAnswersAsTheWholeOneDoes() = runBlocking {
         session.make(SyntheticBudget.build(transactions = sized(3_000), seed = 33).put("name", "Light"))
         val vm = session.model()
@@ -139,16 +139,12 @@ class EngineEditLifecycleTest {
         assertTrue(whole.has("sourceExport"))
         assertEquals(light.rows("transactions").count { it.has("hasImportSource") }, whole.rows("transactions").count { it.has("source") })
 
-        val date = LocalDate.now()
-        assertEquals(Uncategorized(whole, date.toString()).counts(whole), Uncategorized(light, date.toString()).counts(light))
-        assertEquals(accountBadges(whole, date.toString()), accountBadges(light, date.toString()))
-        val (wholeReport, lightReport) = parseReportBudget(whole, date) to parseReportBudget(light, date)
-        val from = month.minusMonths(23).toString()
-        for (payee in whole.rows("transactions").map { it.text("payee") }.distinct().take(20)) {
-            val (a, b) = incomeDrill(whole, wholeReport, payee, from, month.toString(), emptySet()) to incomeDrill(light, lightReport, payee, from, month.toString(), emptySet())
-            assertEquals(payee, a.lines, b.lines)
-            assertEquals(payee, a.figure, b.figure)
-        }
+        // What needs a category is the engine's set (needsCategory), read from the store; what the app
+        // still works out from its copy is each row's Unassigned label and the account badges around that set.
+        val (wholeLabels, lightLabels) = Uncategorized(whole) to Uncategorized(light)
+        fun unassigned(b: JSONObject, rule: Uncategorized) = b.rows("transactions").filter { t -> t.rows("splits").any { rule.unassigned(t, it) } }.map { it.text("id") }
+        assertEquals(unassigned(whole, wholeLabels), unassigned(light, lightLabels))
+        assertEquals(accountBadges(whole, null), accountBadges(light, null))
 
         val export = JSONObject(vm.exportBudget()!!)
         assertSameJson("export and rows", Canon.storeOrder(stored), Canon.storeOrder(export))
@@ -210,7 +206,7 @@ class EngineEditLifecycleTest {
         d.end()
     }
 
-    @Test fun createImportAndRestoreLeaveARightCopy() {
+    @Test fun createImportAndUndoLeaveARightCopy() {
         session.make(budget("Lifecycle"))
         val vm = session.model()
         val d = EditDriver(vm, strict = false)
@@ -227,11 +223,12 @@ class EngineEditLifecycleTest {
         // A budget that came in whole stays in the draft as it was sent, and only rows read back fill in
         // what the engine works out (`unassigned`), so `verify`'s draft and rows differ until a full read.
         landsHere(vm, d, "import", d::onTheDraft)
-        vm.restorePreviousBudget()
+        // The import is one change: Undo puts the created budget back.
+        vm.undo()
         vm.settle()
         assertEquals(name, vm.state.value.budget!!.getString("name"))
         assertEquals(name, storedBudget().getString("name"))
-        landsHere(vm, d, "restore", d::onTheDraft)
+        landsHere(vm, d, "undo", d::onTheDraft)
         d.end()
     }
 

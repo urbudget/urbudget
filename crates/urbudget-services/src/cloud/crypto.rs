@@ -12,7 +12,7 @@ const NONCE: usize = 24;
 pub const SALT_LEN: usize = 16;
 pub const WRONG_KEY: &str = "WRONG_KEY";
 /// Decompressed budgets larger than this are refused rather than unpacked.
-const MAX_PLAINTEXT: u64 = 512 * 1024 * 1024;
+pub(super) const MAX_PLAINTEXT: u64 = 512 * 1024 * 1024;
 
 pub type Key = [u8; 32];
 

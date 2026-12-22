@@ -356,21 +356,21 @@ struct ShoppingRunWidget: Widget {
                 .activityBackgroundTint(Color.black.opacity(0.55))
                 .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
-            let words = WidgetL10n.bundle(context.attributes.language)
-            let t = { (key: String.LocalizationValue) in String(localized: key, bundle: words) }
+            // Its figures follow Settings › Widgets' privacy switches: the views that show one
+            // (WidgetViews.swift) mark it privacy-sensitive, or show none (ShoppingRuns.content).
+            let t = ShoppingRunWords(language: context.attributes.language)
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
                     Label(context.attributes.categoryName, systemImage: "cart").font(.subheadline.weight(.semibold)).lineLimit(1)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    Text(context.state.left).font(.title3.weight(.bold)).monospacedDigit()
-                        .foregroundStyle(context.state.over ? Color(red: 1, green: 0.5, blue: 0.47) : Color(red: 0.34, green: 0.78, blue: 0.5))
+                    ShoppingRunIslandAmount(state: context.state, words: t)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     VStack(spacing: 8) {
                         ProgressView(value: min(1, max(0, context.state.spent))).tint(context.state.over ? .red : .green)
                         HStack {
-                            Text(t("left of \(context.state.assigned)")).font(.caption).foregroundStyle(.secondary)
+                            ShoppingRunIslandCaption(state: context.state, words: t)
                             Spacer()
                             Button(intent: EndShoppingRunIntent()) {
                                 Text(t("End run")).font(.caption.weight(.semibold))
@@ -389,8 +389,7 @@ struct ShoppingRunWidget: Widget {
             } compactLeading: {
                 Image(systemName: "cart").foregroundStyle(.green)
             } compactTrailing: {
-                Text(context.state.left).font(.caption.weight(.semibold)).monospacedDigit()
-                    .foregroundStyle(context.state.over ? .red : .green)
+                ShoppingRunCompact(state: context.state)
             } minimal: {
                 Image(systemName: "cart").foregroundStyle(context.state.over ? .red : .green)
             }
@@ -403,8 +402,7 @@ struct ShoppingRunLockView: View {
     var context: ActivityViewContext<ShoppingRunAttributes>
 
     var body: some View {
-        let words = WidgetL10n.bundle(context.attributes.language)
-        let t = { (key: String.LocalizationValue) in String(localized: key, bundle: words) }
+        let t = ShoppingRunWords(language: context.attributes.language)
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Label(t("Shopping run · \(context.attributes.categoryName)"), systemImage: "cart").font(.subheadline.weight(.semibold))
@@ -412,16 +410,10 @@ struct ShoppingRunLockView: View {
                 Spacer(minLength: 8)
                 Text(context.attributes.startedAt, style: .relative).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
-            // The amount never gives way: it shrinks before it's cut, and its words go under it.
+            // The same presentation fills the screen in StandBy.
             HStack(alignment: .center) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(context.state.left).font(.title.weight(.bold)).monospacedDigit()
-                        .lineLimit(1).minimumScaleFactor(0.6)
-                        .foregroundStyle(context.state.over ? Color(red: 1, green: 0.5, blue: 0.47) : Color(red: 0.34, green: 0.78, blue: 0.5))
-                    Text(context.isStale ? t("Ended") : t("left of \(context.state.assigned)")).font(.subheadline).foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                .layoutPriority(1)
+                ShoppingRunFigures(state: context.state, stale: context.isStale, words: t)
+                    .layoutPriority(1)
                 Spacer(minLength: 8)
                 Link(destination: WidgetLink.new(category: context.attributes.categoryId)) {
                     Label(t("Add"), systemImage: "plus").font(.subheadline.weight(.semibold))

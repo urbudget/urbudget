@@ -4,22 +4,25 @@
 //! (docs/plans/first-budget-walkthrough.md).
 //!
 //! Nothing is assigned here. The apps preview Quick assign › Underfunded on what this returns
-//! (`preview`, the same `workflows::auto_assign_preview`) and apply it as a normal edit, so Undo
-//! takes it back.
+//! (`open::plan`) and apply it as a normal edit, so Undo takes it back.
+//!
+//! The walkthrough on a budget that exists is `open`: what the budget answers already, and each
+//! step as edits to it.
 //!
 //! Answers name categories by where they are, never by name, so answers kept in one language
 //! build the same budget in another: a template's category is `"<group>.<category>"` counting
 //! from 0 (`"0.2"` is the third category of the first group), and an added one is `"+<n>"`, its
 //! place in `added`.
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use crate::budget_templates::{self, BudgetTemplate};
 use crate::budgets::new_id;
-use crate::domain::{self, valid_month, Account, AccountKind, Budget, Category};
+use crate::domain::{self, Account, AccountKind, Budget, Category};
 use crate::i18n::tr;
-use crate::workflows::{self, AssignChange};
 use crate::t;
+
+pub mod open;
 
 /// The group every card's payment category is in, as the apps name it when an account is added.
 pub const CARD_PAYMENTS: &str = "Credit Card Payments";
@@ -50,10 +53,14 @@ pub struct AccountAnswer {
     pub name: String,
     #[serde(rename = "type")]
     pub kind: AccountType,
-    /// Today's balance in cents. For a credit card, what is owed, as a plain number: it's stored
-    /// as the negative balance the engine expects.
+    /// Today's balance in cents. Without `balanceMode`, a credit card's is what is owed, as a
+    /// plain number, and it's stored negated (the answers older apps send).
     #[serde(default)]
     pub balance: i64,
+    /// What `balance` means (`accounts::signed_opening`): `owed` or `positive` for its size as
+    /// money owed or a card's credit, `signed` as typed. New apps always send one.
+    #[serde(default, rename = "balanceMode")]
+    pub balance_mode: Option<crate::accounts::BalanceMode>,
 }
 
 /// The types the walkthrough offers, by the keys the apps keep in an account's `accountType`.
@@ -86,6 +93,16 @@ pub struct AmountAnswer {
     pub period: Period,
 }
 
+impl AmountAnswer {
+    /// The amount as a monthly target; none for zero or less.
+    fn monthly(&self) -> i64 {
+        match self.period {
+            Period::Month => self.amount.max(0),
+            Period::Year => self.amount.max(0).saturating_add(11) / 12,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub enum Period {
@@ -100,9 +117,39 @@ pub fn build(answers: &Answers) -> Result<Budget, String> {
     assemble(answers, &budget_templates::list(), tr("Other"))
 }
 
+/// A category the answers ask for, with the place they know it by.
+struct Chosen {
+    place: String,
+    name: String,
+    group: String,
+}
+
+/// The categories the answers ask for, in order: a template's that weren't left out, then the
+/// added ones in `own_group`.
+fn chosen(template: Option<&str>, left_out: &[String], added: &[String], templates: &[BudgetTemplate], own_group: &str) -> Result<Vec<Chosen>, String> {
+    let mut out = vec![];
+    if let Some(id) = template.filter(|id| !id.trim().is_empty()) {
+        let template = templates.iter().find(|t| t.id == id).ok_or_else(|| t!("There's no budget template called “{id}”.", id))?;
+        for (g, group) in template.groups.iter().enumerate() {
+            for (c, name) in group.categories.iter().enumerate() {
+                let place = format!("{g}.{c}");
+                if !left_out.contains(&place) {
+                    out.push(Chosen { place, name: name.to_string(), group: group.name.to_string() });
+                }
+            }
+        }
+    }
+    for (n, name) in added.iter().enumerate() {
+        if !name.trim().is_empty() {
+            out.push(Chosen { place: format!("+{n}"), name: name.trim().into(), group: own_group.into() });
+        }
+    }
+    Ok(out)
+}
+
 /// `build` with the templates and the added categories' group given, whatever the language.
 fn assemble(answers: &Answers, templates: &[BudgetTemplate], own_group: &str) -> Result<Budget, String> {
-    let mut budget = Budget { currency: answers.currency.trim().to_owned(), ..Budget::default() };
+    let mut budget = Budget { currency: answers.currency.trim().to_owned(), ..Budget::brand_new() };
     if !answers.name.trim().is_empty() {
         budget.name = answers.name.trim().to_owned();
     }
@@ -118,12 +165,13 @@ fn assemble(answers: &Answers, templates: &[BudgetTemplate], own_group: &str) ->
     let mut cards = vec![];
     for row in answers.accounts.iter().filter(|a| !a.name.trim().is_empty()) {
         let card = row.kind == AccountType::CreditCard;
+        let opening_balance = crate::accounts::signed_opening(row.balance, row.balance_mode, card)?;
         let account = Account {
             extra: Map::from_iter([("accountType".to_owned(), json!(row.kind.key())), ("onBudget".to_owned(), json!(true))]),
             id: new_id(),
             name: row.name.trim().to_owned(),
             kind: if card { AccountKind::Credit } else { AccountKind::Cash },
-            opening_balance: if card { -row.balance } else { row.balance },
+            opening_balance,
             archived: false,
         };
         if card {
@@ -135,28 +183,12 @@ fn assemble(answers: &Answers, templates: &[BudgetTemplate], own_group: &str) ->
     // Each category with the place the answers know it by.
     let mut places: Vec<String> = vec![];
     let mut order: Vec<String> = vec![];
-    let mut add = |budget: &mut Budget, place: String, name: &str, group: &str| {
-        if !order.iter().any(|g| g == group) {
-            order.push(group.to_owned());
+    for chosen in chosen(answers.template.as_deref(), &answers.left_out, &answers.added, templates, own_group)? {
+        if !order.contains(&chosen.group) {
+            order.push(chosen.group.clone());
         }
-        budget.categories.push(Category { extra: Map::new(), id: new_id(), name: name.to_owned(), group: group.to_owned(), target: 0 });
-        places.push(place);
-    };
-    if let Some(id) = answers.template.as_deref().filter(|id| !id.trim().is_empty()) {
-        let template = templates.iter().find(|t| t.id == id).ok_or_else(|| t!("There's no budget template called “{id}”.", id))?;
-        for (g, group) in template.groups.iter().enumerate() {
-            for (c, name) in group.categories.iter().enumerate() {
-                let place = format!("{g}.{c}");
-                if !answers.left_out.contains(&place) {
-                    add(&mut budget, place, name, group.name);
-                }
-            }
-        }
-    }
-    for (n, name) in answers.added.iter().enumerate() {
-        if !name.trim().is_empty() {
-            add(&mut budget, format!("+{n}"), name.trim(), own_group);
-        }
+        budget.categories.push(Category { extra: Map::new(), id: new_id(), name: chosen.name, group: chosen.group, target: 0 });
+        places.push(chosen.place);
     }
     if !order.is_empty() {
         budget.extra.insert("groupOrder".into(), json!(order));
@@ -165,10 +197,7 @@ fn assemble(answers: &Answers, templates: &[BudgetTemplate], own_group: &str) ->
     // passed over: answers kept from an earlier sitting still build.
     for answer in answers.amounts.iter().filter(|a| a.amount > 0) {
         if let Some(i) = places.iter().position(|place| *place == answer.category) {
-            budget.categories[i].target = match answer.period {
-                Period::Month => answer.amount,
-                Period::Year => answer.amount.saturating_add(11) / 12,
-            };
+            budget.categories[i].target = answer.monthly();
         }
     }
     // A card's payment category, named after the card, after the person's own categories.
@@ -183,41 +212,6 @@ fn assemble(answers: &Answers, templates: &[BudgetTemplate], own_group: &str) ->
     }
     domain::validate(&budget)?;
     Ok(budget)
-}
-
-/// What Quick assign › Underfunded would do to a budget in `month`, for one that isn't saved yet.
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Preview {
-    /// Unassigned before anything is assigned.
-    pub ready_to_assign: i64,
-    /// The categories whose Assigned would change. Never more in all than Unassigned holds.
-    pub changes: Vec<AssignChange>,
-    /// What Underfunded would assign with money for all of it: what the month asks for.
-    pub needed: i64,
-    /// That, category by category, so an app can say which went short: the month's own
-    /// categories, or a card's payment.
-    pub wanted: Vec<AssignChange>,
-}
-
-pub fn preview(budget: &Budget, month: &str) -> Result<Preview, String> {
-    if !valid_month(month) {
-        return Err(t!("Invalid calculation reference month."));
-    }
-    domain::validate(budget)?;
-    let mut budget = budget.clone();
-    budget.extra.insert("calculationAsOfMonth".into(), json!(month));
-    let ready_to_assign = domain::calculate(&budget, month)?.ready_to_assign;
-    let categories: Vec<String> = budget.categories.iter().map(|c| c.id.clone()).collect();
-    if categories.is_empty() {
-        return Ok(Preview { ready_to_assign, changes: vec![], needed: 0, wanted: vec![] });
-    }
-    let underfunded = |limit: bool| -> Result<Vec<AssignChange>, String> {
-        Ok(workflows::auto_assign_preview(&budget, month, &categories, limit)?.remove("underfunded").flatten().unwrap_or_default())
-    };
-    let wanted = underfunded(false)?;
-    let needed = wanted.iter().map(|c| c.after - c.before).sum();
-    Ok(Preview { ready_to_assign, changes: underfunded(true)?, needed, wanted })
 }
 
 #[cfg(test)]
@@ -393,50 +387,5 @@ mod tests {
         let plain = |b: &Budget| b.accounts.iter().map(|a| (a.name.clone(), a.kind, a.opening_balance)).collect::<Vec<_>>();
         assert_eq!(plain(&en), plain(&ar));
         assert_eq!((&en.name, &en.currency, &en.extra["dateFormat"]), (&ar.name, &ar.currency, &ar.extra["dateFormat"]));
-    }
-
-    #[test]
-    fn the_preview_funds_targets_and_the_card_from_what_there_is() {
-        let budget = build(&household()).unwrap();
-        let seen = preview(&budget, MONTH).unwrap();
-        assert_eq!(seen.ready_to_assign, 370000);
-        let after = |name: &str| seen.changes.iter().find(|c| c.id == category(&budget, name).id).map(|c| (c.before, c.after));
-        assert_eq!(after("Rent or mortgage"), Some((0, 150000)));
-        assert_eq!(after("Insurance"), Some((0, 7500)));
-        // The card owes 420: its payment category is funded too.
-        assert_eq!(after("Visa"), Some((0, 42000)));
-        assert_eq!(after("Water"), None);
-        assert_eq!(seen.changes.iter().map(|c| c.after).sum::<i64>(), 150000 + 60000 + 7500 + 42000);
-        assert_eq!(seen.needed, 259500);
-        // The budget itself is untouched.
-        assert!(budget.assignments.is_empty() && !budget.extra.contains_key("calculationAsOfMonth"));
-
-        // With less than a month costs, it stops at what there is.
-        let mut short = household();
-        short.accounts.truncate(2);
-        short.accounts[0].balance = 100000;
-        short.accounts[1].balance = 0;
-        let budget = build(&short).unwrap();
-        let seen = preview(&budget, MONTH).unwrap();
-        assert_eq!(seen.ready_to_assign, 100000);
-        assert_eq!(seen.changes.iter().map(|c| c.after).sum::<i64>(), 100000);
-        assert_eq!(seen.needed, 150000 + 60000 + 7500);
-        assert_eq!(seen.wanted.len(), 3);
-
-        // Enough for the month but not for all the card owes: the categories come first, and
-        // what each would get with money for everything says which went short.
-        let mut tight = household();
-        tight.accounts[0].balance = 200000;
-        tight.accounts[1].balance = 30000;
-        let budget = build(&tight).unwrap();
-        let seen = preview(&budget, MONTH).unwrap();
-        let visa = &category(&budget, "Visa").id;
-        let got = |list: &[AssignChange]| list.iter().find(|c| &c.id == visa).map(|c| c.after - c.before);
-        assert_eq!((got(&seen.changes), got(&seen.wanted)), (Some(230000 - 217500), Some(42000)));
-        assert_eq!(seen.changes.iter().filter(|c| &c.id != visa).map(|c| c.after).sum::<i64>(), 217500);
-
-        let bare = build(&answers(json!({"currency": "USD"}))).unwrap();
-        assert!(preview(&bare, MONTH).unwrap().changes.is_empty());
-        assert!(preview(&bare, "2026-13").is_err());
     }
 }

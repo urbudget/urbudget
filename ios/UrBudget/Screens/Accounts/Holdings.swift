@@ -5,8 +5,7 @@ import SwiftUI
 /// account id, so it syncs like everything else and shows here without a connection on this
 /// device. The account's balance stays the sum of its transactions: the engine writes a "Starting
 /// value" and one "Market change" a month (`investment: "start" | "change"`) to keep it equal to
-/// the broker's value. Nothing here is worked out by the app but the gain, which is those
-/// changes added up.
+/// the broker's value. Nothing here is worked out by the app: the gain is the engine's too.
 enum Investments {
     /// Where the connection's status, as last read on this device, is kept for every screen that shows it (`PageKeep`).
     static let statusPage = "ibkr.status"
@@ -62,9 +61,10 @@ enum Investments {
         (budget?.rows(key) ?? []).filter { $0.text("source") == "ibkr" }.map { $0.text("asOf") }.max() ?? ""
     }
 
-    /// An open investment account nothing fills yet: the one that's offered a way to see what it holds.
-    static func promptable(_ account: JSON, budget: JSON?) -> Bool {
-        account.text("kind") == "tracking" && !account.flag("archived") && AccountTypes.infer(account) == "investment"
+    /// An open investment account nothing fills yet: the one that's offered a way to see what it
+    /// holds. Its type is the engine's (`accounts`); none is offered before it's read.
+    static func promptable(_ account: JSON, budget: JSON?, accounts: AccountsRead?) -> Bool {
+        account.text("kind") == "tracking" && !account.flag("archived") && accounts?.account(account.text("id"))?.type == "investment"
             && holdings(budget, account: account.text("id")) == nil
     }
 
@@ -97,7 +97,7 @@ enum Investments {
         let had = newestPrices(store.budget)
         // Offline, or the statement isn't ready: tomorrow's try, or Sync, brings it.
         guard (try? await store.service("ibkr_fetch")) != nil,
-              (try? await store.service("ibkr_apply", ["links": []], changesBudget: true)) != nil else { return }
+              (try? await store.edit("ibkr_apply", ["links": []])) != nil else { return }
         let has = newestPrices(store.budget)
         if has > had { store.showToast(String(localized: "Interactive Brokers: prices from \(Money.date(has)).")) }
     }
@@ -108,16 +108,11 @@ enum Investments {
         return budget?.rows(key).first { $0.text("accountId") == account }
     }
 
-    /// What the account gained or lost beyond the money put in or taken out: its market changes
-    /// added up. Nil until there is one, so a day-old account doesn't say it gained nothing.
-    static func gain(_ budget: JSON, account: String) -> Int64? {
-        var total: Int64 = 0
-        var any = false
-        for transaction in budget.rows("transactions") where transaction.text("investment") == "change" && transaction.text("accountId") == account {
-            total += transaction.long("amount")
-            any = true
-        }
-        return any ? total : nil
+    /// What the account gained or lost beyond the money put in or taken out since it was first
+    /// valued: the engine's `investmentPage` `gain` (its "all" period's), as the account's page
+    /// has it. Nil until it has been valued twice, so a day-old account doesn't say it gained nothing.
+    static func gain(page: JSON) -> Int64? {
+        HoldingsPage.amount(page, "gain")
     }
 
     /// Holdings whose prices are more than four days old: past a weekend, the broker has newer ones.
@@ -155,12 +150,13 @@ enum Investments {
 
     /// "820 USD": cash in its own currency.
     static func cashLine(_ cash: JSON) -> String {
-        AppLanguage.leftToRight("\(plain(cash.text("amount"), places: 2)) \(cash.text("currency"))")
+        if AmountPrivacy.shared.hidden { return AmountPrivacy.mask }
+        return AppLanguage.leftToRight("\(plain(cash.text("amount"), places: 2)) \(cash.text("currency"))")
     }
 
     /// A gain or loss with its sign: "+1,300.00 SAR", "-320.00 SAR".
     static func signed(_ amount: Int64, _ currency: String) -> String {
-        AppLanguage.leftToRight((amount > 0 ? "+" : "") + Money.plain(amount, currency: currency))
+        Money.plus(amount, currency: currency)
     }
 
     // MARK: The connection
@@ -222,14 +218,15 @@ enum Investments {
         return tidy
     }
 
-    /// The tracking accounts an Interactive Brokers account could fill: open, not a loan, and not
-    /// already filled by a broker.
-    static func targets(_ budget: JSON, balances: [String: Int64] = [:]) -> [JSON] {
+    /// The tracking accounts an Interactive Brokers account could fill: open, not a debt by the
+    /// engine's reading of its type (`accounts`), and not already filled by a broker.
+    static func targets(_ budget: JSON, accounts: AccountsRead?) -> [JSON] {
         let filled = Set(budget.rows(key).map { $0.text("accountId") })
         return budget.rows("accounts").filter { account in
             let id = account.text("id")
+            guard let type = accounts?.account(id)?.type else { return false }
             return account.text("kind") == "tracking" && !account.flag("archived") && !filled.contains(id)
-                && !AccountTypes.isLiability(AccountTypes.infer(account, balance: balances[id]))
+                && accounts?.types[type]?.liability == false
         }
     }
 
@@ -268,12 +265,6 @@ enum Investments {
             links.append(["source": .string(account.text("id")), "account": .string(account.text("accountId")), "rate": .string(given)])
         }
         return links
-    }
-
-    /// Stops an account mirroring its broker. Its transactions stay, so its balance and history do.
-    static func unlink(_ budget: inout JSON, account: String) {
-        let rest = budget[key].array.filter { $0.text("accountId") != account }
-        if rest.isEmpty { budget.remove(key) } else { budget[key] = .array(rest) }
     }
 }
 
@@ -468,14 +459,13 @@ struct HoldingsCard: View {
         }
     }
 
-    /// The gain, off the main thread, the connection as it stands, and the deposits still to
-    /// review: the budget keeps what the broker listed, so they show with or without a statement
-    /// this session.
+    /// The gain, the engine's, the connection as it stands, and the deposits still to review: the
+    /// budget keeps what the broker listed, so they show with or without a statement this session.
     private func refresh() async throws -> CardFacts {
-        guard let budget = store.budget else { throw CancellationError() }
+        guard store.budget != nil else { throw CancellationError() }
         let id = accountId
         var next = facts.value ?? CardFacts()
-        next.gain = await Task.detached(priority: .userInitiated) { Investments.gain(budget, account: id) }.value
+        next.gain = (try? await store.query("investmentPage", ["accountId": .string(id)])).flatMap(Investments.gain(page:))
         guard byBroker, !busy, let current = try? await store.service("ibkr_status") else { return next }
         PageKeep.shared.keep(Investments.statusPage, scope: "", version: store.version, owner: store.pageOwner, current)
         next.status = current
@@ -503,7 +493,7 @@ struct HoldingsCard: View {
         Task {
             do {
                 _ = try await store.service("ibkr_fetch")
-                _ = try await store.service("ibkr_apply", ["links": []], changesBudget: true)
+                try await store.edit("ibkr_apply", ["links": []])
                 let mine = try await check()
                 if let problem = mine?.text("error"), !problem.isEmpty {
                     message = problem
@@ -513,7 +503,7 @@ struct HoldingsCard: View {
                     store.showToast(String(localized: "\(name) is up to date."))
                 }
             } catch {
-                message = BudgetStore.readable(error)
+                message = error.localizedDescription
             }
             busy = false
         }

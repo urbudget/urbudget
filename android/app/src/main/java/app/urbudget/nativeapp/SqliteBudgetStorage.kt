@@ -6,17 +6,13 @@ import org.json.JSONObject
 
 /** Android shares desktop's revision-checked SQLite commits, automatic backups and sync bases. */
 class SqliteBudgetStorage(private val context: Context) : BudgetStorage {
-    private val legacy = AtomicBudgetStorage(context)
     private var token = ""
     private var isNew = true
     private var hasSnapshot = false
-    private val migration = context.getSharedPreferences("library-migration", Context.MODE_PRIVATE)
     override var identity: String? = null; private set
     override val revision: String? get() = token.takeIf(String::isNotBlank)
-    override val managesHistory = true
     override var canUndo = false; private set
     override var canRedo = false; private set
-    override val editsInStore = true
 
     override fun open(): StoredBudget = traced("storage.open") {
         NativeServices.initialize(context)
@@ -24,72 +20,76 @@ class SqliteBudgetStorage(private val context: Context) : BudgetStorage {
             val status = NativeServices.call("native_budget_status") as JSONObject
             if (status.getString("token") == token) { update(status); return@traced StoredBudget.Unchanged }
         }
-        var snapshot = loadLight()
+        val snapshot = loadLight()
         update(snapshot)
-        if (isNew && !migration.getBoolean("complete", false) &&
-            (NativeServices.call("library_snapshot") as JSONObject).optBoolean("firstRun", false)) {
-            // Keep the original file for recovery. A failed migration never marks it complete.
-            legacy.read()?.let { json ->
-                // Give the repository the original bytes for a recovery export if validation
-                // fails. A valid file still requires a durable SQLite commit before publishing.
-                val parsed = runCatching { JSONObject(json) }.getOrNull() ?: return@traced StoredBudget.Text(json)
-                val validation = JSONObject(NativeBridge.invoke(JSONObject().put("version", 1).put("method", "validate").put("budget", parsed).toString()))
-                if (!validation.optBoolean("ok")) return@traced StoredBudget.Text(json)
-                // Not `localOnly`: that records a choice to keep a budget off sync, and nobody made one here.
-                val id = NativeServices.call("create_budget", JSONObject().put("budget", parsed)) as String
-                NativeServices.call("library_open", JSONObject().put("id", id))
-                // library_open's reply has no sourceExport: never adopt it.
-                snapshot = loadLight()
-                update(snapshot)
-            }
-        }
-        migration.edit().putBoolean("complete", true).commit()
-        snapshot.optJSONObject("budget")?.takeUnless { isNew }?.let(StoredBudget::Parsed) ?: StoredBudget.Text(null)
+        snapshot.optJSONObject("budget")?.takeUnless { isNew }?.let(StoredBudget::Parsed) ?: StoredBudget.Empty
     }
 
     /** The light copy: what the app keeps of a budget. The rest stays in the store, and `complete` reads it. */
     private fun loadLight() = NativeServices.call("load_budget", JSONObject().put("light", true)) as JSONObject
 
     // Never the light copy: anything read here could be written back whole.
-    override fun read(): String? = when (val stored = open()) {
-        is StoredBudget.Text -> stored.json
-        else -> complete()
-    }
+    override fun read(): String? = if (open() == StoredBudget.Empty) null else complete()
 
     override fun invalidate() { hasSnapshot = false; token = "" }
     // Null once sync has closed the budget: there's nothing to copy, and that must not stop a new one.
     override fun complete() = NativeServices.call("export_budget", JSONObject().put("compact", true)) as String?
 
-    override fun write(json: String) = traced("storage.write") {
-        val params = "{\"budget\":$json,\"expectedToken\":${JSONObject.quote(token)},\"ackOnly\":true}"
-        val answer = NativeServices.callText("save_budget", params) as JSONObject
-        update(answer)
-        hasSnapshot = true
+    override fun restore(json: String, expectedToken: String): StoredBudget = traced("storage.restore") {
+        val params = "{\"budget\":$json,\"expectedToken\":${JSONObject.quote(expectedToken)},\"light\":true}"
+        val reply = NativeServices.callText("restore_budget", params) as JSONObject
+        update(reply)
+        StoredBudget.Parsed(reply.getJSONObject("budget"))
     }
 
-    override fun edit(steps: JSONArray, month: String, asOfMonth: String): BudgetEdit = traced("storage.edit") {
-        // The storage's own token, not the shown one: a queued second tap would conflict with the first.
-        val reply = NativeServices.call("edit_budget", JSONObject().put("steps", steps)
-            .put("expectedToken", token).put("month", month).put("asOfMonth", asOfMonth).put("light", true)) as JSONObject
-        update(reply)
-        BudgetEdit(reply.getJSONObject("patch"), reply.optJSONObject("summary"))
-    }
+    override fun edit(steps: JSONArray, month: String, asOfMonth: String): BudgetEdit = edit(steps, month, asOfMonth, null)
+    override fun edit(steps: JSONArray, month: String, asOfMonth: String, approval: String?) =
+        saved("edit_budget", JSONObject().put("steps", steps), month, asOfMonth, approval)
+    override fun restoreRecovery(month: String, asOfMonth: String, approval: String?) = saved("restore_recovery", JSONObject(), month, asOfMonth, approval)
     override fun query(method: String, params: JSONObject, revision: String?): Any? = traced("storage.query") {
         try {
-            NativeServices.call("query_budget", JSONObject().put("method", method).put("params", params)
+            // Most reads are the engine's, asked through `query_budget`; one the service answers itself goes as it is.
+            if (method in NativeServices.STORE_READS) NativeServices.call(method, JSONObject(params, params.keys().asSequence().toList().toTypedArray()).put("expectedToken", revision ?: JSONObject.NULL))
+            else NativeServices.call("query_budget", JSONObject().put("method", method).put("params", params)
                 .put("expectedToken", revision ?: JSONObject.NULL))
-        } catch (refused: IllegalStateException) {
-            if (refused.message?.startsWith("CONFLICT:") == true) throw StaleBudget(Words[R.string.model_changed_preview]) else throw refused
+        } catch (refused: ServiceError) {
+            if (refused.code == EngineCodes.CONFLICT) throw StaleBudget(Words[R.string.model_changed_preview]) else throw refused
         }
     }
-    override fun undoEdit(month: String, asOfMonth: String) = historyEdit("undo_budget", month, asOfMonth)
-    override fun redoEdit(month: String, asOfMonth: String) = historyEdit("redo_budget", month, asOfMonth)
-    private fun historyEdit(method: String, month: String, asOfMonth: String): BudgetEdit = traced("storage.historyEdit") {
-        val reply = NativeServices.call(method, JSONObject().put("patchOnly", true).put("expectedToken", token)
-            .put("month", month).put("asOfMonth", asOfMonth).put("light", true)) as JSONObject
-        update(reply)
-        BudgetEdit(reply.getJSONObject("patch"), reply.optJSONObject("summary"))
+    override fun adopt(reply: JSONObject) = update(reply)
+    override fun service(method: String, params: JSONObject): Answer = traced("storage.service") {
+        NativeServices.initialize(context)
+        NativeServices.answer(method, params)
     }
+    override fun undoEdit(month: String, asOfMonth: String) = historyEdit(false, month, asOfMonth, null)
+    override fun redoEdit(month: String, asOfMonth: String) = historyEdit(true, month, asOfMonth, null)
+    override fun historyEdit(redo: Boolean, month: String, asOfMonth: String, approval: String?) =
+        saved(if (redo) "redo_budget" else "undo_budget", JSONObject(), month, asOfMonth, approval)
+
+    /**
+     * An edit, Undo, Redo or the recovery file's change, saved by [method]: the reply is what changed,
+     * or, with nothing saved, the review it needs first (A3).
+     */
+    private fun saved(method: String, request: JSONObject, month: String, asOfMonth: String, approval: String?): BudgetEdit = traced("storage.$method") {
+        // The storage's own token, not the shown one: a queued second tap would conflict with the first.
+        if (!request.has("requestId")) request.put("requestId", java.util.UUID.randomUUID().toString())
+        request.put("expectedToken", token).put("month", month).asOf(asOfMonth).put("light", true)
+        approval?.let { request.put("approval", JSONObject().put("previewKey", it)) }
+        val reply = NativeServices.call(method, request) as JSONObject
+        val edit = BudgetEdit.decode(reply, token)
+        if (edit == null) {
+            invalidate()
+            val snapshot = loadLight()
+            update(snapshot)
+            return@traced BudgetEdit(JSONObject(), null, budget = snapshot.getJSONObject("budget"))
+        }
+        if (edit.review == null) update(reply)
+        edit
+    }
+
+    /** The as-of month, and the day when [asOf] is one: the reply's totals are seen on it. */
+    private fun JSONObject.asOf(asOf: String): JSONObject =
+        put("asOfMonth", asOf.take(7)).also { if (asOf.length > 7) put("asOfDate", asOf) }
 
     override fun create(json: String) { createWithScope(json, false) }
     override fun createLocal(json: String) { createWithScope(json, true) }
@@ -97,10 +97,6 @@ class SqliteBudgetStorage(private val context: Context) : BudgetStorage {
         val id = NativeServices.call("create_budget", JSONObject().put("budget", JSONObject(json)).put("localOnly", localOnly)) as String
         update(NativeServices.call("library_open", JSONObject().put("id", id)) as JSONObject)
     }
-
-    override fun retainRecovery(json: String) = legacy.retainRecovery(json)
-    override fun readRecovery() = legacy.readRecovery()
-    override fun hasRecovery() = legacy.hasRecovery()
 
     private fun update(snapshot: JSONObject) = traced("storage.update") {
         if (snapshot.has("budget")) hasSnapshot = true

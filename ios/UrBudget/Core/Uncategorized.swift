@@ -1,28 +1,51 @@
 import Foundation
 
-/// Spending with no category yet, as YNAB's "This needs a category" (desktop/src/uncategorized.ts).
+/// Spending with no category yet, as YNAB's "This needs a category": the engine's one set
+/// (`needsCategory`, attention.rs), as `Counts` through a day and `lines` for the register's chips.
 /// Only money leaving the budget needs one: money coming in with none is income for Unassigned, and
-/// a transfer between budget accounts needs none. Categories named "Uncategorized" (YNAB's) count
-/// as none. Scheduled transactions aren't counted until they're entered.
+/// a transfer between budget accounts needs none. Here, only whether a line with no category is
+/// Unassigned's (`unassigned`), for its label.
 struct Uncategorized {
     private var onBudget: [String: Bool] = [:]
-    private var tracking: Set<String> = []
-    private var placeholders: Set<String> = ["local-uncategorized"]
-    private let today: String
 
-    /// How many entered transactions need a category, how much they spend, and how many per budget account.
-    struct Counts: Equatable { var total = 0; var amount: Int64 = 0; var byAccount: [String: Int] = [:] }
+    /// The engine's Needs-a-category set through a day (`needsCategory`): how many transactions,
+    /// how much they spend, how many per budget account, and which.
+    struct Counts: Equatable, Sendable {
+        var total = 0
+        var amount: Int64 = 0
+        var byAccount: [String: Int] = [:]
+        var ids: [String] = []
+        /// The day it's counted through.
+        var day = ""
 
-    init(budget: JSON, today: String = Dates.today) {
-        self.today = today
-        for account in budget.rows("accounts") {
-            let budgetSide = account.text("kind") != "tracking" && account.flag("onBudget", true)
-            onBudget[account.text("id")] = budgetSide
-            if !budgetSide { tracking.insert(account.text("id")) }
+        init(total: Int = 0, amount: Int64 = 0, byAccount: [String: Int] = [:], ids: [String] = [], day: String = "") {
+            self.total = total; self.amount = amount; self.byAccount = byAccount; self.ids = ids; self.day = day
         }
-        for category in budget.rows("categories") {
-            let name = category.text("name")
-            if name == "Uncategorized" || name == "Uncategorized Transactions" { placeholders.insert(category.text("id")) }
+
+        /// The engine's reply to `needsCategory`.
+        init(read: JSON) {
+            var byAccount: [String: Int] = [:]
+            if case .object(let counts) = read["byAccount"] {
+                for (account, count) in counts { byAccount[account] = Int(count.int) }
+            }
+            self.init(total: Int(read.long("count")), amount: read.long("amount"), byAccount: byAccount,
+                      ids: read.rows("transactions").map { $0.text("transactionId") }, day: read.text("asOfDate"))
+        }
+    }
+
+    /// The lines that need a category in the engine's reply to `needsCategory`, by transaction id
+    /// (each line by its split index).
+    static func lines(_ read: JSON) -> [String: Set<Int>] {
+        var lines: [String: Set<Int>] = [:]
+        for t in read.rows("transactions") {
+            lines[t.text("transactionId"), default: []].formUnion(t.rows("lines").map { Int($0.long("ordinal")) })
+        }
+        return lines
+    }
+
+    init(budget: JSON) {
+        for account in budget.rows("accounts") {
+            onBudget[account.text("id")] = account.text("kind") != "tracking" && account.flag("onBudget", true)
         }
     }
 
@@ -49,21 +72,6 @@ struct Uncategorized {
         return selfSide == other ? nil : (selfSide ? line : -line)
     }
 
-    /// How much a line spends with no category: its money out, seen from the budget, or 0.
-    func missing(_ t: JSON, _ s: JSON) -> Int64 {
-        if t.text("date") > today { return 0 }
-        guard let amount = budgetAmount(t, s), amount < 0 else { return 0 }
-        let none: Bool
-        if let category = optionalText(s, "categoryId") {
-            none = placeholders.contains(category)
-        } else {
-            none = !leftUnassigned(t, s, single: t["splits"].array.count == 1)
-        }
-        return none ? -amount : 0
-    }
-
-    func needs(_ t: JSON, _ s: JSON) -> Bool { missing(t, s) > 0 }
-
     /// Whether a line is Unassigned's, as ledger::classify's income: no category and no transfer of
     /// its own, and money into the budget, or money out taken from Unassigned on purpose. Money in
     /// needs no mark for it: imports, bank texts and the assistant leave income with none, so a
@@ -72,30 +80,5 @@ struct Uncategorized {
         guard optionalText(s, "categoryId") == nil, optionalText(s, "transferAccountId") == nil else { return false }
         guard let amount = budgetAmount(t, s) else { return s.flag("unassigned") }
         return amount >= 0 || leftUnassigned(t, s, single: t["splits"].array.count == 1)
-    }
-
-    func needs(_ t: JSON) -> Bool { t.rows("splits").contains { missing(t, $0) > 0 } }
-
-    func counts(_ budget: JSON) -> Counts {
-        var counts = Counts()
-        for t in budget.rows("transactions") {
-            var spent: Int64 = 0
-            var affected: Set<String> = []
-            for s in t.rows("splits") {
-                let m = missing(t, s)
-                guard m > 0 else { continue }
-                spent += m
-                // A tracking-side split spends the budget account on the other side.
-                let account = tracking.contains(t.text("accountId"))
-                    ? (optionalText(s, "transferAccountId") ?? optionalText(t, "transferAccountId"))
-                    : t.text("accountId")
-                if let account { affected.insert(account) }
-            }
-            guard spent != 0 else { continue }
-            counts.total += 1
-            counts.amount += spent
-            for account in affected { counts.byAccount[account, default: 0] += 1 }
-        }
-        return counts
     }
 }

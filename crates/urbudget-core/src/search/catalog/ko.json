@@ -1,0 +1,1044 @@
+{
+  "version": 1,
+  "language": "ko",
+  "status": "complete",
+  "about": "Search UrBudget's phrase catalog for one language (Request 57). Phrases are matched after folding (lowercase, no accents or marks, punctuation removed). Slots: {subject} is a record or term the budget or Learn names; {period} is a phrase from `periods` or `monthTemplates`, optionally after a word from `periodPrefixes`; {any} is ignored text. Budget names in examples are the test fixture's (search/tests.rs) and stay in English in every language: they are the person's data, not app text.",
+  "destinations": {
+    "reports.overview": [
+      "보고서",
+      "리포트",
+      "개요",
+      "차트"
+    ],
+    "report.spending.categories": [
+      "돈 어디에 썼지",
+      "지출",
+      "지출 보고서",
+      "카테고리별 지출",
+      "카테고리 보고서"
+    ],
+    "report.spending.payees": [
+      "거래처별 지출",
+      "가장 많이 쓴 곳",
+      "상위 거래처"
+    ],
+    "report.spending.trends": [
+      "기간별 지출",
+      "지출 추이",
+      "월별 지출"
+    ],
+    "report.spending.calendar": [
+      "지출 달력",
+      "일별 지출",
+      "지출 캘린더"
+    ],
+    "report.income.incomeExpense": [
+      "수입 대비 지출",
+      "수입과 지출",
+      "수입 지출 비교",
+      "번 것보다 덜 쓰고 있나"
+    ],
+    "report.income.sources": [
+      "수입원",
+      "수입 출처",
+      "수입 어디서 오나"
+    ],
+    "report.income.cashflow": [
+      "유입과 유출",
+      "현금 흐름",
+      "캐시플로"
+    ],
+    "report.networth.networth": [
+      "순자산",
+      "기간별 순자산",
+      "내 순자산"
+    ],
+    "report.networth.balances": [
+      "계좌별 순자산",
+      "계좌별 잔액",
+      "기간별 계좌 잔액"
+    ],
+    "report.balance.balance": [
+      "재무상태표",
+      "자산과 부채",
+      "자산 부채 현황"
+    ],
+    "report.investments.performance": [
+      "투자 성과",
+      "투자 수익률",
+      "수익률"
+    ],
+    "report.investments.allocation": [
+      "자산 배분",
+      "포트폴리오 배분"
+    ],
+    "report.investments.earnings": [
+      "배당금",
+      "이자 수익",
+      "투자 수익"
+    ],
+    "report.forecast.forecast": [
+      "예측",
+      "예정 내역",
+      "미래 잔액"
+    ],
+    "report.forecast.age": [
+      "자금 체류 기간",
+      "돈의 나이"
+    ],
+    "budget.month": [
+      "예산",
+      "월로 이동"
+    ],
+    "budget.unassigned": [
+      "배정 가능",
+      "미배정",
+      "배정할 금액"
+    ],
+    "budget.moves": [
+      "이동 내역",
+      "자금 이동 내역",
+      "최근 변경"
+    ],
+    "budget.moveMoney": [
+      "자금 이동",
+      "돈 옮기기",
+      "초과 지출 보전"
+    ],
+    "budget.undo": [
+      "실행 취소",
+      "되돌리기"
+    ],
+    "budget.redo": [
+      "다시 실행"
+    ],
+    "budget.quickAssign": [
+      "빠른 배정",
+      "자동 배정",
+      "목표 채우기"
+    ],
+    "budget.reduceOverfunding": [
+      "초과 배정 줄이기",
+      "초과 배정"
+    ],
+    "budget.onlyAvailable": [
+      "사용 가능한 돈만 사용",
+      "사용 가능 금액만"
+    ],
+    "budget.snooze": [
+      "일시 중지",
+      "목표 일시 중지"
+    ],
+    "budget.newGroup": [
+      "새 그룹",
+      "그룹 추가"
+    ],
+    "budget.newCategory": [
+      "새 카테고리",
+      "카테고리 추가"
+    ],
+    "budget.subcategories": [
+      "하위 카테고리",
+      "하위 카테고리 관리",
+      "하위 카테고리 추가"
+    ],
+    "budget.forecastTreatment": [
+      "예측 반영 방식",
+      "예측 처리"
+    ],
+    "budget.hiddenGroup": [
+      "숨긴 카테고리",
+      "숨김 그룹"
+    ],
+    "accounts.add": [
+      "계좌 추가",
+      "새 계좌"
+    ],
+    "accounts.closeReopen": [
+      "계좌 닫기",
+      "계좌 다시 열기",
+      "계좌 보관"
+    ],
+    "accounts.edit": [
+      "계좌 편집",
+      "계좌 이름 변경"
+    ],
+    "accounts.reconciledConfirm": [
+      "대조된 항목 변경 전 확인",
+      "대조된 항목 보호"
+    ],
+    "accounts.cardPayment": [
+      "카드 납부",
+      "신용카드 납부",
+      "카드 대금"
+    ],
+    "accounts.payCard": [
+      "카드 대금 납부",
+      "신용카드 대금 납부",
+      "카드 갚기"
+    ],
+    "accounts.reconcile": [
+      "대조",
+      "은행 잔액 대조",
+      "잔액 맞추기"
+    ],
+    "transactions.add": [
+      "거래 추가",
+      "지출 추가",
+      "새 거래",
+      "지출 기록"
+    ],
+    "transactions.addIncome": [
+      "수입 추가",
+      "수입 기록",
+      "급여"
+    ],
+    "transactions.transfer": [
+      "이체",
+      "계좌 간 이동"
+    ],
+    "transactions.all": [
+      "거래",
+      "거래 내역",
+      "전체 거래"
+    ],
+    "transactions.needsCategory": [
+      "카테고리 필요",
+      "미분류",
+      "카테고리 없음"
+    ],
+    "transactions.unapproved": [
+      "미승인",
+      "승인 필요"
+    ],
+    "transactions.flagged": [
+      "플래그 지정됨",
+      "플래그"
+    ],
+    "transactions.splits": [
+      "분할",
+      "분할 거래"
+    ],
+    "transactions.inflow": [
+      "입금",
+      "유입 금액"
+    ],
+    "transactions.outflow": [
+      "출금",
+      "유출 금액"
+    ],
+    "transactions.transfers": [
+      "이체 내역",
+      "이체 목록"
+    ],
+    "schedules.list": [
+      "예약됨",
+      "예약 거래",
+      "예약",
+      "반복 거래",
+      "청구서"
+    ],
+    "loans.setup": [
+      "상환 플랜 설정",
+      "상환 플랜",
+      "대출 플랜",
+      "플랜"
+    ],
+    "loans.editPlan": [
+      "플랜 편집",
+      "상환 플랜 변경"
+    ],
+    "loans.recordPayment": [
+      "납부 기록",
+      "대출 납부"
+    ],
+    "loans.changePayment": [
+      "월 납부액 변경"
+    ],
+    "loans.scenario": [
+      "일회성 추가 납부",
+      "더 갚으면 어떻게 되나"
+    ],
+    "loans.compare": [
+      "대출 비교",
+      "부채 비교",
+      "부채 상환",
+      "눈사태 방식",
+      "눈덩이 방식"
+    ],
+    "payees.rules": [
+      "거래처",
+      "거래처 규칙",
+      "규칙",
+      "거래처 및 규칙"
+    ],
+    "payees.bankNames": [
+      "은행 이름",
+      "은행 표기명",
+      "가져온 거래처"
+    ],
+    "settings.flagNames": [
+      "플래그 이름",
+      "플래그 이름 변경"
+    ],
+    "imports.bankFile": [
+      "은행 파일 가져오기",
+      "명세서 가져오기",
+      "csv 가져오기",
+      "ofx 가져오기",
+      "가져오기"
+    ],
+    "imports.bankSync": [
+      "은행 동기화",
+      "은행 연결",
+      "은행 연동",
+      "연결된 계좌"
+    ],
+    "imports.simplefin": [
+      "simplefin"
+    ],
+    "imports.ibkr": [
+      "interactive brokers",
+      "ibkr",
+      "투자",
+      "증권사"
+    ],
+    "imports.ynab": [
+      "ynab",
+      "ynab에서 가져오기",
+      "ynab 가져오기"
+    ],
+    "imports.bankMessages": [
+      "은행 문자",
+      "은행 메시지",
+      "문자"
+    ],
+    "account.settings": [
+      "계정",
+      "내 계정",
+      "로그인",
+      "로그아웃"
+    ],
+    "account.devices": [
+      "기기",
+      "새 휴대폰",
+      "기기 추가",
+      "기기 연결",
+      "여러 기기"
+    ],
+    "account.recovery": [
+      "복구",
+      "복구 키",
+      "기기 분실"
+    ],
+    "account.moveSync": [
+      "새 동기화로 전환",
+      "새 동기화"
+    ],
+    "account.sync": [
+      "동기화",
+      "동기화 설정"
+    ],
+    "account.billing": [
+      "플랜",
+      "계정 관리",
+      "구독 관리",
+      "구독",
+      "결제"
+    ],
+    "account.delete": [
+      "계정 삭제",
+      "회원 탈퇴"
+    ],
+    "library.open": [
+      "예산 목록",
+      "예산 전환",
+      "예산 보관함",
+      "예산 열기"
+    ],
+    "library.create": [
+      "새 예산",
+      "예산 만들기"
+    ],
+    "library.practice": [
+      "연습",
+      "연습 예산"
+    ],
+    "library.freshStart": [
+      "새로 시작",
+      "처음부터 다시 시작"
+    ],
+    "library.trash": [
+      "휴지통",
+      "예산 복원",
+      "삭제된 예산"
+    ],
+    "data.backups": [
+      "백업",
+      "백업 기록",
+      "백업 복원"
+    ],
+    "data.backupRetention": [
+      "백업 보관",
+      "백업 보관 수",
+      "백업 유지 기간"
+    ],
+    "export.register": [
+      "거래 내보내기",
+      "csv 내보내기",
+      "거래 내역 내보내기"
+    ],
+    "export.report": [
+      "보고서 내보내기"
+    ],
+    "export.ynabPlan": [
+      "플랜 내보내기",
+      "플랜 csv",
+      "플랜"
+    ],
+    "export.ynab": [
+      "ynab용 내보내기",
+      "ynab 내보내기"
+    ],
+    "export.budget": [
+      "예산 내보내기",
+      "전체 백업",
+      "백업 파일",
+      "전체 내보내기"
+    ],
+    "settings.theme": [
+      "테마",
+      "다크 모드",
+      "라이트 모드",
+      "화면 모양"
+    ],
+    "settings.language": [
+      "언어",
+      "언어 변경"
+    ],
+    "settings.currency": [
+      "통화",
+      "통화 변경"
+    ],
+    "settings.numberFormat": [
+      "숫자 형식",
+      "소수점 구분 기호"
+    ],
+    "settings.dateFormat": [
+      "날짜 형식"
+    ],
+    "settings.hideAmounts": [
+      "금액 숨기기",
+      "개인정보",
+      "개인정보 및 데이터"
+    ],
+    "settings.feedback": [
+      "피드백",
+      "피드백 보내기",
+      "지원 문의",
+      "문제 신고"
+    ],
+    "settings.shortcuts": [
+      "단축키",
+      "키보드 단축키"
+    ],
+    "settings.resetLayout": [
+      "레이아웃 초기화"
+    ],
+    "settings.updates": [
+      "업데이트",
+      "업데이트 확인"
+    ],
+    "settings.aiConnectors": [
+      "ai 커넥터",
+      "mcp",
+      "커넥터"
+    ],
+    "settings.widgets": [
+      "위젯",
+      "홈 화면 위젯"
+    ],
+    "settings.dueWithin": [
+      "만기 임박 기준",
+      "청구서 알림",
+      "부족 청구서 알림"
+    ],
+    "assistant.open": [
+      "어시스턴트",
+      "어시스턴트에게 물어보기",
+      "채팅"
+    ],
+    "assistant.settings": [
+      "어시스턴트 설정",
+      "api 키"
+    ],
+    "learn.home": [
+      "학습",
+      "레슨",
+      "튜토리얼"
+    ],
+    "learn.startHere": [
+      "여기서 시작",
+      "시작하기"
+    ],
+    "learn.milestones": [
+      "첫 달",
+      "마일스톤"
+    ],
+    "learn.checkin": [
+      "주간 점검",
+      "점검",
+      "주간 리뷰"
+    ],
+    "learn.checkinReminder": [
+      "점검 알림",
+      "주간 점검 알림"
+    ],
+    "help.contextual": [
+      "도움말",
+      "이 화면 도움말"
+    ],
+    "attention.overview": [
+      "확인 필요한 항목",
+      "확인 필요"
+    ],
+    "budget.overspent": [
+      "초과 지출",
+      "초과 지출 카테고리"
+    ],
+    "budget.underfunded": [
+      "부족 배정",
+      "부족 배정 카테고리"
+    ],
+    "schedules.missed": [
+      "놓친 납부",
+      "연체된 청구서",
+      "연체",
+      "기한 초과"
+    ],
+    "loans.repairs": [
+      "검토할 대출",
+      "대출 복구",
+      "대출 수정"
+    ],
+    "bills.funding": [
+      "배정이 필요한 청구서",
+      "미배정 청구서"
+    ],
+    "reports.forecast": [
+      "예측 공백",
+      "불완전한 예측"
+    ],
+    "sync.review": [
+      "검토할 동기화",
+      "동기화 문제"
+    ],
+    "imports.review": [
+      "검토할 가져오기",
+      "가져오기 문제"
+    ],
+    "savedViews.repair": [
+      "복구할 저장된 보기",
+      "손상된 저장된 보기"
+    ],
+    "bankMessages.pending": [
+      "검토할 은행 문자",
+      "대기 중인 은행 문자"
+    ]
+  },
+  "intents": {
+    "spending": {
+      "patterns": [
+        "{period} {subject} 얼마 썼어",
+        "{subject} {period} 얼마 썼어",
+        "{subject} 얼마 썼어",
+        "{period} 얼마 썼어",
+        "{period} {subject} 얼마나 썼어",
+        "{subject} {period} 얼마나 썼어",
+        "{subject} 얼마나 썼어",
+        "{period} 얼마나 썼어",
+        "{period} {subject} 지출",
+        "{subject} {period} 지출",
+        "{subject} 지출",
+        "{period} 지출",
+        "{period} {subject} 지출액",
+        "{subject} {period} 지출액",
+        "{subject} 지출액"
+      ],
+      "examples": {
+        "positive": [
+          "지난달 Groceries 얼마 썼어?",
+          "2026 12월 Groceries 얼마 썼어?"
+        ],
+        "ambiguous": [
+          "지난달 Fuel 얼마 썼어?"
+        ]
+      }
+    },
+    "available": {
+      "patterns": [
+        "{subject} 얼마 남았어",
+        "{subject} 얼마나 남았어",
+        "{subject} 남은 금액",
+        "{subject} 사용 가능",
+        "{subject} 사용 가능 금액",
+        "{subject} 얼마 쓸 수 있어",
+        "{subject} 잔여 예산",
+        "{subject} 예산 얼마 남았어"
+      ],
+      "examples": {
+        "positive": [
+          "Groceries 얼마 남았어?",
+          "Groceries 사용 가능 금액"
+        ],
+        "ambiguous": [
+          "Fuel 얼마 남았어?"
+        ]
+      }
+    },
+    "explain": {
+      "patterns": [
+        "{subject} 어떻게 계산돼",
+        "{subject} 계산 내역",
+        "{subject} 설명",
+        "{subject} 왜 초과 지출이야",
+        "{subject} 왜 마이너스야",
+        "{subject} 왜 {any} 됐어",
+        "{subject} 합계 설명"
+      ],
+      "examples": {
+        "positive": [
+          "Groceries 어떻게 계산돼?"
+        ],
+        "ambiguous": [
+          "Fuel 어떻게 계산돼?"
+        ]
+      }
+    },
+    "define": {
+      "patterns": [
+        "{subject} 뜻이 뭐야",
+        "{subject} 무슨 뜻이야",
+        "{subject} 뜻",
+        "{subject} 의미",
+        "{subject} 정의",
+        "{subject} 뭐예요",
+        "{subject} 무엇인가요"
+      ],
+      "examples": {
+        "positive": [
+          "사용 가능 뜻이 뭐야?"
+        ],
+        "ambiguous": [
+          "Maple 뜻이 뭐야?"
+        ]
+      }
+    },
+    "howTo": {
+      "patterns": [
+        "{subject} 어떻게 해",
+        "{subject} 어떻게 하나요",
+        "{subject} 방법",
+        "{subject} 하는 법",
+        "어떻게 {subject}"
+      ],
+      "examples": {
+        "positive": [
+          "분할 거래 어떻게 해?",
+          "거래 분할 방법"
+        ],
+        "ambiguous": [
+          "xyzzy 어떻게 해?"
+        ]
+      }
+    },
+    "open": {
+      "patterns": [
+        "{subject} 열기",
+        "{subject} 열어",
+        "{subject} 열어 줘",
+        "{subject} 이동",
+        "{subject} 가기",
+        "{subject} 보여 줘",
+        "열기 {subject}"
+      ],
+      "examples": {
+        "positive": [
+          "보고서 열기"
+        ],
+        "ambiguous": [
+          "플랜 열기"
+        ]
+      }
+    },
+    "payeeCategory": {
+      "patterns": [
+        "{subject} 오늘 어떤 카테고리야 왜",
+        "{subject} 오늘 어떤 카테고리야",
+        "{subject} 어떤 카테고리야",
+        "{subject} 카테고리 뭐야",
+        "{subject} 왜 {any} 들어갔어",
+        "{subject} 왜 {any} 분류됐어"
+      ],
+      "examples": {
+        "positive": [
+          "Maple Market 오늘 어떤 카테고리야 왜?",
+          "Maple Market 왜 Groceries 들어갔어?"
+        ],
+        "ambiguous": [
+          "Maple 오늘 어떤 카테고리야?"
+        ]
+      }
+    },
+    "refunds": {
+      "patterns": [
+        "환불 어디 갔어",
+        "그 환불 어디 갔어",
+        "내 환불 어디 갔어",
+        "환불금 어디 갔어",
+        "환불 어디로 갔어"
+      ],
+      "examples": {
+        "positive": [
+          "그 환불 어디 갔어?"
+        ],
+        "ambiguous": [
+          "그 돈 어디 갔어?"
+        ]
+      }
+    },
+    "cardPayment": {
+      "patterns": [
+        "{subject} 납부액 왜 부족해",
+        "{subject} 결제 대금 왜 부족해",
+        "{subject} 대금 왜 부족해",
+        "{subject} 납부 왜 부족해",
+        "{subject} 납부액 부족"
+      ],
+      "examples": {
+        "positive": [
+          "내 Visa 납부액 왜 부족해?"
+        ],
+        "ambiguous": [
+          "내 카드 납부액 왜 부족해?"
+        ]
+      }
+    },
+    "billsDue": {
+      "patterns": [
+        "{period} 납부 예정 뭐야",
+        "{period} 납부 예정",
+        "{period} 내야 할 청구서",
+        "{period} 예정된 청구서",
+        "{period} 만기 청구서",
+        "납부 예정 {period}",
+        "예정된 청구서",
+        "납부 예정 뭐야",
+        "다가오는 청구서"
+      ],
+      "examples": {
+        "positive": [
+          "다음 7일 납부 예정 뭐야?",
+          "다음 7일 납부 예정"
+        ],
+        "ambiguous": [
+          "03/04 납부 예정 뭐야?"
+        ]
+      }
+    },
+    "shortBills": {
+      "patterns": [
+        "어떤 청구서가 부족해",
+        "부족한 청구서 뭐야",
+        "부족한 청구서",
+        "돈이 부족한 청구서",
+        "못 내는 청구서"
+      ],
+      "examples": {
+        "positive": [
+          "어떤 청구서가 부족해?"
+        ],
+        "ambiguous": [
+          "부족"
+        ]
+      }
+    },
+    "billPaid": {
+      "patterns": [
+        "{subject} 냈어",
+        "{subject} 납부했어",
+        "{subject} 결제했어",
+        "{subject} 납부됐어",
+        "{subject} 냈나요"
+      ],
+      "examples": {
+        "positive": [
+          "Rent 냈어?"
+        ],
+        "ambiguous": [
+          "Insurance 냈어?"
+        ]
+      }
+    },
+    "loanPayoff": {
+      "patterns": [
+        "{subject} 언제 다 갚아",
+        "{subject} 언제 완납돼",
+        "{subject} 언제 끝나",
+        "{subject} 완납일",
+        "{subject} 상환 완료일"
+      ],
+      "examples": {
+        "positive": [
+          "내 Mortgage 언제 다 갚아?"
+        ],
+        "ambiguous": [
+          "내 대출 언제 다 갚아?"
+        ]
+      }
+    },
+    "loanOwed": {
+      "patterns": [
+        "{period} 얼마 내야 해",
+        "{period} 납부할 금액",
+        "{subject} {period} 얼마 내야 해",
+        "{subject} 얼마 갚아야 해",
+        "{subject} 남은 부채 얼마야",
+        "{subject} 미납액 얼마야"
+      ],
+      "examples": {
+        "positive": [
+          "이번 달 얼마 내야 해?"
+        ],
+        "ambiguous": [
+          "내 대출 얼마 갚아야 해?"
+        ]
+      }
+    },
+    "extraPayment": {
+      "patterns": [
+        "{subject} 추가 납부",
+        "{subject} 추가 상환",
+        "{subject} 더 갚기",
+        "추가 납부 {subject}",
+        "추가 납부",
+        "추가 상환"
+      ],
+      "examples": {
+        "positive": [
+          "내 Mortgage 추가 납부"
+        ],
+        "ambiguous": [
+          "내 대출 추가 납부"
+        ]
+      }
+    },
+    "holding": {
+      "patterns": [
+        "{subject} 가치 얼마야",
+        "{subject} 평가액",
+        "{subject} 평가 금액",
+        "{subject} 현재 가치",
+        "{subject} 가치"
+      ],
+      "examples": {
+        "positive": [
+          "AAPL 가치 얼마야?"
+        ],
+        "ambiguous": [
+          "VTI 가치 얼마야?"
+        ]
+      }
+    },
+    "attention": {
+      "patterns": [
+        "뭐 확인해야 해",
+        "확인 필요한 항목",
+        "확인할 항목",
+        "오늘 확인할 항목",
+        "검토할 항목",
+        "주의 필요한 항목"
+      ],
+      "examples": {
+        "positive": [
+          "뭐 확인해야 해?"
+        ],
+        "ambiguous": [
+          "확인"
+        ]
+      }
+    },
+    "balance": {
+      "patterns": [
+        "{subject} 잔액 얼마야",
+        "{subject} 잔액",
+        "{subject} 얼마 있어",
+        "{subject} 얼마 들어 있어",
+        "{subject} 계좌 잔액"
+      ],
+      "examples": {
+        "positive": [
+          "Checking 잔액 얼마야?"
+        ],
+        "ambiguous": [
+          "Brokerage 잔액 얼마야?"
+        ]
+      }
+    }
+  },
+  "periods": {
+    "today": [
+      "오늘"
+    ],
+    "yesterday": [
+      "어제"
+    ],
+    "thisWeek": [
+      "이번 주",
+      "이번주",
+      "금주"
+    ],
+    "lastWeek": [
+      "지난주",
+      "지난 주",
+      "저번 주",
+      "저번주"
+    ],
+    "thisMonth": [
+      "이번 달",
+      "이번달",
+      "이달",
+      "금월"
+    ],
+    "lastMonth": [
+      "지난달",
+      "지난 달",
+      "저번 달",
+      "저번달",
+      "전월"
+    ],
+    "next7Days": [
+      "다음 7일",
+      "향후 7일",
+      "앞으로 7일",
+      "다음 일주일",
+      "다음 주",
+      "다음주"
+    ],
+    "next3Days": [
+      "다음 3일",
+      "향후 3일",
+      "앞으로 3일",
+      "다음 사흘"
+    ],
+    "next14Days": [
+      "다음 14일",
+      "향후 14일",
+      "앞으로 14일",
+      "다음 2주",
+      "앞으로 2주"
+    ],
+    "last30Days": [
+      "최근 30일",
+      "지난 30일",
+      "최근 한 달"
+    ],
+    "thisYear": [
+      "올해",
+      "이번 해",
+      "금년"
+    ],
+    "lastYear": [
+      "작년",
+      "지난해",
+      "지난 해",
+      "전년"
+    ]
+  },
+  "periodPrefixes": [
+    "지난",
+    "기준",
+    "동안",
+    "내",
+    "중"
+  ],
+  "months": [
+    "1월",
+    "2월",
+    "3월",
+    "4월",
+    "5월",
+    "6월",
+    "7월",
+    "8월",
+    "9월",
+    "10월",
+    "11월",
+    "12월"
+  ],
+  "monthsShort": [
+    "1월",
+    "2월",
+    "3월",
+    "4월",
+    "5월",
+    "6월",
+    "7월",
+    "8월",
+    "9월",
+    "10월",
+    "11월",
+    "12월"
+  ],
+  "monthTemplates": [
+    "{month}",
+    "{year}년 {month}",
+    "{year} {month}"
+  ],
+  "fillers": [
+    "내",
+    "나의",
+    "우리",
+    "제",
+    "그",
+    "이",
+    "저",
+    "의",
+    "에",
+    "에서",
+    "을",
+    "를",
+    "은",
+    "는",
+    "가"
+  ],
+  "slots": {
+    "loan": [
+      "대출",
+      "부채",
+      "융자"
+    ],
+    "card": [
+      "카드",
+      "신용카드"
+    ]
+  },
+  "cues": {
+    "learn": [
+      "어떻게",
+      "뜻",
+      "의미",
+      "설명",
+      "방법",
+      "무슨 뜻",
+      "뭐야"
+    ],
+    "open": [
+      "열기",
+      "열어",
+      "이동",
+      "가기",
+      "보여 줘"
+    ]
+  }
+}

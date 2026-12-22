@@ -2,8 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, expect, it, vi } from "vitest";
 import { ManageBudgetsDialog, NewBudgetDialog } from "./BudgetDialogs";
 import { api } from "./bridge";
-import { demoBudget } from "./demo";
-import type { Summary } from "./types";
+import { demoBudget } from "./demo.fixture";
 
 vi.mock("./bridge", async () => {
   const { templatesFixture } = await import("./budgetTemplates.fixture");
@@ -26,8 +25,7 @@ it("opens the already-created budget on retry after switching failed", async () 
   vi.mocked(api.createBudget).mockResolvedValue("created-budget");
   const open = vi.fn().mockRejectedValueOnce(new Error("Save the current budget first")).mockResolvedValue(undefined);
   const close = vi.fn();
-  const summary: Summary = { readyToAssign: 0, assigned: 0, activity: 0, available: 0, income: 0, netWorth: 0, accounts: [], categories: [] };
-  render(<NewBudgetDialog current={{ budget: demoBudget(), summary, token: "0:1" }} open={open} close={close} />);
+  render(<NewBudgetDialog current={{ budget: demoBudget(), freshStart: vi.fn() }} open={open} close={close} />);
   fireEvent.change(screen.getByRole("textbox", { name: "Budget name" }), { target: { value: "New plan" } });
   fireEvent.click(screen.getByRole("button", { name: "Create budget" }));
   await screen.findByText(/Save the current budget first/);
@@ -54,32 +52,39 @@ it("makes a new budget from the template chosen, in the names the engine gave", 
   expect(made.categories.map((c) => c.name)).toContain("Tuition");
 });
 
-it("binds a fresh start to the source budget and revision used for its balances", async () => {
-  vi.mocked(api.createBudget).mockResolvedValue("fresh-budget");
-  const budget = demoBudget();
-  const summary: Summary = { readyToAssign: 0, assigned: 0, activity: 0, available: 0, income: 0, netWorth: 0, accounts: [], categories: [] };
-  render(<NewBudgetDialog current={{ budget, summary, token: "source:4:1" }} open={vi.fn()} close={vi.fn()} />);
-  fireEvent.change(screen.getByRole("textbox", { name: "Budget name" }), { target: { value: "Fresh plan" } });
+it("makes a fresh start through the engine, in the open budget's currency and formats", async () => {
+  const freshStart = vi.fn(async () => "fresh-budget");
+  const open = vi.fn(async () => {});
+  render(<NewBudgetDialog current={{ budget: demoBudget(), freshStart }} open={open} close={vi.fn()} />);
+  fireEvent.change(screen.getByRole("textbox", { name: "Budget name" }), { target: { value: " Fresh plan " } });
   fireEvent.click(screen.getByRole("radio", { name: /Start over from/ }));
+  // It keeps the open budget's currency and formats: nothing to choose there.
+  expect(screen.queryByRole("combobox", { name: "Currency" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Create budget" }));
-  await waitFor(() => expect(api.createBudget).toHaveBeenCalledWith(
-    expect.objectContaining({ name: "Fresh plan", currency: budget.currency }),
-    { budget, token: "source:4:1" }, false,
-  ));
+  await waitFor(() => expect(open).toHaveBeenCalledWith("fresh-budget"));
+  expect(freshStart).toHaveBeenCalledWith("Fresh plan", false);
+  expect(api.createBudget).not.toHaveBeenCalled();
 });
 
-it("opens explicit deletion review instead of restoring over unseen remote edits", async () => {
-  const entry = {id: "changed", name: "Changed budget", currency: "USD", path: "/changed.sqlite3", current: false, missing: false, lastOpened: null, lifecycle: "trashed", status: "deletion_conflict", scope: "account"} as const;
+it("keeps a fresh start on this device when asked", async () => {
+  const freshStart = vi.fn(async () => "fresh-budget");
+  const open = vi.fn(async () => {});
+  render(<NewBudgetDialog current={{ budget: demoBudget(), freshStart }} open={open} close={vi.fn()} />);
+  fireEvent.change(screen.getByRole("textbox", { name: "Budget name" }), { target: { value: "Fresh plan" } });
+  fireEvent.click(screen.getByRole("radio", { name: /Start over from/ }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Keep this budget only on this device" }));
+  fireEvent.click(screen.getByRole("button", { name: "Create budget" }));
+  await waitFor(() => expect(open).toHaveBeenCalledWith("fresh-budget"));
+  expect(freshStart).toHaveBeenCalledWith("Fresh plan", true);
+});
+
+it("leaves a cancelled deletion to sync without offering a restore or review", async () => {
+  const entry = {id: "changed", name: "Changed budget", currency: "USD", path: "/changed.sqlite3", current: false, missing: false, lastOpened: null, lifecycle: "trashed", status: "waiting", scope: "account"} as const;
   vi.mocked(api.listBudgets).mockResolvedValue([entry]);
-  vi.mocked(api.libraryAction).mockResolvedValue({library: {entries: [{...entry, lifecycle: "active"}], activeId: "changed"}} as never);
-  const changed = vi.fn(async () => {});
-  const close = vi.fn();
-  render(<ManageBudgetsDialog open={vi.fn()} close={close} changed={changed} />);
-  fireEvent.click(await screen.findByRole("button", {name: "Review newer version"}));
-  await waitFor(() => expect(api.libraryAction).toHaveBeenCalledWith("review_deletion", "changed"));
-  expect(screen.queryByRole("button", {name: "Restore"})).toBeNull();
-  await waitFor(() => expect(changed).toHaveBeenCalledOnce());
-  expect(close).toHaveBeenCalledOnce();
+  render(<ManageBudgetsDialog open={vi.fn()} close={vi.fn()} />);
+  expect(await screen.findByText("Waiting to sync")).toBeTruthy();
+  expect(screen.queryByRole("button", {name: /review|restore/i})).toBeNull();
+  expect(api.libraryAction).not.toHaveBeenCalled();
 });
 it("makes the budget itself and leaves the walkthrough to the budget's own page", async () => {
   localStorage.clear();
@@ -107,10 +112,8 @@ it("starts from the device's currency and formats when no budget is open", () =>
 
 it("marks a fresh start as set up, so it's never offered the walkthrough", async () => {
   localStorage.clear();
-  vi.mocked(api.createBudget).mockResolvedValue("fresh-id");
   const budget = demoBudget();
-  const summary: Summary = { readyToAssign: 0, assigned: 0, activity: 0, available: 0, income: 0, netWorth: 0, accounts: [], categories: [] };
-  render(<NewBudgetDialog current={{ budget, summary, token: "source:4:1" }} open={vi.fn(async () => {})} close={vi.fn()} />);
+  render(<NewBudgetDialog current={{ budget, freshStart: vi.fn(async () => "fresh-id") }} open={vi.fn(async () => {})} close={vi.fn()} />);
   // With a budget open the dialog keeps its currency and formats.
   expect((screen.getByRole("combobox", { name: "Currency" }) as HTMLInputElement).value).toContain(budget.currency);
   fireEvent.change(screen.getByRole("textbox", { name: "Budget name" }), { target: { value: "Fresh plan" } });

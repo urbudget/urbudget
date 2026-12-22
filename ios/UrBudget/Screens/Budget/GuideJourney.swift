@@ -106,7 +106,7 @@ struct GuideJourneySummary: View {
                 .accessibilityLabel("Hide")
             }
             if let summary {
-                Text(summary).font(.subheadline).foregroundStyle(Color.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(amounts: summary).font(.subheadline).foregroundStyle(Color.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(16)
@@ -160,7 +160,7 @@ struct GuideCheckinSheet: View {
                         }
                     }
                     Section {
-                        Label { Text(fill(checkin.closing)).fixedSize(horizontal: false, vertical: true) } icon: {
+                        Label { Text(amounts: fill(checkin.closing)).fixedSize(horizontal: false, vertical: true) } icon: {
                             Image(systemName: "flag.checkered").foregroundStyle(Color.urPositive)
                         }
                         .font(.subheadline)
@@ -219,7 +219,7 @@ struct GuideCheckinSheet: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(step.title).font(.body.weight(.semibold)).foregroundStyle(step.done ? Color.secondary : Color.primary)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(detail).font(.subheadline).foregroundStyle(Color.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(amounts: detail).font(.subheadline).foregroundStyle(Color.secondary).fixedSize(horizontal: false, vertical: true)
                 if !step.done, step.action != nil || step.other != nil {
                     HStack(spacing: 16) {
                         if let action = step.action {
@@ -246,54 +246,159 @@ struct GuideCheckinSheet: View {
         // The form's tour starts by itself the first time it's opened from here.
         case "add": editing = TransactionEditorRequest(guided: true)
         case "import": flow = .importFile
-        case "categorize": path.append(RegisterTarget(category: NeedsCategory))
+        case "categorize": path.append(.needsCategory(on: Dates.today))
         case "reconcile":
             if let id = step.accountId, let account = store.budget?.row("accounts", id: id) { flow = .reconcile(account) }
         case "cover":
             if let id = step.categoryId { flow = .move(MoveRequest(category: id, direction: "from")) }
+        // The loans' step: money into a loan's category for a minimum it doesn't cover yet.
+        case "fund":
+            if let id = step.categoryId { flow = .move(MoveRequest(category: id, direction: "to")) }
         case "assign": flow = .unassigned
         default: break
         }
     }
 }
 
-/// The weekly check-in's reminder, off unless switched on in Help: a notification on this phone
-/// every Sunday at 18:00 local time, which opens the check-in on Budget. Asking for permission
-/// waits until it's switched on.
+/// The weekly check-in's reminder, off unless switched on in Learn: a notification on this phone
+/// on the day and at the time chosen there (Sunday at 18:00 until then), which opens the check-in on
+/// Budget. It's one repeating request, always under `id`: a change replaces it, never adds a
+/// second. Asking for permission waits until it's switched on. The words are the same every week,
+/// with nothing from the budget in them.
 enum GuideReminder {
     static let id = "guide.weeklyCheckin"
 
-    /// Sundays (the calendar's first weekday, as `DateComponents` numbers them) at 18:00.
-    static var when: DateComponents {
-        var when = DateComponents()
-        when.weekday = 1
-        when.hour = 18
-        when.minute = 0
-        return when
+    /// When it comes, as this phone keeps it (never synced): an ISO weekday, Monday 1 to Sunday 7,
+    /// and a time on the phone's clock.
+    struct Time: Equatable {
+        var weekday: Int
+        var hour: Int
+        var minute: Int
+
+        static let standard = Time(weekday: 7, hour: 18, minute: 0)
+        static let weekdayKey = "guide.reminder.weekday", hourKey = "guide.reminder.hour", minuteKey = "guide.reminder.minute"
+
+        /// Apple's weekday (`DateComponents.weekday`, Sunday 1 to Saturday 7) for an ISO one, and back.
+        static func apple(iso: Int) -> Int { (iso % 7) + 1 }
+        static func iso(apple: Int) -> Int { ((apple + 5) % 7) + 1 }
+
+        /// The time kept on this phone, or Sunday at 18:00 for any part not kept or not valid.
+        static func load(_ defaults: UserDefaults = .standard) -> Time {
+            func number(_ key: String, _ range: ClosedRange<Int>, _ fallback: Int) -> Int {
+                (defaults.object(forKey: key) as? Int).flatMap { range.contains($0) ? $0 : nil } ?? fallback
+            }
+            return Time(weekday: number(weekdayKey, 1...7, standard.weekday), hour: number(hourKey, 0...23, standard.hour),
+                        minute: number(minuteKey, 0...59, standard.minute))
+        }
+
+        func save(_ defaults: UserDefaults = .standard) {
+            defaults.set(weekday, forKey: Self.weekdayKey)
+            defaults.set(hour, forKey: Self.hourKey)
+            defaults.set(minute, forKey: Self.minuteKey)
+        }
+
+        /// What the calendar trigger matches: the weekday as Apple numbers it, the hour and minute.
+        var components: DateComponents {
+            var when = DateComponents()
+            when.weekday = Self.apple(iso: weekday)
+            when.hour = hour
+            when.minute = minute
+            return when
+        }
+
+        /// This time on a day, for the time picker; the day itself doesn't matter.
+        func date(_ calendar: Calendar = .current) -> Date {
+            calendar.date(bySettingHour: hour, minute: minute, second: 0, of: Date()) ?? Date()
+        }
+
+        func with(time date: Date, _ calendar: Calendar = .current) -> Time {
+            Time(weekday: weekday, hour: calendar.component(.hour, from: date), minute: calendar.component(.minute, from: date))
+        }
     }
 
-    static func trigger() -> UNCalendarNotificationTrigger {
-        UNCalendarNotificationTrigger(dateMatching: when, repeats: true)
+    /// The seven ISO weekdays in the order the region's week runs, from `firstWeekday` (Apple's
+    /// numbering, `Calendar.firstWeekday`): Monday first in most of Europe, Sunday first in the US,
+    /// Saturday first in much of the Middle East.
+    static func weekdays(firstWeekday: Int) -> [Int] {
+        (0..<7).map { Time.iso(apple: ((firstWeekday - 1 + $0) % 7) + 1) }
+    }
+
+    static func trigger(_ time: Time = .standard) -> UNCalendarNotificationTrigger {
+        UNCalendarNotificationTrigger(dateMatching: time.components, repeats: true)
+    }
+
+    /// The next time it's planned for after `now`, matched as the calendar trigger matches it: a
+    /// time the clocks skip is the first time after the gap, and a time they repeat comes once.
+    /// iOS decides the delivery itself; this is what the app says to expect.
+    static func next(after now: Date, _ time: Time, calendar: Calendar = .current) -> Date? {
+        calendar.nextDate(after: now, matching: time.components, matchingPolicy: .nextTime, repeatedTimePolicy: .first, direction: .forward)
+    }
+
+    /// Under the reminder's switch: when it comes, the time as this phone writes it (12- or 24-hour).
+    @MainActor static func when(_ time: Time = .load(), calendar: Calendar = .app) -> String {
+        let day = calendar.standaloneWeekdaySymbols[Time.apple(iso: time.weekday) - 1]
+        let clock = time.date(calendar).formatted(Date.FormatStyle(date: .omitted, time: .shortened, calendar: calendar).locale(.app))
+        // An iPad isn't a phone (A6-F56); the phone keeps its words.
+        return UIDevice.current.userInterfaceIdiom == .pad ? String(localized: "Weekly on \(day) at \(clock), on this device.")
+            : String(localized: "Weekly on \(day) at \(clock), on this phone.")
+    }
+
+    /// Whether this phone lets UrBudget notify.
+    enum Permission { case allowed, denied, notAsked }
+
+    static func permission() async -> Permission {
+        switch await UNUserNotificationCenter.current().notificationSettings().authorizationStatus {
+        case .authorized, .provisional, .ephemeral: return .allowed
+        case .denied: return .denied
+        default: return .notAsked
+        }
     }
 
     /// Asks for permission if it hasn't been, and schedules the reminder; false when notifications
     /// aren't allowed.
-    static func turnOn() async -> Bool {
+    static func turnOn(_ time: Time = .load()) async -> Bool {
+        guard (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) == true else { return false }
+        return await schedule(time)
+    }
+
+    /// The one request, for `time`: added under `id`, which replaces the one waiting.
+    @discardableResult
+    static func schedule(_ time: Time) async -> Bool {
         let center = UNUserNotificationCenter.current()
-        guard (try? await center.requestAuthorization(options: [.alert, .sound])) == true else { return false }
         let content = UNMutableNotificationContent()
         content.title = String(localized: "Weekly check-in")
         content.body = String(localized: "A few minutes with your budget: bring in what you spent and give new money its jobs.")
         content.sound = .default
+        // Taken away first too: a request never waits beside another for the check-in.
+        center.removePendingNotificationRequests(withIdentifiers: [id])
         do {
-            try await center.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger()))
+            try await center.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger(time)))
             return true
         } catch {
             return false
         }
     }
 
+    /// Nothing waits; the time chosen is kept for when it's switched on again.
     static func turnOff() {
         UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [id])
+    }
+
+    /// Whether what waits is the one request for `time`.
+    static func matches(_ pending: [UNNotificationRequest], _ time: Time) -> Bool {
+        let ours = pending.filter { $0.identifier == id }
+        guard ours.count == 1, let trigger = ours[0].trigger as? UNCalendarNotificationTrigger else { return false }
+        return trigger.repeats && trigger.dateComponents == time.components
+    }
+
+    /// As the app opens or comes back (after an update, a restore, or leave to notify given in the
+    /// Settings app): switched on with leave to notify, exactly one request waits, for the time
+    /// chosen; switched off, none does.
+    static func ensure(_ defaults: UserDefaults = .standard) async {
+        guard defaults.string(forKey: Guide.reminderKey) == "on" else { return turnOff() }
+        guard await permission() == .allowed else { return }
+        let time = Time.load(defaults)
+        if matches(await UNUserNotificationCenter.current().pendingNotificationRequests(), time) { return }
+        await schedule(time)
     }
 }

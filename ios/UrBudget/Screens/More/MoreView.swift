@@ -69,6 +69,8 @@ struct MoreView: View {
             // The page open, for the assistant beside the app.
             .onChange(of: path) { _, _ in notePlace() }
             .navigationDestination(for: RegisterTarget.self) { TransactionsList(target: $0) }
+            // Search UrBudget's results, from More's field, push here (Requests 57, 70).
+            .searchResults(.more)
             .sheet(item: $sheet) { sheet in
                 switch sheet {
                 case .assistant: AssistantView()
@@ -89,6 +91,7 @@ struct MoreView: View {
 
     private var list: some View {
         AppList {
+            searchSection
             Section {
                 link(.learn, String(localized: "Learn"), String(localized: "Lessons, practice, the weekly check-in and tours"), "graduationcap")
                 link(.schedules, String(localized: "Scheduled"), String(localized: "Bills, income and repeating transactions"), "calendar.badge.clock")
@@ -124,12 +127,15 @@ struct MoreView: View {
             }
         }
         .modifier(MorePageBar(place: route.place, ownButton: route == .schedules || route == .payees))
+        // A result found from this page goes above it (Request 57).
+        .searchResults()
     }
 
     /// More on a phone, as Android's drawer has it: the budget (to switch or manage budgets), the
     /// pages the tabs don't cover and the assistant, the imports, then Settings & data.
     private var phoneList: some View {
         AppList {
+            searchSection
             Section { budgetCard }
             Section {
                 row(.learn, String(localized: "Learn"), String(localized: "Lessons, practice, the weekly check-in and tours"), "graduationcap")
@@ -152,6 +158,18 @@ struct MoreView: View {
         }
         .groupedList()
         .barTitle(Text("More"))
+    }
+
+    /// Search UrBudget's field at the top of More (Request 70), drawn as iOS draws a list's
+    /// search field and in line with the cards under it. A tap opens Search UrBudget; nothing is
+    /// typed here.
+    private var searchSection: some View {
+        Section {
+            SearchUrBudgetField(page: "more")
+                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+        }
     }
 
     /// The budget open: its initials, name and currency; it leads to the budget library.
@@ -329,10 +347,13 @@ enum LaunchRoute {
     /// A JSON backup in the app's Documents folder that an empty library starts on, with no
     /// questions (`-seed budget.json`): a real-sized budget on a device, for profiling.
     static let seed: String? = value(after: "-seed")
+    /// Words an account's register opens searching for (`-open register:savings -registerSearch Reserve`).
+    static let registerSearch: String? = value(after: "-registerSearch")
     #else
     static var tab: AppTab? { nil }
     nonisolated(unsafe) static var open: String? = nil
     nonisolated(unsafe) static var file: String? = nil
+    static var registerSearch: String? { nil }
     #endif
 
     private static func value(after flag: String) -> String? {

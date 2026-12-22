@@ -1,7 +1,7 @@
 //! SMS alerts use bank matching and stable import IDs, but are not proof of settlement.
 use crate::{
     bank_import,
-    domain::{Budget, Cleared, Split},
+    domain::{Budget, Split},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -329,8 +329,7 @@ fn transaction(
         || t.payee.trim().is_empty()
         || t.payee.len() > 500
         || t.memo.len() > 2000
-        || t.currency.len() != 3
-        || !t.currency.bytes().all(|c| c.is_ascii_uppercase())
+        || !crate::domain::currency_code(&t.currency)
         || !written(&t.written_amount)
     {
         return Err(crate::t!("Check the date, payee, currency and written amount."));
@@ -440,6 +439,55 @@ pub struct Review {
     pub index: usize,
     pub account_id: String,
     pub row: bank_import::Row,
+    /// The child category a payee rule gives the reviewed category, to show before the text is
+    /// added (see `rule_label`). Never in the analysis: the person accepts, changes or clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggestion: Option<RuleLabel>,
+    /// The transaction the text surely is, when the budget already has it (see `known`): the
+    /// review files the text as already there instead of asking.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub known: Option<String>,
+}
+/// A payee rule's child category for an item's reviewed category.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RuleLabel {
+    pub rule_id: String,
+    pub category_id: String,
+    pub subcategory_id: String,
+}
+/// The words the bank wrote for who was paid, as payee rules read a bank file's: the text's own
+/// wording when the reading kept it, else the payee read from it.
+fn bank_words<'a>(item: &'a Item, t: &'a Transaction) -> &'a str {
+    item.raw.as_deref().filter(|r| !r.trim().is_empty()).unwrap_or(&t.payee)
+}
+/// The child a payee rule gives the item's reviewed category: only for a purchase to be added
+/// whole (not a transfer, refund or split) under an ordinary category on a budget account, by the
+/// winning rule for the bank's words, when that rule's category is the reviewed one and its child
+/// is active. Nothing is read from the message text, earlier purchases or the assistant.
+pub fn rule_label(b: &Budget, item: &Item) -> Option<RuleLabel> {
+    let t = importable(item)?;
+    let category = t.category_id.as_deref()?;
+    let account = t.account_id.as_deref()?;
+    let purchase = t.kind == "expense" && t.transfer_account_id.is_none() && t.splits.is_empty()
+        && t.amount.as_deref().and_then(|a| cents(a).ok()).is_some_and(|a| a < 0);
+    let lines = crate::subcategories::Lines::new(b);
+    if !purchase || !lines.eligible_at(account, None, Some(category)) {
+        return None;
+    }
+    let rule = crate::workflows::payee_rule(b, bank_words(item, t))?;
+    if rule.get("categoryId").and_then(serde_json::Value::as_str) != Some(category) {
+        return None;
+    }
+    let index = crate::subcategories::Index::new(b);
+    match index.default(&lines, rule) {
+        crate::subcategories::Resolution::Valid(d) if !d.archived => Some(RuleLabel {
+            rule_id: rule.get("id").and_then(serde_json::Value::as_str)?.to_owned(),
+            category_id: category.to_owned(),
+            subcategory_id: d.id.clone(),
+        }),
+        _ => None,
+    }
 }
 fn imported(b: &Budget) -> HashSet<String> {
     b.extra
@@ -452,23 +500,28 @@ fn imported(b: &Budget) -> HashSet<String> {
 }
 fn review_item(b: &Budget, item: &Item) -> Result<bank_import::Row, String> {
     let t = importable(item).ok_or_else(|| crate::t!("Choose the account and amount first."))?;
-    let mut row = bank_import::review(
+    // What it's matched to is judged by the bank's own words, as a bank file's row is.
+    let mut row = bank_import::review_worded(
         b,
         t.account_id.as_deref().unwrap(),
-        vec![bank_import::BankTransaction {
+        vec![(bank_import::BankTransaction {
             fit: item.source_ids.iter().min().unwrap().clone(),
             date: t.date.clone(),
             payee: t.payee.clone(),
             memo: t.memo.clone(),
             amount: cents(t.amount.as_deref().unwrap())?,
             transfer_account_id: t.transfer_account_id.clone(),
-        }],
+        }, Some(bank_words(item, t).to_owned()))],
     )?
     .remove(0);
     row.category_id = t.category_id.clone();
     // The reviewed model/user fields are authoritative. Bank matching must not re-interpret them.
     row.rename = None;
     row.refund_of = None;
+    // Each text is reviewed on its own and decided as add, match or skip: a lender's statement
+    // (read across a whole file) and a schedule's occurrence (its own action) aren't offered here.
+    row.statement_charge = None;
+    row.schedule_link = None;
     Ok(row)
 }
 /// Bank-review rows for the items that are ready; the rest wait for the user's choices.
@@ -483,15 +536,80 @@ pub fn preview(
     for (index, item) in analysis.items.iter().enumerate() {
         if let Some(t) = importable(item) {
             let mut row = review_item(b, item)?;
-            row.duplicate |= item.source_ids.iter().any(|id| imported.contains(id));
+            if !row.duplicate && item.source_ids.iter().any(|id| imported.contains(id)) {
+                row.duplicate = true;
+                (row.suggested_action, row.suggested_match_id, row.match_reason) = ("skip".into(), None, bank_import::reason::KNOWN.into());
+            }
+            let suggestion = rule_label(b, item).filter(|_| !row.duplicate);
             result.push(Review {
                 index,
                 account_id: t.account_id.clone().unwrap(),
                 row,
+                suggestion,
+                known: None,
             });
         }
     }
+    // Each text is reviewed on its own: two suggested the same transaction both wait for a choice.
+    let mut claims: HashMap<String, usize> = HashMap::new();
+    for r in result.iter().filter_map(|r| r.row.suggested_match_id.clone()) {
+        *claims.entry(r).or_default() += 1;
+    }
+    for r in &mut result {
+        if r.row.suggested_match_id.as_ref().is_some_and(|id| claims[id] > 1) {
+            (r.row.suggested_action, r.row.suggested_match_id, r.row.match_reason) = ("review".into(), None, bank_import::reason::SHARED.into());
+        }
+    }
+    known(b, analysis, &imported, &mut result);
     Ok(result)
+}
+
+/// Marks each text for a purchase the budget already has (a bank file brought it in) with the one
+/// transaction the review offers that is surely it, even when that import claimed it or the same
+/// amount recurs on other days (the 8.00 laundry every few days). Surely it is in the text's
+/// account on the same day, or the same transfer entered from its other account (the card payment
+/// entered from the current account); and no text imported into that account already took it,
+/// which would make this a second purchase. A text that waits on a possible duplicate or a
+/// transfer, and two texts sure of the same transaction, still ask.
+fn known(b: &Budget, analysis: &Analysis, imported: &HashSet<String>, result: &mut [Review]) {
+    let asks = |row: &bank_import::Row| {
+        !row.duplicate && !row.possible_duplicate && row.transfer_candidates.is_empty()
+            && match row.suggested_action.as_str() {
+                "review" | "match" => true,
+                "new" | "skip" => false,
+                _ => !row.candidates.is_empty(),
+            }
+    };
+    if !result.iter().any(|r| asks(&r.row)) {
+        return;
+    }
+    let saved: HashMap<&str, &crate::domain::Transaction> = b.transactions.iter().map(|t| (t.id.as_str(), t)).collect();
+    // The bank IDs the import gave the texts taken into each account.
+    let mut taken: HashMap<String, HashSet<String>> = HashMap::new();
+    for r in result.iter_mut().filter(|r| asks(&r.row)) {
+        let Some(text) = importable(&analysis.items[r.index]) else { continue };
+        let account = r.account_id.as_str();
+        let claimed = taken.entry(account.to_owned())
+            .or_insert_with(|| imported.iter().map(|id| bank_import::bank_id(account, &format!("fit:{id}"))).collect());
+        let mut sure = r.row.candidates.iter().filter(|id| saved.get(id.as_str()).is_some_and(|there| {
+            let side = there.account_id == account
+                || text.transfer_account_id.as_deref().is_some_and(|other| there.account_id == other && there.transfer_account_id.as_deref() == Some(account));
+            let ids = there.extra.get("bankImportIds").and_then(serde_json::Value::as_array);
+            side && there.date == text.date && !ids.into_iter().flatten().any(|id| id.as_str().is_some_and(|id| claimed.contains(id)))
+        }));
+        if let (Some(id), None) = (sure.next(), sure.next()) {
+            r.known = Some(id.clone());
+        }
+    }
+    let mut count: HashMap<String, usize> = HashMap::new();
+    for id in result.iter().filter_map(|r| r.known.clone()) {
+        *count.entry(id).or_default() += 1;
+    }
+    for r in result.iter_mut() {
+        if r.known.as_ref().is_some_and(|id| count[id] > 1) {
+            r.known = None;
+        }
+    }
 }
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -499,6 +617,55 @@ pub struct Decision {
     pub index: usize,
     pub action: String,
     pub match_id: Option<String>,
+    /// The decision is what the review suggested, left to it by the person: it's applied only
+    /// while it's still the suggestion (see `bank_import::Row::suggested_action`).
+    #[serde(default)]
+    pub suggested: bool,
+    /// The child category the person reviewed for a text being added. None: no child.
+    #[serde(default)]
+    pub reviewed_subcategory: Option<ReviewedSubcategory>,
+}
+/// A child category chosen in the review: a rule's suggestion taken (`source` "rule", with the
+/// rule), one picked (`"manual"`), or the parent alone on purpose (`"none"`, no child).
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReviewedSubcategory {
+    pub source: String,
+    #[serde(default)]
+    pub rule_id: Option<String>,
+    pub category_id: String,
+    #[serde(default)]
+    pub subcategory_id: Option<String>,
+}
+impl ReviewedSubcategory {
+    fn check(&self) -> Result<(), String> {
+        let shaped = match self.source.as_str() {
+            "rule" => self.rule_id.is_some() && self.subcategory_id.is_some(),
+            "manual" => self.rule_id.is_none() && self.subcategory_id.is_some(),
+            "none" => self.rule_id.is_none() && self.subcategory_id.is_none(),
+            _ => false,
+        };
+        if shaped { Ok(()) } else { Err(crate::t!("Invalid subcategory data.")) }
+    }
+    /// The child to save on the new transaction's line, checked again now: an active child of the
+    /// line's category on a line that can carry one, and for a rule's, still that rule's choice.
+    /// None (the parent alone) when the choice went stale since the review.
+    fn child(&self, b: &Budget, item: &Item, t: &crate::domain::Transaction) -> Option<String> {
+        let [line] = t.splits.as_slice() else { return None };
+        let id = self.subcategory_id.as_deref()?;
+        if line.category_id.as_deref() != Some(self.category_id.as_str()) {
+            return None;
+        }
+        let lines = crate::subcategories::Lines::new(b);
+        let index = crate::subcategories::Index::new(b);
+        let mut chosen = line.clone();
+        crate::subcategories::set_child(&mut chosen, Some(id.to_owned()));
+        let active = matches!(index.line(&lines, t, &chosen), crate::subcategories::Resolution::Valid(d) if !d.archived);
+        let still = self.source != "rule" || rule_label(b, item).is_some_and(|l| {
+            Some(l.rule_id.as_str()) == self.rule_id.as_deref() && l.category_id == self.category_id && l.subcategory_id == id
+        });
+        (active && still).then(|| id.to_owned())
+    }
 }
 
 /// One caller commit/undo step for every account. Never trust model-supplied bank review rows.
@@ -527,8 +694,16 @@ pub fn apply_batch(
         if !matches!(decision.action.as_str(), "new" | "match" | "skip") {
             return Err(crate::t!("Choose add, match or skip."));
         }
+        if let Some(label) = &decision.reviewed_subcategory {
+            label.check()?;
+        }
         if decision.action == "skip" || row.row.duplicate {
             continue;
+        }
+        // A suggestion left to the review is applied only while it's still the suggestion, for the
+        // budget as it was before this batch: a text's twin just added would suggest itself.
+        if decision.suggested && (row.row.suggested_action != decision.action || (decision.action == "match" && row.row.suggested_match_id != decision.match_id)) {
+            return Err(crate::t!("The budget or this change is different from what you reviewed. Review it again."));
         }
         if decision.action == "match"
             && !matches.insert(
@@ -546,7 +721,9 @@ pub fn apply_batch(
         // one of its transactions this could be, seen from the other account (a split's part has
         // no transaction of its own here). One in this account is another transfer of the same
         // money (two placements of one amount on one day), added as well.
-        let current = review_item(&b, &analysis.items[decision.index])?;
+        let mut current = review_item(&b, &analysis.items[decision.index])?;
+        // Checked here against the text's own words; the bank review needn't again.
+        current.suggested_action.clear();
         let other_side = current.candidates.iter().filter(|id| !row.row.candidates.contains(id)).any(|id| {
             b.transactions.iter().find(|t| &t.id == id).map_or(true, |t| t.account_id != row.account_id)
         });
@@ -626,6 +803,16 @@ pub fn apply_batch(
                 if let Some(split) = transaction.splits.first_mut() {
                     split.category_id = Some(category.clone());
                     split.extra.remove("unassigned");
+                    crate::subcategories::set_child(split, None);
+                }
+                // The child the person reviewed, checked against the line as it's saved, with
+                // the rules back in place. One gone stale leaves the parent alone: never another.
+                if let Some(label) = &decision.reviewed_subcategory {
+                    let saved = b.transactions.iter().find(|t| t.id == new_id).expect("new reviewed transaction");
+                    if let Some(child) = label.child(&b, &analysis.items[decision.index], saved) {
+                        let transaction = b.transactions.iter_mut().find(|t| t.id == new_id).expect("new reviewed transaction");
+                        crate::subcategories::set_child(&mut transaction.splits[0], Some(child));
+                    }
                 }
             } else if proposed.unassigned && proposed.transfer_account_id.is_none() {
                 let transaction = b.transactions.iter_mut().find(|t| t.id == new_id).expect("new reviewed transaction");
@@ -655,34 +842,5 @@ pub fn apply(
     account: &str,
     choices: Vec<bank_import::Choice>,
 ) -> Result<Budget, String> {
-    let before: HashMap<_, _> = budget
-        .transactions
-        .iter()
-        .map(|t| (t.id.clone(), t.clone()))
-        .collect();
-    let mut result = bank_import::apply(budget, account, choices)?;
-    for transaction in &mut result.transactions {
-        if let Some(old) = before.get(&transaction.id) {
-            transaction.status = old.status;
-            if transaction.transfer_account_id.is_some() {
-                transaction.transfer_status =
-                    Some(old.transfer_status.unwrap_or(Cleared::Uncleared));
-            }
-            // Matching a leg of a split transfer also must not mark that side cleared.
-            for (part, previous) in transaction.splits.iter_mut().zip(&old.splits) {
-                if let Some(status) = previous.extra.get("transferStatus") {
-                    part.extra.insert("transferStatus".into(), status.clone());
-                } else {
-                    part.extra.remove("transferStatus");
-                }
-            }
-        } else {
-            transaction.status = Cleared::Uncleared;
-            if transaction.transfer_account_id.is_some() {
-                transaction.transfer_status = Some(Cleared::Uncleared);
-            }
-        }
-    }
-    crate::domain::validate(&result)?;
-    Ok(result)
+    bank_import::apply_from(budget, account, choices, bank_import::Source::Alert)
 }

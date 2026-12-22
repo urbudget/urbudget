@@ -5,81 +5,17 @@ use crate::t;
 use crate::{budgets, domain::Budget, library_api, store::Store, Database, Library};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as BASE64, Engine as _};
 use reqwest::Method;
-use serde::{Deserialize, Serialize};
+pub use urbudget_sync_transport::{canonical,Head,Payload,LegacyOrigin};
+use urbudget_sync_transport::{HELD,held_value,string,Mutation};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use urbudget_core::sync_storage::{Binding, RemoteIdentity, UploadIntent};
+use urbudget_core::sync_storage::{Binding, RemoteIdentity, SyncProbe, UploadIntent, Writers, WriterState};
 
 type Result<T> = std::result::Result<T, String>;
 
-/// Recursive key sorting matches the Worker protocol fixture. Integer counters are strings.
-pub fn canonical(value: &Value) -> String {
-    match value {
-        Value::Object(map) => {
-            let sorted: BTreeMap<_, _> = map.iter().collect();
-            format!(
-                "{{{}}}",
-                sorted
-                    .into_iter()
-                    .map(|(k, v)| format!("{}:{}", json!(k), canonical(v)))
-                    .collect::<Vec<_>>()
-                    .join(",")
-            )
-        }
-        Value::Array(items) => format!(
-            "[{}]",
-            items.iter().map(canonical).collect::<Vec<_>>().join(",")
-        ),
-        _ => value.to_string(),
-    }
-}
 fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
-}
-fn string(value: &Value, field: &str) -> Result<String> {
-    value[field]
-        .as_str()
-        .map(str::to_owned)
-        .ok_or_else(|| format!("Sync response is missing {field}."))
-}
-fn now() -> String {
-    chrono::Utc::now().to_rfc3339()
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct Payload {
-    pub format: String,
-    pub sha256: Option<String>,
-    pub length: u64,
-    pub meta: String,
-    pub context: Value,
-}
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct Head {
-    pub budget_id: String,
-    pub incarnation: String,
-    pub version: String,
-    pub key_generation: String,
-    pub state: String,
-    pub payload: Option<Payload>,
-    pub updated_sequence: String,
-    pub updated_at: String,
-    pub deleted_at: Option<String>,
-    pub retained_until: Option<String>,
-    pub device: String,
-    /// On a head the account's move to protocol 2 seeded: where it started. Absent from a
-    /// Worker older than this field.
-    #[serde(default)]
-    pub legacy: Option<LegacyOrigin>,
-}
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct LegacyOrigin {
-    pub incarnation: String,
-    pub revision: String,
 }
 /// The latest v1 revision this head's incarnation can continue, when that can be shown: the head
 /// still has the incarnation the move to protocol 2 gave it, however often it has been rewritten
@@ -99,19 +35,11 @@ fn legacy_revision(head: &Head) -> Option<u64> {
     }
 }
 
-pub(super) struct Transport<'a> {
+pub(super) struct Auth<'a> {
     cloud: &'a Cloud,
     session: Session,
-    installation: String,
 }
-impl<'a> Transport<'a> {
-    pub(super) fn new(cloud: &'a Cloud, installation: String) -> Result<Self> {
-        Ok(Self {
-            cloud,
-            session: cloud.session().map_err(String::from)?,
-            installation,
-        })
-    }
+impl urbudget_sync_transport::Authentication for Auth<'_> {
     fn request(&self, method: Method, path: &str) -> Result<reqwest::RequestBuilder> {
         self.cloud
             .for_session(
@@ -120,101 +48,44 @@ impl<'a> Transport<'a> {
                     .client
                     .request(method, format!("{}/api/v2/sync{path}", super::site())),
             )
-            .map(|r| r.header("X-Sync-Installation", &self.installation))
             .map_err(String::from)
     }
-    async fn response(&self, request: reqwest::RequestBuilder) -> Result<reqwest::Response> {
-        let response = request
-            .send()
-            .await
-            .map_err(|_| "OFFLINE: Sync will retry when a connection is available.".to_owned())?;
+    fn check(&self) -> Result<()> {
         self.cloud
             .check_session(&self.session)
-            .map_err(String::from)?;
-        if response.status().is_success() {
-            return Ok(response);
-        }
+            .map_err(String::from)
+    }
+    async fn failure(&self, response: reqwest::Response) -> String {
         let not_found = response.status() == reqwest::StatusCode::NOT_FOUND;
         let mut error = super::failure(response).await;
-        if not_found && error.code == "error" { error.code = "not_found".into(); }
+        if not_found && error.code == "error" {
+            error.code = "not_found".into();
+        }
         if error.status == 401 {
             self.cloud.forget_session(&self.session);
         }
-        Err(format!("{}: {}", error.code, error.message))
-    }
-    pub(super) async fn json(&self, method: Method, path: &str, body: Option<Value>) -> Result<Value> {
-        let mut request = self.request(method, path)?;
-        if let Some(body) = body {
-            request = request.json(&body);
-        }
-        let value = self
-            .response(request)
-            .await?
-            .json()
-            .await
-            .map_err(|e| format!("Unreadable sync response: {e}"))?;
-        self.cloud
-            .check_session(&self.session)
-            .map_err(String::from)?;
-        Ok(value)
-    }
-    fn scoped(
-        &self,
-        method: Method,
-        path: &str,
-        bootstrap: &Value,
-    ) -> Result<reqwest::RequestBuilder> {
-        Ok(self
-            .request(method, path)?
-            .header("X-Sync-Generation", string(bootstrap, "keyGeneration")?)
-            .header("X-Sync-Epoch", string(bootstrap, "catalogEpoch")?))
-    }
-    /// `held`: this device has the account's key, said to the server with each catalog request
-    /// ([`HELD`]).
-    async fn catalog(&self, bootstrap: &Value, held: bool) -> Result<Value> {
-        self.response(self.scoped(Method::GET, "/catalog/snapshot", bootstrap)?.header(HELD, held_value(held)))
-            .await?
-            .json()
-            .await
-            .map_err(|e| e.to_string())
-    }
-    async fn download(&self, bootstrap: &Value, head: &Head) -> Result<Vec<u8>> {
-        let request = self
-            .scoped(
-                Method::GET,
-                &format!("/budgets/{}/content", head.budget_id),
-                bootstrap,
-            )?
-            .query(&[
-                ("incarnation", &head.incarnation),
-                ("version", &head.version),
-            ]);
-        let response = self.response(request).await?;
-        let described = response
-            .headers()
-            .get("X-Sync-Payload")
-            .and_then(|v| v.to_str().ok())
-            .ok_or("The server did not identify its encrypted payload.")?;
-        let descriptor: Payload = serde_json::from_str(described).map_err(|e| e.to_string())?;
-        if head.payload.as_ref() != Some(&descriptor) {
-            return Err("The encrypted content changed during download; retry sync.".into());
-        }
-        if response
-            .content_length()
-            .is_some_and(|n| n > 50 * 1024 * 1024)
-        {
-            return Err("The sync payload exceeds the download limit.".into());
-        }
-        let bytes = response.bytes().await.map_err(|e| e.to_string())?.to_vec();
-        self.cloud
-            .check_session(&self.session)
-            .map_err(String::from)?;
-        if bytes.len() > 50 * 1024 * 1024 {
-            return Err("The sync payload exceeds the download limit.".into());
-        }
-        Ok(bytes)
+        format!("{}: {}", error.code, error.message)
     }
 }
+
+pub(super) struct Transport<'a>(urbudget_sync_transport::Client<Auth<'a>>);
+impl<'a> std::ops::Deref for Transport<'a> {
+    type Target = urbudget_sync_transport::Client<Auth<'a>>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl<'a> Transport<'a> {
+    pub(super) fn new(cloud: &'a Cloud, installation: String) -> Result<Self> {
+        let session = cloud.session().map_err(String::from)?;
+        Ok(Self(urbudget_sync_transport::Client {
+            auth: Auth { cloud, session },
+            installation,
+        }))
+    }
+}
+
+mod read;
 
 fn key_service(account: &str, generation: &str) -> String {
     super::service(&format!("com.urbudget.sync-v2.{account}.{generation}"))
@@ -361,35 +232,24 @@ pub(super) fn save_recovery(library: &Library, account: &str, recovery: &Value) 
     library.set_account_state(account, &state)
 }
 
-pub fn is_active(cloud: &Cloud, library: &Library) -> bool {
-    cloud
-        .selected_account()
-        .and_then(|id| library.lock().account_state(&id).ok())
-        .is_some_and(|s| s["protocol"] == 2)
-}
-pub fn unlocked(cloud: &Cloud) -> Option<bool> {
-    let library = budgets::Budgets::load(&cloud.data_dir).ok()?;
-    unlocked_catalog(cloud, &library)
-}
-pub(super) fn unlocked_catalog(cloud: &Cloud, library: &budgets::Budgets) -> Option<bool> {
-    let account = cloud.selected_account()?;
-    let state = library.account_state(&account).ok()?;
-    if state["protocol"] != 2 {
-        return None;
-    }
-    Some(
-        state["bootstrap"]["keyGeneration"]
-            .as_str()
-            .is_some_and(|g| read_key(cloud, &account, g).is_some()),
-    )
+pub(super) fn is_active(cloud: &Cloud, library: &Library) -> Result<bool> {
+    let Some(account) = cloud.selected_account() else { return Ok(false) };
+    Ok(library.lock().account_state(&account)?["protocol"] == 2)
 }
 /// Status describes persisted work now, rather than the last successful HTTP attempt.
 pub(super) fn decorate_status(cloud: &Cloud, catalog: &budgets::Budgets, status: &mut super::sync::Status) {
+    describe(cloud, catalog, status);
+    // What waits to be delivered keeps its error with its code, and the last pass may have spoken
+    // another language.
+    status.last = status.last.take().map(super::sync::Report::told);
+}
+fn describe(cloud: &Cloud, catalog: &budgets::Budgets, status: &mut super::sync::Status) {
     let Some(account) = cloud.selected_account() else {
         return;
     };
-    let Ok(state) = catalog.account_state(&account) else {
-        return;
+    let state = match catalog.account_state(&account) {
+        Ok(state) => state,
+        Err(error) => { status.last = Some(super::sync::Report::new("error", Some(error))); return; }
     };
     if cloud.token().is_some() {
         status.secret = secret_kind(&state["bootstrap"]);
@@ -401,29 +261,29 @@ pub(super) fn decorate_status(cloud: &Cloud, catalog: &budgets::Budgets, status:
             upgrade_status(&state, cloud.token().is_some(), || cloud.sync.key());
         return;
     }
+    status.unlocked = cloud.token().is_some() && state["bootstrap"]["keyGeneration"]
+        .as_str()
+        .is_some_and(|generation| read_key(cloud, &account, generation).is_some());
     status.protocol = 2;
     status.enabled = state["enabled"] == true;
     status.reset_elsewhere = !status.unlocked && cloud.token().is_some() && state[RESET_ELSEWHERE] == true;
-    let Ok(entries) = catalog.try_list_all() else {
-        return;
+    let entries = match catalog.try_list_all() {
+        Ok(entries) => entries,
+        Err(error) => { status.last = Some(super::sync::Report::new("error", Some(error))); return; }
     };
-    let mut last = status.last.clone().unwrap_or(super::sync::Report {
-        at: now(),
-        state: "ok",
-        message: None,
-        budgets: vec![],
-        open_changed: false,
-        changed_budgets: None,
-        library_version: None,
-    });
+    let mut last = status.last.clone().unwrap_or_else(|| super::sync::Report::new("ok", None));
     let mut rows = Vec::with_capacity(entries.len());
+    let throttled = state["blockedDelivery"]["message"].as_str().is_some_and(rate_limited);
     for entry in entries {
         let prior = last.budgets.iter().find(|r| r.id == entry.id).cloned();
         let blocked = state["blockedDelivery"]["localBudgetId"].as_str() == Some(entry.id.as_str());
-        let phase = if blocked || entry.status == "error" {
+        let phase = if blocked && throttled {
+            "queued"
+        } else if blocked || entry.status == "error" {
             "error"
-        } else if entry.status == "deletion_conflict" {
-            "deletion_conflict"
+        } else if entry.lifecycle == "trashed" && entry.status == "waiting" {
+            // An interrupted cancellation from this or a pre-upgrade pass.
+            "queued"
         } else if entry.lifecycle == "recovery" {
             "recovery"
         } else if entry.lifecycle == "trashed" {
@@ -447,11 +307,9 @@ pub(super) fn decorate_status(cloud: &Cloud, catalog: &budgets::Budgets, status:
         } else if state["enabled"] != true {
             "paused"
         } else if entry.pending {
-            match prior.as_ref().map(|r| r.state) {
-                Some("conflict") => "conflict",
-                Some("error") => "error",
-                Some("subscription_required") => "subscription_required",
-                Some("waiting") => "waiting",
+            match entry.status.as_str() {
+                "subscription_required" => "subscription_required",
+                "waiting" => "waiting",
                 _ => "queued",
             }
         } else if entry.availability == "remote" {
@@ -469,12 +327,7 @@ pub(super) fn decorate_status(cloud: &Cloud, catalog: &budgets::Budgets, status:
         row.name = entry.name;
         rows.push(row);
     }
-    if rows.iter().any(|r| {
-        matches!(
-            r.state,
-            "conflict" | "error" | "recovery" | "subscription_required" | "deletion_conflict"
-        )
-    }) {
+    if rows.iter().any(|r| matches!(r.state, "error" | "recovery" | "subscription_required")) {
         last.state = "attention";
     } else if rows
         .iter()
@@ -488,7 +341,7 @@ pub(super) fn decorate_status(cloud: &Cloud, catalog: &budgets::Budgets, status:
             "locked"
         };
     }
-    if state["blockedDelivery"].is_object() {
+    if state["blockedDelivery"].is_object() && !throttled {
         last.state = "attention";
         last.message = state["blockedDelivery"]["message"].as_str().map(str::to_owned);
     }
@@ -519,16 +372,36 @@ fn check_upload_size(length: usize) -> Result<()> {
         Err("PAYLOAD_TOO_LARGE: This budget exceeds the 50 MiB sync limit. Your edits are saved on this device; reduce the budget before syncing it.".into())
     } else { Ok(()) }
 }
-fn seal(key: &crypto::Key, context: &Value, budget: &Budget) -> Result<(Vec<u8>, Payload)> {
+mod publish;
+mod conversion;
+
+#[cfg(test)]
+fn seal(
+    key: &crypto::Key,
+    context: &Value,
+    budget: &Budget,
+    parent: Option<&Budget>,
+) -> Result<(Vec<u8>, Payload)> {
+    seal_edits(key, context, budget, parent, None)
+}
+#[cfg(test)]
+fn seal_edits(
+    key: &crypto::Key,
+    context: &Value,
+    budget: &Budget,
+    parent: Option<&Budget>,
+    authored: Option<&Value>,
+) -> Result<(Vec<u8>, Payload)> {
     let mut light = budget.clone();
     for field in crate::store::HEAVY_EXTRAS {
         light.extra.remove(*field);
     }
-    let plain = crypto::compress(
-        &serde_json::to_vec(&json!({"format":2,"app":env!("CARGO_PKG_VERSION"),"budget":light}))
-            .map_err(|e| e.to_string())?,
-    )?;
-    let bytes = crypto::seal(key, &aad(context, false), &plain)?;
+    let plain=super::sync::encode_budget(2,&light,parent,authored)?;
+    seal_page(key, context, budget, &plain)
+}
+
+fn seal_page(key:&crypto::Key,context:&Value,budget:&Budget,plain:&[u8])->Result<(Vec<u8>,Payload)> {
+    let bytes = crypto::seal(key, &aad(context, false), plain)?;
     check_upload_size(bytes.len())?;
     let meta = BASE64.encode(crypto::seal(
         key,
@@ -545,7 +418,8 @@ fn seal(key: &crypto::Key, context: &Value, budget: &Budget) -> Result<(Vec<u8>,
     };
     Ok((bytes, payload))
 }
-fn decrypt(key: &crypto::Key, account: &str, head: &Head, bytes: &[u8]) -> Result<Budget> {
+
+fn open_page(key: &crypto::Key, account: &str, head: &Head, bytes: &[u8]) -> Result<Value> {
     let payload = head
         .payload
         .as_ref()
@@ -577,32 +451,85 @@ fn decrypt(key: &crypto::Key, account: &str, head: &Head, bytes: &[u8]) -> Resul
     } else {
         return Err("UPDATE_REQUIRED: This budget uses a newer encrypted format.".into());
     };
-    let envelope: Value =
-        serde_json::from_slice(&crypto::decompress(&plain)?).map_err(|e| e.to_string())?;
-    if envelope["format"].as_u64().unwrap_or(u64::MAX) > 2
+    serde_json::from_slice(&crypto::decompress(&plain)?).map_err(|e| e.to_string())
+}
+
+fn decrypt(key: &crypto::Key, account: &str, head: &Head, bytes: &[u8]) -> Result<(Budget, Value)> {
+    decode_checkpoint(head,open_page(key, account, head, bytes)?)
+}
+
+fn decode_checkpoint(head:&Head, mut envelope:Value) -> Result<(Budget,Value)> {
+    let writer = head.payload.as_ref().and_then(|p| p.context.get("writer"));
+    let supported = match writer {
+        Some(w) if w == "effects-base-1" => envelope["format"] == 10 && envelope["writers"].is_object(),
+        Some(w) if w == "actions-base-1" => envelope["format"] == 6
+            || (matches!(envelope["format"].as_u64(),Some(7..=9)) && envelope["writers"].is_object()),
+        Some(w) if w == "ordered-1" => envelope["format"] == super::sync::ORDERED_FORMAT,
+        Some(_) => false,
+        None => envelope["format"]
+            .as_u64()
+            .is_some_and(|v| v < super::sync::ORDERED_FORMAT as u64),
+    };
+    if !supported
         || envelope["budget"]["schemaVersion"].as_u64().unwrap_or(0)
-            > crate::domain::SCHEMA_VERSION as u64
+            > crate::format::MAX_BUDGET_SCHEMA as u64
     {
         return Err("UPDATE_REQUIRED: Update UrBudget to open this budget.".into());
     }
     let budget: Budget =
-        serde_json::from_value(envelope["budget"].clone()).map_err(|e| e.to_string())?;
+        serde_json::from_value(envelope["budget"].take()).map_err(|e| e.to_string())?;
     crate::domain::validate(&budget)?;
-    Ok(budget)
+    crate::format::check_checkpoint(&budget, envelope["format"].as_u64().unwrap_or_default())?;
+    Ok((
+        budget,
+        envelope
+            .get_mut("writers")
+            .map(Value::take)
+            .unwrap_or_default(),
+    ))
+}
+
+/// `decrypt` of a library budget's cloud copy. One only a newer UrBudget reads is remembered for
+/// the budget, which keeps the copy on this device as it is, across restarts (plan 5.4); one this
+/// build reads again lets the budget be edited again.
+#[cfg(test)]
+fn decrypt_entry(library: &Library, entry: &budgets::Listing, key: &crypto::Key, account: &str, head: &Head, bytes: &[u8]) -> Result<(Budget, Value)> {
+    match decrypt(key, account, head, bytes) {
+        Ok(budget) => {
+            forget_newer_cloud_copy(library, &entry.id)?;
+            Ok(budget)
+        }
+        Err(error) => {
+            if crate::format::is_update_required(&error) {
+                library.lock().set_update_required(&entry.id, true)?;
+            }
+            Err(error)
+        }
+    }
+}
+/// This build reads the budget's cloud copy: a mark that a newer UrBudget made it goes.
+fn forget_newer_cloud_copy(library: &Library, id: &str) -> Result<()> {
+    let mut catalog = library.lock();
+    if catalog.cloud_update_required(id)? {
+        catalog.set_update_required(id, false)?;
+    }
+    Ok(())
 }
 
 /// Probe before registering: legacy clients have no accountId and old Workers have no v2 routes.
-/// A known v2 account must never silently fall back to the legacy publication engine.
+/// `None` only for a device not known to be on protocol 2, when the server has no v2 routes or
+/// can't be reached; a known v2 account gets the error. Nothing falls back to protocol 1, whose
+/// client is gone: callers say why nothing synced (`sync::not_on_v2`).
 pub(super) async fn probe_bootstrap(cloud: &Cloud, library: &Library) -> Result<Option<(String, Value)>> {
     let transport = Transport::new(cloud, String::new())?;
     let bootstrap = match transport.json(Method::GET, "/bootstrap", None).await {
         Ok(value) => value,
-        Err(error) if !is_active(cloud, library)
+        Err(error) if !is_active(cloud, library)?
             && (error.starts_with("not_found:") || error.starts_with("OFFLINE:")) => return Ok(None),
         Err(error) => return Err(error),
     };
     let account = string(&bootstrap, "accountId")?;
-    cloud.backfill_account_id(&transport.session, &account)?;
+    cloud.backfill_account_id(&transport.auth.session, &account)?;
     let prior = library.lock().ensure_account(&account)?;
     if prior["protocol"] == 2 && bootstrap["protocol"] != 2 {
         return Err("The server returned an older account protocol. Sync is paused to protect this account's data.".into());
@@ -664,7 +591,7 @@ fn installation_replaced(error: &str) -> bool {
 /// identity through the checks every device's changes pass: the server's version and
 /// incarnation comparison, the merge against this copy's last synced base, a deletion's
 /// reviewed version. Returns false, changing nothing, when the slot has an answer to complete.
-fn replace_installation(transport: &Transport<'_>, db: Option<&Database>, library: &Library, account: &str) -> Result<bool> {
+fn replace_installation(transport: &Transport<'_>, db: &Database, library: &Library, account: &str) -> Result<bool> {
     let Some(slot) = library.lock().pending_delivery(account)? else { return Ok(false); };
     if slot.receipt.is_some() {
         return Ok(false);
@@ -677,10 +604,7 @@ fn replace_installation(transport: &Transport<'_>, db: Option<&Database>, librar
         let settle = |store: &mut Store| store.acknowledge_upload(&slot.operation_id, &slot.digest, None, &receipt);
         let path = library.lock().database(local)?;
         if path.exists() {
-            match db {
-                Some(db) => library_api::with_store(db, library, local, settle)?,
-                None => settle(&mut Store::open_budget(&path, local)?)?,
-            }
+            library_api::with_store(db, library, local, settle)?;
         }
     }
     library.lock().replace_installation(account, &slot)?;
@@ -688,9 +612,9 @@ fn replace_installation(transport: &Transport<'_>, db: Option<&Database>, librar
         // A passphrase change that was never answered: its key was only for that request.
         let pending = format!("pending-{}", slot.operation_id);
         let _ = super::vault::delete(&key_service(account, &pending));
-        transport.cloud.v2_keys.lock().unwrap_or_else(|e| e.into_inner()).remove(&(account.into(), pending));
+        transport.auth.cloud.v2_keys.lock().unwrap_or_else(|e| e.into_inner()).remove(&(account.into(), pending));
     }
-    if let (Some(local), Some(db)) = (slot.local_budget_id.as_deref(), db) {
+    if let Some(local) = slot.local_budget_id.as_deref() {
         let _ = library_api::with_store(db, library, local, |s| s.forget_completed_upload(&slot.operation_id));
     }
     Ok(true)
@@ -698,8 +622,13 @@ fn replace_installation(transport: &Transport<'_>, db: Option<&Database>, librar
 
 /// Recover the one global delivery slot before making any other mutation. The operation's
 /// body and ciphertext are read from durable storage, never re-encrypted on a retry.
-async fn deliver(transport: &Transport<'_>, db: Option<&Database>, library: &Library, account: &str) -> Result<Option<Value>> {
-    let mut result = deliver_inner(transport, db, library, account).await;
+async fn deliver(transport: &Transport<'_>, db: &Database, library: &Library, account: &str) -> Result<Option<Value>> {
+    resolve_delivery(transport, db, library, account, false).await
+}
+
+// Reset must be able to close an old slot without unlocking or resending it.
+async fn resolve_delivery(transport: &Transport<'_>, db: &Database, library: &Library, account: &str, resetting: bool) -> Result<Option<Value>> {
+    let mut result = deliver_inner(transport, db, library, account, resetting).await;
     if result.as_ref().is_err_and(|error| matches!(error.split(':').next(), Some("stale_sequence" | "sequence_reused"))) {
         // If the slot can't be let go of safely, the server's own error stands.
         if replace_installation(transport, db, library, account).unwrap_or(false) {
@@ -709,7 +638,7 @@ async fn deliver(transport: &Transport<'_>, db: Option<&Database>, library: &Lib
     let mut catalog = library.lock();
     let mut state = catalog.account_state(account)?;
     match &result {
-        Ok(_) => { if let Some(object) = state.as_object_mut() { object.remove("blockedDelivery"); } }
+        Ok(_) => { if let Some(object) = state.as_object_mut() { object.remove("blockedDelivery"); object.remove("receiptProbe"); } }
         Err(message) => {
             if let Some(slot) = catalog.pending_delivery(account)? {
                 state["blockedDelivery"] = json!({"sequence":slot.sequence,"operationId":slot.operation_id,
@@ -721,37 +650,122 @@ async fn deliver(transport: &Transport<'_>, db: Option<&Database>, library: &Lib
     result
 }
 
+fn rate_limited(error: &str) -> bool {
+    error.starts_with("rate_limited:")
+}
+
+fn prepare_backoff(bootstrap: &Value) -> Option<&str> {
+    bootstrap["prepareRetryAt"].as_str().filter(|until| {
+        chrono::DateTime::parse_from_rfc3339(until).is_ok_and(|at| at > chrono::Utc::now())
+    })
+}
+
+// A prepare limit only fences new writes. A lost commit reply can be settled
+// through the read endpoint, even while locked. Bound checks for the same
+// uncertain outcome across notifications, failed requests and restarts.
+async fn receipt_during_backoff(
+    transport: &Transport<'_>,
+    library: &Library,
+    slot: &budgets::DeliverySlot,
+    until: &str,
+) -> Result<Value> {
+    let limited = || format!("rate_limited: Saved changes will retry after {until}.");
+    {
+        let mut catalog = library.lock();
+        let mut state = catalog.account_state(&slot.account_id)?;
+        let probe = &state["receiptProbe"];
+        let now = chrono::Utc::now().timestamp();
+        if probe["operationId"] == slot.operation_id && probe["window"] == until
+            && probe["at"].as_i64().is_some_and(|at| (0..30).contains(&now.saturating_sub(at)))
+        {
+            return Err(limited());
+        }
+        state["receiptProbe"] = json!({"operationId":slot.operation_id,"window":until,"at":now});
+        catalog.set_account_state(&slot.account_id, &state)?;
+    }
+    installation_receipt(transport, slot).await?.ok_or_else(limited)
+}
+
+// A read can settle a lost commit even while new content is disabled.
+// Never call prepare, send a blob or retry a commit to find out.
+async fn installation_receipt(transport: &Transport<'_>, slot: &budgets::DeliverySlot) -> Result<Option<Value>> {
+    let status = transport.json(Method::GET,
+        &format!("/installations/{}/receipt", transport.installation), None).await?;
+    if status["installationId"] != slot.installation_id {
+        return Err("The sync receipt belongs to another installation.".into());
+    }
+    if status["lastSequence"] != slot.sequence || !status["receipt"].is_object() {
+        return Ok(None);
+    }
+    // The normal delivery path verifies the complete receipt before writing anything.
+    Ok(Some(json!({"state":"terminal","receipt":status["receipt"]})))
+}
+
+/// Sync decisions for budget content. Lifecycle metadata and receipt reads
+/// remain possible while the device is paused. The operation lock serializes
+/// changes to the device preference with the pass that uses this policy.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ContentAccess { Paused, Locked, ReadOnly, Publish }
+
+impl ContentAccess {
+    fn for_account(state: &Value, bootstrap: &Value, unlocked: bool) -> Self {
+        if state["enabled"] != true { Self::Paused }
+        else if !unlocked { Self::Locked }
+        else if bootstrap["entitlement"]["active"] != true { Self::ReadOnly }
+        else { Self::Publish }
+    }
+
+    fn hold(self) -> Option<&'static str> {
+        match self {
+            Self::Paused => Some("paused"),
+            Self::Locked => Some("locked"),
+            Self::ReadOnly => Some("subscription_required"),
+            Self::Publish => None,
+        }
+    }
+}
+
 async fn deliver_inner(
     transport: &Transport<'_>,
-    db: Option<&Database>,
+    db: &Database,
     library: &Library,
     account: &str,
+    resetting: bool,
 ) -> Result<Option<Value>> {
     let Some(slot) = library.lock().pending_delivery(account)? else {
         return Ok(None);
     };
-    if slot.installation_id != transport.installation {
+    if slot.account_id != account || slot.installation_id != transport.installation {
         return Err("The pending upload belongs to another installation. Preserve this library for recovery.".into());
     }
+    let mutation=Mutation {
+        sequence:&slot.sequence, digest:&slot.digest, payload:&slot.payload,
+        manifest:&slot.manifest,operation_id:&slot.operation_id,
+    };
     let receipt = if let Some(receipt) = slot.receipt.clone() {
         receipt
     } else {
-        let (obsolete, removed) = {
+        let (obsolete, removed, held, blocked) = {
             let catalog = library.lock();
             let state = catalog.account_state(account)?;
-            let obsolete = matches!(
-                slot.manifest["kind"].as_str(),
-                Some("create" | "update" | "restore")
-            ) && state["bootstrap"]["protocol"] == 2
+            let content = matches!(slot.manifest["kind"].as_str(),
+                Some("create" | "update" | "restore" | "convertLegacy"));
+            let obsolete = content && state["bootstrap"]["protocol"] == 2
                 && (state["bootstrap"]["keyGeneration"] != slot.manifest["keyGeneration"]
                     || state["bootstrap"]["catalogEpoch"] != slot.manifest["catalogEpoch"]);
-            let removed = slot.local_budget_id.as_deref().is_some_and(|id| {
-                catalog
-                    .list_all()
-                    .iter()
-                    .any(|e| e.id == id && e.lifecycle != "active")
-            });
-            (obsolete, removed)
+            let removed = match slot.local_budget_id.as_deref() {
+                Some(id) => catalog.lifecycle(id)?.as_deref() != Some("active"),
+                None => false,
+            };
+            // Every content send, including a retry of already encrypted bytes,
+            // needs the currently selected account and its current key. Receipt
+            // lookup and cancellation never authorize a new content commit.
+            let bootstrap = &state["bootstrap"];
+            let cloud = transport.auth.cloud;
+            let held = content && (cloud.selected_account().as_deref() != Some(account)
+                || bootstrap["accountId"] != account
+                || ContentAccess::for_account(&state, bootstrap, held_key(cloud, account, bootstrap).is_some()) != ContentAccess::Publish);
+            (obsolete || (resetting && content), removed, held, prepare_backoff(bootstrap).map(str::to_owned))
         };
         let prepared = if obsolete || removed {
             transport
@@ -761,62 +775,22 @@ async fn deliver_inner(
                     Some(json!({"digest":slot.digest,"manifest":slot.manifest})),
                 )
                 .await?
+        } else if held {
+            let Some(terminal) = installation_receipt(transport, &slot).await? else {
+                // A prepared write keeps its original sequence until re-enabled.
+                return Ok(None);
+            };
+            terminal
+        } else if let Some(until) = blocked.as_deref() {
+            receipt_during_backoff(transport, library, &slot, until).await?
         } else {
-            let mut response = transport.json(Method::POST, &format!("/mutations/{}/prepare", slot.sequence), Some(slot.manifest.clone())).await;
-            if response.as_ref().is_err_and(|e| e.starts_with("installation_required:")) {
-                transport.json(Method::POST, "/installations", Some(json!({"installationId":transport.installation,"device":super::device_name()}))).await?;
-                response = transport.json(Method::POST, &format!("/mutations/{}/prepare", slot.sequence), Some(slot.manifest.clone())).await;
-            }
-            match response {
-                Err(error) if matches!(error.split(':').next(), Some("invalid_manifest" | "too_large" | "invalid_body")) => {
-                    // A server-authenticated cancellation, never a guessed sequence advance.
-                    // The invalid immutable candidate is discarded; saved edits remain dirty.
-                    transport.json(Method::POST, &format!("/mutations/{}/cancel", slot.sequence),
-                        Some(json!({"digest":slot.digest,"manifest":slot.manifest}))).await?
-                }
-                other => other?,
-            }
+            transport.prepare(&mutation, &super::device_name()).await?
         };
-        if prepared["state"] == "terminal" {
-            prepared["receipt"].clone()
-        } else {
-            if prepared["digest"] != slot.digest || prepared["sequence"] != slot.sequence {
-                return Err("The server prepared a different sync operation.".into());
-            }
-            if slot.manifest.get("payload").is_some() && prepared["blobReady"] != true {
-                let request = transport
-                    .request(Method::PUT, &format!("/mutations/{}/blob", slot.sequence))?
-                    .header("X-Sync-Digest", &slot.digest)
-                    .header("Content-Type", "application/octet-stream")
-                    .body(slot.payload.clone());
-                transport.response(request).await?;
-            }
-            let terminal = transport
-                .json(
-                    Method::POST,
-                    &format!("/mutations/{}/commit", slot.sequence),
-                    Some(json!({"digest":slot.digest})),
-                )
-                .await?;
-            if terminal["state"] != "terminal" {
-                return Err("Sync has not confirmed this operation yet.".into());
-            }
-            terminal["receipt"].clone()
-        }
+        transport.finish(&mutation,&prepared).await?
     };
-    if receipt["sequence"] != slot.sequence
-        || receipt["digest"] != slot.digest
-        || receipt["operationId"] != slot.operation_id
-        || receipt["accountId"] != account
-        || receipt["kind"] != slot.manifest["kind"]
-        || !matches!(
-            receipt["outcome"].as_str(),
-            Some("accepted" | "rejected" | "cancelled" | "expired")
-        )
-    {
-        return Err(
-            "The sync receipt does not match this installation's pending operation.".into(),
-        );
+    mutation.verify(account,&receipt)?;
+    if receipt["outcome"] == "accepted" {
+        Store::verify_edit_receipts(&slot.manifest, &receipt)?;
     }
     library
         .lock()
@@ -835,17 +809,8 @@ async fn deliver_inner(
                 &receipt,
             )
         };
-        if let Some(db) = db {
-            library_api::with_store(db, library, local, acknowledge)?;
-        } else {
-            let library = library.lock();
-            let path = library.database(local)?;
-            if !path.exists() {
-                return Err("The pending upload's local budget is missing. Preserve this delivery slot for recovery.".into());
-            }
-            let mut store = Store::open_budget(&path, local)?;
-            acknowledge(&mut store)?;
-        }
+        // A second connection would advance data_version behind the open editor.
+        library_api::with_store(db, library, local, acknowledge)?;
     }
     if receipt["outcome"] == "accepted"
         && matches!(
@@ -856,20 +821,25 @@ async fn deliver_inner(
         let generation = string(&receipt, "keyGeneration")?;
         if receipt["kind"] != "migrateProtocol" {
             let key = read_key(
-                transport.cloud,
+                transport.auth.cloud,
                 account,
                 &format!("pending-{}", slot.operation_id),
             )
             .ok_or("Unlock the pending passphrase change before completing sync.")?;
-            store_key(transport.cloud, account, &generation, key)?;
+            store_key(transport.auth.cloud, account, &generation, key)?;
             if receipt["kind"] == "keyReset" {
+                if slot.manifest["expectedProtocol"] == 1 {
+                    // The accepted reset already invalidated the old generation.
+                    // Redundant local key cleanup must never trigger another reset.
+                    let _ = transport.auth.cloud.sync.forget();
+                }
                 if let Some(old) = slot.manifest["keyGeneration"]
                     .as_str()
                     .filter(|old| *old != generation)
                 {
                     super::vault::delete(&key_service(account, old))?;
                     transport
-                        .cloud
+                        .auth.cloud
                         .v2_keys
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
@@ -929,18 +899,16 @@ async fn deliver_inner(
             &format!("pending-{}", slot.operation_id),
         ));
         transport
-            .cloud
+            .auth.cloud
             .v2_keys
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(&(account.into(), format!("pending-{}", slot.operation_id)));
     }
     if let Some(local) = slot.local_budget_id.as_deref() {
-        if let Some(db) = db {
-            library_api::with_store(db, library, local, |s| {
-                s.forget_completed_upload(&slot.operation_id)
-            })?;
-        }
+        library_api::with_store(db, library, local, |s| {
+            s.forget_completed_upload(&slot.operation_id)
+        })?;
     }
     Ok(Some(receipt))
 }
@@ -969,9 +937,7 @@ fn completed_reset_retry(
         return Ok(None);
     }
     if !pending_key_verified {
-        return Err(
-            "Verify the passphrase used for the pending key change before completing it.".into(),
-        );
+        return Err(pending_secret_needed());
     }
     accepted(receipt)?;
     Ok(Some(json!({"created":false,"protocol":2})))
@@ -985,15 +951,21 @@ fn control_manifest(account: &str, installation: &str, operation: &str, bootstra
         "keyGeneration":bootstrap["keyGeneration"],"catalogEpoch":bootstrap["catalogEpoch"],"expectedProtocol":bootstrap["protocol"]})
 }
 
-/// Whether setting sync up, unlocking it or resetting it goes through protocol 2 here. Otherwise
-/// `setup` answers `None` and the caller's protocol-1 engine does it.
-///
-/// The server takes a v2 reset (`keyReset`) only from an account already on protocol 2, and
-/// answers `upgrade_required` on protocol 1. Moving there first proves the old passphrase, which
-/// someone resetting may not have. So an account still on protocol 1 resets through its own
-/// engine, with activation on or off, and moves over at its next unlock.
-fn set_up_on_v2(bootstrap: &Value, reset: bool) -> bool {
-    bootstrap["protocol"] == 2 || (!reset && bootstrap["activationEnabled"] == true)
+// Registration creates the first catalog epoch. Only fill that missing
+// precondition, never retarget a reset if another device changed the key.
+fn registered_reset_epoch(before: &Value, current: &Value) -> Result<String> {
+    if current["activationEnabled"] != true || current["protocol"] != 1
+        || ["accountId", "keyGeneration", "check"].iter().any(|&k| current[k] != before[k])
+    {
+        return Err(key_changed());
+    }
+    string(current, "catalogEpoch")
+}
+
+/// An unmigrated account can only change through a v2 control while
+/// activation is enabled. There is no legacy key or budget write fallback.
+fn set_up_on_v2(bootstrap: &Value) -> bool {
+    bootstrap["protocol"] == 2 || bootstrap["activationEnabled"] == true
 }
 
 /// What proves this device may hold the account's content key.
@@ -1036,31 +1008,37 @@ pub(super) fn key_changed() -> String {
 /// `recoveryCode`.
 pub async fn try_setup(
     cloud: &Cloud,
+    db: &Database,
     library: &Library,
     passphrase: Option<&str>,
     reset: bool,
 ) -> Result<Option<Value>> {
-    try_unlock(cloud, library, passphrase.map_or(Secret::Generate, Secret::Passphrase), reset).await
+    try_unlock(cloud, db, library, passphrase.map_or(Secret::Generate, Secret::Passphrase), reset).await
 }
 
 /// Moves a protocol-1 account to protocol 2 with the key this device saved for protocol 1, or
 /// unlocks one another device already moved. `Ok(None)` when urbudget.app doesn't accept moves.
-pub async fn try_saved_key(cloud: &Cloud, library: &Library) -> Result<Option<Value>> {
-    try_unlock(cloud, library, Secret::Saved, false).await
+pub async fn try_saved_key(cloud: &Cloud, db: &Database, library: &Library) -> Result<Option<Value>> {
+    try_unlock(cloud, db, library, Secret::Saved, false).await
 }
 
-/// `Ok(None)` when this account doesn't go through protocol 2 here: the caller's protocol-1
-/// engine does it.
+/// `try_saved_key` inside a sync pass, which already holds the sync operation.
+pub(super) async fn move_with_saved_key(cloud: &Cloud, db: &Database, library: &Library) -> Result<()> {
+    setup_once(cloud, db, library, Secret::Saved, false).await.map(|_| ())
+}
+
+/// `Ok(None)` when this account doesn't go through protocol 2 here (`set_up_on_v2`).
 pub(super) async fn try_unlock(
     cloud: &Cloud,
+    db: &Database,
     library: &Library,
     secret: Secret<'_>,
     reset: bool,
 ) -> Result<Option<Value>> {
     let _operation = cloud.sync.operation().await?;
-    let done = match setup_once(cloud, library, secret, reset).await {
+    let done = match setup_once(cloud, db, library, secret, reset).await {
         // A restored data folder unlocks under its new identity in the same attempt.
-        Err(error) if installation_replaced(&error) => setup_once(cloud, library, secret, reset).await,
+        Err(error) if installation_replaced(&error) => setup_once(cloud, db, library, secret, reset).await,
         result => result,
     }?;
     let Some((mut answer, owes_code)) = done else { return Ok(None) };
@@ -1083,16 +1061,19 @@ fn unlocked_answer(created: bool, code: Option<String>) -> Value {
 /// The answer, and whether it still owes the person a recovery code (`try_unlock`).
 async fn setup_once(
     cloud: &Cloud,
+    db: &Database,
     library: &Library,
     secret: Secret<'_>,
     reset: bool,
 ) -> Result<Option<(Value, bool)>> {
-    let Some((account, bootstrap)) = probe_bootstrap(cloud, library).await? else { return Ok(None); };
-    if !set_up_on_v2(&bootstrap, reset) { return Ok(None); }
+    // No answer, for an account not known here to be on protocol 2: said as before protocol 1
+    // went, in the app's language.
+    let (account, bootstrap) = probe_bootstrap(cloud, library).await?.ok_or_else(super::told::offline)?;
+    if !set_up_on_v2(&bootstrap) { return Ok(None); }
     let (account, transport, mut bootstrap) = connect_bootstrap(cloud, library, account, bootstrap).await?;
     if let Secret::Passphrase(passphrase) = secret {
         if passphrase.chars().count() < 8 {
-            return Err("Use a passphrase of at least 8 characters.".into());
+            return Err(t!("Use a passphrase of at least 8 characters."));
         }
     }
     save_bootstrap(library, &account, &bootstrap)?;
@@ -1125,10 +1106,7 @@ async fn setup_once(
                 Secret::Saved | Secret::Key(_) => None,
             };
             let Some(key) = key.filter(opens) else {
-                return Err(match secret {
-                    Secret::Passphrase(_) => "Enter the passphrase used for the pending key change.".into(),
-                    _ => pending_secret_needed(),
-                });
+                return Err(pending_secret_needed());
             };
             store_key(cloud, &account, &service, key)?;
             owes_code = generating && finished_with.is_none();
@@ -1136,9 +1114,15 @@ async fn setup_once(
         } else {
             false
         };
-        let receipt = deliver(&transport, None, library, &account)
-            .await?
-            .ok_or("The pending key operation disappeared before its outcome was confirmed.")?;
+        let receipt = match resolve_delivery(&transport, db, library, &account, reset).await {
+            Ok(None) if !reset && !pending_key_verified && bootstrap["keyGeneration"].is_string() => Value::Null,
+            // A still-unpublished content edit cannot prevent unlocking an
+            // existing key. Keep its immutable slot for automatic retry.
+            Err(e) if !reset && !pending_key_verified && bootstrap["protocol"] == 2
+                && matches!(slot.manifest["kind"].as_str(), Some("create" | "update" | "trash" | "restore" | "purge" | "convertLegacy"))
+                && bootstrap["keyGeneration"].is_string() && rate_limited(&e) => Value::Null,
+            other => other?.ok_or("The pending key operation disappeared before its outcome was confirmed.")?,
+        };
         if let Some(mut completed) =
             completed_reset_retry(reset, &slot.manifest, &receipt, pending_key_verified)?
         {
@@ -1151,6 +1135,10 @@ async fn setup_once(
         }
         bootstrap = transport.json(Method::GET, "/bootstrap", None).await?;
         save_bootstrap(library, &account, &bootstrap)?;
+    }
+    if reset && bootstrap["protocol"] == 1 && bootstrap["catalogEpoch"].is_null() {
+        let current = transport.json(Method::GET, "/bootstrap", None).await?;
+        bootstrap["catalogEpoch"] = json!(registered_reset_epoch(&bootstrap, &current)?);
     }
     let created = bootstrap["keyGeneration"].is_null();
     if created && matches!(secret, Secret::Saved | Secret::Key(_)) {
@@ -1187,7 +1175,7 @@ async fn setup_once(
         let mut manifest = control_manifest(&account, &transport.installation, &operation, &bootstrap, created, reset);
         if created || reset {
             if super::vault::store().is_none() {
-                return Err("A secure credential store is required to safely create or reset the sync passphrase on this device.".into());
+                return Err(t!("This device can't keep the sync key safely, so sync can't be set up or reset here."));
             }
             let made = match secret {
                 Secret::Generate => Some(super::codes::encode(&super::codes::new(super::codes::Kind::Recovery)?)),
@@ -1219,7 +1207,7 @@ async fn setup_once(
         library
             .lock()
             .prepare_delivery(&account, &operation, None, &manifest, &[], "", &digest)?;
-        let receipt = deliver(&transport, None, library, &account)
+        let receipt = deliver(&transport, db, library, &account)
             .await?
             .ok_or("The key operation was not queued.")?;
         accepted(&receipt)?;
@@ -1245,17 +1233,32 @@ async fn setup_once(
 mod setup_route_tests {
     use super::*;
     #[test]
-    fn a_reset_on_an_account_still_on_protocol_1_stays_with_its_own_engine() {
-        let on = |protocol: u8, activation: bool| json!({"protocol":protocol,"activationEnabled":activation});
-        // The server answers a v2 reset on protocol 1 with upgrade_required, so it never goes there.
-        assert!(!set_up_on_v2(&on(1, true), true));
-        assert!(!set_up_on_v2(&on(1, false), true));
-        // Unlocking with activation on moves the account, as before.
-        assert!(set_up_on_v2(&on(1, true), false));
-        assert!(!set_up_on_v2(&on(1, false), false));
-        // An account on protocol 2 sets up, unlocks and resets there.
-        assert!(set_up_on_v2(&on(2, false), true));
-        assert!(set_up_on_v2(&on(2, true), false));
+    fn first_registration_must_not_retarget_a_reset() {
+        let before = json!({"accountId":"a","protocol":1,"activationEnabled":true,"keyGeneration":"7","check":"old"});
+        let mut current = before.clone();
+        current["catalogEpoch"] = json!("epoch");
+        assert_eq!(registered_reset_epoch(&before, &current).unwrap(), "epoch");
+        for (field, changed) in [
+            ("accountId", json!("b")), ("protocol", json!(2)), ("keyGeneration", json!("8")),
+            ("check", json!("other")), ("activationEnabled", json!(false)), ("catalogEpoch", Value::Null),
+        ] {
+            let mut raced = current.clone();
+            raced[field] = changed;
+            assert!(registered_reset_epoch(&before, &raced).is_err(), "{field}");
+        }
+    }
+
+    #[test]
+    fn an_explicit_legacy_reset_uses_one_generation_bound_control() {
+        let b=json!({"protocol":1,"activationEnabled":true,"keyGeneration":"7","catalogEpoch":"epoch"});
+        assert!(set_up_on_v2(&b));
+        assert!(!set_up_on_v2(&json!({"protocol":1,"activationEnabled":false})));
+        assert!(set_up_on_v2(&json!({"protocol":2,"activationEnabled":false})));
+        let m=control_manifest("account","device","operation",&b,false,true);
+        assert_eq!(m["kind"],"keyReset");
+        assert_eq!(m["expectedProtocol"],1);
+        assert_eq!(m["keyGeneration"],"7");
+        assert_eq!(m["catalogEpoch"],"epoch");
     }
 }
 
@@ -1398,9 +1401,11 @@ async fn reconcile_catalog(
 ) -> Result<()> {
     let state = library.lock().account_state(account)?;
     let same_epoch = state["cursorEpoch"] == bootstrap["catalogEpoch"];
+    // Refresh the catalog once on upgrade. Pre-migration events have no resource IDs.
+    let refresh_ids = bootstrap["budgetIdentities"] == 1 && state["budgetIdentities"] != 1;
     let mut cursor = state["cursor"]
         .as_str()
-        .filter(|_| same_epoch)
+        .filter(|_| same_epoch && !refresh_ids)
         .map(str::to_owned);
     if let Some(after) = cursor.clone() {
         let query = transport
@@ -1472,10 +1477,8 @@ async fn reconcile_catalog(
         // A missing active-snapshot entry is never evidence of deletion. Query its identity.
         let known: Vec<_> = library
             .lock()
-            .list_all()
+            .mapped_remote_ids(account)?
             .into_iter()
-            .filter(|e| e.account_id.as_deref() == Some(account))
-            .filter_map(|e| e.remote_id)
             .filter(|id| !present.contains(id))
             .collect();
         for ids in known.chunks(100) {
@@ -1542,21 +1545,18 @@ async fn reconcile_catalog(
     } else if state["cursorEpoch"].is_string() && !same_epoch {
         state[RESET_ELSEWHERE] = json!(true);
     }
+    state["budgetIdentities"] = bootstrap["budgetIdentities"].clone();
     state["cursor"] = json!(cursor);
     state["cursorEpoch"] = bootstrap["catalogEpoch"].clone();
-    library.set_account_state(account, &state)
+    library.set_account_state(account, &state)?;
+    if let (Some(epoch), Some(pos)) = (state["cursorEpoch"].as_str(), state["cursor"].as_str().and_then(|c| c.parse().ok())) {
+        transport.auth.cloud.live.observed(account, epoch, pos);
+    }
+    Ok(())
 }
 
 /// In an account's saved state: sync was reset on another device, and this one hasn't the new key.
 const RESET_ELSEWHERE: &str = "resetElsewhere";
-
-/// Sent with each catalog request: whether this device holds the account's key ("1") or asks
-/// while locked ("0"). The server lists a device among the account's devices on the first, and a
-/// device a reset cut off stays out of the list until then. Apps from before this say neither.
-const HELD: &str = "X-Sync-Unlocked";
-fn held_value(held: bool) -> &'static str {
-    if held { "1" } else { "0" }
-}
 
 /// In an account's saved state: the key generation a reset asked for on this device made.
 /// While it is the account's generation, the budgets this device synced under an older key are
@@ -1619,7 +1619,7 @@ fn reenroll_after_reset(
     // After a later reset elsewhere this device is one of the others.
     if made == generation {
         let in_delivery = library.lock().pending_delivery(account)?.and_then(|slot| slot.local_budget_id);
-        let entries = library.lock().try_list_all()?;
+        let entries = library.lock().sync_entries()?;
         for entry in entries.iter().filter(|e| {
             e.account_id.as_deref() == Some(account) && e.lifecycle == "active" && e.availability == "local" && !e.missing
         }) {
@@ -1637,9 +1637,10 @@ fn reenroll_after_reset(
                 if !old {
                     return Ok(AfterReset::Current);
                 }
+                // A copy behind a newer UrBudget's cloud copy is never published as the budget.
                 if entry.status == "conflict"
+                    || store.update_held()?
                     || store.sync_blocked()?
-                    || store.has_unsaved_draft()
                     || store.read_recovery()?.is_some()
                     || !store.editor_checkpoints()?.is_empty()
                 {
@@ -1690,8 +1691,8 @@ mod reenroll_tests {
     fn head(remote: &str, generation: &str) -> Head {
         Head {
             budget_id: remote.into(), incarnation: format!("{remote}-first"), version: "1".into(), key_generation: generation.into(),
-            state: "active".into(), payload: None, updated_sequence: "1".into(), updated_at: now(), deleted_at: None, retained_until: None,
-            device: "this".into(), legacy: None,
+            state: "active".into(), payload: None, updated_sequence: "1".into(), updated_at: super::super::sync::now(), deleted_at: None, retained_until: None,
+            device: "this".into(), legacy: None, budget_uid: None,
         }
     }
     /// A budget on this device that synced under key generation `generation`: its local id.
@@ -1706,6 +1707,7 @@ mod reenroll_tests {
         let saved = store.save(&sample(), &token).unwrap();
         store.bind_sync(&Binding {
             identity: identity(ACCOUNT, &scope, &head).unwrap(), remote_version: "1".into(),
+            writers: Default::default(),
             acknowledged_local_revision: saved.revision, base: sample(),
         }).unwrap();
         drop(store);
@@ -1824,12 +1826,15 @@ mod reenroll_tests {
         file(&library, &removed).set_sync_blocked(true).unwrap();
         let trashed = synced(&library, "remote-trashed", "1");
         library.lock().set_lifecycle(&trashed, "trashed").unwrap();
+        // Behind a cloud copy a newer UrBudget made: never published as the budget (plan 5.4).
+        let newer = synced(&library, "remote-newer", "1");
+        library.lock().set_update_required(&newer, true).unwrap();
         note(&library, "2");
         // Held back from this pass, so the pass that keeps them as copies is one the app hears from.
-        let mut unresolved = vec![conflict.clone(), draft.clone(), removed.clone()];
+        let mut unresolved = vec![conflict.clone(), draft.clone(), removed.clone(), newer.clone()];
         unresolved.sort();
         assert_eq!(run(&library, "2"), (unresolved, vec![]));
-        for (id, remote) in [(&conflict, "remote-conflict"), (&draft, "remote-draft"), (&removed, "remote-removed")] {
+        for (id, remote) in [(&conflict, "remote-conflict"), (&draft, "remote-draft"), (&removed, "remote-removed"), (&newer, "remote-newer")] {
             assert_untouched(&library, id, remote, "1");
         }
         assert_eq!(row(&library, &trashed).remote_id.as_deref(), Some("remote-trashed"));
@@ -1943,18 +1948,6 @@ mod turn_on_tests {
     }
 }
 
-pub fn enroll_created(cloud: &Cloud, library: &Library, id: &str) -> Result<()> {
-    let Some(account) = cloud.selected_account() else {
-        return Ok(());
-    };
-    let mut library = library.lock();
-    let state = library.account_state(&account)?;
-    if state["enabled"] == true && state["protocol"] == 2 {
-        library.associate(id, &account, &budgets::new_id(), &budgets::new_id())?;
-        library.set_entry_status(id, "queued")?;
-    }
-    Ok(())
-}
 /// Whether a budget is one of the app's samples, which stay on their device.
 fn is_sample(budget: &Budget) -> bool {
     // A sample from before the phone apps marked theirs is known the way those apps know it
@@ -1982,7 +1975,7 @@ fn enroll_local(library: &Library, account: &str, known: &std::collections::BTre
         return Ok(0);
     }
     let mut joined = 0;
-    for entry in library.list_all() {
+    for entry in library.sync_entries()? {
         if entry.account_id.is_some() || entry.lifecycle != "active" || entry.availability != "local" || entry.missing {
             continue;
         }
@@ -2023,20 +2016,19 @@ pub fn create_with_scope(
     if is_sample(budget) {
         library.create()
     } else if local_only {
-        let id = library.create()?;
-        library.set_device_only(&id, true)?;
-        Ok(id)
+        library.create_device_only()
     } else {
         create_owned(cloud, library)
     }
 }
 pub fn create_owned(cloud: &Cloud, library: &mut budgets::Budgets) -> Result<String> {
-    let account = cloud.selected_account().filter(|account| {
-        library
-            .account_state(account)
-            .is_ok_and(|s| s["enabled"] == true && s["protocol"] == 2)
-    });
-    library.create_owned(account.as_deref())
+    if let Some(account) = cloud.selected_account() {
+        let state = library.account_state(&account)?;
+        if state["enabled"] == true && state["protocol"] == 2 {
+            return library.create_owned(Some(&account));
+        }
+    }
+    library.create_owned(None)
 }
 pub fn enable(
     cloud: &Cloud,
@@ -2050,23 +2042,18 @@ pub fn enable(
     let mut library = library.lock();
     let mut state = library.account_state(&account)?;
     if state["protocol"] != 2 {
-        return Err("Unlock account Sync before enabling automatic sync.".into());
+        return Err(t!("Unlock sync on this device first."));
     }
     state["enabled"] = json!(enabled);
     library.set_account_state(&account, &state)?;
     if enabled {
         for id in ids {
             let entry = library
-                .list_all()
-                .into_iter()
-                .find(|e| &e.id == id)
+                .sync_entry(id)?
                 .ok_or("That budget no longer exists.")?;
             if entry.account_id.is_some() {
                 if entry.account_id.as_deref() != Some(&account) {
-                    return Err(
-                        "This budget belongs to another account. Make a local copy to move it."
-                            .into(),
-                    );
+                    return Err(t!("This budget belongs to another account."));
                 }
                 continue;
             }
@@ -2105,9 +2092,8 @@ fn report_entry(
         device: None,
         updated_at: None,
         message,
-        conflicts: vec![],
         notes: vec![],
-        review: None,
+        notice_token: None,
     }
 }
 fn close_removed(db: &Database, library: &Library, id: &str) -> Result<bool> {
@@ -2115,25 +2101,81 @@ fn close_removed(db: &Database, library: &Library, id: &str) -> Result<bool> {
     if !open {
         return Ok(false);
     }
-    // Checkpoint an in-memory draft before the open Store is detached. Per-editor raw
-    // fields were already checkpointed by adapters and remain in the retained database.
-    library_api::with_store(db, library, id, |store| {
-        if store.has_unsaved_draft() {
-            let draft = serde_json::to_value(store.full_draft(None)?).map_err(|e| e.to_string())?;
-            store.checkpoint_editor(&urbudget_core::sync_storage::EditorCheckpoint {
-                editor_id: format!("closed-budget-draft-{}", library_api::process_owner()),
-                epoch: store.status()?.token,
-                process_owner: library_api::process_owner(),
-                target: json!({"kind":"budget"}),
-                baseline: json!({}),
-                draft,
-            })?;
-        }
-        store.set_sync_blocked(true)
-    })?;
+    // Per-editor raw fields were already checkpointed by adapters and remain in the retained
+    // database.
+    library_api::with_store(db, library, id, |store| store.set_sync_blocked(true))?;
     library.lock().clear_current()?;
     db.replace(None);
     Ok(true)
+}
+
+// Stable across batching and operation retries. The content tag stays opaque
+// even for low-entropy actions such as toggling a status.
+fn edit_proof(key: &crypto::Key, budget: &str, incarnation: &str, edit: &Value) -> String {
+    use hmac::{Hmac, Mac};
+    let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("fixed-size account key");
+    // A reversal's authored intent is its target. Its before-values may
+    // change when the target executes at another position before acceptance.
+    let bound;
+    let edit = if let Some(target) = edit["reverseOf"].as_str() {
+        bound = json!({"actionId":edit["actionId"],"reverseOf":target});
+        &bound
+    } else { edit };
+    mac.update(canonical(&json!(["urbudget-edit-v1", budget, incarnation, edit])).as_bytes());
+    BASE64.encode(mac.finalize().into_bytes())
+}
+
+async fn covered_edits(
+    transport: &Transport<'_>,
+    key: &crypto::Key,
+    head: &Head,
+    bootstrap: &Value,
+    pending: Value,
+) -> Result<Vec<String>> {
+    let mut delivered = Vec::new();
+    for page in pending
+        .as_array()
+        .ok_or("Invalid local journal")?
+        .chunks(512)
+    {
+        let ids: Vec<_> = page.iter().map(|a| &a["actionId"]).collect();
+        let result=transport.receipts(head,bootstrap,&ids).await?;
+        for row in result["receipts"]
+            .as_array()
+            .ok_or("Missing edit receipts")?
+        {
+            let id = string(row, "id")?;
+            let edit = page
+                .iter()
+                .find(|a| a["actionId"] == id)
+                .ok_or("Unrequested edit receipt")?;
+            if row["proof"] != edit_proof(key, &head.budget_id, &head.incarnation, edit)
+                || urbudget_core::sync_storage::decimal(&string(row, "version")?)?
+                    > urbudget_core::sync_storage::decimal(&head.version)?
+            {
+                return Err(
+                    "EDIT_INTEGRITY: Cannot prove the previously accepted edit. Journal retained."
+                        .into(),
+                );
+            }
+            delivered.push(id);
+        }
+    }
+    Ok(delivered)
+}
+
+fn effects_stream(head:&Head) -> bool {
+    head.payload.as_ref().is_some_and(|p| matches!(p.context["writer"].as_str(),Some("effects-1"|"effects-base-1")))
+}
+
+fn action_stream(head: &Head) -> bool {
+    if effects_stream(head) { return true; }
+    head.payload.as_ref().is_some_and(|p| {
+        matches!(
+            p.context["writer"].as_str(),
+            Some("actions-1" | "actions-base-1")
+        )
+    })
 }
 
 async fn send_saved(
@@ -2144,18 +2186,39 @@ async fn send_saved(
     bootstrap: &Value,
     key: &crypto::Key,
     entry: &budgets::Listing,
-) -> Result<Value> {
-    if library.lock().pending_delivery(account)?.is_some() {
-        return Err("Another sync operation needs attention before this upload can be published. Your changes are saved locally.".into());
+    parent_head: Option<&Head>,
+    outcome: &mut super::sync::BudgetSync,
+) -> Result<()> {
+    let access = ContentAccess::for_account(&library.lock().account_state(account)?, bootstrap, true);
+    if let Some(phase) = access.hold() {
+        outcome.state = phase;
+        if access == ContentAccess::ReadOnly {
+            outcome.message = Some(t!("Your changes are saved on this device. Renew Sync to upload them."));
+        }
+        return Ok(());
     }
-    let (intent, token) = library_api::with_store(db, library, &entry.id, |store| {
+    if library.lock().lifecycle(&entry.id)?.as_deref() != Some("active") {
+        outcome.state = "queued";
+        return Ok(());
+    }
+    // Leave a fresh change dirty and coalescible until it can be published.
+    // Only an already allocated delivery slot needs a receipt probe.
+    if prepare_backoff(bootstrap).is_some() {
+        outcome.state = "queued";
+        return Ok(());
+    }
+    if library.lock().pending_delivery(account)?.is_some() {
+        return Err(t!("Sync is still checking an earlier upload. Your changes are saved on this device."));
+    }
+    let intent = library_api::with_store(db, library, &entry.id, |store| {
+        // Check while holding the store lock, before sealing a new revision.
+        if transport.auth.cloud.live.pending(store.folder()) {
+            return Ok(None);
+        }
         if let Some(intent) = store.pending_upload()? {
-            return Ok((intent, String::new()));
+            return Ok(Some(intent));
         }
-        let (mut budget, status) = store.saved()?;
-        for field in crate::store::HEAVY_EXTRAS {
-            budget.extra.remove(*field);
-        }
+        let status = store.status()?;
         let binding = store.sync_binding()?;
         let remote = entry
             .remote_id
@@ -2181,9 +2244,35 @@ async fn send_saved(
             .map(|b| b.remote_version.as_str())
             .unwrap_or("0");
         let operation = budgets::new_id();
-        let context = json!({"format":"v2","accountId":account,"keyGeneration":identity.key_generation,"budgetId":remote,"incarnation":incarnation,"operationId":operation,"parentVersion":expected});
-        let (bytes, payload) = seal(key, &context, &budget)?;
+        let mut context = json!({"format":"v2","accountId":account,"keyGeneration":identity.key_generation,"budgetId":remote,"incarnation":incarnation,"operationId":operation,"parentVersion":expected});
+        let plan = publish::Plan::select(bootstrap, parent_head, expected, expected != "0")?;
+        if plan == publish::Plan::Deferred { return Ok(None); }
+        let mut local_revision = status.revision;
+        let mut receipts = None;
+        let publication = if let Some(binding) = binding.as_ref().filter(|_| expected != "0") {
+            let (cut, actions) = store.publication_prefix(&status, &binding.base)?;
+            let list = actions.as_array().filter(|a| !a.is_empty()).ok_or("ACTION_MISMATCH: No edits for this revision.")?;
+            let ids = json!(list.iter().map(|a| &a["actionId"]).collect::<Vec<_>>());
+            let proofs = json!(list.iter().map(|a|edit_proof(key,remote,incarnation,a)).collect::<Vec<_>>());
+            receipts = Some((ids, proofs));
+            local_revision = cut;
+            let resolved = Store::resolve_upload(binding, actions, plan.delta())?;
+            if cut == status.revision {
+                let (saved, observed) = store.publication_view()?;
+                if observed.token != status.token || resolved.budget() != saved.as_ref() {
+                    return Err("ACTION_MISMATCH: Resolved page differs from saved projection.".into());
+                }
+            }
+            resolved
+        } else {
+            urbudget_core::sync_storage::Publication::initial(store.publication_view()?.0.into_owned())
+        };
+        let (bytes,payload) = publish::encode(key, &mut context, publication.budget(), publication.writers(), publication.page())?;
         let mut manifest = json!({"accountId":account,"installationId":transport.installation,"operationId":operation,"kind":if expected=="0" {"create"}else{"update"},"keyGeneration":identity.key_generation,"catalogEpoch":identity.catalog_epoch,"budgetId":remote,"expectedVersion":expected,"payload":payload});
+        if let Some((ids, proofs)) = receipts {
+            manifest["editIds"] = ids;
+            manifest["editProofs"] = proofs;
+        }
         manifest[if expected == "0" {
             "newIncarnation"
         } else {
@@ -2193,17 +2282,19 @@ async fn send_saved(
             operation_id: operation,
             identity,
             expected_version: expected.into(),
-            local_revision: status.revision,
-            candidate: budget,
-            manifest: manifest.clone(),
+            local_revision,
+            candidate: publication,
+            digest: hash(canonical(&manifest).as_bytes()),
+            manifest,
             payload: bytes,
             metadata: payload.meta,
-            digest: hash(canonical(&manifest).as_bytes()),
         };
-        store.prepare_upload(&intent, &status.token)?;
-        Ok((intent, status.token))
+        store.prepare_publication(intent, &status.token).map(Some)
     })?;
-    let _ = token;
+    let Some(intent) = intent else {
+        outcome.state = "queued";
+        return Ok(());
+    };
     library.lock().prepare_delivery(
         account,
         &intent.operation_id,
@@ -2213,43 +2304,65 @@ async fn send_saved(
         &intent.metadata,
         &intent.digest,
     )?;
-    let receipt = deliver(transport, Some(db), library, account)
+    let receipt = deliver(transport, db, library, account)
         .await?
         .ok_or("The upload was not queued.")?;
     if receipt["outcome"] == "accepted" {
         let head: Head =
             serde_json::from_value(receipt["budget"].clone()).map_err(|e| e.to_string())?;
         observe(library, account, bootstrap, Some(key), &head)?;
+        if library_api::with_store(db, library, &entry.id, |store| store.has_pending_edits())?
+            || matches!(intent.manifest["payload"]["context"]["writer"].as_str(),Some("actions-1"|"effects-1"))
+                && head.version.parse::<u64>().ok()
+                    != intent
+                        .expected_version
+                        .parse::<u64>()
+                        .ok()
+                        .and_then(|v| v.checked_add(1))
+        {
+            outcome.state = "queued";
+            super::live::signal(transport.auth.cloud);
+            return Ok(());
+        }
+        if let (Some(epoch), Ok(seq)) = (
+            bootstrap["catalogEpoch"].as_str(),
+            head.updated_sequence.parse(),
+        ) {
+            transport.auth.cloud.live.published(account, epoch, seq);
+        }
+    }
+    // Another writer committed after the catalog read. Delivery has already
+    // retired this attempt and left the local revision dirty. Queue a fresh
+    // reconciliation even if its socket hint was lost. The next pass checks
+    // the head, incarnation and key again before attempting any merge.
+    if receipt["kind"] == "update"
+        && receipt["outcome"] == "rejected"
+        && receipt["code"] == "conflict"
+    {
+        outcome.state = "queued";
+        super::live::signal(transport.auth.cloud);
+        return Ok(());
     }
     accepted(&receipt)?;
-    Ok(receipt)
+    Ok(())
 }
 
-fn merged_intent(
-    transport: &Transport<'_>,
-    key: &crypto::Key,
-    binding: &Binding,
-    budget: &Budget,
-    local_revision: i64,
-) -> Result<UploadIntent> {
-    let operation = budgets::new_id();
-    let context = json!({"format":"v2","accountId":binding.identity.account_id,"keyGeneration":binding.identity.key_generation,
-        "budgetId":binding.identity.budget_id,"incarnation":binding.identity.incarnation,"operationId":operation,"parentVersion":binding.remote_version});
-    let (bytes, payload) = seal(key, &context, budget)?;
-    let manifest = json!({"accountId":binding.identity.account_id,"installationId":transport.installation,"operationId":operation,"kind":"update",
-        "keyGeneration":binding.identity.key_generation,"catalogEpoch":binding.identity.catalog_epoch,"budgetId":binding.identity.budget_id,
-        "incarnation":binding.identity.incarnation,"expectedVersion":binding.remote_version,"payload":payload});
-    Ok(UploadIntent {
-        operation_id: operation,
-        identity: binding.identity.clone(),
-        expected_version: binding.remote_version.clone(),
-        local_revision,
-        candidate: budget.clone(),
-        payload: bytes,
-        metadata: payload.meta,
-        digest: hash(canonical(&manifest).as_bytes()),
-        manifest,
-    })
+/// Recovery before ancestry advances. A merge that replaces this device's decisions keeps a
+/// backup first, and one that displaced or relabeled incoming values keeps the cloud's version
+/// as a recovery copy. A failed copy aborts this budget only; the next pass reuses a complete
+/// identical copy and rechecks the revision in the store commit.
+fn protect_projection(store: &crate::store::Store, local: &Budget, remote: &Budget, merged: &urbudget_core::projection::Projection) -> Result<Option<String>> {
+    let replaced = merged.budget != *local && (!local.accounts.is_empty() || !local.transactions.is_empty());
+    // Clean catch-up has no local decisions to displace. The store
+    // owns format adoption, including reuse after interrupted receives.
+    if replaced && store.has_pending_edits()? {
+        store.backup_before_merge()?;
+    }
+    let note = merged.needs_recovery_copy().then(|| merged.recovery_note()).flatten();
+    if !merged.displaced.is_empty() || note.is_some() {
+        store.sync_recovery_copy(remote)?;
+    }
+    Ok(note)
 }
 
 async fn process_budget(
@@ -2260,13 +2373,20 @@ async fn process_budget(
     bootstrap: &Value,
     key: &crypto::Key,
     entry: &budgets::Listing,
+    access: ContentAccess,
+    clean: Option<&(RemoteIdentity, String)>,
     open_clean: bool,
     report: &mut super::sync::Report,
-    resolution: Option<(&str, &crate::sync_merge::ReviewedChoices)>,
 ) -> Result<super::sync::BudgetSync> {
     if let Some(slot) = library.lock().pending_delivery(account)? {
         if slot.local_budget_id.as_deref() == Some(&entry.id) {
-            return Ok(report_entry(entry, "error", Some("This upload's outcome is unresolved. Your edits are saved; sync will keep checking its receipt.".into())));
+            if let Some(phase) = access.hold() {
+                return Ok(report_entry(entry, phase, None));
+            }
+            if report.message.as_deref().is_some_and(rate_limited) {
+                return Ok(report_entry(entry, "queued", None));
+            }
+            return Ok(report_entry(entry, "error", Some(t!("Sync is still checking an earlier upload. Your changes are saved on this device."))));
         }
     }
     let remote_id = entry
@@ -2278,20 +2398,17 @@ async fn process_budget(
         if entry.lifecycle != "active" {
             return Ok(report_entry(entry, "trashed", None));
         }
+        if access == ContentAccess::Paused {
+            return Ok(report_entry(entry, "paused", None));
+        }
         let known =
             library_api::with_store(db, library, &entry.id, |s| Ok(s.sync_binding()?.is_some()))?;
         if known {
             return Err("RECOVERY_REQUIRED: The account no longer recognizes this budget identity. Your local copy is preserved.".into());
         }
-        if bootstrap["entitlement"]["active"] != true {
-            return Ok(report_entry(
-                entry,
-                "subscription_required",
-                Some("Your local budget is safe. Renew Sync to upload it.".into()),
-            ));
-        }
-        send_saved(transport, db, library, account, bootstrap, key, entry).await?;
-        return Ok(report_entry(entry, "uploaded", None));
+        let mut result = report_entry(entry, "uploaded", None);
+        send_saved(transport, db, library, account, bootstrap, key, entry, None, &mut result).await?;
+        return Ok(result);
     };
     if head.key_generation != string(bootstrap, "keyGeneration")? {
         library
@@ -2300,7 +2417,7 @@ async fn process_budget(
         if !entry.missing {
             report.open_changed |= close_removed(db, library, &entry.id)?;
         }
-        return Ok(report_entry(entry,"recovery",Some("The account's encryption key changed. Recover this preserved local budget as a new copy.".into())));
+        return Ok(report_entry(entry,"recovery",Some(t!("This budget was changed or reset in your account. This device's copy is kept: recover it from the budget library if it has anything you need."))));
     }
     if head.state != "active" {
         if !entry.missing {
@@ -2314,33 +2431,49 @@ async fn process_budget(
             } else {
                 "trashed"
             },
-            Some("Removed from this account. Local recovery data is retained.".into()),
+            Some(t!("Removed from this account. What was saved on this device is kept.")),
         ));
     }
-    let jobs = library.lock().jobs()?;
-    if jobs.iter().any(|j| j.local_budget_id.as_deref() == Some(&entry.id) && deletion_conflict_applies(j, &head)) {
-        return Ok(report_entry(entry, "deletion_conflict", Some("This budget changed on another device. Review the newer version before deleting it.".into())));
-    }
-    if jobs
-        .iter()
-        .any(|j| j.local_budget_id.as_deref() == Some(&entry.id) && j.kind == "trash")
+    // Normal active files have no lifecycle work. Inspect cancellation
+    // markers only where needed, including those from an older client.
+    let jobs = if entry.pending || entry.lifecycle == "trashed" {
+        library.lock().jobs()?
+    } else {
+        Vec::new()
+    };
+    if jobs.iter().any(|j| j.local_budget_id.as_deref() == Some(&entry.id)
+        && matches!(j.kind.as_str(), "trash" | "restore" | "purge"))
     {
-        return Ok(report_entry(
-            entry,
-            "queued",
-            Some("Deletion will sync when its pending delivery is resolved.".into()),
-        ));
+        return Ok(report_entry(entry, "queued", None));
     }
+    // A delete only authorizes the exact version seen by its author. If
+    // another device saved first, cancel the stale operation and continue
+    // normal sync. The durable marker also covers a crash after a rejected CAS.
+    let refreshed;
+    let entry = if jobs.iter().any(|j| j.payload["accountId"] == account &&
+        j.local_budget_id.as_deref() == Some(&entry.id) && deletion_conflict_applies(j, &head)) {
+        resume_newer_budget(db, library, entry, account, bootstrap, &head)?;
+        refreshed = library.lock().sync_entry(&entry.id)?.ok_or("That budget no longer exists.")?;
+        &refreshed
+    } else { entry };
+    let desired = identity(account, bootstrap, &head)?;
     if entry.availability == "evicted" {
+        if (entry.lifecycle != "active" || entry.incarnation.as_deref() != Some(&head.incarnation))
+            && !library.lock().follow_evicted(&entry.id, &desired)? {
+            return Ok(report_entry(entry, "queued", None));
+        }
         return Ok(report_entry(entry, "evicted", None));
     }
-    if entry.availability == "unavailable" {
-        return Err("The local budget file is missing. Its identity is preserved; recover it or explicitly download its cloud copy.".into());
+    // Content starts only after lifecycle changes have settled. A successful
+    // cancellation can reactivate a file but never enables publication.
+    if access == ContentAccess::Paused {
+        return Ok(report_entry(entry, "paused", None));
     }
-    let desired = identity(account, bootstrap, &head)?;
+    if entry.availability == "unavailable" {
+        return Err(t!("This budget's file is missing from this device. Download its copy from your account."));
+    }
     if entry.missing || entry.availability == "remote" {
-        let bytes = transport.download(bootstrap, &head).await?;
-        let budget = decrypt(key, account, &head, &bytes)?;
+        let (budget,writers)=transport.receive(bootstrap,key,account,&head,None,library,entry).await?;
         let (path, root) = {
             let catalog = library.lock();
             (catalog.database(&entry.id)?, catalog.data_dir().to_owned())
@@ -2358,27 +2491,43 @@ async fn process_budget(
             .map_err(|e| e.to_string())?;
         let mut store = Store::open_budget(&path, &entry.id)?.with_backup_preferences(&root);
         if store.read_recovery()?.is_some() || !store.editor_checkpoints()?.is_empty() {
-            return Err("Recover or discard this budget's preserved draft before downloading into its file.".into());
+            return Err(t!("Save or discard what you're editing in this budget, so changes from your other devices can come in."));
         }
         let status = store.status()?;
         if !status.saved_at.is_empty() && store.sync_binding()?.is_none() {
             return Err("A local file appeared during download without verified ancestry. Preserve it for recovery.".into());
         }
-        store.save_sync_v2(
-            &budget,
-            &status.token,
-            &Binding {
-                identity: desired,
-                remote_version: head.version.clone(),
-                acknowledged_local_revision: status.revision,
-                base: budget.clone(),
-            },
-            None,
-        )?;
+        let binding = Binding {
+            identity: desired,
+            remote_version: head.version.clone(),
+            writers: WriterState { confirmed: writers, gap:None },
+            acknowledged_local_revision: status.revision,
+            base: budget.clone(),
+        };
+        if action_stream(&head) {
+            store.receive_actions(&budget, &status.token, &binding, &[], false)?;
+        } else {
+            store.save_sync_v2(&budget, &status.token, &binding, None)?;
+        }
         drop(store);
         let mut catalog = library.lock();
         catalog.activate_binding(&entry.id, account, remote_id, &head.incarnation)?;
+        drop(catalog);
         return Ok(report_entry(entry, "downloaded", None));
+    }
+    // Only a read-only no-op may use preflight metadata. Never use it to
+    // prepare an upload, apply an edit, recover a receipt or change identity.
+    if entry.lifecycle == "active" && !entry.pending
+        && entry.incarnation.as_deref() == Some(head.incarnation.as_str())
+        && clean.is_some_and(|(id, version)| id == &desired && version == &head.version)
+        // An upgraded app must re-open a previously unsupported file and
+        // validate any cloud hold before the library can enable editing.
+        && !library.lock().update_required(&entry.id)?
+    {
+        if let Some(folder) = std::path::Path::new(&entry.path).parent() {
+            transport.auth.cloud.live.editor_blocked(folder, false);
+        }
+        return Ok(report_entry(entry, "synced", None));
     }
     // `drafts`: anything unsaved kept in this file, which another incarnation must not replace.
     // `unsafe_editor`: what incoming changes to the same budget wait for, which leaves out a
@@ -2386,12 +2535,16 @@ async fn process_budget(
     // waiting on it would hold this budget's sync in both directions until someone found it.
     let (binding, dirty, drafts, unsafe_editor, open) =
         library_api::with_store(db, library, &entry.id, |s| {
-            let unsaved = s.has_unsaved_draft() || s.read_recovery()?.is_some();
+            let unsaved = s.read_recovery()?.is_some();
+            let binding = s.sync_binding()?;
+            let held = !s.live_editor_checkpoints()?.is_empty();
+            transport.auth.cloud.live.editor_blocked(s.folder(), held && binding.as_ref()
+                .is_some_and(|b| b.identity == desired && b.remote_version != head.version));
             Ok((
-                s.sync_binding()?,
+                binding,
                 s.sync_dirty()?,
                 unsaved || !s.editor_checkpoints()?.is_empty(),
-                unsaved || !s.live_editor_checkpoints()?.is_empty(),
+                unsaved || held,
                 entry.current,
             ))
         })?;
@@ -2413,19 +2566,15 @@ async fn process_budget(
         )?;
         report.open_changed |= close_removed(db, library, &entry.id)?;
         observe(library, account, bootstrap, Some(key), &head)?;
-        return Ok(report_entry(entry,"recovery",Some("This budget was restored or its account key changed. Recover your local changes as a copy before adopting the new version.".into())));
+        return Ok(report_entry(entry,"recovery",Some(t!("This budget was changed or reset in your account. This device's copy is kept: recover it from the budget library if it has anything you need."))));
     }
     if binding.remote_version == head.version && !incarnation_changed {
+        // The cloud's copy is the one this device last synced, so it is no newer than this build.
+        forget_newer_cloud_copy(library, &entry.id)?;
         if dirty {
-            if bootstrap["entitlement"]["active"] != true {
-                return Ok(report_entry(
-                    entry,
-                    "subscription_required",
-                    Some("Your local changes are saved. Renew Sync to upload them.".into()),
-                ));
-            }
-            send_saved(transport, db, library, account, bootstrap, key, entry).await?;
-            return Ok(report_entry(entry, "uploaded", None));
+            let mut result = report_entry(entry, "uploaded", None);
+            send_saved(transport, db, library, account, bootstrap, key, entry, Some(&head), &mut result).await?;
+            return Ok(result);
         }
         return Ok(report_entry(entry, "synced", None));
     }
@@ -2433,18 +2582,23 @@ async fn process_budget(
         return Ok(report_entry(
             entry,
             "waiting",
-            Some(
-                "Save or finish reviewing your local draft before incoming changes are applied."
-                    .into(),
-            ),
+            Some(t!("Save or discard what you're editing in this budget, so changes from your other devices can come in.")),
         ));
     }
-    let bytes = transport.download(bootstrap, &head).await?;
-    let remote = decrypt(key, account, &head, &bytes)?;
+    let (remote,writers)=transport.receive(bootstrap,key,account,&head,(!incarnation_changed).then_some(&binding),library,entry).await?;
+    let (mut delivered,checked_tail) = if dirty && !incarnation_changed && bootstrap["editProofs"] == 1 {
+        let pending=library_api::with_store(db,library,&entry.id,|s|s.ordered_publication())?;
+        let tail = pending.as_array().and_then(|rows| match rows.as_slice(){
+            [..,original,undo] if original["reverseOf"].is_null() &&
+                undo["reverseOf"].is_string() && undo["reverseOf"]==original["actionId"] =>
+                Some((original["actionId"].as_str()?.to_owned(),undo["actionId"].as_str()?.to_owned())),
+            _=>None,
+        });
+        (covered_edits(transport,key,&head,bootstrap,pending).await?,tail)
+    } else {(vec![],None)};
     let mut outcome = report_entry(entry, "downloaded", None);
     let mut changed = false;
     let mut upload = false;
-    let mut review: Option<Value> = None;
     library_api::with_store(db, library, &entry.id, |store| {
         // Checked again under the store's lock, by the same rule as above: another incarnation
         // waits for every draft, incoming changes only for editors that may still be open.
@@ -2453,8 +2607,19 @@ async fn process_budget(
         } else {
             store.live_editor_checkpoints()?
         };
-        if store.has_unsaved_draft() || store.read_recovery()?.is_some() || !held.is_empty() {
-            return Err("Save or recover the local draft before receiving changes.".into());
+        if !incarnation_changed && !held.is_empty() {
+            transport.auth.cloud.live.editor_blocked(store.folder(), true);
+            outcome.state = "waiting";
+            return Ok(());
+        }
+        if store.read_recovery()?.is_some() || !held.is_empty() {
+            return Err(t!("Save or discard what you're editing in this budget, so changes from your other devices can come in."));
+        }
+        // Coalesce edits until this file's batch is due. A due batch stays
+        // eligible while bootstrap and the download are in flight.
+        if transport.auth.cloud.live.pending(store.folder()) && store.sync_dirty()? {
+            outcome.state = "queued";
+            return Ok(());
         }
         let (mut local, status) = store.saved()?;
         for field in crate::store::HEAVY_EXTRAS {
@@ -2469,83 +2634,61 @@ async fn process_budget(
         let new_binding = Binding {
             identity: desired.clone(),
             remote_version: head.version.clone(),
+            writers: WriterState { confirmed: writers, gap:None },
             acknowledged_local_revision: status.revision,
             base: remote.clone(),
         };
         if incarnation_changed {
-            store.adopt_sync_v2(&remote, &status.token, &new_binding)?;
-            changed = local != remote;
+            let saved = if action_stream(&head) {
+                store.receive_actions(&remote, &status.token, &new_binding, &[], true)?
+            } else {
+                store.adopt_sync_v2(&remote, &status.token, &new_binding)?
+            };
+            changed = saved.token != status.token;
             return Ok(());
         }
-        let merged = if let Some((reviewed_token, choices)) = resolution {
-            if status.token != reviewed_token {
-                return Err("The budget changed while applying the reviewed conflict choices. Review it again.".into());
+        let receipts = action_stream(&head) || bootstrap["editProofs"] == 1;
+        let mut new_binding = new_binding;
+        if !action_stream(&head) && dirty && new_binding.writers.confirmed.is_empty() {
+            new_binding.writers.confirmed = store.checkpoint_guards(
+                &binding.base, &remote, &head.version, binding.writers.confirmed.clone(),
+            )?;
+        }
+        // An uncertain attempt must have resolved first. A verified absent
+        // adjacent tail can disappear without publishing two phantom movements.
+        let mut withdrawn = None;
+        if let Some((original,undo))=&checked_tail {
+            if !delivered.contains(original) && !delivered.contains(undo) && binding.writers.gap.is_none() {
+                let current=store.ordered_publication()?;
+                if current.as_array().is_some_and(|r| matches!(r.as_slice(),[..,a,b] if a["actionId"]==*original && b["actionId"]==*undo)) {
+                    delivered.extend([original.clone(),undo.clone()]);
+                    withdrawn=Some(undo.as_str());
+                }
             }
-            crate::sync_merge::merge_reviewed(Some(&binding.base), &local, &remote, choices)?
-        } else {
-            crate::sync_merge::merge(Some(&binding.base), &local, &remote, &Default::default())?
-        };
-        if !merged.conflicts.is_empty() {
-            outcome.state = "conflict";
-            outcome.conflicts = merged.conflicts;
-            outcome.notes = merged.notes;
-            review = Some(
-                json!({"token":status.token,"identity":desired,"version":head.version,"conflicts":outcome.conflicts}),
-            );
-            return Ok(());
         }
-        changed = local != merged.budget;
-        upload = merged.budget != remote;
-        let intent = if upload {
-            Some(merged_intent(
-                transport,
-                key,
-                &new_binding,
-                &merged.budget,
-                status.revision,
-            )?)
-        } else {
-            None
-        };
-        if let Some(choice) = resolution.and_then(|(_, choices)| choices.get("budget/validation")) {
-            // The chosen version remains current; retain the losing version as the newest
-            // restorable backup without immediately pruning it through a second backup.
-            if choice.side == "local" { store.backup_sync_version(&remote)?; }
-            else { store.backup()?; }
-        } else if changed && (!local.accounts.is_empty() || !local.transactions.is_empty()) {
-            store.backup()?;
-        }
-        store.save_sync_v2(&merged.budget, &status.token, &new_binding, intent.as_ref())?;
+        let mut merged = store.project_pending(&status.token, Some(&binding.base), &local, &remote,
+            Some(new_binding.writers.confirmed.clone()), &delivered)?;
+        // The merged budget keeps this file's floor, the cloud copy's schema and what its content
+        // needs. A pending merge is sealed by send_saved just like every other edit.
+        crate::format::raise_to_floor(&mut merged.budget, local.schema_version.max(remote.schema_version));
+        upload = merged.budget != remote || (receipts && store.has_undelivered(&delivered)?);
+        let recovery = protect_projection(store, &local, &remote, &merged)?;
+        let saved=store.receive_after_lookup(&merged.budget,&status.token,&new_binding,&merged.notes,receipts,&delivered,withdrawn)?;
+        // Another writer may have chosen the same value. Every open host
+        // still needs its new revision and updated Undo availability.
+        changed = saved.token != status.token;
         outcome.notes = merged.notes;
+        outcome.notes.extend(recovery);
         outcome.state = if upload { "merged" } else { "downloaded" };
         Ok(())
     })?;
     report.open_changed |= changed && db.store().is_ok_and(|s| s.id() == entry.id);
-    if let Some(review) = review {
-        let mut catalog = library.lock();
-        let mut state = catalog.account_state(account)?;
-        if !state["reviews"].is_object() {
-            state["reviews"] = json!({});
-        }
-        outcome.review = Some(review.clone());
-        state["reviews"][&entry.id] = review;
-        catalog.set_account_state(account, &state)?;
-        return Ok(outcome);
-    }
     if incarnation_changed {
         let mut catalog = library.lock();
         catalog.activate_binding(&entry.id, account, remote_id, &head.incarnation)?;
     }
     if upload {
-        if bootstrap["entitlement"]["active"] == true {
-            send_saved(transport, db, library, account, bootstrap, key, entry).await?;
-        } else {
-            outcome.state = "subscription_required";
-            outcome.message = Some(
-                "Incoming changes were merged safely. Renew Sync to upload your remaining changes."
-                    .into(),
-            );
-        }
+        send_saved(transport, db, library, account, bootstrap, key, entry, Some(&head), &mut outcome).await?;
     }
     Ok(outcome)
 }
@@ -2555,12 +2698,44 @@ fn deletion_conflict_applies(job: &budgets::LifecycleJob, head: &Head) -> bool {
         && job.payload["newHead"]["incarnation"] == head.incarnation
         && job.payload["newHead"]["keyGeneration"] == head.key_generation
 }
-fn deletion_matches_review(job: &budgets::LifecycleJob, head: &Head, bootstrap: &Value) -> bool {
+fn deletion_matches_parent(job: &budgets::LifecycleJob, head: &Head, bootstrap: &Value) -> bool {
     let reviewed = &job.payload["reviewedHead"];
-    reviewed["version"] == head.version
+    // Older trash jobs predate budgetId and are already bound by local ID.
+    reviewed.get("budgetId").is_none_or(|id| *id == head.budget_id)
+        && reviewed["version"] == head.version
         && reviewed["incarnation"] == head.incarnation
         && reviewed["keyGeneration"] == head.key_generation
         && reviewed["catalogEpoch"] == bootstrap["catalogEpoch"]
+}
+
+// Only the original deletion may be restored. Re-encryption of a legacy
+// tombstone changes its version but retains the deletion time and incarnation.
+fn restore_matches(
+    catalog: &budgets::Budgets, job: &budgets::LifecycleJob, head: &Head, bootstrap: &Value,
+) -> Result<bool> {
+    if job.payload["budgetId"] != head.budget_id || head.state != "trashed" {
+        return Ok(false);
+    }
+    let deletion = head.deleted_at.as_deref();
+    let matches = |source: &Value, epoch: &Value| {
+        epoch.is_string() && *epoch == bootstrap["catalogEpoch"]
+            && source["keyGeneration"] == head.key_generation
+            && source["incarnation"] == head.incarnation
+            && (source["version"] == head.version
+                || deletion.is_some() && source["deletedAt"].as_str() == deletion)
+    };
+    if let Some(operation) = job.payload["undoTrash"].as_str() {
+        let Some(trash) = catalog.job(operation)? else { return Ok(false) };
+        let Some(receipt) = trash.receipt else { return Ok(false) };
+        return Ok(trash.kind == "trash" && trash.local_budget_id == job.local_budget_id
+            && trash.payload["accountId"] == job.payload["accountId"]
+            && receipt["operationId"] == operation && receipt["outcome"] == "accepted"
+            && receipt["budget"]["budgetId"] == head.budget_id
+            && receipt["budget"]["state"] == "trashed"
+            && matches(&receipt["budget"], &receipt["catalogEpoch"]));
+    }
+    let reviewed = &job.payload["reviewedHead"];
+    Ok(matches(reviewed, &reviewed["catalogEpoch"]))
 }
 
 fn record_deletion_conflict(library: &Library, job: &budgets::LifecycleJob, head: &Head) -> Result<()> {
@@ -2581,9 +2756,9 @@ fn record_deletion_conflict(library: &Library, job: &budgets::LifecycleJob, head
             state: "recovery".into(), receipt: None,
         })?;
     }
-    catalog.set_entry_status(local, "deletion_conflict")
+    catalog.set_entry_status(local, "waiting")
 }
-fn interrupted_deletion_review(library: &Library, entry: &budgets::Listing, head: &Head) -> Result<Option<budgets::LifecycleJob>> {
+fn interrupted_cancellation(library: &Library, entry: &budgets::Listing, head: &Head) -> Result<Option<budgets::LifecycleJob>> {
     // Receiving another device's tombstone never creates a local delete intent. A later
     // restored incarnation must follow normal adoption/recovery even if this device once
     // deleted an older incarnation itself.
@@ -2601,17 +2776,18 @@ async fn drain_lifecycle(
     account: &str,
     bootstrap: &Value,
     key: Option<&crypto::Key>,
+    access: ContentAccess,
 ) -> Result<()> {
-    // A crash after receiving a rejected CAS must preserve the original review, never
-    // reconstruct an unreviewed destructive operation against the latest version.
+    // A rejected deletion stays cancelled after a crash. Never replay it
+    // against a newer version that the original request did not target.
     let pending = library.lock().jobs()?;
-    let entries = library.lock().list_all();
+    let entries = library.lock().sync_entries()?;
     for entry in entries.iter().filter(|e| e.account_id.as_deref() == Some(account) && e.lifecycle == "trashed") {
         if pending.iter().any(|j| j.local_budget_id.as_deref() == Some(&entry.id)
             && matches!(j.kind.as_str(), "trash" | "restore" | "purge" | "deletion_conflict")) { continue; }
         let Some(remote) = entry.remote_id.as_deref() else { continue; };
         let Some(head) = head_for(library, account, remote)? else { continue; };
-        let Some(prior) = interrupted_deletion_review(library, entry, &head)? else { continue; };
+        let Some(prior) = interrupted_cancellation(library, entry, &head)? else { continue; };
         record_deletion_conflict(library, &prior, &head)?;
     }
     // A delivery that failed inside the loop below is retried, and its job finished, at the top
@@ -2634,6 +2810,14 @@ async fn drain_lifecycle(
         }
     }
     let jobs = library.lock().jobs()?;
+    // Jobs already live in SQLite. Do not allocate a delivery slot for a
+    // fresh lifecycle request during backoff. Receipt recovery runs first.
+    if let Some(until) = prepare_backoff(bootstrap) {
+        if jobs.iter().any(|job| job.payload["accountId"] == account
+            && matches!(job.kind.as_str(), "trash" | "restore" | "purge")) {
+            return Err(format!("rate_limited: Saved changes will retry after {until}."));
+        }
+    }
     // Only unsubmitted actions are coalesced: a job whose request holds the installation's
     // delivery slot is never finished or superseded here (see the loop below).
     let mut latest = BTreeMap::new();
@@ -2674,9 +2858,7 @@ async fn drain_lifecycle(
         }
         let entry = library
             .lock()
-            .list_all()
-            .into_iter()
-            .find(|e| e.id == local)
+            .sync_entry(local)?
             .ok_or("The lifecycle budget is missing.")?;
         let remote = entry
             .remote_id
@@ -2742,19 +2924,27 @@ async fn drain_lifecycle(
             )?;
             return Ok(());
         }
-        if job.kind == "trash" && !deletion_matches_review(&job, &head, bootstrap) {
+        // Older unbound restore jobs also fail closed. Consume the stale
+        // intent without touching the newer deletion or prompting the user.
+        if job.kind == "restore" && !restore_matches(&library.lock(), &job, &head, bootstrap)? {
+            library.lock().finish_job(&job.operation_id,
+                &json!({"outcome":"cancelled","code":"superseded_deletion"}))?;
+            return Ok(());
+        }
+        if job.kind == "trash" && !deletion_matches_parent(&job, &head, bootstrap) {
             record_deletion_conflict(library, &job, &head)?;
             return Ok(());
         }
         let mut manifest = json!({"accountId":account,"installationId":transport.installation,"operationId":job.operation_id,"kind":job.kind,
             "keyGeneration":bootstrap["keyGeneration"],"catalogEpoch":bootstrap["catalogEpoch"],"budgetId":remote,"incarnation":head.incarnation,"expectedVersion":head.version});
+        if bootstrap["orderedEdits"] == 1 && matches!(job.kind.as_str(), "trash" | "purge") {
+            manifest["writer"] = json!(if effects_stream(&head) {"effects-1"} else if action_stream(&head) {"actions-1"} else {"ordered-1"});
+        }
         let mut bytes = vec![];
         let mut meta = String::new();
         if job.kind == "restore" {
-            if bootstrap["entitlement"]["active"] != true {
-                library
-                    .lock()
-                    .set_entry_status(local, "subscription_required")?;
+            if let Some(phase) = access.hold() {
+                library.lock().set_entry_status(local, phase)?;
                 return Ok(());
             }
             if head.state != "trashed" {
@@ -2764,11 +2954,14 @@ async fn drain_lifecycle(
                 library.lock().set_entry_status(local, "locked")?;
                 return Ok(());
             };
-            let source = transport.download(bootstrap, &head).await?;
-            let budget = decrypt(key, account, &head, &source)?;
+            if publish::Plan::select(bootstrap, Some(&head), &head.version, false)? == publish::Plan::Deferred {
+                library.lock().set_entry_status(local,"queued")?;
+                return Ok(());
+            }
+            let (budget,_)=transport.read_stream(bootstrap,key,account,&head,None).await?;
             let incarnation = budgets::new_id();
-            let context = json!({"format":"v2","accountId":account,"keyGeneration":bootstrap["keyGeneration"],"budgetId":remote,"incarnation":incarnation,"operationId":job.operation_id,"parentVersion":head.version});
-            let (sealed, payload) = seal(key, &context, &budget)?;
+            let mut context = json!({"format":"v2","accountId":account,"keyGeneration":bootstrap["keyGeneration"],"budgetId":remote,"incarnation":incarnation,"operationId":job.operation_id,"parentVersion":head.version});
+            let (sealed,payload)=publish::encode(key,&mut context,&budget,&Writers::new(),None)?;
             bytes = sealed;
             meta = payload.meta.clone();
             manifest["newIncarnation"] = json!(incarnation);
@@ -2785,11 +2978,16 @@ async fn drain_lifecycle(
             &meta,
             &digest,
         )?;
-        let receipt = deliver(transport, Some(db), library, account)
+        let receipt = deliver(transport, db, library, account)
             .await?
             .ok_or("Lifecycle delivery disappeared.")?;
         if let Ok(head) = serde_json::from_value::<Head>(receipt["budget"].clone()) {
             observe(library, account, bootstrap, key, &head)?;
+        }
+        if receipt["outcome"] != "accepted" && receipt["code"] == "conflict" && job.kind == "restore" {
+            // A racing restore may already have succeeded on another device.
+            // The receipt is terminal and must not be replayed against new trash.
+            return Ok(());
         }
         if receipt["outcome"] != "accepted" && receipt["code"] == "conflict" && job.kind == "trash" {
             let latest: Head = serde_json::from_value(receipt["budget"].clone()).map_err(|e| e.to_string())?;
@@ -2820,22 +3018,13 @@ async fn drain_lifecycle(
     Ok(())
 }
 
-pub async fn run(
+pub(super) async fn run(
     cloud: &Cloud,
     db: &Database,
     library: &Library,
     open_clean: bool,
 ) -> Result<super::sync::Report> {
-    let mut report = super::sync::Report {
-        at: now(),
-        state: "ok",
-        message: None,
-        budgets: vec![],
-        open_changed: false,
-        changed_budgets: None,
-        library_version: None,
-    };
-    let _operation = cloud.sync.operation().await?;
+    let mut report = super::sync::Report::new("ok", None);
     let mut result = run_inner(cloud, db, library, open_clean, &mut report).await;
     if result.as_ref().is_err_and(|error| installation_replaced(error)) {
         // The new identity is in place and the old one's unanswered request is gone. The pass
@@ -2855,10 +3044,10 @@ pub async fn run(
         };
         report.message = Some(error);
     }
-    Ok(cloud.sync.finish(report))
+    Ok(report)
 }
 pub async fn discover_active(cloud: &Cloud, library: &Library) -> Result<bool> {
-    if is_active(cloud, library) {
+    if is_active(cloud, library)? {
         return Ok(true);
     }
     if cloud.token().is_none() {
@@ -2882,13 +3071,17 @@ async fn run_inner(
     let (account, transport, mut bootstrap) = connect(cloud, library).await?;
     save_bootstrap(library, &account, &bootstrap)?;
     if bootstrap["protocol"] != 2 {
-        return Err("Unlock Sync to activate the account protocol.".into());
+        return Err(t!("Unlock sync on this device first."));
     }
     // Receipt repair does not require a current content key or an active subscription.
-    let repaired = match deliver(&transport, Some(db), library, &account).await {
+    let repaired = match deliver(&transport, db, library, &account).await {
         Ok(receipt) => receipt,
         Err(error) if installation_replaced(&error) => return Err(error),
-        Err(error) => { report.state = "attention"; report.message = Some(error); None }
+        Err(error) => {
+            report.state = if rate_limited(&error) { "waiting" } else { "attention" };
+            report.message = Some(error);
+            None
+        }
     };
     if repaired.as_ref().is_some_and(|r| {
         r["keyGeneration"] != bootstrap["keyGeneration"]
@@ -2910,9 +3103,9 @@ async fn run_inner(
     adopt_legacy_bindings(&transport, db, library, &account, &bootstrap, key.is_some()).await?;
     reconcile_catalog(&transport, library, &account, &bootstrap, key.as_ref()).await?;
     // Deletion is catalog metadata: it must invalidate editors even while content is locked.
-    let observed = library.lock().list_all();
+    let observed = library.lock().sync_entries()?;
     for entry in observed
-        .into_iter()
+        .iter()
         .filter(|e| e.account_id.as_deref() == Some(&account) && !e.missing)
     {
         let head = entry
@@ -2926,16 +3119,29 @@ async fn run_inner(
                 .and_then(|_| close_removed(db, library, &entry.id));
             match closed {
                 Ok(changed) => report.open_changed |= changed,
-                Err(error) => { library.lock().set_entry_status(&entry.id,"error")?; entry_errors.insert(entry.id, error); report.state="attention"; }
+                Err(error) => { library.lock().set_entry_status(&entry.id,"error")?; entry_errors.insert(entry.id.clone(), error); report.state="attention"; }
             }
         }
     }
-    let enabled = library.lock().account_state(&account)?["enabled"] == true;
+    let access = ContentAccess::for_account(&library.lock().account_state(&account)?, &bootstrap, key.is_some());
+    // This pass alone may reuse a clean read. A save after this point
+    // schedules another pass, just as a save after processing a budget does.
+    let mut clean = BTreeMap::new();
     // Recover a crash after per-budget preparation but before delivery-slot allocation.
-    let entries = library.lock().list_all();
-    for entry in &entries {
+    for entry in &observed {
         if entry.account_id.as_deref() != Some(&account) || entry.missing {
             continue;
+        }
+        match Store::sync_probe(std::path::Path::new(&entry.path)) {
+            Ok(SyncProbe::Clean(id, version)) => {
+                if entry.lifecycle == "active" && entry.availability == "local" && !entry.pending {
+                    clean.insert(entry.id.clone(), (id, version));
+                }
+                continue;
+            }
+            Ok(SyncProbe::Changed) => continue,
+            // Normal open handles upgrades and reports unsupported or unreadable files.
+            Ok(SyncProbe::Prepared) | Err(_) => {}
         }
         let pending = match library_api::with_store(db, library, &entry.id, |s| s.pending_upload()) {
             Ok(pending) => pending,
@@ -2943,12 +3149,12 @@ async fn run_inner(
         };
         if let Some(intent) = pending {
             if library.lock().pending_delivery(&account)?.is_some() { continue; }
-            if bootstrap["entitlement"]["active"] != true || !enabled {
+            if access != ContentAccess::Publish {
                 continue;
             }
             let recovered = async {
                 library.lock().prepare_delivery(&account, &intent.operation_id, Some(&entry.id), &intent.manifest, &intent.payload, &intent.metadata, &intent.digest)?;
-                deliver(&transport, Some(db), library, &account).await
+                deliver(&transport, db, library, &account).await
             }.await;
             if let Err(error) = recovered {
                 if installation_replaced(&error) { return Err(error); }
@@ -2959,9 +3165,12 @@ async fn run_inner(
     // Trash/purge contain no financial plaintext and remain available with a locked key.
     // Unknown content outcomes above are settled before any lifecycle sequence is allocated;
     // restore alone waits for a key because it must authenticate and re-seal retained content.
-    if let Err(error) = drain_lifecycle(&transport, db, library, &account, &bootstrap, key.as_ref()).await {
+    if let Err(error) = drain_lifecycle(&transport, db, library, &account, &bootstrap, key.as_ref(), access).await {
         if installation_replaced(&error) { return Err(error); }
-        report.state = "attention"; report.message = Some(error);
+        if report.state != "attention" {
+            report.state = if rate_limited(&error) { "waiting" } else { "attention" };
+            report.message = Some(error);
+        }
     }
     if key.is_none() {
         if report.state != "attention" { report.state = "locked"; }
@@ -2971,13 +3180,9 @@ async fn run_inner(
     // Catalog cursors also advance while locked. Decode cached metadata after unlocking,
     // even when an evicted budget has no subsequent event or download.
     let cached = library.lock().catalog_heads(&account)?;
-    let mapped: std::collections::BTreeSet<_> = library
-        .lock()
-        .list_all()
-        .into_iter()
-        .filter(|e| e.account_id.as_deref() == Some(&account))
-        .filter_map(|e| e.remote_id)
-        .collect();
+    let mapped = library.lock().mapped_remote_ids(&account)?;
+    let has_legacy = cached.iter().any(|row| row.metadata["payload"]["format"] == "legacy-v1");
+    let account_budgets = account_budget_ids(&cached, &generation);
     for cached in cached {
         let head: Head = serde_json::from_value(cached.metadata).map_err(|e| e.to_string())?;
         if head.key_generation == generation {
@@ -2991,13 +3196,12 @@ async fn run_inner(
             }
         }
     }
-    let account_budgets = account_budget_ids(library, &account, &bootstrap)?;
     // Budgets sync unless someone says otherwise. Without a plan nothing could upload, so
     // nothing is given an identity it can't use.
-    if enabled && bootstrap["entitlement"]["active"] == true {
+    if access == ContentAccess::Publish {
         enroll_local(library, &account, &account_budgets)?;
     }
-    let entries = library.lock().list_all();
+    let entries = library.lock().sync_entries()?;
     let lifecycle_errors = library.lock().account_state(&account)?["lifecycleErrors"].clone();
     for entry in entries {
         let mut outcome = if let Some(error) = entry_errors.remove(&entry.id) {
@@ -3008,22 +3212,29 @@ async fn run_inner(
             report_entry(
                 &entry,
                 "signed_out",
-                Some("This budget belongs to another account.".into()),
+                Some(t!("This budget belongs to another account.")),
             )
-        } else if !enabled && entry.lifecycle == "active" {
-            report_entry(&entry, "paused", None)
         } else if after_reset.contains(&entry.id) {
             // Left as it is for this pass (`reenroll_after_reset`).
-            report_entry(&entry, if entry.status == "conflict" { "conflict" } else { "queued" }, None)
+            report_entry(&entry, "queued", None)
         } else {
             match process_budget(
-                &transport, db, library, &account, &bootstrap, &key, &entry, open_clean, report,
-                None,
+                &transport, db, library, &account, &bootstrap, &key, &entry, access, clean.get(&entry.id), open_clean, report,
             )
             .await
             {
                 Ok(outcome) => outcome,
                 Err(error) if installation_replaced(&error) => return Err(error),
+                Err(error) if rate_limited(&error) => {
+                    if report.state == "ok" { report.state = "waiting"; }
+                    report_entry(&entry, "queued", Some(error))
+                }
+                // A newer UrBudget made the cloud copy or the file: remembered where it was found
+                // (`decrypt_entry`, `library_api::open_store`), never written.
+                Err(error) if crate::format::is_update_required(&error) => {
+                    report.state = "attention";
+                    report_entry(&entry, "update_app", Some(error))
+                }
                 Err(error) => {
                     report.state = "attention";
                     report_entry(
@@ -3042,14 +3253,36 @@ async fn run_inner(
             outcome.state = "error";
             outcome.message = error["message"].as_str().map(str::to_owned);
         }
-        if matches!(
-            outcome.state,
-            "conflict" | "recovery" | "error" | "subscription_required" | "deletion_conflict"
-        ) {
+        if matches!(outcome.state, "recovery" | "error" | "subscription_required") {
             report.state = "attention";
+        }
+        if entry.account_id.as_deref() == Some(&account) && entry.availability == "local"
+            && !entry.missing && entry.lifecycle == "active"
+            && !(outcome.state == "synced" && clean.contains_key(&entry.id))
+            && matches!(outcome.state, "merged"|"uploaded"|"downloaded"|"synced"|"queued"|"waiting") {
+            match library_api::with_store(db, library, &entry.id, |store| store.sync_notices(&account)) {
+                Ok(Some((token, notes))) => {
+                    for note in notes {
+                        if !outcome.notes.contains(&note) { outcome.notes.push(note); }
+                    }
+                    outcome.notice_token = Some(token);
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    report.state = "attention";
+                    outcome.state = "error";
+                    outcome.message = Some(error);
+                }
+            }
         }
         library.lock().set_entry_status(&entry.id, outcome.state)?;
         report.budgets.push(outcome);
+    }
+    // Edits and lifecycle requests take priority over maintenance. A durable
+    // conversion uses the same delivery slot and retry protocol as an edit.
+    if has_legacy && access == ContentAccess::Publish && bootstrap["convertLegacy"] == true
+        && prepare_backoff(&bootstrap).is_none() && library.lock().pending_delivery(&account)?.is_none() {
+        conversion::run(&transport,db,library,&account,&bootstrap,&key).await?;
     }
     Ok(())
 }
@@ -3075,7 +3308,7 @@ async fn adopt_legacy_bindings(
     if state["legacyAdopted"] == true {
         return Ok(());
     }
-    let ledger_path = library.lock().data_dir().join("sync-state.json");
+    let ledger_path = library.lock().data_dir().join(super::sync::LEDGER);
     let ledger: Value = match std::fs::read(ledger_path) {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string())?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Value::Null,
@@ -3089,9 +3322,10 @@ async fn adopt_legacy_bindings(
     .then(|| ledger["budgets"].as_object().cloned())
     .flatten()
     .unwrap_or_default();
+    if tracked.is_empty() { return Ok(()); }
     let candidates: Vec<_> = library
         .lock()
-        .list_all()
+        .sync_entries()?
         .into_iter()
         .filter(|e| e.account_id.is_none() && !e.missing && e.lifecycle == "active")
         .filter(|e| tracked.contains_key(&e.id))
@@ -3123,6 +3357,7 @@ async fn adopt_legacy_bindings(
                 Ok(Some(Binding {
                     identity: identity(account, bootstrap, head)?,
                     remote_version: version.to_string(),
+                    writers: Default::default(),
                     acknowledged_local_revision: if version == tracked_version {
                         ack
                     } else {
@@ -3150,17 +3385,14 @@ async fn adopt_legacy_bindings(
 
 /// The account's budgets a copy on this device alone may be an unlinked v1 copy of. Protocol 1
 /// synced a budget under its local id, and protocol 2 gives every budget it creates a new one
-/// (`enroll_created`, `enable`), so a budget kept only here that has the id of one of these is
+/// (`create_owned`, `enable`), so a budget kept only here that has the id of one of these is
 /// this device's v1 copy of it, and the account's own budget is in the library beside it. That
 /// includes copies a device forked before linking could follow a rewritten head.
-fn account_budget_ids(library: &Library, account: &str, bootstrap: &Value) -> Result<std::collections::BTreeSet<String>> {
-    Ok(library
-        .lock()
-        .catalog_heads(account)?
-        .into_iter()
-        .filter(|h| h.state == "active" && bootstrap["keyGeneration"].as_str() == Some(h.key_generation.as_str()))
-        .map(|h| h.budget_id)
-        .collect())
+fn account_budget_ids(heads: &[budgets::CatalogHead], generation: &str) -> std::collections::BTreeSet<String> {
+    heads.iter()
+        .filter(|h| h.state == "active" && h.key_generation == generation)
+        .map(|h| h.budget_id.clone())
+        .collect()
 }
 /// What a budget kept only on this device says on its row when it is a v1 copy of one of the
 /// account's budgets that couldn't be linked to it (`adopt_legacy_bindings`).
@@ -3170,54 +3402,33 @@ fn unlinked_legacy_copy(entry: &budgets::Listing, account_budgets: &std::collect
     })
 }
 
-/// Cancel a stale deletion and open its current incarnation for an explicit new decision.
-/// Dirty saved content and raw editor checkpoints retain the normal merge/recovery guards.
-pub async fn review_deletion(cloud: &Cloud, db: &Database, library: &Library, id: &str) -> Result<Value> {
-    let _operation = cloud.sync.operation().await?;
-    let (account, transport, bootstrap) = connect(cloud, library).await?;
-    save_bootstrap(library, &account, &bootstrap)?;
-    deliver(&transport, Some(db), library, &account).await?;
-    let key = read_key(cloud, &account, &string(&bootstrap, "keyGeneration")?)
-        .ok_or("Unlock Sync to review the newer budget before deleting it.")?;
-    reconcile_catalog(&transport, library, &account, &bootstrap, Some(&key)).await?;
-    let entry = library.lock().try_list_all()?.into_iter().find(|e| e.id == id)
-        .ok_or("That budget no longer exists.")?;
-    if entry.account_id.as_deref() != Some(&account) {
-        return Err("Sign in to the account that owns this budget.".into());
-    }
-    let head = head_for(library, &account, entry.remote_id.as_deref().ok_or("This budget is local-only.")?)?
-        .ok_or("The remote budget identity is unavailable. Preserve your local copy.")?;
-    if head.state != "active" || entry.incarnation.as_deref() != Some(&head.incarnation)
+pub fn dismiss_notes(cloud: &Cloud, db: &Database, library: &Library, id:&str, token:&str) -> Result<()> {
+    let account = cloud.selected_account().ok_or_else(|| t!("Sign in to your UrBudget account first."))?;
+    library_api::with_store(db,library,id,|store|store.dismiss_notices(&account,token))
+}
+
+fn resume_newer_budget(
+    db: &Database, library: &Library, entry: &budgets::Listing,
+    account: &str, bootstrap: &Value, head: &Head,
+) -> Result<()> {
+    let id = &entry.id;
+    if entry.account_id.as_deref() != Some(account) || head.state != "active"
+        || entry.incarnation.as_deref() != Some(&head.incarnation)
         || bootstrap["keyGeneration"] != head.key_generation {
-        return Err("This budget was removed or restored elsewhere. Use Restore or Recover as a copy to review it safely.".into());
+        return Err(t!("This budget was changed or reset in your account. This device's copy is kept: recover it from the budget library if it has anything you need."));
     }
     if !entry.missing {
-        let desired = identity(&account, &bootstrap, &head)?;
+        let desired = identity(account, bootstrap, head)?;
         library_api::with_store(db, library, id, |store| {
             if store.sync_binding()?.is_some_and(|b| b.identity != desired) {
-                return Err("The budget's identity changed. Recover your local changes as a copy.".into());
+                return Err(t!("This budget was changed or reset in your account. This device's copy is kept: recover it from the budget library if it has anything you need."));
             }
             store.set_sync_blocked(false)
         })?;
     }
-    library.lock().review_deletion(id)?;
-    let entry = library.lock().try_list_all()?.into_iter().find(|e| e.id == id)
-        .ok_or("That budget no longer exists.")?;
-    let mut report = super::sync::Report {
-        at: now(), state: "ok", message: None, budgets: vec![], open_changed: false,
-        changed_budgets: None, library_version: None,
-    };
-    let mut outcome = process_budget(&transport, db, library, &account, &bootstrap, &key, &entry, true, &mut report, None).await?;
-    if matches!(outcome.state, "evicted" | "cloud_only") {
-        // Explicit review, like Open, is permission to hydrate an evicted download.
-        let mut download = entry.clone();
-        download.availability = "remote".into();
-        outcome = process_budget(&transport, db, library, &account, &bootstrap, &key, &download, true, &mut report, None).await?;
-    }
-    library.lock().set_entry_status(id, outcome.state)?;
-    let active = library_api::open_local(db, library, id)?;
-    Ok(json!({"library":library_api::snapshot(db,library)?,"active":active,"recoveredId":null}))
+    library.lock().resume_cancelled_deletion(id)
 }
+
 pub async fn open(cloud: &Cloud, db: &Database, library: &Library, id: &str) -> Result<Value> {
     ensure_download(cloud, db, library, id).await?;
     library_api::open_local(db, library, id)
@@ -3229,32 +3440,25 @@ pub async fn download(cloud: &Cloud, library: &Library, id: &str) -> Result<()> 
 async fn ensure_download(cloud: &Cloud, db: &Database, library: &Library, id: &str) -> Result<()> {
     let mut entry = library
         .lock()
-        .list_all()
-        .into_iter()
-        .find(|e| e.id == id)
+        .sync_entry(id)?
         .ok_or("That budget no longer exists.")?;
     if entry.lifecycle != "active" {
-        return Err("Restore this budget or recover it as a copy before opening it.".into());
+        return Err(t!("Restore this budget or recover it as a copy before opening it."));
     }
     if entry.missing || entry.availability == "evicted" {
         let _operation = cloud.sync.operation().await?;
         let (account, transport, bootstrap) = connect(cloud, library).await?;
         if entry.account_id.as_deref() != Some(&account) {
-            return Err("Sign in to the account that owns this budget.".into());
+            return Err(t!("Sign in to the account that owns this budget."));
         }
         let key = read_key(cloud, &account, &string(&bootstrap, "keyGeneration")?)
-            .ok_or("Enter this account's sync passphrase first.")?;
+            .ok_or_else(|| t!("Unlock sync on this device first."))?;
         reconcile_catalog(&transport, library, &account, &bootstrap, Some(&key)).await?;
+        let access = ContentAccess::for_account(&library.lock().account_state(&account)?, &bootstrap, true);
+        entry = library.lock().sync_entry(id)?.ok_or("That budget no longer exists.")?;
+        if !entry.missing { return Err("The local file changed during download.".into()); }
         entry.availability = "remote".into();
-        let mut report = super::sync::Report {
-            at: now(),
-            state: "ok",
-            message: None,
-            budgets: vec![],
-            open_changed: false,
-            changed_budgets: None,
-            library_version: None,
-        };
+        let mut report = super::sync::Report::new("ok", None);
         let outcome = process_budget(
             &transport,
             db,
@@ -3263,170 +3467,87 @@ async fn ensure_download(cloud: &Cloud, db: &Database, library: &Library, id: &s
             &bootstrap,
             &key,
             &entry,
+            access,
+            None,
             true,
             &mut report,
-            None,
         )
         .await?;
         if !matches!(outcome.state, "downloaded" | "synced" | "uploaded") {
             return Err(outcome
                 .message
-                .unwrap_or("This budget is not available to open yet.".into()));
+                .unwrap_or_else(|| t!("This budget isn't ready to open yet. Sync, then try again.")));
         }
     }
     Ok(())
-}
-
-fn validate_displayed_review(stored: &Value, displayed: &Value, choices: &crate::sync_merge::Choices) -> Result<()> {
-    let stale = "The budget changed since these conflicts were reviewed. Sync again and review the current values.";
-    if displayed["token"].as_str().is_none() || displayed["version"].as_str().is_none()
-        || displayed["token"] != stored["token"] || displayed["version"] != stored["version"]
-        || displayed["identity"] != stored["identity"] { return Err(stale.into()); }
-    let shown = displayed["conflicts"].as_array().ok_or(stale)?;
-    let current = stored["conflicts"].as_array().ok_or(stale)?;
-    let mut keys = std::collections::BTreeSet::new();
-    for conflict in shown {
-        let key = conflict["key"].as_str().ok_or(stale)?;
-        if !keys.insert(key) || conflict["fingerprint"].as_str().is_none()
-            || !current.iter().any(|c| c["key"] == key && c["fingerprint"] == conflict["fingerprint"]) {
-            return Err(stale.into());
-        }
-    }
-    if shown.is_empty() || choices.iter().any(|(k,v)| !keys.contains(k.as_str()) || !matches!(v.as_str(), "local" | "cloud")) {
-        return Err(stale.into());
-    }
-    Ok(())
-}
-
-pub async fn resolve(
-    cloud: &Cloud,
-    db: &Database,
-    library: &Library,
-    id: &str,
-    keep: &str,
-    choices: crate::sync_merge::Choices,
-    open_clean: bool,
-    displayed_review: Option<Value>,
-) -> Result<super::sync::Report> {
-    let operation = cloud.sync.operation().await?;
-    let (account, transport, bootstrap) = connect(cloud, library).await?;
-    deliver(&transport, Some(db), library, &account).await?;
-    let key = read_key(cloud, &account, &string(&bootstrap, "keyGeneration")?)
-        .ok_or("Enter this account's sync passphrase first.")?;
-    reconcile_catalog(&transport, library, &account, &bootstrap, Some(&key)).await?;
-    let entry = library
-        .lock()
-        .list_all()
-        .into_iter()
-        .find(|e| e.id == id)
-        .ok_or("That budget no longer exists.")?;
-    let review = library.lock().account_state(&account)?["reviews"][id].clone();
-    let head = head_for(
-        library,
-        &account,
-        entry
-            .remote_id
-            .as_deref()
-            .ok_or("This budget is local-only.")?,
-    )?
-    .ok_or("The cloud budget is unavailable.")?;
-    let displayed = displayed_review.ok_or("Review the current conflict values before choosing a resolution.")?;
-    validate_displayed_review(&review, &displayed, &choices)?;
-    let token = library_api::with_store(db, library, id, |s| Ok(s.status()?.token))?;
-    if review["token"] != token
-        || review["version"] != head.version
-        || review["identity"]
-            != serde_json::to_value(identity(&account, &bootstrap, &head)?)
-                .map_err(|e| e.to_string())?
-    {
-        return Err("The budget changed since these conflicts were reviewed. Sync again and review the current values.".into());
-    }
-    let mut choices = choices;
-    if matches!(keep, "local" | "cloud") {
-        for conflict in displayed["conflicts"]
-            .as_array()
-            .ok_or("Review the current conflicts first.")?
-        {
-            if let Some(key) = conflict["key"].as_str() {
-                choices.insert(key.into(), keep.into());
-            }
-        }
-    } else if keep != "merge" {
-        return Err("Choose a current conflict resolution.".into());
-    }
-    let reviewed: crate::sync_merge::ReviewedChoices = displayed["conflicts"]
-        .as_array()
-        .ok_or("Review the current conflicts first.")?
-        .iter()
-        .filter_map(|c| {
-            let key = c["key"].as_str()?;
-            let side = choices.get(key)?;
-            let fingerprint = c["fingerprint"].as_str()?;
-            Some((
-                key.into(),
-                crate::sync_merge::ReviewedChoice {
-                    side: side.clone(),
-                    fingerprint: fingerprint.into(),
-                },
-            ))
-        })
-        .collect();
-    let mut report = super::sync::Report {
-        at: now(),
-        state: "ok",
-        message: None,
-        budgets: vec![],
-        open_changed: false,
-        changed_budgets: None,
-        library_version: None,
-    };
-    let result = process_budget(
-        &transport,
-        db,
-        library,
-        &account,
-        &bootstrap,
-        &key,
-        &entry,
-        open_clean,
-        &mut report,
-        Some((&token, &reviewed)),
-    )
-    .await;
-    let outcome = match result {
-        Ok(outcome) => outcome,
-        Err(error) => report_entry(&entry, "error", Some(error)),
-    };
-    report.budgets.push(outcome);
-    let changed = report.open_changed;
-    drop(operation);
-    let mut next = run(cloud, db, library, open_clean).await?;
-    next.open_changed |= changed;
-    // The second pass cannot erase a committed merge's invalidation or its review notes.
-    for prior in report.budgets {
-        if let Some(entry) = next.budgets.iter_mut().find(|e| e.id == prior.id) {
-            if prior.state != "error" && entry.state == "synced" {
-                *entry = prior;
-            }
-        }
-    }
-    Ok(cloud.sync.finish(next))
 }
 
 #[cfg(test)]
 mod deletion_review_tests {
     use super::*;
     #[test]
-    fn displayed_conflicts_cannot_be_replaced_or_answer_unseen_keys() {
-        let shown=json!({"token":"saved-1","version":"2","identity":{"accountId":"a"},"conflicts":[{"key":"amount","fingerprint":"before"}]});
-        assert!(validate_displayed_review(&shown,&shown,&Default::default()).is_ok());
-        let mut current=shown.clone(); current["version"]=json!("3"); current["conflicts"][0]["fingerprint"]=json!("after");
-        assert!(validate_displayed_review(&current,&shown,&Default::default()).is_err());
-        let mut choices=crate::sync_merge::Choices::new(); choices.insert("unseen".into(),"local".into());
-        assert!(validate_displayed_review(&shown,&shown,&choices).is_err());
-        let mut forged=shown.clone();forged["conflicts"][0]["fingerprint"]=json!("forged");
-        assert!(validate_displayed_review(&shown,&forged,&Default::default()).is_err());
+    fn both_protocols_seal_only_the_changed_field_alongside_the_recovery_checkpoint() {
+        use urbudget_core::{domain::Cleared, test_support};
+        let key = [7; 32];
+        let mut base = test_support::sample();
+        base.transactions.push(test_support::purchase());
+        let mut budget = base.clone();
+        budget.transactions[0].status = Cleared::Uncleared;
+        let context = json!({"format":"v2","accountId":"account","budgetId":"b",
+            "incarnation":"i","keyGeneration":"7","parentVersion":"41","operationId":"op"});
+        let (bytes, payload) = seal(&key, &context, &budget, Some(&base)).unwrap();
+        assert_eq!(payload.context, context);
+        assert!(!serde_json::to_string(&payload).unwrap().contains("uncleared"));
+        let plain = crypto::open(&key, &aad(&context, false), &bytes).unwrap();
+        for data in [plain, super::super::sync::encode_budget(1, &budget, Some(&base), None).unwrap()] {
+            let raw: Value = serde_json::from_slice(&crypto::decompress(&data).unwrap()).unwrap();
+            assert_eq!(raw["format"], super::super::sync::FIELD_FORMAT);
+            assert_eq!(raw["changes"]["fields"], json!({"transactions":{"rows":{
+                "edit":{"tx":{"status":{"set":"uncleared"}}}
+            }}}));
+            let checkpoint: Budget = serde_json::from_value(raw["budget"].clone()).unwrap();
+            assert_eq!(checkpoint, budget);
+        }
     }
+
+    #[test]
+    fn ordered_envelope_authenticates_the_writer_and_keeps_instructions_private() {
+        let key = [9; 32];
+        let context = json!({"format":"v2","accountId":"account","budgetId":"b",
+            "incarnation":"i","keyGeneration":"7","parentVersion":"41","operationId":"op",
+            "writer":"ordered-1"});
+        let base = urbudget_core::test_support::sample();
+        let mut saved = base.clone();
+        saved.name = "Private decision".into();
+        let edits = json!([{"patch":{"name":saved.name}}]);
+        let (bytes, payload) = seal_edits(&key, &context, &saved, Some(&base), Some(&edits)).unwrap();
+        assert!(!serde_json::to_string(&payload).unwrap().contains("Private decision"));
+        let mut downgraded = context.clone();
+        downgraded.as_object_mut().unwrap().remove("writer");
+        assert!(crypto::open(&key, &aad(&downgraded, false), &bytes).is_err());
+        let plain = crypto::open(&key, &aad(&context, false), &bytes).unwrap();
+        let raw: Value = serde_json::from_slice(&crypto::decompress(&plain).unwrap()).unwrap();
+        assert_eq!(raw["format"], super::super::sync::ORDERED_FORMAT);
+        assert_eq!(raw["ordered"], edits);
+        assert_eq!(serde_json::from_value::<Budget>(raw["budget"].clone()).unwrap(), saved);
+    }
+
+    #[test]
+    fn upgraded_envelopes_keep_the_reader_guard_without_a_delta_or_after_undo() {
+        let key = [9; 32];
+        let context = json!({"format":"v2","accountId":"account","budgetId":"b",
+            "incarnation":"i","keyGeneration":"7","parentVersion":"41","operationId":"op"});
+        let mut b = urbudget_core::test_support::sample();
+        b.schema_version = 4;
+        for parent in [None, Some(&b)] {
+            let (bytes, _) = seal(&key, &context, &b, parent).unwrap();
+            let plain = crypto::open(&key, &aad(&context, false), &bytes).unwrap();
+            let raw: Value = serde_json::from_slice(&crypto::decompress(&plain).unwrap()).unwrap();
+            assert_eq!(raw["format"], super::super::sync::FACTS_FORMAT);
+            assert_eq!(raw["budget"]["schemaVersion"], 4);
+        }
+    }
+
     #[test]
     fn oversized_candidates_are_rejected_before_any_sequence_is_allocated() {
         assert!(check_upload_size(MAX_CIPHERTEXT).is_ok());
@@ -3468,13 +3589,42 @@ mod deletion_review_tests {
                 name:"Budget".into(), currency:"SAR".into(), metadata:json!({}),
             }).unwrap();
         }
-        let ids = account_budget_ids(&library, "account", &json!({"keyGeneration":"7"})).unwrap();
+        let ids = account_budget_ids(&library.lock().catalog_heads("account").unwrap(), "7");
         assert_eq!(ids.iter().map(String::as_str).collect::<Vec<_>>(), [v1_copy.as_str(), "made-on-v2"]);
         let entries = library.lock().list_all();
         let row = |id: &str| unlinked_legacy_copy(entries.iter().find(|e| e.id == id).unwrap(), &ids);
         assert!(row(&v1_copy).is_some_and(|m| m.starts_with("Kept on this device only.")));
         assert_eq!(row(&private), None);
     }
+    #[test]
+    fn restore_tracks_one_deletion_through_conversion_but_never_another_incarnation() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut catalog = budgets::Budgets::load(dir.path()).unwrap();
+        let id = catalog.observe_catalog(&budgets::CatalogHead {
+            account_id:"account".into(), key_generation:"1".into(), catalog_epoch:"epoch".into(),
+            budget_id:"remote".into(), incarnation:"original".into(), version:"2".into(), state:"trashed".into(),
+            name:"Budget".into(), currency:"SAR".into(), metadata:json!({"deletedAt":"first"}),
+        }).unwrap();
+        catalog.queue_restore(&id, "account").unwrap();
+        let mut job = catalog.jobs().unwrap().pop().unwrap();
+        let bootstrap = json!({"catalogEpoch":"epoch"});
+        let mut converted = Head {
+            budget_id:"remote".into(), incarnation:"original".into(), version:"3".into(), key_generation:"1".into(),
+            state:"trashed".into(), payload:None, updated_sequence:"3".into(),updated_at:super::super::sync::now(),
+            deleted_at:Some("first".into()),retained_until:None,device:"peer".into(),legacy:None, budget_uid: None,
+        };
+        assert!(restore_matches(&catalog, &job, &converted, &bootstrap).unwrap());
+        assert!(!restore_matches(&catalog, &job, &converted, &json!({"catalogEpoch":"reset"})).unwrap());
+        converted.incarnation = "another".into();
+        assert!(!restore_matches(&catalog, &job, &converted, &bootstrap).unwrap());
+        converted.incarnation = "original".into();
+        converted.deleted_at = Some("second".into());
+        assert!(!restore_matches(&catalog, &job, &converted, &bootstrap).unwrap());
+        converted.deleted_at = Some("first".into());
+        job.payload = json!({"accountId":"account"});
+        assert!(!restore_matches(&catalog, &job, &converted, &bootstrap).unwrap());
+    }
+
     #[test]
     fn remote_tombstones_and_restores_cannot_manufacture_local_delete_intent() {
         let dir = tempfile::tempdir().unwrap();
@@ -3487,17 +3637,17 @@ mod deletion_review_tests {
         let entry = library.lock().try_list_all().unwrap().remove(0);
         let mut head = Head {
             budget_id:"remote".into(), incarnation:"original".into(), version:"3".into(), key_generation:"1".into(),
-            state:"active".into(), payload:None, updated_sequence:"3".into(),updated_at:now(),deleted_at:None,retained_until:None,device:"peer".into(),
-            legacy:None,
+            state:"active".into(), payload:None, updated_sequence:"3".into(),updated_at:super::super::sync::now(),deleted_at:None,retained_until:None,device:"peer".into(),
+            legacy:None, budget_uid: None,
         };
-        assert!(interrupted_deletion_review(&library,&entry,&head).unwrap().is_none(), "observed remote tombstones are not local delete intents");
+        assert!(interrupted_cancellation(&library,&entry,&head).unwrap().is_none(), "observed remote tombstones are not local delete intents");
         let job = budgets::LifecycleJob {
             operation_id:"local-trash".into(),local_budget_id:Some(id),kind:"trash".into(),
             payload:json!({"accountId":"account"}),state:"pending".into(),receipt:None,
         };
         library.lock().enqueue_job(&job).unwrap();
         library.lock().finish_job(&job.operation_id,&json!({"outcome":"rejected","code":"conflict"})).unwrap();
-        assert_eq!(interrupted_deletion_review(&library,&entry,&head).unwrap().unwrap().operation_id,job.operation_id,
+        assert_eq!(interrupted_cancellation(&library,&entry,&head).unwrap().unwrap().operation_id,job.operation_id,
             "a crash after rejected local CAS still restores its review marker");
         let conflict = budgets::LifecycleJob {
             kind:"deletion_conflict".into(), payload:json!({"newHead":head}), ..job.clone()
@@ -3505,7 +3655,62 @@ mod deletion_review_tests {
         assert!(deletion_conflict_applies(&conflict,&head));
         head.incarnation="restored".into();
         assert!(!deletion_conflict_applies(&conflict,&head), "a persisted review marker cannot block a later restore");
-        assert!(interrupted_deletion_review(&library,&entry,&head).unwrap().is_none(),
+        assert!(interrupted_cancellation(&library,&entry,&head).unwrap().is_none(),
             "an older local delete cannot block a later restored incarnation");
+    }
+}
+#[cfg(test)]
+mod newer_cloud_copy_tests {
+    use super::*;
+
+    /// Plan 5.4 (review A2-F1): the sync pass that finds a cloud copy only a newer UrBudget reads
+    /// marks the budget, and the budget open in this session stops writing at once; the pass that
+    /// reads the cloud's copy again (after this app's update) lets it be edited again.
+    #[test]
+    fn a_cloud_copy_from_a_newer_app_holds_the_budget_until_this_build_reads_one() {
+        let folder = tempfile::tempdir().unwrap();
+        let runtime = crate::runtime::Runtime::new(folder.path()).unwrap();
+        let call = |method: &str, p: Value| crate::block_on(runtime.dispatch(method, p));
+        let id = call("create_budget", json!({"budget": urbudget_core::test_support::sample()})).unwrap();
+        let id = id.as_str().unwrap().to_owned();
+        call("library_open", json!({"id": id})).unwrap();
+        let entry = runtime.library.lock().list_all().into_iter().find(|e| e.id == id).unwrap();
+        let key: crypto::Key = [7; 32];
+        let context = json!({"format":"v2","accountId":"account","keyGeneration":"7","budgetId":"remote","incarnation":"first"});
+        let sealed = |budget: &Budget| {
+            let (bytes, payload) = seal(&key, &context, budget, None).unwrap();
+            let head = Head {
+                budget_id: "remote".into(), incarnation: "first".into(), version: "9".into(), key_generation: "7".into(),
+                state: "active".into(), payload: Some(payload), updated_sequence: "9".into(), updated_at: super::super::sync::now(),
+                deleted_at: None, retained_until: None, device: "newer-phone".into(), legacy: None, budget_uid: None,
+            };
+            (head, bytes)
+        };
+        let save = |name: &str| {
+            let loaded = call("load_budget", json!({})).unwrap();
+            let mut budget = loaded["budget"].clone();
+            budget["name"] = json!(name);
+            call("save_budget", json!({"budget": budget, "expectedToken": loaded["token"]}))
+        };
+
+        let mut newer = urbudget_core::test_support::sample();
+        newer.schema_version = crate::format::MAX_BUDGET_SCHEMA + 1;
+        let (head, bytes) = sealed(&newer);
+        let refused = decrypt_entry(&runtime.library, &entry, &key, "account", &head, &bytes).unwrap_err();
+        assert!(crate::format::is_update_required(&refused), "{refused}");
+        assert!(runtime.library.lock().cloud_update_required(&id).unwrap());
+        let stale = save("Edited on a stale copy").unwrap_err();
+        assert!(crate::format::is_update_required(&stale), "{stale}");
+
+        // Another failure leaves the mark as it is.
+        let (head, _) = sealed(&urbudget_core::test_support::sample());
+        assert!(decrypt_entry(&runtime.library, &entry, &key, "account", &head, b"damaged").is_err());
+        assert!(runtime.library.lock().cloud_update_required(&id).unwrap());
+
+        // Updated, this build reads the cloud's copy: the budget is editable again.
+        let (head, bytes) = sealed(&urbudget_core::test_support::sample());
+        decrypt_entry(&runtime.library, &entry, &key, "account", &head, &bytes).unwrap();
+        assert!(!runtime.library.lock().update_required(&id).unwrap());
+        save("Edited after the update").unwrap();
     }
 }

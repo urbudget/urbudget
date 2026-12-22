@@ -272,6 +272,7 @@
         "key": "ETF",
         "negative": 0,
         "parent": "Funds",
+        "parentShare": 0.7731958762886598,
         "positive": 3900000,
         "share": 0.37474776592678005,
         "value": 3900000
@@ -288,6 +289,7 @@
         "key": "Stock",
         "negative": 0,
         "parent": "Stocks",
+        "parentShare": 1.0,
         "positive": 1330000,
         "share": 0.12779859709810704,
         "value": 1330000
@@ -296,6 +298,7 @@
         "key": "Fund",
         "negative": 0,
         "parent": "Funds",
+        "parentShare": 0.2268041237113402,
         "positive": 1144000,
         "share": 0.10992601133852214,
         "value": 1144000
@@ -304,6 +307,7 @@
         "key": "Government bond",
         "negative": 0,
         "parent": "Bonds",
+        "parentShare": 0.7045354469396742,
         "positive": 800000,
         "share": 0.07687133660036514,
         "value": 800000
@@ -320,6 +324,7 @@
         "key": "Bond",
         "negative": 0,
         "parent": "Bonds",
+        "parentShare": 0.2954645530603258,
         "positive": 335500,
         "share": 0.03223791678677813,
         "value": 335500
@@ -393,6 +398,7 @@
       }
     ],
     "cash": 585000,
+    "cashShare": 0.05621216488901701,
     "components": [
       {
         "accountId": "broker",
@@ -523,6 +529,58 @@
     ],
     "cost": 5300000,
     "count": 7,
+    "difference": 20000,
+    "kinds": [
+      {
+        "key": "Funds",
+        "negative": 0,
+        "positive": 5044000,
+        "share": 0.4846737772653022,
+        "value": 5044000
+      },
+      {
+        "key": "Balance only",
+        "negative": 0,
+        "positive": 2300000,
+        "share": 0.22100509272604976,
+        "value": 2300000
+      },
+      {
+        "key": "Stocks",
+        "negative": 0,
+        "positive": 1330000,
+        "share": 0.12779859709810704,
+        "value": 1330000
+      },
+      {
+        "key": "Bonds",
+        "negative": 0,
+        "positive": 1135500,
+        "share": 0.10910925338714327,
+        "value": 1135500
+      },
+      {
+        "key": "Cash",
+        "negative": 0,
+        "positive": 585000,
+        "share": 0.05621216488901701,
+        "value": 585000
+      },
+      {
+        "key": "Accrued",
+        "negative": 0,
+        "positive": 12500,
+        "share": 0.0012011146343807054,
+        "value": 12500
+      },
+      {
+        "key": "Options",
+        "negative": -50000,
+        "positive": 0,
+        "share": 0.0,
+        "value": -50000
+      }
+    ],
     "largestShare": 0.37474776592678005,
     "latest": "2026-11-17",
     "margin": 0,
@@ -532,6 +590,7 @@
       {
         "accountId": "broker",
         "asOf": "2026-11-17",
+        "difference": 0,
         "ledger": 5300000,
         "moved": 0,
         "statement": 5300000
@@ -539,6 +598,7 @@
       {
         "accountId": "pension",
         "asOf": "2026-11-10",
+        "difference": 0,
         "ledger": 2300000,
         "moved": 0,
         "statement": 2300000
@@ -546,6 +606,7 @@
       {
         "accountId": "trading",
         "asOf": "2026-11-17",
+        "difference": 0,
         "ledger": 1250000,
         "moved": 0,
         "statement": 1250000
@@ -553,6 +614,7 @@
       {
         "accountId": "euro",
         "asOf": "2026-10-30",
+        "difference": 0,
         "ledger": 1527000,
         "moved": 20000,
         "statement": 1507000
@@ -581,6 +643,8 @@
           "cost": 2700000,
           "currency": "USD",
           "gain": 500000,
+          "rate": 0.18518518518518517,
+          "share": 0.3074853464014606,
           "value": 3200000
         },
         {
@@ -590,6 +654,8 @@
           "cost": 650000,
           "currency": "USD",
           "gain": 50000,
+          "rate": 0.07692307692307693,
+          "share": 0.0672624195253195,
           "value": 700000
         }
       ],
@@ -619,6 +685,8 @@
           "cost": 990000,
           "currency": "EUR",
           "gain": 154000,
+          "rate": 0.15555555555555556,
+          "share": 0.10992601133852214,
           "value": 1144000
         }
       ],
@@ -648,6 +716,8 @@
           "cost": 600000,
           "currency": "USD",
           "gain": 300000,
+          "rate": 0.5,
+          "share": 0.08648025367541078,
           "value": 900000
         }
       ],
@@ -677,6 +747,8 @@
           "cost": null,
           "currency": "USD",
           "gain": null,
+          "rate": null,
+          "share": 0.07687133660036514,
           "value": 800000
         }
       ],
@@ -706,6 +778,8 @@
           "cost": 400000,
           "currency": "USD",
           "gain": 30000,
+          "rate": 0.075,
+          "share": 0.04131834342269626,
           "value": 430000
         }
       ],
@@ -735,6 +809,8 @@
           "cost": null,
           "currency": "EUR",
           "gain": null,
+          "rate": null,
+          "share": 0.03223791678677813,
           "value": 335500
         }
       ],
@@ -764,6 +840,8 @@
           "cost": -40000,
           "currency": "USD",
           "gain": -10000,
+          "rate": -0.25,
+          "share": 0.0,
           "value": -50000
         }
       ],
@@ -786,39 +864,51 @@
       {
         "accountId": "broker",
         "commissions": -2350,
+        "costs": -2275,
         "dividends": 8500,
+        "earned": 9300,
         "fees": -1000,
         "incomeReported": true,
         "interest": 800,
         "months": [
           {
             "commissions": null,
+            "costs": -600,
             "dividends": 4000,
+            "earned": 4000,
             "fees": 0,
             "interest": 0,
             "month": "2026-03",
+            "net": 3400,
             "other": 0,
             "tax": -600
           },
           {
             "commissions": null,
+            "costs": -675,
             "dividends": 4500,
+            "earned": 4500,
             "fees": 0,
             "interest": 0,
             "month": "2026-06",
+            "net": 3825,
             "other": 0,
             "tax": -675
           },
           {
             "commissions": null,
+            "costs": -1000,
             "dividends": 0,
+            "earned": 800,
             "fees": -1000,
             "interest": 800,
             "month": "2026-09",
+            "net": -200,
             "other": 0,
             "tax": 0
           }
         ],
+        "net": 7025,
         "other": 0,
         "tax": -1275,
         "untied": 8500
@@ -826,48 +916,63 @@
       {
         "accountId": "trading",
         "commissions": -420,
+        "costs": -525,
         "dividends": 700,
+        "earned": 700,
         "fees": 0,
         "incomeReported": true,
         "interest": 0,
         "months": [
           {
             "commissions": -120,
+            "costs": -120,
             "dividends": 0,
+            "earned": 0,
             "fees": 0,
             "interest": 0,
             "month": "2026-08",
+            "net": -120,
             "other": 0,
             "tax": 0
           },
           {
             "commissions": -60,
+            "costs": -60,
             "dividends": 0,
+            "earned": 0,
             "fees": 0,
             "interest": 0,
             "month": "2026-09",
+            "net": -60,
             "other": 0,
             "tax": 0
           },
           {
             "commissions": -150,
+            "costs": -255,
             "dividends": 700,
+            "earned": 700,
             "fees": 0,
             "interest": 0,
             "month": "2026-10",
+            "net": 445,
             "other": 0,
             "tax": -105
           },
           {
             "commissions": -90,
+            "costs": -90,
             "dividends": 0,
+            "earned": 0,
             "fees": 0,
             "interest": 0,
             "month": "2026-11",
+            "net": -90,
             "other": 0,
             "tax": 0
           }
         ],
+        "net": 175,
         "other": 0,
         "tax": -105,
         "untied": 0
@@ -875,6 +980,14 @@
     ],
     "byHolding": [
       {
+        "byMonth": [
+          {
+            "dividends": 400,
+            "month": "2026-10",
+            "tax": -60,
+            "yield": 0.00010256410256410256
+          }
+        ],
         "dividends": 400,
         "key": "IE00BK5BQT80",
         "name": "World fund",
@@ -892,6 +1005,14 @@
         "yield": 0.00010256410256410256
       },
       {
+        "byMonth": [
+          {
+            "dividends": 200,
+            "month": "2026-10",
+            "tax": -30,
+            "yield": 0.00046511627906976747
+          }
+        ],
         "dividends": 200,
         "key": "US5949181045",
         "name": "Microsoft",
@@ -909,6 +1030,14 @@
         "yield": 0.00046511627906976747
       },
       {
+        "byMonth": [
+          {
+            "dividends": 100,
+            "month": "2026-10",
+            "tax": -15,
+            "yield": null
+          }
+        ],
         "dividends": 100,
         "key": "US67066G1040",
         "name": "Nvidia",
@@ -934,110 +1063,147 @@
         "to": "2026-11-17"
       }
     ],
+    "commissionsByMonth": -420,
+    "costs": -2800,
     "dividends": 9200,
+    "earned": 10000,
     "fees": -1000,
     "interest": 800,
     "months": [
       {
         "commissions": null,
+        "costs": 0,
         "dividends": 0,
+        "earned": 0,
         "fees": 0,
         "interest": 0,
         "month": "2026-01",
+        "net": 0,
         "other": 0,
         "tax": 0
       },
       {
         "commissions": null,
+        "costs": 0,
         "dividends": 0,
+        "earned": 0,
         "fees": 0,
         "interest": 0,
         "month": "2026-02",
+        "net": 0,
         "other": 0,
         "tax": 0
       },
       {
         "commissions": null,
+        "costs": -600,
         "dividends": 4000,
+        "earned": 4000,
         "fees": 0,
         "interest": 0,
         "month": "2026-03",
+        "net": 3400,
         "other": 0,
         "tax": -600
       },
       {
         "commissions": null,
+        "costs": 0,
         "dividends": 0,
+        "earned": 0,
         "fees": 0,
         "interest": 0,
         "month": "2026-04",
+        "net": 0,
         "other": 0,
         "tax": 0
       },
       {
         "commissions": null,
+        "costs": 0,
         "dividends": 0,
+        "earned": 0,
         "fees": 0,
         "interest": 0,
         "month": "2026-05",
+        "net": 0,
         "other": 0,
         "tax": 0
       },
       {
         "commissions": null,
+        "costs": -675,
         "dividends": 4500,
+        "earned": 4500,
         "fees": 0,
         "interest": 0,
         "month": "2026-06",
+        "net": 3825,
         "other": 0,
         "tax": -675
       },
       {
         "commissions": null,
+        "costs": 0,
         "dividends": 0,
+        "earned": 0,
         "fees": 0,
         "interest": 0,
         "month": "2026-07",
+        "net": 0,
         "other": 0,
         "tax": 0
       },
       {
         "commissions": -120,
+        "costs": -120,
         "dividends": 0,
+        "earned": 0,
         "fees": 0,
         "interest": 0,
         "month": "2026-08",
+        "net": -120,
         "other": 0,
         "tax": 0
       },
       {
         "commissions": -60,
+        "costs": -1060,
         "dividends": 0,
+        "earned": 800,
         "fees": -1000,
         "interest": 800,
         "month": "2026-09",
+        "net": -260,
         "other": 0,
         "tax": 0
       },
       {
         "commissions": -150,
+        "costs": -255,
         "dividends": 700,
+        "earned": 700,
         "fees": 0,
         "interest": 0,
         "month": "2026-10",
+        "net": 445,
         "other": 0,
         "tax": -105
       },
       {
         "commissions": -90,
+        "costs": -90,
         "dividends": 0,
+        "earned": 0,
         "fees": 0,
         "interest": 0,
         "month": "2026-11",
+        "net": -90,
         "other": 0,
         "tax": 0
       }
     ],
+    "net": 7200,
     "other": 0,
     "reporting": [
       "broker",
@@ -1057,9 +1223,11 @@
         "broker": 4180000,
         "pension": 2000000
       },
+      "cumulativeGain": 80000,
       "gain": 80000,
       "month": "2026-01",
       "put": 0,
+      "putIn": 6100000,
       "rate": 0.013114754098360656,
       "realised": null,
       "split": {
@@ -1074,6 +1242,7 @@
           "start": 2000000
         }
       },
+      "start": 6100000,
       "value": 6180000
     },
     {
@@ -1082,9 +1251,11 @@
         "euro": 1375000,
         "pension": 2000000
       },
+      "cumulativeGain": 150000,
       "gain": 70000,
       "month": "2026-02",
       "put": 1875000,
+      "putIn": 7975000,
       "rate": 0.024013248688931826,
       "realised": null,
       "split": {
@@ -1104,6 +1275,7 @@
           "start": 2000000
         }
       },
+      "start": 6180000,
       "value": 8125000
     },
     {
@@ -1112,9 +1284,11 @@
         "euro": 1375000,
         "pension": 2000000
       },
+      "cumulativeGain": 100000,
       "gain": -50000,
       "month": "2026-03",
       "put": 0,
+      "putIn": 7975000,
       "rate": 0.014574898785425101,
       "realised": null,
       "split": {
@@ -1134,6 +1308,7 @@
           "start": 2000000
         }
       },
+      "start": 8125000,
       "value": 8075000
     },
     {
@@ -1142,9 +1317,11 @@
         "euro": 1375000,
         "pension": 2200000
       },
+      "cumulativeGain": 160000,
       "gain": 60000,
       "month": "2026-04",
       "put": 0,
+      "putIn": 7975000,
       "rate": 0.022410271374379925,
       "realised": null,
       "split": {
@@ -1164,6 +1341,7 @@
           "start": 2000000
         }
       },
+      "start": 8075000,
       "value": 8135000
     },
     {
@@ -1172,9 +1350,11 @@
         "euro": 1485000,
         "pension": 2200000
       },
+      "cumulativeGain": 240000,
       "gain": 80000,
       "month": "2026-05",
       "put": 110000,
+      "putIn": 8085000,
       "rate": 0.03278733616646724,
       "realised": null,
       "split": {
@@ -1194,6 +1374,7 @@
           "start": 2200000
         }
       },
+      "start": 8135000,
       "value": 8325000
     },
     {
@@ -1202,9 +1383,11 @@
         "euro": 1485000,
         "pension": 2150000
       },
+      "cumulativeGain": 250000,
       "gain": 10000,
       "month": "2026-06",
       "put": 0,
+      "putIn": 8085000,
       "rate": 0.03353379502514108,
       "realised": null,
       "split": {
@@ -1224,6 +1407,7 @@
           "start": 2200000
         }
       },
+      "start": 8325000,
       "value": 8335000
     },
     {
@@ -1232,9 +1416,11 @@
         "euro": 1485000,
         "pension": 2150000
       },
+      "cumulativeGain": 370000,
       "gain": 120000,
       "month": "2026-07",
       "put": 0,
+      "putIn": 8085000,
       "rate": 0.049024387195160064,
       "realised": null,
       "split": {
@@ -1254,6 +1440,7 @@
           "start": 2150000
         }
       },
+      "start": 8335000,
       "value": 8455000
     },
     {
@@ -1263,9 +1450,11 @@
         "pension": 2150000,
         "trading": 1030000
       },
+      "cumulativeGain": 370000,
       "gain": 0,
       "month": "2026-08",
       "put": 1000000,
+      "putIn": 9085000,
       "rate": 0.04785870742632362,
       "realised": 0,
       "split": {
@@ -1290,6 +1479,7 @@
           "start": 0
         }
       },
+      "start": 8455000,
       "value": 9455000
     },
     {
@@ -1299,9 +1489,11 @@
         "pension": 2150000,
         "trading": 1010000
       },
+      "cumulativeGain": 410000,
       "gain": 40000,
       "month": "2026-09",
       "put": 100000,
+      "putIn": 9185000,
       "rate": 0.051978146238166996,
       "realised": -8000,
       "split": {
@@ -1326,6 +1518,7 @@
           "start": 1030000
         }
       },
+      "start": 9455000,
       "value": 9595000
     },
     {
@@ -1335,9 +1528,11 @@
         "pension": 2150000,
         "trading": 1060000
       },
+      "cumulativeGain": 652000,
       "gain": 242000,
       "month": "2026-10",
       "put": 0,
+      "putIn": 9185000,
       "rate": 0.08133374228835034,
       "realised": 25000,
       "split": {
@@ -1362,6 +1557,7 @@
           "start": 1010000
         }
       },
+      "start": 9595000,
       "value": 9837000
     },
     {
@@ -1371,9 +1567,11 @@
         "pension": 2300000,
         "trading": 1250000
       },
+      "cumulativeGain": 1022000,
       "gain": 370000,
       "month": "2026-11",
       "put": 170000,
+      "putIn": 9355000,
       "rate": 0.1263416935445049,
       "realised": 0,
       "split": {
@@ -1398,6 +1596,7 @@
           "start": 1060000
         }
       },
+      "start": 9837000,
       "value": 10377000
     }
   ],

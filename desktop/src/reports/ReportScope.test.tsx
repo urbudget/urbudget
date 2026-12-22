@@ -3,7 +3,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Budget } from "../types";
 import { configureFormat } from "../format";
 const read = vi.hoisted(() => vi.fn());
-vi.mock("../bridge", () => ({ read, api: {} }));
+vi.mock("../bridge", () => ({ engineRead: read, api: {} }));
+/** Whether a read is of a figure's lines (reportDetails, reportDrill). */
+const ofLines = (method: string) => method === "reportDetails" || method === "reportDrill";
 vi.mock("../charts/Charts", () => ({
   Legend: () => null, LinesChart: () => null, BarList: () => null, ColumnChart: () => null,
   DivergingList: () => null, Donut: () => null, HeatCalendar: () => null, Treemap: () => null,
@@ -16,8 +18,10 @@ vi.mock("./Spending", () => ({
 import { Reports } from "../Reports";
 import { Register } from "../Register";
 import { ToastProvider, keepPagesFor } from "../ui";
-import { reportTransactionIds } from "./TransactionsDialog";
+import { detailsRequest, type Contribution } from "./TransactionsDialog";
+import { drillOf, noFigures, noMonthFigures } from "./figures.fixture";
 import { Forecast } from "./Forecast";
+import { engineForecast } from "./forecast.fixture";
 
 // These tests start in Spending, by category, unless they say where.
 beforeEach(() => { configureFormat({ currency: "USD" }); sessionStorage.setItem("lb:reports:place", "categories"); });
@@ -30,10 +34,21 @@ const budget = (): Budget => ({ schemaVersion: 2, name: "Test", currency: "USD",
     splits: [{ categoryId: "food", amount: -1000 }] })),
 });
 
+/** The engine's line for one of the budget's purchases (`reportDetails`): spending positive. */
+const line = (b: Budget, id: string): Contribution => {
+  const tx = b.transactions.find((t) => t.id === id)!;
+  return { transactionId: id, date: tx.date, accountId: tx.accountId, categoryId: tx.splits[0].categoryId ?? "__uncategorized",
+    payee: tx.payee, memo: "", amount: -tx.amount, lineKey: `${id}:0` };
+};
+/** The engine's answer for a figure's lines: the register's `reportDetails`, or the dialog's `reportDrill` with their total. */
+const lines = (method: string, items: Contribution[]) => (method === "reportDetails" ? items : drillOf(items));
+
 it("preserves the report's account scope through dialog-to-register navigation and can clear it", async () => {
   const b = budget();
-  read.mockResolvedValue({ months: [], categories: { food: 2000 }, incomeSources: {}, income: 0,
-    spending: 2000, ageOfMoney: null, ageOfMoneyByMonth: {} });
+  const data = { ...noFigures, months: [], categories: { food: 2000 }, incomeSources: {}, income: 0, spending: 2000, ageOfMoney: null, ageOfMoneyByMonth: {} };
+  // The engine's lines for the figure, in the account the report keeps.
+  read.mockImplementation(async (_b, method, params) => !ofLines(method) ? data
+    : lines(method, params.accountIds.includes("savings") || !params.accountIds.length ? [line(b, "spend0"), line(b, "spend1")] : [line(b, "spend0")]));
   const inspect = vi.fn();
   const view = render(<ToastProvider><Reports budget={b} budgetId="test" month="2026-10" onInspect={inspect} /></ToastProvider>);
   await screen.findByRole("button", { name: "Inspect Food" });
@@ -43,65 +58,58 @@ it("preserves the report's account scope through dialog-to-register navigation a
   fireEvent.keyDown(document, { key: "Escape" });
   fireEvent.click(await screen.findByRole("button", { name: "Inspect Food" }));
   const dialog = screen.getByRole("dialog", { name: "Food" });
+  await within(dialog).findByText("Shop");
   expect(within(dialog).queryByText("savings")).toBeNull();
   fireEvent.click(within(dialog).getByRole("button", { name: "Open in register" }));
   expect(inspect.mock.calls[0][0].reportQuery.accountIds).toEqual(new Set(["checking"]));
   view.unmount();
   render(<ToastProvider><Register budget={b} accountId="all" initialFilter={inspect.mock.calls[0][0]}
     edit={vi.fn()} transform={vi.fn()} onEdit={vi.fn()} /></ToastProvider>);
-  const rows = () => screen.getAllByRole("row").filter(row => row.hasAttribute("aria-selected"));
-  expect(rows()).toHaveLength(1);
+  const rows = () => screen.queryAllByRole("row").filter(row => row.hasAttribute("aria-selected"));
+  await waitFor(() => expect(rows()).toHaveLength(1));
   expect(rows()[0].textContent).toContain("checking");
   fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
   await waitFor(() => expect(rows()).toHaveLength(2));
   expect(screen.queryByRole("button", { name: "Remove report scope" })).toBeNull();
 });
 
-it("keeps exact income/payee, multi-category and budget-side transfer semantics", () => {
-  const b = budget();
-  b.accounts.push({ id: "asset", name: "Asset", kind: "tracking", archived: false, openingBalance: 0 });
-  b.transactions.push(
-    { ...b.transactions[0], id: "income", payee: "Shop", amount: 1000, splits: [{ categoryId: null, amount: 1000 }] },
-    { ...b.transactions[0], id: "travel", splits: [{ categoryId: "travel", amount: -1000 }] },
-    { ...b.transactions[0], id: "reverse", accountId: "asset", transferAccountId: "checking", amount: 1000,
-      splits: [{ categoryId: "travel", amount: 1000 }] },
-  );
+it("keeps an income figure to its payee's income, and asks nothing for spending in no categories", () => {
   const q = { from: "2026-10-01", to: "2026-10-31", accountIds: new Set(["checking"]) };
-  expect(reportTransactionIds(b, { ...q, income: true, payee: "Shop" })).toEqual(new Set(["income"]));
-  expect(reportTransactionIds(b, { ...q, categoryIds: new Set(["food", "travel"]) }))
-    .toEqual(new Set(["spend0", "travel", "reverse"]));
-  expect(reportTransactionIds(b, { ...q, categoryIds: new Set() })).toEqual(new Set());
+  expect(detailsRequest({ ...q, income: true, payee: "Shop", categoryIds: new Set(["food"]) }))
+    .toEqual({ from: "2026-10", to: "2026-10", accountIds: ["checking"], categoryIds: [], dimension: "income", key: "Shop" });
+  expect(detailsRequest({ ...q, payee: "Shop", categoryIds: new Set() })).toBeNull();
 });
 
 it("requests the selected accounts' spending history again when forecast account selection changes", async () => {
   const b = budget();
-  read.mockImplementation(async (_b, _command, args) => {
-    const everyday = args.accountIds.includes("savings") ? 0 : 300000;
-    return {
-      balances: { checking: 1000000, savings: 1000000 }, events: [], recentSpending: everyday,
+  read.mockImplementation(async (_b, _method, params) => {
+    const everyday = params.accountIds.includes("savings") ? 0 : 300000;
+    // The engine's figures for the chosen account: its 10,000.00, nothing known ahead.
+    return engineForecast({
+      balances: { checking: 1000000, savings: 1000000 }, opening: 1000000,
       ahead: { everyday, suggested: everyday, everydaySource: "history", everydayTyped: false, historyMonths: 3, historySpending: everyday, covered: 0,
         income: 0, incomeMonthly: 0, incomeSource: "none", payday: null, paydayTyped: false, wholeBudget: false, planned: [], change: [] },
-    };
+    });
   });
   const view = render(<Forecast budget={b} accounts={new Set(["checking"])} inspect={vi.fn()} />);
   await waitFor(() => expect(screen.getByLabelText("Everyday spending a month")).toHaveProperty("value", "$3,000.00"));
   const previousRead = read.mock.calls.at(-1)![3] as AbortSignal;
   view.rerender(<Forecast budget={b} accounts={new Set(["savings"])} inspect={vi.fn()} />);
   await waitFor(() => expect(screen.getByLabelText("Everyday spending a month")).toHaveProperty("value", "$0.00"));
-  expect(read).toHaveBeenLastCalledWith(b, "forecast", expect.objectContaining({ accountIds: ["savings"] }), expect.any(AbortSignal));
+  expect(read).toHaveBeenLastCalledWith(b, "forecast", expect.objectContaining({ accountIds: ["savings"] }), expect.any(AbortSignal), undefined);
   expect(previousRead.aborted).toBe(true);
   expect(screen.getByText("In 6 months").closest("div")!.textContent).toContain("$10,000.00");
 });
 
 it("hides old report figures and drilldowns when filters change, including after failure, and retries", async () => {
-  const data = { months: [], categories: { food: 2000 }, incomeSources: {}, income: 0,
+  const data = { folds: noFigures.folds, months: [], categories: { food: 2000 }, incomeSources: {}, income: 0,
     spending: 2000, ageOfMoney: null, ageOfMoneyByMonth: {} };
   let reject!: (error: Error) => void;
   // The strip of months over the report asks for its own twelve months, and the months either side
   // are fetched ahead; these are the report's own requests, for October.
   const report = vi.fn().mockResolvedValueOnce(data).mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail; }));
-  read.mockImplementation((_budget: unknown, _command: string, args: { filter: { from: string; to: string } }) =>
-    args.filter.from === "2026-10" && args.filter.to === "2026-10" ? report() : Promise.resolve(data));
+  read.mockImplementation((_budget: unknown, method: string, params: { from: string; to: string }) =>
+    method === "reports" && params.from === "2026-10" && params.to === "2026-10" ? report() : Promise.resolve(data));
   render(<ToastProvider><Reports budget={budget()} budgetId="test" month="2026-10" onInspect={vi.fn()} /></ToastProvider>);
   fireEvent.click(await screen.findByRole("button", { name: "Inspect Food" }));
   expect(screen.getByRole("dialog", { name: "Food" })).toBeTruthy();
@@ -125,10 +133,10 @@ it("hides old report figures and drilldowns when filters change, including after
 
 it("refreshing slowly after an edit, holds the last figures and shows one progress line, nothing else", async () => {
   const b = budget();
-  const empty = { months: [], categories: {}, incomeSources: {}, income: 0, spending: 0, ageOfMoney: null, ageOfMoneyByMonth: {} };
+  const empty = { folds: noFigures.folds, months: [], categories: {}, incomeSources: {}, income: 0, spending: 0, ageOfMoney: null, ageOfMoneyByMonth: {} };
   const report = vi.fn().mockResolvedValueOnce(empty).mockImplementation(() => new Promise(() => {}));
-  read.mockImplementation((_budget: unknown, _command: string, args: { filter: { from: string; to: string } }) =>
-    args.filter.from === "2026-10" && args.filter.to === "2026-10" ? report() : Promise.resolve(empty));
+  read.mockImplementation((_budget: unknown, method: string, params: { from: string; to: string }) =>
+    method === "reports" && params.from === "2026-10" && params.to === "2026-10" ? report() : Promise.resolve(empty));
   const view = render(<Reports budget={b} budgetId="test" month="2026-10" onInspect={vi.fn()} />);
   await screen.findByRole("button", { name: "Inspect Food" });
   view.rerender(<Reports budget={{ ...b, name: "Edited" }} budgetId="test" month="2026-10" onInspect={vi.fn()} />);
@@ -145,15 +153,15 @@ it("refreshing slowly after an edit, holds the last figures and shows one progre
 
 it("holds a report's figures while an edited budget is worked out: unusable, unheard, and only for their own months", async () => {
   const b = budget();
-  const empty = { months: [], categories: {}, incomeSources: {}, income: 0, spending: 0, ageOfMoney: null, ageOfMoneyByMonth: {} };
+  const empty = { folds: noFigures.folds, months: [], categories: {}, incomeSources: {}, income: 0, spending: 0, ageOfMoney: null, ageOfMoneyByMonth: {} };
   // October's figures come back once; after that nothing does, so what's on screen is what's held.
   let answered = false;
-  read.mockImplementation((_budget: unknown, _command: string, args: { filter: { from: string; to: string } }) => {
-    if (!answered && args.filter.from === "2026-10" && args.filter.to === "2026-10") {
+  read.mockImplementation((_budget: unknown, _method: string, params: { from: string; to: string }) => {
+    if (!answered && params.from === "2026-10" && params.to === "2026-10") {
       answered = true;
       return Promise.resolve(empty);
     }
-    return args.filter.from === args.filter.to ? new Promise(() => {}) : Promise.resolve(empty);
+    return params.from === params.to ? new Promise(() => {}) : Promise.resolve(empty);
   });
   const view = render(<Reports budget={b} budgetId="test" month="2026-10" onInspect={vi.fn()} />);
   await screen.findByRole("button", { name: "Inspect Food" });
@@ -177,7 +185,7 @@ it("holds a report's figures while an edited budget is worked out: unusable, unh
 
 it("keeps a forecast's last figures held when reading them again fails, says so, and tries again", async () => {
   const b = budget();
-  const data = { balances: { checking: 1000000, savings: 1000000 }, events: [], recentSpending: 300000 };
+  const data = engineForecast({ balances: { checking: 1000000, savings: 1000000 } });
   read.mockResolvedValueOnce(data);
   const view = render(<Forecast budget={b} accounts={new Set(["checking"])} inspect={vi.fn()} />);
   await screen.findByLabelText("Everyday spending a month");
@@ -198,7 +206,7 @@ it("keeps a forecast's last figures held when reading them again fails, says so,
 
 it("keeps forecast range controls available after failure and clears old errors while recalculating", async () => {
   const b = budget();
-  const data = { balances: { checking: 1000000, savings: 1000000 }, events: [], recentSpending: 300000 };
+  const data = engineForecast({ balances: { checking: 1000000, savings: 1000000 } });
   read.mockResolvedValueOnce(data).mockRejectedValueOnce(new Error("Forecast exceeds supported range"));
   const view = render(<Forecast budget={b} accounts={new Set(["checking"])} inspect={vi.fn()} />);
   await screen.findByLabelText("Everyday spending a month");
@@ -217,11 +225,12 @@ it("keeps forecast range controls available after failure and clears old errors 
 it("offers expense filtering for income vs expense and keeps the income visible", async () => {
   sessionStorage.setItem("lb:reports:place", "incomeExpense");
   const b = budget();
-  read.mockImplementation(async (_budget, _command, { filter }) => ({
-    months: [{ month: "2026-10", income: 100000, spending: 1000, netIncome: 99000, assets: 0, debt: 0,
-      netWorth: 0, categories: { food: 1000 }, incomeSources: { Employer: 100000 }, accounts: {} }],
+  read.mockImplementation(async (_budget, _method, params) => ({
+    ...noFigures,
+    months: [{ ...noMonthFigures, month: "2026-10", income: 100000, spending: 1000, netIncome: 99000, assets: 0, debt: 0,
+      netWorth: 0, categories: { food: 1000 }, incomeSources: { Employer: 100000 }, accounts: {}, groups: { Living: 1000 } }],
     income: 100000, spending: 1000, categories: { food: 1000 }, incomeSources: { Employer: 100000 },
-    ageOfMoney: null, ageOfMoneyByMonth: {}, selected: filter.categoryIds,
+    ageOfMoney: null, ageOfMoneyByMonth: {}, selected: params.categoryIds,
   }));
   render(<ToastProvider><Reports budget={b} budgetId="test" month="2026-10" onInspect={vi.fn()} /></ToastProvider>);
   await screen.findByText("Employer");
@@ -229,8 +238,8 @@ it("offers expense filtering for income vs expense and keeps the income visible"
   fireEvent.click(screen.getByRole("button", { name: /Categories: All categories/ }));
   fireEvent.click(screen.getByRole("checkbox", { name: "travel" }));
   fireEvent.keyDown(document, { key: "Escape" });
-  await waitFor(() => expect(read).toHaveBeenLastCalledWith(b, "calculate_reports", expect.objectContaining({
-    filter: expect.objectContaining({ categoryIds: expect.arrayContaining(["food", "__uncategorized"]) }),
+  await waitFor(() => expect(read).toHaveBeenLastCalledWith(b, "reports", expect.objectContaining({
+    categoryIds: expect.arrayContaining(["food", "__uncategorized"]),
   }), expect.any(AbortSignal)));
   expect(screen.getByText("Employer")).toBeTruthy();
   expect(screen.queryByText(/this report needs every category/)).toBeNull();
@@ -239,23 +248,24 @@ it("offers expense filtering for income vs expense and keeps the income visible"
 it("keeps uncategorized report spending visible and opens exactly its transactions", async () => {
   const b = budget();
   b.transactions.push({ ...b.transactions[0], id: "missing", payee: "Mystery", splits: [{ categoryId: null, amount: -700 }] });
-  read.mockResolvedValue({ months: [], income: 0, spending: 700, categories: { __uncategorized: 700 },
-    incomeSources: {}, ageOfMoney: null, ageOfMoneyByMonth: {} });
+  const data = { ...noFigures, months: [], income: 0, spending: 700, categories: { __uncategorized: 700 }, incomeSources: {}, ageOfMoney: null, ageOfMoneyByMonth: {} };
+  read.mockImplementation(async (_b, method) => (ofLines(method) ? lines(method, [line(b, "missing")]) : data));
   const inspect = vi.fn();
   render(<ToastProvider><Reports budget={b} budgetId="test" month="2026-10" onInspect={inspect} /></ToastProvider>);
   await screen.findByText(/of spending still needs a category/);
   fireEvent.click(screen.getByRole("button", { name: "Review transactions" }));
   const dialog = screen.getByRole("dialog", { name: "Needs a category" });
-  expect(within(dialog).getByText("Mystery")).toBeTruthy();
+  expect(await within(dialog).findByText("Mystery")).toBeTruthy();
   fireEvent.click(within(dialog).getByRole("button", { name: "Open in register" }));
-  expect(reportTransactionIds(b, inspect.mock.calls[0][0].reportQuery)).toEqual(new Set(["missing"]));
+  // The register asks the engine for the same figure: the spending that needs a category.
+  expect(detailsRequest(inspect.mock.calls[0][0].reportQuery)).toMatchObject({ dimension: "category", key: "__uncategorized" });
 });
 
 it("remembers what each budget's reports leave out, shows it, and lets each item back in", async () => {
-  const data = { months: [], categories: { food: 2000 }, incomeSources: {}, income: 0,
+  const data = { folds: noFigures.folds, months: [], categories: { food: 2000 }, incomeSources: {}, income: 0,
     spending: 2000, ageOfMoney: null, ageOfMoneyByMonth: {} };
   read.mockResolvedValue(data);
-  const sent = () => read.mock.calls.at(-1)![2].filter;
+  const sent = () => read.mock.calls.at(-1)![2];
   const b = budget();
   const first = render(<ToastProvider><Reports budget={b} budgetId="home" month="2026-10" onInspect={vi.fn()} /></ToastProvider>);
   await screen.findByRole("button", { name: "Inspect Food" });
@@ -295,13 +305,13 @@ it("remembers what each budget's reports leave out, shows it, and lets each item
 it("names the few accounts still shown when most are left out, and not categories where they don't apply", async () => {
   sessionStorage.setItem("lb:reports:place", "sources");
   localStorage.setItem("lb:reports:hidden:home", JSON.stringify({ accounts: ["savings", "gone"], categories: ["travel"] }));
-  read.mockResolvedValue({ months: [], categories: {}, incomeSources: {}, income: 0, spending: 0,
+  read.mockResolvedValue({ ...noFigures, months: [], categories: {}, incomeSources: {}, income: 0, spending: 0,
     ageOfMoney: null, ageOfMoneyByMonth: {} });
   const b = budget();
   b.accounts.push({ id: "card", name: "card", kind: "credit", archived: false, openingBalance: 0 });
   render(<ToastProvider><Reports budget={b} budgetId="home" month="2026-10" onInspect={vi.fn()} /></ToastProvider>);
   await waitFor(() => expect(read).toHaveBeenCalled());
-  expect(read.mock.calls.at(-1)![2].filter).toMatchObject({ accountIds: ["checking", "card"], categoryIds: [] });
+  expect(read.mock.calls.at(-1)![2]).toMatchObject({ accountIds: ["checking", "card"], categoryIds: [] });
   expect(screen.getByText("Accounts left out:").parentElement!.textContent).toContain("savings");
   // The income breakdown has no Categories filter, so nothing says categories are left out.
   expect(screen.queryByText("Categories left out:")).toBeNull();

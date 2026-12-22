@@ -109,7 +109,7 @@ struct SyncSubscriptionSection: View {
         notice = nil
         Task {
             defer { busy = false }
-            do { try await action() } catch { self.error = BudgetStore.readable(error) }
+            do { try await action() } catch { self.error = error.localizedDescription }
             await reload()
         }
     }
@@ -231,7 +231,7 @@ struct SyncPlanRows: View {
         notice = nil
         Task {
             defer { busy = false }
-            do { notice = try await appStore.restore() } catch { self.error = BudgetStore.readable(error) }
+            do { notice = try await appStore.restore() } catch { self.error = error.localizedDescription }
             await reload()
         }
     }

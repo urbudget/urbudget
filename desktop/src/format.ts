@@ -2,6 +2,7 @@
 // (not Intl per call) because tables format thousands of amounts.
 import { today } from "./types";
 import { getLanguage, ltr, monthNames, stripIsolates, t } from "./i18n";
+import { amountsHidden, MASK } from "./privacy";
 export type NumberFormat = {
   decimal: "." | ",";
   group: "," | "." | " " | "'" | "";
@@ -97,12 +98,19 @@ const grouped = (whole: number, group: string) => {
  * Minor units (cents) in the budget's number format and currency placement. Never shows "-0.00".
  * `symbol: false` omits currency. Overrides format previews or another currency without changing
  * the open budget's settings; a null currency means the source currency is unknown.
+ *
+ * While amounts are hidden (privacy.ts) this is the mask, "•••", for every value: text for people
+ * only. Anything kept, searched, sent, measured against or put in a field to edit uses
+ * `exactMoney` (or `exact: true`), and a component under a reveal uses `useMoney()` (ui/privacy.tsx).
  */
 export function money(value: number, options?: {
   symbol?: boolean;
   currency?: string | null;
   numberFormat?: Partial<NumberFormat>;
+  /** The real figure whatever the privacy setting: exports, stored text, search, previews of a format. */
+  exact?: boolean;
 }) {
+  if (!options?.exact && amountsHidden()) return MASK;
   const { decimal, group, symbol } = options?.numberFormat ? { ...active.number, ...options.numberFormat } : active.number;
   const currency = options?.currency === undefined ? active.currency : options.currency;
   const cents = Math.round(Math.abs(value));
@@ -121,6 +129,14 @@ export function money(value: number, options?: {
       : `${text} ${sign}`,
   );
 }
+/** `money` with a "+" before a gain; while amounts are hidden, just the mask (the sign is hidden too). */
+export const plusMoney = (value: number, options?: Parameters<typeof money>[1]) => {
+  const text = money(value, options);
+  return value > 0 && text !== MASK ? ltr(`+${text}`) : text;
+};
+/** `money` with the real figure even while amounts are hidden: for text that's kept, searched or sent, never just shown. */
+export const exactMoney = (value: number, options?: Omit<NonNullable<Parameters<typeof money>[1]>, "exact">) =>
+  money(value, { ...options, exact: true });
 /** "2026-10-15" in the budget's date format (whatever the app's language), kept left to right. */
 export function formatDate(iso: string) {
   const [y, m, d] = iso.split("-");
@@ -136,8 +152,27 @@ export function formatDate(iso: string) {
       return ltr(iso);
   }
 }
+/**
+ * "2026-10" as a month field writes it in the budget's date format (whatever the app's language),
+ * kept left to right: "2026-10", "10/2026" (dates day first or month first alike), or "Oct 2026".
+ */
+export function formatMonth(month: string) {
+  const [y, m] = month.split("-");
+  if (!m) return month;
+  switch (active.date) {
+    case "dmy":
+    case "mdy":
+      return ltr(`${m}/${y}`);
+    case "dmmmy":
+      return ltr(`${MONTHS[Number(m) - 1]} ${y}`);
+    default:
+      return ltr(`${y}-${m}`);
+  }
+}
 const pad2 = (n: number) => String(n).padStart(2, "0");
 const isoOf = (y: number, m: number, d: number) => {
+  // A four-digit year: 202 or 20271 is one still being typed, or a mistake.
+  if (!(y >= 1000 && y <= 9999)) return null;
   const date = new Date(y, m - 1, d, 12);
   // Reject dates that roll over (31 Feb).
   if (date.getFullYear() !== y || date.getMonth() !== m - 1 || date.getDate() !== d) return null;
@@ -150,31 +185,75 @@ export function shiftDate(iso: string, days: number, months = 0) {
   date.setDate(Math.min(d, new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate()) + days);
   return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
 }
+const ENGLISH_MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+/**
+ * A month's number (1 to 12) from its name in the app's language or in English, 0 when it isn't
+ * one: the whole name or its start ("oct", "okt.", "janv"), and the forms a date gives it
+ * ("października", "октября"). What date and month fields read (parseDate, parseMonth).
+ */
+export function monthOfName(word: string): number {
+  const normal = (w: string) => w.toLowerCase().replace(/\.$/, "").replace(/[أإآ]/g, "ا");
+  const name = normal(word);
+  if (!name) return 0;
+  const lists = [monthNames() ?? [], ENGLISH_MONTHS];
+  const find = (test: (full: string) => boolean) => {
+    for (const list of lists) {
+      const i = list.findIndex((x) => test(normal(x)));
+      if (i >= 0) return i + 1;
+    }
+    return 0;
+  };
+  const shared = (full: string) => {
+    let n = 0;
+    while (n < full.length && full[n] === name[n]) n++;
+    return n;
+  };
+  return (
+    find((full) => full === name) ||
+    find((full) => name.length >= 3 && full.startsWith(name)) ||
+    find((full) => full.length >= 3 && name.startsWith(full) && name.length - full.length <= 2) ||
+    find((full) => shared(full) >= 3 && shared(full) >= full.length - 1 && name.length - shared(full) <= 2)
+  );
+}
 /**
  * A typed date to ISO, read in the budget's date format: "15/10/2026", "15/10", "15 Oct",
- * "Oct 15 26", "2026-10-15", "today", "yesterday", "tomorrow". Missing years come from `base`.
- * Returns null when it isn't a date.
+ * "Oct 15 26", "2026-10-15", "2026年10月15日", "today", "yesterday", "tomorrow", with month names
+ * and the word for today in the app's language too ("15. Okt", "15 de octubre", "heute"), as
+ * the field's hint suggests them. Missing years come from `base`; a year has four digits or two
+ * ("27" is 2027), so one still being typed ("15/10/202") isn't a date yet. Day and month the other
+ * way round count when only that reading is a date ("15/10" with months first). Returns null when
+ * it isn't a date.
  */
 export function parseDate(text: string, base: string, format: DateFormat = active.date): string | null {
-  const t = stripIsolates(text).trim().toLowerCase();
-  if (!t) return null;
-  if (t === "today" || t === "t") return today();
-  if (t === "yesterday" || t === "y") return shiftDate(new Date().toLocaleDateString("en-CA"), -1);
-  if (t === "tomorrow") return shiftDate(new Date().toLocaleDateString("en-CA"), 1);
+  const s = stripIsolates(text).trim().toLowerCase();
+  if (!s) return null;
+  if (s === "today" || s === "t" || s === t("Today").toLowerCase()) return today();
+  if (s === "yesterday" || s === "y") return shiftDate(new Date().toLocaleDateString("en-CA"), -1);
+  if (s === "tomorrow") return shiftDate(new Date().toLocaleDateString("en-CA"), 1);
   const baseYear = Number(base.slice(0, 4)) || new Date().getFullYear();
-  const year = (y: string | undefined) => (!y ? baseYear : y.length <= 2 ? 2000 + Number(y) : Number(y));
-  let m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  const year = (y: string | undefined) => (!y ? baseYear : y.length === 2 ? 2000 + Number(y) : y.length === 4 ? Number(y) : NaN);
+  let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
   if (m) return isoOf(Number(m[1]), Number(m[2]), Number(m[3]));
-  const month = (name: string) => MONTHS.findIndex((x) => name.startsWith(x.toLowerCase())) + 1;
-  m = t.match(/^(\d{1,2})\s*([a-z]{3,})\.?,?\s*(\d{2,4})?$/);
-  if (m && month(m[2])) return isoOf(year(m[3]), month(m[2]), Number(m[1]));
-  m = t.match(/^([a-z]{3,})\.?\s*(\d{1,2}),?\s*(\d{2,4})?$/);
-  if (m && month(m[1])) return isoOf(year(m[3]), month(m[1]), Number(m[2]));
-  const parts = t.split(/[\/.\-\s]+/).filter(Boolean);
+  // With the marks Japanese, Chinese and Korean write: "2026年10月15日", "10月15日", "2026년 10월 15일".
+  m = s.match(/^(?:(\d{4})\s*[年년]\s*)?(\d{1,2})\s*[月월]\s*(\d{1,2})\s*[日일]?$/);
+  if (m) return isoOf(year(m[1]), Number(m[2]), Number(m[3]));
+  // A day and a month's name either way round, then perhaps a year: "15 Oct", "15. Okt",
+  // "15 oct. 2026", "Oct 15, 2026", "15 de octubre de 2026".
+  const spaced = s.replace(/(\d\.?)(?=\p{L})/gu, "$1 ").replace(/(\p{L}\.?)(?=\d)/gu, "$1 ");
+  const words = spaced.split(/[\s,]+/).filter((w) => w && w !== "de" && w !== "del");
+  if (words.length >= 2 && words.length <= 3 && /\p{L}/u.test(words[0] + words[1])) {
+    const [a, b, y] = words;
+    const [day, name] = /^\d/.test(a) ? [a, b] : [b, a];
+    const month = monthOfName(name);
+    if (!month || !/^\d{1,2}\.?$/.test(day) || (y !== undefined && !/^\d+$/.test(y))) return null;
+    return isoOf(year(y), month, parseInt(day, 10));
+  }
+  const parts = s.split(/[\/.\-\s]+/).filter(Boolean);
   if (parts.length < 2 || parts.length > 3 || parts.some((p) => !/^\d+$/.test(p))) return null;
   if (parts[0].length === 4) return isoOf(Number(parts[0]), Number(parts[1]), Number(parts[2] ?? 1));
-  const [a, b2, y] = parts;
-  return format === "mdy" ? isoOf(year(y), Number(a), Number(b2)) : isoOf(year(y), Number(b2), Number(a));
+  const [a, b2, y] = parts.map((p, i) => (i < 2 ? Number(p) : p)) as [number, number, string | undefined];
+  const [month, day] = format === "mdy" ? [a, b2] : [b2, a];
+  return isoOf(year(y), month, day) ?? (day <= 12 ? isoOf(year(y), day, month) : null);
 }
 /** "2026-10" to "October 2026" (or "Oct 2026"). */
 export const monthName = (month: string, style: "long" | "short" = "long") => {
@@ -225,13 +304,15 @@ export const percent = (share: number, signed = false) => {
   const whole = Math.round(share * 100);
   return share > 0 && whole === 0 ? "<1%" : `${whole}%`;
 };
-/** CSS class for a signed amount. */
+/** CSS class for a signed amount. Kept while amounts are hidden: the mask hides the figure, not
+ * its status (the owner's decision of 18 Dec, tracker P-mask-colour). */
 export const tone = (value: number) => (value < 0 ? "negative" : value > 0 ? "positive" : "zero");
-/** A thrown value as a sentence for people: no "Error:" or internal "CONFLICT:" prefixes. */
+/** A thrown value as a sentence for people: no "Error:" prefix (an engine's code comes apart from
+ * its message: engineCall.ts). Nothing for a change declined at its review (EditReview's
+ * `ReviewDeclined`): not an error, and its own message already says it wasn't saved and offers Try
+ * again (A6-F29). */
 export const errorText = (e: unknown) =>
-  String(e instanceof Error ? e.message : e)
-    .replace(/^(Error: )+/, "")
-    .replace(/^CONFLICT: /, "");
+  e instanceof Error && e.name === "ReviewDeclined" ? "" : String(e instanceof Error ? e.message : e).replace(/^(Error: )+/, "");
 
 /**
  * Minor units as someone would type them into a field being edited: "-1234.50", or "-1234,50"

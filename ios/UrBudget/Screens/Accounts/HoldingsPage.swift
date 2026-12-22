@@ -61,17 +61,16 @@ enum HoldingsPage {
         var gains: [Int64]
     }
 
-    /// A period's days out of the page's whole run: its gains are the run's, less the figure on
-    /// its first day.
+    /// A period's days out of the page's whole run, from its `first` on, with the period's own
+    /// running gain (the engine's, 0 on its first day).
     static func series(_ page: JSON, _ period: JSON) -> Series {
         let days = page["days"].array.map(\.string)
         let values = page["values"].array.map(\.int)
-        let gains = page["gains"].array.map(\.int)
-        let count = min(days.count, values.count, gains.count)
+        let gains = period["gains"].array.map(\.int)
+        let first = max(0, Int(period.long("first")))
+        let count = min(days.count - first, values.count - first, gains.count)
         guard count > 0 else { return Series(days: [], values: [], gains: []) }
-        let first = min(max(0, Int(period.long("first"))), count - 1)
-        let base = gains[first]
-        return Series(days: Array(days[first..<count]), values: Array(values[first..<count]), gains: gains[first..<count].map { $0 - base })
+        return Series(days: Array(days[first..<first + count]), values: Array(values[first..<first + count]), gains: Array(gains.prefix(count)))
     }
 
     /// What the account would be worth with no gain or loss since the period began: the gap to
@@ -189,6 +188,8 @@ enum HoldingsPage {
         let symbol = row.text("symbol")
         // A bond's name is its symbol, and an option's code only spells its name out again at length.
         let shown = row.text("name") != symbol && symbol.count <= 12 && !symbol.isEmpty ? "\(symbol) · " : ""
+        // Quantity times price is the holding's value: hidden with the other amounts.
+        if AmountPrivacy.shared.hidden { return "\(shown)\(AmountPrivacy.mask)" }
         return "\(shown)\(Investments.plain(row.text("quantity"))) × \(Investments.plain(row.text("price"))) \(row.text("currency"))"
     }
 
@@ -245,6 +246,7 @@ enum HoldingsPage {
     /// An amount in its own currency, "61,476.00 USD": the decimal as the engine writes it, grouped
     /// and with the decimal mark of the budget's number format, and kept whole left to right in Arabic.
     static func ownText(_ amount: String, code: String) -> String {
+        if AmountPrivacy.shared.hidden { return AmountPrivacy.mask }
         var number = amount
         if amount.range(of: #"^-?[0-9]+(\.[0-9]+)?$"#, options: .regularExpression) != nil {
             let negative = amount.hasPrefix("-")
@@ -397,7 +399,7 @@ extension HoldingsPage {
 
     /// The currency named beside the axis, when amounts are written with a sign or code of their own.
     private static func axisUnit(_ currency: String) -> String? {
-        let zero = Money.format(0, currency: currency)
+        let zero = Money.exact(0, currency: currency)
         return zero.contains { !("0"..."9").contains($0) && !".,' -".contains($0) } ? currency : nil
     }
 
@@ -566,10 +568,8 @@ extension HoldingsPage {
                                                note: String(localized: "\(rate) on a cost of \(cost)"), tone: tone(unrealised)))
         }
         let cash = sums.long("cash")
-        let positive = byKind.map { max(0, weight($0)) }.reportSum
-        let cashWeight = byKind.first { $0.text("key") == "Cash" }.map(weight) ?? cash
         view.holdStats.append(HoldingsStat(label: String(localized: "Cash"), value: money(cash, currency),
-                                           note: positive > 0 ? ofAccount(percentText(Double(max(0, cashWeight)) / Double(positive))) : nil))
+                                           note: number(page, "cashShare").map { ofAccount(percentText($0)) }))
         let biggest = page["biggest"]
         if biggest.isObject, let share = number(biggest, "rate") {
             view.holdStats.append(HoldingsStat(label: String(localized: "Largest holding"), value: percentText(share), note: biggest.text("name")))
@@ -626,7 +626,7 @@ extension HoldingsPage {
         let accrued = page.long("accrued")
         if accrued != 0 {
             view.others.append(HoldingsLine(id: "accrued", name: String(localized: "Accrued"), line: String(localized: "Dividends and interest earned but not yet paid"),
-                                            value: money(accrued, currency), share: positive > 0 && accrued > 0 ? percentText(Double(accrued) / Double(positive)) : nil,
+                                            value: money(accrued, currency), share: number(page, "accruedShare").map { percentText($0) },
                                             bar: bar(accrued), color: kindColor("Accrued"), allocationKind: "Accrued", allocationCurrency: page.text("currency", currency)))
         }
 
@@ -634,12 +634,13 @@ extension HoldingsPage {
         let paid = page["earned"]
         if paid.isObject {
             let commissions = paid["commissions"]
-            let income = paid.long("dividends") + paid.long("interest")
-            let costs = paid.long("fees") + paid.long("tax") + (commissions.isObject ? commissions.long("amount") : 0)
-            func share(_ amount: Int64) -> String? { total > 0 && amount != 0 ? ofAccount(figure(tenths(Double(amount) / Double(total)))) : nil }
+            let income = paid.long("income")
+            let costs = paid.long("costs")
+            // Each as a share of the account, to a tenth: none where the engine has none.
+            func share(_ key: String) -> String? { number(paid, key).map { ofAccount(figure(tenths($0))) } }
             view.incomeStats = [
-                HoldingsStat(label: String(localized: "Dividends and interest"), value: signed(income), note: share(income), tone: tone(income)),
-                HoldingsStat(label: String(localized: "Fees, tax and commissions"), value: signed(costs), note: share(costs), tone: costs < 0 ? .negative : .none),
+                HoldingsStat(label: String(localized: "Dividends and interest"), value: signed(income), note: share("incomeShare"), tone: tone(income)),
+                HoldingsStat(label: String(localized: "Fees, tax and commissions"), value: signed(costs), note: share("costsShare"), tone: costs < 0 ? .negative : .none),
             ]
             let rows: [(String, String, String?)] = [
                 (String(localized: "Dividends"), "dividends", nil), (String(localized: "Interest"), "interest", nil), (String(localized: "Tax withheld"), "tax", nil),
@@ -891,7 +892,7 @@ struct HoldingsPageView: View {
                         HStack {
                             Text(row.day)
                             Spacer(minLength: 8)
-                            Text(row.amount).monospacedDigit().fontWeight(.semibold)
+                            Text(amounts: row.amount).monospacedDigit().fontWeight(.semibold)
                         }
                         .padding(.horizontal, 16).padding(.vertical, 9)
                         .accessibilityElement(children: .combine)
@@ -917,7 +918,7 @@ struct HoldingsPageView: View {
                 if !view.types.isEmpty { Text("Type").tag("type") }
                 Text("By currency").tag("currency")
             }.pickerStyle(.segmented).onChange(of: grouping) { kind = nil }
-            if let only = groups.first, groups.count == 1 { LabeledContent(only.label, value: only.valueText) }
+            if let only = groups.first, groups.count == 1 { LabeledContent { Text(amounts: only.valueText) } label: { Text(only.label) } }
             if kind != nil { Button("All holdings") { pick(nil) } }
             if groups.count > 1 {
                 HStack(alignment: .center, spacing: 16) {
@@ -930,7 +931,7 @@ struct HoldingsPageView: View {
                                 Circle().fill(ReportPalette.color(part.color)).frame(width: 10, height: 10)
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(part.label).font(.subheadline).lineLimit(1)
-                                    Text(part.valueText).font(.footnote).monospacedDigit().foregroundStyle(Color.secondary).lineLimit(1).minimumScaleFactor(0.8)
+                                    Text(amounts: part.valueText).font(.footnote).monospacedDigit().foregroundStyle(Color.secondary).lineLimit(1).minimumScaleFactor(0.8)
                                 }
                                 Spacer(minLength: 4)
                                 Text(weight(part)).font(.subheadline.weight(.semibold)).monospacedDigit()
@@ -1060,7 +1061,7 @@ struct HoldingsPageView: View {
                             if let note = line.note { Text(note).font(.footnote).foregroundStyle(Color.secondary) }
                         }
                         Spacer(minLength: 8)
-                        Text(line.amount).monospacedDigit().fontWeight(.semibold).foregroundStyle(HoldingsPage.color(line.tone))
+                        Text(amounts: line.amount).monospacedDigit().fontWeight(.semibold).foregroundStyle(HoldingsPage.color(line.tone))
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
@@ -1103,7 +1104,7 @@ private struct HoldingsMetric: View {
             Text(label).font(.footnote.weight(chosen ? .semibold : .regular)).foregroundStyle(chosen ? Color.urAccent : Color.secondary)
                 .lineLimit(1).minimumScaleFactor(0.8)
                 .contentTransition(.opacity)
-            Text(value).figure(22, weight: .bold).foregroundStyle(HoldingsPage.color(tone)).lineLimit(1).minimumScaleFactor(0.6)
+            Text(amounts: value).figure(22, weight: .bold).foregroundStyle(HoldingsPage.color(tone)).lineLimit(1).minimumScaleFactor(0.6)
                 .contentTransition(.numericText())
             if let note { Text(note).font(.footnote).foregroundStyle(noteColor).lineLimit(1).minimumScaleFactor(0.8) }
             if let pill { HoldingsRatePill(rate: pill, tone: tone).contentTransition(.numericText()) }
@@ -1153,9 +1154,9 @@ private struct HoldingsStatGrid: View {
             ForEach(stats) { stat in
                 VStack(alignment: .leading, spacing: 2) {
                     Text(stat.label).font(.footnote).foregroundStyle(Color.secondary).lineLimit(2)
-                    Text(stat.value).figure(17, weight: .semibold).foregroundStyle(HoldingsPage.color(stat.tone)).lineLimit(1).minimumScaleFactor(0.7)
+                    Text(amounts: stat.value).figure(17, weight: .semibold).foregroundStyle(HoldingsPage.color(stat.tone)).lineLimit(1).minimumScaleFactor(0.7)
                         .contentTransition(.numericText())
-                    if let note = stat.note { Text(note).font(.footnote).foregroundStyle(Color.secondary).lineLimit(2) }
+                    if let note = stat.note { Text(amounts: note).font(.footnote).foregroundStyle(Color.secondary).lineLimit(2) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .combine)
@@ -1197,15 +1198,15 @@ private struct HoldingsLineRow: View {
                     HStack(alignment: .top, spacing: 10) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(row.name).fontWeight(.medium).lineLimit(2)
-                            if let line = row.line { Text(line).font(.footnote).monospacedDigit().foregroundStyle(Color.secondary).lineLimit(2) }
+                            if let line = row.line { Text(amounts: line).font(.footnote).monospacedDigit().foregroundStyle(Color.secondary).lineLimit(2) }
                         }
                         Spacer(minLength: 8)
                         VStack(alignment: .trailing, spacing: 4) {
-                            Text(row.value).monospacedDigit().fontWeight(.semibold).lineLimit(1)
+                            Text(amounts: row.value).monospacedDigit().fontWeight(.semibold).lineLimit(1)
                             if row.gain != nil || row.rate != nil {
                                 HStack(spacing: 6) {
                                     if let gain = row.gain {
-                                        Text(gain).font(.footnote).monospacedDigit().lineLimit(1)
+                                        Text(amounts: gain).font(.footnote).monospacedDigit().lineLimit(1)
                                             .foregroundStyle(row.sign < 0 ? Color.urNegative : row.sign > 0 ? Color.urPositive : Color.secondary)
                                     }
                                     if let rate = row.rate { HoldingsRatePill(rate: rate, tone: HoldingsPage.tone(row.sign)) }

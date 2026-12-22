@@ -56,19 +56,6 @@ export function periodAt(p: Period, month: string, today: string): Period {
   return period("month", month, today);
 }
 
-/** Each month's spending in one group: the strip's columns while the group is open. */
-export const groupSpending = (months: { month: string; categories: Record<string, number> }[], groupOf: Map<string, string>, group: string) =>
-  months.map((m) => ({
-    month: m.month,
-    spending: Object.entries(m.categories).reduce((n, [id, value]) => (groupOf.get(id) === group ? n + value : n), 0),
-  }));
-
-/** The days a month's spending is averaged over: all of them, or for this month (`today` a date), those so far. */
-export function daysSoFar(month: string, today: string): number {
-  const days = new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate();
-  return today.slice(0, 7) === month ? Math.min(days, Math.max(1, Number(today.slice(8, 10)))) : days;
-}
-
 /** The month a new period is built around: the end of the one in force, never past this month. */
 export const periodAnchor = (p: Period, today: string) => (!p.to || p.to > today ? today : p.to);
 

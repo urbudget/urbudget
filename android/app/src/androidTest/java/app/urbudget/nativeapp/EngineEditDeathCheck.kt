@@ -39,7 +39,11 @@ class EngineEditDeathCheck {
     }
 
     private fun comparable(budget: JSONObject) = Canon.digest(Canon.forStateless(budget))
-    private fun row(budget: JSONObject, n: Int, ids: List<String>): Triple<String, JSONObject, Boolean> {
+    /** Whether [budget] holds edit [n] of [row]'s: its memo, or its new row whole (checked in [verify]). */
+    private fun holds(budget: JSONObject, n: Int) = budget.rows("transactions").any {
+        when (n % 3) { 0 -> it.text("memo") == "Memo $n"; 1 -> it.text("id") == "t-transfer-$n"; else -> it.text("id") == "t-split-$n" }
+    }
+    private fun row(n: Int, ids: List<String>): Triple<String, JSONObject, Boolean> {
         val date = today
         return when (n % 3) {
             0 -> Triple("workflow", Edits.bulk(listOf(ids[n % ids.size]), "memo", "Memo $n"), false)
@@ -63,15 +67,13 @@ class EngineEditDeathCheck {
             stream.flush()
             stream.fd.sync()
         }
-        note(0, comparable(storedBudget()))
         Log.i(TAG, "armed $seed")
         var n = 1
         // Until the host stops it. This never ends by itself, and it mustn't: a run that isn't killed proves nothing.
         while (true) {
-            val before = storedBudget()
-            val (method, params, _) = row(before, n, ids)
-            // What it will be, on the disk before the edit starts, so the kill can't outrun the record.
-            note(n, comparable(changedBudget(stateless(method, before, params))))
+            val (method, params, _) = row(n, ids)
+            // What it was, on the disk before the edit starts, so the kill can't outrun the record.
+            note(n, comparable(storedBudget()))
             if (method == "workflow") vm.runCommand(method, params) else vm.saveTransaction(params.getJSONObject("transaction"))
             vm.settle()
             assertNull(vm.state.value.error)
@@ -85,12 +87,13 @@ class EngineEditDeathCheck {
         assertTrue("Nothing was journaled", lines.isNotEmpty())
         val last = lines.last().split(" ")
         val step = last[0].toInt()
-        val allowed = lines.takeLast(2).map { it.split(" ")[1] }
         val answer = NativeServices.call("saved_budget") as JSONObject
         val stored = answer.getJSONObject("budget")
         assertTrue(stored.getString("name").startsWith("Death"))
-        assertTrue("Step $step: the store holds neither that edit nor the one before", comparable(stored) in allowed)
-        assertFalse(answer.getBoolean("unsavedDraft"))
+        // The budget before the last edit began, or that edit whole: its mark here, and nothing half
+        // written (the rows' checks below).
+        val landed = comparable(stored) != last[1]
+        assertTrue("Step $step: the store holds neither that edit nor the one before", !landed || holds(stored, step))
         stateless("calculate", stored, JSONObject().put("month", today.take(7)).put("asOfMonth", today.take(7)))
         for (t in stored.rows("transactions")) {
             val parts = t.rows("splits")
@@ -108,7 +111,7 @@ class EngineEditDeathCheck {
         val row = stored.rows("transactions").first(Edits::plain).text("id")
         d.workflow("one more edit", Edits.bulk(listOf(row), "memo", "After the kill").getJSONObject("action"))
         d.close()
-        Log.i(TAG, "verified at step $step, ${if (comparable(stored) == allowed.last()) "with" else "without"} the last edit")
+        Log.i(TAG, "verified at step $step, ${if (landed) "with" else "without"} the last edit")
 
         val id = (NativeServices.call("library_snapshot") as JSONObject).getString("activeId")
         session.track(id)

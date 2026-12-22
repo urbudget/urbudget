@@ -7,30 +7,26 @@ use urbudget_services::runtime::Runtime;
 
 static TURN: Mutex<()> = Mutex::new(());
 
-fn call(runtime: &Runtime, method: &str, params: Value) -> Result<Value, String> {
-    urbudget_services::block_on(runtime.dispatch(method, params))
-}
-
 #[test]
 fn the_service_call_switches_the_engines_messages() {
     let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     let folder = tempfile::tempdir().unwrap();
     let runtime = Runtime::new(folder.path()).unwrap();
-    urbudget_services::block_on(runtime.dispatch("save_budget",serde_json::json!({"budget":urbudget_core::test_support::sample(),"expectedToken":""}))).unwrap();
+    runtime.call("save_budget",serde_json::json!({"budget":urbudget_core::test_support::sample(),"expectedToken":""})).unwrap();
     let budget = urbudget_core::test_support::sample();
-    let stale = || call(&runtime, "save_budget", json!({ "budget": budget, "expectedToken": "an old revision" })).unwrap_err();
+    let stale = || runtime.call("save_budget", json!({ "budget": budget, "expectedToken": "an old revision" })).unwrap_err();
 
     assert_eq!(stale(), "CONFLICT: The budget changed. Reload it before saving your edit.");
-    assert_eq!(call(&runtime, "set_language", json!({ "language": "ar" })).unwrap(), Value::Null);
+    assert_eq!(runtime.call("set_language", json!({ "language": "ar" })).unwrap(), Value::Null);
     assert_eq!(i18n::language(), Language::Arabic);
     assert_eq!(stale(), "CONFLICT: تغيّرت الميزانية. أعد تحميلها قبل حفظ تعديلك.");
     // One from deeper in the engine.
-    let fresh_start = call(&runtime, "fresh_start", json!({ "name": "Next year", "asOf": "not a date" })).unwrap_err();
+    let fresh_start = runtime.call("fresh_start", json!({ "name": "Next year", "asOf": "not a date" })).unwrap_err();
     assert_eq!(fresh_start, "اختر تاريخًا صالحًا للبداية الجديدة.");
 
-    assert_eq!(call(&runtime, "set_language", json!({ "language": "en" })).unwrap(), Value::Null);
+    assert_eq!(runtime.call("set_language", json!({ "language": "en" })).unwrap(), Value::Null);
     assert_eq!(stale(), "CONFLICT: The budget changed. Reload it before saving your edit.");
-    assert!(call(&runtime, "set_language", json!({})).is_err(), "the language is required");
+    assert!(runtime.call("set_language", json!({})).is_err(), "the language is required");
     assert_eq!(i18n::language(), Language::English);
 }
 

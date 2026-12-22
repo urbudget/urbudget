@@ -35,8 +35,25 @@ actor BudgetRepository {
         var message: String?
     }
 
+    /// A change that needs the person's approval (EditReview.swift): it replied with its review,
+    /// and nothing was saved. `review` is what they see; the repository keeps the request, to be
+    /// sent again with the review's key (`approve`) or let go (`release`).
+    struct ReviewNeeded: Error { var review: JSON }
+    /// The change waiting on its review: the call and its request as sent, the budget it was
+    /// made on, and its as-of day (its month binds the review).
+    private struct Held {
+        var method: String
+        var request: JSON
+        var base: JSON
+        var asOf: String
+    }
+    private var held: Held?
+    /// Rows dated ahead already sent to Scheduled on a return: one the engine keeps in the
+    /// register isn't sent at every return.
+    private var askedAhead: Set<String> = []
+
     /// The light copy: no transaction `source` and no `sourceExport`, which stay in the store. It
-    /// must never go back as a whole budget (`save_budget` would erase them); edits send patches.
+    /// never goes back as a whole budget: edits send commands, and replies patch it.
     private var current: JSON?
     private var token = ""
     private var isNew = true
@@ -45,6 +62,7 @@ actor BudgetRepository {
     private var redoAvailable = false
     private var month = Dates.currentMonth
     private var version = 0
+    /// The shown month's totals, of a version, as seen on the day `asOf`.
     private var figures: (version: Int, month: String, asOf: String, value: JSON)?
     private var started = false
     private let folder: URL?
@@ -59,10 +77,8 @@ actor BudgetRepository {
 
     private static let noBudget = String(localized: "Create or import a budget first.")
 
-    /// The store refused a revision it has moved past ("CONFLICT: …").
-    private static func isConflict(_ error: Error) -> Bool {
-        (error as? AppError)?.message.contains("CONFLICT") == true
-    }
+    /// The store refused a revision it has moved past (code `CONFLICT`).
+    private static func isConflict(_ error: Error) -> Bool { error.serviceCode == "CONFLICT" }
 
     func start() throws -> BudgetSnapshot {
         if !started {
@@ -87,13 +103,29 @@ actor BudgetRepository {
         return try load()
     }
 
-    /// Enters scheduled transactions that have come due, as desktop does when it opens.
-    func applyDueSchedules() throws -> BudgetSnapshot? {
-        guard started, !isNew else { return nil }
-        // The reply is the new revision alone; the budget is read only if it moved.
-        let reply = try NativeCore.service("apply_due_schedules", ["through": .string(Dates.today), "ackOnly": true])
-        guard reply.text("token") != token else { return nil }
-        return try load()
+    /// Enters scheduled transactions that have come due, and moves rows dated ahead (entered by
+    /// hand, from another device or an older build) to Scheduled, as the desktop does on focus:
+    /// one edit Undo takes back. Nil when nothing changed. Not with no budget open, nor while a
+    /// recovery file waits to be put back (an edit, even one that saves nothing, lets it go).
+    /// It's upkeep: a refusal (sync moved on, a newer cloud copy waits) posts nothing, and the
+    /// next return tries again.
+    func applyDueSchedules() -> BudgetSnapshot? {
+        guard started, !isNew, let base = current else { return nil }
+        let today = Dates.today
+        let ahead = base.rows("transactions").filter { ScheduleActions.scheduledAhead($0, today: today) && !askedAhead.contains($0.text("id")) }
+        let due = base.rows("schedules").contains { !$0.flag("paused") && !$0.text("nextDate").isEmpty && $0.text("nextDate") <= today }
+        guard due || !ahead.isEmpty, (try? NativeCore.service("read_recovery"))?.isNull == true else { return nil }
+        let before = token
+        // Saving one row ahead with today as its `through` moves every such row (the engine's
+        // `schedule_future`); then what's due is entered.
+        var steps: [JSON] = ahead.first.map { [["method": "saveTransaction", "params": ["transaction": $0, "through": .string(today)]]] } ?? []
+        steps.append(["method": "applySchedules", "params": ["through": .string(today)]])
+        let sent = try? send("edit_budget", ["steps": .array(steps)], base: base, asOf: today)
+        // One needing a review isn't asked on return: it waits for an edit of the person's own.
+        held = nil
+        guard let sent else { return nil }
+        askedAhead.formUnion(ahead.map { $0.text("id") })
+        return token != before ? sent.snapshot : nil
     }
 
     func selectMonth(_ value: String) throws -> BudgetSnapshot {
@@ -117,27 +149,26 @@ actor BudgetRepository {
         return try open(id: id)
     }
 
-    /// A JSON backup replaces the open budget. This is the one place a whole budget is saved: it
-    /// comes from the file, complete, never from the light copy.
+    /// A JSON backup replaces the open budget (`restore_budget`): the store keeps a verified backup
+    /// of it first, and the restore is one change Undo takes back. This is the one place a whole
+    /// budget is sent: it comes from the file, complete, never from the light copy.
     func importBudget(_ data: Data) throws -> BudgetSnapshot {
         let budget = try Self.backup(data)
-        // calculate validates through the shared engine before anything is written.
-        _ = try NativeCore.engine("calculate", budget: budget, params: ["month": .string(month), "asOfMonth": .string(Dates.currentMonth)])
+        // The restore checks the budget before anything is written.
+        let restore = { [self] in try NativeCore.service("restore_budget", ["budget": budget, "expectedToken": .string(token), "light": true]) }
+        let reply: JSON
         do {
-            try replace(with: budget)
+            reply = try restore()
         } catch where Self.isConflict(error) {
             // Sync committed first. Once more over what's stored now, as an edit goes again.
             let fresh = try load()
-            do { try replace(with: budget) } catch { throw Conflict(snapshot: fresh, message: Self.isConflict(error) ? nil : error.localizedDescription) }
+            do { reply = try restore() } catch { throw Conflict(snapshot: fresh, message: Self.isConflict(error) ? nil : error.localizedDescription) }
         }
-        var snapshot = try load()
+        adopt(reply, budget: reply["budget"])
+        var snapshot = snapshot()
         snapshot.replaced = true
         snapshot.edited = true
         return snapshot
-    }
-
-    private func replace(with budget: JSON) throws {
-        _ = try NativeCore.service("save_budget", ["budget": budget, "expectedToken": .string(token), "ackOnly": true])
     }
 
     /// A JSON backup as a budget of its own in the library, which then opens (or fills a new, empty library).
@@ -157,17 +188,6 @@ actor BudgetRepository {
         return value
     }
 
-    func edit(_ transform: @Sendable (inout JSON) throws -> Void) throws -> BudgetSnapshot {
-        try submit { base in try Self.patchSteps(base, transform) }
-    }
-
-    /// An edit, then engine commands each on the last one's result, saved as one change (one undo).
-    func edit(_ transform: @Sendable (inout JSON) throws -> Void, then commands: [(String, JSON)]) throws -> BudgetSnapshot {
-        try submit { base in
-            try Self.patchSteps(base, transform) + commands.map { Self.commandStep($0.0, $0.1) }
-        }
-    }
-
     /// With `original`, refuses when that record changed since an editor opened it.
     func command(_ method: String, _ params: JSON, original: (collection: String, record: JSON)? = nil) throws -> BudgetSnapshot {
         try submit { base in
@@ -176,48 +196,150 @@ actor BudgetRepository {
         }
     }
 
-    private static func commandStep(_ method: String, _ params: JSON) -> JSON { ["method": .string(method), "params": params] }
-
-    /// What `transform` changes on `base`, as one patch step, or no step when it changes nothing.
-    private static func patchSteps(_ base: JSON, _ transform: (inout JSON) throws -> Void) throws -> [JSON] {
-        var edited = base
-        try transform(&edited)
-        let patch = BudgetPatch.diff(from: base, to: edited)
-        return patch.object.isEmpty ? [] : [["patch": patch]]
+    /// Commands each on the last one's result, as one change (one undo).
+    func commands(_ list: [(String, JSON)], original: (collection: String, record: JSON)? = nil) throws -> BudgetSnapshot {
+        try submit { base in
+            if let original { try Self.verify(base, original.collection, original.record) }
+            return list.map { Self.commandStep($0.0, $0.1) }
+        }
     }
+
+    private static func commandStep(_ method: String, _ params: JSON) -> JSON { ["method": .string(method), "params": params] }
 
     /// One edit, run in the store. `steps` builds it from a budget, or gives none for no change.
     /// When the budget changed underneath just before (sync saving what it downloaded), nothing of
-    /// the edit was saved, and it's built again on that version, once: a patch holds whole records,
-    /// so it's never resent as it was, and an editor's `original` check still refuses a record that
-    /// changed since it opened. Only a second refusal reaches the person.
+    /// the edit was saved, and it's built again on that version, once, so an editor's `original`
+    /// check still refuses a record that changed since it opened. Only a second refusal reaches the
+    /// person.
     private func submit(_ steps: (JSON) throws -> [JSON]) throws -> BudgetSnapshot {
+        held = nil
         guard let base = current else { throw AppError(Self.noBudget) }
         let plan = try steps(base)
         if plan.isEmpty { return snapshot() }
-        let asOf = Dates.currentMonth
-        let first: JSON
+        let asOf = Dates.today
         do {
-            first = try run(plan, asOf: asOf)
+            return try send("edit_budget", ["steps": .array(plan)], base: base, asOf: asOf).snapshot
         } catch where Self.isConflict(error) {
             let fresh = try load()
-            let next: JSON, second: JSON
             do {
                 guard let stored = current else { throw AppError(Self.noBudget) }
                 let again = try steps(stored)
                 if again.isEmpty { return fresh }
-                (next, second) = (stored, try run(again, asOf: asOf))
+                // Saved from here: `send` makes nothing of a saved edit that could read as a failure.
+                return try send("edit_budget", ["steps": .array(again)], base: stored, asOf: asOf).snapshot
+            } catch let review as ReviewNeeded {
+                throw review
             } catch {
                 throw Conflict(snapshot: fresh, message: Self.isConflict(error) ? nil : error.localizedDescription)
             }
-            return applied(next, second, asOf: asOf) // Outside the do: from here it's saved, not a conflict.
         }
-        return applied(base, first, asOf: asOf)
     }
 
-    private func run(_ steps: [JSON], asOf: String) throws -> JSON {
-        try NativeCore.service("edit_budget", ["steps": .array(steps), "expectedToken": .string(token),
-                                               "month": .string(month), "asOfMonth": .string(asOf), "light": true])
+    /// Sends a change at the revision held, for the shown month, seen on `asOf` (so day rules,
+    /// such as a loan minimum past due, are right at once): an edit (`edit_budget`), Undo, Redo,
+    /// the recovery file's change, or a service that saves as an edit does (a bank or brokerage
+    /// import, the assistant's changes). Its reply patches `base`. One that needs the person's
+    /// approval replies with its review and saves nothing: the request is held, to be sent again
+    /// with the review's key (`approve`).
+    private func send(_ method: String, _ params: JSON, base: JSON, asOf: String) throws -> (reply: JSON, snapshot: BudgetSnapshot) {
+        var request = params
+        if ["edit_budget", "undo_budget", "redo_budget", "restore_recovery"].contains(method), !request.has("requestId") {
+            request["requestId"] = .string(UUID().uuidString)
+        }
+        if !request.has("expectedToken") { request["expectedToken"] = .string(token) }
+        request["month"] = .string(month)
+        request["asOfMonth"] = .string(String(asOf.prefix(7)))
+        request["asOfDate"] = .string(asOf)
+        request["light"] = true
+        let reply = try NativeCore.service(method, request)
+        if reply["review"].isObject {
+            held = Held(method: method, request: request, base: base, asOf: asOf)
+            throw ReviewNeeded(review: reply["review"])
+        }
+        return (reply, applied(base, reply, asOf: asOf))
+    }
+
+    /// Saves the change the recovery file keeps (an edit that couldn't be saved) as one edit Undo
+    /// takes back, and the file goes (`restore_recovery`); one that touches reconciled entries is
+    /// reviewed first, as any edit is. Without a file nothing changes. One kept on an older
+    /// revision is refused with the store's message, and stays to be exported.
+    func restoreRecovery() throws -> BudgetSnapshot {
+        held = nil
+        let asOf = Dates.today
+        var fresh: BudgetSnapshot?
+        while true {
+            guard let base = current else { throw AppError(Self.noBudget) }
+            do {
+                return try send("restore_recovery", [:], base: base, asOf: asOf).snapshot
+            } catch where Self.isConflict(error) {
+                // Sync committed first: once more over what's stored now, as an edit goes again.
+                if let fresh { throw Conflict(snapshot: fresh, message: error.localizedDescription) }
+                fresh = try load()
+            }
+        }
+    }
+
+    /// Sends the held change again with the key of the review the person approved. A review gone
+    /// stale (the budget or the change moved on) comes back as the new review, to be asked again;
+    /// a budget that changed underneath is a conflict, as for any edit.
+    func approve(_ key: String) throws -> (reply: JSON, snapshot: BudgetSnapshot) {
+        guard let edit = held else { return (.null, snapshot()) }
+        held = nil
+        var request = edit.request
+        request["approval"] = ["previewKey": .string(key)]
+        do {
+            return try send(edit.method, request, base: edit.base, asOf: edit.asOf)
+        } catch where Self.isConflict(error) {
+            throw Conflict(snapshot: try load())
+        }
+    }
+
+    /// Lets the held edit go: nothing was saved. The budget as this repository has it, which a
+    /// conflict met on the way may have brought up to date.
+    func release() -> BudgetSnapshot {
+        held = nil
+        return snapshot()
+    }
+
+    enum SavedChange {
+        case snapshot(JSON)
+        case patch(JSON)
+        case unchanged
+
+        func apply(to base: JSON) -> JSON {
+            switch self {
+            case .snapshot(let budget): return budget
+            case .patch(let patch): return BudgetPatch.apply(patch, to: base)
+            case .unchanged: return base
+            }
+        }
+    }
+
+    /// Nil means the saved revision must be read back before adopting the token.
+    static func decodeEdit(_ reply: JSON, expected: String) -> SavedChange? {
+        guard case let .string(token) = reply["token"], !token.isEmpty else { return nil }
+        let result = reply["editResult"]
+        let patch = reply["patch"]
+        if reply.has("editResult") {
+            guard result["version"] == .int(1) else { return nil }
+            switch result["kind"] {
+            case .string("snapshot"):
+                guard reply["budget"].isObject, !result.has("baseToken"),
+                      !reply.has("patch") || (patch.isObject && patch.object.isEmpty) else { return nil }
+                return .snapshot(reply["budget"])
+            case .string("patch"), .string("unchanged"):
+                guard !reply.has("budget"), patch.isObject, !expected.isEmpty,
+                      result["baseToken"] == .string(expected) else { return nil }
+                if result["kind"] == .string("unchanged") {
+                    guard token == expected, patch.object.isEmpty else { return nil }
+                }
+            default: return nil
+            }
+        } else {
+            if reply["budget"].isObject { return .snapshot(reply["budget"]) }
+            if !patch.isObject && token != expected { return nil }
+        }
+        return patch.object.isEmpty ? .unchanged : .patch(patch)
     }
 
     /// The edit is saved, and `reply` says what it changed. Nothing here may read as a failed edit:
@@ -225,14 +347,21 @@ actor BudgetRepository {
     private func applied(_ base: JSON, _ reply: JSON, asOf: String) -> BudgetSnapshot {
         // A step that changed nothing, or an undo with nothing to take back, saves nothing and
         // keeps the revision.
+        guard let change = Self.decodeEdit(reply, expected: token) else {
+            if let fresh = try? load() { return fresh }
+            token = ""
+            return snapshot()
+        }
         let saved = reply.text("token") != token
         token = reply.text("token")
         isNew = reply["isNew"].bool
         if !reply.text("databasePath").isEmpty { identity = reply.text("databasePath") }
         undoAvailable = reply["undoAvailable"].bool
         redoAvailable = reply["redoAvailable"].bool
-        if !reply["patch"].object.isEmpty {
-            let next = BudgetPatch.apply(reply["patch"], to: base)
+        switch change {
+        case .unchanged: break
+        case .patch, .snapshot:
+            let next = change.apply(to: base)
             current = next
             version += 1
             figures = nil
@@ -258,37 +387,49 @@ actor BudgetRepository {
     func redo() throws -> BudgetSnapshot { try history("redo_budget") }
 
     private func history(_ method: String) throws -> BudgetSnapshot {
+        held = nil
         guard let base = current else { return snapshot() }
-        let asOf = Dates.currentMonth
-        let reply: JSON
         do {
-            reply = try NativeCore.service(method, ["patchOnly": true, "expectedToken": .string(token), "month": .string(month),
-                                                    "asOfMonth": .string(asOf), "light": true])
+            // A protected change (F05) replies with its review first; nothing moved.
+            return try send(method, [:], base: base, asOf: Dates.today).snapshot
         } catch where Self.isConflict(error) {
             throw Conflict(snapshot: try load())
         }
-        return applied(base, reply, asOf: asOf)
     }
 
-    /// A service that commits to the open budget (bank and YNAB imports, sync, assistant changes):
-    /// it carries the revision this repository holds, then the committed budget is reloaded.
-    func commitService(_ method: String, _ params: JSON) throws -> (JSON, BudgetSnapshot) {
+    /// A service that saves as an edit does (bank and brokerage imports, the assistant's notes,
+    /// cards and their Undo): at the revision held unless it names the one its screen showed,
+    /// and its reply patches the budget. One that needs the person's approval replies with its
+    /// review and saves nothing (`send`).
+    func edit(_ method: String, _ params: JSON) throws -> (JSON, BudgetSnapshot) {
+        held = nil
+        guard let base = current else { throw AppError(Self.noBudget) }
+        do {
+            let (reply, snapshot) = try send(method, params, base: base, asOf: Dates.today)
+            return (reply, snapshot)
+        } catch where Self.isConflict(error) {
+            throw Conflict(snapshot: try load())
+        }
+    }
+
+    /// A service that saves to the open budget outside the edit path (a backup file restored, a
+    /// YNAB import, Fresh Start), at the revision held. The budget is read again only when the
+    /// reply's envelope says the call changed it, and as replaced whole when it says so.
+    func saving(_ method: String, _ params: JSON) throws -> (JSON, BudgetSnapshot) {
         var request = params
         if !request.has("expectedToken") && !token.isEmpty { request["expectedToken"] = .string(token) }
         do {
-            let before = token
-            let value = try NativeCore.service(method, request)
+            let (value, budget) = try NativeCore.call(method, request)
+            // A test's answer has no envelope: read again, as anything might have changed.
+            guard budget?.changed ?? true else { return (value, snapshot()) }
             var snapshot = try load()
-            snapshot.replaced = Self.replacesBudget.contains(method)
-            snapshot.edited = snapshot.revision != before
+            snapshot.replaced = budget?.replaced ?? false
+            snapshot.edited = true
             return (value, snapshot)
         } catch where Self.isConflict(error) {
             throw Conflict(snapshot: try load())
         }
     }
-
-    /// Services that put a whole other budget in the open one's place.
-    private static let replacesBudget: Set<String> = ["restore_backup_file", "commit_budget"]
 
     /// The revision of the open budget, for services that check it themselves.
     var revision: String { token }
@@ -330,16 +471,21 @@ actor BudgetRepository {
         var snapshot = BudgetSnapshot(budget: current, summary: nil, calculationError: nil, month: month, version: version,
                                       identity: identity, revision: token, undoAvailable: undoAvailable, redoAvailable: redoAvailable)
         guard current != nil else { return snapshot }
-        let asOf = Dates.currentMonth
-        if let figures, figures.version == version, figures.month == month, figures.asOf == asOf {
+        // One clock read for the day and its month. The day lets day rules apply, such as a loan
+        // minimum past due (funding.rs); totals after an edit are seen on the edit's day too, so
+        // they're kept for that day only.
+        let today = Dates.today
+        let asOf = String(today.prefix(7))
+        if let figures, figures.version == version, figures.month == month, figures.asOf == today {
             snapshot.summary = figures.value
             return snapshot
         }
         do {
             // calculate validates through the shared engine before producing any totals.
-            let value = try NativeCore.service("query_budget", ["method": "calculate", "params": ["month": .string(month), "asOfMonth": .string(asOf)],
+            let value = try NativeCore.service("query_budget", ["method": "calculate", "params": ["month": .string(month), "asOfMonth": .string(asOf),
+                                                                                                    "asOfDate": .string(today)],
                                                                 "expectedToken": .string(token)])
-            figures = (version, month, asOf, value)
+            figures = (version, month, today, value)
             snapshot.summary = value
         } catch where Self.isConflict(error) && catchingUp {
             guard let reply = try? NativeCore.service("load_budget", ["light": true]) else {
@@ -428,6 +574,14 @@ final class BudgetStore {
     @ObservationIgnored private var lastForeground = Date.distantPast
 
     var currency: String { budget?.text("currency") ?? "SAR" }
+    /// The open budget's subcategories, indexed once per version (Request 35).
+    var subcategories: SubcategoryIndex {
+        if let cached = subcategoryCache, cached.version == version { return cached.index }
+        let index = SubcategoryIndex(budget: budget ?? [:])
+        subcategoryCache = (version, index)
+        return index
+    }
+    @ObservationIgnored private var subcategoryCache: (version: Int, index: SubcategoryIndex)?
     /// The open budget's file name, for settings kept per budget on this device (the container's path can move).
     /// What this device remembers a budget by (its folded groups, its getting-started steps).
     var budgetKey: String? { identity.map { BudgetStore.key(forDatabase: $0) } }
@@ -452,7 +606,7 @@ final class BudgetStore {
         // Android's "Enter scheduled transactions automatically", on by default.
         let enterSchedules = UserDefaults.standard.object(forKey: "automaticSchedules") as? Bool ?? true
         enqueue(showBusy: false, quiet: true) { repository in
-            if enterSchedules, let entered = try await repository.applyDueSchedules() { return entered }
+            if enterSchedules, let entered = await repository.applyDueSchedules() { return entered }
             return try await repository.refresh()
         }
     }
@@ -465,10 +619,39 @@ final class BudgetStore {
             do {
                 try await perform(showBusy: showBusy) { repository in ((), try await operation(repository)) }
                 then?()
+            } catch is ReviewDeclined {
+                // Later or Cancel at its review: nothing was saved. Said so, with Try again, as on
+                // Android and the desktop (a sheet that sends through `perform` says so itself).
+                self.notSaved(Declined(operation: operation, then: then))
             } catch {
-                if !quiet { self.error = Self.readable(error) }
+                if !quiet { self.error = error.localizedDescription }
             }
         }
+    }
+
+    /// A change declined at its review, as `enqueue` was given it: what Try again makes again.
+    private struct Declined {
+        var operation: @Sendable (BudgetRepository) async throws -> BudgetSnapshot?
+        var then: (@MainActor () -> Void)?
+    }
+    /// Review 5: the change declined at its review, kept for its message's Try again.
+    @ObservationIgnored private var declined = DeclinedChanges<Declined>()
+    /// What a declined change's Try again holds to: nothing saved since, on the same budget.
+    private var declineMark: AnyHashable { AnyHashable([AnyHashable(edits), AnyHashable(pageOwner)]) }
+
+    /// Says a change declined at its review wasn't saved, with Try again, which makes it again.
+    private func notSaved(_ change: Declined) {
+        let number = declined.decline(change, mark: declineMark)
+        showToast(String(localized: "Not saved. Your change is still here to try again."),
+                  action: ToastAction(label: String(localized: "Try again")) { [weak self] in self?.tryAgain(number) })
+    }
+
+    /// The message's Try again: makes the declined change numbered `number` again, to be reviewed
+    /// again. Nothing for an older message, once tried, or once something else was saved since (an
+    /// Undo made again then would take back another change).
+    func tryAgain(_ number: Int) {
+        guard let change = declined.take(number, mark: declineMark) else { return }
+        enqueue(change.operation, then: change.then)
     }
 
     static let conflictMessage = String(localized: "Your budget changed while saving, from sync or another device. The latest version is shown; make the change again if it's still needed.")
@@ -491,7 +674,7 @@ final class BudgetStore {
             }
             do {
                 let before = revision
-                let (value, snapshot) = try await operation(repository)
+                let (value, snapshot) = try await reviewing(repository) { try await operation(repository) }
                 if let snapshot {
                     publish(snapshot)
                     if snapshot.edited {
@@ -512,6 +695,45 @@ final class BudgetStore {
         return try await task.value
     }
 
+    /// Runs `operation`. An edit, Undo or Redo it makes that needs the person's approval
+    /// (EditReview.swift) is shown to them; approved, it's made with the review's key, and asked
+    /// again if that review went stale; declined, nothing is saved and `ReviewDeclined` is thrown
+    /// (a sheet that sent it stays open, with the change).
+    private func reviewing<T: Sendable>(_ repository: BudgetRepository,
+                                        _ operation: () async throws -> (T, BudgetSnapshot?)) async throws -> (T, BudgetSnapshot?) {
+        do {
+            return try await operation()
+        } catch var needed as BudgetRepository.ReviewNeeded {
+            // A change held for review gives back nothing of its own, or its reply (`edit`).
+            guard () is T || T.self == JSON.self else {
+                _ = await repository.release()
+                throw needed
+            }
+            while true {
+                let answer = await review(needed.review)
+                guard answer == .approve else {
+                    publish(await repository.release())
+                    throw ReviewDeclined(answer: answer)
+                }
+                do {
+                    let (reply, snapshot) = try await repository.approve(needed.review.text("previewKey"))
+                    guard let value = (() as? T) ?? (reply as? T) else { throw needed }
+                    return (value, snapshot)
+                } catch let again as BudgetRepository.ReviewNeeded {
+                    needed = again
+                }
+            }
+        }
+    }
+
+    /// Shows a review (EditReview.swift) over whatever is on screen and waits for the answer.
+    /// Tests answer it themselves (`answerReview`).
+    @ObservationIgnored var answerReview: (@MainActor (JSON) async -> EditReviewAnswer)?
+    func review(_ review: JSON) async -> EditReviewAnswer {
+        if let answerReview { return await answerReview(review) }
+        return await EditReviewPresenter.ask(review, currency: currency, monthFirst: monthFirst)
+    }
+
     /// Sheet teardown waits for its already queued save before clearing recovery.
     func afterPending(_ action: @escaping @MainActor () -> Void) {
         enqueue(showBusy: false, quiet: true, { _ in nil }, then: action)
@@ -520,28 +742,32 @@ final class BudgetStore {
     /// Reloads the open budget from storage, after a change made outside the edit queue.
     func reload() { enqueue(showBusy: false, quiet: true) { try await $0.load() } }
 
-    /// A storage, account, sync, bank or assistant service (`urbudget-services`), off the main thread.
-    /// With `changesBudget`, it runs in the edit queue with the open budget's revision as
-    /// `expectedToken`, and the budget reloads afterwards, so it never commits over a newer change.
-    func service(_ method: String, _ params: JSON = [:], changesBudget: Bool = false) async throws -> JSON {
-        guard changesBudget else {
-            return try await Task.detached(priority: .userInitiated) { try NativeCore.service(method, params) }.value
-        }
-        return try await perform { repository in try await repository.commitService(method, params) }
+    /// A storage, account, sync, bank or assistant service (`urbudget-services`), off the main
+    /// thread, beside the edit queue.
+    func service(_ method: String, _ params: JSON = [:]) async throws -> JSON {
+        try await Task.detached(priority: .userInitiated) { try NativeCore.service(method, params) }.value
+    }
+
+    /// A service that saves as an edit does (bank and brokerage imports, the assistant's notes,
+    /// cards and their Undo), in the edit queue: its reply patches the budget, and is returned.
+    /// One that needs the person's approval (F05) shows its review first: approved, it's made
+    /// with the review's key; declined, nothing is saved and `ReviewDeclined` is thrown.
+    @discardableResult
+    func edit(_ method: String, _ params: JSON = [:]) async throws -> JSON {
+        try await perform { repository in try await repository.edit(method, params) }
+    }
+
+    /// A service that saves outside the edit path (a backup file restored, a YNAB import), in
+    /// the edit queue with the open budget's revision as `expectedToken`, so it never commits over
+    /// a newer change. The budget is read again when the reply says it changed.
+    @discardableResult
+    func saving(_ method: String, _ params: JSON = [:]) async throws -> JSON {
+        try await perform { repository in try await repository.saving(method, params) }
     }
 
     /// Called after every change this app commits; sync hooks in here.
     @ObservationIgnored var onChange: (@MainActor () -> Void)?
     private func changed() { onChange?() }
-
-    /// Service errors start with a code ("CONFLICT: …"); people see the sentence after it.
-    nonisolated static func readable(_ error: Error) -> String {
-        let message = error.localizedDescription
-        if let range = message.range(of: #"^[A-Z_]{3,}: "#, options: .regularExpression) {
-            return String(message[range.upperBound...])
-        }
-        return message
-    }
 
     private func publish(_ snapshot: BudgetSnapshot) {
         // An edit, an undo or a change from sync moves what's on screen to its new place (a row
@@ -561,6 +787,8 @@ final class BudgetStore {
         // Another budget has a history of its own: Undo on a message from this one would take
         // back a change there.
         if snapshot.identity != identity { retireUndo(all: true) }
+        // A change declined at its review was for this budget as it was.
+        if snapshot.identity != identity || snapshot.replaced { declined.forget() }
         identity = snapshot.identity
         // What pages kept of the last budget (or of this one before it was replaced) goes before
         // anything of this one is drawn.
@@ -614,6 +842,8 @@ final class BudgetStore {
 
     func importBudget(_ data: Data) { enqueue { try await $0.importBudget(data) } }
     func importAsNewBudget(_ data: Data, then: (@MainActor () -> Void)? = nil) { enqueue({ try await $0.importAsNew(data) }, then: then) }
+    /// Puts back the changes an edit couldn't save (the recovery file), as one edit Undo takes back.
+    func restoreRecovery() async throws { try await perform { ((), try await $0.restoreRecovery()) } }
     func selectMonth(_ month: String) { enqueue(showBusy: false) { try await $0.selectMonth(month) } }
     func undo() { enqueue { try await $0.undo() } }
     func redo() { enqueue { try await $0.redo() } }
@@ -629,10 +859,6 @@ final class BudgetStore {
 
     // MARK: Changes
 
-    func edit(then: (@MainActor () -> Void)? = nil, _ transform: @escaping @Sendable (inout JSON) throws -> Void) {
-        enqueue({ try await $0.edit(transform) }, then: then)
-    }
-
     func runCommand(_ method: String, _ params: JSON, then: (@MainActor () -> Void)? = nil) {
         enqueue({ try await $0.command(method, params) }, then: then)
     }
@@ -642,47 +868,41 @@ final class BudgetStore {
         runCommand("workflow", ["action": action], then: then)
     }
 
-    /// Merges edited fields into a record. With `original`, refuses when the record changed since an editor opened it.
-    func upsert(_ collection: String, _ record: JSON, original: JSON? = nil, then: (@MainActor () -> Void)? = nil) {
-        edit(then: then) { budget in
-            if let original { try BudgetRepository.verify(budget, collection, original) }
-            try budget.upsertRecord(collection, record)
-        }
-    }
-
-    func upsertMany(_ collection: String, _ records: [JSON], then: (@MainActor () -> Void)? = nil) {
-        edit(then: then) { budget in for record in records { try budget.upsertRecord(collection, record) } }
+    /// Workflows each on the last one's result, saved as one change (one undo).
+    func workflows(_ actions: [JSON], then: (@MainActor () -> Void)? = nil) {
+        guard !actions.isEmpty else { return }
+        let steps: [(String, JSON)] = actions.map { ("workflow", ["action": $0]) }
+        enqueue({ repository in try await repository.commands(steps) }, then: then)
     }
 
     // MARK: Awaited changes
     // Sheets await these, so they close and confirm only once the change is saved; if it fails
     // they stay open with the person's input and the error.
 
-    func editing(_ transform: @escaping @Sendable (inout JSON) throws -> Void) async throws {
-        try await perform { ((), try await $0.edit(transform)) }
-    }
-
+    /// An engine command; with `original`, refused when that record changed since an editor opened it.
     func committing(_ method: String, _ params: JSON, original: (collection: String, record: JSON)? = nil) async throws {
         try await perform { ((), try await $0.command(method, params, original: original)) }
     }
 
-    func committingWorkflow(_ action: JSON) async throws {
-        try await committing("workflow", ["action": action])
+    /// Engine commands each on the last one's result, saved as one change (one undo). With
+    /// `original`, refused when that record changed since an editor opened it.
+    func committing(_ commands: [(String, JSON)], original: (collection: String, record: JSON)? = nil) async throws {
+        guard !commands.isEmpty else { return }
+        try await perform { ((), try await $0.commands(commands, original: original)) }
     }
 
-    func upserting(_ collection: String, _ record: JSON, original: JSON? = nil) async throws {
-        try await editing { budget in
-            if let original { try BudgetRepository.verify(budget, collection, original) }
-            try budget.upsertRecord(collection, record)
-        }
+    /// What an account's close, reopen or type change touches beyond the account, as lines to say
+    /// first (`accountUpdatePreview`, EditReview.impactLines). Empty when it touches nothing else,
+    /// for any other edit, or when it can't be read (the edit then goes as before).
+    func accountImpact(_ change: JSON) async -> [String] {
+        guard change.has("archived") || change.has("accountType"), let budget else { return [] }
+        guard let impact = try? await query("accountUpdatePreview", change) else { return [] }
+        return EditReview.impactLines(impact, budget: budget)
     }
 
-    func removing(_ collection: String, id: String) async throws {
-        try await editing { try $0.removeRecord(collection, id: id) }
-    }
-
-    func remove(_ collection: String, id: String, then: (@MainActor () -> Void)? = nil) {
-        edit(then: then) { try $0.removeRecord(collection, id: id) }
+    /// With `original`, refused when that record changed since an editor opened it.
+    func committingWorkflow(_ action: JSON, original: (collection: String, record: JSON)? = nil) async throws {
+        try await committing("workflow", ["action": action], original: original)
     }
 
     func assign(category: String, amount: Int64, then: (@MainActor () -> Void)? = nil) {
@@ -695,7 +915,13 @@ final class BudgetStore {
         if patch.text("id").isEmpty { patch["id"] = .string(UUID().uuidString.lowercased()) }
         for (key, fallback) in [("memo", JSON.string("")), ("status", "uncleared"), ("transferAccountId", .null), ("transferStatus", .null), ("splits", .array([]))]
             where !patch.has(key) { patch[key] = fallback }
-        let params: JSON = ["transaction": patch, "through": .string(Dates.today)]
+        var params: JSON = ["transaction": patch, "through": .string(Dates.today)]
+        if let original, original.text("id") == patch.text("id") {
+            let existing = original.object
+            let fields = patch.object.filter { $0.key == "id" || existing[$0.key] != $0.value }
+            params["transaction"] = .object(fields)
+            params["removeFields"] = .array(existing.keys.filter { !patch.has($0) }.sorted().map(JSON.string))
+        }
         let guarded = original.map { (collection: "transactions", record: $0) }
         try await committing("saveTransaction", params, original: guarded)
     }
@@ -708,53 +934,19 @@ final class BudgetStore {
             [("saveTransaction", ["transaction": entered, "through": .string(Dates.today)]),
              ("applySchedules", ["through": .string(entered.text("date")), "selected": .string(id), "skip": true])]
         } ?? []
-        try await perform { ((), try await $0.edit({ try $0.upsertRecord("schedules", schedule) }, then: commands)) }
+        try await committing([("workflow", ["action": ScheduleActions.save(schedule)])] + commands)
     }
 
-    func saveAccount(id: String? = nil, name: String, kind: String, openingBalance: Int64, accountType: String?, note: String = "", netWorth: Bool = true,
-                     creditLimit: Int64? = nil) async throws {
-        let recordId = id ?? UUID().uuidString.lowercased()
-        let trimmed = name.trimmingCharacters(in: .whitespaces)
-        try await editing { budget in
-            let existing = budget.row("accounts", id: recordId)
-            var record: JSON = ["id": .string(recordId), "name": .string(trimmed), "kind": .string(kind),
-                                "openingBalance": .int(openingBalance), "archived": .bool(existing?.flag("archived") ?? false)]
-            if let accountType { record["accountType"] = .string(accountType) }
-            if let creditLimit { record["creditLimit"] = .int(creditLimit) }
-            if !note.isEmpty || existing?.has("note") == true { record["note"] = .string(note) }
-            if !netWorth || existing?.has("netWorth") == true { record["netWorth"] = .bool(netWorth) }
-            try budget.upsertRecord("accounts", record)
-            // A credit card gets its payment category, as on the desktop.
-            if kind == "credit" && !budget.rows("categories").contains(where: { $0.text("paymentAccountId") == recordId }) {
-                try budget.upsertRecord("categories", ["id": .string(UUID().uuidString.lowercased()), "name": .string(trimmed),
-                                                       "group": "Credit Card Payments", "target": 0, "paymentAccountId": .string(recordId)])
-            }
-        }
-    }
-
-    /// Adds a category at the end of its group and returns its id.
+    /// Adds a category at the end of its group and returns its id. The engine trims and checks
+    /// the name and group.
     @discardableResult
     func saveCategory(name: String, group: String) async throws -> String {
         let id = UUID().uuidString.lowercased()
-        try await upserting("categories", ["id": .string(id), "name": .string(name.trimmingCharacters(in: .whitespaces)),
-                                           "group": .string(group.trimmingCharacters(in: .whitespaces)), "target": 0])
+        try await committingWorkflow(CategoryActions.save(id: id, name: name, group: group))
         return id
     }
 
-    func saveTarget(category: String, goal: JSON?, amount: Int64) async throws {
-        try await editing { budget in
-            var rows = budget["categories"].array
-            guard let index = rows.firstIndex(where: { $0.text("id") == category }) else { throw AppError(String(localized: "Category not found.")) }
-            if let goal { rows[index]["goal"] = goal; rows[index]["target"] = .int(amount) }
-            else { rows[index].remove("goal"); rows[index]["target"] = 0 }
-            budget["categories"] = .array(rows)
-        }
-    }
-
     // MARK: Reads
-
-    /// Methods the engine answers from `params` alone.
-    private nonisolated static let budgetFree: Set<String> = ["loanProjection", "loanPaymentByDate", "importYnab", "importYnabFiles", "decodeStatement"]
 
     /// A read (reports, exports, an import's preview), or a dry run of a changing method (`workflow`,
     /// `reconcile`), which replies `{ summary, transactions }` and saves nothing. It runs on the
@@ -762,22 +954,83 @@ final class BudgetStore {
     /// has moved past it (sync), the app catches up first and asks again, so an answer is never of
     /// another budget than the one on screen.
     func query(_ method: String, _ params: JSON = [:]) async throws -> JSON {
-        if Self.budgetFree.contains(method) {
-            return try await Task.detached(priority: .userInitiated) { try NativeCore.engine(method, params: params) }.value
+        try await reading { revision in
+            try NativeCore.service("query_budget", ["method": .string(method), "params": params, "expectedToken": .string(revision)])
         }
+    }
+
+    /// The month-by-month plan (Core/Plan.swift) with `edits` in it, and the steps that save them.
+    /// Nothing is saved.
+    func plan(from: String, to: String, spending: String = "targets", edits: [JSON] = []) async throws -> Plan {
+        let today = Dates.today
+        return try await reading { revision in
+            Plan(try NativeCore.service("budget_plan", ["today": .string(today), "from": .string(from), "to": .string(to), "spending": .string(spending),
+                                                        "edits": .array(edits), "expectedToken": .string(revision)]))
+        }
+    }
+
+    /// The budget accounts' forecast through `through`, of the budget with `steps` made in it, and
+    /// from `from` (a day up to today) what came in and went out each day.
+    func forecastDays(from: String?, through: String, steps: [JSON]) async throws -> ReportForecastData {
+        var params: JSON = ["today": .string(Dates.today), "through": .string(through), "accountIds": []]
+        if let from { params["from"] = .string(from) }
+        return try await reading { [params] revision in
+            var ask: JSON = ["method": "forecast", "params": params, "expectedToken": .string(revision)]
+            if !steps.isEmpty { ask["steps"] = .array(steps) }
+            return ReportMath.parseForecast(try NativeCore.service("query_budget", ask))
+        }
+    }
+
+    /// `read` at the revision on screen, off the main thread; once more after the app has caught up
+    /// where the store had moved past it.
+    private func reading<T: Sendable>(_ read: @escaping @Sendable (_ revision: String) throws -> T) async throws -> T {
         guard budget != nil else { throw AppError(String(localized: "Create or import a budget first.")) }
-        func ask(_ revision: String) async throws -> JSON {
-            try await Task.detached(priority: .userInitiated) {
-                try NativeCore.service("query_budget", ["method": .string(method), "params": params, "expectedToken": .string(revision)])
-            }.value
+        func ask(_ revision: String) async throws -> T {
+            try await Task.detached(priority: .userInitiated) { try read(revision) }.value
         }
         do {
             return try await ask(revision)
-        } catch let error as AppError where error.message.contains("CONFLICT") {
+        } catch let error as AppError where error.code == "CONFLICT" {
             let shown = identity
             try await perform(showBusy: false) { ((), try await $0.load()) }
             guard identity == shown else { throw error }
             return try await ask(revision)
         }
+    }
+}
+
+/// A category's own fields as the engine's `saveCategory` workflow changes them (workflows.rs):
+/// only what's given changes. A new id needs a name and group and goes last in its group, as
+/// does one moved to another group; `hidden: false` and an empty note remove them.
+enum CategoryActions {
+    static func save(id: String, name: String? = nil, group: String? = nil, hidden: Bool? = nil, note: String? = nil) -> JSON {
+        var action: JSON = ["type": "saveCategory", "id": .string(id)]
+        if let name { action["name"] = .string(name) }
+        if let group { action["group"] = .string(group) }
+        if let hidden { action["hidden"] = .bool(hidden) }
+        if let note { action["note"] = .string(note) }
+        return action
+    }
+}
+
+/// A schedule as the engine's schedule workflows change it (schedule_edits.rs).
+enum ScheduleActions {
+    /// The editor's record, merged by id into the stored one (fields it doesn't name stay), or added.
+    static func save(_ schedule: JSON) -> JSON { ["type": "saveSchedule", "schedule": schedule] }
+    static func paused(id: String, _ paused: Bool) -> JSON { ["type": "setSchedulePaused", "id": .string(id), "paused": .bool(paused)] }
+    static func delete(id: String) -> JSON { ["type": "deleteSchedule", "id": .string(id)] }
+
+    /// Whether `t` is a scheduled transaction rather than one in the register, the desktop's line
+    /// (`scheduledAhead`, desktop/src/types.ts): dated after today, not yet cleared on any side,
+    /// entered by hand rather than from a bank, and not a loan's own charge or interest. The
+    /// engine's `schedule_future` (schedules.rs) moves such rows to Scheduled.
+    static func scheduledAhead(_ t: JSON, today: String) -> Bool {
+        let id = t.text("id")
+        func uncleared(_ row: JSON) -> Bool { row.text("transferStatus", "uncleared") == "uncleared" }
+        return t.text("date") > today && !t.flag("hasImportSource") && !t.has("source") && !t.has("bankImportIds")
+            && !["scheduled:", "loan-interest:", "loan-charge:"].contains { id.hasPrefix($0) }
+            && !t.has("loanCharge") && t["loanInterest"] != true
+            && t.text("status") == "uncleared" && uncleared(t)
+            && t.rows("splits").allSatisfy { !$0.has("loanCharge") && ($0.text("transferAccountId").isEmpty || uncleared($0)) }
     }
 }

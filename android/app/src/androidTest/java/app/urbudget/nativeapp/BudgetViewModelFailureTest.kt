@@ -8,7 +8,6 @@ import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.io.File
 import java.io.IOException
 import java.time.YearMonth
 import java.util.concurrent.CountDownLatch
@@ -70,15 +69,6 @@ class BudgetViewModelFailureTest {
         session.onMain { action(); vm.afterPending { state = vm.state.value; epoch = vm.operationFailureEpoch }; gate.countDown() }
         vm.settle()
         return state!! to epoch
-    }
-
-    @Test fun aScriptedSessionLeavesTheAppsRecoveryCopyAlone() {
-        val copy = File(session.context.filesDir, "budget-before-replacement.json")
-        copy.writeText("Kept")
-        try {
-            EditSession(services = false).close()
-            assertEquals("Kept", copy.readText())
-        } finally { copy.delete() }
     }
 
     @Test fun anUndoWhoseTotalsFailIsSavedAndNeverRunsAgain() {
@@ -152,7 +142,8 @@ class BudgetViewModelFailureTest {
         val state = vm.state.value
         assertEquals("From sync", state.budget!!.getJSONArray("transactions").getJSONObject(1).getString("memo"))
         assertEquals("Scripted", state.budget!!.getString("name"))
-        assertTrue(state.error!!.startsWith("CONFLICT:"))
+        // The sentence, its code apart.
+        assertEquals("The budget changed. Reload it before saving your edit.", state.error)
         assertEquals(epoch + 1, vm.operationFailureEpoch)
         assertEquals(storage.revision, state.budgetRevision)
         assertEquals(2, storage.count("edit"))
@@ -176,7 +167,7 @@ class BudgetViewModelFailureTest {
         vm.settle()
         assertEquals("From sync", vm.state.value.budget!!.getString("name"))
         assertEquals(epoch + 1, vm.operationFailureEpoch)
-        assertTrue(vm.state.value.error!!.startsWith("CONFLICT:"))
+        assertEquals("The budget changed. Reload it before saving your edit.", vm.state.value.error)
     }
 
     @Test fun aQuestionTheStoreHasMovedPastCatchesUpAndIsAnswered() {

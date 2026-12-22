@@ -1,7 +1,11 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { engineCall } from "./engineCall";
 import { apply, diff, type Patch } from "./patch";
+import type { Step } from "./steps";
 import { today } from "./types";
+import type { DateFormat, NumberFormat } from "./format";
 import { getPref } from "./prefs";
+import { confirmRealValues } from "./privacy";
 import { engineLanguageSet, getLanguage, type Language } from "./i18n";
 import type {
   BankColumns,
@@ -14,80 +18,57 @@ import type {
   ImportResult,
   LoanTerms,
   HoldingsPage,
-  LoanProjection,
-  Portfolio,
-  Transaction,
   SavedYnabToken,
   YnabImportRequest,
   YnabPlan,
 } from "./types";
-import type { SetupAnswers, SetupPreview } from "./setup";
+import type { SetupAnswers, SetupPlan } from "./setup";
 import type { Checkin, Explanation, ExplainSubject, Journey, Learn, LessonCard, TaskState, Tip } from "./guideState";
-import type { ReimbursementDetails, ReimburseRequest } from "./reimbursements";
+import type { ReimbursementDetails, ReimbursementPreview, ReimburseRequest } from "./reimbursements";
+import type { CategoryReplacementPreview, PayeeRulePreview } from "./engineReads";
+import type { AccountUpdateImpact, AccountUpdateRequest } from "./accounts";
+import type { Approval, Review } from "./EditReview";
+import type { AutoAssignEffect, AutoAssignPreview, UnderfundedPreview } from "./quickAssignLimit";
+import type { SchedulesSummary } from "./SchedulesModal";
+import type { ForecastTreatment } from "./forecastTreatment";
+import type { TargetForm } from "./TargetFields";
+import type { Plan } from "./Planner";
+import type { PayeeChoices } from "./payeeChoice";
+import type { RegisterMatches, RegisterPrepared, RegisterQuery } from "./registerReads";
+import type { SubcategoryRequest } from "./reports/subcategoryBreakdown";
+import type { Attention, NeedsCategory } from "./needsCategory";
+import type { ClientAttentionState } from "./search/contract";
 export const desktop = isTauri();
 
-// The engine writes the templates in its language, so they're asked once it has the window's and
-// kept per language. One asked across a language switch may have come back in either, so it's
-// asked again.
-const lessons = new Map<Language, Promise<LessonCard[]>>();
-/** The lesson's cards, asked once per language as the templates are. */
-function guideLesson(): Promise<LessonCard[]> {
-  const language = getLanguage();
-  let cards = lessons.get(language);
-  if (!cards) {
-    cards = engineLanguageSet()
-      .then(() => invoke<LessonCard[]>("guide_lesson"))
-      .then((rows) => {
-        if (getLanguage() === language) return rows;
-        lessons.delete(language);
-        return guideLesson();
+export { engineCall };
+
+// The engine writes these in its language, so each is asked once it has the window's and kept per
+// language. One asked across a language switch may have come back in either, so it's asked again.
+const inLanguage = new Map<string, Promise<unknown>>();
+function askInLanguage<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+  const language: Language = getLanguage();
+  const key = `${language}:${method}`;
+  let found = inLanguage.get(key) as Promise<T> | undefined;
+  if (!found) {
+    found = engineLanguageSet()
+      .then(() => engineCall<T>(method, params))
+      .then((value) => {
+        if (getLanguage() === language) return value;
+        inLanguage.delete(key);
+        return askInLanguage<T>(method, params);
       });
-    cards.catch(() => lessons.delete(language));
-    lessons.set(language, cards);
+    found.catch(() => inLanguage.delete(key));
+    inLanguage.set(key, found);
   }
-  return cards;
-}
-const learns = new Map<Language, Promise<Learn>>();
-/** Learn's lessons, glossary, tours and tasks, asked once per language as the lesson is. */
-function guideLearn(): Promise<Learn> {
-  const language = getLanguage();
-  let learn = learns.get(language);
-  if (!learn) {
-    learn = engineLanguageSet()
-      .then(() => invoke<Learn>("guide_learn"))
-      .then((found) => {
-        if (getLanguage() === language) return found;
-        learns.delete(language);
-        return guideLearn();
-      });
-    learn.catch(() => learns.delete(language));
-    learns.set(language, learn);
-  }
-  return learn;
-}
-const templates = new Map<Language, Promise<BudgetTemplate[]>>();
-function budgetTemplates(): Promise<BudgetTemplate[]> {
-  const language = getLanguage();
-  let list = templates.get(language);
-  if (!list) {
-    list = engineLanguageSet()
-      .then(() => invoke<BudgetTemplate[]>("budget_templates"))
-      .then((rows) => {
-        if (getLanguage() === language) return rows;
-        templates.delete(language);
-        return budgetTemplates();
-      });
-    list.catch(() => templates.delete(language));
-    templates.set(language, list);
-  }
-  return list;
+  return found;
 }
 
-// Rust holds a draft of the budget. `synced` is the budget object that draft
-// matches; calls send the difference between their budget and `synced`, so an
-// edit transfers only the records it touched. Every call goes through one queue,
-// keeping patches, saves and reads in order. When the draft's state is unknown
-// (a reset failed), the next call sends the complete budget once.
+// Rust holds the open budget. `synced` is the budget object it matches: the saved budget, as
+// the window last received it (a load, an edit's reply). A read sends the difference between its
+// budget and `synced`, so one made on a budget the window hasn't saved yet (an edit waiting to be
+// sent) reads that budget, and one on the saved budget sends nothing. Every call goes through one
+// queue, keeping edits and reads in order. When Rust's state is unknown (a reset failed), the next
+// read loads the budget again first.
 let synced: Budget | null = null;
 let tail: Promise<unknown> = Promise.resolve();
 function queue<T>(job: () => Promise<T>): Promise<T> {
@@ -95,38 +76,50 @@ function queue<T>(job: () => Promise<T>): Promise<T> {
   tail = run.catch(() => {});
   return run;
 }
+const loadArgs = () => ({ light: true, legacyBackupKeep: getPref("keepBackups") });
 async function relative(budget: Budget): Promise<Patch | null> {
-  if (!synced) {
-    await invoke("replace_draft", { budget });
-    synced = budget;
-  }
-  return diff(synced, budget);
+  if (!synced) synced = (await engineCall<OpenSnapshot>("load_budget", loadArgs())).budget;
+  return synced && diff(synced, budget);
 }
-/** Obsolete queued reads never reach Rust. An already-running command still completes before
- * the queue advances, preserving the order of draft changes and saves. */
-export const read = <T>(budget: Budget, command: string, args: Record<string, unknown> = {}, signal?: AbortSignal) =>
+/** `budget`'s difference from the saved budget, then `run` with it, in the queue. Obsolete queued
+ * reads never reach Rust. An already-running command still completes before the queue advances,
+ * preserving the order of reads and saves. */
+const drafted = <T>(budget: Budget, run: (patch: Patch | null) => Promise<T>, signal?: AbortSignal) =>
   queue(async () => {
     signal?.throwIfAborted();
     const patch = await relative(budget);
     signal?.throwIfAborted();
-    const result = await invoke<T>(command, { ...args, patch });
+    const result = await run(patch);
     signal?.throwIfAborted();
     return result;
   });
-/** Runs a command that returns a patch, and applies it to `budget`. For feature modules. */
-export const change = (budget: Budget, command: string, args: Record<string, unknown>) =>
-  queue(async () => {
-    const patch = await invoke<Patch>(command, {
-      ...args,
-      patch: await relative(budget),
-    });
-    return apply(budget, patch);
-  });
-/** Runs a command that replaces the draft with the budget it returns. */
-export const reset = <T>(command: string, args: Record<string, unknown>, budget: (r: T) => Budget | null, clearOnNull = false) =>
+/** One of the host's own commands (an export, the bank reviews) of `budget`: its difference from
+ * the saved budget goes as `patch`. */
+export const read = <T>(budget: Budget, command: string, args: Record<string, unknown> = {}, signal?: AbortSignal) =>
+  drafted(budget, (patch) => invoke<T>(command, { ...args, patch }), signal);
+/** `engineCall` of `budget` as the window has it: its difference from the saved budget goes with
+ * the method's parameters as `patch`, or under `draftKey` (search_refresh's `draftPatch`, whose
+ * own `patch` is something else). */
+export const engineAsk = <T>(budget: Budget, method: string, params: Record<string, unknown> = {}, signal?: AbortSignal, draftKey = "patch") =>
+  drafted(budget, (patch) => engineCall<T>(method, { ...params, [draftKey]: patch }), signal);
+/**
+ * One of the engine's reads (`commands::read`, as the phones ask them with `query_budget`) of
+ * `budget`. With `steps`, of the budget they would make: what a form shows before it saves them.
+ */
+export const engineRead = <T>(budget: Budget, method: string, params: Record<string, unknown> = {}, signal?: AbortSignal, steps?: Step[]) =>
+  engineAsk<T>(budget, "query_budget", { method, params, ...(steps?.length ? { steps } : {}) }, signal);
+/** One of the assistant's methods (the services' assistant/dispatch.rs), by the name the phones send. */
+export const assistantCall = <T>(method: string, params: Record<string, unknown> = {}) => engineCall<T>(method, params);
+/** `assistantCall` of `budget` as the window has it (`engineAsk`): for the methods that read the budget. */
+export const assistantRead = <T>(budget: Budget, method: string, params: Record<string, unknown> = {}) =>
+  engineAsk<T>(budget, method, params);
+/** One of the library's methods (`library_*`, `editor_*`), by the name the phones send (runtime.rs). */
+export const libraryCall = <T>(method: string, params: Record<string, unknown> = {}) => engineCall<T>(method, params);
+/** Runs a method that replaces the budget Rust has with the one it returns. */
+export const reset = <T>(method: string, params: Record<string, unknown>, budget: (r: T) => Budget | null, clearOnNull = false) =>
   queue(async () => {
     try {
-      const result = await invoke<T>(command, args);
+      const result = await engineCall<T>(method, params);
       synced = budget(result) ?? (clearOnNull ? null : synced);
       return result;
     } catch (e) {
@@ -135,38 +128,95 @@ export const reset = <T>(command: string, args: Record<string, unknown>, budget:
     }
   });
 
-export type Applied = { recoveryError?: string | null };
-export type CalculationOptions = { asOfMonth?: string; signal?: AbortSignal };
+/** What edits, Undo and Redo are made at (edit_history.rs): the revision they expect, the month whose
+ * totals come back, and today, so those totals are the ones `calculate` gives; and the key of the
+ * review the person approved, for one that needs it. */
+export type EditAt = { expectedToken: string; month: string; asOfMonth?: string; asOfDate?: string; approval?: Approval };
+/** The revision an edit, Undo or Redo saved, and whether Undo and Redo are available there. */
+export type HistoryStatus = DatabaseStatus & { isNew?: boolean; undoAvailable: boolean; redoAvailable: boolean };
+/** An edit's reply: what it changed, applied to the budget it was made on (`budget`), and the
+ * month's totals after it (null after an Undo whose totals failed: calculate them). */
+export type Edited = HistoryStatus & { patch: Patch; summary: Summary | null; budget: Budget };
+/** A change that needs the person's approval, sent without it (or with a key gone stale): nothing
+ * was saved, and this is its review (edit_review.rs). Sent again with its key, it's saved. */
+export type Reviewed = { review: Review };
+/** Runs an edit, Undo or Redo (or another of the runtime's saving methods) on `base`, the saved
+ * budget the window has: its reply's change is applied to it, and the result is what Rust now has.
+ * A change of nothing leaves `base` itself. One that needs approval comes back as its review. */
+type EditReply = { editResult?: { version: number; kind: string; baseToken?: string }; token: string; budget?: Budget; patch?: Patch };
+// Decode and apply as one step. A snapshot replaces the view even when the
+// producer omitted its redundant empty patch. Invalid replies require a reload.
+function decodeEdit(base: Budget, reply: EditReply, expected: unknown): Pick<Edited, "budget" | "patch"> | null {
+  const result = reply.editResult;
+  const record = (v: unknown) => v !== null && typeof v === "object" && !Array.isArray(v);
+  if (result !== undefined) {
+    if (result?.version !== 1 || typeof reply.token !== "string" || !reply.token) return null;
+    if (result.kind === "snapshot") {
+      if (!reply.budget || !record(reply.budget) || "baseToken" in result
+        || (reply.patch !== undefined && (!record(reply.patch) || Object.keys(reply.patch).length))) return null;
+      return { budget: reply.budget, patch: {} };
+    }
+    if ("budget" in reply || !reply.patch || !record(reply.patch) || typeof expected !== "string"
+      || !expected || result.baseToken !== expected) return null;
+    if (result.kind !== "patch" && !(result.kind === "unchanged" && reply.token === expected && !Object.keys(reply.patch).length)) return null;
+  }
+  const patch = reply.patch ?? {};
+  return { budget: reply.budget ?? (Object.keys(patch).length ? apply(base, patch) : base), patch };
+}
+
+const edited = <T extends object = object>(base: Budget, method: string, params: Record<string, unknown>) =>
+  queue(async (): Promise<(Edited & T) | Reviewed> => {
+    const identity = ["edit_budget", "undo_budget", "redo_budget", "restore_recovery"].includes(method)
+      ? { requestId: crypto.randomUUID() } : {};
+    const reply = await engineCall<(Omit<Edited, "budget"> & { budget?: Budget } & T) | Reviewed>(method, { ...identity, ...params, light: true });
+    if ("review" in reply) return reply;
+    const change = decodeEdit(base, reply, params.expectedToken);
+    if (!change) {
+      synced = null;
+      const fresh = await engineCall<Snapshot & HistoryStatus>("load_budget", loadArgs());
+      synced = fresh.budget;
+      return { ...reply, ...fresh, patch: {}, summary: null };
+    }
+    synced = change.budget;
+    return { ...reply, ...change };
+  });
+/** `asOfDate` refers the calculation to a day (a loan minimum past due, funding.rs); without
+ * it, today is used when `asOfMonth` is this month. */
+export type CalculationOptions = { asOfMonth?: string; asOfDate?: string; signal?: AbortSignal };
+/** The calculation day for `options`: the one asked for, or today in today's month. */
+const calculationDay = (options: CalculationOptions) =>
+  options.asOfDate ?? (options.asOfMonth && today().startsWith(options.asOfMonth) ? today() : undefined);
+/** An export, once the person has said yes to real figures while amounts are hidden; null (a cancel) if not. */
+const asked = (run: () => Promise<string | null>) => confirmRealValues("export").then((go) => (go ? run() : null));
+
 export const api = {
-  load: () => reset<OpenSnapshot>("load_budget", { legacyBackupKeep: getPref("keepBackups") }, (s) => s.budget, true),
-  /** Makes `budget` the draft. Rust writes the unsaved changes to its recovery file. */
-  push: (budget: Budget) =>
-    queue(async (): Promise<Applied> => {
-      if (synced && budget === synced) return {};
-      try {
-        const patch = await relative(budget);
-        const result = patch ? await invoke<Applied>("apply_patch", { patch }) : {};
-        synced = budget;
-        return result;
-      } catch {
-        // Fall back to sending everything; Rust's draft becomes exactly `budget`.
-        const result = await invoke<Applied>("replace_draft", { budget });
-        synced = budget;
-        return result;
-      }
-    }),
-  /** Saves the draft, writing only rows that changed since the last save. */
-  commit: (expectedToken: string) =>
-    queue(() => invoke<DatabaseStatus>("commit_budget", { expectedToken })),
-  status: () => invoke<DatabaseStatus>("database_status"),
+  load: () => reset<OpenSnapshot>("load_budget", loadArgs(), (s) => s.budget, true),
+  /** Saves `steps` on `base` as one edit with one Undo (edit_history.rs). `approval` is the key of the
+   * review the person saw (EditReview.tsx), for an edit that needs one. Not `undoable`: setup
+   * nobody made by hand, with no Undo, and the history starts again after it. */
+  editBudget: (base: Budget, at: EditAt, steps: Step[], undoable = true) =>
+    edited(base, "edit_budget", { ...at, steps, ...(undoable ? {} : { undoable: false }) }),
+  /** Undoes the latest edit, or redoes the latest undone one, on `base`. */
+  undoBudget: (base: Budget, at: EditAt) => edited(base, "undo_budget", at),
+  redoBudget: (base: Budget, at: EditAt) => edited(base, "redo_budget", at),
+  /** One of the runtime's own saving methods (`ibkr_apply`, `assistant_notes_commit`, …) on `base`,
+   * with `params` and where it's made: its change is one edit with one Undo, as `editBudget`'s. */
+  commit: <T extends object = object>(base: Budget, method: string, params: Record<string, unknown>) => edited<T>(base, method, params),
+  /** The open budget's revision and whether Undo and Redo are available there. */
+  historyStatus: () => engineCall<HistoryStatus>("native_budget_status"),
+  status: () => engineCall<DatabaseStatus>("database_status"),
+  /** A month's figures, its rows' target words in the language in use (asked once the engine has it). */
   calculate: (budget: Budget, month: string, options: CalculationOptions = {}) =>
-    read<Summary>(budget, "calculate_budget", { month, asOfMonth: options.asOfMonth }, options.signal),
-  validate: (budget: Budget) => read<void>(budget, "validate_budget"),
+    engineLanguageSet().then(() =>
+      engineRead<Summary>(budget, "calculate", { month, asOfMonth: options.asOfMonth, asOfDate: calculationDay(options) }, options.signal)),
+  /** Checks `budget` as the engine checks a budget it's sent. */
+  validate: (budget: Budget) => engineRead<void>(budget, "validate"),
   recoveryRead: () =>
-    invoke<{ budget: Budget; matches: boolean } | null>("read_recovery"),
-  discardRecovery: () => invoke<void>("discard_recovery"),
-  runSchedules: (expectedToken: string, through: string) =>
-    reset<Snapshot>("run_schedules", { expectedToken, through }, (s) => s.budget),
+    engineCall<{ budget: Budget; matches: boolean } | null>("read_recovery"),
+  discardRecovery: () => engineCall<void>("discard_recovery"),
+  /** Saves the recovery file's change on `base` as one edit with one Undo, and the file goes
+   * (edit_history.rs `restore_recovery`): `editBudget`'s reply. One kept on an older revision is refused. */
+  restoreRecovery: (base: Budget, at: EditAt) => edited(base, "restore_recovery", at),
   syncYnab: ({ token, planId, replace, remember, savedToken, tokenLabel }: YnabImportRequest, expectedToken: string) =>
     reset<ImportResult>(
       "sync_ynab",
@@ -197,248 +247,235 @@ export const api = {
     ),
   /** The plans a YNAB token can read, most recently edited first. */
   ynabPlans: (token: string, savedToken?: string) =>
-    invoke<YnabPlan[]>("ynab_plans", { token, savedToken: savedToken ?? null }),
+    engineCall<YnabPlan[]>("ynab_plans", { token, savedToken: savedToken ?? null }),
   /** YNAB tokens kept on this device, most recently used first. */
-  ynabTokens: () => invoke<SavedYnabToken[]>("ynab_tokens"),
-  forgetToken: (id: string) => invoke<void>("forget_ynab_token", { id }),
+  ynabTokens: () => engineCall<SavedYnabToken[]>("ynab_tokens"),
+  forgetToken: (id: string) => engineCall<void>("forget_ynab_token", { id }),
   /** What protects saved secrets on this computer, or null where they aren't kept (Linux with no keyring). */
   secretStore: () => invoke<string | null>("secret_store"),
-  library: () => invoke<LibrarySnapshot>("library_snapshot"),
-  listBudgets: async () => (await invoke<LibrarySnapshot>("library_snapshot")).entries,
-  libraryAction: async (action: "trash" | "restore" | "evict" | "recover" | "review_deletion", id: string) => {
-    const result = await invoke<LibraryMutation>("library_" + action, { id });
+  library: () => libraryCall<LibrarySnapshot>("library_snapshot"),
+  listBudgets: async () => (await libraryCall<LibrarySnapshot>("library_snapshot")).entries,
+  libraryAction: async (action: "trash" | "restore" | "evict" | "recover", id: string) => {
+    const result = await libraryCall<LibraryMutation>("library_" + action, { id });
     window.dispatchEvent(new Event("urbudget-library-changed"));
     return result;
   },
-  associateBudgets: (ids: string[]) => invoke("sync_enable", { enabled: true, ids }),
   /** The category templates a new budget can start with, in the language in use. */
-  budgetTemplates,
+  budgetTemplates: () => askInLanguage<{ templates: BudgetTemplate[] }>("budgetTemplates").then((r) => r.templates),
   /** How it works: the method in five cards, in the language in use (guide.rs). */
-  guideLesson,
+  guideLesson: () => askInLanguage<{ cards: LessonCard[] }>("guideLesson").then((r) => r.cards),
   /** The tip a new budget is at today, or null (guide.rs). `seen` are the tips shown already. */
   guideTip: (budget: Budget, month: string, today: string, seen: string[], signal?: AbortSignal) =>
-    engineLanguageSet().then(() => read<Tip | null>(budget, "guide_tip", { month, today, seen }, signal)),
+    engineLanguageSet().then(() => engineRead<Tip | null>(budget, "guideTip", { month, today, seen }, signal)),
   /** Learn's lessons, glossary, tours and practice tasks, in the language in use (guide/content.rs). */
-  guideLearn,
+  guideLearn: () => askInLanguage<Learn>("guideLearn", { platform: "desktop" }),
   /** A new practice budget, the sample named Practice; nothing is saved (guide/practice.rs). */
   practiceBudget: (month: string, today: string, currency?: string) =>
-    engineLanguageSet().then(() => invoke<Budget>("practice_budget", { month, today, currency: currency ?? null })),
-  /** How Unassigned or a category's Available adds up (guide/explain.rs). */
+    engineLanguageSet().then(() => engineCall<Budget>("practiceBudget", { month, today, currency: currency ?? null })),
+  /** How Unassigned or a category's Available adds up (guide/explain.rs), seen today as Budget's
+   * figures are (a loan minimum past due). */
   guideExplain: (budget: Budget, month: string, subject: ExplainSubject, signal?: AbortSignal) =>
-    engineLanguageSet().then(() => read<Explanation>(budget, "guide_explain", { month, subject }, signal)),
+    engineLanguageSet().then(() => engineRead<Explanation>(budget, "guideExplain", { month, subject, asOfDate: today() }, signal)),
+  /** What needs a category through `asOfDate`, the local day: the one set every count uses (attention.rs). */
+  needsCategory: (budget: Budget, asOfDate: string, signal?: AbortSignal) =>
+    engineRead<NeedsCategory>(budget, "needsCategory", { asOfDate }, signal),
+  /** What needs attention on `asOfDate`, in groups that never add up (attention.rs); `client` adds this app's own. */
+  attention: (budget: Budget, asOfDate: string, params: { horizonDays?: number; client?: ClientAttentionState; budgetId?: string } = {}, signal?: AbortSignal) =>
+    engineLanguageSet().then(() => engineRead<Attention>(budget, "attention", { ...params, asOfDate }, signal)),
   /** Which practice tasks the budget shows done (guide/practice.rs). */
-  guideTasks: (budget: Budget, month: string, signal?: AbortSignal) => read<TaskState[]>(budget, "guide_tasks", { month }, signal),
+  guideTasks: (budget: Budget, month: string, signal?: AbortSignal) => engineRead<TaskState[]>(budget, "guideTasks", { month }, signal),
   /** The first month's milestones, or null on a budget that isn't new (guide/journey.rs). */
   guideJourney: (budget: Budget, today: string, ticks: string[], signal?: AbortSignal) =>
-    engineLanguageSet().then(() => read<Journey | null>(budget, "guide_journey", { today, ticks }, signal)),
+    engineLanguageSet().then(() => engineRead<Journey | null>(budget, "guideJourney", { today, ticks }, signal)),
   /** The weekly check-in's steps (guide/journey.rs). */
   guideCheckin: (budget: Budget, today: string, signal?: AbortSignal) =>
-    engineLanguageSet().then(() => read<Checkin>(budget, "guide_checkin", { today }, signal)),
+    engineLanguageSet().then(() => engineRead<Checkin>(budget, "guideCheckin", { today }, signal)),
   /**
    * The budget a setup walkthrough's answers describe (setup.rs), named in the language in use.
    * Nothing is saved or assigned.
    */
-  setupBudget: (answers: SetupAnswers) => engineLanguageSet().then(() => invoke<Budget>("setup_budget", { answers })),
-  /** What Quick assign › Underfunded would give a budget that isn't in the library yet. */
-  setupPreview: (budget: Budget, month: string) => invoke<SetupPreview>("setup_preview", { budget, month }),
+  setupBudget: (answers: SetupAnswers) => engineLanguageSet().then(() => engineCall<Budget>("setupBudget", { answers })),
+  /** The engine's sample budget for `month` (practice.rs, the phones' too), named in the language
+   * in use, with nothing dated after today. Nothing is saved. */
+  sampleBudget: (month: string, options: { name?: string; currency?: string } = {}) =>
+    engineLanguageSet().then(() => engineCall<Budget>("sampleBudget", { month, today: today(), ...options })),
+  /** That budget with what giving its money jobs in `month` would do, before it's in the library. */
+  setupDraft: (answers: SetupAnswers, month: string) =>
+    engineLanguageSet().then(() => engineCall<{ budget: Budget; plan: SetupPlan }>("setupDraft", { answers, month })),
+  /** The same plan for a budget that exists (setup/open.rs). */
+  setupPlan: (budget: Budget, month: string) => engineRead<SetupPlan>(budget, "setupPlan", { month }),
   /** Saves a new budget file; the open budget is unchanged. Returns its id. */
-  createBudget: (budget: Budget, source?: { budget: Budget; token: string }, localOnly = false) => source
-    ? read<string>(source.budget, "create_budget", { budget, freshStartToken: source.token, localOnly })
-    : invoke<string>("create_budget", { budget, localOnly: localOnly || !!budget.sample }),
+  createBudget: (budget: Budget, localOnly = false) => engineCall<string>("create_budget", { budget, localOnly: localOnly || !!budget.sample }),
+  /**
+   * Fresh Start, as the phones make it (fresh_start.rs): a new budget from the saved one at
+   * revision `expectedToken`, named `name`, its settled history through `asOf` as opening
+   * balances, in its currency and formats; with `localOnly`, kept on this device only. Returns its
+   * id; the open budget is unchanged.
+   */
+  freshStart: (name: string, asOf: string, expectedToken: string, localOnly = false) =>
+    queue(() => engineCall<string>("fresh_start", { name, asOf, expectedToken, localOnly })),
   /** Switches the window to another budget (save the open one first). */
   openBudget: (id: string) => reset<OpenSnapshot>("library_open", { id }, (s) => s.budget, true),
-  deleteBudget: async (id: string) => (await invoke<LibraryMutation>("library_trash", { id })).library.entries,
+  deleteBudget: async (id: string) => (await libraryCall<LibraryMutation>("library_trash", { id })).library.entries,
   /** Deletes a trashed budget for good. Only for a practice budget Start over replaced. */
-  purgeBudget: async (id: string) => (await invoke<LibraryMutation>("library_purge", { id })).library.entries,
+  purgeBudget: async (id: string) => (await libraryCall<LibraryMutation>("library_purge", { id })).library.entries,
   /** Shows a file from the app's data folder, or an export it just saved, in the system file manager. */
   reveal: (path: string) => invoke<void>("reveal_path", { path }),
   importYnab: (exportData: unknown) =>
-    invoke<Budget>("import_ynab_export", { exportData }),
+    engineCall<Budget>("importYnab", { export: exportData }),
   /**
    * A new, unsaved budget from YNAB's own export (its .zip, or the Register and Plan CSVs).
    * `dateOrder` is "dmy", "mdy" or "ymd", or null to detect it; `currency` applies when the
    * amounts carry no symbol.
    */
   importYnabFiles: (files: { name: string; bytes: number[] }[], dateOrder: string | null, currency: string) =>
-    invoke<Budget>("import_ynab_files", { files, dateOrder, currency }),
-  backup: () => invoke<string>("backup_database"),
-  backupRetention: () => invoke<number>("backup_retention"),
-  setBackupRetention: (keep: number) => invoke<void>("set_backup_retention", { keep }),
+    engineCall<Budget>("importYnabFiles", { files, dateOrder, currency }),
+  /** A copy of the budget's database file in its backups folder; returns its path. */
+  backup: () => engineCall<string>("backup_database", { database: true }),
+  backupRetention: () => engineCall<number>("backup_retention"),
+  setBackupRetention: (keep: number) => engineCall<void>("set_backup_retention", { keep }),
+  /** Replaces the open budget with a backup's as one change with one Undo (the store backs the
+   * budget up first). */
   restoreBackup: (budget: Budget, expectedToken: string) =>
-    reset<Snapshot>("restore_budget", { budget, expectedToken }, (s) => s.budget),
-  /** Deletes all but the newest `keep` backups. */
-  pruneBackups: (keep: number) => invoke<number>("prune_backups", { keep }),
+    reset<Snapshot & HistoryStatus>("restore_budget", { budget, expectedToken, light: true }, (s) => s.budget),
   // Exports open a save panel in Downloads and return where the file went, or null when cancelled.
-  export: (budget: Budget) => read<string | null>(budget, "export_budget"),
+  // While amounts are hidden each asks first (privacy.ts): the file has the real figures. No is a cancel.
+  export: (budget: Budget) => asked(() => read<string | null>(budget, "export_budget")),
   /** Preserve an invalid unsaved draft for repair; ordinary backup exports still validate. */
-  exportRecoveryDraft: (budget: Budget) => read<string | null>(budget, "export_budget", { recovery: true }),
+  exportRecoveryDraft: (budget: Budget) => asked(() => read<string | null>(budget, "export_budget", { recovery: true })),
   /** A folder with YNAB's Register and Plan CSVs. */
-  exportYnab: (budget: Budget) => read<string | null>(budget, "export_ynab_csv"),
+  exportYnab: (budget: Budget) => asked(() => read<string | null>(budget, "export_ynab_csv")),
   /** One account's transactions (or all), optionally just the listed ones, as a register CSV. */
   exportTransactions: (budget: Budget, accountId: string | null, ids: string[] | null) =>
-    read<string | null>(budget, "export_transactions", { accountId, ids }),
+    asked(() => read<string | null>(budget, "export_transactions", { accountId, ids })),
   /** Saves a CSV the app made (a template), suggesting `name`. */
   writeExport: (name: string, contents: string) => invoke<string | null>("write_export", { name, contents }),
-  upsertTransaction: (budget: Budget, transaction: Transaction) =>
-    change(budget, "upsert_transaction", { transaction }),
   sourceLoanTerms: (budget: Budget, accountId: string) =>
-    read<LoanTerms>(budget, "source_loan_terms", { accountId }),
-  previewBank: (
-    budget: Budget,
-    account: string,
-    content: string,
-    format: string,
-    dateFormat: string,
-    /** For a CSV whose one Amount column writes purchases as positive numbers. */
-    flipSigns: boolean,
-    /** A CSV's columns as chosen; without them, the account's saved choice or the ones found by name. */
-    columns: BankColumns | null = null,
-  ) =>
-    // Rows that could be the same transactions share one list of them (an account with thousands
-    // of the same charge would otherwise send thousands of lists), and each row reads its own.
-    read<CompactReview>(budget, "preview_bank_file", {
-      account,
-      content,
-      format,
-      dateFormat,
-      flipSigns,
-      columns,
-    }).then(expand),
+    engineRead<LoanTerms>(budget, "loanTerms", { accountId }),
+  /** What a budget made from an import in `currency` takes from `like`, the open budget: the fields
+   * to set on it (a field left out is left as the import made it; a number format without its
+   * symbol shows it in the currency's usual position). */
+  importFormats: (currency: string, like: Pick<Budget, "currency" | "numberFormat" | "dateFormat">) =>
+    engineCall<{ numberFormat?: Partial<NumberFormat>; dateFormat?: DateFormat }>("import_formats", {
+      currency,
+      like: { currency: like.currency, numberFormat: like.numberFormat ?? null, dateFormat: like.dateFormat ?? null },
+    }),
   /**
-   * A statement that isn't UTF-8, as ISO-8859-1 (a character for each byte): its text in the encoding the
-   * engine finds, or a workbook's sheet (the one named, else the one most like a statement) and its sheets.
+   * A statement file's bytes (base64): its text in the encoding the engine finds, or a workbook's
+   * sheet (the one named, else the one most like a statement) and its sheets.
    */
-  decodeStatement: (latin1: string, sheet: string | null = null) =>
-    invoke<{ text: string; encoding: string; sheet?: string; sheets?: string[] }>("decode_statement", { latin1, sheet }),
+  decodeStatement: (base64: string, sheet: string | null = null) =>
+    engineCall<{ text: string; encoding: string; sheet?: string; sheets?: string[] }>("decode_statement", { base64, sheet }),
   /**
    * An import of a file into an account, read as the account's last file was (bank_statement.rs);
    * one the assistant `prepared` reads the standard way.
    */
   bankSession: (budget: Budget, account: string, content: string, session: string, budgetId: string, sheet: string | null, prepared = false) =>
-    read<BankSession>(budget, "bank_session", { account, content, session, budget: budgetId, sheet, prepared }),
+    engineRead<BankSession>(budget, "bankSession", { accountId: account, content, sessionId: session, budgetId, sheet, prepared }),
   /** The file as lines, each with what became of it. */
   bankStatement: (budget: Budget, account: string, content: string, session: BankSession, signal?: AbortSignal) =>
-    read<Statement>(budget, "bank_statement", { account, content, session }, signal),
+    engineRead<Statement>(budget, "bankStatement", { accountId: account, content, session }, signal),
   /** The statement and the review of the lines that read; `lines[i]` is the line `rows[i]` is. */
   bankStatementPreview: (budget: Budget, account: string, content: string, session: BankSession) =>
-    read<{ statement: Statement; review: CompactReview; lines: string[] }>(budget, "bank_statement_preview", { account, content, session }).then(
+    engineRead<{ statement: Statement; review: CompactReview; lines: string[] }>(budget, "bankImportPreview", { accountId: account, content, session }).then(
       ({ statement, review, lines }) => ({ statement, lines, rows: expand(review) }),
     ),
   /** Changes to an import where they still fit it, and what became of each. */
   bankApplyFixes: (budget: Budget, account: string, content: string, session: BankSession, fixes: BankFixes) =>
-    read<{ session: BankSession; results: FixResult[] }>(budget, "bank_apply_fixes", { account, content, session, fixes }),
-  /** A CSV's header row, first rows and the columns an import would read, for choosing them. */
-  bankFileColumns: (budget: Budget, account: string, content: string, columns: BankColumns | null = null) =>
-    read<BankFileLayout>(budget, "bank_file_columns", { account, content, columns }),
-  importBank: (
-    budget: Budget,
-    account: string,
-    choices: { row: BankRow; action: string; matchId: string | null }[],
-    /** How the file read, for the account to keep for its next one. */
-    remember: BankFileSettings | null = null,
-  ) =>
-    change(budget, "import_bank_file", {
-      account,
-      // The engine checks a match against the budget again; of the rows' candidates it needs only
-      // whether the one chosen was an earlier bank row's.
-      choices: choices.map(({ row, action, matchId }) => ({
-        row: {
-          ...row,
-          candidates: [],
-          candidateDetails: undefined,
-          transferCandidates: undefined,
-          previouslyMatchedCandidates: matchId && row.previouslyMatchedCandidates?.includes(matchId) ? [matchId] : undefined,
-        },
-        action,
-        matchId,
-      })),
-      remember,
-    }),
-  action: (budget: Budget, action: Record<string, unknown>) =>
-    change(budget, "budget_action", { action }),
+    engineRead<{ session: BankSession; results: FixResult[] }>(budget, "bankApplyFixes", { accountId: account, content, session, fixes }),
+  /** Which category each editor fills in for a payee, for this revision (payeeChoice.ts). */
+  payeeChoices: (budget: Budget, signal?: AbortSignal) => engineRead<PayeeChoices>(budget, "payeeChoices", {}, signal),
+  /** The register's matcher index for this revision of the draft (registerReads.ts): in the queue. */
+  registerPrepare: (budget: Budget, signal?: AbortSignal) => engineAsk<RegisterPrepared>(budget, "register_prepare", {}, signal),
+  /** A query on a prepared index, outside the queue: typing never waits for a save. */
+  registerQuery: (handle: string, query: RegisterQuery, account: string, today: string) =>
+    engineCall<RegisterMatches>("register_query", { handle, query, account, today }),
+  registerRelease: (handle: string) => engineCall<null>("register_release", { handle }),
   /** An expense's reimbursements, what's left to come back, and money in that could be it. */
   reimbursement: (budget: Budget, expenseId: string, signal?: AbortSignal) =>
-    read<ReimbursementDetails>(budget, "reimbursement_details", { expenseId }, signal),
-  /** Money back for an expense, as a new deposit or out of one recorded already. */
-  reimburse: (budget: Budget, request: ReimburseRequest) => change(budget, "reimburse_transaction", { request }),
-  unreimburse: (budget: Budget, transactionId: string, expenseId: string, deleteTransaction: boolean) =>
-    change(budget, "unreimburse_transaction", { transactionId, expenseId, deleteTransaction }),
+    engineRead<ReimbursementDetails>(budget, "reimbursement", { expenseId }, signal),
+  /** Brief 03b: what `reimburse` would write for the same request (reimburse::preview). */
+  reimbursementPreview: (budget: Budget, request: ReimburseRequest, signal?: AbortSignal) =>
+    engineRead<ReimbursementPreview>(budget, "reimbursementPreview", request, signal),
+  /** Brief 03b: what a rule edit and running the rules again would change (payee_rules::preview),
+   * after `steps` when they're given. */
+  payeeRulePreview: (budget: Budget, request: { rule?: Record<string, unknown>; ruleIds?: string[] }, signal?: AbortSignal, steps?: Step[]) =>
+    engineRead<PayeeRulePreview>(budget, "payeeRulePreview", request, signal, steps),
+  /** Brief 03b: what deleting a category into a replacement would do (category_replace::preview). */
+  categoryReplacementPreview: (budget: Budget, request: Record<string, unknown>, signal?: AbortSignal) =>
+    engineRead<CategoryReplacementPreview>(budget, "categoryReplacementPreview", request, signal),
+  /** The payment form's figures for a card, with the `revision` its payment sends back. */
+  cardPaymentPreview: (budget: Budget, cardId: string, fromId?: string, month?: string) =>
+    engineRead<{ revision: string; defaultSource?: string | null; sources: string[]; cardEligible: boolean; owed: number; aside: number | null }>(budget, "cardPaymentPreview", { cardId, fromId: fromId ?? null, month: month ?? null }),
+  /** What an account edit touches beyond the account. */
+  accountUpdatePreview: (budget: Budget, change: AccountUpdateRequest) =>
+    engineRead<AccountUpdateImpact>(budget, "accountUpdatePreview", change),
   /**
-   * What every quick-assign option would change for these categories, in one call: per option,
-   * the categories whose Assigned changes, or null for an option that can't run.
+   * What every Quick assign option would do to these categories, in one call (quick_assign.rs
+   * `autoAssignOptions`): per option, what it adds in all and how many categories it changes, or
+   * null for an option that can't run.
    */
-  autoAssignPreview: (budget: Budget, month: string, categories: string[], limitToAvailable: boolean, options: CalculationOptions = {}) =>
-    read<Record<string, { id: string; before: number; after: number }[] | null>>(budget, "auto_assign_preview", {
-      month,
-      categories,
-      limitToAvailable,
-      asOfMonth: options.asOfMonth,
-    }, options.signal),
-  /** The actual summary after applying one option to an ephemeral native snapshot. */
-  autoAssignResult: (budget: Budget, month: string, mode: string, categories: string[], limitToAvailable: boolean, options: CalculationOptions = {}) =>
-    read<Summary>(budget, "preview_auto_assign_result", { month, mode, categories, limitToAvailable, asOfMonth: options.asOfMonth }, options.signal),
+  autoAssignOptions: (budget: Budget, month: string, categories: string[], limitToAvailable: boolean, options: CalculationOptions = {}) =>
+    engineRead<Record<string, AutoAssignEffect | null>>(budget, "autoAssignOptions",
+      { month, categories, limitToAvailable, asOfMonth: options.asOfMonth, asOfDate: calculationDay(options) }, options.signal),
+  /**
+   * One Quick assign option in figures, as the `autoAssign` action with the same parameters would
+   * do it (quick_assign.rs `autoAssignPreview`): each category it changes, Unassigned before and
+   * after, and what a confirmation checks.
+   */
+  autoAssignPreview: (budget: Budget, month: string, mode: string, categories: string[], limitToAvailable: boolean, options: CalculationOptions = {}) =>
+    engineRead<AutoAssignPreview>(budget, "autoAssignPreview",
+      { month, mode, categories, limitToAvailable, asOfMonth: options.asOfMonth, asOfDate: calculationDay(options) }, options.signal),
+  /**
+   * Selected Underfunded in figures, with or without the limit to money that can be assigned
+   * safely (quick_assign.rs): what it assigns, what stays needed, Unassigned before and after,
+   * and what later months' assignments hold back.
+   */
+  underfundedPreview: (budget: Budget, month: string, categories: string[], limitToAvailable: boolean, options: CalculationOptions = {}) =>
+    engineRead<UnderfundedPreview>(budget, "underfundedPreview", { month, categories, limitToAvailable, asOfMonth: options.asOfMonth }, options.signal),
+  /**
+   * A period's months, category by category, later ones rolled forward from the targets with what
+   * the Forecast expects (plan.rs): a category's Plan page and the Budget calendar (Requests 72, 73).
+   */
+  /** `spending` "usual": later months' everyday spending as recent months went, where that's more than targets ask.
+   * With `steps`, the plan of the budget they would make (the Plan page's changes not applied yet). */
+  budgetPlan: (budget: Budget, today: string, from: string, to: string, signal?: AbortSignal, spending?: "targets" | "usual", steps?: Step[]) =>
+    engineAsk<Plan>(budget, "budget_plan", { today, from, to, ...(spending === "usual" ? { spending } : {}), ...(steps?.length ? { steps } : {}) }, signal),
+  /**
+   * How the Forecast counts a category's target (forecast_treatment.rs), for the saved target or
+   * the one a target editor's `form` would save (target_changes/form.rs; null for the saved one):
+   * whether a choice applies, Automatic's and why, and each choice's effect. With `steps`, for the
+   * budget they would make.
+   */
+  forecastTreatment: (budget: Budget, categoryId: string, today: string, form: TargetForm | null, signal?: AbortSignal, steps?: Step[]) =>
+    engineRead<ForecastTreatment>(budget, "forecastTreatment", { categoryId, today, form }, signal, steps),
   reports: (budget: Budget, filter: ReportFilter, signal?: AbortSignal) =>
-    read<Report>(budget, "calculate_reports", { filter }, signal),
+    // With today, the calendar's days end on it and its month, still going, isn't compared (reports/figures.rs).
+    engineRead<Report>(budget, "reports", { ...filter, today: today() }, signal),
   exportReports: (budget: Budget, filter: ReportFilter) =>
-    read<string | null>(budget, "export_reports", { filter }),
+    asked(() => read<string | null>(budget, "export_reports", { filter })),
+  /** A category's spending by subcategory, by month, as CSV where the person chooses (spending::csv). */
+  exportSubcategories: (budget: Budget, request: SubcategoryRequest) =>
+    asked(() => read<string | null>(budget, "export_subcategories", { request })),
   /** An investment account's page: how it did, what it holds, earned and was charged. Null for one no source fills. */
   investmentPage: (budget: Budget, accountId: string, signal?: AbortSignal) =>
-    read<HoldingsPage | null>(budget, "investment_page", { accountId }, signal),
-  /** The investment accounts together over the filter's months and accounts; its categories don't apply. */
-  investmentsReport: (budget: Budget, filter: ReportFilter, signal?: AbortSignal) =>
-    read<Portfolio>(budget, "investments_report", { filter, today: today() }, signal),
+    engineRead<HoldingsPage | null>(budget, "investmentPage", { accountId }, signal),
   /** Saves the investments report as CSV: its months, today's holdings, and the income by month. */
   exportInvestments: (budget: Budget, filter: ReportFilter) =>
-    read<string | null>(budget, "export_investments", { filter, today: today() }),
-  previewSchedules: (
-    budget: Budget,
-    through: string,
-    selected: string | null,
-    skip: boolean,
-  ) => change(budget, "preview_schedules", { through, selected, skip }),
-  /** `lump` is a one-off paid with the first payment, after that month's interest and fees. */
-  projectLoan: (
-    balance: number,
-    terms: LoanTerms,
-    start: string,
-    extra: number,
-    lump = 0,
-  ) => invoke<LoanProjection>("project_loan", { balance, terms, start, extra, lump }),
-  loanPaymentByDate: (
-    balance: number,
-    terms: LoanTerms,
-    start: string,
-    due: string,
-    lump = 0,
-  ) => invoke<number>("loan_payment_by_date", { balance, terms, start, due, lump }),
-  recordLoanPayment: (
-    budget: Budget,
-    terms: LoanTerms,
-    from: string,
-    amount: number,
-    date: string,
-    id: string,
-  ) =>
-    change(budget, "record_loan_payment", { terms, from, amount, date, id }),
-  reconcile: (
-    budget: Budget,
-    accountId: string,
-    balance: number,
-    date: string,
-    adjustmentId: string,
-  ) =>
-    change(budget, "reconcile_budget", {
-      accountId,
-      balance,
-      date,
-      adjustmentId,
-    }),
+    asked(() => read<string | null>(budget, "export_investments", { filter, today: today() })),
+  /** One of the engine's reads (`engineRead`): a loan's figures, a target editor's fields, a report's lines. */
+  engineRead,
+  /** The schedules due in the `days` days from `today` (schedules.rs `schedulesSummary`). */
+  schedulesSummary: (budget: Budget, today: string, days: number, signal?: AbortSignal) =>
+    engineRead<SchedulesSummary>(budget, "schedulesSummary", { today, days }, signal),
 };
 
 export type OpenSnapshot = Omit<Snapshot, "budget"> & { budget: Budget | null };
 export type LibrarySnapshot = { firstRun?: boolean; version: string; activeId: string | null; entries: BudgetListing[] };
 export type LibraryMutation = { library: LibrarySnapshot; active: OpenSnapshot | null; recoveredId?: string };
 export type BudgetListing = {
+  /** Stable resource ID when published. Local commands continue to use id. */
+  budgetUid?: string;
   scope?: "local" | "account";
   accountId?: string;
   lifecycle?: "active" | "trashed" | "purged" | "recovery";
@@ -452,6 +489,8 @@ export type BudgetListing = {
   lastOpened: string | null;
   path: string;
   missing: boolean;
+  /** A newer UrBudget saved it: it opens only to read (format.rs). */
+  updateRequired?: boolean;
 };
 
 export type ReportFilter = {
@@ -470,20 +509,20 @@ export type Report = {
     debt: number;
     netWorth: number;
     /** What markets changed the investment accounts by that month. */
-    market?: number;
+    market: number;
     /** Money moved into investment accounts less what came back: neither spending nor income. */
-    invested?: number;
+    invested: number;
     categories: Record<string, number>;
     incomeSources: Record<string, number>;
     accounts: Record<string, number>;
     /** What each investment account owed its broker (a margin loan): in `debt`, and in `assets` on top of its balance. */
-    margin?: Record<string, number>;
+    margin: Record<string, number>;
   }[];
   categories: Record<string, number>;
   incomeSources: Record<string, number>;
   income: number;
   spending: number;
-  invested?: number;
+  invested: number;
   ageOfMoney: number | null;
 };
 
@@ -497,7 +536,8 @@ export type BankRow = {
   duplicate: boolean;
   candidates: string[];
   previouslyMatchedCandidates?: string[];
-  candidateDetails?: { id: string; transactionId: string; splitIndex: number }[];
+  /** A split leg's place when reviewed (good for that revision only) and its saved `legId`. */
+  candidateDetails?: { id: string; transactionId: string; splitIndex: number; legId?: string }[];
   /** Candidates in another account that matching makes into a transfer with this one. */
   transferCandidates?: string[];
   /** The bank text backs the transfer up, so it's chosen; otherwise it's only suggested. */
@@ -519,8 +559,55 @@ export type BankRow = {
   batch?: string;
   /** The purchase it may be a refund of; imported, it takes that purchase's category when it has none. */
   refundOf?: RefundOf;
+  /**
+   * On a planned loan's own account, the lender's charge this row is for one installment: imported
+   * as new, it's that installment's statement, in place of the estimates it replaces.
+   */
+  statementCharge?: StatementCharge;
+  /**
+   * The unentered occurrence of a saved schedule it may be: never suggested, it's the person's to
+   * confirm with the `schedule` action, which adds the row as that occurrence.
+   */
+  scheduleLink?: { scheduleId: string; scheduledDate: string; payee: string };
   /** How far from `amount` the same money may be recorded elsewhere: a broker's deposit in another currency. */
   near?: number;
+  /**
+   * What the review suggests until the user chooses (bank_import.rs). Sent back with a choice only
+   * when the choice is this suggestion, left to the review: the engine then works it out again.
+   */
+  suggestedAction?: "skip" | "new" | "review" | "match" | "";
+  suggestedMatchId?: string;
+  /** Why (`bank_import::reason`). */
+  matchReason?: MatchReason;
+};
+/** Why the review suggests what it does for a row (`bank_import::reason`). */
+export type MatchReason =
+  | "known"
+  | "possibleDuplicate"
+  | "noCandidates"
+  | "sameMerchant"
+  | "payeeRule"
+  | "scheduled"
+  | "sameTransfer"
+  | "transferSure"
+  | "transferSuggested"
+  | "previouslyMatched"
+  | "ambiguous"
+  | "sharedCandidate"
+  | "nearAmount"
+  | "structural"
+  | "noMerchantEvidence"
+  | "dateGap"
+  | "";
+/** A lender's charge read as one installment's statement (`bank_import::StatementCharge`). Cents. */
+export type StatementCharge = {
+  dueDate: string;
+  interest: number;
+  fees: number;
+  escrow: number;
+  /** The generated estimates it replaces, and what they came to. */
+  replaces: string[];
+  estimated: number;
 };
 export type RefundOf = {
   id: string;
@@ -530,14 +617,16 @@ export type RefundOf = {
   amount: number;
   /** The purchases' category, when they agree on one. */
   categoryId?: string;
+  /** Their active subcategory of it, when every one has the same one. */
+  subcategoryId?: string;
   /** How many purchases it may be a refund of. */
   purchases: number;
 };
 /** Rows read from a compact review, each with its own list of possible matches. */
-const expand = ({ items, candidateSets }: CompactReview): BankRow[] =>
+export const expand = ({ items, candidateSets }: CompactReview): BankRow[] =>
   items.map(({ candidateSet, ...row }) => ({ ...row, ...candidateSets[candidateSet] }));
 /** A preview with each list of possible matches sent once, for every row it's for (bank_import.rs). */
-type CompactReview = {
+export type CompactReview = {
   items: (BankRow & { candidateSet: number })[];
   candidateSets: Pick<BankRow, "candidates" | "previouslyMatchedCandidates" | "candidateDetails" | "transferCandidates" | "transferSure">[];
 };
@@ -634,18 +723,3 @@ export type BankFixes = {
   revert?: { line: string; lineVersion: number }[];
 };
 export type FixResult = { line?: string; fix: string; applied: boolean; problem?: string };
-/** A CSV's columns, for choosing which holds what (bank_csv.rs). */
-export type BankFileLayout = {
-  /** "csv", or the format the file turned out to be in (an MT940 statement saved as .txt), with no columns. */
-  format: string;
-  headers: string[];
-  /** The first rows under the header. */
-  samples: string[][];
-  /** What an import reads now: the account's saved choice when the file has those columns, or else the ones found by name. */
-  columns: BankColumns;
-  /** The columns are the account's saved choice. */
-  saved: boolean;
-  /** The account's date order, or else the only one every date in the file fits. */
-  dateFormat?: string | null;
-  flipSigns: boolean;
-};

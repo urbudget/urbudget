@@ -150,7 +150,24 @@ pub fn set_language(code: &str) {
 }
 
 pub fn language() -> Language {
-    Language::from_u8(LANGUAGE.load(Ordering::Relaxed))
+    SCOPED.with(|s| s.get()).unwrap_or_else(|| Language::from_u8(LANGUAGE.load(Ordering::Relaxed)))
+}
+
+thread_local! {
+    static SCOPED: std::cell::Cell<Option<Language>> = const { std::cell::Cell::new(None) };
+}
+
+/// Runs `f` with `language` as this thread's language, leaving the process language and every
+/// other thread alone (Search builds Learn and answers in the request's language this way).
+pub fn with_language<T>(language: Language, f: impl FnOnce() -> T) -> T {
+    struct Restore(Option<Language>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            SCOPED.with(|s| s.set(self.0));
+        }
+    }
+    let _restore = Restore(SCOPED.with(|s| s.replace(Some(language))));
+    f()
 }
 
 fn table_for(lang: Language) -> Option<&'static HashMap<&'static str, &'static str>> {
@@ -184,6 +201,35 @@ pub fn translate(english: &str) -> String {
 /// The translation of an English message in `lang`, if there is one.
 pub fn translated(lang: Language, english: &str) -> Option<&'static str> {
     table_for(lang)?.get(english).copied()
+}
+
+/// Whether `text` is one of the messages here in the current language, its values filled in, and
+/// not text from elsewhere (an internal error, a server's English).
+pub fn is_message(text: &str) -> bool {
+    let lang = language();
+    // English has no table: it is what every other one is keyed by.
+    table_for(if lang == Language::English { Language::Arabic } else { lang })
+        .into_iter()
+        .flatten()
+        .any(|(english, translation)| fits(if lang == Language::English { english } else { translation }, text))
+}
+
+/// Whether `text` is `message` with something in place of each `{value}`. A message that is
+/// nearly all values fits anything, so it counts for nothing.
+fn fits(message: &str, text: &str) -> bool {
+    if message == text {
+        return true;
+    }
+    let mut parts = message.split('{').enumerate().map(|(n, part)| match (n, part.split_once('}')) {
+        (0, _) | (_, None) => part,
+        (_, Some((_, after))) => after,
+    }).collect::<Vec<_>>();
+    if parts.len() < 2 || parts.iter().flat_map(|part| part.chars()).filter(|c| c.is_alphabetic()).count() < 4 {
+        return false;
+    }
+    let (first, last) = (parts.remove(0), parts.pop().unwrap_or_default());
+    let Some(mut rest) = text.strip_prefix(first).and_then(|rest| rest.strip_suffix(last)) else { return false };
+    parts.into_iter().all(|part| rest.find(part).map(|at| rest = &rest[at + part.len()..]).is_some())
 }
 
 /// The Arabic for an English message, if there is one.

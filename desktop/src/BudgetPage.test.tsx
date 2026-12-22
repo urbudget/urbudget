@@ -1,25 +1,34 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { produce } from "immer";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 
 vi.mock("./bridge", () => ({
   api: {
-    action: vi.fn(async (b: unknown) => b),
     reports: vi.fn(async () => ({ ageOfMoney: 23 })),
     guideTip: vi.fn(async () => null),
     guideJourney: vi.fn(async () => null),
+    needsCategory: vi.fn(async (_b: unknown, asOfDate: string) => ({ asOfDate, count: 0, amount: 0, byAccount: {}, transactions: [] })),
   },
+  engineRead: vi.fn(),
 }));
 import { BudgetPage } from "./BudgetPage";
-import { api } from "./bridge";
+import { api, engineRead } from "./bridge";
 import { checkinReturn, guideList, onGuideOpen, practice, type Journey } from "./guideState";
-import { requestBudgetAction } from "./Guide";
-import { categoryActivity } from "./ActivityPopover";
-import { demoBudget } from "./demo";
+import { requestBudgetAction, type BudgetPageState } from "./Guide";
+import { demoBudget } from "./demo.fixture";
+import { engineRow, engineSummary, withTargetWords } from "./summary.fixture";
+import { activityOf, marketBudget, wordingBudget } from "./categoryActivity.fixture";
 import { getPref, setPref } from "./prefs";
 import { editableAmount, money } from "./format";
 import { ToastProvider } from "./ui";
 import { today, type Budget, type Summary } from "./types";
+import { byMethod, runSteps, stepsOf } from "./engineSteps.fixture";
+
+// The engine's workflow actions, watched; the engine saves them.
+const engine = {
+  workflow: vi.fn(async (_b: Budget, _action: Record<string, unknown>): Promise<Budget | null> => null),
+};
+const standIn = byMethod({ workflow: (b, p) => engine.workflow(b, p.action as Record<string, unknown>) });
 
 /**
  * The demo budget's transactions fall on the 2nd and later of this month, so on the 1st they'd be
@@ -33,27 +42,25 @@ afterEach(() => {
 });
 const month = today().slice(0, 7);
 
-function setup(initial: Budget = demoBudget(), more: Partial<Summary> = {}) {
+function setup(initial: Budget = demoBudget(), more: Parameters<typeof engineSummary>[0] = {}) {
   let budget = initial;
   const groceries = budget.categories.find((c) => c.id === "groceries")!;
-  const summary: Summary = {
+  const summary: Summary = engineSummary({
     readyToAssign: 1000,
-    assigned: 0,
-    activity: 0,
-    available: 0,
-    income: 0,
-    netWorth: 0,
-    accounts: [],
-    categories: budget.categories.map((c) => ({
+    // With what the engine says of each target (hasTarget, its words).
+    categories: budget.categories.map((c) => withTargetWords(c, engineRow({
       id: c.id,
-      assigned: 0,
       activity: c.id === groceries.id ? -47975 : 0,
       available: c.id === "rent" ? -500 : 0,
-      carried: 0,
+      availableIndicator: c.id === "rent" ? "cash" : c.id === groceries.id ? "progress" : "none",
       needed: c.id === groceries.id ? 1200 : 0,
-    })),
+      stillNeeded: c.id === groceries.id ? 1200 : c.id === "rent" ? 500 : 0,
+      status: c.id === groceries.id ? "underfunded" : c.id === "rent" ? "negative" : "zero",
+      // Groceries' target of 1,800.00, 12.00 short this month.
+      ...(c.id === groceries.id ? { targetFundingRequired: 180000, targetFundingFunded: 178800, targetProgress: 99 } : {}),
+    }), month)),
     ...more,
-  };
+  });
   const edit = vi.fn((update: (d: Budget) => void) => {
     budget = produce(budget, update);
     view.rerender(page());
@@ -66,7 +73,11 @@ function setup(initial: Budget = demoBudget(), more: Partial<Summary> = {}) {
         summary={summary}
         month={month}
         edit={edit}
-        transform={vi.fn()}
+        transform={async (work) => {
+          budget = await runSteps(budget, await stepsOf(budget, work), standIn);
+          view.rerender(page());
+          return budget;
+        }}
         onEditorChange={vi.fn()}
         onEditCategory={vi.fn()}
         onOpenRegister={onOpenRegister}
@@ -114,21 +125,14 @@ it("filters the plan to underfunded or overspent categories", () => {
 
 it("keeps a category it funds in a filtered view until the view is chosen again", () => {
   const budget = demoBudget();
-  const summary = (needed: number): Summary => ({
+  const summary = (needed: number): Summary => engineSummary({
     readyToAssign: 1000,
-    assigned: 0,
-    activity: 0,
-    available: 0,
-    income: 0,
-    netWorth: 0,
-    accounts: [],
     categories: budget.categories.map((c) => ({
       id: c.id,
-      assigned: 0,
-      activity: 0,
       available: c.id === "groceries" ? 1200 - needed : 0,
-      carried: 0,
       needed: c.id === "groceries" ? needed : 0,
+      stillNeeded: c.id === "groceries" ? needed : 0,
+      status: c.id !== "groceries" ? "zero" : needed ? "underfunded" : "positive",
     })),
   });
   const page = (s: Summary) => (
@@ -155,14 +159,32 @@ it("keeps a category it funds in a filtered view until the view is chosen again"
   expect(within(grid).getByText("Groceries")).toBeTruthy();
 });
 
-it("renames a category in place with F2 and Enter", () => {
+it("renames a category in place with F2 and Enter, as the engine's saveCategory", async () => {
   const { result, groceries } = setup();
   const name = screen.getAllByRole("button").find((b) => b.textContent?.startsWith("Groceries"))!;
   fireEvent.keyDown(name, { key: "F2" });
   const input = screen.getByRole("textbox", { name: "Rename Groceries" });
   fireEvent.change(input, { target: { value: "Food shop" } });
   fireEvent.keyDown(input, { key: "Enter" });
-  expect(result().categories.find((c) => c.id === groceries.id)!.name).toBe("Food shop");
+  await waitFor(() => expect(result().categories.find((c) => c.id === groceries.id)!.name).toBe("Food shop"));
+  expect(engine.workflow).toHaveBeenCalledWith(expect.anything(), { type: "saveCategory", id: groceries.id, name: "Food shop" });
+});
+
+it("hides and shows a category through the engine's saveCategory", async () => {
+  const { result } = setup();
+  const calls = () => engine.workflow.mock.calls.map((c) => c[1]);
+  engine.workflow.mockClear();
+  const row = (name: string) => screen.getAllByRole("button").find((b) => b.textContent?.startsWith(name))!;
+  fireEvent.contextMenu(row("Groceries").closest(".budget-row")!);
+  fireEvent.click(screen.getByRole("menuitem", { name: "Hide category" }));
+  await waitFor(() => expect(result().categories.find((c) => c.id === "groceries")!.hidden).toBe(true));
+  expect(calls()).toEqual([{ type: "saveCategory", id: "groceries", hidden: true }]);
+  // Shown again from its menu under Hidden categories, folded until opened.
+  fireEvent.click(screen.getAllByRole("button", { name: /Hidden categories/ })[0]);
+  fireEvent.contextMenu(row("Groceries").closest(".budget-row")!);
+  fireEvent.click(screen.getByRole("menuitem", { name: "Show category" }));
+  await waitFor(() => expect(result().categories.find((c) => c.id === "groceries")!.hidden).toBeUndefined());
+  expect(calls().at(-1)).toEqual({ type: "saveCategory", id: "groceries", hidden: false });
 });
 
 it("puts nothing back from an Assigned amount that was only focused when the budget changed under it", () => {
@@ -171,15 +193,9 @@ it("puts nothing back from an Assigned amount that was only focused when the bud
   // put the card's change back by itself and took the card's Undo away.
   const budget = demoBudget();
   const edit = vi.fn();
-  const summary = (assigned: number): Summary => ({
-    readyToAssign: 0,
+  const summary = (assigned: number): Summary => engineSummary({
     assigned,
-    activity: 0,
-    available: 0,
-    income: 0,
-    netWorth: 0,
-    accounts: [],
-    categories: budget.categories.map((c) => ({ id: c.id, assigned: c.id === "groceries" ? assigned : 0, activity: 0, available: 0, carried: 0 })),
+    categories: budget.categories.map((c) => ({ id: c.id, assigned: c.id === "groceries" ? assigned : 0 })),
   });
   const page = (s: Summary) => (
     <ToastProvider>
@@ -304,67 +320,35 @@ it("says beside Assigned what a category is overspent by", () => {
   expect(rent.querySelector(".row-status")!.textContent).toBe("5.00 SAR overspent");
 });
 
-it("counts category activity like the budget: split lines and transfers out of the budget", () => {
-  const b = demoBudget();
-  b.accounts.push({ id: "asset", name: "Investment", kind: "tracking", onBudget: false, openingBalance: 0, archived: false });
-  const date = `${month}-20`;
-  b.transactions.push(
-    {
-      id: "split",
-      date,
-      accountId: "checking",
-      payee: "Market",
-      memo: "",
-      amount: -9000,
-      status: "cleared",
-      splits: [
-        { categoryId: "groceries", amount: -6000, memo: "Food" },
-        { categoryId: "gifts", amount: -3000 },
-      ],
-      transferAccountId: null,
-      transferStatus: null,
-    },
-    {
-      // Recorded from the tracking side: the budget side received 50.00 into Groceries.
-      id: "from-asset",
-      date,
-      accountId: "asset",
-      payee: "",
-      memo: "",
-      amount: -5000,
-      status: "cleared",
-      splits: [{ categoryId: "groceries", amount: -5000 }],
-      transferAccountId: "checking",
-      transferStatus: "cleared",
-    },
-    {
-      id: "between-budget-accounts",
-      date,
-      accountId: "checking",
-      payee: "",
-      memo: "",
-      amount: -1000,
-      status: "cleared",
-      splits: [{ categoryId: "groceries", amount: -1000 }],
-      transferAccountId: "savings",
-      transferStatus: "cleared",
-    },
-  );
-  const lines = categoryActivity(b, "groceries", month);
-  const byKey = new Map(lines.map((l) => [l.key, l]));
-  expect(byKey.get("split:0")).toMatchObject({ amount: -6000, memo: "Food", account: "Everyday account" });
-  expect(byKey.get("from-asset:0")).toMatchObject({ amount: 5000, payee: "Transfer: Investment", account: "Everyday account" });
-  expect(byKey.has("between-budget-accounts:0")).toBe(false);
-  expect(byKey.has("split:1")).toBe(false);
-  // The two demo grocery purchases are on the credit card, which is a budget account.
-  expect(lines.filter((l) => l.key.startsWith("t")).map((l) => l.amount)).toEqual([-19225, -28750]);
+// Which lines count is the engine's (category_activity.rs and its tests); the popover words them.
+/** The engine's Groceries Activity for one of the recorded budgets (categoryActivity.fixture.ts), and `other` for its other reads. */
+const answerActivity = (name: Parameters<typeof activityOf>[0], other: (method: string) => unknown = () => undefined) =>
+  vi.mocked(engineRead).mockImplementation((async (_b: Budget, method: string) => (method === "categoryActivity" ? activityOf(name, month) : other(method))) as never);
+
+it("words a category's Activity lines: a split line's memo, and a transfer by the account on its other side", async () => {
+  answerActivity("wording");
+  setup(wordingBudget());
+  fireEvent.click(screen.getByRole("button", { name: /activity in Groceries/ }));
+  const popover = screen.getByRole("dialog", { name: "Groceries activity" });
+  await within(popover).findByText("Market");
+  const lines = [...popover.querySelectorAll<HTMLElement>(".activity-line")];
+  expect(lines.map((l) => l.querySelector("[title]")?.getAttribute("title"))).toEqual([
+    "Market · Food",
+    // Money from the tracked Investment account into Groceries, under the budget account it reached.
+    "Transfer: Investment",
+    "The neighborhood market",
+    "The neighborhood market · The weekly shop",
+  ]);
+  expect(lines[1].textContent).toContain("Everyday account");
+  expect(lines[1].textContent).toContain(money(5000));
 });
 
-it("shows a category's transactions from its Activity and opens them in the register", () => {
+it("shows a category's transactions from its Activity and opens them in the register", async () => {
+  answerActivity("demo");
   const { onOpenRegister } = setup();
   fireEvent.click(screen.getByRole("button", { name: /activity in Groceries/ }));
   const popover = screen.getByRole("dialog", { name: "Groceries activity" });
-  expect(within(popover).getAllByText("The neighborhood market")).toHaveLength(2);
+  expect(await within(popover).findAllByText("The neighborhood market")).toHaveLength(2);
   expect(within(popover).getByText("-479.75 SAR")).toBeTruthy();
   fireEvent.click(within(popover).getByRole("button", { name: /View in register/ }));
   expect(onOpenRegister).toHaveBeenCalledWith({
@@ -375,12 +359,59 @@ it("shows a category's transactions from its Activity and opens them in the regi
   });
 });
 
+// Request 35 (plan section 4.2): Activity by child. The Activity lines and total stay as the
+// budget counts them; Spending by subcategory comes from the engine's breakdown for the budget
+// month, every account and no report exclusions, and a child chosen there goes to the register.
+it("shows Spending by subcategory in a category's Activity, and the register opens on the child chosen", async () => {
+  answerActivity("market", () => ({
+    parentCategoryId: "groceries", from: month, to: month, total: 47475, transactionCount: 2, lineCount: 2, lines: [],
+    // Its budget Activity beside its Spending: 5.00 of it moved to or from investments.
+    activity: -47975, excluded: -500, own: 19225,
+    rows: [
+      { subcategoryId: "sc-market", name: "Market", amount: 28750, transactionCount: 1, lineCount: 1 },
+      { subcategoryId: null, amount: 18725, transactionCount: 1, lineCount: 1 },
+    ],
+  }));
+  const { onOpenRegister } = setup(marketBudget());
+  fireEvent.click(screen.getByRole("button", { name: /activity in Groceries/ }));
+  const popover = screen.getByRole("dialog", { name: "Groceries activity" });
+  const rows = await within(popover).findByRole("group", { name: "Spending by subcategory" });
+  expect(engineRead).toHaveBeenCalledWith(expect.anything(), "subcategoryBreakdown",
+    { from: month, to: month, accountIds: [], categoryIds: [], parentCategoryId: "groceries" }, expect.anything());
+  // The Activity total and lines are as before; Spending is its own, narrower subtotal.
+  expect(await within(popover).findAllByText("The neighborhood market")).toHaveLength(2);
+  expect(within(popover).getByText("-479.75 SAR")).toBeTruthy();
+  expect(within(rows).getByRole("button", { name: /^Spending/ }).textContent).toContain(money(47475));
+  expect(within(rows).getByRole("button", { name: /^No subcategory/ }).textContent).toContain(money(18725));
+  // What Spending leaves out of Activity is said (here 5.00 SAR moved to or from investments).
+  expect(within(rows).getByText(`Activity also counts ${money(500)} moved to or from investments, which Spending leaves out.`)).toBeTruthy();
+  // Nothing per child but its spending.
+  expect(within(rows).queryByText(/Available|Assigned|funded/i)).toBeNull();
+  const market = within(rows).getByRole("button", { name: /^Market/ });
+  fireEvent.click(market);
+  expect(market.getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(within(popover).getByRole("button", { name: /View in register/ }));
+  expect(onOpenRegister).toHaveBeenCalledWith(expect.objectContaining({
+    accountId: "all", category: "groceries", subcategory: { mode: "id", id: "sc-market" }, from: `${month}-01`,
+  }));
+});
+
+it("reads no breakdown for a category without subcategories", async () => {
+  answerActivity("demo");
+  setup();
+  fireEvent.click(screen.getByRole("button", { name: /activity in Groceries/ }));
+  const popover = screen.getByRole("dialog", { name: "Groceries activity" });
+  await within(popover).findAllByText("The neighborhood market");
+  expect(within(popover).queryByRole("group", { name: "Spending by subcategory" })).toBeNull();
+  expect(vi.mocked(engineRead).mock.calls.map((c) => c[1])).toEqual(["categoryActivity"]);
+});
+
 it("shows the cash age", async () => {
   setup();
   expect(await screen.findByText("23 days")).toBeTruthy();
 });
 
-it("creates, changes and removes a target from the inspector", () => {
+it("creates, changes and removes a target from the inspector", async () => {
   const { result } = setup();
   const coffee = () => result().categories.find((c) => c.id === "coffee")!;
   fireEvent.click(screen.getAllByRole("button").find((b) => b.textContent?.startsWith("Coffee"))!);
@@ -389,15 +420,17 @@ it("creates, changes and removes a target from the inspector", () => {
   fireEvent.click(within(inspector).getByRole("button", { name: before ? "Edit target" : "Create target" }));
   fireEvent.change(within(inspector).getByLabelText("Amount"), { target: { value: "50*3" } });
   fireEvent.change(within(inspector).getByLabelText("Target behavior"), { target: { value: "refill" } });
-  fireEvent.click(within(inspector).getByRole("button", { name: "Save target" }));
-  expect(coffee().target).toBe(15000);
-  expect(coffee().goal).toMatchObject({ goal_type: "NEED", goal_needs_whole_amount: false, goal_target: 150000 });
-  expect(screen.getByText(/the target for Coffee/)).toBeTruthy();
+  await act(async () => void fireEvent.click(within(inspector).getByRole("button", { name: "Save target" })));
+  await waitFor(() => expect(coffee().target).toBe(15000));
+  expect(engine.workflow).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+    type: "setTarget", categoryId: "coffee", form: expect.objectContaining({ amount: 15000, from: null, fields: expect.objectContaining({ behaviour: "refill" }) }),
+  }));
+  expect(await screen.findByText(/the target for Coffee/)).toBeTruthy();
 
   fireEvent.click(within(inspector).getByRole("button", { name: "Edit target" }));
-  fireEvent.click(within(inspector).getByRole("button", { name: "Remove target" }));
-  expect(coffee().target).toBe(0);
-  expect(coffee().goal).toBeNull();
+  await act(async () => void fireEvent.click(within(inspector).getByRole("button", { name: "Remove target" })));
+  await waitFor(() => expect(coffee().target).toBe(0));
+  expect(coffee().goal).toBeUndefined();
 });
 
 it("shows this month's spending with no category as YNAB's Uncategorized row, overspent", () => {
@@ -430,6 +463,7 @@ it.each([
   setup(budget, {
     assigned: 10000, activity: -1000, available: 11000,
     uncategorized: -2500, uncategorizedCredit: credit,
+    carried: 2000, activityWithUncategorized: -3500, availableWithUncategorized: 8500,
     categories: budget.categories.map((c) => ({
       id: c.id,
       assigned: c.id === "groceries" ? 10000 : 0,
@@ -443,6 +477,9 @@ it.each([
   expect(values(document.querySelector(".summary-strip .stats")!).slice(0, 3))
     .toEqual(["100.00 SAR", "-35.00 SAR", "85.00 SAR"]);
   expect(document.querySelector(".rta strong")?.textContent).toBe("10.00 SAR");
+  // This month's sum folds away (Request 68), remembered open from the last run.
+  const fold = screen.getByRole("button", { name: /How Available adds up/ });
+  if (fold.getAttribute("aria-expanded") === "false") fireEvent.click(fold);
   expect(values(screen.getByLabelText("How Available adds up")))
     .toEqual(["20.00 SAR", "+100.00 SAR", "−35.00 SAR", "85.00 SAR"]);
   const total = () => [...document.querySelectorAll(".budget-total [role=gridcell]")].map((e) => e.textContent);
@@ -457,20 +494,27 @@ it.each([
   expect(inspector.querySelector(".inspector-amount")?.textContent).toContain("110.00 SAR");
 });
 
-it("says how much spending needs a category, and opens it", () => {
+it("says how much spending needs a category, as the engine's one set counts it, and opens just those", async () => {
+  // The count is the engine's (attention.rs needs_category), asked for through today.
   onTheFifteenth();
+  const day = today();
+  vi.mocked(api.needsCategory).mockResolvedValueOnce({ asOfDate: day, count: 2, amount: 9000, byAccount: { checking: 2 }, transactions: [] });
+  const { onOpenRegister } = setup(demoBudget());
+  expect(vi.mocked(api.needsCategory).mock.calls.at(-1)?.[1]).toBe(day);
+  const notice = await screen.findByRole("status");
+  await vi.waitFor(() => expect(notice.querySelector("strong")!.textContent).toBe("2 transactions need a category"));
+  expect(notice.textContent).toContain(`${money(9000, { symbol: true })} counts as overspending until they have one.`);
+  fireEvent.click(within(notice).getByRole("button", { name: "Review" }));
+  expect(onOpenRegister).toHaveBeenCalledWith({ accountId: "all", needsCategoryOn: day });
+});
+
+it("says nothing needs a category until the engine has counted", () => {
+  vi.mocked(api.needsCategory).mockImplementationOnce(() => new Promise(() => {}));
   const b = demoBudget();
   const t = b.transactions[0];
-  b.transactions.push(
-    { ...t, id: "u1", date: t.date, splits: [{ categoryId: null, amount: t.amount }] },
-    { ...t, id: "u2", date: t.date, splits: [{ categoryId: null, amount: t.amount }] },
-  );
-  const { onOpenRegister } = setup(b);
-  const notice = screen.getByRole("status");
-  expect(notice.querySelector("strong")!.textContent).toBe("2 transactions need a category");
-  expect(notice.textContent).toContain("counts as overspending until they have one.");
-  fireEvent.click(within(notice).getByRole("button", { name: "Review" }));
-  expect(onOpenRegister).toHaveBeenCalledWith({ accountId: "all", uncategorized: true });
+  b.transactions.push({ ...t, id: "u1", splits: [{ categoryId: null, amount: t.amount }] });
+  setup(b);
+  expect(screen.queryByText(/needs? a category$/)).toBeNull();
 });
 
 it("covering an overspent category by its Assigned counts as the plan bending, as moving money does", () => {
@@ -536,7 +580,7 @@ it("shows one guide card at a time: a tip that's due, then the first month once 
   vi.mocked(api.guideTip).mockResolvedValue({ id: "welcome", title: "New to envelope budgeting?", text: "Learn the method in a minute.", action: { kind: "lesson", label: "How it works" }, amounts: [], months: [] });
   const page = (budgetId: string) => (
     <ToastProvider>
-      <BudgetPage budget={demoBudget()} budgetId={budgetId} summary={{ readyToAssign: 0, assigned: 0, activity: 0, available: 0, income: 0, netWorth: 0, accounts: [], categories: [] }} month={month} edit={vi.fn()} transform={vi.fn()} onEditorChange={vi.fn()} onEditCategory={vi.fn()} />
+      <BudgetPage budget={demoBudget()} budgetId={budgetId} summary={engineSummary()} month={month} edit={vi.fn()} transform={vi.fn()} onEditorChange={vi.fn()} onEditCategory={vi.fn()} />
     </ToastProvider>
   );
   render(page("mine"));
@@ -556,4 +600,56 @@ it("shows one guide card at a time: a tip that's due, then the first month once 
   expect(api.guideTip).not.toHaveBeenCalled();
   expect(screen.queryByRole("region", { name: "Your first month" })).toBeNull();
   vi.mocked(api.guideJourney).mockResolvedValue(null);
+});
+
+it("shows exactly an attention group's categories when search opens one, until a view is chosen again", async () => {
+  // The shared read's members (Request 57), even where this page's own Underfunded would list others.
+  setup();
+  const rows = () => [...document.querySelectorAll<HTMLElement>(".budget-row[data-category]")].map((r) => r.dataset.category);
+  act(() => requestBudgetAction({ kind: "view", view: "underfunded", categoryIds: ["rent"] }));
+  await vi.waitFor(() => expect(rows()).toEqual(["rent"]));
+  fireEvent.click(screen.getByRole("tab", { name: /Underfunded/ }));
+  await vi.waitFor(() => expect(rows()).toEqual(["groceries"]));
+});
+
+it("comes back from a trip through search with its view and selection (Request 57, window follow-up 6)", async () => {
+  // App keeps what the page last told it and asks for it back when search's Back closes.
+  const states: BudgetPageState[] = [];
+  const page = () => (
+    <ToastProvider>
+      <BudgetPage
+        budget={demoBudget()}
+        summary={engineSummary({
+          categories: demoBudget().categories.map((c) => ({ id: c.id, available: c.id === "rent" ? -500 : 0, availableIndicator: c.id === "rent" ? "cash" : "none", needed: c.id === "groceries" ? 1200 : 0,
+            stillNeeded: c.id === "groceries" ? 1200 : c.id === "rent" ? 500 : 0, status: c.id === "groceries" ? "underfunded" : c.id === "rent" ? "negative" : "zero" })),
+        })}
+        month={month}
+        edit={vi.fn()}
+        transform={vi.fn()}
+        onEditorChange={vi.fn()}
+        onEditCategory={vi.fn()}
+        onState={(s) => states.push(s)}
+      />
+    </ToastProvider>
+  );
+  const rows = () => [...document.querySelectorAll<HTMLElement>(".budget-row[data-category]")].map((r) => r.dataset.category);
+  const tab = (name: RegExp) => screen.getByRole("tab", { name });
+  render(page());
+  fireEvent.click(tab(/Underfunded/));
+  await vi.waitFor(() => expect(rows()).toEqual(["groceries"]));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select Groceries" }));
+  await vi.waitFor(() => expect(states.at(-1)).toMatchObject({ view: "underfunded", selected: ["groceries"] }));
+  const was = states.at(-1)!;
+  // Search opened a result on another page: Budget is left, and comes back as new.
+  cleanup();
+  render(page());
+  expect(tab(/All/).getAttribute("aria-selected")).toBe("true");
+  act(() => requestBudgetAction({ kind: "restore", state: was }));
+  await vi.waitFor(() => expect(tab(/Underfunded/).getAttribute("aria-selected")).toBe("true"));
+  expect(rows()).toEqual(["groceries"]);
+  expect(document.querySelector(".budget-row[data-category=groceries]")?.getAttribute("aria-selected")).toBe("true");
+  // A category deleted meanwhile isn't selected; an attention group's exact members come back too.
+  act(() => requestBudgetAction({ kind: "restore", state: { view: "underfunded", members: { view: "underfunded", month, ids: ["rent"] }, selected: ["gone", "rent"] } }));
+  await vi.waitFor(() => expect(rows()).toEqual(["rent"]));
+  expect(states.at(-1)?.selected).toEqual(["rent"]);
 });

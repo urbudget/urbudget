@@ -57,8 +57,6 @@ struct AccountSyncView: View {
     @State private var devicesAdded = 0
     @State private var devicesAsked = 0
     @State private var showingLibrary = false
-    @State private var conflict: IdentifiedJSON?
-    @State private var removing: JSON?
     @State private var confirmSignOut = false
     @State private var deletingAccount = false
     @State private var moving = false
@@ -70,7 +68,7 @@ struct AccountSyncView: View {
     private var status: JSON { sync.status ?? [:] }
     /// What the Budgets section lists: the budgets that need something, and how many simply sync.
     private var budgetsShown: [String] {
-        SyncBudgets.needing(sync.lastReport, protocolNumber: status["sync"]["protocol"].int).map { $0.idText + $0.text("state") }
+        SyncBudgets.needing(sync.lastReport).map { $0.idText + $0.text("state") }
             + [String(SyncBudgets.syncingCount(sync.lastReport))]
     }
     private var signedIn: String { status.text("email") }
@@ -184,14 +182,6 @@ struct AccountSyncView: View {
                 notice = String(localized: "This account now uses the new sync.")
             }
         }
-        .sheet(item: $conflict) { entry in
-            let currency = entry.value.text("currency", entry.value["metadata"].text("currency", store.currency))
-            SyncConflictSheet(entry: entry.value, currency: currency) { keep, choices in
-                _ = try await store.service("sync_resolve", ["id": .string(entry.value.text("id")), "keep": .string(keep), "choices": choices, "review": entry.value["review"]])
-                store.reload()
-                await sync.refreshStatus()
-            }
-        }
         .sheet(isPresented: $deletingAccount) { DeleteAccountSheet(email: signedIn, appStore: overview?["subscription"].text("provider") == "apple") { confirm in
             _ = try await store.service("account_delete", ["confirm": .string(confirm)])
             await sync.refreshStatus()
@@ -219,22 +209,6 @@ struct AccountSyncView: View {
         } message: {
             Text(resetMessage)
         }
-        .confirmationDialog(removeTitle, isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
-            Button("Remove cloud copy", role: .destructive) {
-                guard let id = removing?.text("id") else { return }
-                run {
-                    _ = try await store.service("sync_remove", ["id": .string(id)])
-                    try await sync.syncNow()
-                }
-            }
-        } message: {
-            Text("This stops syncing it and deletes its cloud copy. Copies on your devices stay.")
-        }
-    }
-
-    private var removeTitle: Text {
-        guard let removing else { return Text("Remove the cloud copy of this budget?") }
-        return Text("Remove the cloud copy of \(removing.text("name"))?")
     }
 
     // MARK: Sections
@@ -465,7 +439,6 @@ struct AccountSyncView: View {
     // MARK: More
 
     @ViewBuilder private var moreSection: some View {
-        let removable = SyncBudgets.removable(sync.lastReport, protocolNumber: status["sync"]["protocol"].int)
         Section {
             DisclosureGroup("More", isExpanded: $more) {
                 Toggle(isOn: $automatic) {
@@ -487,15 +460,6 @@ struct AccountSyncView: View {
                     .disabled(looksBusy)
                 }
                 SyncPlanRows(overview: overview, reload: { planReads += 1 })
-                // The old sync only: any budget's cloud copy can be removed, listed above or not.
-                if !removable.isEmpty {
-                    Menu("Remove cloud copy") {
-                        ForEach(removable, id: \.idText) { entry in
-                            Button(entry.text("name")) { removing = entry }
-                        }
-                    }
-                    .disabled(looksBusy)
-                }
                 Button("Privacy & your choices", action: openPrivacy).disabled(looksBusy)
                 Button("Delete account and cloud data", role: .destructive) { deletingAccount = true }
                     .disabled(looksBusy)
@@ -563,8 +527,7 @@ struct AccountSyncView: View {
     /// Only the budgets that need something, each a name, one sentence and one action. The ones
     /// that are simply syncing are counted in a line that leads to the budget library.
     @ViewBuilder private var budgetsSection: some View {
-        let protocolNumber = status["sync"]["protocol"].int
-        let needing = SyncBudgets.needing(sync.lastReport, protocolNumber: protocolNumber)
+        let needing = SyncBudgets.needing(sync.lastReport)
         let syncing = SyncBudgets.syncingCount(sync.lastReport)
         if !needing.isEmpty || syncing > 0 {
             Section("Budgets") {
@@ -573,7 +536,15 @@ struct AccountSyncView: View {
                         Text(entry.text("name")).fontWeight(.semibold)
                         Text(sentence(entry)).font(.subheadline).foregroundStyle(Color.secondary)
                         ForEach(entry["notes"].array.map(\.string), id: \.self) { Text($0).font(.footnote).foregroundStyle(Color.secondary) }
-                        budgetAction(entry, protocolNumber: protocolNumber)
+                        if !entry.text("noticeToken").isEmpty {
+                            Button("Dismiss") {
+                                run {
+                                    _ = try await store.service("sync_dismiss_notes", ["id": entry["id"], "token": entry["noticeToken"]])
+                                    _ = try await sync.syncNow()
+                                }
+                            }.disabled(looksBusy)
+                        }
+                        budgetAction(entry)
                             .disabled(looksBusy)
                     }
                     .padding(.vertical, 4)
@@ -585,29 +556,14 @@ struct AccountSyncView: View {
         }
     }
 
-    @ViewBuilder private func budgetAction(_ entry: JSON, protocolNumber: Int64) -> some View {
-        switch SyncBudgets.action(entry, protocolNumber: protocolNumber) {
-        case .review:
-            Button("Review differences") { conflict = IdentifiedJSON(value: entry) }
-                .buttonStyle(.borderedProminent).tint(.urWarning)
-        // A budget kept only on this device, on either sync: one tap adds it to the account.
+    @ViewBuilder private func budgetAction(_ entry: JSON) -> some View {
+        switch SyncBudgets.action(entry) {
+        // A budget kept only on this device: one tap adds it to the account.
         case .startSyncing:
             Button("Start syncing") {
                 run {
-                    if protocolNumber == 2 {
-                        _ = try await store.service("sync_enable", ["enabled": true, "ids": JSON([entry.text("id")])])
-                    } else {
-                        _ = try await store.service("sync_track", ["ids": JSON([entry.text("id")])])
-                    }
+                    _ = try await store.service("sync_enable", ["enabled": true, "ids": JSON([entry.text("id")])])
                     try await sync.syncNow()
-                }
-            }
-            .buttonStyle(.bordered)
-        case .download:
-            Button("Download and open") {
-                run {
-                    let id = try await store.service("sync_download", ["id": .string(entry.text("id"))]).string
-                    store.openBudget(id: id)
                 }
             }
             .buttonStyle(.bordered)
@@ -623,7 +579,6 @@ struct AccountSyncView: View {
     private func sentence(_ entry: JSON) -> String {
         switch SyncBudgets.sentence(entry) {
         case .message(let message): return message
-        case .conflict: return String(localized: "Changed on two devices. Choose what to keep.")
         case .keptCopy: return String(localized: "Kept on this device as a copy. Recover it as a new budget in the budget library.")
         case .deviceOnly: return String(localized: "Kept only on this device.")
         case .state(let state): return syncStateLabel(state)
@@ -634,7 +589,6 @@ struct AccountSyncView: View {
         switch state {
         case "cloud_only": return String(localized: "In the cloud")
         case "local_only": return String(localized: "This device only")
-        case "conflict": return String(localized: "Needs review")
         case "synced": return String(localized: "Synced")
         case "uploaded": return String(localized: "Uploaded")
         case "downloaded": return String(localized: "Downloaded")
@@ -642,7 +596,6 @@ struct AccountSyncView: View {
         case "waiting": return String(localized: "Waiting")
         case "recovery": return String(localized: "Kept copy")
         case "locked": return String(localized: "Locked")
-        case "deletion_conflict": return String(localized: "Newer changes need review before deletion")
         case "update_app": return String(localized: "Update the app")
         case "error": return String(localized: "Error")
         case "queued": return String(localized: "Waiting to sync")
@@ -718,7 +671,7 @@ struct AccountSyncView: View {
             do {
                 _ = try await store.service("sync_unlock", ["secret": .string(secret)])
             } catch {
-                unlockError = BudgetStore.readable(error)
+                unlockError = error.localizedDescription
                 keyReads += 1
                 return
             }
@@ -729,13 +682,11 @@ struct AccountSyncView: View {
         }
     }
 
-    /// What a reset does, which differs by protocol: on the new sync this device uploads the
-    /// budgets it was syncing by itself, and every other device receives them and keeps its own
-    /// copy to recover from the budget library; on protocol 1 every budget here uploads again.
+    /// What a reset does: this device uploads the budgets it was syncing by itself, and every
+    /// other device receives them and keeps its own copy to recover from the budget library. An
+    /// account still on protocol 1 moves to the new sync with its new key (sync.rs `sync_reset`).
     private var resetMessage: String {
-        var parts = [SyncKey.protocolNumber(status, info: keyInfo) == 2
-            ? String(localized: "Sync gets a new key and a new recovery code, and the cloud copies made with the old key are deleted. This device uploads the budgets it was syncing again, and they keep syncing. Your other devices are unlocked with the new recovery code, or added from this device. Each of them then receives those budgets and keeps its own copy in the budget library, where Recover as a new budget brings back anything only that device had.")
-            : String(localized: "Sync gets a new key and a new recovery code. The cloud copies made with the old key are deleted, and this device's budgets upload again. Your other devices keep their budgets. To sync again, each one is unlocked with the new recovery code or added from this device.")]
+        var parts = [String(localized: "Sync gets a new key and a new recovery code, and the cloud copies made with the old key are deleted. This device uploads the budgets it was syncing again, and they keep syncing. Your other devices are unlocked with the new recovery code, or added from this device. Each of them then receives those budgets and keeps its own copy in the budget library, where Recover as a new budget brings back anything only that device had.")]
         // Asked from a device that can't unlock: there may be a way that deletes nothing.
         if !sync.unlocked {
             parts.append(String(localized: "If another device of yours still syncs, add this device from it instead. Nothing is deleted that way."))
@@ -764,7 +715,7 @@ struct AccountSyncView: View {
         notice = nil
         Task {
             defer { busy = false }
-            do { try await action() } catch { self.error = BudgetStore.readable(error) }
+            do { try await action() } catch { self.error = error.localizedDescription }
             await sync.refreshStatus()
         }
     }
@@ -834,101 +785,6 @@ private struct MoveSyncSheet: View {
         }
         .sheetDetents([.medium, .large])
     }
-}
-
-/// Choosing what to keep when both devices changed the same thing.
-private struct SyncConflictSheet: View {
-    var entry: JSON
-    var currency: String
-    var resolve: (String, JSON) async throws -> Void
-    @State private var choices: [String: String] = [:]
-    @State private var whole = ""
-
-    var body: some View {
-        let conflicts = entry.rows("conflicts")
-        let ready = conflicts.isEmpty ? !whole.isEmpty : conflicts.allSatisfy { choices[$0.text("key")] != nil }
-        FormSheet(title: String(localized: "Resolve \(entry.text("name"))"), confirm: String(localized: "Apply"), enabled: ready) {
-            var picked: JSON = [:]
-            for (key, value) in choices { picked[key] = .string(value) }
-            try await resolve(conflicts.isEmpty ? whole : "merge", picked)
-        } content: {
-            Section {
-                Text("Review both versions. Nothing changes until you apply your choices.").foregroundStyle(Color.secondary)
-            }
-            if conflicts.isEmpty {
-                Picker("Keep", selection: $whole) {
-                    Text("This device replaces the cloud copy").tag("local")
-                    Text("The cloud copy replaces this device").tag("cloud")
-                }
-                .pickerStyle(.inline)
-            }
-            ForEach(conflicts, id: \.self.conflictKey) { difference in
-                Section {
-                    if difference["about"].flag("wholeBudget") {
-                        Text("This choice replaces all budget changes with the selected version.").foregroundStyle(.secondary)
-                    }
-                    LabeledContent("This device", value: describe(difference["local"]))
-                    LabeledContent("Cloud", value: describe(difference["remote"]))
-                    Picker("Keep", selection: Binding(get: { choices[difference.text("key")] ?? "" },
-                                                      set: { choices[difference.text("key")] = $0 })) {
-                        Text("This device").tag("local")
-                        Text("Cloud").tag("cloud")
-                    }
-                    .pickerStyle(.segmented)
-                } header: {
-                    Text(ImportsText.line([difference.text("label"), difference.text("field") == "budgetVersion" ? String(localized: "Whole budget version") : difference.text("field")].filter { !$0.isEmpty }))
-                }
-            }
-        }
-    }
-
-    private func describe(_ value: JSON) -> String {
-        if value.has("amount") && (value.has("lines") || value.has("transfer")) {
-            func state(_ value: String) -> String {
-                switch value { case "cleared": return String(localized: "Cleared"); case "reconciled": return String(localized: "Reconciled"); case "uncleared": return String(localized: "Uncleared"); default: return value }
-            }
-            var parts = [value.text("account"), Money.format(value.long("amount"), currency: currency)]
-            if !value.text("transfer").isEmpty { let account = value.text("transfer"); parts.append(String(localized: "Transfer: \(account)")) }
-            for line in value.rows("lines") {
-                let destination: String
-                if !line.text("transfer").isEmpty { let account = line.text("transfer"); destination = String(localized: "Transfer: \(account)") }
-                else { destination = line.text("category", String(localized: "Ready to Assign")) }
-                parts.append(destination + ": " + Money.format(line.long("amount"), currency: currency))
-            }
-            if !value.text("status").isEmpty { parts.append(state(value.text("status"))) }
-            if !value.text("transferStatus").isEmpty { let status = state(value.text("transferStatus")); parts.append(String(localized: "Transfer status: \(status)")) }
-            return parts.filter { !$0.isEmpty }.joined(separator: "\n")
-        }
-        if value.has("reason") && value.has("transactions") {
-            let accounts = String(value.long("accounts")), categories = String(value.long("categories")), transactions = String(value.long("transactions"))
-            return [value.text("name"), String(localized: "Accounts: \(accounts); Categories: \(categories); Transactions: \(transactions)"), value.text("reason")].joined(separator: "\n")
-        }
-        if value.text("type") == "monthPlan" {
-            let currency = value.text("currency", "SAR")
-            let before = Money.format(value.long("baseTotal"), currency: currency)
-            let after = Money.format(value.long("total"), currency: currency)
-            let change = Money.format(value.long("readyToAssignChange"), currency: currency)
-            let moves = String(value.long("moveCount"))
-            let summary = [String(localized: "Month total: \(before) → \(after)"),
-                           String(localized: "Ready to Assign change: \(change)"), String(localized: "Moves: \(moves)")]
-            let rows = value.rows("categories").map { row in
-                let delta = Money.format(row.long("delta"), currency: currency)
-                let detail = String(localized: "Change: \(delta)")
-                return "\(row.text("name")): \(Money.format(row.long("base"), currency: currency)) → \(Money.format(row.long("amount"), currency: currency)) (\(detail))"
-            }
-            return (summary + rows).joined(separator: "\n")
-        }
-        switch value {
-        case .null: return String(localized: "Deleted")
-        case .string(let text): return text.isEmpty ? String(localized: "Empty") : text
-        case .int, .double, .bool: return value.string
-        default: return value.serialized()
-        }
-    }
-}
-
-private extension JSON {
-    var conflictKey: String { text("key") }
 }
 
 /// Deleting the account needs its email typed, as on Android.

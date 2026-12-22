@@ -5,22 +5,23 @@
 // exists (the last step, or one reopened from the setup card) each step is a normal edit.
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { Check, Plus, X } from "lucide-react";
-import { accountType, typeName } from "./accounts";
+import { typeName } from "./accounts";
+import { accountIn, useAccountView } from "./accountView";
 import { api } from "./bridge";
+import { patchSteps, workflow, type Step } from "./steps";
 import { cloud } from "./cloud";
-import { deleteCategory } from "./budgetEdits";
+import { produce } from "immer";
 import { groupNames, orderedCategories } from "./categories";
 import { currencySymbol, errorText, money, numberFormatFor, type NumberFormat } from "./format";
 import { stripIsolates, t, tn, useLanguage } from "./i18n";
 import { autoAssignAction } from "./QuickAssign";
 import {
-  addAccounts,
+  accountSteps,
   addCategories,
   answersOf,
   blankRow,
   clearDraft,
   draftCategories,
-  leftoverCategory,
   looseCents,
   sizeCents,
   monthly,
@@ -42,10 +43,12 @@ import {
   type SetupCategory,
   type SetupDraft,
   type SetupMark,
-  type SetupPreview,
+  type SetupPlan,
 } from "./setup";
 import { useBudgetTemplates } from "./TemplatePicker";
 import { SlowSpinner, useToast } from "./ui";
+import type { Transform } from "./useBudget";
+import { PrivateAmountInput } from "./ui/privacy";
 import type { Budget, BudgetTemplate, Summary } from "./types";
 import "./setup.css";
 
@@ -55,7 +58,8 @@ export type SetupSession = { mode: "draft" } | { mode: "budget"; step: number };
 type Money = { currency: string; numberFormat: NumberFormat };
 const show = (cents: number, format: Money) => money(cents, { ...format, symbol: true });
 /** A field shows the budget's grouped amount without a currency symbol when it loses focus. */
-const fieldText = (cents: number, format: Money) => stripIsolates(money(cents, { ...format, symbol: false }));
+// The field's own text, read back as typed: the real figure whatever the privacy setting.
+const fieldText = (cents: number, format: Money) => stripIsolates(money(cents, { ...format, symbol: false, exact: true }));
 /** What was typed, tidied the same way; left alone when blank or when it doesn't read. */
 function tidy(text: string, format: Money) {
   try {
@@ -73,7 +77,9 @@ function MoneyInput({ value, onChange, format, label }: { value: string; onChang
   return (
     <span className={`setup-money${sign ? ` ${side}` : ""}`} style={{ "--sign": `${sign.length}ch` } as CSSProperties}>
       {sign && <span aria-hidden>{sign}</span>}
-      <input
+      {/* Hide amounts: an open budget's own figures (its targets, its income) stay masked until
+          chosen, as every amount field's do; what's typed here shows. */}
+      <PrivateAmountInput
         inputMode="decimal"
         dir="ltr"
         aria-label={label}
@@ -209,7 +215,7 @@ const typedCash = (rows: AccountRow[], decimal: NumberFormat["decimal"]) =>
 /** The typed cards that owe something. */
 const typedCards = (rows: AccountRow[], decimal: NumberFormat["decimal"]): Card[] =>
   rows
-    .filter((row) => isCard(row.type) && row.name.trim())
+    .filter((row) => isCard(row.type) && row.name.trim() && row.mode !== "positive")
     .map((row) => ({ name: row.name.trim(), owed: sizeCents(row.balance, decimal) }))
     .filter((card) => card.owed > 0);
 const fixedCash = (fixed: FixedAccount[]) => fixed.filter((a) => !isCard(a.type)).reduce((sum, a) => sum + a.balance, 0);
@@ -271,8 +277,23 @@ function AccountRows({
               ))}
             </select>
             <span className="setup-cell">
-              <MoneyInput label={isCard(row.type) ? t("What you owe") : t("Today's balance")} value={row.balance} onChange={(balance) => change(i, { balance })} format={format} />
-              {isCard(row.type) && <small>{t("What you owe")}</small>}
+              <MoneyInput
+                label={isCard(row.type) ? (row.mode === "positive" ? t("Positive balance") : t("What you owe")) : t("Today's balance")}
+                value={row.balance}
+                // A card's is typed as its size: a pasted minus means owed (accounts.rs `signed_opening`).
+                onChange={(balance) => change(i, isCard(row.type) && /^\s*[-−]/.test(balance) ? { balance: balance.replace(/^\s*[-−]\s*/, ""), mode: "owed" } : { balance })}
+                format={format}
+              />
+              {isCard(row.type) && (
+                <span className="segmented small" role="radiogroup" aria-label={t("Today's balance")}>
+                  <button type="button" role="radio" aria-checked={row.mode !== "positive"} className={row.mode !== "positive" ? "selected" : ""} onClick={() => change(i, { mode: "owed" })}>
+                    {t("Money owed")}
+                  </button>
+                  <button type="button" role="radio" aria-checked={row.mode === "positive"} className={row.mode === "positive" ? "selected" : ""} onClick={() => change(i, { mode: "positive" })}>
+                    {t("Positive balance")}
+                  </button>
+                </span>
+              )}
             </span>
             <button
               type="button"
@@ -607,84 +628,23 @@ function amountsProblem(texts: string[], decimal: NumberFormat["decimal"]): stri
 
 // ---------- Step 4: giving the money its jobs ----------
 
-/** A category Underfunded has something for: what it gets from the money there is, and what it would get with money for everything. */
-type PlanRow = { id: string; name: string; group: string; card: boolean; amount: number; wanted: number };
-/** What Underfunded would assign, for the screen. */
-type Plan = {
-  rows: PlanRow[];
-  /** Unassigned now. */
-  have: number;
-  /** The category leftover money is offered to, if the budget has it. */
-  spare?: { id: string; name: string; assigned: number };
-};
-
-function planOf(
-  categories: { id: string; name: string; group: string; paymentAccountId?: string | null }[],
-  preview: SetupPreview,
-  assignedNow: (id: string) => number,
-): Plan {
-  const change = (list: SetupPreview["changes"], id: string) => {
-    const found = list.find((x) => x.id === id);
-    return found ? found.after - found.before : 0;
-  };
-  const rows = categories
-    .map((c) => ({ id: c.id, name: c.name, group: c.group, card: !!c.paymentAccountId, amount: change(preview.changes, c.id), wanted: change(preview.wanted, c.id) }))
-    .filter((row) => row.amount !== 0 || row.wanted !== 0);
-  const spare = leftoverCategory(categories.filter((c) => !c.paymentAccountId));
-  return {
-    rows,
-    have: preview.readyToAssign,
-    spare: spare && { id: spare.id, name: spare.name, assigned: preview.changes.find((x) => x.id === spare.id)?.after ?? assignedNow(spare.id) },
-  };
-}
-
-/**
- * What a plan assigns in all and what that leaves; how far the month's own categories fall short
- * of what they cost; and, apart from that, what is set aside for cards and how much of what they
- * owe has to wait. Categories are funded before cards, so a card going short isn't the month
- * costing too much.
- */
-function sums(plan: Plan) {
-  const total = plan.rows.reduce((sum, row) => sum + row.amount, 0);
-  const cards = plan.rows.filter((row) => row.card);
-  const own = plan.rows.filter((row) => !row.card);
-  const toCards = cards.reduce((sum, row) => sum + row.amount, 0);
-  const owed = cards.reduce((sum, row) => sum + Math.max(row.wanted, row.amount), 0);
-  return {
-    total,
-    left: plan.have - total,
-    short: own.reduce((sum, row) => sum + Math.max(0, row.wanted - row.amount), 0),
-    cards,
-    toCards,
-    owed,
-    cardsShort: owed - toCards,
-  };
-}
 /** The leftover that goes to the spare category, when that was asked for and there is one. */
-const spared = (plan: Plan, toSpare: boolean) => {
-  const { left, short, cardsShort } = sums(plan);
-  return toSpare && short <= 0 && cardsShort <= 0 && left > 0 && plan.spare ? left : 0;
-};
+const spared = (plan: SetupPlan, toSpare: boolean) => (toSpare && plan.spare ? plan.left : 0);
 
 /** The edit "Assign it" makes: Underfunded for every category, then the leftover if it was given a home. One step for Undo. */
-const fund = (month: string, ids: string[], plan: Plan, leftover: number) => async (budget: Budget) => {
-  let next = plan.rows.some((row) => row.amount) ? await api.action(budget, autoAssignAction("underfunded", month, ids, true, month)) : budget;
-  if (leftover > 0 && plan.spare)
-    next = await api.action(next, { type: "assignAmount", month, categoryId: plan.spare.id, amount: plan.spare.assigned + leftover });
-  return next;
-};
+const fund = (month: string, ids: string[], plan: SetupPlan, leftover: number): Step[] => [
+  ...(plan.total ? [workflow(autoAssignAction("underfunded", month, ids, true, month))] : []),
+  ...(leftover > 0 && plan.spare ? [workflow({ type: "assignAmount", month, categoryId: plan.spare.id, amount: plan.spare.assigned + leftover })] : []),
+];
 
 function AssignPlan({
   plan,
-  groups,
   failed,
   toSpare,
   onToSpare,
   format,
 }: {
-  plan: Plan | null;
-  /** Group names in the budget's order. */
-  groups: string[];
+  plan: SetupPlan | null;
   /** It couldn't be worked out; the step says why. */
   failed: boolean;
   /** The leftover goes to the spare category too. */
@@ -693,9 +653,8 @@ function AssignPlan({
   format: Money;
 }) {
   if (!plan) return failed ? null : <p className="muted"><SlowSpinner size={14}>{t("Working it out…")}</SlowSpinner></p>;
-  const { total, left, short, cards, toCards, owed, cardsShort } = sums(plan);
+  const { total, left, short, cards, card: one, toCards, owed, cardsShort } = plan;
   const sparing = spared(plan, toSpare) > 0;
-  const funded = plan.rows.filter((row) => row.amount > 0);
   const bold = (cents: number) => <strong>{show(cents, format)}</strong>;
   // The month's own categories first: short, covered, left over, or exactly spent.
   const month =
@@ -711,7 +670,6 @@ function AssignPlan({
             ? t("All of it has a job.")
             : t("There's nothing to assign yet. Add your accounts and what a month costs, then come back to this step.");
   // Then the cards, in a sentence of their own: all set aside, part of it, or none yet.
-  const one = cards.length === 1 ? cards[0].name : null;
   const values = { set: bold(toCards), owed: bold(owed), rest: bold(cardsShort) };
   const card =
     cardsShort > 0
@@ -723,7 +681,7 @@ function AssignPlan({
           ? t("The {owed} you owe on {card} waits for payday.", { owed: bold(owed), card: one })
           : t("The {owed} you owe on your cards waits for payday.", { owed: bold(owed) })
       : toCards > 0
-        ? tn(cards.length, "{amount} is set aside to pay your card.", "{amount} is set aside to pay your cards.", { amount: bold(toCards) })
+        ? tn(cards, "{amount} is set aside to pay your card.", "{amount} is set aside to pay your cards.", { amount: bold(toCards) })
         : null;
   const tone = short > 0 ? " warning" : total > 0 || sparing || left > 0 ? " good" : "";
   return (
@@ -734,32 +692,29 @@ function AssignPlan({
           <span>{month}</span>
           {card && <> <span>{card}</span></>}
         </p>
-        {short <= 0 && cardsShort <= 0 && left > 0 && plan.spare && (
+        {plan.spare && (
           <button type="button" className="secondary" aria-pressed={sparing} onClick={() => onToSpare(!sparing)}>
             {sparing ? t("Keep it for next month") : t("Put it in {category}", { category: plan.spare.name })}
           </button>
         )}
       </div>
       <div className="setup-plan">
-        {groups
-          .map((group) => ({ group, rows: funded.filter((row) => row.group === group) }))
-          .filter((g) => g.rows.length)
-          .map(({ group, rows }) => (
-            <details key={group}>
-              <summary>
-                <span>{group}</span>
-                <span className="setup-figure">{show(rows.reduce((sum, row) => sum + row.amount, 0), format)}</span>
-              </summary>
-              <ul>
-                {rows.map((row) => (
-                  <li key={row.id}>
-                    <span>{row.name}</span>
-                    <span className="setup-figure">{show(row.amount, format)}</span>
-                  </li>
-                ))}
-              </ul>
-            </details>
-          ))}
+        {plan.groups.map((group) => (
+          <details key={group.name}>
+            <summary>
+              <span>{group.name}</span>
+              <span className="setup-figure">{show(group.amount, format)}</span>
+            </summary>
+            <ul>
+              {group.categories.map((row) => (
+                <li key={row.id}>
+                  <span>{row.name}</span>
+                  <span className="setup-figure">{show(row.amount, format)}</span>
+                </li>
+              ))}
+            </ul>
+          </details>
+        ))}
         {sparing && (
           <p className="setup-plan-line">
             <span>{plan.spare!.name}</span>
@@ -824,7 +779,7 @@ type Shared = {
   /** Switches to a budget (saving the open one first). */
   openBudget: (id: string) => Promise<void>;
   /** A change to the open budget that Undo takes back in one step. */
-  transform: (work: (budget: Budget) => Promise<Budget>) => Promise<void>;
+  transform: Transform;
   close: () => void;
 };
 
@@ -852,7 +807,7 @@ function DraftSetup({ month, openBudget, transform, close, onBudget }: Shared & 
   const cost = monthCost(categories, draft.amounts, decimal);
 
   // The last step's budget, built once the answers are in, and what Underfunded would give it.
-  const [built, setBuilt] = useState<{ budget: Budget; plan: Plan } | null>(null);
+  const [built, setBuilt] = useState<{ budget: Budget; plan: SetupPlan } | null>(null);
   const [toSpare, setToSpare] = useState(false);
   const created = useRef<string | null>(null);
   useEffect(() => {
@@ -861,9 +816,8 @@ function DraftSetup({ month, openBudget, transform, close, onBudget }: Shared & 
     setBuilt(null);
     setError("");
     void (async () => {
-      const budget = await api.setupBudget(answersOf(draft, 4));
-      const preview = await api.setupPreview(budget, month);
-      if (active) setBuilt({ budget, plan: planOf(budget.categories, preview, () => 0) });
+      const next = await api.setupDraft(answersOf(draft, 4), month);
+      if (active) setBuilt(next);
     })().catch((e) => {
       if (active) setError(errorText(e));
     });
@@ -903,7 +857,7 @@ function DraftSetup({ month, openBudget, transform, close, onBudget }: Shared & 
       const leftover = spared(plan, toSpare);
       const id = await make(budget);
       try {
-        if (plan.rows.some((row) => row.amount) || leftover > 0) await transform(fund(month, budget.categories.map((c) => c.id), plan, leftover));
+        if (plan.total || leftover > 0) await transform(fund(month, budget.categories.map((c) => c.id), plan, leftover));
         updateMark(id, { assigned: true });
         onBudget(5);
       } catch (e) {
@@ -1002,7 +956,6 @@ function DraftSetup({ month, openBudget, transform, close, onBudget }: Shared & 
     >
       <AssignPlan
         plan={built?.plan ?? null}
-        groups={built ? groupNames(built.budget) : []}
         failed={!!error}
         toSpare={toSpare}
         onToSpare={setToSpare}
@@ -1047,9 +1000,14 @@ function BudgetSetup({
   // Step 1: the budget's accounts, and rows for more.
   const [rows, setRows] = useState<AccountRow[]>(() => (budget.accounts.length ? [] : [blankRow()]));
   const balances = new Map(summary?.accounts.map((a) => [a.id, a.balance]));
+  // Each with its type as the engine reads it, once that's in.
+  const view = useAccountView(budget);
   const fixed: FixedAccount[] = budget.accounts
     .filter((a) => !a.archived && a.kind !== "tracking")
-    .map((a) => ({ id: a.id, name: a.name, type: accountType(a), balance: balances.get(a.id) ?? a.openingBalance }));
+    .flatMap((a) => {
+      const type = accountIn(view, a.id)?.accountType;
+      return type ? [{ id: a.id, name: a.name, type, balance: balances.get(a.id) ?? a.openingBalance }] : [];
+    });
   const cash = fixedCash(fixed);
 
   // Step 2: its categories; a template to start from when it has none of its own.
@@ -1058,14 +1016,18 @@ function BudgetSetup({
   const [leftOut, setLeftOut] = useState<string[]>([]);
   const [added, setAdded] = useState<string[]>([]);
   const own = ownCategories(budget);
-  // A category nothing uses yet can still be left out: no spending or schedule in it, and no money.
+  // A category nothing uses yet can still be left out: no spending or schedule in it, no money,
+  // and no payee default, rule, loan or subcategory of its own. The engine refuses the rest
+  // (category_replace.rs, check A14).
   const inUse = useMemo(() => {
     const ids = new Set<string>();
     for (const tx of budget.transactions) for (const s of tx.splits) if (s.categoryId) ids.add(s.categoryId);
     for (const s of budget.schedules ?? []) for (const part of s.transaction.splits) if (part.categoryId) ids.add(part.categoryId);
     for (const a of budget.assignments) if (a.amount) ids.add(a.categoryId);
+    for (const r of [...(budget.payees ?? []), ...(budget.payeeRules ?? []), ...(budget.loans ?? []), ...(budget.subcategories ?? [])])
+      if (r.categoryId) ids.add(r.categoryId);
     return ids;
-  }, [budget.transactions, budget.schedules, budget.assignments]);
+  }, [budget.transactions, budget.schedules, budget.assignments, budget.payees, budget.payeeRules, budget.loans, budget.subcategories]);
   const [removed, setRemoved] = useState<string[]>([]);
   const existing = own.length
     ? groupNames(budget)
@@ -1094,7 +1056,7 @@ function BudgetSetup({
   const incomeText = income ?? (budget.expectedIncome ? fieldText(budget.expectedIncome, format) : "");
 
   // Step 4: Underfunded on the open budget, as Quick assign previews it.
-  const [plan, setPlan] = useState<{ budget: Budget; plan: Plan } | null>(null);
+  const [plan, setPlan] = useState<{ budget: Budget; plan: SetupPlan } | null>(null);
   const [toSpare, setToSpare] = useState(false);
   const ids = useMemo(() => budget.categories.map((c) => c.id), [budget.categories]);
   useEffect(() => {
@@ -1102,12 +1064,8 @@ function BudgetSetup({
     let active = true;
     setError("");
     void (async () => {
-      const options = { asOfMonth: month };
-      const changes = async (limit: boolean) => (ids.length ? ((await api.autoAssignPreview(budget, month, ids, limit, options)).underfunded ?? []) : []);
-      const [within, all] = [await changes(true), await changes(false)];
-      const preview = { readyToAssign: summary.readyToAssign, needed: all.reduce((sum, c) => sum + c.after - c.before, 0), changes: within, wanted: all };
-      const assigned = (id: string) => budget.assignments.find((a) => a.month === month && a.categoryId === id)?.amount ?? 0;
-      if (active) setPlan({ budget, plan: planOf(budget.categories, preview, assigned) });
+      const next = await api.setupPlan(budget, month);
+      if (active) setPlan({ budget, plan: next });
     })().catch((e) => {
       if (active) setError(errorText(e));
     });
@@ -1133,9 +1091,15 @@ function BudgetSetup({
         action={() => {
           const problem = accountsProblem(rows, budget.accounts.length, decimal);
           if (problem) return setError(problem);
-          if (rows.some((row) => row.name.trim())) edit((d) => addAccounts(d, rows, decimal));
-          setRows([]);
-          go(2);
+          const next = () => {
+            setRows([]);
+            go(2);
+          };
+          if (!rows.some((row) => row.name.trim())) return next();
+          setBusy(true);
+          void transform(accountSteps(rows, decimal))
+            .then(next, (e) => setError(errorText(e)))
+            .finally(() => setBusy(false));
         }}
       >
         <AccountRows fixed={fixed} rows={rows} onRows={setRows} format={format} />
@@ -1160,18 +1124,33 @@ function BudgetSetup({
         action={() => {
           const leaving = removed.filter((id) => own.some((c) => c.id === id) && !inUse.has(id));
           if (own.length - leaving.length + adding.length <= 0) return setError(t("Keep or add at least one category to go on."));
-          if (leaving.length || adding.length)
-            edit((d) => {
-              const groups = new Set(d.categories.filter((c) => leaving.includes(c.id)).map((c) => c.group));
-              for (const id of leaving) deleteCategory(d, id, null);
-              // A group left with nothing in it goes too, unless a new category is about to fill it.
-              if (d.groupOrder) d.groupOrder = d.groupOrder.filter((g) => !groups.has(g) || d.categories.some((c) => c.group === g));
-              if (adding.length) addCategories(d, adding);
-            });
-          setRemoved([]);
-          setLeftOut([]);
-          setAdded([]);
-          go(3);
+          const next = () => {
+            setRemoved([]);
+            setLeftOut([]);
+            setAdded([]);
+            go(3);
+          };
+          if (!leaving.length) {
+            if (adding.length) edit((d) => addCategories(d, adding));
+            return next();
+          }
+          // Deleting goes through the engine, which deletes only what nothing uses (one undo step).
+          setBusy(true);
+          void transform((b) => {
+            const groups = new Set(b.categories.filter((c) => leaving.includes(c.id)).map((c) => c.group));
+            // The budget once they're deleted, which deletes only them.
+            const left = { ...b, categories: b.categories.filter((c) => !leaving.includes(c.id)) };
+            return [
+              ...leaving.map((id) => workflow({ type: "deleteCategory", id })),
+              ...patchSteps(left, produce(left, (d) => {
+                // A group left with nothing in it goes too, unless a new category is about to fill it.
+                if (d.groupOrder) d.groupOrder = d.groupOrder.filter((g) => !groups.has(g) || d.categories.some((c) => c.group === g));
+                if (adding.length) addCategories(d, adding);
+              })),
+            ];
+          })
+            .then(next, (e) => setError(errorText(e)))
+            .finally(() => setBusy(false));
         }}
       >
         <CategoryChoice
@@ -1236,7 +1215,7 @@ function BudgetSetup({
           const leftover = spared(current, toSpare);
           setError("");
           setBusy(true);
-          void (current.rows.some((row) => row.amount) || leftover > 0 ? transform(fund(month, ids, current, leftover)) : Promise.resolve())
+          void (current.total || leftover > 0 ? transform(fund(month, ids, current, leftover)) : Promise.resolve())
             .then(() => {
               updateMark(budgetId, { assigned: true });
               go(5);
@@ -1245,7 +1224,7 @@ function BudgetSetup({
             .finally(() => setBusy(false));
         }}
       >
-        <AssignPlan plan={current} groups={groupNames(budget)} failed={!!error} toSpare={toSpare} onToSpare={setToSpare} format={format} />
+        <AssignPlan plan={current} failed={!!error} toSpare={toSpare} onToSpare={setToSpare} format={format} />
       </Frame>
     );
   // The budget is made and funded by now: there's nothing left to skip, and nothing behind to

@@ -1,0 +1,196 @@
+{
+  "about": "Saved views schema 2 (docs/plans/2026-12-17-search-review/register-contract.md, section 4). `views`: each client writes `view` (keys deliberately unsorted here) and must produce `bytes` exactly; reading `bytes` and writing it back unchanged gives `bytes` again. `older`: schema 1, which only test builds wrote (on 17 Dec 2026), is listed as a view this version can't read and written back as found. `newer`: a schema this version doesn't know is listed and written back as found. Synthetic data only.",
+  "format": "urbudget-saved-views",
+  "version": 1,
+  "views": [
+    {
+      "name": "The contract's example",
+      "view": {
+        "order": {
+          "desc": true,
+          "key": "date"
+        },
+        "query": {
+          "dates": {
+            "preset": "lastMonth"
+          },
+          "terms": [
+            {
+              "value": "Maple Market",
+              "field": "payee"
+            }
+          ],
+          "text": "apples"
+        },
+        "account": "",
+        "budget": "b1",
+        "schema": 2,
+        "name": "Market runs",
+        "id": "v1"
+      },
+      "bytes": "{\"account\":\"\",\"budget\":\"b1\",\"id\":\"v1\",\"name\":\"Market runs\",\"order\":{\"desc\":true,\"key\":\"date\"},\"query\":{\"dates\":{\"preset\":\"lastMonth\"},\"terms\":[{\"field\":\"payee\",\"value\":\"Maple Market\"}],\"text\":\"apples\"},\"schema\":2}"
+    },
+    {
+      "name": "Every kind of term: strict and inclusive amounts, a split's amount, kinds, a child, states",
+      "view": {
+        "order": {
+          "desc": false,
+          "key": "amount"
+        },
+        "query": {
+          "terms": [
+            {
+              "value": 5420,
+              "op": ">",
+              "field": "amount"
+            },
+            {
+              "value": 7240,
+              "op": "<=",
+              "field": "amount"
+            },
+            {
+              "scope": "split",
+              "value": 1820,
+              "op": "=",
+              "field": "amount"
+            },
+            {
+              "value": "transfer",
+              "field": "kind"
+            },
+            {
+              "exact": true,
+              "value": "Maple Market",
+              "field": "payee"
+            },
+            {
+              "detail": "Coffee",
+              "subcategory": {
+                "id": "sc-coffee",
+                "mode": "id"
+              },
+              "value": "Food",
+              "id": "food",
+              "field": "category"
+            },
+            {
+              "subcategory": {
+                "mode": "none"
+              },
+              "value": "Household",
+              "id": "home",
+              "field": "category"
+            },
+            {
+              "value": "Savings",
+              "id": "savings",
+              "field": "account"
+            },
+            {
+              "value": "red",
+              "field": "flag"
+            },
+            {
+              "value": "unreconciled",
+              "field": "status"
+            },
+            {
+              "value": "needed",
+              "field": "approval"
+            },
+            {
+              "value": "needed",
+              "field": "categorization"
+            },
+            {
+              "value": "rent",
+              "field": "memo"
+            },
+            {
+              "value": "two words",
+              "field": "text"
+            }
+          ],
+          "dates": {
+            "to": "2026-12-17",
+            "from": "2026-11-01",
+            "preset": "custom"
+          },
+          "text": ""
+        },
+        "account": "checking",
+        "budget": "b1",
+        "schema": 2,
+        "name": "Checking review",
+        "id": "v2"
+      },
+      "bytes": "{\"account\":\"checking\",\"budget\":\"b1\",\"id\":\"v2\",\"name\":\"Checking review\",\"order\":{\"desc\":false,\"key\":\"amount\"},\"query\":{\"dates\":{\"from\":\"2026-11-01\",\"preset\":\"custom\",\"to\":\"2026-12-17\"},\"terms\":[{\"field\":\"amount\",\"op\":\">\",\"value\":5420},{\"field\":\"amount\",\"op\":\"<=\",\"value\":7240},{\"field\":\"amount\",\"op\":\"=\",\"scope\":\"split\",\"value\":1820},{\"field\":\"kind\",\"value\":\"transfer\"},{\"exact\":true,\"field\":\"payee\",\"value\":\"Maple Market\"},{\"detail\":\"Coffee\",\"field\":\"category\",\"id\":\"food\",\"subcategory\":{\"id\":\"sc-coffee\",\"mode\":\"id\"},\"value\":\"Food\"},{\"field\":\"category\",\"id\":\"home\",\"subcategory\":{\"mode\":\"none\"},\"value\":\"Household\"},{\"field\":\"account\",\"id\":\"savings\",\"value\":\"Savings\"},{\"field\":\"flag\",\"value\":\"red\"},{\"field\":\"status\",\"value\":\"unreconciled\"},{\"field\":\"approval\",\"value\":\"needed\"},{\"field\":\"categorization\",\"value\":\"needed\"},{\"field\":\"memo\",\"value\":\"rent\"},{\"field\":\"text\",\"value\":\"two words\"}],\"text\":\"\"},\"schema\":2}"
+    },
+    {
+      "name": "Other scripts, quotes, a backslash and a slash; all dates",
+      "view": {
+        "order": {
+          "desc": false,
+          "key": "date"
+        },
+        "query": {
+          "terms": [],
+          "text": "قهوة \"كبيرة\" \\ 50/50 café 🍰"
+        },
+        "account": "",
+        "budget": "b1",
+        "schema": 2,
+        "name": "Café ☕ “Quotes”",
+        "id": "v3"
+      },
+      "bytes": "{\"account\":\"\",\"budget\":\"b1\",\"id\":\"v3\",\"name\":\"Café ☕ “Quotes”\",\"order\":{\"desc\":false,\"key\":\"date\"},\"query\":{\"terms\":[],\"text\":\"قهوة \\\"كبيرة\\\" \\\\ 50/50 café 🍰\"},\"schema\":2}"
+    },
+    {
+      "name": "Fields this version doesn't know are kept, sorted, at every level",
+      "view": {
+        "order": {
+          "tie": "date",
+          "desc": false,
+          "key": "payee"
+        },
+        "query": {
+          "terms": [
+            {
+              "weight": 2,
+              "value": "rent",
+              "field": "memo"
+            }
+          ],
+          "mode": "all",
+          "text": "rent"
+        },
+        "zeta": {
+          "a": [
+            2,
+            {
+              "x": null,
+              "y": true
+            }
+          ],
+          "b": 1
+        },
+        "color": "blue",
+        "account": "",
+        "budget": "b1",
+        "schema": 2,
+        "name": "From a later build",
+        "id": "v4"
+      },
+      "bytes": "{\"account\":\"\",\"budget\":\"b1\",\"color\":\"blue\",\"id\":\"v4\",\"name\":\"From a later build\",\"order\":{\"desc\":false,\"key\":\"payee\",\"tie\":\"date\"},\"query\":{\"mode\":\"all\",\"terms\":[{\"field\":\"memo\",\"value\":\"rent\",\"weight\":2}],\"text\":\"rent\"},\"schema\":2,\"zeta\":{\"a\":[2,{\"x\":null,\"y\":true}],\"b\":1}}"
+    }
+  ],
+  "older": {
+    "stored": "{\"version\":1,\"views\":[{\"id\":\"s2\",\"name\":\"December\",\"schema\":1,\"budget\":\"b1\",\"account\":\"\",\"dates\":{\"preset\":\"custom\",\"from\":\"2026-12-01\",\"to\":\"2026-12-31\"},\"predicates\":{\"text\":\"\",\"terms\":[{\"field\":\"payee\",\"value\":\"Maple Market\"}]},\"order\":{\"key\":\"payee\",\"desc\":false}}]}",
+    "id": "s2"
+  },
+  "newer": {
+    "stored": "{\"version\":1,\"views\":[{\"account\":\"\",\"budget\":\"b1\",\"filter\":{\"anyOf\":[{\"text\":\"rent\"}]},\"id\":\"n1\",\"name\":\"Rent or utilities\",\"order\":{\"desc\":true,\"key\":\"date\"},\"schema\":3}]}",
+    "id": "n1"
+  }
+}

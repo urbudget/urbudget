@@ -27,9 +27,13 @@ import java.time.ZoneId
  * is compared with what each text says. A second round sends new texts in the same formats with the
  * templates the first one learned, so the phone reads them before the assistant reviews them.
  *
- * The texts are shared/fixtures/sms-live-cases.json (written by androidTest/cases/make_sms_live_cases.py);
- * a copy pushed to the app's external files folder is used instead, so they can change without a
- * rebuild. It runs only when asked, on a phone whose assistant is connected:
+ * The texts are written by androidTest/cases/make_sms_live_cases.py and pushed to the app's external
+ * files folder, so they can change without a rebuild (from the repository, for the debug app):
+ *
+ *   python3 android/app/src/androidTest/cases/make_sms_live_cases.py sms-live-cases.json
+ *   adb push sms-live-cases.json /sdcard/Android/data/app.urbudget.nativeapp/files/
+ *
+ * It runs only when asked, on a phone whose assistant is connected:
  *
  *   adb shell am instrument -w -e live 1 [-e part banks|months|onboarding|primary|all] [-e banks USD,EUR] -e class app.urbudget.nativeapp.SmsLiveCheck app.urbudget.nativeapp.test/androidx.test.runner.AndroidJUnitRunner
  *
@@ -59,7 +63,8 @@ class SmsLiveCheck {
     private fun open(): String? = library().firstOrNull { it.optBoolean("current") }?.text("id")
     private fun cases(): JSONObject {
         val pushed = File(context.getExternalFilesDir(null), "sms-live-cases.json")
-        return JSONObject(if (pushed.isFile) pushed.readText() else instrumentation.context.assets.open("sms-live-cases.json").bufferedReader().use { it.readText() })
+        check(pushed.isFile) { "No texts: write them with androidTest/cases/make_sms_live_cases.py and push them to $pushed" }
+        return JSONObject(pushed.readText())
     }
     private fun sms(text: JSONObject): BankSms {
         val received = LocalDateTime.parse(text.text("at").replace(' ', 'T')).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
@@ -121,7 +126,10 @@ class SmsLiveCheck {
         waitUntil(what = title) { vm.state.value.budget?.optString("name") == title && open() != null && library().any { it.optBoolean("current") && it.text("name") == title } }
         check(vm.state.value.budget!!.text("currency") == currency) { "$title isn't in $currency" }
         val have = vm.state.value.budget!!.rows("accounts").map { it.text("name") }.toSet()
-        accounts.filter { it.first !in have }.forEach { (account, type) -> instrumentation.runOnMainSync { vm.saveAccount(null, account, AccountTypes.kindFor(type), 0, type) } }
+        accounts.filter { it.first !in have }.forEach { (account, type) ->
+            instrumentation.runOnMainSync { vm.saveAccountChange("accountCreate", JSONObject().put("id", java.util.UUID.randomUUID().toString()).put("name", account)
+                .put("accountType", type).put("balance", 0).put("balanceMode", "signed")) }
+        }
         waitUntil(what = "accounts of $title") { vm.state.value.budget!!.rows("accounts").map { it.text("name") }.containsAll(accounts.map { it.first }) }
         return open()!!
     }
@@ -319,10 +327,12 @@ class SmsLiveCheck {
         val empty = s.vm.state.value.budget!!
         val candidates = smsSetupCandidates(read, read.items(SmsAccounts.of(empty, JSONArray(), read.starts(empty))))
         val names = accountTypes().toMap()
-        val plans = smsSetupPlans(candidates, emptyMap(), smsSetupSuggestions(candidates, empty) { names[it].orEmpty() }, emptySet())
-        val changes = smsSetupChanges(candidates, plans, { it.tickedIn(read) }) { java.util.UUID.randomUUID().toString() }
+        // The engine's types and the budget's accounts' (accountView), as the review page reads them.
+        val view = s.vm.accountView()
+        val plans = smsSetupPlans(candidates, emptyMap(), smsSetupSuggestions(candidates, empty, view) { names[it].orEmpty() }, emptySet())
+        val changes = smsSetupChanges(candidates, plans, view, { it.tickedIn(read) }) { java.util.UUID.randomUUID().toString() }
         val ids = changes.accounts.map { it.text("id") }
-        if (ids.isNotEmpty()) instrumentation.runOnMainSync { s.vm.saveAccounts(changes.accounts) }
+        if (ids.isNotEmpty()) instrumentation.runOnMainSync { s.vm.createAccounts(changes.accounts) }
         waitUntil(what = "the accounts set up") { s.vm.state.value.budget!!.rows("accounts").map { it.text("id") }.containsAll(ids) }
         val mappings = changes.remember.fold(JSONArray()) { kept, r -> smsRememberCard(kept, r.sender, r.ref, r.account, r.kind) }
         SmsInbox.get(context).saveState(identity, "mappings", mappings.toString())
@@ -370,7 +380,7 @@ class SmsLiveCheck {
             s.report.append("      ${smsSetupKind(c)}; by its digits: ${near.joinToString(" | ") { (before, after) -> "\"${before.trim()}\" … \"${after.trim()}\"" }}\n")
         }
         done.made.forEach { a ->
-            s.report.append("  ${a.text("name")}: balance before ${BigDecimal.valueOf(a.optLong("openingBalance"), 2).toPlainString()}, " +
+            s.report.append("  ${a.text("name")}: balance before ${BigDecimal.valueOf(a.optLong("balance"), 2).toPlainString()}, " +
                 "now ${BigDecimal.valueOf(balances[a.text("id")] ?: 0L, 2).toPlainString()}\n")
         }
     }
@@ -416,7 +426,8 @@ class SmsLiveCheck {
                 val balances = s.vm.state.value.summary?.rows("accounts")?.associate { it.text("id") to it.optLong("balance") }.orEmpty()
                 val added = done.items.filter { it.needs == null && it.tickedIn(done.batch) && it.index !in done.batch.dismissed }
                 fun at(item: SmsItem) = item.sources.minOf { it.received }
-                done.made.filterNot { AccountTypes.isLiability(it.text("accountType")) }.forEach { a ->
+                val types = s.vm.accountView()
+                done.made.filterNot { types.liability(it.text("accountType")) }.forEach { a ->
                     val id = a.text("id")
                     val (alert, given) = added.filter { it.transaction?.text("accountId") == id }
                         .mapNotNull { i -> i.transaction?.text("balance")?.let(::smsBalanceCents)?.let { i to it } }.maxByOrNull { at(it.first) } ?: return@forEach
@@ -440,7 +451,7 @@ class SmsLiveCheck {
         val categories = budget.rows("categories").associate { it.text("id") to it.text("name") }
         return JSONObject().put("currency", budget.text("currency"))
             .put("accounts", JSONArray(budget.rows("accounts").map { a ->
-                JSONObject().put("id", a.text("id")).put("name", a.text("name")).put("type", AccountTypes.infer(a)).put("archived", a.optBoolean("archived")).put("opening", a.optLong("openingBalance"))
+                JSONObject().put("id", a.text("id")).put("name", a.text("name")).put("type", a.text("accountType")).put("kind", a.text("kind")).put("archived", a.optBoolean("archived")).put("opening", a.optLong("openingBalance"))
             }))
             .put("transactions", JSONArray(budget.rows("transactions").map { t ->
                 JSONObject().put("date", t.text("date")).put("account", t.text("accountId")).put("other", t.text("transferAccountId")).put("amount", t.optLong("amount"))

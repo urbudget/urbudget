@@ -24,6 +24,14 @@ class AmountPadTest {
         assertEquals("", keys("+"))
     }
 
+    @Test fun aSumPastWhatALongHoldsDoesntWorkOut() {
+        // Each side fits; their sum doesn't, and wraps round to no amount at all rather than a negative one.
+        assertNull(AmountPad.value("90000000000000000.00 + 90000000000000000.00"))
+        assertNull(AmountPad.value("-90000000000000000.00 − 90000000000000000.00"))
+        assertNull(AmountPad.cents("99999999999999999"))
+        assertEquals(1500L, AmountPad.value("10.00 + 5.00"))
+    }
+
     @Test fun sumsFollowArithmeticOrder() {
         assertEquals(1500L, AmountPad.value("10.00 + 5.00"))
         assertEquals(2000L, AmountPad.value("10.00 + 5.00 × 2.00"))

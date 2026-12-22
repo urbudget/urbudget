@@ -25,8 +25,9 @@ import {
   type PageTour,
 } from "./guideState";
 import { SlowSpinner, useToast } from "./ui";
-import { msg, t } from "./i18n";
+import { msg, t, tn } from "./i18n";
 import { today, type Budget } from "./types";
+import { SearchEverywhere } from "./search/SearchHost";
 
 /**
  * Opens the practice budget, making it first when there's none (or it was deleted), and
@@ -40,7 +41,7 @@ export async function startPractice(actions: GuideActions, currency: string | un
   if (!kept) {
     const made = await api.practiceBudget(today().slice(0, 7), today(), currency);
     // Local only: practice is never synced or shared.
-    id = await api.createBudget(made, undefined, true);
+    id = await api.createBudget(made, true);
     clearList("tasks");
   }
   practice.remember(id!, from);
@@ -82,11 +83,12 @@ function Glossary({ learn, openLesson, focus = false }: { learn: Learn; openLess
     <div className="guide-glossary">
       <label className="guide-search">
         <Search size={15} aria-hidden />
-        <input autoFocus={focus} type="search" placeholder={t("Search the glossary")} aria-label={t("Search the glossary")} value={query} onChange={(e) => setQuery(e.target.value)} />
+        <input autoFocus={focus} type="search" placeholder={t("Search the glossary")} aria-label={t("Search the glossary")} value={query} onChange={(e) => setQuery(e.target.value)} data-local-search />
       </label>
+      <SearchEverywhere text={query} />
       <dl className="guide-terms">
         {shown.map((term) => (
-          <div key={term.id}>
+          <div key={term.id} data-search-anchor={`learn.term:${term.id}`} tabIndex={-1}>
             <dt>{term.term}</dt>
             <dd>
               {term.text}{" "}
@@ -198,7 +200,7 @@ export function LearnPage({ budget, focus, toBudget }: { budget?: Budget; focus?
   const done = learn.tasks.filter((task) => tasksDone.includes(task.id)).length;
   return (
     <div className="page learn-page">
-      <section className="learn-section" aria-labelledby="learn-start">
+      <section className="learn-section" aria-labelledby="learn-start" data-search-anchor="learn.startHere" tabIndex={-1}>
         <h2 id="learn-start">{t("Start here")}</h2>
         <ul className="guide-lessons">
           <LearnRow title={t("How budgeting works")} detail={t("The method in five ideas, in about a minute.")} done={lessonsDone.includes("minute")} open={() => openLesson("done")} />
@@ -229,7 +231,7 @@ export function LearnPage({ budget, focus, toBudget }: { budget?: Budget; focus?
         <ul className="guide-lessons">
           <LearnRow
             title={t("Practice budget")}
-            detail={`${t("A budget to try things in, with tasks that check themselves.")} · ${t("{done} of {total} tasks done", { done, total })}`}
+            detail={`${t("A budget to try things in, with tasks that check themselves.")} · ${tn(total, "{done} of {total} task done", "{done} of {total} tasks done", { done, total })}`}
             icon={<FlaskConical className="learn-icon" size={18} aria-hidden />}
             open={() => void practise()}
             busy={busy}

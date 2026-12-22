@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { startLocal } from "./sync-v2-local.mjs";
-const local = await startLocal({ port: Number(process.env.SYNC_V2_QA_PORT ?? 8790) });
+const local = await startLocal({ historical:true, port: Number(process.env.SYNC_V2_QA_PORT ?? 8790) });
 const auth = { Authorization: `Bearer ${local.token}` }, installationId = "protocol_qa";
 const canonical = value => Array.isArray(value) ? `[${value.map(canonical).join(",")}]` : value && typeof value === "object" ? `{${Object.keys(value).sort().map(k => `${JSON.stringify(k)}:${canonical(value[k])}`).join(",")}}` : JSON.stringify(value);
 const hash = data => createHash("sha256").update(data).digest("hex");
@@ -54,10 +54,31 @@ try {
   const context = { format: "v2", accountId: local.accountId, keyGeneration: "0", budgetId: first.budgetId, incarnation: "restored_incarnation", operationId: "restore", parentVersion: "2" };
   const restored = await perform("3", { ...base, expectedVersion: "2", operationId: "restore", kind: "restore", newIncarnation: "restored_incarnation", source: { incarnation: first.incarnation, version: "2", sha256: null }, payload: { format: "v2", sha256: hash(bytes), length: bytes.length, meta: "new-metadata", context } }, bytes);
   assert.equal(restored.receipt.budget.incarnation, "restored_incarnation"); assert.equal(restored.receipt.budget.version, "3");
+  assert.equal(bootstrap.orderedEdits, 1);
+  const active = { ...base, incarnation: context.incarnation, expectedVersion: "4" };
+  const update = (version, operationId, ordered) => ({
+    ...active, expectedVersion: version, operationId, kind: "update",
+    payload: { ...restored.receipt.budget.payload, context: {
+      ...context, operationId, parentVersion: version, ...(ordered ? { writer: "ordered-1" } : {}),
+    } },
+  });
+  // An old device already uploaded bytes, but another installation converts
+  // the same budget before commit. Neither stale nor fresh legacy writes pass.
+  const old = { ...update("3", "old_attempt", false), installationId: "legacy_install" };
+  await json(`${v2}/installations`, "POST", { installationId: old.installationId });
+  const headers = { "X-Sync-Installation": old.installationId };
+  const { digest } = await json(`${v2}/mutations/1/prepare`, "POST", old, headers);
+  await json(`${v2}/mutations/1/blob`, "PUT", bytes, { ...headers, "X-Sync-Digest": digest });
+  assert.equal((await perform("4", update("3", "adopt", true), bytes)).receipt.budget.version, "4");
+  const stale = await json(`${v2}/mutations/1/commit`, "POST", { digest }, headers);
+  assert.equal(stale.receipt.code, "conflict");
+  assert.equal((await perform("5", update("4", "downgrade", false), bytes)).receipt.code, "upgrade_required");
+  assert.equal((await perform("6", { ...active, operationId: "legacy_trash", kind: "trash" })).receipt.code, "upgrade_required");
+  assert.equal((await perform("7", update("4", "next", true), bytes)).receipt.budget.version, "5");
   const reset = { accountId: local.accountId, installationId, operationId: "reset", kind: "keyReset", keyGeneration: "0", catalogEpoch: bootstrap.catalogEpoch, expectedProtocol: 2, key: { salt: "qrstuvwxyzabcdef", check: "reset-check" } };
-  const receipt = await perform("4", reset); assert.equal(receipt.receipt.keyGeneration, "1"); assert.deepEqual(await perform("4", reset), receipt);
+  const receipt = await perform("8", reset); assert.equal(receipt.receipt.keyGeneration, "1"); assert.deepEqual(await perform("8", reset), receipt);
   bootstrap = await json(`${v2}/bootstrap`); scope = { "X-Sync-Generation": "1", "X-Sync-Epoch": bootstrap.catalogEpoch };
   assert.equal((await json(`${v2}/catalog/snapshot`, "GET", undefined, scope)).budgets.length, 0);
-  console.log("PASS real workerd: three-object legacy migration, immutable replay, original SQL write/reset fences, legacy-source restore, crash-after-R2-upload retry, atomic key reset");
+  console.log("PASS real workerd: three-object legacy migration, immutable replay, original SQL write/reset fences, legacy-source restore, crash-after-R2-upload retry, ordered writer fence, atomic key reset");
 } catch (error) { console.error(local.logs().slice(-5000)); throw error; }
 finally { await local.stop(); }

@@ -8,7 +8,14 @@ import type { BudgetSync, Cloud, CloudStatus, Overview, SyncDevice } from "./clo
 import { ToastProvider } from "./ui";
 
 const native = vi.hoisted(() => ({ invoke: vi.fn() }));
-vi.mock("@tauri-apps/api/core", () => ({ invoke: native.invoke }));
+// The window asks every account and sync method through `engine_call`; the mock sees each by its name.
+vi.mock("@tauri-apps/api/core", async () => {
+  const { envelope } = await import("./envelope.fixture");
+  return {
+    invoke: (command: string, args?: { method: string; params: Record<string, unknown> }) =>
+      command === "engine_call" ? envelope(() => native.invoke(args!.method, args!.params)) : native.invoke(command, args),
+  };
+});
 vi.mock("./bridge", () => ({ desktop: true, api: { library: async () => ({ version: "1", activeId: null, entries: [] }) } }));
 
 let status: CloudStatus;
@@ -21,7 +28,7 @@ const commands = (command: string) => native.invoke.mock.calls.filter(([name]) =
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 const view = (model: Cloud) => (
   <ToastProvider>
-    <SyncSettings cloud={model} budgetId="open" isClean={() => true} openBudget={vi.fn()} manageBudgets={manageBudgets} />
+    <SyncSettings cloud={model} budgetId="open" isClean={() => true} manageBudgets={manageBudgets} />
   </ToastProvider>
 );
 const state = (): Cloud => ({ status, setStatus: vi.fn(), refresh: vi.fn(async () => status), syncNow: vi.fn(async () => null), syncing: false });
@@ -143,7 +150,7 @@ it("lists only the budgets that need someone, and counts the ones that are simpl
       budget("b", "uploaded"),
       budget("c", "downloaded"),
       budget("kept", "local_only"),
-      budget("copy", "recovery", { message: "The account's encryption key changed. Recover this preserved local budget as a new copy." }),
+      budget("copy", "recovery", { message: "This budget was changed or reset in your account. This device's copy is kept: recover it from the budget library if it has anything you need." }),
       budget("failed", "error", { message: "Couldn't read this budget's file." }),
     ],
     {},
@@ -187,7 +194,8 @@ it("keeps a budget that says something in the list, though it syncs", async () =
   expect(await screen.findByText("Assignments made on both devices were added together.")).toBeTruthy();
   expect(screen.getByText("Budget merged")).toBeTruthy();
   expect(screen.queryByText("Budget plain")).toBeNull();
-  expect(screen.getByText("1 budget is syncing.")).toBeTruthy();
+  expect(screen.getByText("2 budgets are syncing.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /review|dismiss/i })).toBeNull();
 });
 
 it("shows the plan only when there's something to do or to know about it", async () => {
@@ -217,15 +225,24 @@ it("says in sync's one line what it's waiting for", async () => {
   expect(await screen.findByText("Sync is on. Changes are waiting to sync.")).toBeTruthy();
 });
 
-it("opens the budgets that are simply syncing on the older sync, where each is stopped by hand", async () => {
-  status = syncing([budget("a", "synced"), budget("b", "synced")], { protocol: 1, secret: "passphrase" });
-  lists = [new Error("Not available for this account.")];
+it("says once that a change wasn't kept, in the engine's words, until it's dismissed", async () => {
+  const lost = "Your change to “Groceries” couldn't be combined with a change from another device, so it wasn't kept. Check it, and make the change again if you still need it.";
+  status = syncing([budget("a", "synced"), budget("b", "uploaded", { notes: [lost], noticeToken: "token" })]);
   render(view(state()));
-  const count = await screen.findByText("2 budgets are syncing.");
-  const fold = count.closest("details")!;
-  expect(fold.open).toBe(false);
-  expect(within(fold).getAllByRole("button", { name: "Stop syncing" })).toHaveLength(2);
-  // An account with no list of devices says nothing about one.
-  expect(screen.queryByText("Not available for this account.")).toBeNull();
-  expect(screen.getByRole("button", { name: "Add a device" })).toBeTruthy();
+  expect(await screen.findByText(lost)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  await waitFor(() => expect(commands("sync_dismiss_notes")).toEqual([["sync_dismiss_notes", { id: "b", token: "token" }]]));
+});
+
+it("shows no code when a call to sync fails", async () => {
+  status = syncing([budget("kept", "local_only")]);
+  const answer = native.invoke.getMockImplementation()!;
+  native.invoke.mockImplementation(async (command: string, ...rest: unknown[]) => {
+    if (command === "sync_enable") throw "OFFLINE: Couldn't reach urbudget.app. Check your internet connection and try again.";
+    return answer(command, ...rest);
+  });
+  render(view(state()));
+  fireEvent.click(await screen.findByRole("button", { name: "Sync this budget" }));
+  expect(await screen.findByText(/Couldn't reach urbudget\.app/)).toBeTruthy();
+  expect(document.body.textContent).not.toContain("OFFLINE");
 });
