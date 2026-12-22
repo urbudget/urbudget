@@ -97,7 +97,7 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
         val trashed = entry.text("lifecycle") in setOf("trashed", "purged")
         val recovery = entry.text("lifecycle") == "recovery"
         val access = entry.optJSONObject("access")
-        val readable = access?.optBoolean("canRead", true) != false
+        val readable = entry.text("closed").isEmpty()
         val manageable = access?.optBoolean("canManage", true) != false
         val resuming = trashed && entry.text("status") == "waiting"
         val remote = entry.text("availability") in setOf("remote", "evicted")
@@ -107,9 +107,9 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
         val updateRequired = entry.optBoolean("updateRequired") && !trashed
         var menu by remember { mutableStateOf(false) }
         Box {
-            ListRow(entry.text("name"), subtitle = (if (practice) stringResource(R.string.guide_practice_budget) + " · " else "") + if (updateRequired) stringResource(R.string.library_update_required) else "${entry.text("currency")} · ${stringResource(if (resuming) R.string.sync_state_waiting else if (trashed) R.string.library_trash else if (recovery) R.string.library_kept_copy else if (entry.optBoolean("pending")) R.string.sync_state_waiting else if (remote) R.string.library_available_online else if (current) R.string.library_open_now else if (missing) R.string.library_file_missing else R.string.library_on_device)}",
+            ListRow(entry.text("name"), subtitle = (if (practice) stringResource(R.string.guide_practice_budget) + " · " else "") + if (updateRequired) stringResource(R.string.library_update_required) else "${entry.text("currency")} · ${stringResource(if (resuming) R.string.sync_state_waiting else if (trashed) R.string.library_trash else if (!readable) R.string.sync_status_paused else if (recovery) R.string.library_kept_copy else if (entry.optBoolean("pending")) R.string.sync_state_waiting else if (remote) R.string.library_available_online else if (current) R.string.library_open_now else if (missing) R.string.library_file_missing else R.string.library_on_device)}",
                 icon = Icons.Outlined.AccountBalanceWallet, iconTint = if (current) ur.accent else ur.text2, iconFill = if (current) ur.accentSoft else ur.zeroSoft,
-                onClick = { if (current) dialog = "settings" else if (readable && !state.busy && !missing && !trashed && !recovery && !updateRequired) vm.service("library_open", JSONObject().put("id", entry.text("id"))) },
+                onClick = { if (current && readable) dialog = "settings" else if (readable && !state.busy && !missing && !trashed && !recovery && !updateRequired) vm.service("library_open", JSONObject().put("id", entry.text("id"))) },
                 onLongClick = { menu = true }, chevron = !current,
                 trailing = if (current) ({ TagChip(stringResource(R.string.library_open_chip), fill = ur.accentSoft, color = ur.accent) }) else null, divider = divider)
             UrMenu(menu, { menu = false }) {
@@ -124,7 +124,7 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
                 if (readable && account && !trashed && !remote && !entry.optBoolean("pending")) UrMenuItem(text = { Text(stringResource(R.string.library_remove_download)) }, onClick = {
                     menu = false; vm.service("library_evict", JSONObject().put("id", entry.text("id"))) { revision++ }
                 })
-                if (recovery || (readable && manageable && trashed && !missing && !remote)) UrMenuItem(text = { Text(stringResource(R.string.library_recover_copy)) }, onClick = {
+                if ((recovery && readable) || (readable && manageable && trashed && !missing && !remote)) UrMenuItem(text = { Text(stringResource(R.string.library_recover_copy)) }, onClick = {
                     menu = false; vm.service("library_recover", JSONObject().put("id", entry.text("id"))) { revision++ }
                 })
                 if (syncStatus?.optJSONObject("sync")?.optInt("protocol") == 2 && !account && !trashed && !recovery && !practice) UrMenuItem(text = { Text(stringResource(R.string.library_add_account)) }, onClick = {

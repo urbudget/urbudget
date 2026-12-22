@@ -229,17 +229,24 @@ private fun budgetStates(status: JSONObject?): List<String> {
 }
 
 /**
+ * Whether the account can sync, or null while that isn't known. Someone in a budget another person
+ * shares can without a plan of their own (`sync.active`).
+ */
+internal fun canSync(overview: JSONObject?): Boolean? =
+    overview?.optJSONObject("sync")?.let { it.optBoolean("available", it.optBoolean("active")) }
+
+/**
  * `overview` is `account_overview` (null until it answers, or offline). Without it the plan is only
  * mentioned when the last sync was turned away for want of one.
  */
 internal fun planNotice(status: JSONObject?, overview: JSONObject?): PlanNotice {
     val plan = overview?.optJSONObject("subscription")
-    val active = overview?.optJSONObject("sync")?.optBoolean("active")
+    val able = canSync(overview)
     val turnedAway = status?.optJSONObject("sync")?.optJSONObject("last")?.optString("state") == "subscription_required" ||
         "subscription_required" in budgetStates(status)
     return when {
         plan?.optString("status") == "past_due" -> PlanNotice.PaymentFailed
-        active == false || (active == null && turnedAway) -> PlanNotice.Subscribe
+        able == false || (able == null && turnedAway) -> PlanNotice.Subscribe
         planDay(overview, "endsAt") != null -> PlanNotice.Ending
         else -> PlanNotice.None
     }

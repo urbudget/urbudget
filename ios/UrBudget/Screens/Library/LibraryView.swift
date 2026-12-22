@@ -255,7 +255,7 @@ struct LibraryView: View {
         let trashed = ["trashed", "purged"].contains(entry.text("lifecycle"))
         let remote = ["remote", "evicted"].contains(entry.text("availability"))
         let recovery = entry.text("lifecycle") == "recovery"
-        let readable = entry["access"].flag("canRead", true)
+        let readable = entry.text("closed").isEmpty
         let manageable = entry["access"].flag("canManage", true)
         let resuming = trashed && entry.text("status") == "waiting"
         let account = entry.text("scope") == "account"
@@ -268,6 +268,7 @@ struct LibraryView: View {
                 // it, so the row says how it comes back.
                 // Brief 01: made by a newer UrBudget, it stays closed here; every other budget still opens.
                 Text(entry.flag("updateRequired") && !trashed ? String(localized: "Update UrBudget on this device to open this budget. Your other budgets stay available.")
+                     : !readable ? libraryStatus("locked")
                      : recovery ? String(localized: "Kept copy. Hold to recover it as a new budget.")
                      : practice ? String(localized: "Practice budget") + " · " + String(localized: "The practice budget isn't synced.")
                      : libraryStatus(entry.text("status")))
@@ -300,7 +301,7 @@ struct LibraryView: View {
             } else if readable && manageable && entry.text("lifecycle") == "trashed" && !resuming {
                 Button { libraryAction("restore", entry) } label: { Label("Restore", systemImage: "arrow.uturn.backward") }
             }
-            if recovery || (readable && manageable && trashed && !remote && !entry.flag("missing")) {
+            if (recovery && readable) || (readable && manageable && trashed && !remote && !entry.flag("missing")) {
                 Button { libraryAction("recover", entry) } label: { Label("Recover as a new budget", systemImage: "doc.on.doc") }
             }
             if LibraryTrash.onDeviceOnly(entry) {

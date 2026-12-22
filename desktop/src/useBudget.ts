@@ -613,6 +613,16 @@ export function useBudget(month: string, editorOpen = false) {
 
   /** Background adoption never resolves a recovery choice or discards an editor. */
   const canAdoptIncoming = () => recoveryReady && !pendingRecovery.current && !editing.current && !dirty() && !running.current && !operationRef.current;
+  const closeUnreadable = async (id: string) => {
+    const data = await api.load();
+    if (data.budget !== null || token.current.split(":")[0] !== id) return false;
+    clearTimeout(timer.current);
+    accept(null, data);
+    setRecovery(null);
+    pendingRecovery.current = false;
+    return true;
+  };
+
   const refreshDatabase = async () => {
     if (!canAdoptIncoming()) return;
     const expected = token.current;
@@ -1049,6 +1059,7 @@ export function useBudget(month: string, editorOpen = false) {
     },
     setExitDrain: (task: (() => Promise<unknown>) | null) => { exitDrain.current = task; },
     canAdoptIncoming,
+    closeUnreadable,
     refreshDatabase,
     fetchDatabase,
     restoreRecovery,

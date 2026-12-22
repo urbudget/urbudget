@@ -194,14 +194,14 @@ export function ManageBudgetsDialog({ close, open, onNew, changed }: {
       <ul className="budget-list">{(budgets ?? []).map((b) => {
         const trashed = b.lifecycle === "trashed" || b.lifecycle === "purged";
         const recovery = b.lifecycle === "recovery";
-        const readable = b.access?.canRead !== false;
+        const readable = !b.closed;
         const manageable = b.access?.canManage !== false;
         const online = b.availability === "remote" || b.availability === "evicted";
         const resuming = trashed && b.status === "waiting";
         return <li key={b.id} className={b.current ? "current" : ""}>
           <div>
             <strong>{b.name}</strong>
-            <small>{b.updateRequired ? t("Needs a newer UrBudget") : resuming ? t("Waiting to sync") : trashed ? t("In Trash") : b.lifecycle === "recovery" ? t("Recovered local changes") : b.pending ? t("Waiting to sync") : online ? t("Available online") : b.missing ? t("File not found") : b.scope === "local" ? t("Saved on this device") : b.current ? t("Open now") : b.lastOpened ? t("Opened {date}", { date: localDate(new Date(b.lastOpened)) }) : b.currency}</small>
+            <small>{b.updateRequired ? t("Needs a newer UrBudget") : resuming ? t("Waiting to sync") : trashed ? t("In Trash") : b.closed ? t("Sync paused") : b.lifecycle === "recovery" ? t("Recovered local changes") : b.pending ? t("Waiting to sync") : online ? t("Available online") : b.missing ? t("File not found") : b.scope === "local" ? t("Saved on this device") : b.current ? t("Open now") : b.lastOpened ? t("Opened {date}", { date: localDate(new Date(b.lastOpened)) }) : b.currency}</small>
             {/* Brief 01: made by a newer UrBudget, it stays closed here; every other budget still opens. */}
             {b.updateRequired && !trashed && <small className="muted">{t("Update UrBudget on this device to open this budget. Your other budgets stay available.")}</small>}
             {!recovery && automaticLibrary && b.scope === "local" && !trashed && <label><input type="checkbox" checked={selected.includes(b.id)} onChange={(e) => setSelected((ids) => e.target.checked ? [...ids, b.id] : ids.filter((id) => id !== b.id))} />{t("Add to account sync")}</label>}
@@ -210,7 +210,7 @@ export function ManageBudgetsDialog({ close, open, onNew, changed }: {
             {!recovery && !online && !b.missing && b.access?.canWrite !== false && <button disabled={busy} onClick={() => void editorDrafts(b.id).then(setDrafts).catch(fail)}>{t("Recover unfinished edits")}</button>}
             {readable && !trashed && !recovery && !b.current && !b.updateRequired && (!b.missing || online) && <button className="secondary" disabled={busy} onClick={async () => { setBusy(true); try { await open(b.id); close(); } catch (e) { fail(e); } finally { setBusy(false); } }}>{t("Open")}</button>}
             {readable && manageable && b.lifecycle === "trashed" && !resuming && <button disabled={busy} onClick={() => void action("restore", b)}>{t("Restore")}</button>}
-            {(recovery || (readable && manageable && trashed && !b.missing)) && <button disabled={busy} onClick={() => void action("recover", b)}>{t("Recover as a copy")}</button>}
+            {((recovery && readable) || (readable && manageable && trashed && !b.missing)) && <button disabled={busy} onClick={() => void action("recover", b)}>{t("Recover as a copy")}</button>}
             {readable && !recovery && !trashed && b.scope === "account" && !online && <button className="secondary" disabled={busy || b.pending} onClick={() => void action("evict", b)}>{t("Remove download")}</button>}
             {readable && manageable && b.path && !b.missing && !online && <button className="icon-button" title={t("Show in folder")} onClick={() => void api.reveal(b.path).catch(fail)}><FolderOpen size={15} /></button>}
             {!recovery && !trashed && manageable && <button className="icon-button" disabled={busy} title={t("Move to Trash")} aria-label={t("Delete {budget}", { budget: b.name })} onClick={() => setConfirm(b)}><Trash2 size={15} /></button>}

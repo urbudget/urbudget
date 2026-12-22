@@ -21,6 +21,7 @@ use urbudget_core::search::answers::Caches;
 use urbudget_core::search::contract::*;
 use urbudget_core::search::index::BudgetIndex;
 use urbudget_core::search::run::{self, Binding, BudgetSource, Sources};
+use urbudget_core::gate::Permit;
 use urbudget_core::search::{learn, registry};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -60,6 +61,8 @@ struct Prepared {
     /// Whether that budget has no private rows to show (no budget, update required).
     closed: bool,
     index: Option<Arc<BudgetIndex>>,
+    /// The budget file's leave to go on using what was read from it.
+    permit: Permit,
     caches: Arc<Caches>,
     /// Bumped by every prepare and refresh: a build for an older one is dropped.
     generation: u64,
@@ -81,18 +84,30 @@ struct Session {
     context_key: Mutex<String>,
 }
 
+impl Prepared {
+    /// Lets go of the budget and of any build of it under way.
+    fn shut(&mut self) {
+        self.generation += 1;
+        self.closed = true;
+        self.pending = None;
+        self.index = None;
+        self.caches = Arc::new(Caches::default());
+    }
+}
+
 impl Session {
+    /// What the session has now: nothing private, once its budget can't be read here any more.
     fn lock(&self) -> std::sync::MutexGuard<'_, Prepared> {
-        self.prepared.lock().unwrap_or_else(|e| e.into_inner())
+        let mut p = self.prepared.lock().unwrap_or_else(|e| e.into_inner());
+        if !p.closed && p.permit.check().is_err() {
+            p.shut();
+            self.ready.notify_all();
+        }
+        p
     }
     fn retire(&self) {
         self.latest.store(u64::MAX, Ordering::SeqCst);
-        let mut p = self.lock();
-        p.generation += 1;
-        p.closed = true;
-        p.pending = None;
-        p.index = None;
-        p.caches = Arc::new(Caches::default());
+        self.lock().shut();
         self.ready.notify_all();
     }
     fn state(p: &Prepared) -> SourceState {
@@ -125,7 +140,6 @@ fn checked(sources: &ClientSources) -> Result<(), String> {
 /// Every open search session, one per scene or window.
 #[derive(Default)]
 pub struct Sessions {
-    shared: Mutex<Option<String>>,
     pub register: Arc<urbudget_core::search::register::RegisterReads>,
     list: Mutex<HashMap<String, Arc<Session>>>,
     counter: AtomicU64,
@@ -136,29 +150,6 @@ fn no_session() -> String {
 }
 
 impl Sessions {
-    // These indexes outlive the store lock. Once a shared file has supplied
-    // data, every cached read must still have access to that same file.
-    pub(crate) fn checked(&self, db: &crate::Database, preparing: bool) -> Result<(), String> {
-        let previous = self.shared.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        if !preparing && previous.is_none() { return Ok(()); }
-        let current = {
-            let store = db.store();
-            match store {
-                Ok(s) if s.is_shared()? && s.require_resource_reader().is_ok() => Some(s.id().to_owned()),
-                _ => None,
-            }
-        };
-        if previous.is_some() && previous != current {
-            for (_, session) in self.list.lock().unwrap_or_else(|e|e.into_inner()).drain() {
-                session.retire();
-            }
-            self.register.invalidate();
-        }
-        if preparing {
-            *self.shared.lock().unwrap_or_else(|e| e.into_inner()) = current;
-        } else if previous != current { return Err(no_session()); }
-        Ok(())
-    }
     fn get(&self, id: &str) -> Result<Arc<Session>, String> {
         self.list.lock().unwrap_or_else(|e| e.into_inner()).get(id).cloned().ok_or_else(no_session)
     }
@@ -203,16 +194,17 @@ impl Sessions {
     }
 
     /// Prepares a session for `context.scene`, replacing that scene's earlier one. `copy` is the
-    /// budget the host read for `context.budget` (None with no budget open or no access).
-    pub fn open(&self, context: &SearchContext, sources: ClientSources, copy: Option<Budget>) -> Result<Opened, String> {
+    /// budget the host read for `context.budget`, with its permit (None with no budget open or no access).
+    pub fn open(&self, context: &SearchContext, sources: ClientSources, copy: Option<(Budget, Permit)>) -> Result<Opened, String> {
         checked(&sources)?;
         let n = self.counter.fetch_add(1, Ordering::SeqCst) + 1;
         let id = format!("{}-{n}", context.scene.replace('.', "_"));
         let closed = !context.access.private_rows() || copy.is_none() || context.budget.is_none();
+        let (copy, permit) = copy.unzip();
         let session = Arc::new(Session {
             id: id.clone(),
             scene: context.scene.clone(),
-            prepared: Mutex::new(Prepared { wanted: context.budget.clone(), closed, generation: 1, ..Default::default() }),
+            prepared: Mutex::new(Prepared { wanted: context.budget.clone(), closed, permit: permit.unwrap_or_default(), generation: 1, ..Default::default() }),
             ready: Condvar::new(),
             sources: Mutex::new(sources),
             latest: AtomicU64::new(0),
@@ -279,13 +271,15 @@ impl Sessions {
     /// After an edit, undo, import or sync: the changed records applied to the index when they
     /// are relative to its token and draft generation; otherwise `rebuild` reads a new copy once, and the index takes
     /// what differs from it (the whole index again only for another budget or renamed records).
-    pub fn refresh(&self, session: &str, context: &SearchContext, patch: Option<Patch>, base: Option<(&str, u64)>, rebuild: impl FnOnce() -> Result<Option<Budget>, String>) -> Result<Opened, String> {
+    pub fn refresh(&self, session: &str, context: &SearchContext, patch: Option<Patch>, base: Option<(&str, u64)>, rebuild: impl FnOnce() -> Result<Option<(Budget, Permit)>, String>) -> Result<Opened, String> {
         let s = self.get(session)?;
         let (generation, current, patchable) = {
             let mut p = s.lock();
             if p.wanted.as_ref().map(|b| &b.id) != context.budget.as_ref().map(|b| &b.id) {
                 p.index = None;
             }
+            // Nothing is held until the next copy comes, with a permit of its own.
+            if p.index.is_none() { p.permit = Permit::default(); }
             // A patch follows the last requested draft, which may still be building, so it applies
             // only to an index that is that draft. An older index of the same budget still
             // serves as what a fresh copy is compared with, instead of indexing it all again.
@@ -312,10 +306,15 @@ impl Sessions {
                 if p.generation == generation { p.failed = true; p.index = None; s.ready.notify_all(); }
             })? {
                 // The same budget: what changed since the index, found off the caller's thread.
-                Some(copy) => self.build(&s, generation, move || Some(match current.filter(|i| i.identity.id == identity.id) {
-                    Some(index) => index.refreshed(Patch::diff(&index.budget, &copy), identity),
-                    None => BudgetIndex::build(Arc::new(copy), identity),
-                })),
+                Some((copy, permit)) => {
+                    let mut p = s.lock();
+                    if p.generation == generation { p.permit = permit; }
+                    drop(p);
+                    self.build(&s, generation, move || Some(match current.filter(|i| i.identity.id == identity.id) {
+                        Some(index) => index.refreshed(Patch::diff(&index.budget, &copy), identity),
+                        None => BudgetIndex::build(Arc::new(copy), identity),
+                    }))
+                }
                 None => {
                     let mut p = s.lock();
                     if p.generation == generation {
@@ -418,9 +417,9 @@ impl Sessions {
 /// with the request (`practice`) and nothing is read from the store; one kept in the library (the
 /// desktop's) is the open budget, read as for `Open`.
 pub fn copy_for(db: &crate::Database, library: &crate::Library, context: &SearchContext, practice: Option<Budget>,
-    read: impl FnOnce(&mut urbudget_core::store::Store) -> Result<Budget, String>) -> Result<Option<Budget>, String> {
+    read: impl FnOnce(&mut urbudget_core::store::Store) -> Result<Budget, String>) -> Result<Option<(Budget, Permit)>, String> {
     match context.access {
-        Access::Practice if practice.is_some() => return Ok(practice),
+        Access::Practice if practice.is_some() => return Ok(practice.map(|budget| (budget, Permit::default()))),
         Access::Open | Access::Practice => {}
         Access::UpdateRequired | Access::NoBudget => return Ok(None),
     }
@@ -433,7 +432,8 @@ pub fn copy_for(db: &crate::Database, library: &crate::Library, context: &Search
     if store.id() != identity.id {
         return Ok(None);
     }
-    read(&mut store).map(Some)
+    let permit = store.permit()?;
+    Ok(Some((read(&mut store)?, permit)))
 }
 
 /// The registry and English aliases (`shared/fixtures/search-destinations.json`).

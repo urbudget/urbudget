@@ -44,7 +44,6 @@ fn secret_store() -> Option<&'static str> {
 #[tauri::command(async)]
 fn export_budget(window: WebviewWindow, runtime: State<'_, Runtime>, patch: Option<Patch>, recovery: Option<bool>) -> Result<Option<String>, String> {
     let (name, data) = {
-        runtime.guard_current()?;
         let mut store = runtime.db.store()?;
         store.require_resource_owner()?;
         let budget = store.full_draft(patch)?;
@@ -61,7 +60,6 @@ fn export_budget(window: WebviewWindow, runtime: State<'_, Runtime>, patch: Opti
 #[tauri::command(async)]
 fn export_ynab_csv(window: WebviewWindow, runtime: State<'_, Runtime>, patch: Option<Patch>) -> Result<Option<String>, String> {
     let (name, files) = {
-        runtime.guard_current()?;
         let mut store = runtime.db.store()?;
         store.require_resource_owner()?;
         let budget = store.full_draft(patch)?;
@@ -86,7 +84,6 @@ fn export_transactions(
     account_id: Option<String>,
     ids: Option<Vec<String>>,
 ) -> Result<Option<String>, String> {
-    runtime.guard_current()?;
     let budget = {
         let mut store = runtime.db.store()?;
         store.require_resource_owner()?;

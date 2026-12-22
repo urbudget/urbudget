@@ -1055,6 +1055,27 @@ describe("updates, closing and switching budgets", () => {
     expect(result.current.canUndo).toBe(true);
   });
 
+  it("drops a closed shared view even with a form open and leaves unrelated windows alone", async () => {
+    const { result } = renderHook(() => useBudget("2026-10", true));
+    await act(async () => {});
+    expect(result.current.canAdoptIncoming()).toBe(false);
+    const id = result.current.budgetId;
+    expect(id).toBe("0");
+    const closed = { ...status, token: "", databasePath: "", budget: null };
+    await act(async () => {
+      // An ordinary edit or a close from a different window cannot clear this view.
+      expect(await result.current.closeUnreadable(id)).toBe(false);
+      mocked.load.mockResolvedValueOnce(closed);
+      expect(await result.current.closeUnreadable("different-budget")).toBe(false);
+    });
+    expect(result.current.budget).not.toBeNull();
+    mocked.load.mockResolvedValueOnce(closed);
+    await act(async () => { expect(await result.current.closeUnreadable(id)).toBe(true); });
+    expect(result.current.budget).toBeNull();
+    expect(result.current.budgetId).toBe("");
+    expect(mocked.discardRecovery).not.toHaveBeenCalled();
+  });
+
   it("background adoption leaves an open editor and pending recovery untouched", async () => {
     const hook = renderHook(() => useBudget("2026-10", true));
     await act(async () => {});

@@ -44,14 +44,16 @@ pub(crate) fn list(cloud: &Cloud, library: &Library, view: &mut Value) -> Result
         return Ok(());
     };
     let ids = library.lock().withdrawn_ids(&account)?;
-    if ids.is_empty() || !shared_unlocked(cloud, &account, library) {
+    let locked = !shared_unlocked(cloud, &account, library);
+    if ids.is_empty() || cloud.token().is_none() {
         return Ok(());
     }
     if let Some(entries) = view["entries"].as_array_mut() {
         for id in ids {
             entries.push(json!({"id":format!("withdrawn-{id}"),"name":t!("Recovered local changes"),
                 "currency":"","lifecycle":"recovery","current":false,"availability":"local","path":"",
-                "accountId":account,"scope":"local","pending":false,"missing":false,"status":"recovery","updateRequired":false}));
+                "accountId":account,"scope":"local","pending":false,"missing":false,"status":if locked {"locked"} else {"recovery"},
+                "closed":locked.then_some("unlock"),"updateRequired":false}));
         }
     }
     Ok(())

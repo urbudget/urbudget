@@ -53,6 +53,7 @@ pub fn audience(name: &str) -> Option<Audience> {
         | "scheduleId" | "scheduledDate" | "legId" | "parentId" | "parentPayee" | "keepCategory"
         | "reimburses" | "reimbursementDeposit" | "investment" | "loanAllocations" | "loanCharge"
         | "loanInterest" | "loanPauseReason" | "transferSource"
+        | "deleted" | "transfer_account_id"
         // Which bank rows a record already stands for, as hashes. Without them another person's
         // import of the same account would add every row again.
         | "bankImportIds" | "bankImportMatches" | "bankImportRows" | "postingFacts"
@@ -176,7 +177,7 @@ impl View {
     pub fn shows(&self, name: &str) -> bool {
         match audience(name) {
             Some(who) => who == Audience::Shared,
-            None => self.learned.contains(name),
+            None => !restricted(name) && self.learned.contains(name),
         }
     }
     fn keeps(&self, name: &str) -> bool {
@@ -306,7 +307,7 @@ impl View {
     pub fn learn(&mut self, received: &Budget) {
         fn walk(view: &mut View, fields: &Map<String, Value>) {
             for (name, value) in fields {
-                if audience(name).is_none() {
+                if audience(name).is_none() && !restricted(name) {
                     view.learned.insert(name.clone());
                     continue;
                 }
@@ -347,7 +348,7 @@ impl View {
         if name.starts_with('~') { return true; }
         if !self.shows(name) { return false; }
         match inside(name) {
-            Inside::Whole => true,
+            Inside::Whole => !parts[1..].iter().any(|name| restricted(name)),
             Inside::Record => self.shows_field(&parts[1..]),
             Inside::Records => self.shows_field(parts.get(2..).unwrap_or_default()),
             Inside::Showing(names) => parts.get(1).is_none_or(|k| names.contains(&k.as_str())),

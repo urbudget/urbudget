@@ -63,7 +63,7 @@ impl Engine {
             "saved_view_problems" => commands::encode(search::views::problems_request(&budget, &params)?),
             "registerPrepare" => {
                 self.prepared += 1;
-                Ok(self.register.prepare(&budget, &format!("test-{}", self.prepared)))
+                Ok(self.register.prepare(&budget, &format!("test-{}", self.prepared), Default::default()))
             }
             _ => commands::read(&budget, method, &params),
         }

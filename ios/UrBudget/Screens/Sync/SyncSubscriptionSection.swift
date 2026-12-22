@@ -208,7 +208,8 @@ struct SyncPlanRows: View {
 
     var body: some View {
         // Beside the account while it needs something, so it isn't said twice.
-        if overview?["sync"].isObject == true, !SyncPlan.needsAttention(overview) { SyncPlanStatus(overview: overview) }
+        // Someone who syncs only what others share has no subscription to tell of.
+        if SyncPlan.active(overview), !SyncPlan.needsAttention(overview) { SyncPlanStatus(overview: overview) }
         if overview?["subscription"].text("provider") == "apple" { Button("Manage subscription") { managing = true }.disabled(busy) }
         Button(action: restore) {
             HStack {

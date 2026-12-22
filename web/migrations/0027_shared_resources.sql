@@ -25,10 +25,23 @@ CREATE TABLE sync_members (
   user_id TEXT NOT NULL REFERENCES sync_sharing_keys ON DELETE RESTRICT,
   grant_id TEXT NOT NULL UNIQUE, role TEXT NOT NULL CHECK(role IN ('editor','viewer')),
   write_revision INTEGER NOT NULL DEFAULT 1,
-  expires_at TEXT, status TEXT NOT NULL CHECK(status IN ('invited','accepted','active')),
+  -- Shows the owner's devices that this account's key came with the invitation's secret. The
+  -- server can neither make nor check one.
+  proof TEXT NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('accepted','active')),
   PRIMARY KEY(budget_uid,user_id)
 );
 CREATE INDEX sync_member_account ON sync_members(user_id,status);
+-- An invitation names no account: whoever is given it claims it. Claiming lets an account
+-- without a plan set up sync. Accepting turns it into a member.
+CREATE TABLE sync_invitations (
+  grant_id TEXT PRIMARY KEY NOT NULL,
+  budget_uid TEXT NOT NULL REFERENCES sync_budget_identities ON DELETE CASCADE,
+  role TEXT NOT NULL CHECK(role IN ('editor','viewer')), expires_at TEXT NOT NULL,
+  claimed_by TEXT REFERENCES users(id) ON DELETE SET NULL
+);
+CREATE INDEX sync_invitation_budget ON sync_invitations(budget_uid);
+CREATE INDEX sync_invitation_account ON sync_invitations(claimed_by);
 CREATE TRIGGER sync_member_guard BEFORE INSERT ON sync_members
 WHEN EXISTS(SELECT 1 FROM sync_budget_identities WHERE budget_uid=NEW.budget_uid
  AND (user_id=NEW.user_id OR key_epoch=0))
@@ -44,6 +57,21 @@ CREATE TABLE sync_envelopes (
   budget_uid TEXT NOT NULL REFERENCES sync_budget_identities ON DELETE CASCADE,
   grant_id TEXT NOT NULL, epoch INTEGER NOT NULL, key_id TEXT NOT NULL,
   sealed TEXT NOT NULL, PRIMARY KEY(budget_uid,grant_id)
+);
+-- What the owner who handed a budget over told each member about the new owner. Kept, since a
+-- member may come back after the new owner has replaced the envelopes.
+CREATE TABLE sync_introductions (
+  budget_uid TEXT NOT NULL REFERENCES sync_budget_identities ON DELETE CASCADE,
+  grant_id TEXT NOT NULL, epoch INTEGER NOT NULL, owner_key TEXT NOT NULL,
+  sealed TEXT NOT NULL, PRIMARY KEY(budget_uid,grant_id,epoch)
+);
+-- One account's own record for one shared budget, sealed with its account key: its personal
+-- fields in cells, and whom it trusts. Nobody else is ever sent it.
+CREATE TABLE sync_personal (
+  user_id TEXT NOT NULL REFERENCES sync_accounts_v2(user_id) ON DELETE CASCADE,
+  budget_uid TEXT NOT NULL REFERENCES sync_budget_identities ON DELETE CASCADE,
+  cell TEXT NOT NULL, version INTEGER NOT NULL, sealed TEXT NOT NULL,
+  PRIMARY KEY(user_id,budget_uid,cell)
 );
 CREATE VIEW sync_readers AS
  SELECT budget_uid,user_id,budget_id AS alias,owner_grant AS grant_id,'owner' AS role,1 AS write_revision,'active' AS status
@@ -113,8 +141,9 @@ WHEN NEW.last_sequence<>OLD.last_sequence AND json_extract(NEW.receipt,'$.outcom
  INSERT INTO sync_action_receipts
  SELECT i.budget_uid,h.incarnation,json_extract(s.manifest,'$.operationId'),NEW.user_id,NEW.installation_id,
  NEW.last_sequence,NEW.last_digest,NEW.receipt,h.version
- FROM sync_staging_v2 s JOIN sync_readers r ON r.user_id=s.user_id AND r.alias=json_extract(s.manifest,'$.budgetId')
- JOIN sync_budget_identities i USING(budget_uid) JOIN sync_heads_v2 h ON h.user_id=i.user_id AND h.budget_id=i.budget_id
+ FROM sync_staging_v2 s JOIN sync_budget_identities i ON i.budget_uid=COALESCE(json_extract(s.manifest,'$.resource.uid'),
+  (SELECT budget_uid FROM sync_readers WHERE user_id=s.user_id AND alias=json_extract(s.manifest,'$.budgetId')))
+ JOIN sync_heads_v2 h ON h.user_id=i.user_id AND h.budget_id=i.budget_id
  WHERE s.user_id=NEW.user_id AND s.installation_id=NEW.installation_id AND s.sequence=NEW.last_sequence AND s.digest=NEW.last_digest
  AND s.decision='ok' AND (json_extract(s.manifest,'$.payload.context.writer') IN ('actions-1','actions-base-1','effects-1','effects-base-1')
  OR json_array_length(s.manifest,'$.editIds')>0);

@@ -10,7 +10,7 @@ use crate::edit_history::Histories;
 pub struct Runtime {
     pub db: Database,
     pub library: Library,
-    pub cloud: std::sync::Arc<cloud::Cloud>,
+    pub cloud: cloud::Cloud,
     pub assistant: assistant::Assistant,
     pub simplefin: simplefin::SimpleFin,
     pub ibkr: ibkr::Ibkr,
@@ -925,32 +925,17 @@ mod tests {
     fn shared_guests_can_read_but_cannot_create_backups_exports_or_connections() {
         let folder = tempfile::tempdir().unwrap();
         let (runtime, _, _) = imported_budget(folder.path());
-        urbudget_core::gate::install(folder.path(),std::sync::Arc::new(|_,_|true));
+        // Signed in and unlocked.
+        urbudget_core::gate::install(folder.path(), std::sync::Arc::new(|_| urbudget_core::gate::Answer::Open));
         for (i, role) in ["viewer", "editor"].into_iter().enumerate() {
-            runtime.db.store().unwrap().set_resource_access("account","1","grant", i as u64 + 1, role).unwrap();
+            runtime.db.store().unwrap().set_resource_access("me", "grant", i as u64 + 1, role).unwrap();
             assert!(runtime.call("load_budget", json!({})).is_ok());
             for method in ["backup_database", "export_budget", "list_backups", "fresh_start", "simplefin_connect", "restore_budget"] {
                 assert!(runtime.call(method, json!({})).unwrap_err().starts_with("OWNER_REQUIRED"), "{method}");
             }
         }
-        runtime.db.store().unwrap().set_resource_access("account","1","grant", 3, "owner").unwrap();
+        runtime.db.store().unwrap().set_resource_access("me", "grant", 3, "owner").unwrap();
         assert!(runtime.call("export_budget", json!({})).is_ok());
-    }
-
-    #[test]
-    fn shared_search_and_register_handles_expire_with_their_grant() {
-        let folder = tempfile::tempdir().unwrap();
-        let (runtime, token) = budget_with_a_purchase(folder.path());
-        let id = runtime.db.store().unwrap().id().to_owned();
-        urbudget_core::gate::install(folder.path(),std::sync::Arc::new(|_,_|true));
-        runtime.db.store().unwrap().set_resource_access("account","1","grant",1,"editor").unwrap();
-        let context = search_context(&id, &token, "open");
-        let opened = runtime.call("search_open", json!({"contract":urbudget_core::search::contract::CONTRACT_VERSION,
-            "context":context,"expectedToken":token})).unwrap();
-        let register = runtime.call("register_prepare",json!({"expectedToken":token})).unwrap();
-        urbudget_core::gate::install(folder.path(),std::sync::Arc::new(|_,_|false));
-        assert!(runtime.call("search_query",json!({"context":context,"request":{"session":opened["session"],"request":1,"text":"shop"}})).is_err());
-        assert!(runtime.search.register.index(register["handle"].as_str().unwrap()).is_err());
     }
 
     #[test]
@@ -1099,6 +1084,60 @@ mod tests {
         let opened = runtime.call("search_open", json!({"contract":CONTRACT_VERSION,"context":ctx,"budget":practice})).unwrap();
         assert_ne!(opened["budget"], "unavailable");
         assert_eq!(runtime.call("search_registry", json!({"platform":"android"})).unwrap()["contract"], CONTRACT_VERSION);
+    }
+
+    /// What search and the register keep of a budget is no more open than its file is: signing out,
+    /// or being put out of it, ends both without anyone telling them.
+    #[test]
+    fn what_was_prepared_from_a_shared_budget_closes_with_it() {
+        use urbudget_core::gate::Answer;
+        use urbudget_core::search::contract::{SourceState, CONTRACT_VERSION};
+        let folder = tempfile::tempdir().unwrap();
+        let (runtime, token) = budget_with_a_purchase(folder.path());
+        let answer = std::sync::Arc::new(std::sync::Mutex::new(Answer::Open));
+        let given = answer.clone();
+        urbudget_core::gate::install(folder.path(), std::sync::Arc::new(move |_| *given.lock().unwrap()));
+        let ctx = search_context(runtime.db.store().unwrap().id(), &token, "open");
+        let long = std::time::Duration::from_secs(5);
+        let prepare = || runtime.call("register_prepare", json!({})).map(|r| r["handle"].clone());
+        let rows = |handle: &Value| runtime.call("register_query", json!({"handle":handle,"query":{"text":""},"account":"","today":"2026-12-17"}));
+        let opened = runtime.call("search_open", json!({"contract":CONTRACT_VERSION,"context":ctx})).unwrap();
+        let session = opened["session"].as_str().unwrap().to_owned();
+        let asked = std::cell::Cell::new(0);
+        let finds = || {
+            asked.set(asked.get() + 1);
+            runtime.call("search_query", json!({"context":ctx,"request":{"session":session,"request":asked.get(),"text":"shop"}})).unwrap().to_string().contains("transaction:tx")
+        };
+        let refresh = || {
+            runtime.call("search_refresh", json!({"session":session,"context":ctx})).unwrap();
+            runtime.search.wait(&session, long).unwrap()
+        };
+        let shared = |role: &str, revision| runtime.db.store().unwrap().set_resource_access("me", "grant", revision, role).unwrap();
+
+        // A cached private register also changes scope when sharing begins.
+        let private = prepare().unwrap();
+        shared("owner", 1);
+        assert!(rows(&private).is_err());
+        assert_eq!(refresh(), SourceState::Complete);
+        let mine = prepare().unwrap();
+        *answer.lock().unwrap() = Answer::SignIn;
+        assert!(!finds() && rows(&mine).is_err());
+        *answer.lock().unwrap() = Answer::Open;
+
+        shared("editor", 2);
+        for shut in [Answer::SignIn, Answer::Unlock] {
+            assert_eq!(refresh(), SourceState::Complete);
+            let handle = prepare().unwrap();
+            assert!(finds() && rows(&handle).is_ok());
+            *answer.lock().unwrap() = shut;
+            assert!(!finds());
+            assert!(rows(&handle).unwrap_err().starts_with("REGISTER_NO_INDEX"));
+            assert!(prepare().unwrap_err().starts_with("ACCESS_CHANGED"));
+            assert_eq!(runtime.search.wait(&session, long).unwrap(), SourceState::Unavailable);
+            // Open again, what was let go of is read afresh, not found where it was left.
+            *answer.lock().unwrap() = Answer::Open;
+            assert!(!finds() && rows(&handle).is_err());
+        }
     }
 
     #[test]
@@ -1797,18 +1836,13 @@ impl Runtime {
         // Before the library is loaded, which makes one: a folder with none is a new copy.
         let usage = crate::usage::Usage::open(data_dir);
         vault::init(data_dir);
+        // Before any budget is opened: it says who may read one that someone shared.
+        let cloud = cloud::Cloud::new(data_dir);
         let mut library = budgets::Budgets::load(data_dir)?;
         crate::library_api::repair_local_catalog(&mut library)?;
-        let cloud=std::sync::Arc::new(cloud::Cloud::new(data_dir));
-        let session=std::sync::Arc::downgrade(&cloud);
-        urbudget_core::gate::install(data_dir, std::sync::Arc::new(move |account, generation| {
-            session.upgrade().is_some_and(|cloud| cloud.selected_account().as_deref() == Some(account)
-                && cloud.token().is_some() && cloud::v2::read_key(&cloud, account, generation).is_some())
-        }));
-        let library=Library(Mutex::new(library));
-        let store=crate::library_api::open_current(&cloud,&library)?;
+        let store = crate::library_api::open_current(&mut library)?;
         Ok(Self {
-            db: Database::new(store), library,
+            db: Database::new(store), library: Library(Mutex::new(library)),
             cloud, assistant: assistant::Assistant::new(data_dir.to_path_buf()),
             simplefin: simplefin::SimpleFin::new(data_dir), ibkr: ibkr::Ibkr::new(), pending_import: ynab_capture::PendingImport::default(),
             data_dir: data_dir.to_path_buf(),
@@ -1820,35 +1854,14 @@ impl Runtime {
         })
     }
 
-    /// A different process may have locked the account or changed grants.
-    /// Never trust a cached editor just because the financial revision matches.
-    pub fn guard_current(&self) -> Result<(),String> {
-        let id = {
-            let Ok(store)=self.db.store() else {return Ok(())};
-            if !store.is_shared()? {return Ok(())}
-            store.id().to_owned()
-        };
-        if !crate::library_api::can_reopen(&self.cloud,&self.library,&id)? {
-            let mut catalog=self.library.lock();
-            let mut active=self.db.0.lock().unwrap_or_else(|e|e.into_inner());
-            if active.as_ref().is_some_and(|s|s.id()==id) {
-                *active=None;
-                if catalog.current()==id {catalog.clear_current()?;}
-            }
-        }
-        Ok(())
-    }
-
     /// A complete snapshot for native clients. Unlike the desktop IPC light serializer this
     /// carries import metadata as well, for lossless existing-Android JSON migration/export.
     pub fn load(&self) -> Result<Value, String> {
-        self.guard_current()?;
         self.history.snapshot(&self.db, false)
     }
 
     /// `load` for a client that keeps the light copy and lets the store hold the rest.
     pub fn load_light(&self) -> Result<Value, String> {
-        self.guard_current()?;
         self.history.snapshot(&self.db, true)
     }
 
@@ -2020,12 +2033,6 @@ impl Runtime {
 
     async fn route(&self, method: &str, p: Value) -> Result<Value, String> {
         let text = |key: &str| field::<String>(&p, key);
-        if !independent(method) {self.guard_current()?;}
-        match method {
-            "search_open" | "search_refresh" | "register_prepare" => self.search.checked(&self.db, true)?,
-            "search_query" | "search_resolve" | "search_sources" | "register_query" => self.search.checked(&self.db, false)?,
-            _ => {}
-        }
         // Authoring and reading use the store's normal gates. These commands
         // cross the resource boundary or replace the complete shared ledger.
         if matches!(method, "backup_database" | "list_backups" | "restore_backup_file"
@@ -2048,6 +2055,7 @@ impl Runtime {
             }
             "host_events" => value(host::drain()),
             "load_budget" => {
+                crate::cloud::v2::close_unreadable(&self.db, &self.library)?;
                 // The desktop's backup setting from before the store kept one, moved there once.
                 if let (Some(keep), true) = (optional::<usize>(&p, "legacyBackupKeep")?, self.db.is_open()) {
                     self.db.store()?.initialize_backup_retention(keep)?;
@@ -2065,12 +2073,12 @@ impl Runtime {
             // an index per revision, read outside the store's lock and the command queue.
             "register_prepare" => {
                 // The guard ends with this statement: indexing never holds up an edit.
-                let (budget, token) = {
+                let (budget, token, permit) = {
                     let mut store = self.db.store()?;
                     let budget = read_copy(&mut store, &p, "patch")?;
-                    (budget, store.status()?.token)
+                    (budget, store.status()?.token, store.permit()?)
                 };
-                Ok(self.search.register.prepare(&budget, &token))
+                Ok(self.search.register.prepare(&budget, &token, permit))
             }
             "register_query" => self.search.register.query(&p),
             "register_release" => { self.search.register.release(&p); Ok(Value::Null) }
@@ -2215,8 +2223,17 @@ impl Runtime {
             // the open budget as one edit Undo takes back (`Histories::restore`).
             "restore_budget" => self.history.restore(&self.db, &field(&p, "budget")?, &text("expectedToken")?, p["light"] == true),
             "restore_recovery" => self.history.restore_recovery(&self.db, &p),
-            "read_recovery" => value(self.db.store()?.read_recovery()?),
-            "discard_recovery" => { self.db.store()?.discard_recovery()?; Ok(Value::Null) }
+            "read_recovery" => {
+                let mut store = self.db.store()?;
+                store.require_resource_reader()?;
+                value(store.read_recovery()?)
+            }
+            "discard_recovery" => {
+                let store = self.db.store()?;
+                store.require_resource_reader()?;
+                store.discard_recovery()?;
+                Ok(Value::Null)
+            }
             "export_budget" => {
                 // The phones' exports and recovery copies. Compact, or a backup can pass the import
                 // limit in indentation alone, and null once sync has closed the budget.

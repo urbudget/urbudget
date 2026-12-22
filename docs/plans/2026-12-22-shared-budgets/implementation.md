@@ -2,7 +2,7 @@
 
 Local implementation based on the combined tree at `58a3a0c7`. Production, hosted workflows and real accounts were untouched. This document tracks implementation and validation against the [architecture review](README.md) and [delivery plan](stage-4.md). Public invitation controls and phased launch belong to later stages.
 
-See the [Stage 4.5 review](stage-4.5.md) for the ten follow-up fixes, newer measurements and remaining release checks. The results below describe the original stages 2–4 build.
+The [combined Stage 4.5 review](stage-4.5-integration.md) and [protocol rules](architecture.md) supersede the [first Stage 4.5 pass](stage-4.5.md). The results below describe the original stages 2–4 build.
 
 ## What happens on a save
 

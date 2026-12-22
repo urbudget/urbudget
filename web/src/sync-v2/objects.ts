@@ -1,4 +1,4 @@
-import { capture, fanout, release } from "./resources";
+import { capture, endSharing, fanout } from "./resources";
 import { dispatch } from "./live";
 import type { Env } from "../env";
 import { now, randomId } from "../util";
@@ -59,7 +59,7 @@ export async function maintainSyncV2(env: Env) {
         WHERE user_id=$user AND budget_id=$budget AND version=$version AND state='trashed' AND retained_until<=$at
         AND CAST(version AS INTEGER)<CAST($maxCounter AS INTEGER)
         AND (SELECT CAST(catalog_sequence AS INTEGER) FROM sync_accounts_v2 WHERE user_id=$user)<CAST($maxCounter AS INTEGER)`, p),
-      ...(h.key_epoch ? [...release(env.DB,p),...fanout(env.DB,p)] : [statement(env.DB, `UPDATE sync_accounts_v2 SET catalog_sequence=CAST(CAST(catalog_sequence AS INTEGER)+1 AS TEXT) WHERE user_id=$user AND ${applied}`, p),
+      ...(h.key_epoch ? [...endSharing(env.DB,p),...fanout(env.DB,p)] : [statement(env.DB, `UPDATE sync_accounts_v2 SET catalog_sequence=CAST(CAST(catalog_sequence AS INTEGER)+1 AS TEXT) WHERE user_id=$user AND ${applied}`, p),
       statement(env.DB, `UPDATE sync_heads_v2 SET updated_sequence=(SELECT catalog_sequence FROM sync_accounts_v2 WHERE user_id=$user)
         WHERE user_id=$user AND budget_id=$budget AND applied_by=$marker`, p),
       statement(env.DB, `INSERT INTO sync_events_v2(user_id,sequence,epoch,event,created_at)

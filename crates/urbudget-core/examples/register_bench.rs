@@ -25,7 +25,7 @@ fn main() {
 
     let reads = RegisterReads::default();
     let started = Instant::now();
-    let prepared = reads.prepare(&budget, "bench");
+    let prepared = reads.prepare(&budget, "bench", Default::default());
     let prepare_ms = started.elapsed().as_secs_f64() * 1000.0;
     let handle = prepared["handle"].as_str().unwrap().to_owned();
     let reply_bytes = serde_json::to_vec(&prepared).unwrap().len();

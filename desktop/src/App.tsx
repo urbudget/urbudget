@@ -332,6 +332,12 @@ export default function App() {
     sync,
     operation: model.operation,
     token: metadata?.token ?? "",
+    closeUnreadable: async id => {
+      if (await model.closeUnreadable(id)) {
+        setDialog(null);
+        setPlanningEditor(false);
+      }
+    },
     fetchDatabase: model.refreshDatabase,
     canAdoptIncoming: model.canAdoptIncoming,
     budgetId,

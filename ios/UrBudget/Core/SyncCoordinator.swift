@@ -111,6 +111,11 @@ final class SyncCoordinator {
         if let next = try? await store?.service("cloud_status") { status = next }
         if let library = try? await store?.service("library_snapshot") {
             pending = library.rows("entries").contains { $0.flag("pending") }
+            // A lock or sign-out closes the native file outside a sync pass.
+            // Invalidate the screen and its widget copy even with no new report.
+            if let store, store.identity != nil, library.has("activeId"), library["activeId"].isNull {
+                store.reload()
+            }
             // A headless BGTask may have completed before the foreground coordinator started.
             if let store, let report = lastReport, report != consumedReport {
                 consumedReport = report

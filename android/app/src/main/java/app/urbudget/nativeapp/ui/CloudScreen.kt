@@ -191,7 +191,7 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
     val key = syncKey(status, keyInfo)
     val secretKind = syncSecret(status, keyInfo)
     // A guest can set up a device without subscribing to personal sync.
-    val turnOn = key == SyncKey.None && overview?.optJSONObject("sync")?.let { !it.optBoolean("active") && !it.optBoolean("guestSetup") } != true
+    val turnOn = key == SyncKey.None && canSync(overview) != false
     val askKey = key == SyncKey.Unknown && !askingKey
     // The engine keeps a recovery code on this device until it's confirmed saved, so one that was
     // never confirmed (the app closed, the answer was lost) is shown again when this screen opens.
@@ -422,7 +422,7 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
                         overview?.optJSONObject("sync")?.let { standing ->
                             val day = planDay(overview, "endsAt")?.let { stringResource(R.string.cloud_plan_ends, Money.date(it.toString())) }
                                 ?: planDay(overview, "renewsAt")?.let { stringResource(R.string.cloud_plan_renews, Money.date(it.toString())) }
-                            ListRow(stringResource(if (standing.optBoolean("active")) R.string.cloud_subscription_active else R.string.cloud_subscription_needed), subtitle = day, chevron = false, divider = true)
+                            if (standing.optBoolean("active") || canSync(overview) == false) ListRow(stringResource(if (standing.optBoolean("active")) R.string.cloud_subscription_active else R.string.cloud_subscription_needed), subtitle = day, chevron = false, divider = true)
                         }
                         ListRow(stringResource(R.string.cloud_manage_subscription), onClick = { work { billing.manage() } }, divider = true)
                         ListRow(stringResource(R.string.cloud_restore_purchases), onClick = { work { purchaseMessage(billing.restore()) } }, chevron = false, divider = true)

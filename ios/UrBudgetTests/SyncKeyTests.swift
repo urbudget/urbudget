@@ -397,6 +397,11 @@ final class SyncKeyTests: XCTestCase {
         let none = try overview(#"{"active":false}"#, "null")
         XCTAssertTrue(SyncPlan.needsAttention(none))
         XCTAssertTrue(SyncPlan.offered(none))
+        // In a budget someone else shares: it syncs on its owner's plan.
+        let guest = try overview(#"{"active":false,"available":true}"#, "null")
+        XCTAssertFalse(SyncPlan.needsAttention(guest))
+        XCTAssertEqual([guest, none].map { SyncPlan.canSync($0) }, [true, false])
+        XCTAssertNil(SyncPlan.canSync(nil))
         let ending = try overview(#"{"active":true}"#, #"{"provider":"apple","status":"active","renewsAt":null,"endsAt":"2026-12-24T10:00:00.000Z"}"#)
         XCTAssertTrue(SyncPlan.ending(ending))
         XCTAssertTrue(SyncPlan.needsAttention(ending))

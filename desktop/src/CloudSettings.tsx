@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Cloud as CloudIcon, CloudOff, Copy, Lock, Plus, RefreshCw } from "lucide-react";
-import { cloud, type BudgetSync, type Cloud, type Overview, type PairingCode, type SyncDevice, type SyncKeyInfo, type SyncUnlocked } from "./cloud";
+import { canSync, cloud, type BudgetSync, type Cloud, type Overview, type PairingCode, type SyncDevice, type SyncKeyInfo, type SyncUnlocked } from "./cloud";
 import { errorText, formatDate } from "./format";
 import { Modal } from "./forms";
 import { BusyLabel, BusySpinner, Reveal, SlowSpinner, usePageData, useToast } from "./ui";
@@ -80,7 +80,7 @@ function DeleteAccount({ cloud: state, owned }: { cloud: Cloud; owned?: string }
         <button className="secondary" disabled={busy} onClick={() => setOpen(false)}>{t("Cancel")}</button>
         <button className="danger" disabled={busy || !email || confirm.trim().toLowerCase() !== email.toLowerCase()} onClick={async () => {
           setBusy(true); setError("");
-          try { state.setStatus(await cloud.deleteAccount(confirm, owned)); setOpen(false); }
+          try { state.setStatus(await cloud.deleteAccount(confirm, owned)); await state.refresh(); setOpen(false); }
           catch (e) { setError(errorText(e)); }
           finally { setBusy(false); }
         }}><BusyLabel busy={busy} idle={t("Delete account and cloud data")} working={t("Deleting…")} /></button>
@@ -667,10 +667,10 @@ export function SyncSettings({
   }, [email, unsaved]);
 
   const report = status?.sync.last ?? null;
-  const subscribed = overview?.sync.active ?? report?.state === "ok";
+  const syncs = canSync(overview) ?? report?.state === "ok";
   /** Where the page is: signed out, the account couldn't be read, still reading it, no plan,
    *  sync off or locked on this computer, or sync on. */
-  const phase = !email ? "out" : overviewError && !overview ? "error" : !overview && !report ? "loading" : !subscribed && !overview?.sync.guestSetup ? "plan" : !status?.sync.unlocked ? "locked" : "on";
+  const phase = !email ? "out" : overviewError && !overview ? "error" : !overview && !report ? "loading" : !syncs ? "plan" : !status?.sync.unlocked ? "locked" : "on";
   const on = phase === "on";
   // The list is asked for while sync is on here, and again after a device is added; kept per
   // account, so the panel opens on it. The devices that sync with the account, this computer
@@ -865,6 +865,7 @@ export function SyncSettings({
                     label: t("Sign out"),
                     action: async () => {
                       state.setStatus(await cloud.signOut());
+                      await state.refresh();
                     },
                   })
                 }
@@ -882,7 +883,7 @@ export function SyncSettings({
       </section>
 
       {/* The plan takes room only when there's something to do or to know about it. */}
-      {(phase === "plan" || (!subscribed && overview?.sync.guestSetup)) ? (
+      {phase === "plan" ? (
         <section className="panel" data-search-anchor="settings.billing">
           <h2>{tc("subscription", "Plan")}</h2>
           <div className="plan-offer">
@@ -1043,7 +1044,7 @@ export function SyncSettings({
               </>
             )}
             <p className="sync-footer">
-              {subscribed && plan?.renewsAt && !plan.endsAt && plan.status !== "past_due" && (
+              {syncs && plan?.renewsAt && !plan.endsAt && plan.status !== "past_due" && (
                 <span>{t("Renews on {date}.", { date: formatDate(plan.renewsAt.slice(0, 10)) })}</span>
               )}
               <button className="link-button" onClick={manageAccount}>

@@ -1,12 +1,14 @@
 # Stage 4.5 shared-budget review
 
+**Historical review.** Use the [integrated protocol and current checks](stage-4.5-integration.md) for Stage 5. The code links and results below refer to the original branch at `a62f74b4`, before the two implementations were combined.
+
 Local commit `bae176d3` covers the ten reported failures. Keep public invitations and production rollout closed. Stage 5 needs a single invitation and device-verification flow across every host.
 
 ## What changed
 
 | Reported failure | Where the rule lives | Local check |
 | --- | --- | --- |
-| Server records alone could release a key | [Approval](../../../crates/urbudget-services/src/cloud/v2/sharing/approval.rs) binds the budget UID, account, local alias, grant, owner identity and each verified recipient key. Every new set of envelopes goes through that check, including restore. | A synthetic roster with an unknown accepted editor reaches validation both before promotion and after it. The owner reports attention and sends no prepare request. Unit tests vary the grant, UID lookup, account and key. |
+| Server records alone could release a key | The former `approval.rs` module binds the budget UID, account, local alias, grant, owner identity and each verified recipient key. Every new set of envelopes goes through that check, including restore. | A synthetic roster with an unknown accepted editor reaches validation both before promotion and after it. The owner reports attention and sends no prepare request. Unit tests vary the grant, UID lookup, account and key. |
 | Month notes disappeared | [Field classification](../../../crates/urbudget-core/src/audience.rs) treats month notes as ledger content and keys month records by month. | An editor changes the note, the owner restarts, and all three accounts see the edit. |
 | Sharing erased personal information | The local budget and its sync base retain personal fields. Checkpoints and changes use the same classification. [Download](../../../crates/urbudget-services/src/cloud/v2/read.rs) can also join a sealed local archive to a fresh copy. | SMS import IDs, connection IDs, source metadata, raw payees and assistant notes stay private. Matching identifiers and loan history remain part of the ledger. A nested credential stays local when the loan amount changes and records move. Removing a download and fetching it again preserves the owner's link and import IDs. |
 | Restart or a stale window could bypass permissions | [The file gate](../../../crates/urbudget-core/src/gate.rs) requires a live host, matching account and key generation. SQLite enforces the role. Startup, direct exports and cached searches also check access. | Missing account file, missing debug vault, viewer edits, stale editor handles, cached search and register handles, guest backup and export attempts, withdrawal and rejoin. |

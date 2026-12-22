@@ -9,6 +9,7 @@
 use super::matcher::{Matches, RegisterIndex};
 use super::query::{Query, ResolvedQuery};
 use crate::domain::Budget;
+use crate::gate::Permit;
 use serde_json::{json, Map, Value};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, Weak};
@@ -26,7 +27,7 @@ pub struct RegisterReads {
 #[derive(Default)]
 struct Open {
     next: u64,
-    indexes: VecDeque<(String, Arc<RegisterIndex>)>,
+    indexes: VecDeque<(String, Arc<RegisterIndex>, Permit)>,
 }
 
 impl RegisterReads {
@@ -45,8 +46,8 @@ impl RegisterReads {
 
     /// Indexes `budget` (read at `revision`, the store's token) and keeps it under a new handle;
     /// the oldest goes once more than [`KEEP`] are open. The reply's `ids` and `schedules` are
-    /// what every query's bitsets are over.
-    pub fn prepare(&self, budget: &Budget, revision: &str) -> Value {
+    /// what every query's bitsets are over. `permit` is the budget file's (`Store::permit`).
+    pub fn prepare(&self, budget: &Budget, revision: &str, permit: Permit) -> Value {
         let index = self.share(Arc::new(RegisterIndex::prepare(budget)));
         let reply = json!({
             "revision": revision,
@@ -58,7 +59,7 @@ impl RegisterReads {
             let mut open = self.open.lock().unwrap_or_else(|e| e.into_inner());
             open.next += 1;
             let handle = format!("register-{}", open.next);
-            open.indexes.push_back((handle.clone(), index));
+            open.indexes.push_back((handle.clone(), index, permit));
             while open.indexes.len() > KEEP {
                 open.indexes.pop_front();
             }
@@ -69,11 +70,13 @@ impl RegisterReads {
         reply
     }
 
-    /// The index behind `handle`, marked as the most recently used.
+    /// The index behind `handle`, marked as the most recently used. One whose budget can't be read
+    /// here any more is dropped: preparing again says why.
     pub fn index(&self, handle: &str) -> Result<Arc<RegisterIndex>, String> {
         let mut open = self.open.lock().unwrap_or_else(|e| e.into_inner());
-        let at = open.indexes.iter().position(|(h, _)| h == handle).ok_or_else(|| format!("REGISTER_NO_INDEX: {handle}"))?;
+        let at = open.indexes.iter().position(|(h, ..)| h == handle).ok_or_else(|| format!("REGISTER_NO_INDEX: {handle}"))?;
         let entry = open.indexes.remove(at).expect("found");
+        if entry.2.check().is_err() { return Err(format!("REGISTER_NO_INDEX: {handle}")) }
         let index = entry.1.clone();
         open.indexes.push_back(entry);
         Ok(index)
@@ -95,15 +98,12 @@ impl RegisterReads {
 
     /// `register_release`: `{handle}`, or `{all: true}` when the budget closes, the app locks or
     /// the profile changes.
-    pub fn invalidate(&self) {
-        self.open.lock().unwrap_or_else(|e| e.into_inner()).indexes.clear();
-    }
     pub fn release(&self, params: &Value) {
         let mut open = self.open.lock().unwrap_or_else(|e| e.into_inner());
         if params.get("all").and_then(Value::as_bool) == Some(true) {
             open.indexes.clear();
         } else if let Some(handle) = params.get("handle").and_then(Value::as_str) {
-            open.indexes.retain(|(h, _)| h != handle);
+            open.indexes.retain(|(h, ..)| h != handle);
         }
     }
 
@@ -141,7 +141,7 @@ mod tests {
     #[test]
     fn prepare_query_and_release() {
         let reads = RegisterReads::default();
-        let prepared = reads.prepare(&sample(), "token-1");
+        let prepared = reads.prepare(&sample(), "token-1", Permit::default());
         assert_eq!(prepared["ids"], json!(["other", "small", "mixed", "credit", "legs", "dinner", "hotel", "payback"]));
         assert_eq!(prepared["schedules"], json!(["electric"]));
         let handle = prepared["handle"].as_str().unwrap().to_owned();
@@ -162,12 +162,12 @@ mod tests {
     fn the_oldest_index_goes_first() {
         let reads = RegisterReads::default();
         let b = sample();
-        let handles: Vec<String> = (0..KEEP + 1).map(|n| reads.prepare(&b, &format!("t{n}"))["handle"].as_str().unwrap().to_owned()).collect();
+        let handles: Vec<String> = (0..KEEP + 1).map(|n| reads.prepare(&b, &format!("t{n}"), Permit::default())["handle"].as_str().unwrap().to_owned()).collect();
         assert_eq!(reads.open_handles(), KEEP);
         assert!(reads.index(&handles[0]).is_err());
         // Using one keeps it: the next prepare drops the least recently used instead.
         reads.index(&handles[1]).unwrap();
-        reads.prepare(&b, "t9");
+        reads.prepare(&b, "t9", Permit::default());
         assert!(reads.index(&handles[1]).is_ok());
         assert!(reads.index(&handles[2]).is_err());
         reads.release(&json!({"all": true}));

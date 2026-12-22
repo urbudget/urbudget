@@ -1,5 +1,6 @@
+import { ownedShares } from "./resources";
 import { isEffects } from "./protocol";
-import { ownedShares, leaveAll, address, authorize, published, addressed, capture, fanout, rekey, release } from "./resources";
+import { depart, address, authorize, published, addressed, capture, endSharing, fanout, rekey } from "./resources";
 import { dispatch } from "./live";
 import type { Env } from "../env";
 import { reclaimObjects } from "./objects";
@@ -229,10 +230,8 @@ function receiptSql(applied: string) {
       'edits',json(CASE WHEN s.decision='ok' AND ${applied} THEN
         (SELECT json_group_array(json_object('id',e.value,'ordinal',e.key)) FROM json_each(s.manifest,'$.editIds') e)
         ELSE '[]' END),
-      'acceptedVersion',CASE WHEN s.decision='ok' AND ${applied} THEN
-        CASE WHEN json_type(s.manifest,'$.resource')='object'
-        THEN CAST(CAST(json_extract(s.manifest,'$.expectedVersion') AS INTEGER)+1 AS TEXT)
-        ELSE (SELECT version FROM sync_heads_v2 WHERE user_id=$user AND budget_id=$budget) END END,
+      'acceptedVersion',CASE WHEN s.decision='ok' AND ${applied}
+        THEN CAST(CAST(json_extract(s.manifest,'$.expectedVersion') AS INTEGER)+1 AS TEXT) END,
       'budget',json((SELECT ${headJson()} FROM sync_heads_v2 h JOIN sync_budget_identities i USING(user_id,budget_id)
         WHERE h.user_id=$user AND h.budget_id=$budget AND i.key_epoch=0 AND json_type(s.manifest,'$.resource') IS NULL)))
       FROM sync_staging_v2 s JOIN sync_accounts_v2 a ON a.user_id=s.user_id WHERE s.user_id=$user AND s.installation_id=$id)
@@ -307,7 +306,9 @@ function budgetWrites(db: D1Database, m: Manifest, p: Params) {
     statement(db,`UPDATE sync_heads_v2 SET version=CAST(CAST(version AS INTEGER)+1 AS TEXT),applied_by=$claim,updated_at=$at,
       ${changedColumns(m,object)} WHERE ${addressed} AND version=$version AND incarnation=$incarnation AND ${readyClaim}`,p),
     statement(db,`UPDATE sync_objects_v2 SET state='adopted',user_id=$owner,expires_at=NULL WHERE object_key=${object} AND ${published}`,p),
-    ...(m.resource.wraps ? rekey(db,p) : m.kind==="purge" ? release(db,p) : []),
+    ...(m.resource.wraps ? rekey(db,p) : m.kind==="purge" ? endSharing(db,p) : []),
+    // A budget in the Trash isn't handed to anyone.
+    ...(m.kind==="trash" ? [statement(db,"UPDATE sync_budget_identities SET successor=NULL,consent=0 WHERE budget_uid=$uid AND claim=$claim",p)] : []),
     ...fanout(db,p),
   ];
   if (m.kind === "create") statements.push(statement(db, `INSERT INTO sync_heads_v2(user_id,budget_id,incarnation,version,key_generation,state,object_key,payload,size,updated_sequence,updated_at,device,applied_by)
@@ -354,7 +355,7 @@ function controlWrites(db: D1Database, m: Manifest, p: Params) {
       catalog_epoch=$nextEpoch,catalog_sequence='1',min_cursor='0',updated_at=$at,applied_by=$marker,legacy_cleanup=1
       WHERE user_id=$user AND ${readyClaim}`, p));
     if (m.kind === "keyReset") {
-      statements.push(...leaveAll(db,p,`${readyClaim} AND ${appliedAccount}`),
+      statements.push(...depart(db,p,`${readyClaim} AND ${appliedAccount}`),
         statement(db,`DELETE FROM sync_sharing_keys WHERE user_id=$user AND ${readyClaim} AND ${appliedAccount}`,p));
       statements.push(statement(db, `DELETE FROM sync_heads_v2 WHERE user_id=$user AND ${readyClaim} AND ${appliedAccount}`, p));
       // Other reserved slots get a terminal receipt rather than being stranded by

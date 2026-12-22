@@ -315,7 +315,7 @@ struct AccountSyncView: View {
                 }
                 .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
                 .listRowSeparator(.hidden)
-                .disabled(looksBusy || (overview?["sync"]["active"] == JSON.bool(false) && overview?["sync"]["guestSetup"] != JSON.bool(true)))
+                .disabled(looksBusy || SyncPlan.canSync(overview) == false)
             case .asking:
                 if let keyInfoError {
                     FormErrorView(message: keyInfoError)

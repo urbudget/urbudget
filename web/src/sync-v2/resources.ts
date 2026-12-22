@@ -4,20 +4,38 @@ import type { Env } from "../env";
 import { now, randomId, ApiError } from "../util";
 import { dispatch } from "./live";
 import { validId } from "./protocol";
+// Exact set shown to the signed-in owner, including every membership revision.
+// A stale confirmation cannot close a newly shared or transferred budget.
+export const ownedShares = `(SELECT json_group_array(json_array(budget_uid,roster,key_epoch))
+  FROM (SELECT budget_uid,roster,key_epoch FROM sync_budget_identities
+    WHERE user_id=$user AND key_epoch>0 ORDER BY budget_uid))`;
+export async function closure(db:D1Database,user:string) {
+  const value = await statement(db,`SELECT ${ownedShares} AS owned`,{user}).first<string>("owned");
+  return value && value !== "[]" ? value : undefined;
+}
+
 type Params = Record<string, string | number | null>;
 
 export const validSession = `EXISTS(SELECT 1 FROM sessions WHERE id=$session AND user_id=$user AND expires_at>$at)
  AND EXISTS(SELECT 1 FROM sync_installations_v2 WHERE user_id=$user AND installation_id=$id AND status='active' AND cut_off=0)`;
+// What a client may be told of. One that knows shared budgets ($capable) needs its envelope. One
+// from before them sees a budget it shares as an ordinary one, whose content it is refused
+// (`needsUpdate`), and nothing of the budgets others share with it.
 export const readable = `sync_heads_v2 h JOIN sync_access r ON h.user_id=r.owner_id AND h.budget_id=r.storage_id
  AND r.status='active' AND (r.role='owner' OR h.state='active')
  AND (r.key_epoch=0 OR CASE WHEN $capable=1 THEN r.sealed IS NOT NULL AND ${validSession} ELSE r.role='owner' END)`;
+export const needsUpdate = "r.key_epoch>0 AND $capable=0";
+const introductions = `(SELECT json_group_array(json_object('epoch',epoch,'ownerKey',owner_key,'sealed',sealed)) FROM
+ (SELECT * FROM sync_introductions n WHERE n.budget_uid=r.budget_uid AND n.grant_id=r.grant_id ORDER BY n.epoch))`;
+export const personalStamp = (user = "r.user_id", uid = "r.budget_uid") =>
+  `(SELECT COALESCE(MAX(version),0) FROM sync_personal WHERE user_id=${user} AND budget_uid=${uid})`;
 export function visibleHead() {
   return `CASE WHEN r.key_epoch=0 OR $capable=0 THEN ${headJson()} ELSE json_set(${headJson()},
     '$.budgetId',r.alias,'$.keyGeneration',r.generation,'$.device','',
     '$.updatedSequence','0','$.legacy',NULL,
     '$.access',json_object('grant',r.grant_id,'role',r.role,'writeRevision',r.write_revision,
     'epoch',r.key_epoch,'roster',r.roster,'rotating',r.rotating,'sealed',r.sealed,
-    'ownerKey',r.owner_key,'ownerPublic',r.owner_public,'keyId',r.key_id)) END`;
+    'ownerKey',r.owner_key,'keyId',r.key_id,'personal',${personalStamp()},'introductions',json(${introductions}))) END`;
 }
 export async function address(env: Env, m: Manifest, session?: string): Promise<Params> {
   const r = m.resource;
@@ -37,42 +55,35 @@ export async function address(env: Env, m: Manifest, session?: string): Promise<
     write: r.writeRevision,
     keyEpoch: r.epoch,
     wraps: JSON.stringify(r.wraps ?? []),
+    successor: r.successor ?? null,
     session: session ?? "",
     sharing: env.SYNC_SHARING_ENABLED === "1" ? 1 : 0,
     admissions: env.SYNC_ADMISSIONS_ENABLED === "1" ? 1 : 0,
   };
 }
-// Evaluate exactly the same work predicate at bootstrap and on the roster
-// listing. Only owners with a readable copy can repair an absent guest wrap.
-export const needsMaintenance = `CASE WHEN i.consent=1 THEN i.successor=r.grant_id
-  ELSE r.role='owner' AND (i.rotating=1 OR EXISTS(
-    SELECT 1 FROM sync_members m WHERE m.budget_uid=i.budget_uid AND
-     (m.status='accepted' OR (m.status='active' AND NOT EXISTS(
-        SELECT 1 FROM sync_envelopes e WHERE e.budget_uid=m.budget_uid AND e.grant_id=m.grant_id AND e.epoch=i.key_epoch))))) END`;
+// Work only one of the owner's devices can do: a key change after someone left, a hand-over the
+// other side agreed to, or a member who has no key yet. A hint: the device checks its own record.
+export const needsMaintenance = `(r.role='owner' AND (i.rotating=1 OR i.consent=1 OR EXISTS(
+    SELECT 1 FROM sync_members m WHERE m.budget_uid=i.budget_uid AND NOT EXISTS(
+      SELECT 1 FROM sync_envelopes e WHERE e.budget_uid=m.budget_uid AND e.grant_id=m.grant_id AND e.epoch=i.key_epoch))))`;
 export const addressed = "user_id=$owner AND budget_id=$address";
 export const published = `EXISTS(SELECT 1 FROM sync_heads_v2 JOIN sync_budget_identities USING(user_id,budget_id) WHERE budget_uid=$uid AND applied_by=$claim)`;
 export const owned = "budget_uid=$uid AND claim=$claim";
-const audience = `SELECT * FROM sync_access WHERE budget_uid=$uid AND status IN ('active','accepted')
- AND (status='active' OR NOT EXISTS(SELECT 1 FROM sync_budget_identities WHERE budget_uid=$uid AND rotating=1))
- AND (role<>'owner' OR NOT EXISTS(SELECT 1 FROM sync_budget_identities WHERE budget_uid=$uid AND consent=1))`;
+const heir = "(SELECT user_id FROM sync_members WHERE budget_uid=$uid AND grant_id=$successor)";
 export function authorize(m: Manifest) {
   const transition = !!m.resource?.wraps;
+  const handover = !!m.resource?.successor;
   const write = !transition && m.kind === "update";
+  // Whoever pays for the budget once this lands.
+  const sponsor = handover ? heir : "$owner";
   return ` WHEN NOT (${validSession}) THEN 'access_changed'
     WHEN NOT EXISTS(SELECT 1 FROM sync_access r WHERE r.user_id=$user AND r.budget_uid=$uid AND r.alias=$budget
       AND r.owner_id=$owner AND r.storage_id=$address AND r.grant_id=$grant AND r.write_revision=$write
-      AND r.status='active' AND r.key_id IS NOT NULL AND (r.key_epoch=0 OR r.sealed IS NOT NULL) AND ${
-        transition
-          ? `EXISTS(SELECT 1 FROM sync_budget_identities i WHERE i.budget_uid=$uid AND
-          ((i.consent=0 AND r.role='owner') OR (i.consent=1 AND i.successor=$grant AND $kind='update' AND ${entitlement}
-            AND (SELECT COALESCE(SUM(size),0) FROM sync_heads_v2 WHERE user_id=$user)+$bytes<=$maxBytes
-            AND (SELECT COUNT(*) FROM sync_heads_v2 WHERE user_id=$user AND state='active')<$maxBudgets)))`
-          : write
-            ? "r.role IN ('editor','owner')"
-            : "r.role='owner'"
-      }
+      AND r.status='active' ${m.payload ? "AND r.key_id IS NOT NULL AND (r.key_epoch=0 OR r.sealed IS NOT NULL)" : ""}
+      AND ${write ? "r.role IN ('editor','owner')" : "r.role='owner'"}
       AND r.key_epoch=$keyEpoch AND r.roster=$roster
       AND NOT EXISTS(SELECT 1 FROM account_deletions WHERE user_id=r.owner_id)) THEN 'access_changed'
+    ${transition ? `WHEN NOT EXISTS(SELECT 1 FROM sync_budget_identities WHERE budget_uid=$uid AND $successor IS CASE WHEN consent=1 THEN successor END) THEN 'access_changed'` : ""}
     WHEN NOT EXISTS(SELECT 1 FROM sync_heads_v2 WHERE ${addressed} AND incarnation=$incarnation AND version=$version
        AND state='${m.kind === "restore" || m.kind === "purge" ? "trashed" : "active"}' AND CAST(version AS INTEGER)<CAST($maxCounter AS INTEGER)
        AND json_extract(payload,'$.context.writer') IN ('effects-1','effects-base-1')) THEN 'conflict'
@@ -80,21 +91,24 @@ export function authorize(m: Manifest) {
     ${
       transition
         ? `WHEN $keyEpoch=0 AND $sharing=0 THEN 'activation_disabled'
-      WHEN EXISTS(SELECT 1 FROM sync_members WHERE budget_uid=$uid AND status='accepted') AND $admissions=0 AND NOT EXISTS(SELECT 1 FROM sync_budget_identities WHERE budget_uid=$uid AND rotating=1) THEN 'activation_disabled'
-      WHEN (SELECT COUNT(*) FROM (${audience}))<>json_array_length($wraps) OR EXISTS(
-        SELECT 1 FROM (${audience}) r WHERE NOT EXISTS(SELECT 1 FROM json_each($wraps) e
-          WHERE json_extract(e.value,'$.grant')=r.grant_id AND json_extract(e.value,'$.keyId')=r.key_id)
-          OR EXISTS(SELECT 1 FROM account_deletions WHERE user_id=r.user_id)) THEN 'invalid_envelopes'`
+      WHEN $admissions=0 AND EXISTS(SELECT 1 FROM sync_members m JOIN json_each($wraps) e ON json_extract(e.value,'$.grant')=m.grant_id
+        WHERE m.budget_uid=$uid AND m.status='accepted') THEN 'activation_disabled'
+      WHEN EXISTS(SELECT 1 FROM json_each($wraps) e WHERE NOT EXISTS(SELECT 1 FROM sync_access r WHERE r.budget_uid=$uid
+          AND r.grant_id=json_extract(e.value,'$.grant') AND r.key_id=json_extract(e.value,'$.keyId')
+          ${handover ? "AND r.role<>'owner'" : ""} AND NOT EXISTS(SELECT 1 FROM account_deletions WHERE user_id=r.user_id)))
+        OR NOT EXISTS(SELECT 1 FROM json_each($wraps) e WHERE json_extract(e.value,'$.grant')=${handover ? "$successor" : "$grant"})
+        THEN 'invalid_envelopes'`
         : write
           ? `WHEN EXISTS(SELECT 1 FROM sync_budget_identities WHERE budget_uid=$uid AND rotating=1) THEN 'rotation_required'`
           : ""
     }
     ${
       m.payload
-        ? `WHEN NOT ${entitlement.replaceAll("$user", "$owner")}
-      ${transition ? "AND NOT EXISTS(SELECT 1 FROM sync_budget_identities WHERE budget_uid=$uid AND ((rotating=1 AND key_epoch>0) OR consent=1))" : ""} THEN 'subscription_required'
-      WHEN ${transition ? "NOT EXISTS(SELECT 1 FROM sync_budget_identities WHERE budget_uid=$uid AND consent=1) AND " : ""}(SELECT COALESCE(SUM(size),0) FROM sync_heads_v2 WHERE user_id=$owner)
-      - ${m.payload.context.writer === "effects-1" ? "0" : "(SELECT size FROM sync_heads_v2 WHERE user_id=$owner AND budget_id=$address)"}+$bytes>$maxBytes THEN 'quota'`
+        ? `WHEN NOT ${entitlement.replaceAll("$user", sponsor)}
+      ${transition && !handover ? "AND NOT EXISTS(SELECT 1 FROM sync_budget_identities WHERE budget_uid=$uid AND rotating=1 AND key_epoch>0)" : ""} THEN 'subscription_required'
+      WHEN (SELECT COALESCE(SUM(size),0) FROM sync_heads_v2 WHERE user_id=${sponsor})
+      - ${m.payload.context.writer === "effects-1" || handover ? "0" : "(SELECT size FROM sync_heads_v2 WHERE user_id=$owner AND budget_id=$address)"}+$bytes>$maxBytes THEN 'quota'
+      ${handover ? `WHEN (SELECT COUNT(*) FROM sync_heads_v2 WHERE user_id=${heir} AND state='active')>=$maxBudgets THEN 'too_many_budgets'` : ""}`
         : ""
     }`;
 }
@@ -109,9 +123,10 @@ export function capture(db: D1Database, p: Params) {
     p,
   );
 }
-export function fanout(db: D1Database, p: Params) {
+/** One event for every captured recipient. It names the recipient's own alias and nothing else; a
+ * recipient captured without one is told to look at everything again. */
+export function announce(db: D1Database, p: Params) {
   return [
-    capture(db, p),
     statement(
       db,
       `UPDATE sync_accounts_v2 SET catalog_sequence=CAST(CAST(catalog_sequence AS INTEGER)+1 AS TEXT),updated_at=$at
@@ -121,38 +136,84 @@ export function fanout(db: D1Database, p: Params) {
     statement(
       db,
       `INSERT INTO sync_events_v2(user_id,sequence,epoch,event,created_at)
-      SELECT t.user_id,a.catalog_sequence,a.catalog_epoch,json_object('type','access','budgetId',t.alias),$at
+      SELECT t.user_id,a.catalog_sequence,a.catalog_epoch,CASE WHEN t.alias='' THEN json_object('type','refresh')
+        ELSE json_object('type','access','budgetId',t.alias) END,$at
       FROM sync_delivery_targets t JOIN sync_accounts_v2 a USING(user_id) WHERE t.claim=$claim
       RETURNING user_id AS live_recipient,epoch AS live_epoch,sequence AS live_sequence`,
       p,
     ),
     statement(db, "DELETE FROM sync_delivery_targets WHERE claim=$claim", p),
+  ];
+}
+export function fanout(db: D1Database, p: Params) {
+  return [
+    capture(db, p),
+    ...announce(db, p),
     statement(db, "UPDATE sync_budget_identities SET claim=NULL WHERE budget_uid=$uid AND claim=$claim", p),
   ];
 }
-export function release(db: D1Database, p: Params) {
+
+/** The one way a budget stops being shared: everyone else's access, keys and invitations go, and
+ * every account's own record of it. Needs no key. The caller has claimed the budgets it means,
+ * and captured who hears of it. */
+export function endSharing(db: D1Database, p: Params) {
+  const mine = "budget_uid IN (SELECT budget_uid FROM sync_budget_identities WHERE claim=$claim AND user_id=$user)";
   return [
-    statement(
-      db,
-      `DELETE FROM sync_members WHERE budget_uid=$uid AND EXISTS(SELECT 1 FROM sync_budget_identities WHERE ${owned})`,
-      p,
+    ...["sync_members", "sync_invitations", "sync_envelopes", "sync_introductions", "sync_personal"].map((table) =>
+      statement(db, `DELETE FROM ${table} WHERE ${mine}`, p),
     ),
     statement(
       db,
-      `DELETE FROM sync_envelopes WHERE budget_uid=$uid AND EXISTS(SELECT 1 FROM sync_budget_identities WHERE ${owned})`,
-      p,
-    ),
-    statement(
-      db,
-      `UPDATE sync_budget_identities SET key_epoch=0,rotating=0,roster=roster+1,successor=NULL,consent=0 WHERE ${owned}`,
+      `UPDATE sync_budget_identities SET key_epoch=0,rotating=0,roster=roster+1,successor=NULL,consent=0
+      WHERE claim=$claim AND user_id=$user`,
       p,
     ),
   ];
 }
+/** One member's access, key and own record. */
+function dismiss(db: D1Database, p: Params, who: string, where: string) {
+  const grants = `(SELECT grant_id FROM sync_members WHERE ${who} AND ${where})`;
+  return [
+    statement(
+      db,
+      `DELETE FROM sync_personal WHERE (user_id,budget_uid) IN (SELECT user_id,budget_uid FROM sync_members WHERE ${who} AND ${where})`,
+      p,
+    ),
+    statement(db, `DELETE FROM sync_envelopes WHERE grant_id IN ${grants}`, p),
+    statement(db, `DELETE FROM sync_introductions WHERE grant_id IN ${grants}`, p),
+    statement(db, `DELETE FROM sync_members WHERE ${who} AND ${where}`, p),
+  ];
+}
+/** An account leaves everything it shares, under the transaction that destroys its credentials: a
+ * reset or a deletion. What it owns ends; what it was a member of is told to change its key. */
+export function depart(db: D1Database, p: Params, allowed: string) {
+  const claimed = "budget_uid IN (SELECT budget_uid FROM sync_budget_identities WHERE claim=$claim)";
+  const member = `EXISTS(SELECT 1 FROM sync_members m WHERE m.budget_uid=i.budget_uid AND m.user_id=$user`;
+  return [
+    statement(
+      db,
+      `UPDATE sync_budget_identities AS i SET claim=$claim,roster=roster+1,successor=NULL,consent=0,
+      rotating=MAX(rotating,${member} AND m.status='active'))
+      WHERE (${member}) OR (i.user_id=$user AND i.key_epoch>0)) AND ${allowed}`,
+      p,
+    ),
+    statement(
+      db,
+      `INSERT INTO sync_delivery_targets SELECT DISTINCT $claim,r.user_id,'' FROM sync_readers r
+      JOIN sync_budget_identities i USING(budget_uid) WHERE i.claim=$claim AND r.status='active' AND r.user_id<>$user`,
+      p,
+    ),
+    ...dismiss(db, p, "user_id=$user", claimed),
+    ...endSharing(db, p),
+    ...announce(db, p),
+    statement(db, "UPDATE sync_budget_identities SET claim=NULL WHERE claim=$claim", p),
+  ];
+}
+
+/** Installs a new key: its envelopes, the members who now have one, and on a hand-over the new owner. */
 export function rekey(db: D1Database, p: Params) {
   const applied = `EXISTS(SELECT 1 FROM sync_budget_identities WHERE ${owned})`;
-  const transfer = `EXISTS(SELECT 1 FROM sync_budget_identities WHERE ${owned} AND consent=1 AND successor=$grant)`;
-  return [
+  const steps = [
     statement(db, `DELETE FROM sync_envelopes WHERE budget_uid=$uid AND ${applied}`, p),
     statement(
       db,
@@ -166,53 +227,85 @@ export function rekey(db: D1Database, p: Params) {
       AND grant_id IN (SELECT grant_id FROM sync_envelopes WHERE budget_uid=$uid)`,
       p,
     ),
-    // Promotion closes the old catalog prefix and strips historical replies.
-    statement(
-      db,
-      `UPDATE sync_accounts_v2 SET min_cursor=catalog_sequence WHERE user_id=$owner AND $keyEpoch=0 AND ${applied}`,
-      p,
-    ),
-    // Prior personal receipts stay with the original installation. December
-    // readers still require budget.version to settle a lost acknowledgment.
-    // Shared receipts omit the head from creation, even after a rotation.
-    // The successor supplied a fresh checkpoint and authenticated envelopes.
-    // The old chain has already been compacted by this transaction.
-    statement(db, `DELETE FROM sync_conversion_backups WHERE ${addressed} AND ${transfer}`, p),
-    statement(db, `DELETE FROM sync_members WHERE budget_uid=$uid AND grant_id=$grant AND ${transfer}`, p),
-    statement(
-      db,
-      `UPDATE sync_objects_v2 SET user_id=$user WHERE object_key IN
-      (SELECT object_key FROM sync_heads_v2 WHERE ${addressed}) AND ${transfer}`,
-      p,
-    ),
-    statement(
-      db,
-      `UPDATE sync_heads_v2 SET user_id=$user,budget_id=$budget,key_generation=$generation,legacy=NULL
-      WHERE ${addressed} AND ${transfer}`,
-      p,
-    ),
-    statement(
-      db,
-      `UPDATE sync_budget_identities SET user_id=$user,budget_id=$budget,owner_grant=$grant,successor=NULL,consent=0
-      WHERE ${owned} AND consent=1`,
-      p,
-    ),
+  ];
+  if (p.successor !== null)
+    steps.push(
+      statement(
+        db,
+        `INSERT INTO sync_introductions SELECT $uid,json_extract(value,'$.grant'),$keyEpoch+1,
+        (SELECT key_id FROM sync_sharing_keys WHERE user_id=$user),json_extract(value,'$.sealed') FROM json_each($wraps) WHERE ${applied}`,
+        p,
+      ),
+      // The checkpoint is fresh, so nothing before it has to move with the budget.
+      statement(db, `DELETE FROM sync_conversion_backups WHERE ${addressed} AND ${applied}`, p),
+      statement(
+        db,
+        `UPDATE sync_objects_v2 SET user_id=${heir} WHERE object_key IN
+        (SELECT object_key FROM sync_heads_v2 WHERE ${addressed}) AND ${applied}`,
+        p,
+      ),
+      statement(
+        db,
+        `UPDATE sync_heads_v2 SET key_generation=(SELECT key_generation FROM sync_accounts_v2 WHERE user_id=${heir}),
+        legacy=NULL,user_id=${heir},budget_id='grant_'||$successor WHERE ${addressed} AND ${applied}`,
+        p,
+      ),
+      statement(db, `DELETE FROM sync_personal WHERE budget_uid=$uid AND user_id=$owner AND ${applied}`, p),
+      // An invitation names the owner who made it.
+      statement(db, `DELETE FROM sync_invitations WHERE budget_uid=$uid AND ${applied}`, p),
+      // The new owner stops being a member before the budget is theirs: nobody is ever both.
+      statement(db, `UPDATE sync_budget_identities SET successor=${heir} WHERE ${owned}`, p),
+      statement(db, `DELETE FROM sync_members WHERE budget_uid=$uid AND grant_id=$successor AND ${applied}`, p),
+      statement(
+        db,
+        `UPDATE sync_budget_identities SET user_id=successor,budget_id='grant_'||$successor,owner_grant=$successor,
+        successor=NULL,consent=0 WHERE ${owned}`,
+        p,
+      ),
+    );
+  steps.push(
     statement(
       db,
       `UPDATE sync_budget_identities SET key_epoch=key_epoch+1,roster=roster+1,rotating=0 WHERE ${owned}`,
       p,
     ),
-  ];
+  );
+  return steps;
 }
 
 export type Caller = { user: string; session: string; id: string; generation: string; epoch: string };
 export const unlocked = `${validSession} AND EXISTS(SELECT 1 FROM sync_accounts_v2 WHERE user_id=$user AND key_generation=$generation AND catalog_epoch=$epoch AND protocol=2)
  AND NOT EXISTS(SELECT 1 FROM account_deletions WHERE user_id=$user)`;
 
+/** Whether an account may sync: with its own plan, or because someone shares a budget with it. */
+export async function shareable(db: D1Database, user: string) {
+  return !!(await statement(
+    db,
+    `SELECT 1 WHERE EXISTS(SELECT 1 FROM sync_members WHERE user_id=$user)
+    OR EXISTS(SELECT 1 FROM sync_invitations WHERE claimed_by=$user AND expires_at>$at)`,
+    { user, at: now() },
+  ).first());
+}
+/** Ties an invitation to the account it was given to. It may have no plan and no key yet. */
+export async function claim(env: Env, user: string, grant: unknown) {
+  if (!validId(grant)) throw new ApiError(400, "invalid_scope", "Invalid invitation.");
+  if (env.SYNC_ADMISSIONS_ENABLED !== "1") throw new ApiError(409, "activation_disabled", "Admissions paused.");
+  const row = await statement(
+    env.DB,
+    `UPDATE sync_invitations SET claimed_by=$user WHERE grant_id=$grant AND expires_at>$at AND (claimed_by IS NULL OR claimed_by=$user)
+    AND NOT EXISTS(SELECT 1 FROM sync_readers r WHERE r.budget_uid=sync_invitations.budget_uid AND r.user_id=$user)
+    AND NOT EXISTS(SELECT 1 FROM account_deletions WHERE user_id=$user) RETURNING budget_uid AS uid,role,
+    (SELECT roster FROM sync_budget_identities i WHERE i.budget_uid=sync_invitations.budget_uid) AS roster`,
+    { user, grant, at: now() },
+  ).first<{ uid: string; role: string; roster: number }>();
+  if (!row) throw new ApiError(404, "invitation_unavailable", "This invitation was used, withdrawn or has expired.");
+  return row;
+}
+
 // These are authenticated internal commands. No invitation secrets, key
 // bundles or account IDs are copied into catalog events or socket hints.
 export async function membership(env: Env, caller: Caller, b: Record<string, unknown>) {
-  const { uid, action, grant, role, target, roster } = b;
+  const { uid, action, grant, role, roster, proof } = b;
   if (!validId(uid) || !validId(action) || !Number.isSafeInteger(roster) || !validId(grant))
     throw new ApiError(400, "invalid_scope", "Invalid membership request.");
   const db = env.DB;
@@ -223,62 +316,83 @@ export async function membership(env: Env, caller: Caller, b: Record<string, unk
     grant,
     roster: Number(roster),
     claim: randomId("change"),
-    target: validId(target) ? target : "",
     role: role === "viewer" ? "viewer" : role === "editor" ? "editor" : "",
-    fresh: randomId("member"),
+    proof: typeof proof === "string" && /^[A-Za-z0-9_-]{43}$/.test(proof) ? proof : "",
     expiry: new Date(Date.now() + 7 * 86400000).toISOString(),
   };
   const guard = `EXISTS(SELECT 1 FROM sync_budget_identities WHERE ${owned})`;
   const member = (condition: string) =>
     `EXISTS(SELECT 1 FROM sync_members m WHERE m.budget_uid=$uid AND m.grant_id=$grant AND ${condition})`;
+  const invited = "SELECT 1 FROM sync_invitations v WHERE v.budget_uid=$uid AND v.grant_id=$grant";
   const owner = "i.user_id=$user";
   const active =
     "EXISTS(SELECT 1 FROM sync_heads_v2 h WHERE h.user_id=i.user_id AND h.budget_id=i.budget_id AND h.state='active')";
   let rule: string,
-    change: string,
+    changes: D1PreparedStatement[] = [],
     update = "successor=NULL,consent=0";
   switch (action) {
     case "promote":
-      if (env.SYNC_SHARING_ENABLED !== "1")
-        throw new ApiError(409, "activation_disabled", "Promotion paused.");
+      if (env.SYNC_SHARING_ENABLED !== "1") throw new ApiError(409, "activation_disabled", "Promotion paused.");
       rule = `${owner} AND i.owner_grant=$grant AND i.key_epoch=0 AND ${active} AND ${entitlement}`;
-      change = "SELECT 1";
       update = "rotating=1";
       break;
+    // The owner's device names the grant, having already written it and its secret in its record.
     case "invite":
-      if (env.SYNC_ADMISSIONS_ENABLED !== "1")
-        throw new ApiError(409, "activation_disabled", "Admissions paused.");
-      rule = `${owner} AND i.owner_grant=$grant AND i.key_epoch>0 AND i.rotating=0 AND ${active} AND ${entitlement}
-        AND $role<>'' AND $target<>$user AND EXISTS(SELECT 1 FROM sync_sharing_keys WHERE user_id=$target)
-        AND NOT EXISTS(SELECT 1 FROM account_deletions WHERE user_id=$target)
-        AND NOT EXISTS(SELECT 1 FROM sync_members WHERE budget_uid=$uid AND user_id=$target AND (status<>'invited' OR expires_at>$at))
-        AND (SELECT COUNT(*) FROM sync_members WHERE budget_uid=$uid AND (status<>'invited' OR expires_at>$at))<7`;
-      change = `INSERT INTO sync_members(budget_uid,user_id,grant_id,role,status,expires_at)
-        SELECT $uid,$target,$fresh,$role,'invited',$expiry WHERE ${guard}`;
+      if (env.SYNC_ADMISSIONS_ENABLED !== "1") throw new ApiError(409, "activation_disabled", "Admissions paused.");
+      rule = `${owner} AND i.key_epoch>0 AND ${active} AND ${entitlement} AND $role<>''
+        AND NOT EXISTS(SELECT 1 FROM sync_readers WHERE grant_id=$grant) AND NOT EXISTS(SELECT 1 FROM sync_invitations WHERE grant_id=$grant)
+        AND (SELECT COUNT(*) FROM sync_members WHERE budget_uid=$uid)
+          +(SELECT COUNT(*) FROM sync_invitations WHERE budget_uid=$uid AND expires_at>$at)<7`;
+      update = "successor=successor";
+      changes = [
+        statement(db, `DELETE FROM sync_invitations WHERE budget_uid=$uid AND expires_at<=$at AND ${guard}`, p),
+        statement(
+          db,
+          `INSERT INTO sync_invitations(grant_id,budget_uid,role,expires_at) SELECT $grant,$uid,$role,$expiry WHERE ${guard}`,
+          p,
+        ),
+      ];
       break;
     case "accept":
-      rule = `${active} AND i.rotating=0 AND ${member("m.user_id=$user AND status='invited' AND expires_at>$at")}`;
-      change = `UPDATE sync_members SET status='accepted' WHERE grant_id=$grant AND ${guard}`;
+      rule = `${active} AND $proof<>'' AND EXISTS(SELECT 1 FROM sync_sharing_keys WHERE user_id=$user)
+        AND EXISTS(${invited} AND v.claimed_by=$user AND v.expires_at>$at)`;
+      update = "successor=successor";
+      changes = [
+        statement(
+          db,
+          `INSERT INTO sync_members(budget_uid,user_id,grant_id,role,proof,status)
+          SELECT budget_uid,$user,grant_id,role,$proof,'accepted' FROM sync_invitations WHERE grant_id=$grant AND ${guard}`,
+          p,
+        ),
+        statement(db, `DELETE FROM sync_invitations WHERE grant_id=$grant AND ${guard}`, p),
+      ];
       break;
     case "role":
       rule = `${owner} AND ${active} AND $role<>'' AND ${member("m.status='active' AND m.role<>$role")}`;
-      change = `UPDATE sync_members SET role=$role,write_revision=write_revision+1 WHERE grant_id=$grant AND ${guard}`;
+      changes = [
+        statement(
+          db,
+          `UPDATE sync_members SET role=$role,write_revision=write_revision+1 WHERE grant_id=$grant AND ${guard}`,
+          p,
+        ),
+      ];
       break;
     case "offer":
       rule = `${owner} AND ${active} AND i.rotating=0 AND ${member("m.status='active'")}`;
       update = "successor=$grant,consent=0";
-      change = "SELECT 1";
       break;
     case "consent":
       rule = `i.successor=$grant AND ${active} AND ${entitlement} AND ${member("m.user_id=$user AND m.status='active'")}`;
       update = "consent=1";
-      change = "SELECT 1";
       break;
     case "leave":
     case "remove":
-      rule = action === "leave" ? member("m.user_id=$user") : `${owner} AND ${member("1")}`;
+      rule = action === "leave" ? member("m.user_id=$user") : `${owner} AND (${member("1")} OR EXISTS(${invited}))`;
       update += `,rotating=MAX(rotating,${member("m.status='active'")})`;
-      change = `DELETE FROM sync_members WHERE grant_id=$grant AND ${guard}`;
+      changes = [
+        ...dismiss(db, p, "grant_id=$grant", guard),
+        statement(db, `DELETE FROM sync_invitations WHERE grant_id=$grant AND ${guard}`, p),
+      ];
       break;
     default:
       throw new ApiError(400, "invalid_action", "Unknown membership operation.");
@@ -291,82 +405,10 @@ export async function membership(env: Env, caller: Caller, b: Record<string, unk
       p,
     ),
     capture(db, p),
-    ...(action === "invite" ? [
-      statement(db, `DELETE FROM sync_members WHERE budget_uid=$uid AND status='invited' AND expires_at<=$at AND ${guard}`, p),
-    ] : []),
-    statement(db, change, p),
-    ...(action === "remove" || action === "leave"
-      ? [
-          statement(
-            db,
-            `DELETE FROM sync_envelopes WHERE grant_id=$grant AND budget_uid=$uid AND ${guard}`,
-            p,
-          ),
-        ]
-      : []),
+    ...changes,
     ...fanout(db, p),
   ]);
   if (!results[0].results.length) throw new ApiError(409, "access_changed", "Refresh membership.");
   await dispatch(env, results, caller.user);
-  return { roster: p.roster + 1, grant: action === "invite" ? p.fresh : grant };
-}
-
-// Reset and deletion withdraw all memberships under the same transaction as
-// credential destruction. Batch a recipient's affected resources into one
-// refresh event. No account identifier or list of resources enters the wire.
-// Exact set shown to the signed-in owner, including every membership revision.
-// A stale confirmation cannot close a newly shared or transferred budget.
-export const ownedShares = `(SELECT json_group_array(json_array(budget_uid,roster,key_epoch))
-  FROM (SELECT budget_uid,roster,key_epoch FROM sync_budget_identities
-    WHERE user_id=$user AND key_epoch>0 ORDER BY budget_uid))`;
-export async function closure(db:D1Database,user:string) {
-  const value = await statement(db,`SELECT ${ownedShares} AS owned`,{user}).first<string>("owned");
-  return value && value !== "[]" ? value : undefined;
-}
-
-export function leaveAll(db: D1Database, p: Params, allowed: string) {
-  const exists = `EXISTS(SELECT 1 FROM sync_members m WHERE m.budget_uid=i.budget_uid AND m.user_id=$user`;
-  return [
-    statement(
-      db,
-      `UPDATE sync_budget_identities AS i SET claim=$claim,roster=roster+1,successor=NULL,consent=0,
-      rotating=MAX(rotating,${exists} AND m.status='active')) WHERE (${exists}) OR (i.user_id=$user AND i.key_epoch>0)) AND ${allowed}`,
-      p,
-    ),
-    statement(
-      db,
-      `DELETE FROM sync_envelopes WHERE grant_id IN (SELECT grant_id FROM sync_members JOIN sync_budget_identities USING(budget_uid)
-      WHERE sync_members.user_id=$user AND claim=$claim)`,
-      p,
-    ),
-    statement(
-      db,
-      `DELETE FROM sync_members WHERE user_id=$user AND budget_uid IN (SELECT budget_uid FROM sync_budget_identities WHERE claim=$claim)`,
-      p,
-    ),
-    statement(
-      db,
-      `INSERT INTO sync_delivery_targets SELECT DISTINCT $claim,r.user_id,'' FROM sync_readers r
-      JOIN sync_budget_identities i USING(budget_uid) WHERE i.claim=$claim AND r.status='active' AND r.user_id<>$user`,
-      p,
-    ),
-    statement(
-      db,
-      `UPDATE sync_accounts_v2 SET catalog_sequence=CAST(CAST(catalog_sequence AS INTEGER)+1 AS TEXT),updated_at=$at
-      WHERE user_id IN (SELECT user_id FROM sync_delivery_targets WHERE claim=$claim)`,
-      p,
-    ),
-    statement(
-      db,
-      `INSERT INTO sync_events_v2(user_id,sequence,epoch,event,created_at)
-      SELECT user_id,catalog_sequence,catalog_epoch,json_object('type','refresh'),$at FROM sync_accounts_v2
-      WHERE user_id IN (SELECT user_id FROM sync_delivery_targets WHERE claim=$claim)
-      RETURNING user_id AS live_recipient,epoch AS live_epoch,sequence AS live_sequence`,
-      p,
-    ),
-    statement(db, "DELETE FROM sync_delivery_targets WHERE claim=$claim", p),
-    // Only inside the same reset/delete transaction as the guarded head deletion.
-    statement(db, "UPDATE sync_budget_identities SET key_epoch=0 WHERE claim=$claim AND user_id=$user",p),
-    statement(db, "UPDATE sync_budget_identities SET claim=NULL WHERE claim=$claim", p),
-  ];
+  return { roster: p.roster + 1, grant };
 }

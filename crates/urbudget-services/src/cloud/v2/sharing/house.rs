@@ -1,0 +1,317 @@
+//! What an owner's device does: let people in, put them out, change the key and hand the budget
+//! over. The record of people changes first and the server second, so a device that stops halfway
+//! leaves the server behind, never ahead: someone it lists and the record doesn't is put out.
+use super::*;
+use urbudget_core::audience::View;
+use urbudget_core::sync_storage::OwnRecord;
+
+/// What an invitation carries to the person it is given to, outside the server.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Invitation {
+    uid: String,
+    grant: String,
+    owner: Contact,
+    secret: String,
+}
+
+/// The owner's record, written now if the budget was just handed to this account.
+async fn owned(transport: &Transport<'_>, library: &Library, b: &Value, key: &crypto::Key, head: &Head) -> Result<Record> {
+    let uid = head.budget_uid.as_deref().ok_or(BAD_KEY)?;
+    let record = trust::of(key, b, uid)?;
+    if !record.bound(&head.budget_id, &record.grant) || head.access.as_ref().is_some_and(|a| a.grant != record.grant) {
+        return Err(BAD_KEY.into());
+    }
+    if record.owner {
+        return Ok(record);
+    }
+    let (keys, account) = (Keys::open(key, b)?, string(b, "accountId")?);
+    let a = head.access.as_ref().filter(|a| a.role == "owner").ok_or("OWNER_REQUIRED: Only the owner can do that with a shared budget.")?;
+    let owners = owners(&keys, &record, uid, &account, a)?;
+    let me = owners.last().filter(|o| o.contact == keys.contact()).ok_or(BAD_KEY)?;
+    let epoch = me.from - 1;
+    let handed = a.introductions.iter().find(|i| i.epoch == epoch).ok_or(BAD_KEY)?;
+    let letter = letter(&keys, &owners, &Seat { uid, epoch, grant: &a.grant, account: &account }, &handed.sealed)?;
+    Ok(trust::change(transport, library, b, key, uid, |current| Ok((match current {
+        Some(record) if record.owner && record.bound(&head.budget_id, &a.grant) => record,
+        Some(record) if !record.bound(&head.budget_id, &a.grant) => return Err(BAD_KEY.into()),
+        _ => Record { owners: owners.clone(), ..Record::owned(&head.budget_id, &a.grant, keys.contact(), 0, letter.members.clone()) },
+    }, ()))).await?.0)
+}
+
+/// Everyone the next key goes to.
+pub(in super::super) struct House {
+    keys: Keys,
+    record: Record,
+    scope: Value,
+    uid: String,
+    grant: String,
+    account: String,
+    epoch: u64,
+    /// The server is waiting for a new key.
+    due: bool,
+    /// Whom the server says agreed to take the budget over.
+    heir: Option<String>,
+    /// Members the server isn't letting in now.
+    waiting: Vec<String>,
+}
+impl House {
+    /// `None` when the list has to be read again first: it moved on, or someone was put out.
+    pub(in super::super) async fn open(transport: &Transport<'_>, library: &Library, b: &Value, key: &crypto::Key, head: &Head, scope: &Value) -> Result<Option<Self>> {
+        let (uid, grant) = (string(scope, "uid")?, string(scope, "grant")?);
+        let mut record = owned(transport, library, b, key, head).await?;
+        if head.budget_uid.as_deref() != Some(&uid) || !record.bound(&head.budget_id, &grant) {
+            return Err(BAD_KEY.into());
+        }
+        let list = query(transport, b, &format!("/sharing/{uid}/roster")).await?;
+        let rows = list["readers"].as_array().ok_or(BAD_KEY)?;
+        if rows.is_empty() || rows.iter().any(|row| row["roster"] != scope["roster"]) {
+            super::super::super::live::signal(transport.auth.cloud);
+            return Ok(None);
+        }
+        if !rows.iter().any(|r| r["grantId"] == grant && r["accountId"] == b["accountId"] && r["role"] == "owner") {
+            return Err(BAD_KEY.into());
+        }
+        let (next, strangers) = record.admit(&uid, &grant, rows)?;
+        if next != record || !strangers.is_empty() {
+            // Judged again by the latest record: another of the owner's devices may know them.
+            let (latest, strangers) = trust::change(transport, library, b, key, &uid,
+                |current| current.filter(|r| r.owner && r.bound(&head.budget_id, &grant)).ok_or(BAD_KEY)?.admit(&uid, &grant, rows)).await?;
+            let mut roster = scope["roster"].clone();
+            for stranger in &strangers {
+                roster = membership(transport, b, &json!({"uid":uid,"action":"remove","grant":stranger,"roster":roster})).await?["roster"].clone();
+            }
+            if !strangers.is_empty() {
+                super::super::super::live::signal(transport.auth.cloud);
+                return Ok(None);
+            }
+            record = latest;
+        }
+        let waiting = |row: &&Value| row["status"] == "waiting";
+        Ok(Some(Self {
+            keys: Keys::open(key, b)?,
+            record,
+            account: string(b, "accountId")?,
+            epoch: scope["epoch"].as_u64().ok_or(BAD_KEY)?,
+            due: scope["epoch"] == 0 || rows.iter().any(|row| row["rotating"] == 1 || row["successor"].is_string() || row["keyed"] == 0 && !waiting(&row)),
+            heir: rows[0]["successor"].as_str().map(str::to_owned),
+            waiting: rows.iter().filter(waiting).filter_map(|row| row["grantId"].as_str().map(str::to_owned)).collect(),
+            scope: scope.clone(),
+            uid,
+            grant,
+        }))
+    }
+    /// A new key for the budget: `context` for what it seals, and the request's `resource`.
+    pub(in super::super) fn rekey(&self, context: &mut Value) -> Result<(Secret, Value)> {
+        let key = Zeroizing::new(crypto::random::<32>()?);
+        super::context(context, &self.uid, self.epoch + 1);
+        let mut resource = self.scope.clone();
+        resource["wraps"] = json!(self.seal(&key)?);
+        if let Some(heir) = &self.heir { resource["successor"] = json!(heir); }
+        Ok((key, resource))
+    }
+    /// Its envelopes: for the owner and everyone let in, or on a hand-over for everyone but the
+    /// owner, each naming the new one.
+    fn seal(&self, key: &crypto::Key) -> Result<Vec<Value>> {
+        let heir = match &self.heir {
+            Some(grant) if self.record.successor.as_ref() == Some(grant) => Some((grant, self.record.members.get(grant).ok_or(BAD_KEY)?)),
+            // The server says someone agreed whom this owner never chose.
+            Some(_) => return Err("SHARING_HOLD: This owner didn't offer the budget to that member.".into()),
+            None => None,
+        };
+        if heir.is_some() && !self.waiting.is_empty() {
+            // Whoever gets no envelope now couldn't tell who the new owner is.
+            return Err("SHARING_HOLD: Someone who joined can't be given a key yet.".into());
+        }
+        let me = Person { account_id: self.account.clone(), contact: self.keys.contact() };
+        let members = self.record.members.iter().filter(|(grant, _)| !self.waiting.contains(grant));
+        members.chain(heir.is_none().then_some((&self.grant, &me))).map(|(grant, who)| {
+            let mut letter = Letter::new(key);
+            if let Some((next, person)) = heir {
+                letter.next = Some(person.contact.clone());
+                if grant == next {
+                    letter.members = self.record.members.iter().filter(|(g, _)| *g != next).map(|(g, p)| (g.clone(), p.clone())).collect();
+                }
+            }
+            self.keys.seal(&Seat { uid: &self.uid, epoch: self.epoch + 1, grant, account: &who.account_id }, &who.contact, &letter)
+        }).collect()
+    }
+}
+
+/// Publishes the budget as it is on the server under a new key. The first time, that is what
+/// makes it a shared one: the owner's own fields leave it for their own record.
+async fn rekey(transport: &Transport<'_>, db: &Database, library: &Library, b: &Value, key: &crypto::Key, head: &Head, house: &House) -> Result<()> {
+    let (account, uid) = (&house.account, &house.uid);
+    // The server's copy, even if this device has an open editor or edits of its own.
+    let (budget, writers) = transport.read_stream(b, key, account, head, None).await?;
+    let mut view = View::default();
+    if house.epoch == 0 {
+        let own = personal::pull(transport, b, key, uid, OwnRecord::default()).await?;
+        personal::push(transport, b, key, uid, own, view.personal(&budget)).await?;
+    } else {
+        view.learn(&budget);
+    }
+    let operation = budgets::new_id();
+    let mut context = json!({"format":"v2","operationId":operation,"parentVersion":head.version,"incarnation":head.incarnation});
+    let (secret, resource) = house.rekey(&mut context)?;
+    let (bytes, payload) = publish::encode(&secret, &mut context, &view.shared(&budget), &view.shared_writers(&writers), None)?;
+    let manifest = json!({"accountId":account,"installationId":transport.installation,"operationId":operation,"kind":"update",
+        "keyGeneration":b["keyGeneration"],"catalogEpoch":b["catalogEpoch"],"budgetId":head.budget_id,"expectedVersion":head.version,
+        "incarnation":head.incarnation,"payload":payload,"resource":resource});
+    library.lock().prepare_delivery(account, &operation, None, &manifest, &bytes, &payload.meta, &hash(canonical(&manifest).as_bytes()))?;
+    let receipt = deliver(transport, db, library, account).await?.ok_or("Missing key change receipt")?;
+    match receipt["code"].as_str() {
+        // The budget or its people moved on first. The next pass looks again.
+        _ if receipt["outcome"] == "accepted" => {}
+        Some("conflict" | "access_changed") => {}
+        _ => return accepted(&receipt),
+    }
+    super::super::super::live::signal(transport.auth.cloud);
+    Ok(())
+}
+
+/// Does what only an owner's device can: a new key after someone left, a key for someone who
+/// joined, a hand-over both agreed to.
+pub(in super::super) async fn maintain(transport: &Transport<'_>, db: &Database, library: &Library, b: &Value, key: &crypto::Key) -> Result<()> {
+    if b["sharingMaintenance"] != true || b["sharingKey"].is_null() || b["publicationPaused"] == true || prepare_backoff(b).is_some() {
+        return Ok(());
+    }
+    let account = string(b, "accountId")?;
+    let list = query(transport, b, "/sharing/resources").await?;
+    let mut last = Ok(());
+    for r in list["resources"].as_array().ok_or("Invalid resource list")?.iter().filter(|r| r["maintenance"] == 1) {
+        if library.lock().pending_delivery(&account)?.is_some() {
+            break;
+        }
+        let done: Result<()> = async {
+            let head = head_for(library, &account, &string(r, "budgetId")?)?.ok_or("Missing source for key change")?;
+            if head.state != "active" { return Ok(()); }
+            if head.budget_uid.as_deref() != r["uid"].as_str() || !effects_stream(&head) {
+                return Err("SHARING_SOURCE: A verified ordered checkpoint is required.".into());
+            }
+            let scope = json!({"uid":r["uid"],"grant":r["grantId"],"epoch":r["epoch"],"roster":r["roster"],"writeRevision":r["writeRevision"]});
+            match House::open(transport, library, b, key, &head, &scope).await? {
+                Some(house) if house.due => rekey(transport, db, library, b, key, &head, &house).await,
+                _ => Ok(()),
+            }
+        }.await;
+        match done {
+            Err(error) if personal::changed_elsewhere(&error) || error.starts_with("access_changed:") =>
+                super::super::super::live::signal(transport.auth.cloud),
+            Err(error) => last = Err(error),
+            Ok(()) => {}
+        }
+    }
+    last
+}
+
+async fn membership(transport: &Transport<'_>, b: &Value, body: &Value) -> Result<Value> {
+    transport.response(transport.scoped(Method::POST, "/sharing/membership", b)?.json(body)).await?.json().await.map_err(|e| e.to_string())
+}
+
+/// Something someone does to a shared budget, by the names the apps send. None of the apps ever
+/// has a key: `invite` answers with the text to pass on, and `accept` takes it.
+/// `{action, uid, grant?, role?}`, or `{action: "accept", invitation}`.
+pub(in super::super) async fn command(cloud: &Cloud, library: &Library, c: &Value) -> Result<Value> {
+    let action = string(c, "action")?;
+    if action == "accept" {
+        return accept(cloud, library, c).await;
+    }
+    let (account, transport, mut b) = connect(cloud, library).await?;
+    let key = held_key(cloud, &account, &b).ok_or_else(|| t!("Unlock sync on this device first."))?;
+    ensure(&transport, library, &mut b, &key).await?;
+    let uid = string(c, "uid")?;
+    let list = query(&transport, &b, "/sharing/resources").await?;
+    let mine = list["resources"].as_array().into_iter().flatten().find(|r| r["uid"] == *uid).ok_or("That budget no longer exists.")?;
+    let mut grant = match c["grant"].as_str() { Some(grant) => grant.to_owned(), None => string(mine, "grantId")? };
+    let mut answer = json!({});
+    if action == "promote" {
+        let remote = string(c, "budgetId")?;
+        let head = head_for(library, &account, &remote)?.ok_or(BAD_KEY)?;
+        if mine["budgetId"] != remote || mine["role"] != "owner" || mine["grantId"] != grant
+            || head.budget_uid.as_deref() != Some(&uid) || head.access.is_some() || head.state != "active" {
+            return Err(BAD_KEY.into());
+        }
+        let me = Keys::open(&key, &b)?.contact();
+        trust::change(&transport, library, &b, &key, &uid, |current| Ok((match current {
+            Some(record) if record.owner && record.bound(&remote, &grant) => record,
+            _ => Record::owned(&remote, &grant, me.clone(), 1, BTreeMap::new()),
+        }, ()))).await?;
+    } else if !matches!(action.as_str(), "leave" | "consent") {
+        let head = head_for(library, &account, &string(mine, "budgetId")?)?.ok_or("That budget no longer exists.")?;
+        let owner = owned(&transport, library, &b, &key, &head).await?;
+        if head.budget_uid.as_deref() != Some(&uid) || !owner.bound(&head.budget_id, &string(mine, "grantId")?) {
+            return Err(BAD_KEY.into());
+        }
+        let secret = BASE64.encode(crypto::random::<32>()?);
+        if action == "invite" { grant = budgets::new_id(); }
+        let now = chrono::Utc::now();
+        let (record, ()) = trust::change(&transport, library, &b, &key, &uid, |current| {
+            let mut record = current.filter(|r| r.owner && r.share == owner.share).ok_or(BAD_KEY)?;
+            match action.as_str() {
+                "invite" => {
+                    // Check the expiry on both sides and discard expired invitations.
+                    record.offers.retain(|_, offer| offer.expires > now.to_rfc3339());
+                    let expires = (now + chrono::Duration::days(7)).to_rfc3339();
+                    record.offers.insert(grant.clone(), Offer { secret: secret.clone(), expires });
+                }
+                "offer" => {
+                    if !record.members.contains_key(&grant) { return Err("That person isn't in this budget.".into()); }
+                    record.successor = Some(grant.clone());
+                }
+                // Either ends an offer to hand the budget over, on the server as here.
+                "remove" => {
+                    record.members.remove(&grant);
+                    record.offers.remove(&grant);
+                    record.successor = None;
+                }
+                "role" => record.successor = None,
+                _ => return Err(format!("Unknown sharing action: {action}")),
+            }
+            Ok((record, ()))
+        }).await?;
+        if action == "invite" {
+            let owner = record.owners.last().ok_or(BAD_KEY)?.contact.clone();
+            let invitation = Invitation { uid: uid.clone(), grant: grant.clone(), owner, secret };
+            answer["invitation"] = json!(BASE64.encode(serde_json::to_vec(&invitation).map_err(|e| e.to_string())?));
+        }
+    }
+    let done = membership(&transport, &b, &json!({"uid":uid,"action":action,"grant":grant,"roster":mine["roster"],"role":c["role"]})).await?;
+    answer["grant"] = done["grant"].clone();
+    super::super::super::live::signal(cloud);
+    Ok(answer)
+}
+
+/// Joins a budget with the invitation its owner passed on. An account that doesn't sync yet
+/// claims it first, which is what lets it set sync up, and answers `{needsSync: true}`.
+async fn accept(cloud: &Cloud, library: &Library, c: &Value) -> Result<Value> {
+    let invalid = || t!("This invitation isn't complete. Ask for it again.");
+    let invitation: Invitation = BASE64.decode(string(c, "invitation")?.trim()).ok()
+        .and_then(|raw| serde_json::from_slice(&raw).ok()).ok_or_else(invalid)?;
+    let (uid, grant) = (&invitation.uid, &invitation.grant);
+    let mut last = String::new();
+    for _ in 0..3 {
+        let claimed = Transport::new(cloud, String::new())?.json(Method::POST, "/sharing/claim", Some(json!({"grant":grant}))).await?;
+        if claimed["uid"] != *uid { return Err(invalid()); }
+        let (account, b) = probe_bootstrap(cloud, library).await?.ok_or("OFFLINE: Sync will retry when a connection is available.")?;
+        let Some(key) = held_key(cloud, &account, &b).filter(|_| b["protocol"] == 2) else { return Ok(json!({"needsSync":true})) };
+        let (account, transport, mut b) = connect_bootstrap(cloud, library, account, b).await?;
+        ensure(&transport, library, &mut b, &key).await?;
+        // Whom to believe comes with the invitation and is written down before joining.
+        let owner = Owner { from: 0, contact: invitation.owner.clone() };
+        trust::change(&transport, library, &b, &key, uid,
+            |_| Ok((Record { remote: format!("grant_{grant}"), grant: grant.clone(), share: grant.clone(), owners: vec![owner.clone()], ..Record::default() }, ()))).await?;
+        let me = Person { account_id: account, contact: Keys::open(&key, &b)?.contact() };
+        let proof = trust::proof(&invitation.secret, uid, grant, &me)?;
+        match membership(&transport, &b, &json!({"uid":uid,"action":"accept","grant":grant,"roster":claimed["roster"],"proof":proof})).await {
+            Ok(_) => {
+                super::super::super::live::signal(cloud);
+                return Ok(json!({"uid":uid,"role":claimed["role"]}));
+            }
+            // Someone else joined or left meanwhile.
+            Err(error) if error.starts_with("access_changed:") => last = error,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(last)
+}

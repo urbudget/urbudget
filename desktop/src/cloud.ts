@@ -52,7 +52,7 @@ export type CloudStatus = {
 export type Overview = {
   user: { id: string; email: string; createdAt: string };
   subscription: { status: string; renewsAt: string | null; endsAt: string | null } | null;
-  sync: { active: boolean; guestSetup?: boolean; ownedShares?: string; budgets: number; bytes: number };
+  sync: { active: boolean; available?: boolean; sharing?: number; ownedShares?: string; budgets: number; bytes: number };
 };
 
 export const cloud = {
@@ -137,6 +137,7 @@ export type OpenBudget = {
   operation: string;
   /** Changes with every save. */
   token: string;
+  closeUnreadable?: (budgetId: string) => Promise<void>;
   fetchDatabase: () => Promise<void>;
   canAdoptIncoming?: () => boolean;
   budgetId?: string;
@@ -161,7 +162,13 @@ export function useCloud(open: OpenBudget) {
 
   const refresh = useCallback(async () => {
     if (!desktop) return null;
+    const budgetId = latest.current.budgetId;
     const [next, library] = await Promise.all([cloud.status(), api.library()]);
+    // Access can end while a form is open. Only close the view if Rust has
+    // closed this exact budget. A normal remote edit still waits for the form.
+    if (budgetId && latest.current.budgetId === budgetId && library.activeId === null) {
+      await latest.current.closeUnreadable?.(budgetId);
+    }
     next.library = library;
     setStatus(next);
     return next;
@@ -272,3 +279,5 @@ export function useCloud(open: OpenBudget) {
   return { status, setStatus, refresh, syncNow, syncing, activeBudgetId: open.budgetId, pending: !!status?.library?.entries.some(entry => entry.pending) || open.dirty() || !["saved", "loading"].includes(open.sync) };
 }
 export type Cloud = Omit<ReturnType<typeof useCloud>, "activeBudgetId" | "pending"> & { activeBudgetId?: string; pending?: boolean };
+
+export const canSync = (overview: Overview | null | undefined) => overview ? overview.sync.available ?? overview.sync.active : null;

@@ -7,11 +7,11 @@ import { committed } from "../src/sync-v2/live";
 let env: TestEnv;
 const device = "one_device";
 const client =
-  (user: string) =>
+  (user: string, capable = true) =>
   async (path: string, body?: unknown, status = 200) => {
     const headers: Record<string, string> = {
       Authorization: "Bearer " + user,
-      "X-Sync-Resources": "1",
+      ...(capable ? { "X-Sync-Resources": "1" } : {}),
       "X-Sync-Epoch": user,
       "X-Sync-Installation": device,
       "X-Sync-Generation": "0",
@@ -46,12 +46,14 @@ beforeEach(async () => {
 });
 afterEach(() => env.DB.sqlite.close());
 
-async function publish(user: string, seq: number, uid: string, version: number, rotation = false) {
+/** A key change (`rotation`) gives a key to everyone the server lists, or to those `only` picks. */
+async function publish(user: string, seq: number, uid: string, version: number, rotation = false,
+  { only = () => true, successor }: { only?: (grant: string) => boolean; successor?: string } = {}) {
   const request = client(user);
   const r = (await request("/sharing/resources")).resources.find((x: any) => x.uid === uid);
   const wraps = rotation
     ? (await request(`/sharing/${uid}/roster`)).readers
-        .filter((x: any) => x.status !== "invited")
+        .filter((x: any) => (successor ? x.role !== "owner" : true) && only(x.grantId))
         .map((x: any) => ({ keyId: x.keyId, grant: x.grantId, sealed: "a".repeat(107) }))
     : undefined;
   const op = user + seq;
@@ -72,6 +74,7 @@ async function publish(user: string, seq: number, uid: string, version: number, 
       grant: r.grantId,
       writeRevision: r.writeRevision,
       wraps,
+      successor,
     },
     ...(!rotation ? { editIds: ["edit" + op], editProofs: ["a".repeat(43)] } : {}),
     payload: {
@@ -100,18 +103,18 @@ async function publish(user: string, seq: number, uid: string, version: number, 
       : result.receipt;
 }
 
+const proof = "p".repeat(43);
+/** Invites someone and has them join, as the two apps do. The owner names the grant. */
+async function join(uid: string, roster: number, guest: string, role = "editor", grant = "grant-for-" + guest) {
+  await owner("/sharing/membership", { uid, roster, grant, action: "invite", role });
+  expect(await client(guest)("/sharing/claim", { grant })).toEqual({ uid, role, roster: roster + 1 });
+  await client(guest)("/sharing/membership", { uid, roster: roster + 1, grant, action: "accept", proof });
+  return grant;
+}
 async function household() {
-  const { uid, grantId } = (await owner("/sharing/resources")).resources[0];
+  const { uid } = (await owner("/sharing/resources")).resources[0];
   expect((await (await publish("owner", 1, uid, 1, true))()).code).toBe("accepted");
-  const { grant } = await owner("/sharing/membership", {
-    uid,
-    roster: 2,
-    grant: grantId,
-    action: "invite",
-    role: "editor",
-    target: "guest",
-  });
-  await guest("/sharing/membership", { uid, roster: 3, grant, action: "accept" });
+  const grant = await join(uid, 2, "guest");
   expect((await guest("/catalog/snapshot")).budgets).toHaveLength(1);
   expect((await (await publish("owner", 2, uid, 2, true))()).code).toBe("accepted");
   expect((await guest("/catalog/snapshot")).budgets).toHaveLength(2);
@@ -191,17 +194,31 @@ it("requires consent, moves sponsorship and retains UID and proof history across
     "INSERT INTO subscriptions(id,user_id,customer_id,status,updated_at,event_at) VALUES ('comp:guest','guest','synthetic','active','2026-01-01','2026-01-01')",
   ).run();
   await guest("/sharing/membership", { uid, roster: 6, grant, action: "consent" });
+  // An invitation the old owner made names someone who no longer owns the budget.
+  await env.DB.prepare("INSERT INTO sync_invitations(grant_id,budget_uid,role,expires_at) VALUES('waiting',?1,'viewer','2999-01-01')").bind(uid).run();
   // Sponsorship moves with the resource, even if the prior owner just lapsed.
   await env.DB.prepare("DELETE FROM subscriptions WHERE user_id='owner'").run();
-  expect((await (await publish("guest", 1, uid, 3, true))()).code).toBe("accepted");
+  // Only the owner can hand it over, and must say so: a plain key change doesn't.
+  expect((await guest("/sharing/" + uid + "/roster")).readers).toEqual([]);
+  expect((await (await publish("owner", 3, uid, 3, true))()).code).toBe("access_changed");
+  expect((await owner("/bootstrap")).sharingMaintenance).toBe(true);
+  await owner("/sharing/personal", { uid, after: 0, cells: { p0: "b".repeat(80) } });
+  expect((await (await publish("owner", 4, uid, 3, true, { successor: grant }))()).code).toBe("accepted");
   expect((await owner("/catalog/snapshot")).budgets).toHaveLength(0);
+  expect((await shares(uid)).sync_invitations).toBe(0);
+  await owner("/sharing/personal/" + uid, undefined, 409);
   const head = (await guest("/catalog/snapshot")).budgets.find((h: any) => h.budgetUid === uid);
+  expect(head.budgetId).toBe("grant_" + grant);
   expect(head.access).toMatchObject({ role: "owner", ownerKey: "guest", epoch: 3 });
+  expect(head.access.introductions).toEqual([{ epoch: 3, ownerKey: "owner", sealed: "a".repeat(107) }]);
+  // The new owner's own key change keeps the introduction for whoever comes back late.
+  expect((await (await publish("guest", 1, uid, 4, true))()).code).toBe("accepted");
+  expect((await guest("/catalog/snapshot")).budgets.find((h: any) => h.budgetUid === uid).access.introductions).toHaveLength(1);
   expect(
     await env.DB.prepare("SELECT COUNT(*) AS n FROM sync_action_receipts WHERE budget_uid=?1")
       .bind(uid)
       .first("n"),
-  ).toBe(3);
+  ).toBe(4);
 });
 it("rolls the entire ordered write back when one recipient cannot advance", async () => {
   const { uid } = await household();
@@ -220,36 +237,58 @@ it("protects promoted heads from old reset code and rejects a duplicate owner", 
   await expect(env.DB.prepare("DELETE FROM sync_heads_v2 WHERE user_id='owner'").run()).rejects.toThrow();
   await expect(
     env.DB.prepare(
-      "INSERT INTO sync_members(budget_uid,user_id,grant_id,role,status) VALUES(?1,'owner','duplicate','viewer','active')",
+      "INSERT INTO sync_members(budget_uid,user_id,grant_id,role,proof,status) VALUES(?1,'owner','duplicate','viewer','','active')",
     )
       .bind(uid)
       .run(),
   ).rejects.toThrow();
-  const ack = await owner("/mutations/3/prepare", {
-    accountId: "owner",
-    installationId: device,
-    operationId: "reset",
-    kind: "keyReset",
-    catalogEpoch: "owner",
-    keyGeneration: "0",
-    expectedProtocol: 2,
-    key: { salt: "abcdefghijklmnop", check: "new" },
-  });
-  expect(ack.receipt.code).toBe("shared_resources");
+});
+const reset = (user: string) => ({
+  accountId: user,
+  installationId: device,
+  operationId: "reset",
+  kind: "keyReset",
+  catalogEpoch: user,
+  keyGeneration: "0",
+  expectedProtocol: 2,
+  key: { salt: "abcdefghijklmnop", check: "new" },
+});
+const shares = async (uid: string) =>
+  Object.fromEntries(await Promise.all(["sync_members", "sync_envelopes", "sync_personal", "sync_invitations"].map(async (table) =>
+    [table, await env.DB.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE budget_uid=?1`).bind(uid).first("n")])));
+const confirmOwned = async () => {
+  const me = await app.request("/api/v1/me", { headers: { Authorization: "Bearer owner" } }, env);
+  const { sync } = await me.json() as any;
+  expect(sync.ownedShares).toBeTruthy();
+  return sync.ownedShares;
+};
+it("an owner without the key ends sharing by resetting", async () => {
+  const { uid } = await household();
+  await owner("/sharing/membership", { uid, roster: 5, grant: "someone-else", action: "invite", role: "viewer" });
+  await guest("/sharing/personal", { uid, after: 0, cells: { trust: "b".repeat(80) } });
+  const before = (await guest("/bootstrap")).highwater;
+  const { digest } = await owner("/mutations/3/prepare", { ...reset("owner"), closeOwned: await confirmOwned() });
+  expect((await owner("/mutations/3/commit", { digest })).receipt.code).toBe("accepted");
+  expect(await shares(uid)).toEqual({ sync_members: 0, sync_envelopes: 0, sync_personal: 0, sync_invitations: 0 });
+  // The member's app hears of it and finds nothing to open; their own budget is untouched.
+  const changes = await guest("/catalog/changes?after=" + before);
+  expect(changes.events).toEqual([{ sequence: changes.cursor, type: "refresh" }]);
+  expect((await guest("/budgets/status", { ids: ["grant_grant-for-guest"] })).budgets[0].head).toBeNull();
+  expect((await guest("/catalog/snapshot")).budgets).toHaveLength(1);
+});
+it("an owner can delete the account while sharing", async () => {
+  const { uid } = await household();
+  const res = await app.request("/api/v1/me", { method: "DELETE", body: JSON.stringify({ confirm: "owner@example.test", closeOwned: await confirmOwned() }),
+    headers: { Authorization: "Bearer owner", "Content-Type": "application/json" } }, env,
+    { waitUntil() {}, passThroughOnException() {}, props: {} } as any);
+  expect(res.status, await res.clone().text()).toBe(200);
+  expect(await shares(uid)).toEqual({ sync_members: 0, sync_envelopes: 0, sync_personal: 0, sync_invitations: 0 });
+  expect((await guest("/catalog/snapshot")).budgets).toHaveLength(1);
 });
 
 it("guest account reset withdraws membership without deleting the owner's stream", async () => {
   const { uid } = await household();
-  const p = await guest("/mutations/1/prepare", {
-    accountId: "guest",
-    installationId: device,
-    operationId: "reset",
-    kind: "keyReset",
-    catalogEpoch: "guest",
-    keyGeneration: "0",
-    expectedProtocol: 2,
-    key: { salt: "abcdefghijklmnop", check: "new" },
-  });
+  const p = await guest("/mutations/1/prepare", reset("guest"));
   const result = await guest("/mutations/1/commit", { digest: p.digest });
   expect(result.receipt.code).toBe("accepted");
   expect((await owner("/catalog/snapshot")).budgets[0]).toMatchObject({
@@ -351,42 +390,29 @@ async function seedUser(user: string) {
   expect((await client(user)("/sharing/keys", { ...key, keyId: user + "2" })).key).toEqual(key);
 }
 
-it("requires exact envelope coverage, fans out to eight accounts and rejects the ninth", async () => {
-  const { uid, grantId } = (await owner("/sharing/resources")).resources[0];
-  await (
-    await publish("owner", 1, uid, 1, true)
-  )();
+it("gives a key only to the people the owner's device names, up to eight", async () => {
+  const { uid } = (await owner("/sharing/resources")).resources[0];
+  await (await publish("owner", 1, uid, 1, true))();
   let roster = 2;
   const readers = ["guest", "viewer", "extra1", "extra2", "extra3", "extra4", "extra5"];
   for (const target of readers) {
     if (target.startsWith("extra")) await seedUser(target);
-    const { grant } = await owner("/sharing/membership", {
-      uid,
-      grant: grantId,
-      roster: roster++,
-      action: "invite",
-      target,
-      role: "viewer",
-    });
-    await client(target)("/sharing/membership", { uid, grant, roster: roster++, action: "accept" });
+    await join(uid, roster, target, "viewer");
+    roster += 2;
   }
-  await seedUser("extra6");
-  await owner(
-    "/sharing/membership",
-    { uid, grant: grantId, roster, action: "invite", target: "extra6", role: "viewer" },
-    409,
-  );
-  expect((await (await publish("owner", 2, uid, 2, true))()).code).toBe("accepted");
+  await owner("/sharing/membership", { uid, grant: "ninth", roster, action: "invite", role: "viewer" }, 409);
+  // Left out by the owner's device, someone the server lists stays without a key.
+  const all = (grant: string) => grant !== "grant-for-viewer";
+  expect((await (await publish("owner", 2, uid, 2, true, { only: (g) => g.startsWith("grant-for") }))()).code).toBe("invalid_envelopes");
+  expect((await (await publish("owner", 3, uid, 2, true, { only: all }))()).code).toBe("accepted");
   for (const recipient of readers) {
     const snap = await client(recipient)("/catalog/snapshot");
-    expect(snap.budgets).toHaveLength(2);
-    expect(snap.budgets.find((h: any) => h.budgetUid === uid).access.keyId).toBe(recipient);
-    expect(snap.highwater).toBe("1");
+    const head = snap.budgets.find((h: any) => h.budgetUid === uid);
+    if (recipient === "viewer") expect(head).toBeUndefined();
+    else expect(head.access.keyId).toBe(recipient);
   }
-  expect((await client("extra6")("/catalog/snapshot")).budgets).toHaveLength(1);
-  expect(
-    await env.DB.prepare("SELECT COUNT(*) AS n FROM sync_envelopes WHERE budget_uid=?1").bind(uid).first("n"),
-  ).toBe(8);
+  expect((await owner("/bootstrap")).sharingMaintenance).toBe(true);
+  expect((await shares(uid)).sync_envelopes).toBe(7);
 });
 it("allows leave and mandatory rotation after sponsorship expires", async () => {
   const { uid, grant } = await household();
@@ -397,16 +423,116 @@ it("allows leave and mandatory rotation after sponsorship expires", async () => 
   expect((await owner("/catalog/snapshot")).budgets[0].access.epoch).toBe(3);
 });
 
-it("reclaims expired invitations without reusing the old grant", async () => {
-  const { uid, grantId } = (await owner("/sharing/resources")).resources[0];
+it("an invitation is good for one account, for a week", async () => {
+  const { uid } = (await owner("/sharing/resources")).resources[0];
   await (await publish("owner", 1, uid, 1, true))();
-  const invite = { uid, grant: grantId, action: "invite", role: "viewer", target: "guest" };
-  const old = await owner("/sharing/membership", { ...invite, roster: 2 });
-  await env.DB.prepare("UPDATE sync_members SET expires_at='2020' WHERE grant_id=?1").bind(old.grant).run();
-  const fresh = await owner("/sharing/membership", { ...invite, roster: 3 });
-  expect(fresh.grant).not.toEqual(old.grant);
-  await guest("/sharing/membership", { uid, roster: 4, grant: old.grant, action: "accept" }, 409);
-  await guest("/sharing/membership", { uid, roster: 4, grant: fresh.grant, action: "accept" });
+  const invite = { uid, action: "invite", role: "viewer" };
+  await owner("/sharing/membership", { ...invite, roster: 2, grant: "first" });
+  await env.DB.prepare("UPDATE sync_invitations SET expires_at='2020' WHERE grant_id='first'").run();
+  await guest("/sharing/claim", { grant: "first" }, 404);
+  await owner("/sharing/membership", { ...invite, roster: 3, grant: "second" });
+  const accept = { uid, roster: 4, grant: "second", action: "accept", proof };
+  await guest("/sharing/membership", accept, 409);
+  await owner("/sharing/claim", { grant: "second" }, 404);
+  await guest("/sharing/claim", { grant: "second" });
+  expect(await guest("/sharing/claim", { grant: "second" })).toEqual({ uid, role: "viewer", roster: 4 });
+  await client("viewer")("/sharing/claim", { grant: "second" }, 404);
+  await client("viewer")("/sharing/membership", accept, 409);
+  await guest("/sharing/membership", { ...accept, proof: "short" }, 409);
+  await guest("/sharing/membership", accept);
+  const { readers } = await owner("/sharing/" + uid + "/roster");
+  expect(readers.find((r: any) => r.accountId === "guest")).toMatchObject({ status: "accepted", keyed: 0, grantId: "second", proof, successor: null });
+  expect(readers.find((r: any) => r.accountId === "owner")).toMatchObject({ status: "active", keyed: 1, rotating: 0 });
+  // Paused, someone who joined is still listed, and isn't to be given a key yet.
+  env.SYNC_ADMISSIONS_ENABLED = "0";
+  const paused = (await owner("/sharing/" + uid + "/roster")).readers;
+  expect(paused.map((r: any) => r.status).sort()).toEqual(["active", "waiting"]);
+  env.SYNC_ADMISSIONS_ENABLED = "1";
+  await guest("/sharing/" + uid + "/roster").then((r) => expect(r.readers).toEqual([]));
+  // The owner's device turns away a proof that doesn't hold, or changes its mind.
+  await owner("/sharing/membership", { uid, roster: 5, grant: "second", action: "remove" });
+  expect((await owner("/sharing/" + uid + "/roster")).readers).toHaveLength(1);
+});
+const me = async (user: string) =>
+  (await (await app.request("/api/v1/me", { headers: { Authorization: "Bearer " + user } }, env)).json() as any).sync;
+it("says whether an account can sync in one place", async () => {
+  expect(await me("owner")).toMatchObject({ active: true, available: true, sharing: 0 });
+  expect(await me("guest")).toMatchObject({ active: false, available: false });
+  const { uid } = (await owner("/sharing/resources")).resources[0];
+  await (await publish("owner", 1, uid, 1, true))();
+  await owner("/sharing/membership", { uid, roster: 2, grant: "g", action: "invite", role: "viewer" });
+  await guest("/sharing/claim", { grant: "g" });
+  expect(await me("guest")).toMatchObject({ active: false, available: true });
+  expect((await guest("/bootstrap")).entitlement).toEqual({ active: false, available: true });
+  await guest("/sharing/membership", { uid, roster: 3, grant: "g", action: "accept", proof });
+  expect(await me("guest")).toMatchObject({ active: false, available: true });
+  expect(await me("owner")).toMatchObject({ sharing: 1 });
+});
+it("keeps each account's own record in order, and to itself", async () => {
+  const { uid, grant } = await household();
+  const cell = (c: string) => c.repeat(80);
+  const before = (await owner("/bootstrap")).highwater;
+  expect(await owner("/sharing/personal", { uid, after: 0, cells: { trust: cell("a"), p3: cell("b") } })).toEqual({ stamp: 1 });
+  await owner("/sharing/personal", { uid, after: 0, cells: { p3: cell("c") } }, 409);
+  expect(await owner("/sharing/personal", { uid, after: 1, cells: { p3: cell("c") } })).toEqual({ stamp: 2 });
+  expect(await owner(`/sharing/personal/${uid}?after=1`)).toEqual({ stamp: 2, more: false, cells: [{ cell: "p3", version: 2, sealed: cell("c") }] });
+  expect((await owner("/sharing/personal/" + uid)).cells).toHaveLength(2);
+  expect(await owner(`/sharing/personal/${uid}?cell=trust`)).toEqual({ stamp: 2, more: false, cells: [{ cell: "trust", version: 1, sealed: cell("a") }] });
+  // Only the account's own devices hear of it, and see it in the budget's head.
+  expect((await owner("/catalog/changes?after=" + before)).events.map((e: any) => e.type)).toEqual(["access", "access"]);
+  expect((await owner("/catalog/snapshot")).budgets[0].access.personal).toBe(2);
+  expect((await guest("/catalog/snapshot")).budgets.find((h: any) => h.access).access.personal).toBe(0);
+  expect((await guest("/sharing/personal/" + uid)).cells).toEqual([]);
+  expect((await owner("/bootstrap")).trust).toEqual([{ uid, version: 1, sealed: cell("a") }]);
+  await client("viewer")("/sharing/personal/" + uid, undefined, 409);
+  await client("viewer")("/sharing/personal", { uid, after: 0, cells: { p1: cell("d") } }, 409);
+  for (const cells of [{}, { other: cell("a") }, { p32: cell("a") }, { p1: "not base64!" }])
+    await owner("/sharing/personal", { uid, after: 2, cells }, 400);
+  await guest("/sharing/personal", { uid, after: 0, cells: { p1: cell("d") } });
+  await owner("/sharing/membership", { uid, roster: 5, grant, action: "remove" });
+  expect((await shares(uid)).sync_personal).toBe(2);
+});
+it("reads a large record a few megabytes at a time", async () => {
+  const { uid } = await household();
+  const big = "x".repeat(1_500_000);
+  for (let i = 0; i < 6; i++) await owner("/sharing/personal", { uid, after: i, cells: { ["p" + i]: big } });
+  const first = await owner("/sharing/personal/" + uid);
+  expect([first.cells.length, first.more]).toEqual([4, true]);
+  const rest = await owner(`/sharing/personal/${uid}?from=${first.cells.at(-1).cell}`);
+  expect([rest.cells.length, rest.more]).toEqual([2, false]);
+});
+it("an app from before shared budgets keeps syncing everything else", async () => {
+  const old = client("owner", false), oldGuest = client("guest", false);
+  const start = (await old("/bootstrap")).highwater, guestStart = (await oldGuest("/bootstrap")).highwater;
+  const { uid, grant } = await household();
+  await owner("/sharing/membership", { uid, roster: 5, grant, action: "role", role: "viewer" });
+  // What it owns stays an ordinary budget whose content needs a newer app.
+  const { events } = await old("/catalog/changes?after=" + start);
+  expect(events.length).toBeGreaterThan(0);
+  expect(events.every((e: any) => e.type === "budget" && e.head.budgetId === "same_id" && !e.head.access)).toBe(true);
+  const [head] = (await old("/catalog/snapshot")).budgets;
+  expect(head).toMatchObject({ budgetId: "same_id", version: "3", keyGeneration: "0" });
+  expect((await old("/budgets/status", { ids: ["same_id"] })).budgets[0].head).toEqual(head);
+  expect((await old("/budgets/same_id/content?version=3&incarnation=inc", undefined, 409)).error).toBe("UPDATE_REQUIRED");
+  // What is shared with it isn't there.
+  const seen = await oldGuest("/catalog/changes?after=" + guestStart);
+  expect(seen.events).toEqual([]);
+  expect(BigInt(seen.cursor)).toBeGreaterThan(BigInt(guestStart));
+  expect((await oldGuest("/catalog/snapshot")).budgets).toHaveLength(1);
+});
+it("answers every accepted change the same way, and never rewrites an answer", async () => {
+  const { uid } = (await owner("/sharing/resources")).resources[0];
+  const payload = async (op: string, parentVersion: string) => ({ format: "v2", length: 10, sha256: await sha256("ciphertext"), meta: "meta",
+    context: { format: "v2", accountId: "owner", budgetId: "same_id", incarnation: "inc", keyGeneration: "0", operationId: op, parentVersion, writer: "effects-base-1" } });
+  const { digest } = await owner("/mutations/1/prepare", { accountId: "owner", operationId: "plain", installationId: device, catalogEpoch: "owner",
+    keyGeneration: "0", kind: "update", budgetId: "same_id", incarnation: "inc", expectedVersion: "1", editIds: ["e1"], editProofs: ["a".repeat(43)],
+    payload: await payload("plain", "1") });
+  await owner("/mutations/1/blob", digest);
+  const { receipt } = await owner("/mutations/1/commit", { digest });
+  expect(receipt).toMatchObject({ code: "accepted", acceptedVersion: "2", budget: { version: "2" } });
+  expect((await (await publish("owner", 2, uid, 2, true))()).acceptedVersion).toBe("3");
+  // The first reply was lost, and the budget became shared meanwhile.
+  expect((await owner("/mutations/1/commit", { digest })).receipt).toEqual(receipt);
 });
 
 it("requires the current owner's exact shared set for a locked reset and withdraws guests",async()=>{

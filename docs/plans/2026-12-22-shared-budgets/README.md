@@ -2,6 +2,8 @@
 
 Architecture review and implementation plan · 22 December 2026 · UrBudget working tree based on `fd2641fd`, including the uncommitted Stage 1 changes
 
+**Current local implementation.** See the [unified Stage 4.5 review](stage-4.5-integration.md) for test results and outstanding platform checks. The [protocol rules](architecture.md) describe the integrated invitation, access and recovery behavior. Stage 5 remains pending.
+
 **Recommendation.** Keep the existing Rust engine, ordered edits, immutable uploads, per-edit receipts and automatic catch-up. Give each budget one independent database identity, one owner, one ordered history and one current encryption key. Make granting access and providing the right key a single operation. A member can gain access only when both are ready. Removal takes effect immediately at the server, even when nobody can currently unlock a key.
 
 **Where to start.** Run a two-account experiment through the actual Worker and Rust clients with sharing disabled outside tests. Prove that an editor can change one field, another account can read it, and both can still sync their own private budgets after the editor loses access. Repeat with a lost response and an account reset. Make this pass before building invitation screens.
