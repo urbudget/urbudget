@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The website and API. Debug builds can point at `wrangler dev` with URBUDGET_API.
@@ -100,8 +100,43 @@ fn persist_identity(path:&Path,account:&AccountFile)->Result<(),String>{
     file.write_all(&serde_json::to_vec(account).map_err(|e|e.to_string())?).and_then(|_|file.sync_all()).map_err(|e|e.to_string())?;
     drop(file);std::fs::rename(temporary,path).map_err(|e|e.to_string())
 }
+fn read_identity(data_dir: &Path) -> Option<AccountFile> {
+    std::fs::read(data_dir.join("account.json")).ok().and_then(|raw| serde_json::from_slice(&raw).ok())
+}
 fn account_changed() -> Failure {
     Failure { status: 409, code: "account_changed".into(), message: t!("Your account changed in another window. Restart this window before continuing."), body: Value::Null }
+}
+
+/// Account keys by account and generation, as this process has used them.
+type HeldKeys = Arc<Mutex<std::collections::BTreeMap<(String, String), crypto::Key>>>;
+
+/// Who may read the budgets other people share with someone here (`urbudget_core::gate`): the
+/// account that is signed in, while this device has its sync key. It asks for both each time, so
+/// signing out or locking closes them with nothing to mark. It takes none of `Cloud`'s locks:
+/// budgets are read while those are held.
+fn gate(data_dir: PathBuf, keys: HeldKeys, memory_token: Arc<Mutex<Option<String>>>) -> Arc<urbudget_core::gate::Gate> {
+    use urbudget_core::gate::Answer;
+    Arc::new(move |who| {
+        let Some(account) = read_identity(&data_dir) else { return Answer::SignIn };
+        if account.account_id.as_deref() != Some(who) || account.session_expired || account.email.is_none() {
+            return Answer::SignIn;
+        }
+        let token = if vault::store().is_some() {
+            vault::read(&service(ACCOUNT_SERVICE))
+        } else {
+            memory_token.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        };
+        if token.is_none_or(|t| t.is_empty() || account.credential_hash.is_some_and(|hash| credential_hash(&t) != hash)) {
+            return Answer::SignIn;
+        }
+        let state = crate::budgets::Budgets::peek_account(&data_dir, who).unwrap_or_default();
+        let bootstrap = &state["bootstrap"];
+        let key = bootstrap["keyGeneration"].as_str().and_then(|generation| v2::find_key(&keys, who, generation));
+        match v2::verified_key(key, bootstrap) {
+            Some(_) => Answer::Open,
+            None => Answer::Unlock,
+        }
+    })
 }
 
 pub struct Cloud {
@@ -111,9 +146,9 @@ pub struct Cloud {
     client: reqwest::Client,
     account: Mutex<AccountFile>,
     /// Where the system has no credential store, a session lasts until the app closes.
-    memory_token: Mutex<Option<String>>,
+    memory_token: Arc<Mutex<Option<String>>>,
     account_epoch: AtomicU64,
-    v2_keys: Mutex<std::collections::BTreeMap<(String,String),crypto::Key>>,
+    v2_keys: HeldKeys,
     /// Recovery codes not yet confirmed saved, by account, where there is no credential store
     /// to keep them in (`recovery::keep`).
     kept_codes: Mutex<std::collections::BTreeMap<String, String>>,
@@ -151,10 +186,10 @@ pub fn device_name() -> String {
 
 impl Cloud {
     pub fn new(data_dir: &Path) -> Self {
-        let account = std::fs::read(data_dir.join("account.json"))
-            .ok()
-            .and_then(|raw| serde_json::from_slice(&raw).ok())
-            .unwrap_or_default();
+        let account = read_identity(data_dir).unwrap_or_default();
+        let v2_keys = HeldKeys::default();
+        let memory_token = Arc::new(Mutex::new(None));
+        urbudget_core::gate::install(data_dir, gate(data_dir.to_path_buf(), v2_keys.clone(), memory_token.clone()));
         let client = reqwest::Client::builder()
             .user_agent(concat!("UrBudget/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(std::time::Duration::from_secs(15))
@@ -167,9 +202,9 @@ impl Cloud {
             live: live::Coordinator::new(data_dir),
             client,
             account: Mutex::new(account),
-            memory_token: Mutex::new(None),
+            memory_token,
             account_epoch: AtomicU64::new(0),
-            v2_keys: Mutex::default(),
+            v2_keys,
             kept_codes: Mutex::default(),
         }
     }
@@ -479,10 +514,10 @@ pub async fn account_open(cloud: &Cloud, next: String) -> Result<(), String> {
 }
 
 /// Delete the signed-in account without sending Android users through a payment website.
-pub async fn account_delete(cloud: &Cloud, confirm: String) -> Result<Status, String> {
+pub async fn account_delete(cloud: &Cloud, confirm: String, close_owned:Option<String>) -> Result<Status, String> {
     let _one = cloud.sync.operation().await?;
     let account = cloud.selected_account();
-    cloud.call(reqwest::Method::DELETE, "/me", Some(json!({ "confirm": confirm })), true).await?;
+    cloud.call(reqwest::Method::DELETE, "/me", Some(json!({ "confirm": confirm, "closeOwned":close_owned })), true).await?;
     // Signing out keeps a recovery code nobody has confirmed saving, for when they sign back
     // in. A deleted account has nothing left for it to open.
     if let Some(account) = account {

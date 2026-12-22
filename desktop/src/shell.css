@@ -556,6 +556,14 @@ nav > .nav-reveal {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.budget-switcher-text small {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 14px;
+}
 .collapse-button {
   color: var(--muted);
 }

@@ -15,6 +15,7 @@ struct LibraryView: View {
     @State private var drafts: [JSON] = []
     @State private var working = false
     @State private var creating = false
+    @State private var sharing = false
     @State private var freshStarting = false
     @State private var deleting: JSON?
     @State private var purging: JSON?
@@ -89,6 +90,7 @@ struct LibraryView: View {
             }
         }
         .refreshable { reads += 1 }
+        .navigationDestination(isPresented: $sharing) { SharedBudgetsView() }
         .sheet(isPresented: $creating) { NewBudgetForm(currency: store.budget?.text("currency")) }
         .sheet(isPresented: $freshStarting) {
             FreshStartForm(defaultName: String(localized: "\(name ?? "") · Fresh start")) { freshStart(name: $0, asOf: $1) }
@@ -255,17 +257,23 @@ struct LibraryView: View {
         let trashed = ["trashed", "purged"].contains(entry.text("lifecycle"))
         let remote = ["remote", "evicted"].contains(entry.text("availability"))
         let recovery = entry.text("lifecycle") == "recovery"
+        let readable = entry.text("closed").isEmpty
+        let manageable = entry["access"].flag("canManage", true)
         let resuming = trashed && entry.text("status") == "waiting"
         let account = entry.text("scope") == "account"
         // Learn's practice budget: kept on this device, never offered to sync.
         let practice = GuidePractice.isPractice(entry: entry.text("id"))
-        return Button { if !trashed && !recovery { open(entry) } } label: {
+        return Button { if readable && !trashed && !recovery { open(entry) } } label: {
             VStack(alignment: .leading) {
                 LibraryBudgetLabel(entry: entry)
+                if readable && !entry["access"].text("roleLabel").isEmpty {
+                    Text(entry["access"].text("roleLabel")).font(.caption).foregroundStyle(Color.secondary)
+                }
                 // A copy kept after sync was reset or its account copy went away: a tap doesn't open
                 // it, so the row says how it comes back.
                 // Brief 01: made by a newer UrBudget, it stays closed here; every other budget still opens.
                 Text(entry.flag("updateRequired") && !trashed ? String(localized: "Update UrBudget on this device to open this budget. Your other budgets stay available.")
+                     : !readable ? libraryStatus("locked")
                      : recovery ? String(localized: "Kept copy. Hold to recover it as a new budget.")
                      : practice ? String(localized: "Practice budget") + " · " + String(localized: "The practice budget isn't synced.")
                      : libraryStatus(entry.text("status")))
@@ -273,16 +281,19 @@ struct LibraryView: View {
             }
         }
         .contextMenu {
-            if !remote && !entry.flag("missing") {
+            if !recovery && !remote && !entry.flag("missing") && entry["access"].flag("canWrite", true) {
                 Button("Recover unfinished edits") {
                     run { drafts = try await store.service("editor_recovery", ["budgetId": entry["id"]]).array }
                 }
             }
             if !trashed && !recovery {
-                if !entry.flag("updateRequired") {
+                if readable && !entry.flag("updateRequired") {
                     Button { open(entry) } label: { Label("Open", systemImage: "folder") }
                 }
-                if account && !remote && !entry.flag("pending") {
+                if readable && !entry["access"].text("roleLabel").isEmpty {
+                    Button { sharing = true } label: { Label("Manage sharing", systemImage: "person.2") }
+                }
+                if readable && account && !remote && !entry.flag("pending") {
                     Button { libraryAction("evict", entry) } label: { Label("Remove download", systemImage: "icloud") }
                 }
                 if !account && !practice && sync.status?["sync"]["protocol"].int == 2 {
@@ -292,11 +303,13 @@ struct LibraryView: View {
                         }
                     }
                 }
-                Button(role: .destructive) { deleting = entry } label: { Label("Move to Trash", systemImage: "trash") }
-            } else if entry.text("lifecycle") == "trashed" && !resuming {
+                if manageable {
+                    Button(role: .destructive) { deleting = entry } label: { Label("Move to Trash", systemImage: "trash") }
+                }
+            } else if readable && manageable && entry.text("lifecycle") == "trashed" && !resuming {
                 Button { libraryAction("restore", entry) } label: { Label("Restore", systemImage: "arrow.uturn.backward") }
             }
-            if entry.text("lifecycle") == "recovery" || (trashed && !remote && !entry.flag("missing")) {
+            if (recovery && readable) || (readable && manageable && trashed && !remote && !entry.flag("missing")) {
                 Button { libraryAction("recover", entry) } label: { Label("Recover as a new budget", systemImage: "doc.on.doc") }
             }
             if LibraryTrash.onDeviceOnly(entry) {
@@ -304,11 +317,11 @@ struct LibraryView: View {
             }
         }
         .swipeActions {
-            if !trashed && !recovery { Button(role: .destructive) { deleting = entry } label: { Label("Trash", systemImage: "trash") } }
+            if manageable && !trashed && !recovery { Button(role: .destructive) { deleting = entry } label: { Label("Trash", systemImage: "trash") } }
             if LibraryTrash.onDeviceOnly(entry) { Button(role: .destructive) { purging = entry } label: { Label("Delete", systemImage: "trash.slash") } }
         }
         .swipeActions(edge: .leading) {
-            if entry.text("lifecycle") == "trashed" && !resuming {
+            if readable && manageable && entry.text("lifecycle") == "trashed" && !resuming {
                 Button { libraryAction("restore", entry) } label: { Label("Restore", systemImage: "arrow.uturn.backward") }.tint(.urAccent)
             }
         }

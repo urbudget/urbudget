@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Cloud as CloudIcon, CloudOff, Copy, Lock, Plus, RefreshCw } from "lucide-react";
-import { cloud, type BudgetSync, type Cloud, type Overview, type PairingCode, type SyncDevice, type SyncKeyInfo, type SyncUnlocked } from "./cloud";
+import { canSync, cloud, type BudgetSync, type Cloud, type Overview, type PairingCode, type SyncDevice, type SyncKeyInfo, type SyncUnlocked } from "./cloud";
 import { errorText, formatDate } from "./format";
 import { Modal } from "./forms";
 import { BusyLabel, BusySpinner, Reveal, SlowSpinner, usePageData, useToast } from "./ui";
 import { localDate, localDateTime, msg, t, tc, tn } from "./i18n";
+import { Household } from "./Household";
+import { QrImage } from "./QrImage";
 import "./cloud.css";
 
 /** "just now", "5 minutes ago", "3 hours ago", or the date. */
@@ -63,7 +65,7 @@ function Confirm({
   );
 }
 
-function DeleteAccount({ cloud: state }: { cloud: Cloud }) {
+function DeleteAccount({ cloud: state, owned }: { cloud: Cloud; owned?: string }) {
   const [open, setOpen] = useState(false);
   const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState(false);
@@ -73,13 +75,14 @@ function DeleteAccount({ cloud: state }: { cloud: Cloud }) {
     <button className="secondary danger-text" data-search-anchor="settings.deleteAccount" onClick={() => { setConfirm(""); setError(""); setOpen(true); }}>{t("Delete account")}</button>
     {open && <Modal title={t("Delete your UrBudget account?")} close={() => { if (!busy) setOpen(false); }}>
       <p>{t("This deletes your account and cloud budgets and stops subscription renewals. Budgets saved on your devices stay there. Purchase records may be retained as described in the privacy policy.")}</p>
+      {owned && <p role="alert">{t("This also closes every shared budget you own. Everyone loses access. Transfer ownership first to keep a budget shared.")}</p>}
       <label>{t("Type {email} to confirm", { email })}<input type="email" value={confirm} onChange={e => setConfirm(e.target.value)} autoComplete="off" disabled={busy} /></label>
       {error && <p role="alert" className="notice error">{error}</p>}
       <div className="modal-actions">
         <button className="secondary" disabled={busy} onClick={() => setOpen(false)}>{t("Cancel")}</button>
         <button className="danger" disabled={busy || !email || confirm.trim().toLowerCase() !== email.toLowerCase()} onClick={async () => {
           setBusy(true); setError("");
-          try { state.setStatus(await cloud.deleteAccount(confirm)); setOpen(false); }
+          try { state.setStatus(await cloud.deleteAccount(confirm, owned)); await state.refresh(); setOpen(false); }
           catch (e) { setError(errorText(e)); }
           finally { setBusy(false); }
         }}><BusyLabel busy={busy} idle={t("Delete account and cloud data")} working={t("Deleting…")} /></button>
@@ -389,23 +392,12 @@ function Locked({ cloud: state, secret, onDone, reset }: { cloud: Cloud; secret:
 }
 
 /** A code as a QR code with its characters under it, which are what a screen reader and a
- *  keyboard get. The squares are one path with the four-square margin scanners expect, always
- *  dark on white whatever the window's theme: a scanner reads contrast, not style. */
+ *  keyboard get. */
 function ShownCode({ code, label }: { code: PairingCode; label: string }) {
   const characters = useId();
-  const { size, modules } = code.qr;
-  const margin = 4;
-  let path = "";
-  for (let y = 0; y < size; y++)
-    for (let x = 0; x < size; x++)
-      if (modules[y * size + x] === "1") path += `M${x + margin} ${y + margin}h1v1h-1z`;
-  const side = size + margin * 2;
   return (
     <>
-      <svg className="pairing-qr" viewBox={`0 0 ${side} ${side}`} role="img" aria-label={label} aria-describedby={characters} shapeRendering="crispEdges">
-        <rect width={side} height={side} fill="#fff" />
-        <path d={path} fill="#000" />
-      </svg>
+      <QrImage qr={code.qr} label={label} describedBy={characters} />
       <code id={characters} className="pairing-code" dir="ltr">
         {code.code}
       </code>
@@ -625,6 +617,7 @@ export function SyncSettings({
   cloud: state,
   budgetId,
   manageBudgets,
+  openBudget,
 }: {
   cloud: Cloud;
   budgetId: string;
@@ -632,6 +625,7 @@ export function SyncSettings({
   isClean: () => boolean;
   /** Opens the budget library, where every budget is listed. */
   manageBudgets?: () => void;
+  openBudget?: (id: string) => Promise<void>;
 }) {
   const toast = useToast();
   const [confirm, setConfirm] = useState<null | { title: string; text: ReactNode; label: string; danger?: boolean; action: () => Promise<void> }>(null);
@@ -666,10 +660,10 @@ export function SyncSettings({
   }, [email, unsaved]);
 
   const report = status?.sync.last ?? null;
-  const subscribed = overview?.sync.active ?? report?.state === "ok";
+  const syncs = canSync(overview) ?? report?.state === "ok";
   /** Where the page is: signed out, the account couldn't be read, still reading it, no plan,
    *  sync off or locked on this computer, or sync on. */
-  const phase = !email ? "out" : overviewError && !overview ? "error" : !overview && !report ? "loading" : !subscribed ? "plan" : !status?.sync.unlocked ? "locked" : "on";
+  const phase = !email ? "out" : overviewError && !overview ? "error" : !overview && !report ? "loading" : !syncs ? "plan" : !status?.sync.unlocked ? "locked" : "on";
   const on = phase === "on";
   // The list is asked for while sync is on here, and again after a device is added; kept per
   // account, so the panel opens on it. The devices that sync with the account, this computer
@@ -722,7 +716,7 @@ export function SyncSettings({
         <>
           {/* An account still on protocol 1 moves to the new sync with its new key (sync.rs `reset_and_move`). */}
           <p>{t("Sync gets a new key and a new recovery code, and the cloud copies made with the old key are deleted.")}</p>
-          <p>{t("This computer uploads the budgets it was syncing again, and they keep syncing.")}</p>
+          {overview?.sync.ownedShares ? <p>{t("This also closes every shared budget you own. Everyone loses access. Transfer ownership first to keep a budget shared.")}</p> : <p>{t("This computer uploads the budgets it was syncing again, and they keep syncing.")}</p>}
           <p>{t("Your other devices are unlocked with the new recovery code, or added from this computer.")}</p>
           <p>{t("Each of them then receives those budgets and keeps its own copy in the budget library. Recover as a copy brings back anything only that device had.")}</p>
           {locked && <p>{t("If another device of yours still syncs, add this computer from it instead. Nothing is deleted that way.")}</p>}
@@ -731,7 +725,7 @@ export function SyncSettings({
       label: t("Reset sync"),
       danger: true,
       action: async () => {
-        const { recoveryCode } = await cloud.syncReset();
+        const { recoveryCode } = await cloud.syncReset(overview?.sync.ownedShares);
         if (recoveryCode) setRecoveryCode(recoveryCode);
         await state.refresh().catch(() => null);
         void state.syncNow();
@@ -818,7 +812,7 @@ export function SyncSettings({
   );
 
   /** What sync does and which secret opens the budgets: said before sync is on, and kept under More after. */
-  const about =
+  const about = overview?.sync.household ? t("Keeps your budgets the same on all your devices. End-to-end encrypted: only your devices, and the people you share a budget with, can open them. $3/month, cancel anytime.") :
     status.sync.secret === "passphrase"
       ? t("Keeps your budgets the same on all your devices. End-to-end encrypted: they're encrypted on your computer before upload, and only your devices and your sync passphrase can open them. $3/month, cancel anytime.")
       : t("Keeps your budgets the same on all your devices. End-to-end encrypted: they're encrypted on your computer before upload, and only your devices and your recovery code can open them. $3/month, cancel anytime.");
@@ -860,10 +854,14 @@ export function SyncSettings({
                 onClick={() =>
                   setConfirm({
                     title: t("Sign out of UrBudget?"),
-                    text: <p>{t("Sync stops on this computer and it forgets the sync key. Your budgets here stay as they are.")}</p>,
+                    text: <>
+                      <p>{t("Sync stops on this device and it forgets the sync key. Your budgets here stay as they are.")}</p>
+                      {status.library?.entries.some((entry) => entry.access) && <p>{t("Shared budgets close here until you sign in again.")}</p>}
+                    </>,
                     label: t("Sign out"),
                     action: async () => {
                       state.setStatus(await cloud.signOut());
+                      await state.refresh();
                     },
                   })
                 }
@@ -879,6 +877,13 @@ export function SyncSettings({
           </>
         )}
       </section>
+
+      {email && overview?.sync.household && overview.user.email === email && (
+        <Household key={email} email={email} unlocked={!!status.sync.unlocked} passAt={passAt} budgetId={budgetId} open={openBudget} changed={async (sync) => {
+          loadOverview();
+          if (sync) await state.syncNow();
+        }} />
+      )}
 
       {/* The plan takes room only when there's something to do or to know about it. */}
       {phase === "plan" ? (
@@ -1042,7 +1047,7 @@ export function SyncSettings({
               </>
             )}
             <p className="sync-footer">
-              {subscribed && plan?.renewsAt && !plan.endsAt && plan.status !== "past_due" && (
+              {syncs && plan?.renewsAt && !plan.endsAt && plan.status !== "past_due" && (
                 <span>{t("Renews on {date}.", { date: formatDate(plan.renewsAt.slice(0, 10)) })}</span>
               )}
               <button className="link-button" onClick={manageAccount}>
@@ -1053,7 +1058,7 @@ export function SyncSettings({
               </button>
             </p>
             <p className="sync-footer">
-              <DeleteAccount cloud={state} />
+              <DeleteAccount cloud={state} owned={overview?.sync.ownedShares} />
             </p>
           </details>
         </section>

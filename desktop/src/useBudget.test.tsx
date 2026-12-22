@@ -767,6 +767,33 @@ describe("autosave, conflicts and recovery", () => {
     expect(result.current.budget?.name).toBe("Other window");
     expect(mocked.editBudget).not.toHaveBeenCalled();
   });
+  it("shares one native read when sync and the other-window check see the same change", async () => {
+    const { result } = await start();
+    elsewhere({ ...budget, name: "Synced" });
+    const response = deferred<typeof status & { budget: Budget }>();
+    mocked.load.mockClear().mockReturnValueOnce(response.promise);
+    const reading = result.current.refreshDatabase(token());
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    expect(mocked.load).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      response.resolve({ ...status, token: token(), budget: { ...budget, name: "Synced" } });
+      await reading;
+    });
+    expect(result.current.budget?.name).toBe("Synced");
+  });
+  it("never reuses that read for a different revision or an access refresh", async () => {
+    const { result } = await start();
+    const response = deferred<typeof status & { budget: Budget }>();
+    mocked.load.mockClear().mockReturnValueOnce(response.promise);
+    await act(async () => {
+      const first = result.current.refreshDatabase("revision-a");
+      await result.current.refreshDatabase("revision-b");
+      await result.current.refreshDatabase();
+      response.resolve({ ...status, token: token(), budget });
+      await first;
+    });
+    expect(mocked.load).toHaveBeenCalledTimes(3);
+  });
   it("does not adopt a competing revision while an exclusive change is running", async () => {
     const { result } = await start();
     const check = deferred<typeof status>();
@@ -1053,6 +1080,27 @@ describe("updates, closing and switching budgets", () => {
     await act(async () => { await result.current.switchBudget("same"); });
     await settle();
     expect(result.current.canUndo).toBe(true);
+  });
+
+  it("drops a closed shared view even with a form open and leaves unrelated windows alone", async () => {
+    const { result } = renderHook(() => useBudget("2026-10", true));
+    await act(async () => {});
+    expect(result.current.canAdoptIncoming()).toBe(false);
+    const id = result.current.budgetId;
+    expect(id).toBe("0");
+    const closed = { ...status, token: "", databasePath: "", budget: null };
+    await act(async () => {
+      // An ordinary edit or a close from a different window cannot clear this view.
+      expect(await result.current.closeUnreadable(id)).toBe(false);
+      mocked.load.mockResolvedValueOnce(closed);
+      expect(await result.current.closeUnreadable("different-budget")).toBe(false);
+    });
+    expect(result.current.budget).not.toBeNull();
+    mocked.load.mockResolvedValueOnce(closed);
+    await act(async () => { expect(await result.current.closeUnreadable(id)).toBe(true); });
+    expect(result.current.budget).toBeNull();
+    expect(result.current.budgetId).toBe("");
+    expect(mocked.discardRecovery).not.toHaveBeenCalled();
   });
 
   it("background adoption leaves an open editor and pending recovery untouched", async () => {

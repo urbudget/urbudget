@@ -2,11 +2,13 @@
 
 Architecture review and implementation plan · 22 December 2026 · UrBudget working tree based on `fd2641fd`, including the uncommitted Stage 1 changes
 
+**Current local implementation.** [Stage 6](stage-6.md) adds rollout controls, local qualification and rollback rehearsals to [Stage 5](stage-5.md). See the [protocol rules](architecture.md) and [Stage 4.5 integration](stage-4.5-integration.md). Public sharing remains closed.
+
 **Recommendation.** Keep the existing Rust engine, ordered edits, immutable uploads, per-edit receipts and automatic catch-up. Give each budget one independent database identity, one owner, one ordered history and one current encryption key. Make granting access and providing the right key a single operation. A member can gain access only when both are ready. Removal takes effect immediately at the server, even when nobody can currently unlock a key.
 
 **Where to start.** Run a two-account experiment through the actual Worker and Rust clients with sharing disabled outside tests. Prove that an editor can change one field, another account can read it, and both can still sync their own private budgets after the editor loses access. Repeat with a lost response and an account reset. Make this pass before building invitation screens.
 
-**Scope.** Stage 2 establishes resource ownership, authorization and durable delivery to the right accounts. Stage 3 adds encryption, member keys, rotation and recovery. Build these together and prove that sharing works with sockets disabled. [Stage 4 makes updates automatic in real time across platforms](stage-4.md) using the same catalog, receipts, Rust coordinator and host timers. Stage 5 can then expose invitations and household management. Stage 6 covers gradual rollout. No production migration, flag, account or client behavior changes as part of this review.
+**Scope.** Stage 2 establishes resource ownership, authorization and durable delivery to the right accounts. Stage 3 adds encryption, member keys, rotation and recovery. Build these together and prove that sharing works with sockets disabled. [Stage 4 makes updates automatic in real time across platforms](stage-4.md) using the same catalog, receipts, Rust coordinator and host timers. Stage 5 exposes invitations and household management in the local clients. Stage 6 covers gradual rollout. No production migration, flag, account or client behavior changes as part of this review.
 
 | Workstream | Implementation plan | Local design checks |
 | --- | --- | --- |

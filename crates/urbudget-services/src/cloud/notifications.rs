@@ -1,5 +1,5 @@
 //! Identity-specific invalidations derived from committed state, including a partial failed pass.
-use super::sync::{ChangedBudget, Report};
+use super::sync::{AccessChange,ChangedBudget, Report};
 use crate::{store::Store, Database, Library};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) struct Snapshot {
     entries: BTreeMap<String, (String, String)>,
     version: String,
+    access:BTreeMap<String,(String,String,bool)>,
 }
 
 pub(super) fn capture(db: &Database, library: &Library) -> Result<Snapshot, String> {
@@ -15,6 +16,7 @@ pub(super) fn capture(db: &Database, library: &Library) -> Result<Snapshot, Stri
         (catalog.sync_entries()?, catalog.version()?)
     };
     let mut states = BTreeMap::new();
+    let mut access=BTreeMap::new();
     for entry in entries {
         // Opening an absent or evicted file here would manufacture a local budget.
         let token = if entry.availability == "local" && !entry.missing {
@@ -32,6 +34,9 @@ pub(super) fn capture(db: &Database, library: &Library) -> Result<Snapshot, Stri
         } else {
             String::new()
         };
+        if let Some(a)=entry.access{
+            access.insert(entry.id.clone(),(a.access_revision,a.role,a.can_read));
+        }
         let signature = json!({"token":token,"lifecycle":entry.lifecycle,
             "availability":entry.availability,"accountId":entry.account_id,
             "incarnation":entry.incarnation})
@@ -40,6 +45,7 @@ pub(super) fn capture(db: &Database, library: &Library) -> Result<Snapshot, Stri
     }
     Ok(Snapshot {
         entries: states,
+        access,
         version,
     })
 }
@@ -66,6 +72,10 @@ pub(super) fn finish(
         .chain(after.entries.keys())
         .cloned()
         .collect();
+    let access_changes:Vec<_>=ids.iter().filter(|id|before.access.get(*id)!=after.access.get(*id)).map(|id|{
+        let (access_revision,role,can_read)=after.access.get(id).cloned().unwrap_or_else(||("removed".into(),String::new(),false));
+        AccessChange{id:(*id).clone(),access_revision,can_read,can_write:can_read && matches!(role.as_str(),"owner"|"editor"),can_manage:role=="owner"}
+    }).collect();
     let changed: Vec<_> = ids
         .into_iter()
         .filter(|id| before.entries.get(id) != after.entries.get(id))
@@ -80,7 +90,7 @@ pub(super) fn finish(
         .collect();
     let mut report = match result {
         Ok(report) => report,
-        Err(error) if changed.is_empty() => return Err(error),
+        Err(error) if changed.is_empty() && access_changes.is_empty() => return Err(error),
         Err(error) => Report::new("error", Some(error)),
     };
     // Compatibility boolean reflects the identity open now, not a window captured before HTTP.
@@ -88,6 +98,7 @@ pub(super) fn finish(
         .store()
         .ok()
         .is_some_and(|s| changed.iter().any(|c| c.id == s.id()));
+    report.access_changes=access_changes;
     report.changed_budgets = Some(changed);
     report.library_version = Some(after.version);
     Ok(report)

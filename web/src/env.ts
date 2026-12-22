@@ -35,6 +35,12 @@ export interface Env {
   SYNC_LIVE?: DurableObjectNamespace;
   SYNC_LIVE_ENABLED?: string;
   SYNC_ACTIONS_ENABLED?: string;
+  SYNC_SHARING_ENABLED?: string;
+  /** New sponsoring owners only. Absent, invalid or zero keeps enrollment closed. */
+  SYNC_SHARING_PERCENT?: string;
+  /** Stop ordinary shared financial writes without stopping reads, rotation or private sync. */
+  SYNC_SHARED_WRITES_PAUSED?: string;
+  SYNC_ADMISSIONS_ENABLED?: string;
   SYNC_EFFECTS_ENABLED?: string;
   SYNC_LIVE_PERCENT?: string;
   SYNC_LIVE_SHADOW?: string;

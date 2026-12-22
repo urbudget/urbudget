@@ -18,6 +18,10 @@ use std::io::{BufRead, Write};
 use std::path::Path;
 
 fn main() {
+    if let Ok(requested)=std::env::var("URBUDGET_API") {
+        assert_eq!(urbudget_services::cloud::site(), requested.trim_end_matches('/'),
+            "This build cannot honor the QA endpoint. Refusing to run against another service.");
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     match (args.first().map(String::as_str), args.get(1)) {
         (Some("device"), Some(folder)) => device(Path::new(folder)),

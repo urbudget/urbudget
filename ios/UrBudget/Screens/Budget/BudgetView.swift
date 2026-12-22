@@ -706,6 +706,7 @@ struct BudgetView: View {
             Section {
                 if sample { SampleBanner().id(Self.top) }
                 if practice { GuidePracticeBar { sheet = .practiceTasks }.id(Self.top) }
+                if sync.shared.open(store.identity)?.canWrite == false { ViewOnlyChip() }
                 // With the figures it's about, not ahead of them.
                 if store.month != current {
                     Button { store.selectMonth(current) } label: {

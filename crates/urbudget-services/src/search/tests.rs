@@ -29,12 +29,15 @@ fn context(token: &str) -> SearchContext {
     }
 }
 
+/// A budget nobody shared, which needs no leave.
+fn own(b: Budget) -> Option<(Budget, Permit)> { Some((b, Permit::default())) }
+
 fn request(session: &str, n: u64, text: &str) -> SearchRequest {
     SearchRequest { session: session.into(), request: n, text: text.into(), ..Default::default() }
 }
 
 fn ready(s: &Sessions, ctx: &SearchContext, b: Budget) -> String {
-    let opened = s.open(ctx, ClientSources::default(), Some(b)).unwrap();
+    let opened = s.open(ctx, ClientSources::default(), own(b)).unwrap();
     assert_eq!(s.wait(&opened.session, Duration::from_secs(10)).unwrap(), SourceState::Complete);
     opened.session
 }
@@ -49,7 +52,7 @@ fn register_and_search_share_only_identical_drafts_and_release_the_last_copy() {
     let mut b = sample();
     let id = ready(&s, &context("token"), b.clone());
     let read = |budget: &Budget| {
-        let receipt = s.register.prepare(budget, "token");
+        let receipt = s.register.prepare(budget, "token", Permit::default());
         s.register.index(receipt["handle"].as_str().unwrap()).unwrap()
     };
     let shared = read(&b);
@@ -140,7 +143,7 @@ fn a_build_that_panics_leaves_the_worker_free_for_the_next_refresh() {
     }
     let mut after = sample();
     after.transactions[1].memo = "Weekend shop".into();
-    s.refresh(&id, &context("t2"), None, None, || Ok(Some(after.clone()))).unwrap();
+    s.refresh(&id, &context("t2"), None, None, || Ok(own(after.clone()))).unwrap();
     assert_eq!(s.wait(&id, Duration::from_secs(10)).unwrap(), SourceState::Complete);
 }
 
@@ -159,7 +162,7 @@ fn a_patch_relative_to_the_index_updates_it_and_a_gap_rebuilds_once() {
     let patch = Patch::diff(&before, &after);
     let next = context("t2");
     let mut rebuilt = false;
-    let opened = s.refresh(&id, &next, Some(patch), Some(("t1", 0)), || { rebuilt = true; Ok(Some(after.clone())) }).unwrap();
+    let opened = s.refresh(&id, &next, Some(patch), Some(("t1", 0)), || { rebuilt = true; Ok(own(after.clone())) }).unwrap();
     assert!(!rebuilt, "a patch on the prepared token never copies the budget again");
     assert_eq!(opened.context_key, next.key());
     assert_eq!(s.wait(&id, Duration::from_secs(10)).unwrap(), SourceState::Complete);
@@ -168,7 +171,7 @@ fn a_patch_relative_to_the_index_updates_it_and_a_gap_rebuilds_once() {
     assert_eq!(spent(&s.query(&next, &request(&id, 2, "How much did I spend on groceries in December 2026?")).unwrap()), Some(8420));
     // A patch against another token: one rebuild from a new copy.
     let mut rebuilt = 0;
-    s.refresh(&id, &context("t3"), Some(Patch::default()), Some(("t1", 0)), || { rebuilt += 1; Ok(Some(after.clone())) }).unwrap();
+    s.refresh(&id, &context("t3"), Some(Patch::default()), Some(("t1", 0)), || { rebuilt += 1; Ok(own(after.clone())) }).unwrap();
     assert_eq!(rebuilt, 1);
     assert_eq!(s.wait(&id, Duration::from_secs(10)).unwrap(), SourceState::Complete);
 }
@@ -219,7 +222,7 @@ fn a_malformed_attention_summary_is_refused_and_never_read_as_all_clear() {
     ] {
         let sources = ClientSources { attention: Some(bad), ..Default::default() };
         assert!(s.set_sources(&id, sources.clone()).is_err());
-        assert!(s.open(&ctx, sources, Some(sample())).is_err());
+        assert!(s.open(&ctx, sources, own(sample())).is_err());
     }
     // A valid one: its group is a row of the attention answer with the client's handle.
     s.set_sources(&id, ClientSources { attention: Some(state(vec![group(AttentionKind::SyncReview, 2)])), ..Default::default() }).unwrap();
@@ -240,7 +243,7 @@ fn new_sources_answer_with_the_sessions_context_key() {
     let session = ready(&s, &ctx, sample());
     assert_eq!(s.set_sources(&session, ClientSources::default()).unwrap().context_key, ctx.key());
     let later = context("t2");
-    let refreshed = s.refresh(&session, &later, None, None, || Ok(Some(sample()))).unwrap();
+    let refreshed = s.refresh(&session, &later, None, None, || Ok(own(sample()))).unwrap();
     assert_ne!(refreshed.context_key, ctx.key());
     assert_eq!(s.set_sources(&session, ClientSources::default()).unwrap().context_key, refreshed.context_key);
     assert!(s.set_sources("nobody", ClientSources::default()).unwrap_err().starts_with(errors::NO_SESSION));
@@ -271,7 +274,7 @@ fn s12_a_switched_budget_with_the_same_ids_or_a_new_day_needs_a_refresh() {
     // Refreshed for the switched budget (its own rows, the same ids): pages carry its key.
     let mut theirs = sample();
     theirs.transactions.retain(|t| t.id != "mixed");
-    let refreshed = s.refresh(&id, &other, None, None, || Ok(Some(theirs.clone()))).unwrap();
+    let refreshed = s.refresh(&id, &other, None, None, || Ok(own(theirs.clone()))).unwrap();
     assert_eq!(s.wait(&id, Duration::from_secs(10)).unwrap(), SourceState::Complete);
     assert_eq!(refreshed.context_key, other.key());
     assert_ne!(other.key(), first.context_key);

@@ -46,6 +46,7 @@ on:
       - "web/src/sync-v2/**"
       - "web/src/env.ts"
       - "web/test/sync-v2*.ts"
+      - "web/test/shared.test.ts"
       - "web/wrangler.sync-v2-local.jsonc"
       - "web/migrations/**"
       - "web/scripts/sync-v2-*.mjs"
@@ -91,6 +92,7 @@ on:
       - "web/src/sync-v2/**"
       - "web/src/env.ts"
       - "web/test/sync-v2*.ts"
+      - "web/test/shared.test.ts"
       - "web/wrangler.sync-v2-local.jsonc"
       - "web/migrations/**"
       - "web/scripts/sync-v2-*.mjs"
@@ -189,6 +191,12 @@ jobs:
           node web/scripts/sync-v2-checks.mjs --only LEGACY-NINE
       - name: Verify real local D1 and R2 migration and fault semantics
         run: node scripts/sync-v2-protocol.mjs
+        working-directory: web
+      - name: Verify shared budgets with HTTP repair and automatic WebSocket delivery
+        run: |
+          node scripts/sync-v2-instances.mjs --sharing --live-off
+          node scripts/sync-v2-instances.mjs --sharing --live
+          node scripts/sync-v2-instances.mjs --sharing --shadow
         working-directory: web
       - name: Verify automatic delivery over real loopback WebSockets
         run: node scripts/sync-v2-instances.mjs --live

@@ -132,7 +132,7 @@
     <string name="welcome_import">Import UrBudget backup</string>
     <string name="welcome_import_detail">A JSON backup from desktop or Android</string>
     <string name="welcome_sign_in">Sign in and sync</string>
-    <string name="welcome_sign_in_detail">Bring down a budget you sync</string>
+    <string name="welcome_sign_in_detail">Open the budgets in your UrBudget account, or join one you\'re invited to</string>
     <string name="welcome_export_recovery">Export existing data for recovery</string>
 
     <!-- More: scheduled, settings -->
@@ -4700,4 +4700,40 @@
     <string name="the_extra_payment_for_name_is_snoozed_for_month">The extra payment for %1$s is snoozed for %2$s.</string>
     <string name="the_target_asks_for_nothing_until_then">The target asks for nothing until then.</string>
     <string name="over_its_target_last_month">Over its target last month</string>
+    <string name="cloud_close_shared">This also closes every shared budget you own. Everyone loses access. Transfer ownership first to keep a budget shared.</string>
+    <string name="cloud_household">Shared budgets</string>
+    <string name="cloud_household_detail">Budget together with people you trust. Shared budgets stay end-to-end encrypted, and only the owner needs a Sync plan.</string>
+    <string name="cloud_household_encrypted">Budgets are encrypted before uploading. Only your devices, and the people you share a budget with, can open them.</string>
+    <string name="household_change_role">%1$s: %2$s. Change role</string>
+    <string name="household_copy">Copy invitation</string>
+    <string name="household_create">Create invitation</string>
+    <string name="household_email">Their email</string>
+    <string name="household_email_help">The one they sign in to UrBudget with. The invitation works only for them.</string>
+    <string name="household_finish">Finish joining</string>
+    <string name="household_invitation">Invitation</string>
+    <string name="household_invitation_for">Invitation for %1$s</string>
+    <string name="household_invite">Invite someone</string>
+    <string name="household_invite_to">Invite to “%1$s”</string>
+    <string name="household_invited_you">%1$s invited you</string>
+    <string name="household_join">Join a budget</string>
+    <string name="household_joined">You\'ve joined. The budget opens here once its owner\'s device has synced.</string>
+    <string name="household_more">More for %1$s</string>
+    <string name="household_paste">Paste the invitation you were sent</string>
+    <string name="household_paste_help">The whole message is fine. You\'ll see who it\'s from before you join.</string>
+    <string name="household_qr">QR code of the invitation</string>
+    <string name="household_role">What they can do</string>
+    <string name="household_row">Invite people, and join budgets shared with you.</string>
+    <string name="household_scan_help">Together now? They can scan this in UrBudget on their phone, under Join a budget.</string>
+    <string name="household_scanner_unavailable">The camera can’t be used. Paste the invitation instead, or allow the camera for UrBudget in the phone’s settings.</string>
+    <string name="household_send">Send invitation</string>
+    <string name="household_setup">Turn on or unlock sync on this device, and you\'ll join right after.</string>
+    <string name="household_share">Share a budget</string>
+    <string name="household_sharing">Manage sharing</string>
+    <string name="household_sign_in">You\'re invited to a budget. Sign in with the email address the invitation was sent to.</string>
+    <string name="household_sign_out">Shared budgets close here until you sign in again.</string>
+    <string name="household_view_only">View only</string>
+    <string name="household_view_only_detail">You can view this budget, but not change it. Its owner can make you an editor.</string>
+    <string name="household_you">You</string>
+    <string name="sign_out_of_urbudget">Sign out of UrBudget?</string>
+    <string name="sync_stops_on_this_device_and_it_forgets_the">Sync stops on this device and it forgets the sync key. Your budgets here stay as they are.</string>
 </resources>

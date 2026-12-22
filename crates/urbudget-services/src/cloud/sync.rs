@@ -59,7 +59,18 @@ pub struct ChangedBudget {
 }
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct AccessChange {
+    pub id:String,
+    pub access_revision:String,
+    pub can_read:bool,
+    pub can_write:bool,
+    pub can_manage:bool,
+}
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all="camelCase")]
 pub struct Report {
+    #[serde(default)]
+    pub access_changes: Vec<AccessChange>,
     pub at: String,
     /// "ok", "signed_out", "locked", "subscription_required", "offline", "waiting", "attention"
     /// or "error".
@@ -77,7 +88,7 @@ pub struct Report {
 impl Report {
     /// A report made now in `state`, with nothing synced yet.
     pub fn new(state: &'static str, message: Option<String>) -> Self {
-        Report { at: now(), state, message, budgets: vec![], open_changed: false, changed_budgets: None, library_version: None }
+        Report { access_changes:vec![], at: now(), state, message, budgets: vec![], open_changed: false, changed_budgets: None, library_version: None }
     }
     /// The report as people read it: its messages and each budget's (`told`).
     pub(super) fn told(mut self) -> Self {
@@ -554,9 +565,9 @@ pub async fn sync_upgrade(cloud: &Cloud, db: &Database, library: &Library, passp
 /// (`v2::reenroll_after_reset`). The reset stands whatever that pass meets. Offline, or with no
 /// subscription, the budgets stay in the library waiting to upload, and the next pass takes
 /// them up. An imported account moves and resets in the same v2 transaction.
-pub async fn sync_reset(cloud: &Cloud, db: &Database, library: &Library, passphrase: Option<String>) -> Result<Value, String> {
+pub async fn sync_reset(cloud: &Cloud, db: &Database, library: &Library, passphrase: Option<String>,close_owned:Option<String>) -> Result<Value, String> {
     let passphrase = passphrase.filter(|typed| !typed.is_empty());
-    let reset = super::v2::try_setup(cloud, db, library, passphrase.as_deref(), true)
+    let reset = super::v2::unlock_confirmed(cloud, db, library, passphrase.as_deref().map_or(super::v2::Secret::Generate,super::v2::Secret::Passphrase),true,close_owned.as_deref())
         .await?.ok_or_else(unavailable)?;
     // Its answer may carry the new recovery code, so nothing after the reset can fail it.
     let _ = sync_now(cloud, db, library, true).await;

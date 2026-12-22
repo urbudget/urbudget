@@ -613,10 +613,36 @@ export function useBudget(month: string, editorOpen = false) {
 
   /** Background adoption never resolves a recovery choice or discards an editor. */
   const canAdoptIncoming = () => recoveryReady && !pendingRecovery.current && !editing.current && !dirty() && !running.current && !operationRef.current;
-  const refreshDatabase = async () => {
+  const closeUnreadable = async (id: string) => {
+    const data = await api.load();
+    if (data.budget !== null || token.current.split(":")[0] !== id) return false;
+    clearTimeout(timer.current);
+    accept(null, data);
+    setRecovery(null);
+    pendingRecovery.current = false;
+    return true;
+  };
+
+  // A native sync report and the other-window poll can observe the same commit.
+  // Share only the in-flight snapshot for that exact transition. Never cache an open
+  // budget or reuse a read for an access change, explicit reload or library switch.
+  const reading = useRef<{ from: string; to: string; request: ReturnType<typeof api.load> } | null>(null);
+  const readRevision = useCallback((to?: string) => {
+    if (!to) return api.load();
+    const from = token.current;
+    const active = reading.current;
+    if (active?.from === from && active.to === to) return active.request;
+    const request = api.load().finally(() => {
+      if (reading.current?.request === request) reading.current = null;
+    });
+    reading.current = { from, to, request };
+    return request;
+  }, []);
+
+  const refreshDatabase = async (revision?: string) => {
     if (!canAdoptIncoming()) return;
     const expected = token.current;
-    const data = await api.load();
+    const data = await readRevision(revision);
     if (canAdoptIncoming() && token.current === expected) accept(data.budget, data);
   };
 
@@ -742,7 +768,7 @@ export function useBudget(month: string, editorOpen = false) {
               t("The database changed while you were editing. Export your draft, or fetch the saved version."),
             );
           } else {
-            const data = await api.load();
+            const data = await readRevision(status.token);
             if (
               !dirty() &&
               !editing.current &&
@@ -765,7 +791,7 @@ export function useBudget(month: string, editorOpen = false) {
       clearInterval(interval);
       window.removeEventListener("focus", check);
     };
-  }, [accept]);
+  }, [accept, readRevision]);
 
   /** The on-close backup, when it's turned on. The native store applies the saved retention
    * policy whenever it creates a backup; a failed one never keeps the window open. */
@@ -1049,6 +1075,7 @@ export function useBudget(month: string, editorOpen = false) {
     },
     setExitDrain: (task: (() => Promise<unknown>) | null) => { exitDrain.current = task; },
     canAdoptIncoming,
+    closeUnreadable,
     refreshDatabase,
     fetchDatabase,
     restoreRecovery,

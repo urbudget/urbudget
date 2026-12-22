@@ -23,3 +23,9 @@ describe("sync invalidations", () => {
     expect(syncInvalidatesActive({openChanged:true,changedBudgets:[]},"current","old")).toBe(false);
   });
 });
+
+it("refreshes access without a financial change",()=>{
+  const report={openChanged:false,changedBudgets:[],accessChanges:[{id:"current",accessRevision:"5",canRead:true,canWrite:false,canManage:false}]};
+  expect(syncInvalidatesActive(report,"current","same")).toBe(true);
+  expect(syncInvalidatesActive(report,"other","same")).toBe(false);
+});

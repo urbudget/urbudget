@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { FolderOpen, Trash2 } from "lucide-react";
+import { FolderOpen, Trash2, Users } from "lucide-react";
 import { Modal } from "./forms";
 import { api, type BudgetListing } from "./bridge";
 import { BudgetFormatFields, type FormatValue } from "./BudgetFormatFields";
@@ -142,8 +142,10 @@ export function NewBudgetDialog({
 }
 
 /** One account library, including downloads and recoverable trash. */
-export function ManageBudgetsDialog({ close, open, onNew, changed }: {
+export function ManageBudgetsDialog({ close, open, onNew, changed, onSharing }: {
   close: () => void; open: (id: string) => Promise<void>; onNew?: () => void; changed?: () => Promise<void>;
+  /** Where budgets are shared: a shared one says who it's shared with there. */
+  onSharing?: () => void;
 }) {
   const toast = useToast();
   // The library, and whether sync's settings add a choice to its rows, as last read (ui/page.tsx):
@@ -193,24 +195,28 @@ export function ManageBudgetsDialog({ close, open, onNew, changed }: {
     </> : <>
       <ul className="budget-list">{(budgets ?? []).map((b) => {
         const trashed = b.lifecycle === "trashed" || b.lifecycle === "purged";
+        const recovery = b.lifecycle === "recovery";
+        const readable = !b.closed;
+        const manageable = b.access?.canManage !== false;
         const online = b.availability === "remote" || b.availability === "evicted";
         const resuming = trashed && b.status === "waiting";
         return <li key={b.id} className={b.current ? "current" : ""}>
           <div>
             <strong>{b.name}</strong>
-            <small>{b.updateRequired ? t("Needs a newer UrBudget") : resuming ? t("Waiting to sync") : trashed ? t("In Trash") : b.lifecycle === "recovery" ? t("Recovered local changes") : b.pending ? t("Waiting to sync") : online ? t("Available online") : b.missing ? t("File not found") : b.scope === "local" ? t("Saved on this device") : b.current ? t("Open now") : b.lastOpened ? t("Opened {date}", { date: localDate(new Date(b.lastOpened)) }) : b.currency}</small>
+            <small>{readable && b.access?.roleLabel && <>{b.access.roleLabel} · </>}{b.updateRequired ? t("Needs a newer UrBudget") : resuming ? t("Waiting to sync") : trashed ? t("In Trash") : b.closed ? t("Sync paused") : b.lifecycle === "recovery" ? t("Recovered local changes") : b.pending ? t("Waiting to sync") : online ? t("Available online") : b.missing ? t("File not found") : b.scope === "local" ? t("Saved on this device") : b.current ? t("Open now") : b.lastOpened ? t("Opened {date}", { date: localDate(new Date(b.lastOpened)) }) : b.currency}</small>
             {/* Brief 01: made by a newer UrBudget, it stays closed here; every other budget still opens. */}
             {b.updateRequired && !trashed && <small className="muted">{t("Update UrBudget on this device to open this budget. Your other budgets stay available.")}</small>}
-            {automaticLibrary && b.scope === "local" && !trashed && <label><input type="checkbox" checked={selected.includes(b.id)} onChange={(e) => setSelected((ids) => e.target.checked ? [...ids, b.id] : ids.filter((id) => id !== b.id))} />{t("Add to account sync")}</label>}
+            {!recovery && automaticLibrary && b.scope === "local" && !trashed && <label><input type="checkbox" checked={selected.includes(b.id)} onChange={(e) => setSelected((ids) => e.target.checked ? [...ids, b.id] : ids.filter((id) => id !== b.id))} />{t("Add to account sync")}</label>}
           </div>
           <div className="row-actions">
-            {!online && !b.missing && <button disabled={busy} onClick={() => void editorDrafts(b.id).then(setDrafts).catch(fail)}>{t("Recover unfinished edits")}</button>}
-            {!trashed && b.lifecycle !== "recovery" && !b.current && !b.updateRequired && (!b.missing || online) && <button className="secondary" disabled={busy} onClick={async () => { setBusy(true); try { await open(b.id); close(); } catch (e) { fail(e); } finally { setBusy(false); } }}>{t("Open")}</button>}
-            {b.lifecycle === "trashed" && !resuming && <button disabled={busy} onClick={() => void action("restore", b)}>{t("Restore")}</button>}
-            {(b.lifecycle === "recovery" || (trashed && !b.missing)) && <button disabled={busy} onClick={() => void action("recover", b)}>{t("Recover as a copy")}</button>}
-            {!trashed && b.scope === "account" && !online && <button className="secondary" disabled={busy || b.pending} onClick={() => void action("evict", b)}>{t("Remove download")}</button>}
-            {b.path && !b.missing && !online && <button className="icon-button" title={t("Show in folder")} onClick={() => void api.reveal(b.path).catch(fail)}><FolderOpen size={15} /></button>}
-            {!trashed && <button className="icon-button" disabled={busy} title={t("Move to Trash")} aria-label={t("Delete {budget}", { budget: b.name })} onClick={() => setConfirm(b)}><Trash2 size={15} /></button>}
+            {!recovery && !online && !b.missing && b.access?.canWrite !== false && <button disabled={busy} onClick={() => void editorDrafts(b.id).then(setDrafts).catch(fail)}>{t("Recover unfinished edits")}</button>}
+            {readable && !trashed && !recovery && !b.current && !b.updateRequired && (!b.missing || online) && <button className="secondary" disabled={busy} onClick={async () => { setBusy(true); try { await open(b.id); close(); } catch (e) { fail(e); } finally { setBusy(false); } }}>{t("Open")}</button>}
+            {readable && manageable && b.lifecycle === "trashed" && !resuming && <button disabled={busy} onClick={() => void action("restore", b)}>{t("Restore")}</button>}
+            {((recovery && readable) || (readable && manageable && trashed && !b.missing)) && <button disabled={busy} onClick={() => void action("recover", b)}>{t("Recover as a copy")}</button>}
+            {readable && !recovery && !trashed && b.scope === "account" && !online && <button className="secondary" disabled={busy || b.pending} onClick={() => void action("evict", b)}>{t("Remove download")}</button>}
+            {readable && b.access && !trashed && !recovery && onSharing && <button className="icon-button" title={t("Manage sharing")} aria-label={t("Manage sharing")} onClick={() => { close(); onSharing(); }}><Users size={15} /></button>}
+            {readable && manageable && b.path && !b.missing && !online && <button className="icon-button" title={t("Show in folder")} onClick={() => void api.reveal(b.path).catch(fail)}><FolderOpen size={15} /></button>}
+            {!recovery && !trashed && manageable && <button className="icon-button" disabled={busy} title={t("Move to Trash")} aria-label={t("Delete {budget}", { budget: b.name })} onClick={() => setConfirm(b)}><Trash2 size={15} /></button>}
           </div>
         </li>;
       })}{!budgets && !library.error && <li><SlowSpinner wait={0} label={t("Budgets")} /></li>}{budgets?.length === 0 && <li>{t("Your library is empty.")}</li>}</ul>

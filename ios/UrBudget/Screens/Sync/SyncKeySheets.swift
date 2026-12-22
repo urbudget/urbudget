@@ -71,14 +71,16 @@ struct RecoveryCodeSheet: View {
 /// The engine's QR code, dark on white in either theme and never mirrored.
 struct QRCodeImage: View {
     var modules: QRModules
+    var label = Text("QR code for adding a device")
+    var width: CGFloat = 240
 
     var body: some View {
         if let image = modules.image() {
-            Image(image, scale: 1, label: Text("QR code for adding a device"))
+            Image(image, scale: 1, label: label)
                 .interpolation(.none)
                 .resizable()
                 .aspectRatio(1, contentMode: .fit)
-                .frame(maxWidth: 240)
+                .frame(maxWidth: width)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
     }

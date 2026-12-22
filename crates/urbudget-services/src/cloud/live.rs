@@ -50,11 +50,13 @@ impl Batch {
         }
         self.last_save = Some(now);
         let first = self.saved.map_or(now, |s| s.0);
-        let (quiet, cap) = if fast { (450, 4000) } else { (2000, 15000) };
+        let (quiet, cap) = if fast { (450, 1200) } else { (2000, 15000) };
         let mut due = (now + Duration::from_millis(quiet)).min(first + Duration::from_millis(cap));
         if let Some(last) = self.last_publish {
             if self.burst >= 5 {
-                due = due.max(last + SECOND * 4);
+                // Count sustained batches, not total lifetime edits. Independent
+                // human saves stay responsive. Rate-limit holds still win in v2.
+                due = due.max(last + if fast { SECOND } else { SECOND * 4 });
             }
         }
         self.saved = Some((first, due));
@@ -532,19 +534,19 @@ mod tests {
         for n in 0..40 {
             s.wake(t + Duration::from_millis(n * 100), true)
         }
-        assert_eq!(s.due(t), Some(t + SECOND * 4));
+        assert_eq!(s.due(t), Some(t + Duration::from_millis(1200)));
         for n in 4..9 {
             let now = t + SECOND * n;
             s.start(now, false);
             s.running -= 1;
             s.wake(now, true);
         }
-        assert_eq!(s.due(t + SECOND * 8), Some(t + SECOND * 12));
+        assert_eq!(s.due(t + SECOND * 8), Some(t + SECOND * 9));
         s.wake(t + SECOND * 11, true);
         s.start(t + SECOND * 12, false);
         s.running -= 1;
         s.wake(t + SECOND * 12, true);
-        assert_eq!(s.due(t + SECOND * 12), Some(t + SECOND * 16));
+        assert_eq!(s.due(t + SECOND * 12), Some(t + SECOND * 13));
         s.start(t + SECOND * 16, false);
         s.running -= 1;
         let later = t + SECOND * 21;
@@ -600,7 +602,7 @@ mod tests {
                 s.running -= 1;
                 assert!(s.pending(a));
                 now = if n >= 5 {
-                    now + SECOND * 4
+                    now + if fast { SECOND } else { SECOND * 4 }
                 } else {
                     edit + quiet
                 };

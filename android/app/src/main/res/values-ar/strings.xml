@@ -113,7 +113,7 @@
     <string name="welcome_import">استيراد نسخة احتياطية من UrBudget</string>
     <string name="welcome_import_detail">نسخة احتياطية بصيغة JSON من سطح المكتب أو Android</string>
     <string name="welcome_sign_in">تسجيل الدخول والمزامنة</string>
-    <string name="welcome_sign_in_detail">نزّل ميزانية تزامنها</string>
+    <string name="welcome_sign_in_detail">افتح الميزانيات المحفوظة في حسابك على UrBudget، أو انضم إلى ميزانية دُعيت إليها</string>
     <string name="welcome_export_recovery">تصدير البيانات الموجودة لاستردادها</string>
 
     <!-- More: scheduled, settings -->
@@ -5283,4 +5283,40 @@
     <string name="the_extra_payment_for_name_is_snoozed_for_month">أُجِّلت الدفعة الإضافية لـ«\u2068%1$s\u2069» في \u2068%2$s\u2069.</string>
     <string name="the_target_asks_for_nothing_until_then">لا يطلب الهدف شيئًا حتى ذلك الحين.</string>
     <string name="over_its_target_last_month">تجاوزت هدفها الشهر الماضي</string>
+    <string name="cloud_close_shared">سيؤدي هذا أيضًا إلى إغلاق كل الميزانيات المشتركة التي تملكها. سيفقد الجميع إمكانية الوصول إليها. انقل الملكية أولًا لإبقاء الميزانية مشتركة.</string>
+    <string name="cloud_household">الميزانيات المشتركة</string>
+    <string name="cloud_household_detail">أدِر ميزانية مشتركة مع من تثق بهم. تبقى الميزانيات المشتركة مشفرة تشفيرًا تامًا بين الطرفين، والمالك وحده يحتاج إلى اشتراك المزامنة.</string>
+    <string name="cloud_household_encrypted">تُشفَّر الميزانيات قبل رفعها. لا يمكن فتحها إلا على أجهزتك ولمن تشاركهم ميزانية.</string>
+    <string name="household_change_role">\u2068%1$s\u2069: \u2068%2$s\u2069. تغيير الدور</string>
+    <string name="household_copy">نسخ الدعوة</string>
+    <string name="household_create">إنشاء دعوة</string>
+    <string name="household_email">بريده الإلكتروني</string>
+    <string name="household_email_help">البريد الذي يسجّل به الدخول إلى UrBudget. لا تعمل الدعوة إلا له.</string>
+    <string name="household_finish">إكمال الانضمام</string>
+    <string name="household_invitation">الدعوة</string>
+    <string name="household_invitation_for">دعوة إلى \u2068%1$s\u2069</string>
+    <string name="household_invite">دعوة شخص</string>
+    <string name="household_invite_to">دعوة إلى «\u2068%1$s\u2069»</string>
+    <string name="household_invited_you">دعوة من \u2068%1$s\u2069</string>
+    <string name="household_join">الانضمام إلى ميزانية</string>
+    <string name="household_joined">تم انضمامك. ستُفتح الميزانية هنا بعد مزامنة جهاز مالكها.</string>
+    <string name="household_more">المزيد بشأن \u2068%1$s\u2069</string>
+    <string name="household_paste">الصق الدعوة التي وصلتك</string>
+    <string name="household_paste_help">يمكنك لصق الرسالة كاملة. سترى مرسلها قبل الانضمام.</string>
+    <string name="household_qr">رمز QR للدعوة</string>
+    <string name="household_role">ما يمكنه فعله</string>
+    <string name="household_row">ادعُ أشخاصًا وانضم إلى الميزانيات المشتركة معك.</string>
+    <string name="household_scan_help">هل أنتما معًا الآن؟ يمكنه مسح هذا الرمز في UrBudget على هاتفه من «الانضمام إلى ميزانية».</string>
+    <string name="household_scanner_unavailable">تعذّر استخدام الكاميرا. الصق الدعوة بدلًا من ذلك، أو اسمح لـ UrBudget باستخدام الكاميرا من إعدادات الهاتف.</string>
+    <string name="household_send">إرسال الدعوة</string>
+    <string name="household_setup">شغّل المزامنة أو افتح قفلها على هذا الجهاز، وستنضم بعدها مباشرة.</string>
+    <string name="household_share">مشاركة ميزانية</string>
+    <string name="household_sharing">إدارة المشاركة</string>
+    <string name="household_sign_in">أنت مدعو إلى ميزانية. سجّل الدخول بعنوان البريد الإلكتروني الذي أُرسلت إليه الدعوة.</string>
+    <string name="household_sign_out">تُغلق الميزانيات المشتركة هنا حتى تسجّل الدخول مجددًا.</string>
+    <string name="household_view_only">للعرض فقط</string>
+    <string name="household_view_only_detail">يمكنك عرض هذه الميزانية دون تغييرها. يمكن لمالكها أن يجعلك محررًا.</string>
+    <string name="household_you">أنت</string>
+    <string name="sign_out_of_urbudget">تسجيل الخروج من UrBudget؟</string>
+    <string name="sync_stops_on_this_device_and_it_forgets_the">تتوقف المزامنة على هذا الجهاز وينسى مفتاح المزامنة، وتبقى ميزانياتك هنا كما هي.</string>
 </resources>

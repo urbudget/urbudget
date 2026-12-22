@@ -67,11 +67,14 @@ function proposedRules() {
         owner_grant TEXT NOT NULL, version INTEGER, roster INTEGER, epoch INTEGER, rotating INTEGER);
       CREATE TABLE grants(uid TEXT REFERENCES budgets, actor TEXT REFERENCES persons, grant_id TEXT UNIQUE,
         role TEXT CHECK(role IN ('editor','viewer')), write_revision INTEGER, PRIMARY KEY(uid,actor));
+      CREATE TRIGGER owner_is_not_a_grant BEFORE INSERT ON grants
+        WHEN EXISTS(SELECT 1 FROM budgets WHERE uid=NEW.uid AND owner=NEW.actor)
+        BEGIN SELECT RAISE(ABORT,'owner already reads'); END;
       CREATE VIEW readers AS SELECT uid, owner actor, owner_grant grant_id, 'owner' role, 1 write_revision FROM budgets
         UNION ALL SELECT uid,actor,grant_id,role,write_revision FROM grants;
       CREATE TABLE accepted(actor TEXT, request TEXT, fingerprint TEXT, version INTEGER,
         PRIMARY KEY(actor,request));
-      CREATE TABLE events(uid TEXT, version INTEGER, recipient TEXT, PRIMARY KEY(uid,version,recipient));
+      CREATE TABLE events(uid TEXT, version INTEGER, recipient TEXT, sequence INTEGER, PRIMARY KEY(recipient,sequence));
       INSERT INTO budgets VALUES ('shared','a','a1',1,1,1,0), ('private','b','p1',1,1,1,0);
       INSERT INTO grants VALUES ('shared','b','b1','editor',1), ('shared','c','c1','viewer',1);
     `);
@@ -100,7 +103,7 @@ function proposedRules() {
           return "denied";
         }
         db.prepare("INSERT INTO accepted VALUES(?,?,?,?)").run(actor,request,fingerprint,version+1);
-        db.prepare("INSERT INTO events SELECT uid,?,actor FROM readers WHERE uid=?").run(version+1,uid);
+        db.prepare("INSERT INTO events SELECT uid,?,actor,1+coalesce((SELECT max(sequence) FROM events WHERE recipient=actor),0) FROM readers WHERE uid=?").run(version+1,uid);
         db.exec("COMMIT");
         return "accepted";
       } catch (error) {
@@ -119,6 +122,7 @@ function proposedRules() {
     assert.throws(() => db.exec("DELETE FROM persons WHERE id='a'"), /FOREIGN KEY/);
     assert.equal(commit(packet("shared","c","c1","view")), "denied");
     assert.equal(commit(packet("private","a","a1","other")), "denied");
+    assert.throws(()=>db.exec("INSERT INTO grants VALUES('shared','a','unexpected','viewer',1)"),/owner already reads/);
     const first = packet("shared","b","b1","ok");
     assert.equal(commit(first), "accepted");
     assert.deepEqual(db.prepare("SELECT recipient FROM events ORDER BY recipient").all().map(r => r.recipient), ["a","b","c"]);
@@ -150,13 +154,16 @@ function proposedRules() {
     db.exec(`BEGIN;
       UPDATE grants SET role='viewer',write_revision=2 WHERE grant_id='b2';
       UPDATE budgets SET roster=4 WHERE uid='shared';
+      INSERT INTO events SELECT uid,version,'b',1+(SELECT max(sequence) FROM events WHERE recipient='b') FROM budgets WHERE uid='shared';
       COMMIT`);
     assert.ok(readers("shared").includes("b"));
     assert.equal(commit(packet("shared","b","b2","viewer",2)), "denied");
     db.exec(`BEGIN;
       UPDATE grants SET role='editor' WHERE grant_id='b2';
       UPDATE budgets SET roster=5 WHERE uid='shared';
+      INSERT INTO events SELECT uid,version,'b',1+(SELECT max(sequence) FROM events WHERE recipient='b') FROM budgets WHERE uid='shared';
       COMMIT`);
+    assert.equal(db.prepare("SELECT count(*) n FROM events WHERE uid='shared' AND version=6 AND recipient='b'").get().n, 3);
     assert.equal(commit(offline), "denied");
     // Refreshing the roster must not rewrite the authoring revision of pending work.
     assert.equal(commit({...offline,roster:head("shared").roster}), "denied");

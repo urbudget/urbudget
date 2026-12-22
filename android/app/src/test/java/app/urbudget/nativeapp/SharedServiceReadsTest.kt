@@ -37,12 +37,20 @@ class SharedServiceReadsTest {
         assertEquals("old", old.await())
     }
 
+    /** `read` refuses a method that isn't a shared read, which only shows once its page opens. */
+    @Test fun everyReadTheAppAsksForIsOne() {
+        val asked = java.io.File("src/main/java").walkTopDown().filter { it.extension == "kt" }
+            .flatMap { file -> Regex("""NativeServices\.read\("(\w+)"""").findAll(file.readText()).map { it.groupValues[1] } }.toSet()
+        assertTrue(asked.toString(), "sync_household" in asked && "cloud_status" in asked)
+        assertEquals(emptyList<String>(), asked.filterNot(NativeServices::joined))
+    }
+
     @Test fun onlyReadsJoinAndBudgetCommitsKeepTheirOrderedPath() {
         for (read in listOf("simplefin_status", "simplefin_accounts", "simplefin_sync", "ynab_tokens", "ynab_plans", "account_overview", "ibkr_status", "ibkr_review_compact",
-                "sync_key_info", "sync_recovery_unsaved", "sync_pair_state", "sync_devices", "library_snapshot")) assertTrue(read, NativeServices.joined(read))
+                "sync_key_info", "sync_recovery_unsaved", "sync_pair_state", "sync_devices", "sync_household", "library_snapshot")) assertTrue(read, NativeServices.joined(read))
         for (command in listOf("simplefin_import", "ibkr_apply", "ibkr_import", "accept_ynab_import", "resolve_ynab", "edit_budget", "library_open", "restore_backup_file",
                 "sync_ynab", "simplefin_connect", "ibkr_connect", "ibkr_fetch", "ibkr_file", "ibkr_disconnect", "ibkr_open",
-                "sync_setup", "sync_unlock", "sync_reset", "sync_recovery_create", "sync_recovery_saved", "sync_pair_offer", "sync_pair_cancel", "sync_pair_approve")) {
+                "sync_setup", "sync_unlock", "sync_reset", "sync_recovery_create", "sync_recovery_saved", "sync_pair_offer", "sync_pair_cancel", "sync_pair_approve", "sync_membership")) {
             assertFalse(command, NativeServices.joined(command))
         }
         for (budgetRead in listOf("simplefin_sync", "ibkr_review_compact", "native_budget_status", "database_status", "list_backups", "backup_retention")) {

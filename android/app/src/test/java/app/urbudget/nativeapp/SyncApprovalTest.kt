@@ -6,6 +6,86 @@ import org.junit.Test
 import java.time.Instant
 
 class SyncApprovalTest {
+    @Test fun householdActionsKeepTheirScopeAndOnlySendTheCodeWhenJoining() {
+        val action = JSONObject("""{"action":"remove","grant":"g","roster":3,"mine":"owner"}""")
+        val remove = app.urbudget.nativeapp.ui.householdRequest(action, "me", "them", "code")
+        assertEquals("me", remove.getString("forEmail"))
+        assertEquals(3, remove.getInt("roster"))
+        assertEquals("g", remove.getString("grant"))
+        assertFalse(remove.has("invitation"))
+        assertFalse(remove.has("email"))
+        assertFalse(action.has("forEmail"))
+        val accept = app.urbudget.nativeapp.ui.householdRequest(action.put("action","accept"), "me", "them", " code ")
+        assertEquals("code", accept.getString("invitation"))
+        assertFalse(accept.has("email"))
+    }
+
+    /** The sharing page sorts the engine's flat actions into the controls that carry them, by what each asks for and never by its words, which are in the person's language. */
+    @Test fun sharingActionsGoToTheControlsThatCarryThem() {
+        val panel = JSONObject("""
+        {"join":"sam","setup":false,"rows":[
+          {"uid":"u1","id":"e1","title":"Home","shared":true,"role":"owner","info":"Owner","about":"","summary":"Shared with 1 person","note":"",
+           "actions":[{"label":"Viewer","detail":"Can see everything","request":{"action":"invite","role":"viewer","budgetUid":"u1"}},{"label":"Editor","detail":"Can change everything","request":{"action":"invite","role":"editor","budgetUid":"u1"}}],
+           "people":[{"title":"lina@example.test","role":"viewer","info":"Viewer","about":"Can see everything","tag":"","note":"","actions":[
+              {"label":"Editor","detail":"Can change everything","request":{"action":"role","role":"editor"}},
+              {"label":"Show invitation","request":{"action":"code"}},
+              {"label":"Remove access","confirm":"Remove lina?","detail":"They lose access.","destructive":true,"request":{"action":"remove"}}]}]},
+          {"uid":null,"id":"e2","title":"Trip","shared":false,"role":"owner","info":"","summary":"","note":"Kept only on this device.","actions":[],"people":[]}]}
+        """)
+        val rows = panel.getJSONArray("rows").let { list -> List(list.length()) { app.urbudget.nativeapp.ui.SharedBudget(list.getJSONObject(it)) } }
+        assertEquals("a budget sync hasn't named yet goes by its library entry", listOf("u1", "e2"), rows.map { it.id })
+        assertEquals(listOf("viewer", "editor"), rows[0].invites.map { it.role })
+        assertNull(rows[0].share)
+        assertTrue(rows[0].others.isEmpty())
+        assertEquals("Owner · Shared with 1 person", rows[0].summary)
+        val person = rows[0].people.single()
+        assertEquals("editor", person.changeRole?.role)
+        assertEquals("a role changes at once", "", person.changeRole?.question)
+        assertNotNull(person.show)
+        assertEquals(listOf("remove"), person.others.map { it.name })
+        assertTrue(person.others[0].destructive)
+        assertEquals("Remove lina?", person.others[0].question)
+        assertNull("a budget that can't be shared says why instead", rows[1].share)
+        assertEquals("Kept only on this device.", rows[1].note)
+    }
+
+    @Test fun onlyAReplyThatCarriesAnInvitationIsShownAsOne() {
+        assertNull(app.urbudget.nativeapp.ui.SharingInvitation.of(JSONObject("""{"grant":"g"}""")))
+        val made = app.urbudget.nativeapp.ui.SharingInvitation.of(JSONObject("""{"invitation":"secret","person":"lina@example.test","message":"Join me","notice":"Send it privately."}"""))
+        assertEquals("lina@example.test", made?.person)
+        assertEquals("Join me", made?.message)
+        assertNull(made?.qr)
+    }
+
+    /** An invitation is answered; a code from another device unlocks. Neither is taken for the other. */
+    @Test fun anInvitationIsToldFromASyncCode() {
+        assertTrue(syncCodeIsInvitation(" urbudget://join/1/abc "))
+        assertTrue(syncCodeIsInvitation("URBUDGET://JOIN/1/abc"))
+        assertFalse(syncCodeIsInvitation("urbudget://ask/1/abc"))
+        assertFalse(syncCodeIsInvitation("urbudget://open/budget"))
+        assertFalse(syncCodeIsRequest("urbudget://join/1/abc"))
+    }
+
+    /** The app opens from each of the engine's codes (crates/urbudget-services/src/cloud/codes.rs), tapped or scanned with the phone's own camera. */
+    @Test fun everyKindOfCodeOpensTheApp() {
+        val manifest = java.io.File("src/main/AndroidManifest.xml").readText()
+        for (kind in listOf("pair", "ask", "join")) assertTrue(kind, manifest.contains("""<data android:scheme="urbudget" android:host="$kind" />"""))
+    }
+
+    /** Only the open budget's own access decides, found by the file it's open from: its library id is another name. */
+    @Test fun aBudgetSharedForViewingSaysSoWhileItIsOpen() {
+        val entries = org.json.JSONArray("""[{"id":"e1","path":"/b/1"},{"id":"e2","path":"/b/2","access":{"role":"viewer","canWrite":false}},{"id":"e3","path":"/b/3","access":{"role":"editor","canWrite":true}}]""")
+        val status = JSONObject().put("shared", sharedEntries(entries))
+        assertTrue(openForViewing(status, "/b/2"))
+        assertFalse("an editor changes it", openForViewing(status, "/b/3"))
+        assertFalse("another one shared for viewing leaves this one alone", openForViewing(status, "/b/1"))
+        assertFalse(openForViewing(status, null))
+        assertFalse(openForViewing(null, "/b/2"))
+        assertTrue(sharedIsOpen(status, "e2", "/b/2"))
+        assertFalse(sharedIsOpen(status, "e3", "/b/2"))
+        assertFalse(sharedIsOpen(status, "e2", null))
+    }
+
     @Test fun successfulMergeNoticesStayVisible() {
         val result = syncBudgets(synced("""{"state":"ok","budgets":[{"state":"synced","notes":["Check February"]},{"state":"merged","notes":[]}]}"""))
         assertEquals(BudgetNeed.Notice, result.rows.single().need)
@@ -268,6 +348,10 @@ class SyncApprovalTest {
         assertEquals("not known yet", PlanNotice.None, planNotice(unlocked, null))
         assertEquals(PlanNotice.None, planNotice(unlocked, overview(true, """{"provider":"google","status":"active","renewsAt":"2026-12-03T00:00:00.000Z","endsAt":null}""")))
         assertEquals(PlanNotice.Subscribe, planNotice(unlocked, overview(false, "null")))
+        // In a budget someone else shares: it syncs on its owner's plan.
+        val guest = JSONObject("""{"subscription":null,"sync":{"active":false,"available":true}}""")
+        assertEquals(PlanNotice.None, planNotice(unlocked, guest))
+        assertEquals(listOf(true, false, null), listOf(guest, overview(false, "null"), null).map(::canSync))
         assertEquals(PlanNotice.Subscribe, planNotice(unlocked, overview(false, """{"provider":"google","status":"canceled","renewsAt":null,"endsAt":"2026-11-01T00:00:00.000Z"}""")))
         val ending = overview(true, """{"provider":"google","status":"active","renewsAt":null,"endsAt":"2026-12-03T00:00:00.000Z"}""")
         assertEquals(PlanNotice.Ending, planNotice(unlocked, ending))

@@ -438,7 +438,9 @@ async function runAll() {
     if (!requireOld(row)) return;
     const ds = await fleet("facts-upgrade",[["current"],["older",older("android")],["reader"]]);
     const [a,b,c] = ds;
-    const remote = await share(a,ds,budget("Evidence upgrade",{transactions:[tx("X",{payee:"Shop"})]}));
+    // Start on the shipped writer. A budget created by the current writer already
+    // uses effects, so a December device cannot open it to make its offline edit.
+    const remote = await share(b,ds,budget("Evidence upgrade",{transactions:[tx("X",{payee:"Shop"})]}));
     await steps(b,[saveRow(tx("offline"))]);
     const prior = (await load(b)).budget;
     await steps(a,[match("checking",await preview(a,"checking","-10.00","guard"),"X")]);

@@ -42,6 +42,10 @@ class SyncInvalidationTest {
         assertFalse(syncMoveOffered(null))
     }
     private fun library() = JSONObject("""{"activeId":"current","entries":[{"id":"former","path":"/former"},{"id":"current","path":"/current"}]}""")
+    @Test fun accessChangeRefreshesUnchangedContent() {
+        val report = JSONObject("""{"changedBudgets":[],"accessChanges":[{"id":"current","canWrite":false}]}""")
+        assertTrue(syncInvalidatesActive(report, library(), "/current", "same"))
+    }
     @Test fun targetedChangesDoNotRefreshAnUnrelatedSwitchedBudget() {
         val report = JSONObject("""{"openChanged":true,"changedBudgets":[{"id":"former","revision":"next"}]}""")
         assertFalse(syncInvalidatesActive(report, library(), "/current", "old"))

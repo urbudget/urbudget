@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.sp
 import app.urbudget.nativeapp.AmountPrivacy
 import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.Money
+import app.urbudget.nativeapp.openForViewing
 import app.urbudget.nativeapp.PlannerRules
 import app.urbudget.nativeapp.R
 import app.urbudget.nativeapp.Subcategory
@@ -91,6 +92,7 @@ import app.urbudget.nativeapp.SetupDraft
 import app.urbudget.nativeapp.SetupMark
 import app.urbudget.nativeapp.SetupStatus
 import app.urbudget.nativeapp.setupCardKind
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -457,6 +459,7 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
     // and its figures move to the new month's (the banner's figure rolls, the pills' colours fade) in the
     // frame its name changes; a month without some of them is drawn afresh, so none fades out under the
     // new month's name (PageContent).
+    val viewOnly = openForViewing(NativeServices.syncStatus.collectAsStateWithLifecycle().value, vm.state.collectAsStateWithLifecycle().value.budgetIdentity)
     val drawn = model?.let { m ->
         buildSet {
             if (shownMonth != current) add("today")
@@ -559,7 +562,7 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
         // What's assigned to later months, as a note under Unassigned. While the "Assigned ahead" tip says the same
         // above it, the note steps aside, unless a later month is short (a warning the tip doesn't give).
         val futureNote = (shown.futureAssigned != 0L || shown.shortfalls.isNotEmpty()) && (shownTip?.id != "ahead" || shown.shortfalls.isNotEmpty())
-        val leading = listOf(shownMonth != current, !noAccounts || shown.rta != 0L, futureNote,
+        val leading = listOf(viewOnly, shownMonth != current, !noAccounts || shown.rta != 0L, futureNote,
             (shown.needsCategory?.total ?: 0) > 0, (counts["overspent"] ?: 0) > 0 && filter == "all", shown.monthNote != null && filter == "all", uncategorizedShown, shownTip != null,
             shownJourney != null, practicing, shownSetup != null)
         KeepAtTop(budgetList, leading)
@@ -603,6 +606,7 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
                 }, checkin = { guide?.checkin = true }, hide = { firstMonth.hide() },
                     modifier = pageItem().padding(horizontal = cardInset).padding(top = 4.dp, bottom = 12.dp))
             } }
+            if (viewOnly) item(key = "view-only", contentType = "notice") { ViewOnlyChip(pageItem().padding(horizontal = cardInset).padding(bottom = 8.dp)) }
             if (shownMonth != current) item(key = "today", contentType = "today") {
                 Row(pageItem().fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.Center) {
                     FilterPill(stringResource(R.string.month_back_to, shortMonthLabel(current)), false, { onMonth(current) }, Icons.Outlined.Today)

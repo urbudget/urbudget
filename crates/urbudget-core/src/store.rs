@@ -55,7 +55,7 @@ fn is_backup_name(name: &str) -> bool {
 
 /// Extras that are kept for audit and export but never shown or edited in the UI.
 /// They stay in the database and in exports; they are not sent to the window.
-pub const HEAVY_EXTRAS: &[&str] = &["sourceExport"];
+pub const HEAVY_EXTRAS: &[&str] = crate::audience::DEVICE;
 
 /// Transaction fields the window never shows or edits: an import's own copy of each transaction
 /// (YNAB's), most of an imported budget's size. They are left out of what the window receives
@@ -1087,6 +1087,7 @@ impl Store {
         let tx = connection.transaction().map_err(error)?;
         let (storage, schema) = versions(&tx)?;
         let status = Self::status_from(&tx, path, id)?;
+        if with_budget { crate::sync_storage::check_access(&tx, path)?; }
         let budget = if with_budget { read_rows(&tx, schema).ok() } else { None };
         Ok(Access {
             storage,
@@ -1287,7 +1288,38 @@ impl Store {
         Ok((budget, status))
     }
 
+    /// Settle the end of write access under the same lock as local edits. A removed
+    /// file stays closed even if saving the device-only copy has to be retried.
+    pub fn freeze_withdrawal(&self, account: &str, grant: &str, out: bool) -> Result<Option<Value>> {
+        let tx = rusqlite::Transaction::new_unchecked(&self.connection, rusqlite::TransactionBehavior::Immediate).map_err(error)?;
+        let drafts = self.editor_checkpoints()?;
+        let recovery = match std::fs::read(self.recovery_path()) {
+            Ok(bytes) => Some(serde_json::from_slice::<Value>(&bytes).map_err(error)?),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(error(e)),
+        };
+        let pending = self.sync_dirty()? || !drafts.is_empty() || recovery.is_some();
+        if out || pending {
+            let updated = tx.execute("UPDATE resource_access SET role='removed' WHERE account_id=?1 AND grant_id=?2",
+                rusqlite::params![account, grant]).map_err(error)?;
+            if updated == 0 { return Err("ACCESS_CHANGED: Could not retire the previous grant.".into()); }
+        } else {
+            // Fence a stale editor before releasing the file to the new role.
+            tx.execute("UPDATE resource_access SET role='viewer' WHERE account_id=?1 AND grant_id=?2 AND role='editor'",
+                rusqlite::params![account, grant]).map_err(error)?;
+        }
+        tx.commit().map_err(error)?;
+        if !pending { return Ok(None); }
+        let tx = self.connection.unchecked_transaction().map_err(error)?;
+        let (_, schema) = check_versions(&tx)?;
+        let budget = read_rows(&tx, schema)?;
+        validate(&budget)?;
+        tx.commit().map_err(error)?;
+        Ok(Some(serde_json::json!({"budget":budget,"drafts":drafts,"recovery":recovery})))
+    }
+
     fn read(&mut self) -> Result<(Budget, Status)> {
+        self.check_resource(false)?;
         let tx = self.connection.transaction().map_err(error)?;
         let status = Self::status_from(&tx, &self.path, &self.id)?;
         // A newer app may have upgraded the file since it was opened: refused before normalizing.
@@ -1342,6 +1374,7 @@ impl Store {
         self.cache = None;
     }
     fn cache(&mut self) -> Result<&mut Cache> {
+        self.check_resource(false)?;
         if self.cache.is_none() {
             self.load_light()?;
         }
@@ -2355,7 +2388,8 @@ impl Store {
     ) -> Result<Status> {
         let adopting = matches!(mode, ReceiveMode::Adopt);
         if !adopting {
-            self.check_sync_writable()?;
+            self.check_resource(false)?;
+            self.check_receive()?;
         }
         // Incoming changes to the same budget wait only for editors that may still be open.
         // Replacing it with another incarnation waits for every draft, a dead process's too.

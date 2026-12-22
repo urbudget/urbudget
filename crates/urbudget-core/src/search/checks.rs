@@ -139,7 +139,7 @@ fn s03_saved_views_read_as_written_with_their_bounds() {
             let error = parsed.expect_err("unknown fields are refused").to_string();
             assert!(error.contains("unknown field"), "{error}");
             let reads = super::register::RegisterReads::default();
-            let handle = reads.prepare(&b, "t")["handle"].clone();
+            let handle = reads.prepare(&b, "t", Default::default())["handle"].clone();
             let refused = reads.query(&json!({"handle": handle, "query": stored["query"], "account": "", "today": "2026-12-17"})).unwrap_err();
             assert!(refused.starts_with("REGISTER_BAD_QUERY:"), "{refused}");
             continue;

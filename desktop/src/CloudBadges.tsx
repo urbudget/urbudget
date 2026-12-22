@@ -1,4 +1,4 @@
-import { Cloud as CloudIcon, CloudAlert, CloudOff, LoaderCircle } from "lucide-react";
+import { Cloud as CloudIcon, CloudAlert, CloudOff, Eye, LoaderCircle } from "lucide-react";
 import type { Cloud, SyncReport } from "./cloud";
 import { ago } from "./CloudSettings";
 import { msg, t } from "./i18n";
@@ -22,6 +22,18 @@ export function syncLabel(report: SyncReport | null | undefined, activeId?: stri
 
 /** A change waiting its turn, or on its way: what every edit goes through in a few seconds. */
 const routine = (label: string) => label === msg("Waiting to sync") || label === msg("Syncing…");
+
+/** Someone else's budget, open to look at: said where the eye goes before typing anything. */
+export function ViewOnlyChip({ cloud, onOpen }: { cloud: Cloud; onOpen: () => void }) {
+  const open = cloud.status?.library?.entries.find((entry) => entry.id === cloud.activeBudgetId);
+  if (!open?.access || open.access.canWrite) return null;
+  return (
+    <button className="sync-chip view-only" title={t("You can view this budget, but not change it. Its owner can make you an editor.")} onClick={onOpen}>
+      <Eye size={13} />
+      <span className="header-label">{t("View only")}</span>
+    </button>
+  );
+}
 
 export function SyncChip({ cloud, onOpen }: { cloud: Cloud; onOpen: () => void }) {
   const status = cloud.status;

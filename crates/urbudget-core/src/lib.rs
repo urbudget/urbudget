@@ -6,6 +6,7 @@
 pub mod accounts;
 pub mod ahead;
 pub mod attention;
+pub mod audience;
 pub mod bank_csv;
 pub mod bank_import;
 pub mod bank_statement;
@@ -27,6 +28,7 @@ pub mod forecast_treatment;
 pub mod format;
 pub mod funding;
 pub mod fresh_start;
+pub mod gate;
 pub mod guide;
 pub mod i18n;
 pub mod import_sync;

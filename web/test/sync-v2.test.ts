@@ -697,7 +697,7 @@ describe("sync v2 adversarial ordering and faults", () => {
     await setup(); const a = await content("2"); await perform("2", a.m, a.bytes); const requestScope = await scope();
     const prepare = env.DB.prepare.bind(env.DB); let fired = false;
     env.DB.prepare = ((sql: string) => {
-      if (!fired && sql.includes("SELECT sequence,event FROM sync_events_v2")) {
+      if (!fired && sql.includes("SELECT sequence,event,")) {
         fired = true; env.DB.sqlite.exec("UPDATE sync_accounts_v2 SET min_cursor='2'; DELETE FROM sync_events_v2;");
       }
       return prepare(sql);

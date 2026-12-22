@@ -22,6 +22,7 @@ export type SyncReport = {
   message: string | null;
   budgets: BudgetSync[];
   openChanged: boolean;
+  accessChanges?: { id:string; accessRevision:string; canRead:boolean; canWrite:boolean; canManage:boolean }[];
   changedBudgets?: { id: string; revision: string }[];
   libraryVersion?: string;
 };
@@ -51,7 +52,7 @@ export type CloudStatus = {
 export type Overview = {
   user: { id: string; email: string; createdAt: string };
   subscription: { status: string; renewsAt: string | null; endsAt: string | null } | null;
-  sync: { active: boolean; budgets: number; bytes: number };
+  sync: { active: boolean; available?: boolean; household?: boolean; sharing?: number; ownedShares?: string; budgets: number; bytes: number };
 };
 
 export const cloud = {
@@ -61,7 +62,7 @@ export const cloud = {
   start: (email: string) => call<{ ok: true; devCode?: string; reviewAccess?: boolean }>("account_start", { email }),
   verify: (email: string, code: string) => call<CloudStatus>("account_verify", { email, code }),
   signOut: () => call<CloudStatus>("account_sign_out"),
-  deleteAccount: (confirm: string) => call<CloudStatus>("account_delete", { confirm }),
+  deleteAccount: (confirm: string, closeOwned?: string) => call<CloudStatus>("account_delete", { confirm, ...(closeOwned && { closeOwned }) }),
   /** Opens a page of urbudget.app in the browser, signed in when this computer is. */
   open: (next: string) => call<void>("account_open", { next }),
   syncNow: (openClean: boolean, automatic = false) => call<SyncReport>("sync_now", { openClean, automatic }),
@@ -74,7 +75,7 @@ export const cloud = {
   /** Unlocks sync here with whatever was typed: a code another device shows, the recovery code, or the passphrase. */
   syncUnlock: (secret: string) => call<SyncUnlocked>("sync_unlock", { secret }),
   /** A new key and a new recovery code. The cloud copies made with the old key are deleted. An account still on protocol 1 moves to the new sync with it. */
-  syncReset: () => call<SyncUnlocked>("sync_reset", { passphrase: null }),
+  syncReset: (closeOwned?: string) => call<SyncUnlocked>("sync_reset", { passphrase: null, ...(closeOwned && { closeOwned }) }),
   /** Where sync is unlocked: another recovery code. What the key was first made from keeps working. */
   syncRecoveryCreate: () => call<{ recoveryCode: string }>("sync_recovery_create"),
   /** The recovery code this computer still holds because nobody has said they saved it. */
@@ -118,8 +119,9 @@ export function syncCanReconcile(status: Pick<CloudStatus, "email" | "sync"> | n
 }
 
 /** Evaluate against the currently displayed identity, which may have switched during sync. */
-export function syncInvalidatesActive(report: Pick<SyncReport, "openChanged" | "changedBudgets">, id: string, revision: string, activeId?: string | null) {
+export function syncInvalidatesActive(report: Pick<SyncReport, "openChanged" | "changedBudgets" | "accessChanges">, id: string, revision: string, activeId?: string | null) {
   if (activeId !== undefined && (activeId ?? "") !== id) return true;
+  if (report.accessChanges?.some(change => change.id === id)) return true;
   return report.changedBudgets !== undefined
     ? report.changedBudgets.some(change => change.id === id && (!change.revision || change.revision !== revision))
     : report.openChanged;
@@ -135,7 +137,8 @@ export type OpenBudget = {
   operation: string;
   /** Changes with every save. */
   token: string;
-  fetchDatabase: () => Promise<void>;
+  closeUnreadable?: (budgetId: string) => Promise<void>;
+  fetchDatabase: (revision?: string) => Promise<void>;
   canAdoptIncoming?: () => boolean;
   budgetId?: string;
 };
@@ -159,7 +162,13 @@ export function useCloud(open: OpenBudget) {
 
   const refresh = useCallback(async () => {
     if (!desktop) return null;
+    const budgetId = latest.current.budgetId;
     const [next, library] = await Promise.all([cloud.status(), api.library()]);
+    // Access can end while a form is open. Only close the view if Rust has
+    // closed this exact budget. A normal remote edit still waits for the form.
+    if (budgetId && latest.current.budgetId === budgetId && library.activeId === null) {
+      await latest.current.closeUnreadable?.(budgetId);
+    }
     next.library = library;
     setStatus(next);
     return next;
@@ -183,7 +192,12 @@ export function useCloud(open: OpenBudget) {
         const waiting = !clean && report.budgets.some(row => row.id === now.budgetId && row.state === "waiting");
         if (changed && (now.canAdoptIncoming?.() ?? !now.dirty())) {
           deferred.current = null;
-          await now.fetchDatabase();
+          // Access and library switches always need a fresh read, even at the same financial revision.
+          const sameBudget = status?.library?.activeId === now.budgetId && !!now.budgetId;
+          const revision = sameBudget && !report.accessChanges?.some(change => change.id === now.budgetId)
+            ? report.changedBudgets?.find(change => change.id === now.budgetId)?.revision
+            : undefined;
+          await now.fetchDatabase(revision);
         } else if (changed || waiting) {
           deferred.current = {email: status?.email ?? null, budget: now.budgetId, reload: changed};
         }
@@ -270,3 +284,5 @@ export function useCloud(open: OpenBudget) {
   return { status, setStatus, refresh, syncNow, syncing, activeBudgetId: open.budgetId, pending: !!status?.library?.entries.some(entry => entry.pending) || open.dirty() || !["saved", "loading"].includes(open.sync) };
 }
 export type Cloud = Omit<ReturnType<typeof useCloud>, "activeBudgetId" | "pending"> & { activeBudgetId?: string; pending?: boolean };
+
+export const canSync = (overview: Overview | null | undefined) => overview ? overview.sync.available ?? overview.sync.active : null;

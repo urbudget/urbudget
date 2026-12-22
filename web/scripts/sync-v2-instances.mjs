@@ -2,30 +2,34 @@
 // Run after: cargo build --manifest-path ../crates/Cargo.toml -p urbudget-services --example sync_qa --features keyring
 // Host listeners send automatic wakes. Explicit passes let fixtures control publication order.
 import assert from "node:assert/strict";
-import { spawn, execFile } from "node:child_process";
+import { execFile } from "node:child_process";
 import { connect } from "node:net";
 import { createServer } from "node:http";
-import { createInterface } from "node:readline";
-import { mkdir, writeFile, readFile, cp, rm } from "node:fs/promises";
+import { serviceDevice } from "./sync-v2-device.mjs";
+import { mkdir, mkdtemp, writeFile, readFile, cp, rm } from "node:fs/promises";
 import { resolve } from "node:path";
 import { startLocal, web } from "./sync-v2-local.mjs";
+import { sharingChecks } from "./sync-v2-sharing.mjs";
 const pause = ms => new Promise(r => setTimeout(r, ms));
-const root = resolve(web, "../crates/target/sync-v2-instances", Date.now().toString());
-await mkdir(root, { recursive: true });
+const fixtures = resolve(web, "../crates/target/sync-v2-instances");
+await mkdir(fixtures, { recursive: true });
+const root = await mkdtemp(resolve(fixtures, Date.now() + "-"));
 if (process.env.URBUDGET_QA_URL) {
   const endpoint = new URL(process.env.URBUDGET_QA_URL);
   assert.ok(endpoint.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(endpoint.hostname) && !endpoint.username && !endpoint.password && endpoint.pathname === "/" && !endpoint.search && !endpoint.hash,
     "URBUDGET_QA_URL must be an HTTP loopback origin; this suite must never target production.");
   assert.match(process.env.URBUDGET_QA_EMAIL ?? "", /^[A-Za-z0-9._+-]+@example\.test$/, "Use a synthetic @example.test account.");
 }
+const sharing = process.argv.includes("--sharing");
+if (sharing) assert.ok(!process.env.URBUDGET_QA_URL,"Use an isolated local Worker");
 const profile = process.argv.includes("--profile");
 if (profile) assert.ok(!process.env.URBUDGET_QA_URL, "Profile synthetic budgets on an isolated Worker only");
 const batch = process.argv.includes("--batch");
 const slow = process.argv.includes("--slow-saves");
 const repairMode = process.argv.includes("--shadow") ? "shadow" : process.argv.includes("--live-off") ? "off" : undefined;
 if (repairMode || batch || process.argv.includes("--preflight")) assert.ok(!process.env.URBUDGET_QA_URL, "Repair tests must control their own local Worker.");
-const local = process.env.URBUDGET_QA_URL ? { url: process.env.URBUDGET_QA_URL, email: process.env.URBUDGET_QA_EMAIL, stop() {}, logs() { return ""; } } : await startLocal({ legacyFixtures: process.argv.includes("--legacy"), port: Number(process.env.SYNC_V2_QA_PORT ?? 8789), repairMode, slow });
-const binary = profile && process.env.SYNC_QA_BASELINE ? resolve(process.env.SYNC_QA_BASELINE)
+const local = process.env.URBUDGET_QA_URL ? { url: process.env.URBUDGET_QA_URL, email: process.env.URBUDGET_QA_EMAIL, stop() {}, logs() { return ""; } } : await startLocal({ sharing, legacyFixtures: process.argv.includes("--legacy"), port: Number(process.env.SYNC_V2_QA_PORT ?? 8789), repairMode, slow });
+const binary = sharing && process.env.SYNC_QA_LOCAL_BINARY ? resolve(process.env.SYNC_QA_LOCAL_BINARY) : profile && process.env.SYNC_QA_BASELINE ? resolve(process.env.SYNC_QA_BASELINE)
   : resolve(web, `../crates/target/debug/examples/sync_qa${process.platform === "win32" ? ".exe" : ""}`);
 let passphrase = "correct horse battery staple";
 function positiveArgument(name, fallback) {
@@ -38,13 +42,17 @@ const rounds = positiveArgument("--rounds", 70);
 const largeTransactions = positiveArgument("--large-transactions", 5000);
 const devices = [], passed = [];
 const traces = [];
+let addresses = 0;
 async function proxy() {
+  // Sign-ins are limited by address, and these are devices in different places.
+  const address = `10.0.0.${++addresses}`;
   const state = { offline: false, dropCommit: false, dropped: 0, requests: [], hold: null, legacy: false, noV2: false, prepareError: null };
   const server = createServer(async (request, response) => {
     if (state.offline || (state.dropDownload && request.url.includes("/content"))) return request.socket.destroy();
     try {
       const chunks = []; for await (const chunk of request) chunks.push(chunk);
       const body = Buffer.concat(chunks); const headers = { ...request.headers }; delete headers.host; delete headers.connection;
+      headers["cf-connecting-ip"] = address;
       if (state.hold && request.url.endsWith(`/${state.hold.kind}`)) { const held = state.hold; state.hold = null; held.arrived(); await held.wait; }
       if ((state.noV2 && request.url.startsWith("/api/v2/")) || (state.prepareError && request.url.endsWith("/prepare"))) {
         const error = state.noV2 ? "not_found" : state.prepareError;
@@ -55,7 +63,16 @@ async function proxy() {
       const started = performance.now();
       const upstream = await fetch(local.url + request.url, { method: request.method, headers, ...(body.length ? { body } : {}) });
       let bytes = Buffer.from(await upstream.arrayBuffer());
+      if (request.url === "/api/v2/sync/bootstrap" && upstream.ok) {
+        const {live, fastSaves, sharedWritesPaused, canSponsor} = JSON.parse(bytes);
+        state.switches = {live, fastSaves, sharedWritesPaused, canSponsor};
+      }
       if (state.legacy && request.url === "/api/v2/sync/bootstrap" && upstream.ok) { const bootstrap = JSON.parse(bytes); bootstrap.activationEnabled = false; bytes = Buffer.from(JSON.stringify(bootstrap)); }
+      if (state.deferKey && request.url.endsWith("/budgets/status") && upstream.ok) {
+        const result=JSON.parse(bytes);
+        result.budgets=result.budgets.map(row=>row.budgetId===state.deferKey ? {budgetId:row.budgetId,hold:"key"} : row);
+        bytes=Buffer.from(JSON.stringify(result));
+      }
       const completed = performance.now();
       state.requests.push({ method: request.method, path: request.url, status: upstream.status,
         elapsedMs: Math.round(completed-started), completed, requestBytes: body.length, responseBytes: bytes.length });
@@ -77,13 +94,25 @@ async function proxy() {
       for (const [key, value] of Object.entries(req.headers)) if (key !== "host") upstream.write(`${key}: ${value}\r\n`);
       upstream.write("\r\n");
       upstream.write(head);
-      downstream.pipe(upstream).pipe(downstream);
+      downstream.pipe(upstream);
+      upstream.on("data", bytes => {
+        if (state.muteLive) { state.mutedFrames++; return; }
+        if (!downstream.write(bytes)) {
+          upstream.pause();
+          downstream.once("drain", () => upstream.resume());
+        }
+      });
     });
     downstream.on("error", () => upstream.destroy()).on("close", () => upstream.destroy());
     upstream.on("error", () => downstream.destroy()).on("close", () => downstream.destroy());
   });
   await new Promise(r => server.listen(0, "127.0.0.1", r));
   return { ...state, get offline() { return state.offline; }, set offline(v) { state.offline = v; }, get dropCommit() { return state.dropCommit; }, set dropCommit(v) { state.dropCommit = v; }, get dropped() { return state.dropped; },
+    set muteLive(value) { state.muteLive = value; state.mutedFrames=0; },
+    get mutedFrames() { return state.mutedFrames; },
+    get liveChannels() { return channels.size; },
+    get switches() { return state.switches; },
+    set deferKey(v) { state.deferKey=v; },
     set dropDownload(v) { state.dropDownload = v; },
     set dropBlob(v) { state.dropBlob = v; },
     get legacy() { return state.legacy; }, set legacy(v) { state.legacy = v; },
@@ -96,24 +125,11 @@ async function proxy() {
     hold(kind) { let arrived, release; const reached = new Promise(r => { arrived = r; }), wait = new Promise(r => { release = r; }); state.hold = { kind, arrived, wait }; return { reached, release }; },
     url: `http://127.0.0.1:${server.address().port}`, stop: () => { server.closeAllConnections(); server.close(); } };
 }
-async function device(name) {
+async function device(name, program = binary) {
   const fault = await proxy(), folder = resolve(root, name); await mkdir(folder, { recursive: true });
-  const d = { name, fault, folder, pending: new Map(), child: null, stderr: "", next: 0 };
-  d.start = () => {
-    d.child = spawn(binary, ["device", folder], { cwd: web, env: { ...process.env, URBUDGET_API: fault.url, LOCAL_BUDGET_DATA_DIR: folder, COMPUTERNAME: name }, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
-    d.child.stderr.on("data", data => { d.stderr += data; });
-    createInterface({ input: d.child.stdout }).on("line", line => {
-      try { const reply = JSON.parse(line), pending = d.pending.get(reply.id); if (!pending) return; d.pending.delete(reply.id); clearTimeout(pending.timer); reply.ok ? pending.resolve(reply.value) : pending.reject(new Error(`${name}: ${pending.method}: ${reply.error}`)); } catch (error) { d.stderr += `${error}\n${line}\n`; }
-    });
-  };
-  d.call = (method, params = {}) => new Promise((resolve, reject) => {
-    const id = ++d.next; const timer = setTimeout(() => { d.pending.delete(id); reject(new Error(`${name}: ${method} timed out: ${d.stderr}`)); }, 45000);
-    d.pending.set(id, { resolve, reject, timer, method }); d.child.stdin.write(JSON.stringify({ id, method, params }) + "\n");
-  });
-  d.halt = async () => { const child = d.child; child.kill(); await new Promise(r => child.once("exit", r)); };
-  d.restart = async () => { await d.halt(); d.start(); };
-  d.stop = () => { d.child.kill(); fault.stop(); for (const p of d.pending.values()) clearTimeout(p.timer); };
-  d.start(); devices.push(d); return d;
+  const d = serviceDevice(name, folder, program, fault);
+  devices.push(d);
+  return d;
 }
 async function signIn(d, email = local.email) { const start = await d.call("account_start", { email }); assert.ok(start.devCode); await d.call("account_verify", { email, code: start.devCode }); }
 async function snapshot(d) { return d.call("library_snapshot"); }
@@ -127,6 +143,14 @@ async function test(name, run) { const start = Date.now(); await run(); passed.p
 const initial = () => ({ schemaVersion: 2, name: "Three device budget", currency: "SAR", accounts: [{ id: "checking", name: "Checking", kind: "cash", openingBalance: 100000, archived: false }], categories: [{ id: "food", name: "Food", group: "Daily", target: 0 }], transactions: [], assignments: [] });
 const transaction = (id, month = "10") => ({ id, date: `2026-${month}-10`, accountId: "checking", payee: id, amount: -100, status: "uncleared", memo: id, splits: [{ categoryId: "food", amount: -100 }], transferAccountId: null, transferStatus: null });
 try {
+  if (sharing) {
+    await sharingChecks({ local, device, test, wake, snapshot, entry, open, edit, signIn, initial, transaction, pause,
+      rollback: process.argv.includes("--rollback"), rendered: process.argv.includes("--rendered"),
+      renderSamples: positiveArgument("--samples",20), repair:process.argv.includes("--silent"),
+      accounts: positiveArgument("--accounts", process.argv.includes("--rendered") ? 2 : 3),
+      samples: process.argv.includes("--measure-shared") ? positiveArgument("--samples", 20) : 0,
+      size: positiveArgument("--sharing-size", 0), live: !repairMode, only: process.argv.includes("--rendered") ? "rendered register" : process.argv.includes("--rollback") ? "rollout rehearsal" : process.env.SYNC_QA_ONLY, binary, released: process.env.SYNC_QA_RELEASED, tagged: process.env.SYNC_QA_TAGGED });
+  }else{
   const [a, b, c] = await Promise.all([device("desktop"), device("phone"), device("third")]);
   for (const d of devices) { assert.equal((await d.call("load_budget")).budget, null); await signIn(d); }
   if (process.argv.includes("--legacy")) {
@@ -1329,6 +1353,7 @@ try {
   });
   }
   }
+  }
   console.log(JSON.stringify({ passed, root, requests: devices.map(d => ({ device: d.name, count: d.fault.requests.length })) }, null, 2));
 } catch (error) {
   console.error(error.stack); console.error("Last native reports:", JSON.stringify(traces.slice(-6), null, 2));
@@ -1336,4 +1361,7 @@ try {
 } finally {
   await writeFile(resolve(root, "trace.json"), JSON.stringify({ passed, traces, devices: devices.map(d => ({ name: d.name, stderr: d.stderr, requests: d.fault.requests })) }, null, 2));
   for (const d of devices) d.stop(); await local.stop();
+  if (!process.exitCode && process.argv.includes("--discard-fixture")) {
+    await rm(root, {recursive:true, force:true, maxRetries:3});
+  }
 }

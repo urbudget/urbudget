@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
-import { Archive, ArchiveRestore, ArrowDown, ArrowLeftRight, ArrowUp, ChartColumn, Check, CheckCheck, ChevronDown, ChevronRight, ChevronsUpDown, Download, FileUp, FolderOpen, GraduationCap, Info, Landmark, LayoutGrid, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pencil, Plus, RefreshCw, Settings2, Tags } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowDown, ArrowLeftRight, ArrowUp, ChartColumn, Check, CheckCheck, ChevronDown, ChevronRight, ChevronsUpDown, Download, FileUp, FolderOpen, GraduationCap, Info, Landmark, LayoutGrid, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pencil, Plus, RefreshCw, Settings2, Tags, Users } from "lucide-react";
 import { Menu, Reveal, startEdge, useChanged, useContextMenu, usePageData, useToast, type MenuItem } from "./ui";
 import { inNetWorth, typeName } from "./accounts";
 import { accountIn, SECTION_NAMES, useAccountView, type AccountSection } from "./accountView";
@@ -117,12 +117,14 @@ function BudgetSwitcher({
   onSwitch,
   onNew,
   onManage,
+  onSharing,
 }: {
   budget: Budget;
   collapsed: boolean;
   onSwitch: (id: string) => void;
   onNew: () => void;
   onManage: () => void;
+  onSharing?: () => void;
 }) {
   const button = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
@@ -137,9 +139,13 @@ function BudgetSwitcher({
     setOpening(false);
     setOpen(true);
   }, [opening, budgets]);
+  /** How the open budget is shared, if it is: what its owner lets this person do, or that it's theirs. */
+  const access = budgets?.find((b) => b.current)?.access;
+  const shared = access && (access.role === "owner" ? t("Shared") : access.roleLabel);
   const items: MenuItem[] = [
     ...(budgets ?? []).map((b) => ({
       label: b.name,
+      detail: b.access && (b.access.role === "owner" ? t("Shared") : b.access.roleLabel),
       icon: b.current ? <Check size={14} /> : undefined,
       hint: b.currency,
       disabled: b.missing,
@@ -148,6 +154,7 @@ function BudgetSwitcher({
     "separator" as const,
     { label: t("New budget…"), icon: <Plus size={14} />, onSelect: onNew },
     { label: t("Manage budgets…"), icon: <FolderOpen size={14} />, onSelect: onManage },
+    ...(access && onSharing ? [{ label: t("Manage sharing"), icon: <Users size={14} />, onSelect: onSharing }] : []),
   ];
   return (
     <>
@@ -169,6 +176,7 @@ function BudgetSwitcher({
           <>
             <span className="budget-switcher-text">
               <strong>{budget.name}</strong>
+              {shared && <small><Users size={11} /> {shared}</small>}
             </span>
             <ChevronsUpDown size={14} className="muted" />
           </>
@@ -252,6 +260,7 @@ export function Sidebar({
   onSwitchBudget,
   onNewBudget,
   onManageBudgets,
+  onSharing,
   importing,
 }: {
   budget: Budget;
@@ -286,6 +295,8 @@ export function Sidebar({
   /** An import in progress, by the account it's into: a way back to it. */
   importing?: string;
   onManageBudgets: () => void;
+  /** Who the open budget is shared with. */
+  onSharing?: () => void;
 }) {
   const toast = useToast();
   const { collapsed } = layout;
@@ -430,6 +441,7 @@ export function Sidebar({
           onSwitch={onSwitchBudget}
           onNew={onNewBudget}
           onManage={onManageBudgets}
+          onSharing={onSharing}
         />
         {!collapsed && collapseButton}
       </div>

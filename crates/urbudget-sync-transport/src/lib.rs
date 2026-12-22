@@ -44,7 +44,35 @@ pub struct Payload {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct Access {
+    pub role: String,
+    pub grant: String,
+    pub write_revision: u64,
+    pub roster: u64,
+    pub epoch: u64,
+    pub rotating: u8,
+    pub sealed: String,
+    pub owner_key: String,
+    pub key_id: String,
+    /// The stamp of this account's own record beside the budget.
+    #[serde(default)]
+    pub personal: u64,
+    /// One for each time the budget changed hands since this grant.
+    #[serde(default)]
+    pub introductions: Vec<Introduction>,
+}
+/// The envelope the earlier owner sealed when handing the budget over. It names the next owner.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Introduction {
+    pub epoch: u64,
+    pub sealed: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all="camelCase")]
 pub struct Head {
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub access: Option<Access>,
     /// Independent of owner, encryption generation and restored incarnation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub budget_uid: Option<String>,
@@ -131,6 +159,7 @@ impl<A: Authentication> Client<A> {
         Ok(self
             .auth
             .request(method, path)?
+            .header("X-Sync-Resources", "1")
             .header("X-Sync-Installation", &self.installation))
     }
     pub async fn response(&self, request: reqwest::RequestBuilder) -> Result<reqwest::Response> {

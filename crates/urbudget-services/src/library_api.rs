@@ -11,7 +11,13 @@ pub async fn dispatch(cloud: &Cloud, db: &Database, library: &Library, histories
     let text = |key: &str| p.get(key).and_then(Value::as_str).map(str::to_owned).ok_or_else(|| format!("Missing {key}."));
     let budget = || p.get("budgetId").and_then(Value::as_str).map_or_else(|| library.lock().current().to_owned(), str::to_owned);
     let mut reply = match method {
-        "library_snapshot" => return snapshot(db, library),
+        "library_snapshot" => {
+            cloud::v2::close_unreadable(db, library)?;
+            let mut view = snapshot(db, library)?;
+            cloud::v2::withdrawal::list(cloud, library, &mut view)?;
+            leave_out_others(&mut view);
+            return Ok(view);
+        }
         "library_open" => {
             let mut active = cloud::v2::open(cloud, db, library, &text("id")?).await.map_err(cloud::told::answer)?;
             histories.mark(db, &mut active);
@@ -37,6 +43,10 @@ pub async fn dispatch(cloud: &Cloud, db: &Database, library: &Library, histories
         "editor_recovery" => return editor_recovery(db, library, &budget()),
         _ => return Err(format!("Unknown library method: {method}")),
     };
+    if let Some(view) = reply.get_mut("library") {
+        cloud::v2::withdrawal::list(cloud, library, view)?;
+        leave_out_others(view);
+    }
     if let Some(active) = reply.get_mut("active") { histories.mark(db, active); }
     Ok(reply)
 }
@@ -49,6 +59,7 @@ pub fn fresh_start(cloud: &Cloud, db: &Database, library: &Library, name: &str, 
     let (source_id, source) = {
         let mut store = db.store()?;
         let id = store.id().to_owned();
+        store.require_resource_owner()?;
         let source = match expected { Some(token) => store.fresh_start_source(None, token)?, None => store.full_draft(None)? };
         (id, source)
     };
@@ -171,7 +182,8 @@ pub fn fill_new(library: &mut crate::budgets::Budgets, id: &str, budget: &urbudg
 
 /// The store of the budget the library had open, at launch. One a newer UrBudget made, its file
 /// or its cloud copy, is left closed and remembered as needing the update, so the app still
-/// starts and the copy here isn't opened for writing.
+/// starts and the copy here isn't opened for writing. So is one someone shared that whoever is
+/// signed in now can't read.
 pub fn open_current(library: &mut crate::budgets::Budgets) -> Result<Option<Store>, String> {
     let id = library.current().to_owned();
     if id.is_empty() {
@@ -183,7 +195,11 @@ pub fn open_current(library: &mut crate::budgets::Budgets) -> Result<Option<Stor
         return Ok(None);
     }
     match open_store(library, &path, &id) {
-        Ok(store) => Ok(Some(store)),
+        Ok(store) if store.require_resource_reader().is_ok() => Ok(Some(store)),
+        Ok(_) => {
+            library.clear_current()?;
+            Ok(None)
+        }
         Err(error) if crate::format::is_update_required(&error) => {
             library.clear_current()?;
             Ok(None)
@@ -230,7 +246,7 @@ pub fn checkpoint(
         return Err("This editor draft is too large to checkpoint.".into());
     }
     with_store(db, library, budget_id, |s| {
-        s.checkpoint_editor(&urbudget_core::sync_storage::EditorCheckpoint {
+        s.keep_open_editor(&urbudget_core::sync_storage::EditorCheckpoint {
             editor_id: id,
             epoch,
             process_owner: process_owner(),
@@ -265,6 +281,7 @@ pub fn editor_recovery(db: &Database, library: &Library, budget_id: &str) -> Res
         return Ok(json!([]));
     }
     let mut result = with_store(db, library, budget_id, |s| {
+        s.require_resource_reader()?;
         serde_json::to_value(s.editor_checkpoints()?).map_err(|e| e.to_string())
     })?;
     for entry in result.as_array_mut().ok_or("Invalid checkpoint list.")? {
@@ -291,6 +308,17 @@ pub fn open_local(db: &Database, library: &Library, id: &str) -> Result<Value, S
     Ok(opened(&snapshot, false, false))
 }
 
+/// Leaves out the budgets someone shared with an account that isn't signed in here. One that only
+/// needs the sync key stays, and says so.
+fn leave_out_others(view: &mut Value) {
+    if let Some(rows) = view["entries"].as_array_mut() {
+        rows.retain(|e| e["closed"] != "signIn");
+    }
+    if !view["entries"].as_array().is_some_and(|rows| rows.iter().any(|e| e["id"] == view["activeId"])) {
+        view["activeId"] = Value::Null;
+    }
+}
+
 pub fn snapshot(db: &Database, library: &Library) -> Result<Value, String> {
     let library = library.lock();
     let active = db.store().ok().map(|s| s.id().to_owned());
@@ -313,10 +341,22 @@ pub async fn lifecycle(
     kind: &str,
     id: &str,
 ) -> Result<Value, String> {
+    if let Some(withdrawn) = id.strip_prefix("withdrawn-") {
+        let recovered = cloud::v2::withdrawal::act(cloud, library, withdrawn, kind)?;
+        return Ok(json!({"library":snapshot(db,library)?,"active":active_snapshot(db)?,"recoveredId":recovered}));
+    }
     let entry = library
         .lock()
         .sync_entry(id)?
         .ok_or("That budget no longer exists.")?;
+    if let Some(closed) = entry.closed {
+        let closing = closed == urbudget_core::gate::Answer::Unlock && matches!(kind, "trash" | "purge")
+            && entry.access.as_ref().is_some_and(|a| a.can_manage);
+        if !closing { return Err(format!("ACCESS_CHANGED: {}", t!("Unlock sync on this device first."))); }
+    }
+    if kind != "evict" && entry.access.as_ref().is_some_and(|access| !access.can_manage) {
+        return Err("OWNER_REQUIRED: Only the owner can manage this shared budget.".into());
+    }
     let mut recovered = None;
     match kind {
         "trash" => {
@@ -361,6 +401,7 @@ pub async fn lifecycle(
         }
         "recover" => {
             let (mut budget, mut checkpoints, recovery) = with_store(db, library, id, |s| {
+                s.require_resource_owner()?;
                 Ok((s.saved()?.0, s.editor_checkpoints()?, s.read_recovery()?))
             })?;
             if let Some(recovery) = recovery {

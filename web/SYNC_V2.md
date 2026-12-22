@@ -11,18 +11,55 @@ deletion and recovery of already stored content remain available without it.
 
 At release apply migrations [0022](migrations/0022_sync_actions.sql),
 [0023](migrations/0023_sync_edit_receipts.sql), [0024](migrations/0024_sync_effects.sql),
-[0025](migrations/0025_legacy_conversion.sql) and [0026](migrations/0026_budget_identity.sql)
+[0025](migrations/0025_legacy_conversion.sql), [0026](migrations/0026_budget_identity.sql),
+[0027](migrations/0027_shared_resources.sql), [0028](migrations/0028_invitation_recipient.sql)
+and [0029](migrations/0029_invitation_lookup.sql)
 in order before deploying this Worker. Apply only migrations that are outstanding.
 Migration 0026 assigns one resource ID to every existing head, including retained
 trash. Its insert trigger covers older Workers and legacy imports during rollout.
 Check that every head has exactly one identity before switching Workers.
-No ciphertext, event, receipt, encrypted context or key needs rewriting.
+Migration 0027 carries forward the stable budget IDs and existing ordered receipt positions.
+Migration 0028 invalidates unaddressed preview invitations. Owners must reissue those invitations
+to the intended email. Active grants survive. A database with an earlier experimental variant
+of 0027 requires its own migration assessment before reuse. Verify on an isolated copy first.
+Migration 0029 indexes the exact recipient and expiry lookup. Addressed invitations survive.
+No legacy budget content needs to be decrypted for these schema changes.
 `SYNC_EFFECTS_ENABLED="1"` is safe to deploy before any app that reads format 10 is out:
 each budget moves on its own. Released apps go on syncing a budget among themselves until
 an updated device saves to it. That save converts the budget, and from then on a released
 app is refused there: it keeps its own edits, says to update, and sends them after it does.
 Release the stores together, so no device is told to update before it can. The live
 notification switch is independent.
+
+### Local sharing and upgrades
+
+Keep sharing disabled for rollout. The native account page reads `sync.household` from
+`/me`. Missing means hidden. Existing members and owners retain management when admissions
+are paused. A guest can claim an addressed invitation without personal sync, then set up or
+unlock sync and accept again. A claim never supplies a content key.
+
+The [local Stage 6 harness](../docs/plans/2026-12-22-shared-budgets/stage-6.md) enables
+sharing and admissions with a 100% cohort only on its isolated loopback Worker.
+Production configuration stays unchanged.
+
+| Control | Effect |
+| --- | --- |
+| `SYNC_SHARING_ENABLED=1` and `SYNC_SHARING_PERCENT` | Select sponsoring accounts deterministically, independently of live delivery. Use whole percentages 0 through 100. Missing or invalid percentages keep enrollment closed. Check eligibility at first promotion and commit and on new invitations. Previously promoted heads retain their keys and grants. |
+| `SYNC_ADMISSIONS_ENABLED=1` | Allow new invitations, claims, acceptance and first delivery of a member key. An already issued invitation may still be used after the sponsoring cohort shrinks if admissions stay open. An addressed invitation by itself gives neither a subscription nor read access. |
+| `SYNC_SHARED_WRITES_PAUSED=1` | Hold ordinary shared updates including at the final commit. Resolve frozen requests by receipt, preserve unpublished edits, and continue private saves, authorized reads, withdrawals and maintenance. This narrow switch permits owner key checkpoints and lifecycle operations. |
+| `SYNC_FAST_SAVES`, `SYNC_LIVE_ENABLED` | Change sender pacing and live hints independently. Keep authoritative HTTP catch-up available. |
+
+To stop new households, close admissions and set the sponsoring percentage to zero.
+An unfinished first promotion waits for re-enrollment. For a shared publication incident
+also pause shared writes. Keep the resource-aware Worker and tables. A device that missed
+the pause may have an accepted receipt. Resolve that request before replaying any work.
+Never restore an older writer over the new schema or drop membership tables as a rollback.
+The global publication pause affects private sync and key checkpoints too.
+
+Test the shipped snapshot reader separately from the later effects reader. The first needs
+an update after conversion of an individual private budget. The second can read private
+effects but needs an update for a promoted budget. Keep both devices' local files and
+pending journals during upgrades. Resume with the same account and sync key.
 
 New accounts and updated apps use v2 only. [Protocol 1's routes](src/sync-v1.ts) stay for
 released apps on accounts that never left it, and answer HTTP 426 once an account has. An
