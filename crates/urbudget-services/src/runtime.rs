@@ -925,14 +925,16 @@ mod tests {
     fn shared_guests_can_read_but_cannot_create_backups_exports_or_connections() {
         let folder = tempfile::tempdir().unwrap();
         let (runtime, _, _) = imported_budget(folder.path());
+        // Signed in and unlocked.
+        urbudget_core::gate::install(folder.path(), std::sync::Arc::new(|_| urbudget_core::gate::Answer::Open));
         for (i, role) in ["viewer", "editor"].into_iter().enumerate() {
-            runtime.db.store().unwrap().set_resource_access("grant", i as u64 + 1, role).unwrap();
+            runtime.db.store().unwrap().set_resource_access("me", "grant", i as u64 + 1, role).unwrap();
             assert!(runtime.call("load_budget", json!({})).is_ok());
             for method in ["backup_database", "export_budget", "list_backups", "fresh_start", "simplefin_connect", "restore_budget"] {
                 assert!(runtime.call(method, json!({})).unwrap_err().starts_with("OWNER_REQUIRED"), "{method}");
             }
         }
-        runtime.db.store().unwrap().set_resource_access("grant", 3, "owner").unwrap();
+        runtime.db.store().unwrap().set_resource_access("me", "grant", 3, "owner").unwrap();
         assert!(runtime.call("export_budget", json!({})).is_ok());
     }
 
@@ -1780,12 +1782,14 @@ impl Runtime {
         // Before the library is loaded, which makes one: a folder with none is a new copy.
         let usage = crate::usage::Usage::open(data_dir);
         vault::init(data_dir);
+        // Before any budget is opened: it says who may read one that someone shared.
+        let cloud = cloud::Cloud::new(data_dir);
         let mut library = budgets::Budgets::load(data_dir)?;
         crate::library_api::repair_local_catalog(&mut library)?;
         let store = crate::library_api::open_current(&mut library)?;
         Ok(Self {
             db: Database::new(store), library: Library(Mutex::new(library)),
-            cloud: cloud::Cloud::new(data_dir), assistant: assistant::Assistant::new(data_dir.to_path_buf()),
+            cloud, assistant: assistant::Assistant::new(data_dir.to_path_buf()),
             simplefin: simplefin::SimpleFin::new(data_dir), ibkr: ibkr::Ibkr::new(), pending_import: ynab_capture::PendingImport::default(),
             data_dir: data_dir.to_path_buf(),
             usage,

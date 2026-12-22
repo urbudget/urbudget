@@ -466,15 +466,17 @@ syncV2.get("/sharing/resources",async c=>{
     WHERE r.user_id=$user AND ${unlocked}`,p).all();
   return c.json({resources:rows.results});
 });
-// For the owner's devices alone. `proof` shows that a new member's key came with the invitation;
-// while admissions are paused, new members wait and aren't listed.
+// For the owner's devices alone. `proof` shows that a new member's key came with the invitation.
+// `keyed` is whether they have the present key. New members are `waiting` while admissions are
+// paused: listed, so nobody takes them for someone who left, and not to be given a key yet.
 syncV2.get("/sharing/:uid/roster",async c=>{
   const p={...await caller(c),uid:c.req.param("uid"),admissions:c.env.SYNC_ADMISSIONS_ENABLED==="1"?1:0};
-  const rows=await statement(c.env.DB,`SELECT r.user_id AS accountId,r.grant_id AS grantId,r.status,r.role,
-      r.key_id AS keyId,r.public_key AS publicKey,r.roster,(SELECT proof FROM sync_members m WHERE m.grant_id=r.grant_id) AS proof,
+  const rows=await statement(c.env.DB,`SELECT r.user_id AS accountId,r.grant_id AS grantId,r.role,
+      CASE WHEN r.status='accepted' AND $admissions=0 THEN 'waiting' ELSE r.status END AS status,
+      r.rotating,r.sealed IS NOT NULL AS keyed,r.key_id AS keyId,r.public_key AS publicKey,r.roster,(SELECT proof FROM sync_members m WHERE m.grant_id=r.grant_id) AS proof,
       CASE WHEN i.consent=1 THEN i.successor END AS successor
       FROM sync_access r JOIN sync_budget_identities i USING(budget_uid)
-      WHERE r.budget_uid=$uid AND r.owner_id=$user AND (r.status='active' OR $admissions=1) AND ${unlocked} ORDER BY r.grant_id`,p).all();
+      WHERE r.budget_uid=$uid AND r.owner_id=$user AND ${unlocked} ORDER BY r.grant_id`,p).all();
   return c.json({readers:rows.results});
 });
 // The person an invitation was given to says so. Asked for before there is a plan, a key or even
@@ -485,4 +487,4 @@ syncV2.post("/sharing/claim",async c=>{
 });
 syncV2.post("/sharing/personal",async c=>c.json(await writeCells(c.env,await caller(c),await jsonBody(c.req.raw,MAX_CELLS_BODY+64*1024))));
 syncV2.get("/sharing/personal/:uid",async c=>c.json(await readCells(c.env,await caller(c),c.req.param("uid"),
-  Number(counter(c.req.query("after")??"0","after")),c.req.query("from")??"")));
+  Number(counter(c.req.query("after")??"0","after")),c.req.query("from")??"",c.req.query("cell")??"")));

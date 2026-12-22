@@ -32,6 +32,7 @@ pub(super) fn told(error: String) -> String {
         Some("RECOVERY_REQUIRED") => t!("This budget was changed or reset in your account. This device's copy is kept: recover it from the budget library if it has anything you need."),
         Some("PAYLOAD_TOO_LARGE" | "too_large") => t!("This budget is too large to sync. The limit is 50 MB. Your changes are saved on this device."),
         Some("rate_limited" | "publication_paused" | "storage_unavailable") => t!("Sync is busy right now. Your changes are saved on this device and will sync soon."),
+        Some("SHARING_KEY" | "SHARING_HOLD") => t!("This shared budget is waiting for its owner's device. It syncs again once they open UrBudget."),
         Some("sync_key_changed") => t!("Sync was reset on another device. Unlock sync on this device again."),
         _ => {
             let text = i18n::translate(text);
@@ -68,12 +69,14 @@ mod tests {
     use i18n::Language;
 
     /// Everything sync can lead with a code, and some of what it can't explain.
-    const RAW: [&str; 12] = [
+    const RAW: [&str; 14] = [
         "OFFLINE: Sync will retry when a connection is available.",
         "UPDATE_REQUIRED: This budget uses a newer encrypted format.",
         "RECOVERY_REQUIRED: The account no longer recognizes this budget identity. Your local copy is preserved.",
         "PAYLOAD_TOO_LARGE: The recovery checkpoint exceeds the reader limit.",
         "EDIT_INTEGRITY: Cannot prove the previously accepted edit. Journal retained.",
+        "SHARING_KEY: Unable to authenticate the resource key.",
+        "personal_changed: Another of your devices saved first.",
         "ACTION_MISMATCH: Resolved page differs from saved projection.",
         "rate_limited: Saved changes will retry after 2026-12-22T10:00:00Z.",
         "sequence_gap: Resolve the earlier installation mutation first.",

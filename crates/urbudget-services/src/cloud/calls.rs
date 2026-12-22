@@ -58,10 +58,8 @@ fn done(result: Result<(), String>) -> Result<Value, String> {
 pub async fn dispatch(cloud: &Cloud, db: &Database, library: &Library, method: &str, p: &Value) -> Result<Value, String> {
     let prior=cloud.selected_account();
     let result = call(cloud, db, library, method, p).await;
-    if let Some(account)=prior{
-        if (method=="sync_lock" && result.is_ok()) || cloud.selected_account().as_deref()!=Some(&account){
-            v2::close_shared(db,library,&account)?;
-        }
+    if method=="sync_lock" || cloud.selected_account()!=prior {
+        v2::close_unreadable(db,library)?;
     }
     // The account's own answers are already in the app's language (`super::failure`).
     if method.starts_with("sync_") { result.map_err(super::told::answer) } else { result }

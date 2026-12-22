@@ -28,6 +28,7 @@ pub mod forecast_treatment;
 pub mod format;
 pub mod funding;
 pub mod fresh_start;
+pub mod gate;
 pub mod guide;
 pub mod i18n;
 pub mod import_sync;

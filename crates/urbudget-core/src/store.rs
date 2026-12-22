@@ -1087,6 +1087,7 @@ impl Store {
         let tx = connection.transaction().map_err(error)?;
         let (storage, schema) = versions(&tx)?;
         let status = Self::status_from(&tx, path, id)?;
+        if with_budget { crate::sync_storage::check_access(&tx, path)?; }
         let budget = if with_budget { read_rows(&tx, schema).ok() } else { None };
         Ok(Access {
             storage,

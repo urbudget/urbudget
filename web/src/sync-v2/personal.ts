@@ -42,15 +42,15 @@ export async function writeCells(env: Env, caller: Caller, b: Record<string, unk
   await dispatch(env, results, caller.user);
   return { stamp: Number(after) + 1 };
 }
-/** The cells changed after `after`, a few megabytes at a time in name order. */
-export async function readCells(env: Env, caller: Caller, uid: string, after: number, from: string) {
-  const p = { ...caller, at: now(), uid, after, from, room: MAX_CELLS_BODY };
+/** The cells changed after `after`, a few megabytes at a time in name order, or only `cell`. */
+export async function readCells(env: Env, caller: Caller, uid: string, after: number, from: string, cell: string) {
+  const p = { ...caller, at: now(), uid, after, from, cell, room: MAX_CELLS_BODY };
   const [head, page] = await env.DB.batch([
     statement(env.DB, `SELECT ${stamp} AS stamp,(${unlocked} AND ${mine}) AS allowed,
-      (SELECT MAX(cell) FROM sync_personal WHERE user_id=$user AND budget_uid=$uid AND version>$after) AS last`, p),
+      (SELECT MAX(cell) FROM sync_personal WHERE user_id=$user AND budget_uid=$uid AND version>$after AND $cell IN ('',cell)) AS last`, p),
     statement(env.DB, `SELECT cell,version,sealed FROM (SELECT cell,version,sealed,
         SUM(LENGTH(sealed)) OVER (ORDER BY cell)-LENGTH(sealed) AS before FROM sync_personal
-        WHERE user_id=$user AND budget_uid=$uid AND version>$after AND cell>$from) WHERE before<$room ORDER BY cell`, p),
+        WHERE user_id=$user AND budget_uid=$uid AND version>$after AND cell>$from AND $cell IN ('',cell)) WHERE before<$room ORDER BY cell`, p),
   ]);
   const { stamp: current, allowed, last } = head.results[0] as { stamp: number; allowed: number; last: string | null };
   if (!allowed) throw new ApiError(409, "access_changed", "Refresh membership.");

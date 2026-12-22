@@ -52,27 +52,96 @@ mod tests {
         store.bind_sync(&binding).unwrap();
         binding
     }
+    /// Signs an account in to every budget under `dir`, `held` saying whether its key is here.
+    fn signed_in(dir: &std::path::Path, account: &'static str) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+        use crate::gate::{install, Answer};
+        use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
+        let held = Arc::new(AtomicBool::new(true));
+        let key = held.clone();
+        install(dir, Arc::new(move |who| match who == account {
+            false => Answer::SignIn,
+            true if key.load(Ordering::SeqCst) => Answer::Open,
+            true => Answer::Unlock,
+        }));
+        held
+    }
     #[test]
-    fn viewer_receives_but_stale_window_cannot_author_or_reopen_after_removal() {
+    fn a_viewer_receives_and_an_open_window_hears_of_every_change_at_once() {
         let dir=tempfile::tempdir().unwrap();
+        let held=signed_in(dir.path(),"guest");
         let path=dir.path().join("budget.db");
         let mut sync=Store::open(&path).unwrap();
         let mut binding=bound(&mut sync);
-        sync.set_resource_access("grant",1,"editor").unwrap();
+        sync.set_resource_access("guest","grant",1,"editor").unwrap();
         let mut window=Store::open(&path).unwrap();
         let (mut local,before)=window.saved().unwrap();
         local.name="stale".into();
-        sync.set_resource_access("grant",2,"viewer").unwrap();
+        sync.set_resource_access("guest","grant",2,"viewer").unwrap();
         assert!(window.save(&local,&before.token).is_err());
         let token=sync.status().unwrap().token;
         binding.remote_version="2".into();
         binding.base.name="Accepted server edit".into();
         sync.receive_actions(&binding.base,&token,&binding,&[],false).unwrap();
         assert_eq!(window.saved().unwrap().0.name,"Accepted server edit");
-        sync.set_resource_access("grant",3,"revoked").unwrap();
-        assert!(window.saved().is_err());
-        drop(window);
+        // Locked, nothing here reads it, and nothing had to touch the file. Unlocked, it's back.
+        held.store(false,std::sync::atomic::Ordering::SeqCst);
+        assert!(window.saved().unwrap_err().starts_with("ACCESS_CHANGED"));
         assert!(Store::open(&path).unwrap().saved().is_err());
+        held.store(true,std::sync::atomic::Ordering::SeqCst);
+        assert!(window.saved().is_ok());
+        // Someone else signed in.
+        signed_in(dir.path(),"other");
+        assert!(window.saved().is_err());
+    }
+    #[test]
+    fn a_shared_file_is_closed_to_a_process_that_cannot_say_who_is_signed_in() {
+        let dir=tempfile::tempdir().unwrap();
+        let mut store=Store::open(&dir.path().join("budget.db")).unwrap();
+        save(&mut store,&sample());
+        assert!(store.saved().is_ok(), "a private budget asks nobody");
+        store.set_resource_access("someone","grant",1,"owner").unwrap();
+        assert!(store.saved().is_ok(), "nor does one its owner shared");
+        store.set_resource_access("someone","grant",2,"editor").unwrap();
+        assert!(store.saved().is_err());
+        assert_eq!(Store::read_only(&dir.path().join("budget.db"),"",true).unwrap_err().split(':').next(),Some("ACCESS_CHANGED"));
+        assert!(Store::read_only(&dir.path().join("budget.db"),"",false).is_ok(), "its revision says nothing of what is in it");
+        signed_in(dir.path(),"someone");
+        assert!(store.saved().is_ok());
+    }
+    #[test]
+    fn a_kept_copy_can_be_read_and_recovered_but_never_edited_or_shared_again() {
+        let dir=tempfile::tempdir().unwrap();
+        signed_in(dir.path(),"guest");
+        let mut store=Store::open(&dir.path().join("budget.db")).unwrap();
+        let status=save(&mut store,&sample());
+        store.set_resource_access("guest","grant",1,"editor").unwrap();
+        assert!(store.retire().unwrap(), "it has changes nobody else has");
+        store.set_resource_access("guest","grant",2,"editor").unwrap();
+        let (mut budget,_)=store.saved().unwrap();
+        store.require_resource_owner().unwrap();
+        budget.name="changed".into();
+        assert!(store.save(&budget,&status.token).is_err());
+    }
+    #[test]
+    fn a_copy_behind_on_its_owners_own_record_is_behind() {
+        let dir=tempfile::tempdir().unwrap();
+        let path=dir.path().join("budget.db");
+        let mut store=Store::open(&path).unwrap();
+        let binding=bound(&mut store);
+        assert_eq!(Store::sync_probe(&path).unwrap(),SyncProbe::Clean(identity(),"1".into()));
+        let mut own=OwnRecord{stamp:3,..Default::default()};
+        own.view.learned.insert("fromANewerApp".into());
+        own.known.insert("t/one".into(),json!({"importedPayee":"SHOP 42"}));
+        store.set_own_record(&own).unwrap();
+        assert_eq!(store.own_record().unwrap(),own);
+        assert_eq!(Store::sync_probe(&path).unwrap(),SyncProbe::Clean(identity(),"1+3".into()));
+        let head=|personal|crate::budgets::CatalogHead{account_id:binding.identity.account_id.clone(),key_generation:"1".into(),
+            catalog_epoch:"epoch-one".into(),budget_id:"remote-a".into(),incarnation:"incarnation-one".into(),version:"1".into(),
+            state:"active".into(),name:"n".into(),currency:"SAR".into(),metadata:json!({"access":{"personal":personal}})};
+        assert!(!pending_work(&store.connection,Some(&head(3))).unwrap());
+        assert!(pending_work(&store.connection,Some(&head(4))).unwrap());
+        store.detach_sync().unwrap();
+        assert_eq!(store.own_record().unwrap(),OwnRecord::default());
     }
 
     #[test]
@@ -796,7 +865,8 @@ pub(crate) fn install_schema(connection: &Connection) -> Result<()> {
         CREATE TABLE IF NOT EXISTS sync_history_roots(id INTEGER PRIMARY KEY CHECK(id=1), revisions TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS sync_reversals(revision INTEGER PRIMARY KEY, body BLOB NOT NULL);
         CREATE TABLE IF NOT EXISTS sync_authored(revision INTEGER PRIMARY KEY, body BLOB NOT NULL);
-        CREATE TABLE IF NOT EXISTS resource_access(id INTEGER PRIMARY KEY CHECK(id=1),grant_id TEXT NOT NULL,revision INTEGER NOT NULL,role TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS resource_access(id INTEGER PRIMARY KEY CHECK(id=1),account_id TEXT NOT NULL,grant_id TEXT NOT NULL,revision INTEGER NOT NULL,role TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS own_record(id INTEGER PRIMARY KEY CHECK(id=1),stamp INTEGER NOT NULL,learned TEXT NOT NULL,known BLOB NOT NULL);
         CREATE TRIGGER IF NOT EXISTS check_resource_write BEFORE INSERT ON sync_authored
           WHEN EXISTS(SELECT 1 FROM resource_access WHERE role NOT IN ('editor','owner'))
           BEGIN SELECT RAISE(ABORT,'read_only'); END;
@@ -1078,7 +1148,48 @@ pub(crate) fn write_notices(db: &Connection, binding: &Binding, notes: &[String]
 pub enum SyncProbe {
     Prepared,
     Changed,
+    /// With the position it is at ([`position`]).
     Clean(RemoteIdentity, String),
+}
+
+/// How far a copy has come: the budget's version and, in a shared budget, the stamp of this
+/// person's own record beside it. A copy is behind when either is.
+pub fn position(version: &str, stamp: u64) -> String {
+    if stamp == 0 { version.into() } else { format!("{version}+{stamp}") }
+}
+/// A file nobody opened since the update hasn't got the tables a shared budget needs.
+fn has_table(db: &Connection, name: &str) -> Result<bool> {
+    db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name=?1)", [name], |r| r.get(0)).map_err(|e| e.to_string())
+}
+pub(crate) fn access_row(db: &Connection) -> Result<Option<(String, String)>> {
+    if !has_table(db, "resource_access")? { return Ok(None); }
+    db.query_row("SELECT account_id,role FROM resource_access", [], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional().map_err(|e| e.to_string())
+}
+/// Why the budget in `folder` can't be read here now, if it can't.
+pub(crate) fn closed(db: &Connection, folder: &std::path::Path) -> Result<Option<crate::gate::Answer>> {
+    Ok(access_row(db)?.filter(|(_, role)| role != "owner").and_then(|(account, _)| crate::gate::closed(folder, &account)))
+}
+pub(crate) fn check_access(db: &Connection, folder: &std::path::Path) -> Result<()> {
+    match closed(db, folder)? {
+        None => Ok(()),
+        Some(crate::gate::Answer::Unlock) => Err(format!("ACCESS_CHANGED: {}", crate::t!("Unlock sync on this device first."))),
+        Some(_) => Err(format!("ACCESS_CHANGED: {}", crate::t!("Sign in to the account this budget was shared with."))),
+    }
+}
+fn own_stamp(db: &Connection) -> Result<u64> {
+    if !has_table(db, "own_record")? { return Ok(0); }
+    let stamp: Option<i64> = db.query_row("SELECT stamp FROM own_record", [], |r| r.get(0)).optional().map_err(|e| e.to_string())?;
+    u64::try_from(stamp.unwrap_or_default()).map_err(|e| e.to_string())
+}
+
+/// This person's own fields of a shared budget, as their devices last agreed on them, and the
+/// names the others' newer apps use. A private budget has none.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OwnRecord {
+    pub stamp: u64,
+    pub view: crate::audience::View,
+    pub known: crate::audience::Personal,
 }
 
 // SQLite maintains this index in the same transaction as the binding. Scanning
@@ -1113,8 +1224,9 @@ pub(crate) fn pending_work(db: &Connection, head: Option<&crate::budgets::Catalo
     if has_local_work(&tx)? { return Ok(true); }
     let Some(head) = head else { return Ok(true) };
     if head.state != "active" { return Ok(false); }
+    let stamp = own_stamp(&tx)?;
     Ok(!matches!(binding_header(&tx)?, Some((id, version, _))
-        if id == head.identity() && version == head.version))
+        if id == head.identity() && position(&version, stamp) == head.position()))
 }
 
 impl Store {
@@ -1136,7 +1248,7 @@ impl Store {
             }
             match binding_header(tx)? {
                 Some((identity, version, ack)) if ack == revision && version != "0" => {
-                    Ok(SyncProbe::Clean(identity, version))
+                    Ok(SyncProbe::Clean(identity, position(&version, own_stamp(tx)?)))
                 }
                 _ => Ok(SyncProbe::Changed),
             }
@@ -1222,7 +1334,10 @@ impl Store {
     /// this budget, so that request never left this device, and the server would refuse it now.
     /// The saved budget, its revision, its drafts and its backups stay as they are, and the
     /// content counts as not uploaded yet. Returns the identity it had, `None` if it had none.
+    ///
+    /// A budget its owner shared goes back to being theirs alone: resetting ended the sharing.
     pub fn detach_sync(&mut self) -> Result<Option<RemoteIdentity>> {
+        self.require_resource_owner()?;
         self.check_sync_writable()?;
         let tx = self
             .connection
@@ -1230,7 +1345,7 @@ impl Store {
             .map_err(|e| e.to_string())?;
         let previous = read_binding(&tx)?;
         tx.execute_batch(
-            "DELETE FROM sync_execution; DELETE FROM sync_local_lineage; DELETE FROM local_requests; DELETE FROM sync_history_roots; DELETE FROM sync_reversals; DELETE FROM sync_edit_log; DELETE FROM sync_catchup; DELETE FROM sync_authored; DELETE FROM sync_binding_v2; DELETE FROM sync_notices_v2; DELETE FROM sync_upload_v2; UPDATE sync_local_state SET dirty=1 WHERE id=1;",
+            "DELETE FROM sync_execution; DELETE FROM sync_local_lineage; DELETE FROM local_requests; DELETE FROM sync_history_roots; DELETE FROM sync_reversals; DELETE FROM sync_edit_log; DELETE FROM sync_catchup; DELETE FROM sync_authored; DELETE FROM sync_binding_v2; DELETE FROM sync_notices_v2; DELETE FROM sync_upload_v2; DELETE FROM own_record; DELETE FROM resource_access; UPDATE sync_local_state SET dirty=1 WHERE id=1;",
         )
         .map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;
@@ -1257,36 +1372,70 @@ impl Store {
             .map_err(|e| e.to_string())?;
         Ok(())
     }
-    pub fn lock_resource(&self)->Result<()>{
-        self.connection.execute("UPDATE resource_access SET role='locked' WHERE role NOT IN ('revoked','locked')",[]).map_err(|e|e.to_string())?;
+    /// Whose shared budget this is and what they are in it: `viewer`, `editor`, `owner`, or
+    /// `removed` for one kept because it had work nobody else has. A removed copy stays that way.
+    pub fn set_resource_access(&self, account: &str, grant: &str, revision: u64, role: &str) -> Result<()> {
+        if account.is_empty() || grant.is_empty() || !matches!(role, "viewer" | "editor" | "owner" | "removed") {
+            return Err("Invalid resource access".into());
+        }
+        self.connection.execute("INSERT INTO resource_access VALUES(1,?1,?2,?3,?4)
+            ON CONFLICT(id) DO UPDATE SET account_id=?1,grant_id=?2,revision=?3,role=?4
+            WHERE role<>'removed' AND (account_id,grant_id,revision,role)<>(?1,?2,?3,?4)",
+            params![account, grant, i64::try_from(revision).map_err(|e| e.to_string())?, role]).map_err(|e| e.to_string())?;
         Ok(())
     }
-    pub fn set_resource_access(&self,grant:&str,revision:u64,role:&str)->Result<()>{
-        if grant.is_empty() || !matches!(role,"viewer"|"editor"|"owner"|"revoked"){return Err("Invalid resource access".into())}
-        self.connection.execute("INSERT INTO resource_access VALUES(1,?1,?2,?3) ON CONFLICT(id) DO UPDATE SET revision=?2,role=?3
-            WHERE grant_id=?1 AND role<>'revoked' AND (revision<>?2 OR role<>?3)",params![grant,i64::try_from(revision).map_err(|e|e.to_string())?,role]).map_err(|e|e.to_string())?;
-        Ok(())
+    /// The account and role in the file, none for a private budget.
+    pub fn resource_access(&self) -> Result<Option<(String, String)>> {
+        access_row(&self.connection)
+    }
+    /// The account is out of this budget, or may only read it now. Says whether the copy holds
+    /// work nobody else has: saved changes never sent, or something being typed. Such a copy is
+    /// kept to recover from. Any other has nothing the budget's own people don't.
+    pub fn retire(&mut self) -> Result<bool> {
+        let work = has_local_work(&self.connection)? || !self.editor_checkpoints()?.is_empty() || self.read_recovery()?.is_some();
+        if work {
+            self.connection.execute("UPDATE resource_access SET role='removed'", []).map_err(|e| e.to_string())?;
+        }
+        Ok(work)
     }
     /// A full export, new linked budget or connection can outlive access.
     /// Keep the check on the open file so a second window sees a demotion.
     pub fn require_resource_owner(&self) -> Result<()> {
-        let denied: bool = self.connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM resource_access WHERE role<>'owner')",
-            [], |row| row.get(0),
-        ).map_err(|e| e.to_string())?;
-        if denied {
-            return Err("OWNER_REQUIRED: Only the owner can do that with a shared budget.".into());
+        match self.resource_access()? {
+            Some((_, role)) if role == "viewer" || role == "editor" =>
+                Err("OWNER_REQUIRED: Only the owner can do that with a shared budget.".into()),
+            _ => Ok(()),
         }
-        Ok(())
     }
 
     pub fn require_resource_reader(&self) -> Result<()> {
         self.check_resource(false)
     }
-    pub(crate) fn check_resource(&self,author:bool)->Result<()>{
-        let denied=self.connection.query_row("SELECT EXISTS(SELECT 1 FROM resource_access WHERE role IN ('locked','revoked') OR (?1 AND role='viewer'))",
-            [author],|r|r.get::<_,bool>(0)).map_err(|e|e.to_string())?;
-        if denied{ return Err("ACCESS_CHANGED: This budget is no longer editable.".into()) }
+    pub(crate) fn check_resource(&self, author: bool) -> Result<()> {
+        check_access(&self.connection, self.folder())?;
+        if author && matches!(self.resource_access()?, Some((_, role)) if !matches!(role.as_str(), "editor" | "owner")) {
+            return Err("ACCESS_CHANGED: This budget is no longer editable.".into());
+        }
+        Ok(())
+    }
+
+    pub fn own_record(&self) -> Result<OwnRecord> {
+        let row: Option<(i64, String, Vec<u8>)> = self.connection.query_row("SELECT stamp,learned,known FROM own_record", [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().map_err(|e| e.to_string())?;
+        let Some((stamp, learned, known)) = row else { return Ok(OwnRecord::default()) };
+        Ok(OwnRecord {
+            stamp: u64::try_from(stamp).map_err(|e| e.to_string())?,
+            view: crate::audience::View { learned: serde_json::from_str(&learned).map_err(|e| e.to_string())? },
+            known: serde_json::from_slice(&known).map_err(|e| e.to_string())?,
+        })
+    }
+    /// Written after the budget it belongs with. Stopped in between, this copy is still behind by
+    /// its [`position`], and the next pass fetches the record and does both again.
+    pub fn set_own_record(&self, own: &OwnRecord) -> Result<()> {
+        self.connection.execute("INSERT OR REPLACE INTO own_record VALUES(1,?1,?2,?3)", params![
+            i64::try_from(own.stamp).map_err(|e| e.to_string())?,
+            serde_json::to_string(&own.view.learned).map_err(|e| e.to_string())?,
+            serde_json::to_vec(&own.known).map_err(|e| e.to_string())?]).map_err(|e| e.to_string())?;
         Ok(())
     }
     pub(crate) fn check_sync_writable(&self)->Result<()>{

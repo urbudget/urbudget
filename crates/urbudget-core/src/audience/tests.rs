@@ -48,11 +48,15 @@ fn the_two_halves_make_the_budget_again() {
 fn others_see_the_ledger_and_not_the_person() {
     let view = View::default();
     let b = full();
+    let mut b = b;
+    b.extra.insert("payees".into(), json!([{"id": "p", "name": "Corner shop", "deleted": false, "bankAlias": "CRNR 0042"}]));
+    b.extra["ynabMonths"][0]["age_of_money"] = json!("row-of-the-import");
+    assert_eq!(join(view.shared(&b).into_owned(), &view.personal(&b)), synced(b.clone()));
     let sent = serde_json::to_string(&view.shared(&b)).unwrap();
-    for own in ["holiday", "sms:1", "bank-1", "AMZN", "YNAB:1", "sourceExport"] {
+    for own in ["CRNR 0042", "row-of-the-import", "holiday", "sms:1", "bank-1", "AMZN", "YNAB:1", "sourceExport"] {
         assert!(!sent.contains(own), "{own} was sent");
     }
-    for ledger in ["Gifts this month", "Joint account", "loanPeriods", "bankImportRows", "\"Rent\"", "\"Half\""] {
+    for ledger in ["Corner shop", "Gifts this month", "Joint account", "loanPeriods", "bankImportRows", "\"Rent\"", "\"Half\""] {
         assert!(sent.contains(ledger), "{ledger} was left out");
     }
 }

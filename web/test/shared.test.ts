@@ -107,7 +107,7 @@ const proof = "p".repeat(43);
 /** Invites someone and has them join, as the two apps do. The owner names the grant. */
 async function join(uid: string, roster: number, guest: string, role = "editor", grant = "grant-for-" + guest) {
   await owner("/sharing/membership", { uid, roster, grant, action: "invite", role });
-  expect(await client(guest)("/sharing/claim", { grant })).toEqual({ uid, role });
+  expect(await client(guest)("/sharing/claim", { grant })).toEqual({ uid, role, roster: roster + 1 });
   await client(guest)("/sharing/membership", { uid, roster: roster + 1, grant, action: "accept", proof });
   return grant;
 }
@@ -194,6 +194,8 @@ it("requires consent, moves sponsorship and retains UID and proof history across
     "INSERT INTO subscriptions(id,user_id,customer_id,status,updated_at,event_at) VALUES ('comp:guest','guest','synthetic','active','2026-01-01','2026-01-01')",
   ).run();
   await guest("/sharing/membership", { uid, roster: 6, grant, action: "consent" });
+  // An invitation the old owner made names someone who no longer owns the budget.
+  await env.DB.prepare("INSERT INTO sync_invitations(grant_id,budget_uid,role,expires_at) VALUES('waiting',?1,'viewer','2999-01-01')").bind(uid).run();
   // Sponsorship moves with the resource, even if the prior owner just lapsed.
   await env.DB.prepare("DELETE FROM subscriptions WHERE user_id='owner'").run();
   // Only the owner can hand it over, and must say so: a plain key change doesn't.
@@ -203,6 +205,7 @@ it("requires consent, moves sponsorship and retains UID and proof history across
   await owner("/sharing/personal", { uid, after: 0, cells: { p0: "b".repeat(80) } });
   expect((await (await publish("owner", 4, uid, 3, true, { successor: grant }))()).code).toBe("accepted");
   expect((await owner("/catalog/snapshot")).budgets).toHaveLength(0);
+  expect((await shares(uid)).sync_invitations).toBe(0);
   await owner("/sharing/personal/" + uid, undefined, 409);
   const head = (await guest("/catalog/snapshot")).budgets.find((h: any) => h.budgetUid === uid);
   expect(head.budgetId).toBe("grant_" + grant);
@@ -426,13 +429,19 @@ it("an invitation is good for one account, for a week", async () => {
   await guest("/sharing/membership", accept, 409);
   await owner("/sharing/claim", { grant: "second" }, 404);
   await guest("/sharing/claim", { grant: "second" });
-  await guest("/sharing/claim", { grant: "second" });
+  expect(await guest("/sharing/claim", { grant: "second" })).toEqual({ uid, role: "viewer", roster: 4 });
   await client("viewer")("/sharing/claim", { grant: "second" }, 404);
   await client("viewer")("/sharing/membership", accept, 409);
   await guest("/sharing/membership", { ...accept, proof: "short" }, 409);
   await guest("/sharing/membership", accept);
   const { readers } = await owner("/sharing/" + uid + "/roster");
-  expect(readers.find((r: any) => r.accountId === "guest")).toMatchObject({ status: "accepted", grantId: "second", proof, successor: null });
+  expect(readers.find((r: any) => r.accountId === "guest")).toMatchObject({ status: "accepted", keyed: 0, grantId: "second", proof, successor: null });
+  expect(readers.find((r: any) => r.accountId === "owner")).toMatchObject({ status: "active", keyed: 1, rotating: 0 });
+  // Paused, someone who joined is still listed, and isn't to be given a key yet.
+  env.SYNC_ADMISSIONS_ENABLED = "0";
+  const paused = (await owner("/sharing/" + uid + "/roster")).readers;
+  expect(paused.map((r: any) => r.status).sort()).toEqual(["active", "waiting"]);
+  env.SYNC_ADMISSIONS_ENABLED = "1";
   await guest("/sharing/" + uid + "/roster").then((r) => expect(r.readers).toEqual([]));
   // The owner's device turns away a proof that doesn't hold, or changes its mind.
   await owner("/sharing/membership", { uid, roster: 5, grant: "second", action: "remove" });
@@ -462,6 +471,7 @@ it("keeps each account's own record in order, and to itself", async () => {
   expect(await owner("/sharing/personal", { uid, after: 1, cells: { p3: cell("c") } })).toEqual({ stamp: 2 });
   expect(await owner(`/sharing/personal/${uid}?after=1`)).toEqual({ stamp: 2, more: false, cells: [{ cell: "p3", version: 2, sealed: cell("c") }] });
   expect((await owner("/sharing/personal/" + uid)).cells).toHaveLength(2);
+  expect(await owner(`/sharing/personal/${uid}?cell=trust`)).toEqual({ stamp: 2, more: false, cells: [{ cell: "trust", version: 1, sealed: cell("a") }] });
   // Only the account's own devices hear of it, and see it in the budget's head.
   expect((await owner("/catalog/changes?after=" + before)).events.map((e: any) => e.type)).toEqual(["access", "access"]);
   expect((await owner("/catalog/snapshot")).budgets[0].access.personal).toBe(2);

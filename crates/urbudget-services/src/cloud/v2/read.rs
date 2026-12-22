@@ -1,6 +1,26 @@
 //! Bridge from authenticated opaque pages to the shared engine. Only a
 //! verified suffix advances the budget and its writer checkpoint together.
 use super::*;
+use std::borrow::Cow;
+
+/// What a device already has of a budget's stream, as the server's own pages would build it.
+pub(super) struct Verified<'a> {
+    pub(super) version: &'a str,
+    pub(super) budget: Cow<'a, Budget>,
+    pub(super) writers: Cow<'a, Writers>,
+}
+impl<'a> From<&'a Binding> for Verified<'a> {
+    fn from(binding: &'a Binding) -> Self {
+        Self { version: &binding.remote_version, budget: Cow::Borrowed(&binding.base), writers: Cow::Borrowed(&binding.writers.confirmed) }
+    }
+}
+/// A budget as this person has it: in a shared one, with their own fields put back.
+pub(super) struct Received {
+    pub(super) budget: Budget,
+    pub(super) writers: Writers,
+    /// Set for a shared budget, and saved once the budget is.
+    pub(super) own: Option<OwnRecord>,
+}
 
 impl Transport<'_> {
     // Read only the missing suffix. The authenticated installation and
@@ -11,7 +31,7 @@ impl Transport<'_> {
         key: &crypto::Key,
         account: &str,
         head: &Head,
-        base: Option<&Binding>,
+        base: Option<Verified<'_>>,
     ) -> Result<(Budget, Writers)> {
         let secret=sharing::content(key,bootstrap,head)?;
         let key=&*secret;
@@ -22,8 +42,8 @@ impl Transport<'_> {
         let mut pages = Vec::new();
         let (mut confirmed, mut writers) = loop {
             let version = cursor.to_string();
-            if let Some(verified) = base.filter(|b| b.remote_version == version) {
-                break (verified.base.clone(), verified.writers.confirmed.clone());
+            if base.as_ref().is_some_and(|b| b.version == version) {
+                break base.map(|b| (b.budget.into_owned(), b.writers.into_owned())).unwrap_or_default();
             }
             let at = (!pages.is_empty()).then_some(version.as_str());
             let (payload, bytes) = self.page(bootstrap, head, at).await?;
@@ -81,6 +101,7 @@ impl Transport<'_> {
         Ok((confirmed, writers))
     }
 
+    /// The budget as `head` has it, from what this copy has (`base` and its own record).
     pub(super) async fn receive(
         &self,
         bootstrap: &Value,
@@ -88,10 +109,20 @@ impl Transport<'_> {
         account: &str,
         head: &Head,
         base: Option<&Binding>,
+        own: OwnRecord,
         library: &Library,
         entry: &budgets::Listing,
-    ) -> Result<(Budget, Writers)> {
-        let received = self.read_stream(bootstrap, key, account, head, base).await;
+    ) -> Result<Received> {
+        let from = base.map(|b| match head.access {
+            // The stream of a shared budget has only what everyone in it may see.
+            Some(_) => Verified {
+                version: &b.remote_version,
+                budget: own.view.shared(&b.base),
+                writers: Cow::Owned(own.view.shared_writers(&b.writers.confirmed)),
+            },
+            None => b.into(),
+        });
+        let received = self.read_stream(bootstrap, key, account, head, from).await;
         match &received {
             Ok(_) => forget_newer_cloud_copy(library, &entry.id)?,
             Err(e) if crate::format::is_update_required(e) => {
@@ -99,6 +130,20 @@ impl Transport<'_> {
             }
             _ => {}
         }
-        received
+        let (budget, writers) = received?;
+        let Some(access) = &head.access else {
+            return Ok(Received { budget, writers, own: None });
+        };
+        let mut own = own;
+        if access.personal > own.stamp {
+            let uid = head.budget_uid.as_deref().ok_or("Missing resource UID")?;
+            own = sharing::personal::pull(self, bootstrap, key, uid, own).await?;
+        }
+        own.view.learn(&budget);
+        // Nobody else can put something in a field that is this person's alone.
+        let budget = urbudget_core::audience::join(own.view.shared(&budget).into_owned(), &own.known);
+        let previous = base.map(|b| b.writers.confirmed.clone()).unwrap_or_default();
+        let writers = own.view.join_writers(writers, &previous);
+        Ok(Received { budget, writers, own: Some(own) })
     }
 }

@@ -241,6 +241,8 @@ export function rekey(db: D1Database, p: Params) {
         p,
       ),
       statement(db, `DELETE FROM sync_personal WHERE budget_uid=$uid AND user_id=$owner AND ${applied}`, p),
+      // An invitation names the owner who made it.
+      statement(db, `DELETE FROM sync_invitations WHERE budget_uid=$uid AND ${applied}`, p),
       // The new owner stops being a member before the budget is theirs: nobody is ever both.
       statement(db, `UPDATE sync_budget_identities SET successor=${heir} WHERE ${owned}`, p),
       statement(db, `DELETE FROM sync_members WHERE budget_uid=$uid AND grant_id=$successor AND ${applied}`, p),
@@ -280,11 +282,12 @@ export async function claim(env: Env, user: string, grant: unknown) {
   if (env.SYNC_ADMISSIONS_ENABLED !== "1") throw new ApiError(409, "activation_disabled", "Admissions paused.");
   const row = await statement(
     env.DB,
-    `UPDATE sync_invitations AS v SET claimed_by=$user WHERE grant_id=$grant AND expires_at>$at AND (claimed_by IS NULL OR claimed_by=$user)
-    AND NOT EXISTS(SELECT 1 FROM sync_readers WHERE budget_uid=v.budget_uid AND user_id=$user)
-    AND NOT EXISTS(SELECT 1 FROM account_deletions WHERE user_id=$user) RETURNING budget_uid AS uid,role`,
+    `UPDATE sync_invitations SET claimed_by=$user WHERE grant_id=$grant AND expires_at>$at AND (claimed_by IS NULL OR claimed_by=$user)
+    AND NOT EXISTS(SELECT 1 FROM sync_readers r WHERE r.budget_uid=sync_invitations.budget_uid AND r.user_id=$user)
+    AND NOT EXISTS(SELECT 1 FROM account_deletions WHERE user_id=$user) RETURNING budget_uid AS uid,role,
+    (SELECT roster FROM sync_budget_identities i WHERE i.budget_uid=sync_invitations.budget_uid) AS roster`,
     { user, grant, at: now() },
-  ).first<{ uid: string; role: string }>();
+  ).first<{ uid: string; role: string; roster: number }>();
   if (!row) throw new ApiError(404, "invitation_unavailable", "This invitation was used, withdrawn or has expired.");
   return row;
 }

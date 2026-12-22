@@ -53,6 +53,8 @@ pub fn audience(name: &str) -> Option<Audience> {
         | "scheduleId" | "scheduledDate" | "legId" | "parentId" | "parentPayee" | "keepCategory"
         | "reimburses" | "reimbursementDeposit" | "investment" | "loanAllocations" | "loanCharge"
         | "loanInterest" | "loanPauseReason" | "transferSource"
+        // A payee or a group an import marked as gone, or as the other side of a transfer.
+        | "deleted" | "transfer_account_id"
         // Which bank rows a record already stands for, as hashes. Without them another person's
         // import of the same account would add every row again.
         | "bankImportIds" | "bankImportMatches" | "bankImportRows" | "postingFacts"
@@ -88,14 +90,19 @@ enum Inside {
 fn inside(name: &str) -> Inside {
     match name {
         "transaction" => Inside::Record,
-        "schedules" | "splits" => Inside::Records,
+        // An import leaves its own columns in the last three.
+        "schedules" | "splits" | "categoryGroups" | "payees" | "ynabMonths" => Inside::Records,
         // The other side of a transfer: its memo and flag are on screen and in search.
         "transferSource" => Inside::Showing(&["memo", "flag_color"]),
         _ => Inside::Whole,
     }
 }
 fn row_name(name: &str, index: usize, row: &Value) -> String {
-    let id = if name == "splits" { crate::sync_changes::split_key(row) } else { row["id"].as_str() };
+    let id = match name {
+        "splits" => crate::sync_changes::split_key(row),
+        "ynabMonths" => row["month"].as_str(),
+        _ => row["id"].as_str(),
+    };
     id.map_or_else(|| format!("#{index}"), str::to_owned)
 }
 fn line_name(index: usize, extra: &Extra) -> String {

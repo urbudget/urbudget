@@ -305,6 +305,8 @@ function budgetWrites(db: D1Database, m: Manifest, p: Params) {
       ${changedColumns(m,object)} WHERE ${addressed} AND version=$version AND incarnation=$incarnation AND ${readyClaim}`,p),
     statement(db,`UPDATE sync_objects_v2 SET state='adopted',user_id=$owner,expires_at=NULL WHERE object_key=${object} AND ${published}`,p),
     ...(m.resource.wraps ? rekey(db,p) : m.kind==="purge" ? endSharing(db,p) : []),
+    // A budget in the Trash isn't handed to anyone.
+    ...(m.kind==="trash" ? [statement(db,"UPDATE sync_budget_identities SET successor=NULL,consent=0 WHERE budget_uid=$uid AND claim=$claim",p)] : []),
     ...fanout(db,p),
   ];
   if (m.kind === "create") statements.push(statement(db, `INSERT INTO sync_heads_v2(user_id,budget_id,incarnation,version,key_generation,state,object_key,payload,size,updated_sequence,updated_at,device,applied_by)

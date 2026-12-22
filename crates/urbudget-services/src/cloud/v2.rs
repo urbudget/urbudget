@@ -11,7 +11,7 @@ use urbudget_sync_transport::{HELD,held_value,string,Mutation};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use urbudget_core::sync_storage::{Binding, RemoteIdentity, SyncProbe, UploadIntent, Writers, WriterState};
+use urbudget_core::sync_storage::{Binding, OwnRecord, RemoteIdentity, SyncProbe, UploadIntent, Writers, WriterState};
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -104,6 +104,18 @@ pub(super) fn read_key(cloud: &Cloud, account: &str, generation: &str) -> Option
                 .copied()
         })
 }
+/// The key as the gate on others' budgets asks for it, which is each time one is read.
+pub(super) fn find_key(keys: &super::HeldKeys, account: &str, generation: &str) -> Option<crypto::Key> {
+    let name = (account.to_owned(), generation.to_owned());
+    let mut keys = keys.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(key) = keys.get(&name) {
+        return Some(*key);
+    }
+    let raw = super::vault::read(&key_service(account, generation))?;
+    let key = BASE64.decode(raw).ok()?.try_into().ok()?;
+    keys.insert(name, key);
+    Some(key)
+}
 fn store_key(cloud: &Cloud, account: &str, generation: &str, key: crypto::Key) -> Result<()> {
     if super::vault::store().is_some() {
         super::vault::save(&key_service(account, generation), &BASE64.encode(key))?;
@@ -193,51 +205,32 @@ pub(super) fn held_key(cloud: &Cloud, account: &str, bootstrap: &Value) -> Optio
     verified_key(key, bootstrap)
 }
 
+/// Closes the open budget when whoever is signed in now may not read it: someone signed out, or
+/// locked sync, with a budget open that another person shares with them.
+pub(super) fn close_unreadable(db: &Database, library: &Library) -> Result<bool> {
+    if !db.store().is_ok_and(|store| store.require_resource_reader().is_err()) {
+        return Ok(false);
+    }
+    library.lock().clear_current()?;
+    db.replace(None);
+    Ok(true)
+}
+
+/// The shared budgets this account is in, or something it does to one (`sharing::command`).
+pub async fn resources(cloud: &Cloud, library: &Library, command: Option<&Value>) -> Result<Value> {
+    let _operation = cloud.sync.operation().await?;
+    if let Some(command) = command {
+        return sharing::command(cloud, library, command).await;
+    }
+    let (_, transport, bootstrap) = connect(cloud, library).await?;
+    transport.response(transport.scoped(Method::GET, "/sharing/resources", &bootstrap)?).await?
+        .json().await.map_err(|e| e.to_string())
+}
+
 /// The devices that sync with the signed-in account, this one first, then the most recently
 /// seen: `{devices: [{id, name, addedAt, lastSeenAt, current}]}`. A device that registered
 /// before the server kept names has none until its next sync. Listing is all this does: a
 /// device keeps the key it was given, and only a reset takes that back.
-pub(crate) fn shared_unlocked(cloud:&Cloud,account:&str,library:&Library)->bool{
-    cloud.selected_account().as_deref()==Some(account) && library.lock().account_state(account).ok()
-        .is_some_and(|state|held_key(cloud,account,&state["bootstrap"]).is_some())
-}
-pub(super) fn close_shared(db:&Database,library:&Library,account:&str)->Result<()>{
-    let entries=library.lock().sync_entries()?;
-    let mut changed=false;
-    for entry in entries.iter().filter(|e|e.account_id.as_deref()==Some(account)&&e.access.is_some()){
-        if !entry.missing && entry.availability=="local" {
-            library_api::with_store(db,library,&entry.id,|s|s.lock_resource())?;
-        }
-        if db.store().is_ok_and(|s|s.id()==entry.id){
-            db.replace(None);
-            library.lock().clear_current()?;
-        }
-        changed=true;
-    }
-    if changed{
-        let mut catalog=library.lock();
-        let mut state=catalog.account_state(account)?;
-        state["resourceRefresh"]=json!(true);
-        catalog.set_account_state(account,&state)?;
-    }
-    Ok(())
-}
-
-/// Internal account controls. None of the hosts receive any key material.
-pub async fn resources(cloud:&Cloud,library:&Library,command:Option<&Value>)->Result<Value>{
-    let _operation=cloud.sync.operation().await?;
-    let (account,transport,mut b)=connect(cloud,library).await?;
-    let key=held_key(cloud,&account,&b).ok_or("Unlock sync first.")?;
-    sharing::ensure(&transport,&mut b,&key).await?;
-    let request=match command {
-        None=>transport.scoped(Method::GET,"/sharing/resources",&b)?,
-        Some(c)=>transport.scoped(Method::POST,"/sharing/membership",&b)?.json(c)
-    };
-    let answer=transport.response(request).await?.json().await.map_err(|e|e.to_string())?;
-    if command.is_some(){super::live::signal(cloud);}
-    Ok(answer)
-}
-
 pub async fn devices(cloud: &Cloud, library: &Library) -> Result<Value> {
     let account = cloud.selected_account().ok_or("Sign in to your UrBudget account first.")?;
     let mine = library.lock().account_state(&account)?["installationId"].as_str().unwrap_or_default().to_owned();
@@ -609,6 +602,10 @@ fn save_bootstrap(library: &Library, account: &str, bootstrap: &Value) -> Result
     let mut state = library.account_state(account)?;
     state["protocol"] = bootstrap["protocol"].clone();
     state["bootstrap"] = bootstrap.clone();
+    if let Some(kept) = state["bootstrap"].as_object_mut() {
+        // Read anew each time, and checked against the last one seen (`sharing::ensure`).
+        kept.remove("trust");
+    }
     library.set_account_state(account, &state)
 }
 
@@ -762,6 +759,17 @@ impl ContentAccess {
             Self::Publish => None,
         }
     }
+
+    /// A budget with other people in it syncs on its owner's plan.
+    fn for_budget(self, head: Option<&Head>) -> Self {
+        if self == Self::ReadOnly && head.is_some_and(|h| h.access.is_some()) { Self::Publish } else { self }
+    }
+}
+
+/// The version an accepted write became. Only a private budget's receipt has its whole head.
+fn accepted_version(receipt: &Value) -> Result<String> {
+    receipt["acceptedVersion"].as_str().or(receipt["budget"]["version"].as_str()).map(str::to_owned)
+        .ok_or_else(|| "The sync receipt has no version.".into())
 }
 
 async fn deliver_inner(
@@ -838,7 +846,7 @@ async fn deliver_inner(
         .record_delivery_receipt(account, &slot.sequence, &slot.digest, &receipt)?;
     if let Some(local) = slot.local_budget_id.as_deref() {
         let accepted = if receipt["outcome"] == "accepted" {
-            Some(if slot.manifest["resource"].is_object(){string(&receipt,"acceptedVersion")?}else{string(&receipt["budget"], "version")?})
+            Some(accepted_version(&receipt)?)
         } else {
             None
         };
@@ -1433,6 +1441,8 @@ fn observe(
     )
 }
 
+/// Brings this device's list of the account's budgets, and what the account may do with each, up
+/// to date. Answers whether the open budget was closed.
 async fn reconcile_catalog(
     transport: &Transport<'_>,
     db: &Database,
@@ -1440,7 +1450,7 @@ async fn reconcile_catalog(
     account: &str,
     bootstrap: &Value,
     key: Option<&crypto::Key>,
-) -> Result<()> {
+) -> Result<bool> {
     let state = library.lock().account_state(account)?;
     let mut heads_by_id=BTreeMap::<String,Head>::new();
     let mut withdrawn=Vec::<String>::new();
@@ -1451,7 +1461,7 @@ async fn reconcile_catalog(
     }
     let same_epoch = state["cursorEpoch"] == bootstrap["catalogEpoch"];
     // Refresh the catalog once on upgrade. Pre-migration events have no resource IDs.
-    let refresh_ids = bootstrap["budgetIdentities"] == 1 && state["budgetIdentities"] != 1 || (key.is_some() && state["resourceRefresh"]==true);
+    let refresh_ids = bootstrap["budgetIdentities"] == 1 && state["budgetIdentities"] != 1;
     let mut cursor = state["cursor"]
         .as_str()
         .filter(|_| same_epoch && !refresh_ids)
@@ -1606,7 +1616,10 @@ async fn reconcile_catalog(
                 }
                 if status["head"].is_null(){
                     heads_by_id.remove(expected);
-                    if library.lock().cached_catalog_head(account,expected)?.is_some_and(|h|h["access"].is_object()){
+                    // Someone else's budget this account is out of, or its own handed over. One it
+                    // owned before a reset is kept like any other budget from before one.
+                    if library.lock().cached_catalog_head(account,expected)?
+                        .is_some_and(|h|h["access"].is_object() && (same_epoch || h["access"]["role"]!="owner")){
                         withdrawn.push(expected.clone());
                     }
                 }else{
@@ -1617,13 +1630,6 @@ async fn reconcile_catalog(
                 }
             }
         }
-    if state["resourceRefresh"]==true && key.is_some(){
-        for cached in library.lock().catalog_heads(account)?{
-            if cached.metadata["access"].is_object() && !withdrawn.contains(&cached.budget_id) && !held.contains(&cached.budget_id) && !heads_by_id.contains_key(&cached.budget_id){
-                return Err("ACCESS_CHANGED: Incomplete grant refresh.".into())
-            }
-        }
-    }
     let mut observations=Vec::new();
     for head in heads_by_id.values(){
         if bootstrap["keyGeneration"]!=head.key_generation{return Err("Catalog generation mismatch".into())}
@@ -1633,7 +1639,7 @@ async fn reconcile_catalog(
             catalog_epoch:string(bootstrap,"catalogEpoch")?,budget_id:head.budget_id.clone(),incarnation:head.incarnation.clone(),
             version:head.version.clone(),state:head.state.clone(),name,currency,metadata:json!(head)});
     }
-    sharing::fence(db,library,account,&heads_by_id,&mut withdrawn,&held,key)?;
+    let closed = sharing::settle(db,library,account,&heads_by_id,&withdrawn)?;
     let mut library = library.lock();
     let mut state = library.account_state(account)?;
     // The account's catalog was replaced since this device last synced, which only a reset does,
@@ -1641,7 +1647,6 @@ async fn reconcile_catalog(
     if key.is_some() {
         if let Some(object) = state.as_object_mut() {
             object.remove(RESET_ELSEWHERE);
-            object.remove("resourceRefresh");
         }
     } else if state["cursorEpoch"].is_string() && !same_epoch {
         state[RESET_ELSEWHERE] = json!(true);
@@ -1658,7 +1663,7 @@ async fn reconcile_catalog(
     if let (Some(epoch), Some(pos)) = (state["cursorEpoch"].as_str(), state["cursor"].as_str().and_then(|c| c.parse().ok())) {
         transport.auth.cloud.live.observed(account, epoch, pos);
     }
-    Ok(())
+    Ok(closed)
 }
 
 /// In an account's saved state: sync was reset on another device, and this one hasn't the new key.
@@ -1729,8 +1734,9 @@ fn reenroll_after_reset(
         for entry in entries.iter().filter(|e| {
             e.account_id.as_deref() == Some(account) && e.lifecycle == "active" && e.availability == "local" && !e.missing
         }) {
-            if let Some(remote)=entry.remote_id.as_deref(){
-                if library.lock().cached_catalog_head(account,remote)?.is_some_and(|h|h["access"].is_object()){continue}
+            // What the account shared is its own again. What others shared with it isn't.
+            if entry.access.as_ref().is_some_and(|access| access.role != "owner") {
+                continue;
             }
             // The head cached for its identity says so too: where an earlier attempt stopped
             // between the file and the catalog, the file has no binding left to say it.
@@ -2289,6 +2295,23 @@ fn action_stream(head: &Head) -> bool {
     })
 }
 
+/// How far a copy with everything `head` tells of has come.
+fn position(head: &Head) -> String {
+    urbudget_core::sync_storage::position(&head.version, head.access.as_ref().map_or(0, |a| a.personal))
+}
+fn up_to_date(binding: &Binding, own: &OwnRecord, head: &Head) -> bool {
+    binding.remote_version == head.version && own.stamp >= head.access.as_ref().map_or(0, |a| a.personal)
+}
+
+/// What sealing this copy's next upload came to.
+enum Sealed {
+    /// Nothing to send now.
+    Nothing,
+    /// The person's own fields changed, and their devices have to have them first.
+    Own(OwnRecord, urbudget_core::audience::Personal),
+    Upload(UploadIntent),
+}
+
 async fn send_saved(
     transport: &Transport<'_>,
     db: &Database,
@@ -2300,11 +2323,12 @@ async fn send_saved(
     parent_head: Option<&Head>,
     outcome: &mut super::sync::BudgetSync,
 ) -> Result<()> {
-    let access = ContentAccess::for_account(&library.lock().account_state(account)?, bootstrap, true);
-    if parent_head.and_then(|h|h.access.as_ref()).is_some_and(|a|a.role=="viewer" || a.rotating!=0){
-        outcome.state="queued";return Ok(())
+    let access = ContentAccess::for_account(&library.lock().account_state(account)?, bootstrap, true).for_budget(parent_head);
+    // Someone left: nothing more goes up until the owner's device has made a new key.
+    if parent_head.and_then(|h| h.access.as_ref()).is_some_and(|a| a.role == "viewer" || a.rotating != 0) {
+        outcome.state = "queued";
+        return Ok(());
     }
-    let access=if access==ContentAccess::ReadOnly && parent_head.is_some_and(|h|h.access.is_some()){ContentAccess::Publish}else{access};
     if let Some(phase) = access.hold() {
         outcome.state = phase;
         if access == ContentAccess::ReadOnly {
@@ -2325,13 +2349,20 @@ async fn send_saved(
     if library.lock().pending_delivery(account)?.is_some() {
         return Err(t!("Sync is still checking an earlier upload. Your changes are saved on this device."));
     }
-    let intent = library_api::with_store(db, library, &entry.id, |store| {
+    let shared = parent_head.filter(|h| h.access.is_some());
+    let resource = shared.map(|h| Ok::<_, String>((
+        h.budget_uid.as_deref().ok_or("Missing resource UID")?,
+        sharing::Keys::open(key, bootstrap)?,
+        sharing::content(key, bootstrap, h)?,
+        sharing::scope(h)?,
+    ))).transpose()?;
+    let seal = || library_api::with_store(db, library, &entry.id, |store| {
         // Check while holding the store lock, before sealing a new revision.
         if transport.auth.cloud.live.pending(store.folder()) {
-            return Ok(None);
+            return Ok(Sealed::Nothing);
         }
         if let Some(intent) = store.pending_upload()? {
-            return Ok(Some(intent));
+            return Ok(Sealed::Upload(intent));
         }
         let status = store.status()?;
         let binding = store.sync_binding()?;
@@ -2361,23 +2392,30 @@ async fn send_saved(
         let operation = budgets::new_id();
         let mut context = json!({"format":"v2","accountId":account,"keyGeneration":identity.key_generation,"budgetId":remote,"incarnation":incarnation,"operationId":operation,"parentVersion":expected});
         let plan = publish::Plan::select(bootstrap, parent_head, expected, expected != "0")?;
-        if plan == publish::Plan::Deferred { return Ok(None); }
-        let shared=parent_head.filter(|h|h.access.is_some());
-        let keys=shared.map(|_|sharing::Keys::open(key,bootstrap)).transpose()?;
-        let secret=shared.map(|h|sharing::content(key,bootstrap,h)).transpose()?;
-        if let Some(h)=shared{
-            sharing::context(&mut context,h.budget_uid.as_deref().ok_or("Missing resource UID")?,h.access.as_ref().unwrap().epoch);
-        }
+        if plan == publish::Plan::Deferred { return Ok(Sealed::Nothing); }
+        // What says who wrote an edit, and what seals the page.
+        let (proves, named, seals) = match &resource {
+            Some((uid, keys, secret, scope)) => {
+                sharing::context(&mut context, uid, scope["epoch"].as_u64().unwrap_or_default());
+                (&*keys.proof, *uid, &**secret)
+            }
+            None => (key, remote, key),
+        };
+        let own = store.own_record()?;
         let mut local_revision = status.revision;
         let mut receipts = None;
         let publication = if let Some(binding) = binding.as_ref().filter(|_| expected != "0") {
             let (cut, actions) = store.publication_prefix(&status, &binding.base)?;
             let list = actions.as_array().filter(|a| !a.is_empty()).ok_or("ACTION_MISMATCH: No edits for this revision.")?;
             let ids = json!(list.iter().map(|a| &a["actionId"]).collect::<Vec<_>>());
-            let proofs = json!(list.iter().map(|a|edit_proof(keys.as_ref().map(|k|&*k.proof).unwrap_or(key),shared.and_then(|h|h.budget_uid.as_deref()).unwrap_or(remote),incarnation,a)).collect::<Vec<_>>());
+            let proofs = json!(list.iter().map(|a| edit_proof(proves, named, incarnation, a)).collect::<Vec<_>>());
             receipts = Some((ids, proofs));
             local_revision = cut;
-            let resolved = Store::resolve_upload(binding, actions, plan.delta())?;
+            let resolved = if resource.is_some() {
+                Store::resolve_shared(binding, actions, plan.delta(), &own.view)?
+            } else {
+                Store::resolve_upload(binding, actions, plan.delta())?
+            };
             if cut == status.revision {
                 let (saved, observed) = store.publication_view()?;
                 if observed.token != status.token || resolved.budget() != saved.as_ref() {
@@ -2388,16 +2426,16 @@ async fn send_saved(
         } else {
             urbudget_core::sync_storage::Publication::initial(store.publication_view()?.0.into_owned())
         };
-        let projected=shared.map(|_|sharing::ledger(publication.budget()));
-        let public=projected.as_deref().unwrap_or(publication.budget());
-        // Never serialize an intermediate private edit in a shared delta.
-        let page=match (shared,binding.as_ref()){
-            (Some(_),Some(base))=>sharing::delta(&base.base,publication.budget(),public,publication.page()),
-            _=>publication.page()
-        };
-        let (bytes,payload) = publish::encode(secret.as_deref().unwrap_or(key), &mut context, public, publication.writers(), page)?;
+        if let Some(binding) = binding.as_ref().filter(|_| resource.is_some()) {
+            let next = urbudget_core::audience::settle(&own.view, &own.known, &binding.base, publication.budget());
+            if next != own.known {
+                return Ok(Sealed::Own(own, next));
+            }
+        }
+        let (budget, writers) = publication.wire();
+        let (bytes,payload) = publish::encode(seals, &mut context, budget, writers, publication.page())?;
         let mut manifest = json!({"accountId":account,"installationId":transport.installation,"operationId":operation,"kind":if expected=="0" {"create"}else{"update"},"keyGeneration":identity.key_generation,"catalogEpoch":identity.catalog_epoch,"budgetId":remote,"expectedVersion":expected,"payload":payload});
-        if let Some(h)=shared {manifest["resource"]=sharing::scope(h)?;}
+        if let Some((_, _, _, scope)) = &resource { manifest["resource"] = scope.clone(); }
         if let Some((ids, proofs)) = receipts {
             manifest["editIds"] = ids;
             manifest["editProofs"] = proofs;
@@ -2418,18 +2456,33 @@ async fn send_saved(
             payload: bytes,
             metadata: payload.meta,
         };
-        store.prepare_publication(intent, &status.token).map(Some)
-    })?;
-    let Some(intent) = intent else {
-        outcome.state = "queued";
-        return Ok(());
-    };
-    if let Some(h)=parent_head.filter(|h|h.access.is_some()){
-        let budget=&intent.candidate;
-        if matches!(sharing::ledger(budget), std::borrow::Cow::Owned(_)) {
-            sharing::archive(library,account,key,h.budget_uid.as_deref().ok_or("Missing resource")?,budget)?;
+        store.prepare_publication(intent, &status.token).map(Sealed::Upload)
+    });
+    // The person's own fields go first, to their own devices. If the budget's turn never comes,
+    // what they say about a record that isn't there yet waits for it.
+    let mut tries = 0;
+    let intent = loop {
+        match seal()? {
+            Sealed::Upload(intent) => break intent,
+            Sealed::Own(own, next) if tries < 3 => {
+                tries += 1;
+                let (uid, ..) = resource.as_ref().ok_or("Missing resource UID")?;
+                match sharing::personal::push(transport, bootstrap, key, uid, own, next).await {
+                    Ok(own) => library_api::with_store(db, library, &entry.id, |store| store.set_own_record(&own))?,
+                    Err(error) if sharing::personal::changed_elsewhere(&error) => tries = 3,
+                    Err(error) => return Err(error),
+                }
+                if tries < 3 { continue; }
+                outcome.state = "queued";
+                super::live::signal(transport.auth.cloud);
+                return Ok(());
+            }
+            Sealed::Own(..) | Sealed::Nothing => {
+                outcome.state = "queued";
+                return Ok(());
+            }
         }
-    }
+    };
     library.lock().prepare_delivery(
         account,
         &intent.operation_id,
@@ -2613,7 +2666,7 @@ async fn process_budget(
         return Err(t!("This budget's file is missing from this device. Download its copy from your account."));
     }
     if entry.missing || entry.availability == "remote" {
-        let (budget,writers)=transport.receive(bootstrap,key,account,&head,None,library,entry).await?;
+        let received = transport.receive(bootstrap, key, account, &head, None, OwnRecord::default(), library, entry).await?;
         let (path, root) = {
             let catalog = library.lock();
             (catalog.database(&entry.id)?, catalog.data_dir().to_owned())
@@ -2637,10 +2690,13 @@ async fn process_budget(
         if !status.saved_at.is_empty() && store.sync_binding()?.is_none() {
             return Err("A local file appeared during download without verified ancestry. Preserve it for recovery.".into());
         }
+        // Before anything of the budget is in it: from here on the file says whose it is.
+        if let Some(a) = &head.access { store.set_resource_access(account, &a.grant, a.write_revision, &a.role)?; }
+        let budget = received.budget;
         let binding = Binding {
             identity: desired,
             remote_version: head.version.clone(),
-            writers: WriterState { confirmed: writers, gap:None },
+            writers: WriterState { confirmed: received.writers, gap:None },
             acknowledged_local_revision: status.revision,
             base: budget.clone(),
         };
@@ -2649,7 +2705,7 @@ async fn process_budget(
         } else {
             store.save_sync_v2(&budget, &status.token, &binding, None)?;
         }
-        if let Some(a)=&head.access {store.set_resource_access(&a.grant,a.write_revision,&a.role)?;}
+        if let Some(own) = &received.own { store.set_own_record(own)?; }
         drop(store);
         let mut catalog = library.lock();
         catalog.activate_binding(&entry.id, account, remote_id, &head.incarnation)?;
@@ -2660,7 +2716,7 @@ async fn process_budget(
     // prepare an upload, apply an edit, recover a receipt or change identity.
     if entry.lifecycle == "active" && !entry.pending
         && entry.incarnation.as_deref() == Some(head.incarnation.as_str())
-        && clean.is_some_and(|(id, version)| id == &desired && version == &head.version)
+        && clean.is_some_and(|(id, at)| id == &desired && *at == position(&head))
         // An upgraded app must re-open a previously unsupported file and
         // validate any cloud hold before the library can enable editing.
         && !library.lock().update_required(&entry.id)?
@@ -2674,15 +2730,17 @@ async fn process_budget(
     // `unsafe_editor`: what incoming changes to the same budget wait for, which leaves out a
     // checkpoint whose process has died. That one is a draft to recover, not an open form, and
     // waiting on it would hold this budget's sync in both directions until someone found it.
-    let (binding, dirty, drafts, unsafe_editor, open) =
+    let (binding, own, dirty, drafts, unsafe_editor, open) =
         library_api::with_store(db, library, &entry.id, |s| {
             let unsaved = s.read_recovery()?.is_some();
             let binding = s.sync_binding()?;
+            let own = s.own_record()?;
             let held = !s.live_editor_checkpoints()?.is_empty();
             transport.auth.cloud.live.editor_blocked(s.folder(), held && binding.as_ref()
-                .is_some_and(|b| b.identity == desired && b.remote_version != head.version));
+                .is_some_and(|b| b.identity == desired && !up_to_date(b, &own, &head)));
             Ok((
                 binding,
+                own,
                 s.sync_dirty()?,
                 unsaved || !s.editor_checkpoints()?.is_empty(),
                 unsaved || held,
@@ -2709,7 +2767,7 @@ async fn process_budget(
         observe(library, account, bootstrap, Some(key), &head)?;
         return Ok(report_entry(entry,"recovery",Some(t!("This budget was changed or reset in your account. This device's copy is kept: recover it from the budget library if it has anything you need."))));
     }
-    if binding.remote_version == head.version && !incarnation_changed {
+    if up_to_date(&binding, &own, &head) && !incarnation_changed {
         // The cloud's copy is the one this device last synced, so it is no newer than this build.
         forget_newer_cloud_copy(library, &entry.id)?;
         if dirty {
@@ -2726,7 +2784,8 @@ async fn process_budget(
             Some(t!("Save or discard what you're editing in this budget, so changes from your other devices can come in.")),
         ));
     }
-    let (remote,writers)=transport.receive(bootstrap,key,account,&head,(!incarnation_changed).then_some(&binding),library,entry).await?;
+    let received = transport.receive(bootstrap, key, account, &head, (!incarnation_changed).then_some(&binding), own, library, entry).await?;
+    let remote = received.budget;
     let (mut delivered,checked_tail) = if dirty && !incarnation_changed && bootstrap["editProofs"] == 1 {
         let pending=library_api::with_store(db,library,&entry.id,|s|s.ordered_publication())?;
         let tail = pending.as_array().and_then(|rows| match rows.as_slice(){
@@ -2775,7 +2834,7 @@ async fn process_budget(
         let new_binding = Binding {
             identity: desired.clone(),
             remote_version: head.version.clone(),
-            writers: WriterState { confirmed: writers, gap:None },
+            writers: WriterState { confirmed: received.writers, gap:None },
             acknowledged_local_revision: status.revision,
             base: remote.clone(),
         };
@@ -2785,6 +2844,7 @@ async fn process_budget(
             } else {
                 store.adopt_sync_v2(&remote, &status.token, &new_binding)?
             };
+            if let Some(own) = &received.own { store.set_own_record(own)?; }
             changed = saved.token != status.token;
             return Ok(());
         }
@@ -2815,6 +2875,7 @@ async fn process_budget(
         upload = merged.budget != remote || (receipts && store.has_undelivered(&delivered)?);
         let recovery = protect_projection(store, &local, &remote, &merged)?;
         let saved=store.receive_after_lookup(&merged.budget,&status.token,&new_binding,&merged.notes,receipts,&delivered,withdrawn)?;
+        if let Some(own) = &received.own { store.set_own_record(own)?; }
         // Another writer may have chosen the same value. Every open host
         // still needs its new revision and updated Undo availability.
         changed = saved.token != status.token;
@@ -3106,11 +3167,16 @@ async fn drain_lifecycle(
             let (budget,_)=transport.read_stream(bootstrap,key,account,&head,None).await?;
             let incarnation = budgets::new_id();
             let mut context = json!({"format":"v2","accountId":account,"keyGeneration":bootstrap["keyGeneration"],"budgetId":remote,"incarnation":incarnation,"operationId":job.operation_id,"parentVersion":head.version});
-            let fresh=if let Some(a)=&head.access{
-                let (secret,wraps)=sharing::checkpoint(transport,bootstrap,key,head.budget_uid.as_deref().ok_or("Missing resource")?,a.epoch,a.roster,&mut context).await?;
-                manifest["resource"]["wraps"]=wraps;
+            // A shared budget comes back under a new key, for whoever is in it now.
+            let fresh = if head.access.is_some() {
+                let Some(house) = sharing::House::open(transport, library, bootstrap, key, &head, &sharing::scope(&head)?).await? else {
+                    library.lock().set_entry_status(local, "queued")?;
+                    return Ok(());
+                };
+                let (secret, resource) = house.rekey(&mut context)?;
+                manifest["resource"] = resource;
                 Some(secret)
-            }else{None};
+            } else { None };
             let (sealed,payload)=publish::encode(fresh.as_deref().unwrap_or(key),&mut context,&budget,&Writers::new(),None)?;
             bytes = sealed;
             meta = payload.meta.clone();
@@ -3264,9 +3330,12 @@ async fn run_inner(
     }
     let generation = string(&bootstrap, "keyGeneration")?;
     let key = current_key(cloud, &account, &generation, &bootstrap);
-    if let Some(key)=&key {
-        if let Err(error)=sharing::ensure(&transport,&mut bootstrap,key).await {
-            report.state="attention";report.message=Some(error);
+    // The account may have a new key this device hasn't been given.
+    report.open_changed |= close_unreadable(db, library)?;
+    if let Some(key) = &key {
+        if let Err(error) = sharing::ensure(&transport, library, &mut bootstrap, key).await {
+            report.state = "attention";
+            report.message = Some(error);
         }
         turn_on_when_held(library, &account)?;
     }
@@ -3276,7 +3345,7 @@ async fn run_inner(
     let after_reset = reenroll_after_reset(db, library, &account, &generation, &mut entry_errors)?;
     if !entry_errors.is_empty() { report.state = "attention"; }
     adopt_legacy_bindings(&transport, db, library, &account, &bootstrap, key.is_some()).await?;
-    reconcile_catalog(&transport, db, library, &account, &bootstrap, key.as_ref()).await?;
+    report.open_changed |= reconcile_catalog(&transport, db, library, &account, &bootstrap, key.as_ref()).await?;
     // Deletion is catalog metadata: it must invalidate editors even while content is locked.
     let observed = library.lock().sync_entries()?;
     for entry in observed
@@ -3305,10 +3374,6 @@ async fn run_inner(
     // Recover a crash after per-budget preparation but before delivery-slot allocation.
     for entry in &observed {
         if entry.account_id.as_deref() != Some(&account) || entry.missing {
-            continue;
-        }
-        if entry.access.as_ref().is_some_and(|a| a.role == "held") {
-            entry_errors.insert(entry.id.clone(), "SHARING_KEY: Waiting for a resource key.".into());
             continue;
         }
         match Store::sync_probe(std::path::Path::new(&entry.path)) {
@@ -3386,7 +3451,11 @@ async fn run_inner(
         enroll_local(library, &account, &account_budgets)?;
     }
     let entries = library.lock().sync_entries()?;
-    let lifecycle_errors = library.lock().account_state(&account)?["lifecycleErrors"].clone();
+    let state = library.lock().account_state(&account)?;
+    let lifecycle_errors = state["lifecycleErrors"].clone();
+    // In these someone else's device has to send this account the present key.
+    let waiting_for_key = |entry: &budgets::Listing| entry.account_id.as_deref() == Some(&account)
+        && state["resourceHolds"].as_array().is_some_and(|held| held.iter().any(|id| id.as_str() == entry.remote_id.as_deref()));
     for entry in entries {
         let mut outcome = if let Some(error) = entry_errors.remove(&entry.id) {
             report_entry(&entry,"error",Some(error))
@@ -3401,6 +3470,8 @@ async fn run_inner(
         } else if after_reset.contains(&entry.id) {
             // Left as it is for this pass (`reenroll_after_reset`).
             report_entry(&entry, "queued", None)
+        } else if waiting_for_key(&entry) {
+            report_entry(&entry, "waiting", Some("SHARING_HOLD: The present key isn't here yet.".into()))
         } else {
             match process_budget(
                 &transport, db, library, &account, &bootstrap, &key, &entry, access, clean.get(&entry.id), open_clean, report,
@@ -3626,23 +3697,18 @@ async fn ensure_download(cloud: &Cloud, db: &Database, library: &Library, id: &s
         .lock()
         .sync_entry(id)?
         .ok_or("That budget no longer exists.")?;
-    if entry.access.as_ref().is_some_and(|a| a.role == "held") {
-        return Err("SHARING_KEY: Waiting for a resource key.".into());
-    }
-    if entry.access.is_some() && !shared_unlocked(cloud,entry.account_id.as_deref().unwrap_or_default(),library){
-        return Err(t!("Unlock sync on this device first."));
-    }
     if entry.lifecycle != "active" {
         return Err(t!("Restore this budget or recover it as a copy before opening it."));
     }
     if entry.missing || entry.availability == "evicted" {
         let _operation = cloud.sync.operation().await?;
-        let (account, transport, bootstrap) = connect(cloud, library).await?;
+        let (account, transport, mut bootstrap) = connect(cloud, library).await?;
         if entry.account_id.as_deref() != Some(&account) {
             return Err(t!("Sign in to the account that owns this budget."));
         }
         let key = read_key(cloud, &account, &string(&bootstrap, "keyGeneration")?)
             .ok_or_else(|| t!("Unlock sync on this device first."))?;
+        sharing::ensure(&transport, library, &mut bootstrap, &key).await?;
         reconcile_catalog(&transport, db, library, &account, &bootstrap, Some(&key)).await?;
         let access = ContentAccess::for_account(&library.lock().account_state(&account)?, &bootstrap, true);
         entry = library.lock().sync_entry(id)?.ok_or("That budget no longer exists.")?;

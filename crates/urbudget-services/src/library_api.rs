@@ -13,7 +13,7 @@ pub async fn dispatch(cloud: &Cloud, db: &Database, library: &Library, histories
     let mut reply = match method {
         "library_snapshot" => {
             let mut view = snapshot(db, library)?;
-            filter_locked(cloud, library, &mut view);
+            leave_out_others(&mut view);
             return Ok(view);
         }
         "library_open" => {
@@ -42,7 +42,7 @@ pub async fn dispatch(cloud: &Cloud, db: &Database, library: &Library, histories
         _ => return Err(format!("Unknown library method: {method}")),
     };
     if let Some(view) = reply.get_mut("library") {
-        filter_locked(cloud, library, view);
+        leave_out_others(view);
     }
     if let Some(active) = reply.get_mut("active") { histories.mark(db, active); }
     Ok(reply)
@@ -179,7 +179,8 @@ pub fn fill_new(library: &mut crate::budgets::Budgets, id: &str, budget: &urbudg
 
 /// The store of the budget the library had open, at launch. One a newer UrBudget made, its file
 /// or its cloud copy, is left closed and remembered as needing the update, so the app still
-/// starts and the copy here isn't opened for writing.
+/// starts and the copy here isn't opened for writing. So is one someone shared that whoever is
+/// signed in now can't read.
 pub fn open_current(library: &mut crate::budgets::Budgets) -> Result<Option<Store>, String> {
     let id = library.current().to_owned();
     if id.is_empty() {
@@ -191,7 +192,11 @@ pub fn open_current(library: &mut crate::budgets::Budgets) -> Result<Option<Stor
         return Ok(None);
     }
     match open_store(library, &path, &id) {
-        Ok(store) => Ok(Some(store)),
+        Ok(store) if store.require_resource_reader().is_ok() => Ok(Some(store)),
+        Ok(_) => {
+            library.clear_current()?;
+            Ok(None)
+        }
         Err(error) if crate::format::is_update_required(&error) => {
             library.clear_current()?;
             Ok(None)
@@ -300,17 +305,11 @@ pub fn open_local(db: &Database, library: &Library, id: &str) -> Result<Value, S
     Ok(opened(&snapshot, false, false))
 }
 
-fn filter_locked(cloud: &Cloud, library: &Library, view: &mut Value) {
-    // Both library_snapshot and lifecycle replies contain the same catalog.
-    let selected = cloud.selected_account();
-    let mut unlocked = None;
+/// Leaves out the budgets someone shared with an account that isn't signed in here. One that only
+/// needs the sync key stays, and says so.
+fn leave_out_others(view: &mut Value) {
     if let Some(rows) = view["entries"].as_array_mut() {
-        rows.retain(|e| {
-            if e["access"].is_null() { return true; }
-            let Some(account) = e["accountId"].as_str() else { return false; };
-            selected.as_deref() == Some(account)
-                && *unlocked.get_or_insert_with(|| cloud::v2::shared_unlocked(cloud, account, library))
-        });
+        rows.retain(|e| e["closed"] != "signIn");
     }
     if !view["entries"].as_array().is_some_and(|rows| rows.iter().any(|e| e["id"] == view["activeId"])) {
         view["activeId"] = Value::Null;
@@ -343,13 +342,8 @@ pub async fn lifecycle(
         .lock()
         .sync_entry(id)?
         .ok_or("That budget no longer exists.")?;
-    if let Some(access) = &entry.access {
-        if !cloud::v2::shared_unlocked(cloud, entry.account_id.as_deref().unwrap_or_default(), library) {
-            return Err("ACCESS_CHANGED: Unlock the correct account first.".into());
-        }
-        if kind != "evict" && !access.can_manage {
-            return Err("OWNER_REQUIRED: Only the owner can manage this shared budget.".into());
-        }
+    if kind != "evict" && entry.access.as_ref().is_some_and(|access| !access.can_manage) {
+        return Err("OWNER_REQUIRED: Only the owner can manage this shared budget.".into());
     }
     let mut recovered = None;
     match kind {

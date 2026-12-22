@@ -53,8 +53,20 @@ pub struct Access {
     pub rotating: u8,
     pub sealed: String,
     pub owner_key: String,
-    pub owner_public: String,
     pub key_id: String,
+    /// The stamp of this account's own record beside the budget.
+    #[serde(default)]
+    pub personal: u64,
+    /// One for each time the budget changed hands since this grant.
+    #[serde(default)]
+    pub introductions: Vec<Introduction>,
+}
+/// The envelope the earlier owner sealed when handing the budget over. It names the next owner.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Introduction {
+    pub epoch: u64,
+    pub sealed: String,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all="camelCase")]

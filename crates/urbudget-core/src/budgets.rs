@@ -27,6 +27,9 @@ struct Registry {
 pub struct Listing {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub access:Option<Capabilities>,
+    /// Set for a budget someone shared that can't be read here now ([`crate::gate`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed: Option<crate::gate::Answer>,
     pub id: String,
     pub name: String,
     pub currency: String,
@@ -73,6 +76,10 @@ pub struct CatalogHead {
     pub metadata: Value,
 }
 impl CatalogHead {
+    /// Where a copy that has everything stands ([`crate::sync_storage::position`]).
+    pub fn position(&self) -> String {
+        crate::sync_storage::position(&self.version, self.metadata["access"]["personal"].as_u64().unwrap_or_default())
+    }
     pub(crate) fn identity(&self) -> crate::sync_storage::RemoteIdentity {
         crate::sync_storage::RemoteIdentity {
             account_id: self.account_id.clone(),
@@ -1872,6 +1879,15 @@ impl Budgets {
             let mut currency = String::new();
             let mut binding = Value::Null;
             let mut readable = false;
+            // A budget someone shared comes back from the account. Only what never left this
+            // device is worth keeping a file for.
+            let shared = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()
+                .and_then(|db| crate::sync_storage::access_row(&db).ok().flatten())
+                .is_some_and(|(_, role)| role == "viewer" || role == "editor");
+            if shared && crate::store::Store::open_budget(&path, &id).and_then(|mut store| store.retire()) == Ok(false) {
+                std::fs::remove_dir_all(item.path()).map_err(error)?;
+                continue;
+            }
             if let Ok(db) = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY) {
                 readable = db
                     .query_row("PRAGMA quick_check", [], |r| r.get::<_, String>(0))
@@ -1933,7 +1949,6 @@ impl Budgets {
    CREATE TABLE IF NOT EXISTS app_state(id INTEGER PRIMARY KEY CHECK(id=1),initialized INTEGER NOT NULL,current_id TEXT,library_version INTEGER NOT NULL);INSERT OR IGNORE INTO app_state VALUES(1,0,NULL,0);
    CREATE TABLE IF NOT EXISTS local_budgets(id TEXT PRIMARY KEY,folder TEXT NOT NULL UNIQUE,last_opened TEXT,account_id TEXT,remote_id TEXT,incarnation TEXT,lifecycle TEXT NOT NULL DEFAULT 'active',availability TEXT NOT NULL DEFAULT 'local',evicted INTEGER NOT NULL DEFAULT 0,name TEXT NOT NULL DEFAULT 'My budget',currency TEXT NOT NULL DEFAULT 'SAR',status TEXT);
    CREATE UNIQUE INDEX IF NOT EXISTS library_remote_binding ON local_budgets(account_id,remote_id) WHERE account_id IS NOT NULL AND remote_id IS NOT NULL;
-   CREATE TABLE IF NOT EXISTS private_ledger(account_id TEXT NOT NULL,uid TEXT NOT NULL,sealed BLOB NOT NULL,PRIMARY KEY(account_id,uid));
    CREATE TABLE IF NOT EXISTS account_catalog(account_id TEXT NOT NULL,remote_id TEXT NOT NULL,data TEXT NOT NULL CHECK(json_valid(data)),PRIMARY KEY(account_id,remote_id));
    CREATE TABLE IF NOT EXISTS account_sync(account_id TEXT PRIMARY KEY,installation_id TEXT NOT NULL,next_sequence TEXT NOT NULL DEFAULT '1',data TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(data)));
    CREATE TABLE IF NOT EXISTS lifecycle_jobs(operation_id TEXT PRIMARY KEY,local_budget_id TEXT,kind TEXT NOT NULL,state TEXT NOT NULL,data TEXT NOT NULL CHECK(json_valid(data)));
@@ -2778,21 +2793,18 @@ impl Budgets {
             id,
         )
     }
-    pub fn archive_private(&self,account:&str,uid:&str,sealed:&[u8])->Result<()>{
-        self.connection.execute("INSERT INTO private_ledger VALUES(?1,?2,?3) ON CONFLICT(account_id,uid) DO UPDATE SET sealed=excluded.sealed",params![account,uid,sealed]).map_err(error)?;
-        Ok(())
-    }
-
     /// The cursor means all observations and revocations are durable. Financial
     /// application is resumed from the independent per-file binding.
     pub fn commit_catalog(&mut self,account:&str,state:&Value,heads:&[CatalogHead],withdrawn:&[String])->Result<()>{
         self.ensure_account(account)?;
         let tx=self.connection.transaction_with_behavior(TransactionBehavior::Immediate).map_err(error)?;
         let mut clear=false;
+        let mut gone=Vec::new();
         for remote in withdrawn {
-            let id:Option<String>=tx.query_row("SELECT id FROM local_budgets WHERE account_id=?1 AND remote_id=?2",
-                params![account,remote],|row|row.get(0)).optional().map_err(error)?;
-            if let Some(id)=id {
+            let row:Option<(String,String)>=tx.query_row("SELECT id,folder FROM local_budgets WHERE account_id=?1 AND remote_id=?2",
+                params![account,remote],|row|Ok((row.get(0)?,row.get(1)?))).optional().map_err(error)?;
+            if let Some((id,folder))=row {
+                gone.push(folder_path(&self.data_dir,&folder)?);
                 tx.execute("UPDATE app_state SET current_id=NULL WHERE current_id=?1",[&id]).map_err(error)?;
                 tx.execute("DELETE FROM lifecycle_jobs WHERE local_budget_id=?1",[&id]).map_err(error)?;
                 tx.execute("DELETE FROM local_budgets WHERE id=?1",[&id]).map_err(error)?;
@@ -2812,6 +2824,12 @@ impl Budgets {
         if tx.execute("UPDATE account_sync SET data=?2 WHERE account_id=?1 AND data IS NOT ?2",
             params![account,serde_json::to_string(&value).map_err(error)?]).map_err(error)?>0 {bump(&tx)?}
         tx.commit().map_err(error)?;
+        // Someone else's budget this person is no longer in. The caller kept every copy with work
+        // of its own aside first. What can't be removed now goes at a later start
+        // (`recover_managed_files`), and is closed until then.
+        for folder in gone.iter().filter(|f| f.starts_with(self.data_dir.join("v2/budgets"))) {
+            let _=std::fs::remove_dir_all(folder);
+        }
         if clear {self.current.clear();}
         Ok(())
     }
@@ -2975,11 +2993,8 @@ impl Budgets {
                 AND json_extract(d.data,'$.localBudgetId')=local_budgets.id),
             (SELECT json_extract(c.data,'$.metadata.budgetUid') FROM account_catalog c
              WHERE c.account_id=local_budgets.account_id AND c.remote_id=local_budgets.remote_id),
-            CASE WHEN EXISTS(SELECT 1 FROM account_sync a, json_each(a.data,'$.resourceHolds') h
-                WHERE a.account_id=local_budgets.account_id AND h.value=local_budgets.remote_id)
-            THEN json_object('role','held')
-            ELSE (SELECT json_extract(c.data,'$.metadata.access') FROM account_catalog c
-             WHERE c.account_id=local_budgets.account_id AND c.remote_id=local_budgets.remote_id) END
+            (SELECT json_extract(c.data,'$.metadata.access') FROM account_catalog c
+             WHERE c.account_id=local_budgets.account_id AND c.remote_id=local_budgets.remote_id)
             FROM local_budgets");
         if id.is_some() {
             sql.push_str(" WHERE id=?1");
@@ -3023,13 +3038,20 @@ impl Budgets {
                 budget_uid,
                 permission,
             ) = row.map_err(error)?;
-            let access = permission.map(|raw|->Result<Capabilities>{
-                let a:Value=serde_json::from_str(&raw).map_err(error)?;
+            // The file says whose it is. One not downloaded yet, or shared since this copy was
+            // made, goes by the catalog.
+            let mut closed = match (&permission, &account_id) {
+                (Some(raw), Some(account)) => serde_json::from_str::<Value>(raw).ok().filter(|a| a["role"] != "owner")
+                    .and_then(|_| crate::gate::closed(&self.data_dir, account)),
+                _ => None,
+            };
+            let capabilities = |closed: bool| permission.as_ref().map(|raw|->Result<Capabilities>{
+                let a:Value=serde_json::from_str(raw).map_err(error)?;
                 let role=a["role"].as_str().ok_or("Invalid access role")?;
-                let can_read=lifecycle=="active" && role!="held";
+                let can_read=lifecycle=="active" && !closed;
                 Ok(Capabilities{role:role.into(),access_revision:format!("{}:{}:{}",a["roster"],a["epoch"],a["writeRevision"]),
                     can_read,can_write:can_read && matches!(role,"owner"|"editor"),can_manage:role=="owner"})
-            }).transpose()?;
+            }).transpose();
             let path = folder_path(&self.data_dir, &folder)?.join("budget.sqlite3");
             // An unreadable account file cannot be reported as caught up.
             let missing = !path.is_file();
@@ -3053,6 +3075,9 @@ impl Budgets {
                     {
                         name = n;
                         currency = c;
+                    }
+                    if crate::sync_storage::access_row(&db).is_ok_and(|row| row.is_some()) {
+                        closed = crate::sync_storage::closed(&db, &path)?;
                     }
                     if dirty {
                         let head = local_head(&self.connection, &id)?;
@@ -3096,8 +3121,10 @@ impl Budgets {
                 }
                 .into()
             });
+            let status = if closed == Some(crate::gate::Answer::Unlock) { "locked".into() } else { status };
             out.push(Listing {
-                access,
+                access: capabilities(closed.is_some())?,
+                closed,
                 id: id.clone(),
                 name,
                 currency,
@@ -3144,6 +3171,12 @@ impl Budgets {
             )
             .map_err(error)?;
         self.account_state(account)
+    }
+    /// An account's saved state, read beside whoever has the library open.
+    pub fn peek_account(root: &Path, account: &str) -> Option<Value> {
+        let db = Connection::open_with_flags(root.join("library.sqlite3"), OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+        let raw: String = db.query_row("SELECT data FROM account_sync WHERE account_id=?1", [account], |r| r.get(0)).ok()?;
+        serde_json::from_str(&raw).ok()
     }
     pub fn account_state(&self, account: &str) -> Result<Value> {
         let row: Option<(String, String, String)> = self
