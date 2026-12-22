@@ -499,7 +499,8 @@ try {
               const sent = calls.map(q=>q.completed-q.elapsedMs);
               for (const [j,at] of sent.entries()) {
                 assert.ok(at-saved[j] >= quiet-30, "peer wake bypassed quiet time");
-                if (j>=5) assert.ok(at-sent[j-1] >= 3750, "peer wake bypassed sustained limit");
+                // Sustained saves go out a second apart, or every 4 seconds with fast saves off.
+                if (j>=5) assert.ok(at-sent[j-1] >= (slow ? 3750 : 950), "peer wake bypassed sustained limit");
               }
               console.log("BATCH",d.name,"prepare times in ms",sent.map(t=>Math.round(t-start)));
             }
