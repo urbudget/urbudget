@@ -18,13 +18,15 @@ if (process.env.URBUDGET_QA_URL) {
     "URBUDGET_QA_URL must be an HTTP loopback origin; this suite must never target production.");
   assert.match(process.env.URBUDGET_QA_EMAIL ?? "", /^[A-Za-z0-9._+-]+@example\.test$/, "Use a synthetic @example.test account.");
 }
+const sharing = process.argv.includes("--sharing");
+if (sharing) assert.ok(!process.env.URBUDGET_QA_URL,"Use an isolated local Worker");
 const profile = process.argv.includes("--profile");
 if (profile) assert.ok(!process.env.URBUDGET_QA_URL, "Profile synthetic budgets on an isolated Worker only");
 const batch = process.argv.includes("--batch");
 const slow = process.argv.includes("--slow-saves");
 const repairMode = process.argv.includes("--shadow") ? "shadow" : process.argv.includes("--live-off") ? "off" : undefined;
 if (repairMode || batch || process.argv.includes("--preflight")) assert.ok(!process.env.URBUDGET_QA_URL, "Repair tests must control their own local Worker.");
-const local = process.env.URBUDGET_QA_URL ? { url: process.env.URBUDGET_QA_URL, email: process.env.URBUDGET_QA_EMAIL, stop() {}, logs() { return ""; } } : await startLocal({ legacyFixtures: process.argv.includes("--legacy"), port: Number(process.env.SYNC_V2_QA_PORT ?? 8789), repairMode, slow });
+const local = process.env.URBUDGET_QA_URL ? { url: process.env.URBUDGET_QA_URL, email: process.env.URBUDGET_QA_EMAIL, stop() {}, logs() { return ""; } } : await startLocal({ sharing, legacyFixtures: process.argv.includes("--legacy"), port: Number(process.env.SYNC_V2_QA_PORT ?? 8789), repairMode, slow });
 const binary = profile && process.env.SYNC_QA_BASELINE ? resolve(process.env.SYNC_QA_BASELINE)
   : resolve(web, `../crates/target/debug/examples/sync_qa${process.platform === "win32" ? ".exe" : ""}`);
 let passphrase = "correct horse battery staple";
@@ -56,6 +58,11 @@ async function proxy() {
       const upstream = await fetch(local.url + request.url, { method: request.method, headers, ...(body.length ? { body } : {}) });
       let bytes = Buffer.from(await upstream.arrayBuffer());
       if (state.legacy && request.url === "/api/v2/sync/bootstrap" && upstream.ok) { const bootstrap = JSON.parse(bytes); bootstrap.activationEnabled = false; bytes = Buffer.from(JSON.stringify(bootstrap)); }
+      if (state.deferKey && request.url.endsWith("/budgets/status") && upstream.ok) {
+        const result=JSON.parse(bytes);
+        result.budgets=result.budgets.map(row=>row.budgetId===state.deferKey ? {budgetId:row.budgetId,hold:"key"} : row);
+        bytes=Buffer.from(JSON.stringify(result));
+      }
       const completed = performance.now();
       state.requests.push({ method: request.method, path: request.url, status: upstream.status,
         elapsedMs: Math.round(completed-started), completed, requestBytes: body.length, responseBytes: bytes.length });
@@ -84,6 +91,7 @@ async function proxy() {
   });
   await new Promise(r => server.listen(0, "127.0.0.1", r));
   return { ...state, get offline() { return state.offline; }, set offline(v) { state.offline = v; }, get dropCommit() { return state.dropCommit; }, set dropCommit(v) { state.dropCommit = v; }, get dropped() { return state.dropped; },
+    set deferKey(v) { state.deferKey=v; },
     set dropDownload(v) { state.dropDownload = v; },
     set dropBlob(v) { state.dropBlob = v; },
     get legacy() { return state.legacy; }, set legacy(v) { state.legacy = v; },
@@ -128,6 +136,139 @@ const initial = () => ({ schemaVersion: 2, name: "Three device budget", currency
 const transaction = (id, month = "10") => ({ id, date: `2026-${month}-10`, accountId: "checking", payee: id, amount: -100, status: "uncleared", memo: id, splits: [{ categoryId: "food", amount: -100 }], transferAccountId: null, transferStatus: null });
 try {
   const [a, b, c] = await Promise.all([device("desktop"), device("phone"), device("third")]);
+  if (sharing) {
+    await test("independent household with automatic rotation, viewer and guest access",async()=>{
+      const members=[a,b,c];
+      for (const [i,d] of members.entries()) {
+        d.account=local.accountId+(i?"_"+i:"");
+        const email=i?i+"-"+local.email:local.email;
+        if(i) await local.execute(`INSERT INTO users(id,email,created_at) VALUES ('${d.account}','${email}','2026-01-01')`);
+        await signIn(d,email);
+        await d.call("sync_setup",{passphrase});
+        await wake(d);
+      }
+      const size=positiveArgument("--sharing-size",0);
+      const base=initial();
+      base.transactions=Array.from({length:size},(_,i)=>transaction("existing-"+i));
+      a.id=await a.call("create_budget",{budget:base});
+      await a.call("library_open",{id:a.id});
+      await settle(2);
+      const resource=async d=>(await d.call("sync_resources")).resources.find(r=>!a.uid||r.uid===a.uid);
+      const control=async(d,action,extra={})=>{
+        const {uid,grantId,roster}=await resource(d);
+        return d.call("sync_membership",{uid,action,grant:grantId,roster,...extra});
+      };
+      a.uid=(await resource(a)).uid;
+      await control(a,"promote");
+      await settle(2);
+      assert.equal((await resource(a)).epoch,1);
+      for (const d of [b,c]){
+        await control(a,"invite",{target:d.account,role:d===b?"editor":"viewer"});
+        await control(d,"accept");
+        await settle(2);
+        const r=await resource(d);
+        assert.equal(r.status,"active");
+        d.id=(await open(d,r.budgetId)).id;
+      }
+      if (!repairMode) {
+        let running=true;
+        const failures=[];
+        const listeners=members.map(async d=>{
+          while(running){
+            const {wake:due}=await d.call("sync_wait");
+            if(running&&due) await wake(d,true);
+          }
+        }).map(p=>p.catch(error=>failures.push(error)));
+        try{
+          await pause(1200);
+          const start=performance.now();
+          await edit(b,x=>x.transactions.push(transaction("guest-edit")));
+          for(const d of [a,c]) {
+            while((await d.call("load_budget")).budget.transactions.length===size){
+              if(failures.length)throw failures[0];
+              assert.ok(performance.now()-start<13000,"missing recipient wake for "+d.name);
+              await pause(40);
+            }
+          }
+          const end=performance.now();
+          const commit=b.fault.requests.find(q=>q.path.endsWith("/commit") && q.completed>=start && q.status===200);
+          const upload=b.fault.requests.find(q=>q.path.endsWith("/blob") && q.completed>=start);
+          assert.ok(commit && upload, "expected one encrypted save");
+          console.log("Shared save to both readers (ms)", Math.round(end-start), {
+            toCommitMs: Math.round(commit.completed-start), blobBytes: upload.requestBytes,
+            afterCommitMs: Math.round(end-commit.completed),
+          });
+        }finally{
+          running=false;
+          await Promise.all(members.map(d=>d.call("sync_stop_wait")));
+          await Promise.all(listeners);
+        }
+      }else{
+        await edit(b,x=>x.transactions.push(transaction("guest-edit")));
+        await settle(3);
+      }
+      for(const d of members)assert.equal((await d.call("load_budget")).budget.transactions.length,size+1);
+      await assert.rejects(edit(c,x=>x.name="viewer edit"));
+      for (const d of [b, c]) {
+        for (const method of ["export_budget", "backup_database", "library_recover", "library_trash"]) {
+          await assert.rejects(d.call(method, {id:d.id}), /OWNER_REQUIRED/);
+        }
+      }
+      await c.call("sync_lock");
+      assert.equal((await snapshot(c)).entries.length,0);
+      assert.equal((await c.call("library_empty_trash")).library.entries.length,0);
+      assert.equal((await c.call("load_budget")).budget,null);
+      await c.call("sync_unlock",{secret:passphrase});
+      await settle(2);
+      await open(c,(await resource(c)).budgetId);
+      await edit(a,x=>x.transactions.find(t=>t.id==="guest-edit").status="cleared");
+      await edit(b,x=>x.transactions.find(t=>t.id==="guest-edit").memo="guest memo");
+      await settle(4);
+      for(const d of members){
+        const row=(await d.call("load_budget")).budget.transactions.find(t=>t.id==="guest-edit");
+        assert.equal(row.status,"cleared");
+        assert.equal(row.memo,"guest memo");
+      }
+      const {grantId:grant}=await resource(b);
+      await control(a,"role",{grant,role:"viewer"});
+      b.fault.deferKey="grant_"+grant;
+      const held=await wake(b);
+      assert.equal(held.accessChanges[0].canRead,false);
+      assert.equal((await b.call("load_budget")).budget,null);
+      await b.restart();
+      b.fault.deferKey=null;
+      const changed=await wake(b);
+      assert.equal(changed.accessChanges[0].canRead,true);
+      assert.equal((await open(b,"grant_"+grant)).id,b.id);
+      assert.equal(changed.accessChanges[0].canWrite,false);
+      await assert.rejects(edit(b,x=>x.name="demoted"));
+      await control(a,"role",{grant,role:"editor"});
+      await settle(2);
+      await edit(b,x=>x.transactions.push(transaction("lost-response")));
+      b.fault.dropCommit=true;
+      await wake(b);
+      assert.equal(b.fault.dropped,1);
+      await control(a,"remove",{grant});
+      await b.restart();
+      await settle(2);
+      assert.equal((await snapshot(b)).entries.length,0);
+      assert.equal((await resource(a)).epoch,4);
+      await c.restart();await wake(c);
+      const final=(await c.call("load_budget")).budget;
+      assert.equal(final.transactions.filter(t=>t.id==="guest-edit").length,1);
+      assert.equal(final.transactions.filter(t=>t.id==="lost-response").length,1);
+      const oldAlias="grant_"+grant;
+      const invitation=await control(a,"invite",{target:b.account,role:"viewer"});
+      assert.notEqual(invitation.grant,grant);
+      await control(b,"accept");
+      await settle(3);
+      const rejoined=await resource(b);
+      assert.notEqual(rejoined.budgetId,oldAlias);
+      await open(b,rejoined.budgetId);
+      assert.equal((await b.call("load_budget")).budget.transactions.length,size+2);
+      await assert.rejects(edit(b,x=>x.name="rejoined viewer"));
+    });
+  }else{
   for (const d of devices) { assert.equal((await d.call("load_budget")).budget, null); await signIn(d); }
   if (process.argv.includes("--legacy")) {
     await test("native legacy ciphertext and ancestry migrate without duplicate identities", async () => {
@@ -1327,6 +1468,7 @@ try {
     await a.call("library_trash", { id: (await entry(a, a.remote)).id }); await wake(a); assert.equal((await a.call("load_budget")).budget, null);
     await a.restart(); assert.equal((await a.call("load_budget")).budget, null); assert.equal((await snapshot(a)).activeId, null);
   });
+  }
   }
   }
   console.log(JSON.stringify({ passed, root, requests: devices.map(d => ({ device: d.name, count: d.fault.requests.length })) }, null, 2));

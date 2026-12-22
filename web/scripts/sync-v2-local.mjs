@@ -38,7 +38,7 @@ async function command(args) {
   if (code) throw new Error(`Local Wrangler command failed (${code}): ${output}`);
   return output;
 }
-export async function startLocal({ port = 8788, stamp = Date.now().toString(), repairMode, slow = false, compat = false, historical = false, legacyFixtures = historical } = {}) {
+export async function startLocal({ sharing=false, port = 8788, stamp = Date.now().toString(), repairMode, slow = false, compat = false, historical = false, legacyFixtures = historical } = {}) {
   const root = resolve(web, ".wrangler", "sync-v2-qa");
   await mkdir(root, { recursive: true });
   const persist = await mkdtemp(resolve(root, "run-"));
@@ -52,6 +52,7 @@ INSERT INTO subscriptions(id,user_id,customer_id,status,updated_at,event_at) VAL
   await command(["d1", "execute", "urbudget-sync-v2-local", ...base, "--file", seed]);
   const flags = repairMode ? ["--var", "SYNC_FAST_SAVES:0", "--var",
     repairMode === "shadow" ? "SYNC_LIVE_SHADOW:1" : "SYNC_LIVE_ENABLED:0"] : slow ? ["--var", "SYNC_FAST_SAVES:0"] : [];
+  if (sharing) flags.push("--var","SYNC_SHARING_ENABLED:1","--var","SYNC_ADMISSIONS_ENABLED:1");
   if (historical) flags.push("--var","SYNC_EFFECTS_ENABLED:0");
   if (compat) flags.push("--var","SYNC_ACTIONS_ENABLED:0");
   // Exercise the release Worker unless this run must seed protocol-1 ciphertext.
