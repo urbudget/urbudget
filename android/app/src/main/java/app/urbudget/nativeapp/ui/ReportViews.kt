@@ -871,9 +871,13 @@ private fun LazyListScope.overTimeBody(v: OverTimeView, a: ReportActions, folds:
     panel("trends:chart") {
         PanelTitle(stringResource(R.string.report_chart_spending_by_month))
         Segmented(listOf("groups" to stringResource(R.string.reports_by_group), "total" to stringResource(R.string.report_total)), if (v.byGroup) "groups" else "total", { a.setByGroup(it == "groups") })
-        ColumnChart(v.chart, v.legend, pin = pick)
-        PointStepper(v.chart.keys, v.chart.titles, pick)
+        if (v.chart.empty) EmptyText(stringResource(R.string.reports_no_spending))
+        else {
+            ColumnChart(v.chart, v.legend, pin = pick)
+            PointStepper(v.chart.keys, v.chart.titles, pick)
+        }
     }
+    if (v.chart.empty) return
     // A month's row pins it on the chart, as a tap on the chart does; again, it lets go.
     card("trends:months", v.rows, { it.key }, "month", fold = folds.of("trends:months"), head = { PanelTitle(stringResource(R.string.ibkr_month_by_month)) }) { row, divider ->
         val month = row.style != RowStyle.Total

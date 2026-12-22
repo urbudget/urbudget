@@ -897,6 +897,8 @@ data class ColumnModel(
     /** The column to open on where the latest says nothing: a week opens on its busiest day. */
     val opensOn: Int? = null,
 ) {
+    /** Nothing to draw: every column is zero. */
+    val empty: Boolean get() = series.all { s -> s.values.all { it == 0.0 } }
     /** The column a chart opens on: the latest, unless it's the month still under way. */
     val opening: Int get() = opensOn ?: if (partial == keys.lastIndex && keys.size > 1) keys.lastIndex - 1 else keys.lastIndex
 }
@@ -945,8 +947,14 @@ fun columnModel(
         }
     }
     return ColumnModel(label, keys, series, grouped, line, average?.second, average?.let { Words[R.string.report_average_line, it.first, format(it.second)] }, ticks,
-        ticks.map(axis), unit, keys.mapIndexed { i, k -> xTick(k, i) }, keys.mapIndexed { i, k -> if (i == partial) soFar(title(k)) else title(k) }, readouts,
+        axisLabels(ticks, axis), unit, keys.mapIndexed { i, k -> xTick(k, i) }, keys.mapIndexed { i, k -> if (i == partial) soFar(title(k)) else title(k) }, readouts,
         partial, axis, opensOn)
+}
+
+/** An axis's words, without a second "0" above the line where there's nothing to draw. */
+private fun axisLabels(ticks: List<Double>, axis: (Double) -> String): List<String> {
+    val zero = axis(0.0)
+    return ticks.map { if (it != 0.0 && zero != AmountPrivacy.MASK && axis(it) == zero) "" else axis(it) }
 }
 
 /** A column chart's scale: its stacks (or tallest bars, grouped) and line, with zero. */
@@ -996,7 +1004,7 @@ fun linesModel(
         series.mapNotNull { s -> s.values.getOrNull(i)?.let { Readout(s.label, format(it), s.color, line = true, dashed = s.dashed) } }
     }
     val ends = series.map { s -> if (series.size <= 4) s.values.lastOrNull { it != null }?.let(format) else null }
-    return LinesModel(label, keys, series, wash, ticks, ticks.map(axis), unit, keys.mapIndexed { i, k -> xTick(k, i) },
+    return LinesModel(label, keys, series, wash, ticks, axisLabels(ticks, axis), unit, keys.mapIndexed { i, k -> xTick(k, i) },
         keys.mapIndexed { i, k -> if (i == partial) soFar(title(k)) else title(k) }, readouts, ends, partial, axis)
 }
 
@@ -1672,7 +1680,7 @@ fun incomeExpenseView(data: ReportData, ctx: ReportBudget, someCategories: Boole
     val tiles = listOf(
         Tile(income, ctx.money(data.income), Words[R.string.report_a_month, ctx.money(f.incomePerMonth)]),
         Tile(spending, ctx.money(data.spending), Words[R.string.report_a_month, ctx.money(f.spendingPerMonth)]),
-        Tile(surplus, ctx.money(kept), Words[R.string.report_a_month, ctx.signed(f.surplusPerMonth)], if (kept < 0) Tone.Negative else Tone.Positive),
+        Tile(surplus, ctx.money(kept), Words[R.string.report_a_month, ctx.signed(f.surplusPerMonth)], toned(kept)),
         Tile(surplusRate, rateText, Words[R.string.report_surplus_share_of_income]),
         Tile(Words[R.string.report_positive_surplus_months], Words[R.string.report_x_of_y, "${f.surplusMonths}", "${data.months.size}"], f.bestMonth?.let { Words[R.string.report_best_month, reportMonthName(it)] }),
     )
@@ -1781,7 +1789,7 @@ fun cashFlowView(data: ReportData, ctx: ReportBudget, someCategories: Boolean = 
     return CashFlowView(listOf(
         Tile(moneyIn, ctx.money(totalIn), Words[R.string.report_a_month, ctx.money(f.inflowPerMonth)]),
         Tile(moneyOut, ctx.money(totalOut), Words[R.string.report_a_month, ctx.money(f.outflowPerMonth)]),
-        Tile(netFlow, ctx.money(f.netFlow), tone = if (f.netFlow < 0) Tone.Negative else Tone.Positive),
+        Tile(netFlow, ctx.money(f.netFlow), tone = toned(f.netFlow)),
         Tile(Words[R.string.report_months_in_black], Words[R.string.report_x_of_y, "${f.flowMonths}", "${keys.size}"]),
     ), chart, listOf(LegendItem(moneyIn, 0), LegendItem(moneyOut, 1), LegendItem(netFlow, ReportColors.LINE, line = true)),
         linesModel(Words[R.string.report_chart_net_flow_cumulative], keys, listOf(LineSeries("running", Words[R.string.report_running_total], 2, cumulative.map { it.toDouble() })), fmt, moneyAxis, ctx.axisUnit),
@@ -1843,7 +1851,7 @@ fun netWorthView(data: ReportData, ctx: ReportBudget, accounts: Set<String>, por
         Tile(Words[R.string.report_change], ctx.signed(change),
             f.netWorthChangeRate?.let { Words[R.string.report_since_began_percent, reportMonthName(first.month), signedPercent(it / 1000.0, 1)] }
                 ?: Words[R.string.report_since_began, reportMonthName(first.month)],
-            if (change < 0) Tone.Negative else Tone.Positive),
+            toned(change)),
         Tile(assets, ctx.money(last.assets)),
         // What's owed as a share of what's owned, in the Balance sheet's words.
         Tile(debts, ctx.money(last.debt), if (last.assets > 0) Words[R.string.report_of_assets, share(last.debt, last.assets)] else null),
