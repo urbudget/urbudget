@@ -996,6 +996,8 @@ function MonthDays({
   onMonth: (month: string | undefined) => void;
 }) {
   const money = useMoney();
+  // In a day's box the currency's code would push the figure out; the totals above carry it.
+  const bare = (value: number) => money(value, { symbol: false });
   // Opened from a month at the top of the calendar: brought into view below it.
   const box = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -1240,12 +1242,12 @@ function MonthDays({
               </span>
               {done && done.moneyIn > 0 && (
                 <span className="day-chip in">
-                  {t("In {amount}", { amount: money(done.moneyIn) })}
+                  {t("In {amount}", { amount: bare(done.moneyIn) })}
                 </span>
               )}
               {done && done.moneyOut > 0 && (
                 <span className="day-chip">
-                  {t("Out {amount}", { amount: money(done.moneyOut) })}
+                  {t("Out {amount}", { amount: bare(done.moneyOut) })}
                 </span>
               )}
               {items.slice(0, 3).map((r, n) => (
@@ -1264,7 +1266,7 @@ function MonthDays({
                               (c) => c.id === r.planned?.categoryId,
                             )?.name ?? t("Bill")))}
                   </span>
-                  <b>{money(r.amount)}</b>
+                  <b>{bare(r.amount)}</b>
                 </span>
               ))}
               {items.length > 3 && (
@@ -1273,8 +1275,8 @@ function MonthDays({
                 </span>
               )}
               {left !== undefined && (
-                <span className="day-left">
-                  {t("Balance {amount}", { amount: money(left) })}
+                <span className="day-left" title={money(left)}>
+                  {t("Balance {amount}", { amount: bare(left) })}
                 </span>
               )}
             </div>

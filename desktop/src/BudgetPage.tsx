@@ -601,6 +601,7 @@ export function BudgetPage({
       setSelected(chosen.filter((id) => there.has(id)));
       return;
     }
+    if (action.kind === "table") return;
     // Search's (Request 57): a view of the list, the category selected, or its Activity or moves.
     if (action.kind === "view") {
       setMembers(action.categoryIds ? { view: action.view, month: action.month ?? month, ids: new Set(action.categoryIds) } : null);
@@ -622,7 +623,21 @@ export function BudgetPage({
       setMover({ source: c.id, name: c.name, available: summariesRef.current.get(c.id)?.available ?? 0, anchor: { current: el }, into: action.kind === "fund" });
     }
   };
-  useBudgetActions(guideAction);
+  // These act on the table: asked for over the Budget calendar or a plan, it comes back first. What
+  // isn't applied yet stays for when the planner opens again.
+  const [onTable, setOnTable] = useState<BudgetAction | null>(null);
+  useBudgetActions((action) => {
+    if (!planning || action.kind === "restore") return guideAction(action);
+    setPlanner(null);
+    setOnTable(action);
+  });
+  useEffect(() => {
+    if (!onTable || planning) return;
+    setOnTable(null);
+    guideAction(onTable);
+    // guideAction is new each render; it reads the page through refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [onTable, planning]);
   // A check-in step's Cover it or Assign: back to the check-in once the popover closes, moved or not.
   const moving = !!mover;
   const wasMoving = useRef(moving);

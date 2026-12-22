@@ -13,7 +13,7 @@ import { NEW_BUDGET_SCHEMA } from "./newBudget";
 import { newDraft, readDraft, readMark, writeDraft } from "./setup";
 import { useToast } from "./ui";
 import { AppMark } from "./WindowControls";
-import { ltr, msg, t, useLanguage } from "./i18n";
+import { ltr, msg, t, tc, useLanguage } from "./i18n";
 import { today, type Budget, type ImportResult, type YnabImportRequest } from "./types";
 import type { Transform } from "./useBudget";
 import "./welcome.css";
@@ -363,7 +363,7 @@ export function FirstRunWelcome({
           <span aria-hidden> · </span>
           <span>{ltr(dateFormats[format.dateFormat])}</span>{" "}
           <button className="link-button" aria-expanded={changing} onClick={() => setChanging(!changing)}>
-            {t("Change")}
+            {tc("command", "Change")}
           </button>
         </p>
         {changing && (

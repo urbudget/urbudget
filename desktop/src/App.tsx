@@ -1309,7 +1309,11 @@ export default function App() {
         layout={layout}
         edit={edit}
         transform={model.transform}
-        onNavigate={setPage}
+        onNavigate={(next) => {
+          // Budget, with its calendar or a plan open over it: back to the table.
+          if (next === "budget" && page === "budget" && plannerOpen) requestBudgetAction({ kind: "table" });
+          setPage(next);
+        }}
         importing={importing ? (budget.accounts.find((a) => a.id === importing.account)?.name ?? "") : undefined}
         onAccount={navigateAccount}
         onAddAccount={() => setDialog({ type: "account" })}

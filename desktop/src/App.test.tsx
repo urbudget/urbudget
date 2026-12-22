@@ -1,7 +1,8 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { demoBudget } from "./demo.fixture";
 import { engineRow, engineSummary } from "./summary.fixture";
+import { requestBudgetAction } from "./Guide";
 import { today, type Budget } from "./types";
 import { apply as applyPatch } from "./patch";
 // Whether the budget has loaded yet; until it has, App shows its loading screen.
@@ -613,12 +614,23 @@ it("keeps an unapplied plan across sidebar navigation and defers updates until d
     fireEvent.click(screen.getByRole("button", { name: "Reports" }));
     expect(automatic.safe!()).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Budget" }));
-    const restored = await screen.findByRole("region", { name: "Changes not applied yet" });
+    let restored = await screen.findByRole("region", { name: "Changes not applied yet" });
     expect(state.transform).not.toHaveBeenCalled();
+    // Budget again goes back to the table, and what isn't applied yet waits in the calendar.
+    fireEvent.click(screen.getByRole("button", { name: "Budget", current: "page" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Calendar" }));
+    restored = await screen.findByRole("region", { name: "Changes not applied yet" });
+    // So does what search or a tip asks of the table.
+    vi.stubGlobal("CSS", { escape: (id: string) => id });
+    act(() => requestBudgetAction({ kind: "select", categoryId: c.id }));
+    await waitFor(() => expect(document.querySelector(`.budget-row[data-category="${c.id}"]`)?.className).toMatch(/selected/));
+    fireEvent.click(screen.getByRole("button", { name: "Calendar" }));
+    restored = await screen.findByRole("region", { name: "Changes not applied yet" });
     fireEvent.click(within(restored).getByRole("button", { name: "Discard" }));
     expect(automatic.safe!()).toBe(true);
   } finally {
     state.budget = null;
+    vi.unstubAllGlobals();
     plan.mockRestore();
     treatment.mockRestore();
   }

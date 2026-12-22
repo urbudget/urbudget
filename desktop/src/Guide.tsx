@@ -293,7 +293,9 @@ export type BudgetAction =
   // A view, or exactly an attention group's categories (the shared read's members) for its month.
   | { kind: "view"; view: "overspent" | "underfunded"; categoryIds?: string[]; month?: string; categoryId?: undefined }
   // Search's Back (Request 57): the page as it was when search was opened over it.
-  | { kind: "restore"; state: BudgetPageState; categoryId?: undefined };
+  | { kind: "restore"; state: BudgetPageState; categoryId?: undefined }
+  // The table itself, from the Budget calendar or a category's plan.
+  | { kind: "table"; categoryId?: undefined };
 const BUDGET_ACTION = "lb:guide:budget-action";
 let pending: BudgetAction | null = null;
 /** Asks Budget to cover, assign or fund; kept until Budget is there to take it. */

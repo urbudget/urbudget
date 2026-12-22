@@ -647,6 +647,21 @@ it("offers a filter only while it has categories, and says why months before the
   expect(screen.getByText(`Your budget starts in ${monthName(NOW)}, so the months before it are empty.`)).toBeTruthy();
 });
 
+it("opens a plan at its top, and the calendar again where it was left", async () => {
+  const at = (focus: { categoryId?: string }) => (
+    <Planner budget={budget} summaries={new Map()} transform={vi.fn()} onSaved={vi.fn()} focus={focus} onFocus={vi.fn()} onClose={vi.fn()} onEditTarget={vi.fn()} />
+  );
+  const { rerender, container } = render(at({}));
+  await screen.findByRole("table");
+  const page = container.querySelector<HTMLElement>(".planner-scroll")!;
+  page.scrollTop = 300;
+  fireEvent.scroll(page);
+  rerender(at({ categoryId: "ins" }));
+  expect(page.scrollTop).toBe(0);
+  rerender(at({}));
+  expect(page.scrollTop).toBe(300);
+});
+
 it("opens this month's target on the Budget page from the month editor", async () => {
   const { onEditTarget } = open({});
   await screen.findByRole("table");

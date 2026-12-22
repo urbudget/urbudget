@@ -150,7 +150,7 @@ it("lists only the budgets that need someone, and counts the ones that are simpl
       budget("b", "uploaded"),
       budget("c", "downloaded"),
       budget("kept", "local_only"),
-      budget("copy", "recovery", { message: "The account's encryption key changed. Recover this preserved local budget as a new copy." }),
+      budget("copy", "recovery", { message: "This budget was changed or reset in your account. This device's copy is kept: recover it from the budget library if it has anything you need." }),
       budget("failed", "error", { message: "Couldn't read this budget's file." }),
     ],
     {},
@@ -223,4 +223,26 @@ it("says in sync's one line what it's waiting for", async () => {
   status = syncing([budget("a", "queued")], {}, { state: "waiting" });
   render(view(state()));
   expect(await screen.findByText("Sync is on. Changes are waiting to sync.")).toBeTruthy();
+});
+
+it("says once that a change wasn't kept, in the engine's words, until it's dismissed", async () => {
+  const lost = "Your change to “Groceries” couldn't be combined with a change from another device, so it wasn't kept. Check it, and make the change again if you still need it.";
+  status = syncing([budget("a", "synced"), budget("b", "uploaded", { notes: [lost], noticeToken: "token" })]);
+  render(view(state()));
+  expect(await screen.findByText(lost)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  await waitFor(() => expect(commands("sync_dismiss_notes")).toEqual([["sync_dismiss_notes", { id: "b", token: "token" }]]));
+});
+
+it("shows no code when a call to sync fails", async () => {
+  status = syncing([budget("kept", "local_only")]);
+  const answer = native.invoke.getMockImplementation()!;
+  native.invoke.mockImplementation(async (command: string, ...rest: unknown[]) => {
+    if (command === "sync_enable") throw "OFFLINE: Couldn't reach urbudget.app. Check your internet connection and try again.";
+    return answer(command, ...rest);
+  });
+  render(view(state()));
+  fireEvent.click(await screen.findByRole("button", { name: "Sync this budget" }));
+  expect(await screen.findByText(/Couldn't reach urbudget\.app/)).toBeTruthy();
+  expect(document.body.textContent).not.toContain("OFFLINE");
 });

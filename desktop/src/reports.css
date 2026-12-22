@@ -675,6 +675,11 @@
 .report-table th.num {
   white-space: nowrap;
 }
+/* The weight its columns are measured at (useReportColumns): in a total's row, already heavy, the
+   browser's own bolder is the heaviest there is, too wide for them. */
+.report-table strong {
+  font-weight: 650;
+}
 .report-table .section-row > * {
   padding-top: 10px;
   background: var(--surface);

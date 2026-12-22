@@ -25,7 +25,7 @@ export type Expected = { categoryId: string; date: string; amount: number; kind:
 /**
  * A month of the plan (plan.rs `PlanMonth`). `ending`: the current month's Available at its end, by
  * category. `income`: what came in, or a later month's expected income; `expectedIncome` from the
- * current month on; `unassigned`: Ready to Assign today in the current month, and at a later
+ * current month on; `unassigned`: Unassigned today in the current month, and at a later
  * month's end once its income is in and its targets are given what they ask. `addsUp`: a later
  * month's categories whose target adds up month to month, so a one-off or saving up puts more aside.
  */

@@ -22,7 +22,7 @@ import type {
   YnabImportRequest,
   YnabPlan,
 } from "./types";
-import type { SetupAnswers, SetupPreview } from "./setup";
+import type { SetupAnswers, SetupPlan } from "./setup";
 import type { Checkin, Explanation, ExplainSubject, Journey, Learn, LessonCard, TaskState, Tip } from "./guideState";
 import type { ReimbursementDetails, ReimbursementPreview, ReimburseRequest } from "./reimbursements";
 import type { CategoryReplacementPreview, PayeeRulePreview } from "./engineReads";
@@ -299,8 +299,11 @@ export const api = {
    * in use, with nothing dated after today. Nothing is saved. */
   sampleBudget: (month: string, options: { name?: string; currency?: string } = {}) =>
     engineLanguageSet().then(() => engineCall<Budget>("sampleBudget", { month, today: today(), ...options })),
-  /** What Quick assign › Underfunded would give a budget that isn't in the library yet. */
-  setupPreview: (budget: Budget, month: string) => engineCall<SetupPreview>("setupPreview", { budget, month }),
+  /** That budget with what giving its money jobs in `month` would do, before it's in the library. */
+  setupDraft: (answers: SetupAnswers, month: string) =>
+    engineLanguageSet().then(() => engineCall<{ budget: Budget; plan: SetupPlan }>("setupDraft", { answers, month })),
+  /** The same plan for a budget that exists (setup/open.rs). */
+  setupPlan: (budget: Budget, month: string) => engineRead<SetupPlan>(budget, "setupPlan", { month }),
   /** Saves a new budget file; the open budget is unchanged. Returns its id. */
   createBudget: (budget: Budget, localOnly = false) => engineCall<string>("create_budget", { budget, localOnly: localOnly || !!budget.sample }),
   /**

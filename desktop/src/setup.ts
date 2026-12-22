@@ -8,7 +8,6 @@ import type { BalanceMode } from "./accountView";
 import type { Step } from "./steps";
 import { groupNames } from "./categories";
 import { evaluateAmount, numberFormatFor, type DateFormat, type NumberFormat } from "./format";
-import { catalog, msg } from "./i18n";
 import { localeDefaults } from "./locale";
 import { id, type Budget, type BudgetTemplate, type Category } from "./types";
 
@@ -58,14 +57,24 @@ export type SetupAnswers = {
   expectedIncome?: number | null;
 };
 
-/** What Underfunded would assign to a budget that isn't in the library yet (setup::Preview). */
-export type SetupPreview = {
-  readyToAssign: number;
-  needed: number;
-  /** The categories whose Assigned would change, with the money there is. */
-  changes: { id: string; before: number; after: number }[];
-  /** The same with money for everything, which says what went short. */
-  wanted: { id: string; before: number; after: number }[];
+/** What giving the money its jobs would do, as the engine works it out (setup/open.rs `Plan`). */
+export type SetupPlan = {
+  /** Unassigned now; what's assigned in all; and what that leaves. */
+  have: number;
+  total: number;
+  left: number;
+  /** How far the month's own categories fall short of what they cost. Cards come after them. */
+  short: number;
+  /** The cards money is set aside for or owed on: how many, and the name when it's one. */
+  cards: number;
+  card: string | null;
+  toCards: number;
+  owed: number;
+  cardsShort: number;
+  /** Where what's left can go, when everything is covered: the budget's Emergency fund, with its Assigned after the rest. */
+  spare: { id: string; name: string; assigned: number } | null;
+  /** The categories it funds, by group in the budget's order. */
+  groups: { name: string; amount: number; categories: { id: string; name: string; amount: number }[] }[];
 };
 
 export const blankRow = (): AccountRow => ({ name: "", type: "checking", balance: "" });
@@ -264,7 +273,8 @@ export const ownCategories = (budget: Pick<Budget, "categories">): Category[] =>
 /**
  * The walkthrough's steps a budget doesn't answer yet, in order: no accounts (1), no categories
  * of its own (2), no targets (3), money still unassigned that the walkthrough never assigned
- * (4), no choice of how to keep it up to date (5).
+ * (4), no choice of how to keep it up to date (5). The phones ask the engine (setup/open.rs
+ * `status`); shared/fixtures/setup-status.json holds both to the same answers.
  */
 export function stepsLeft(budget: Budget, unassigned: number, mark: SetupMark | null): number[] {
   const own = ownCategories(budget);
@@ -309,12 +319,4 @@ export function addCategories(draft: Budget, categories: SetupCategory[]) {
   const at = draft.categories.findIndex((c) => c.paymentAccountId);
   const made = categories.map((c) => ({ id: id(), name: c.name, group: c.group, target: 0 }));
   draft.categories.splice(at < 0 ? draft.categories.length : at, 0, ...made);
-}
-
-/** The category leftover money is offered to: Emergency fund, by the name either language gives it. */
-export function leftoverCategory<C extends { name: string }>(categories: C[]): C | undefined {
-  // The engine names it when the budget is made, in the language then in use (budget_templates.rs).
-  const english = msg("Emergency fund");
-  const names: unknown[] = [english, catalog("ar")?.[english]];
-  return categories.find((c) => names.includes(c.name));
 }

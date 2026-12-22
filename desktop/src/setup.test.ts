@@ -2,14 +2,12 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { produce } from "immer";
 import { templatesFixture } from "./budgetTemplates.fixture";
-import { catalog } from "./i18n";
 import {
   accountSteps,
   addCategories,
   answersOf,
   clearDraft,
   draftCategories,
-  leftoverCategory,
   monthly,
   needsSetup,
   newDraft,
@@ -125,41 +123,15 @@ it("marks a budget's setup on this device, and keeps the old checklist hidden wh
   expect(readMark("other")).toEqual({ card: true, assigned: true });
 });
 
-it("counts the steps a budget doesn't answer yet", () => {
-  const empty = blank();
-  expect(stepsLeft(empty, 0, { card: true })).toEqual([1, 2, 3, 5]);
-  // A card as the engine adds it (accountCreate): owing what was typed, with its payment category.
-  const withAccount = {
-    ...empty,
-    accounts: [{ id: "v", name: "Visa", kind: "credit" as const, accountType: "creditCard", openingBalance: -1000, archived: false }],
-    categories: [{ id: "p", name: "Visa", group: "Credit Card Payments", target: 0, paymentAccountId: "v" }],
-  };
-  // A card's payment category isn't one of the person's own.
-  expect(stepsLeft(withAccount, 5000, { card: true })).toEqual([2, 3, 4, 5]);
-  const withTarget = { ...withAccount, categories: [...withAccount.categories, { id: "c", name: "Rent", group: "Bills", target: 100 }] };
-  expect(stepsLeft(withTarget, 5000, { card: true })).toEqual([4, 5]);
-  expect(stepsLeft(withTarget, 5000, { card: true, assigned: true, keep: "type" })).toEqual([]);
-  expect(stepsLeft({ ...withTarget, categories: [{ id: "c", name: "Car", group: "Bills", target: 0, goal: { goal_type: "NEED" } }] }, 0, null)).toEqual([5]);
-});
-
-it("offers setup to a budget that isn't in use yet, whatever made it", () => {
-  const rent = { id: "c", name: "Rent", group: "Bills", target: 0 };
-  const account = { id: "a", name: "Checking", kind: "cash" as const, openingBalance: 350000, archived: false };
-  const purchase = { id: "t", date: "2026-11-02", accountId: "a", payee: "Shop", memo: "", amount: -500, status: "cleared" as const, splits: [], transferAccountId: null, transferStatus: null };
-  // Empty, or a template's categories and nothing else: New budget's two ways to start.
-  expect(needsSetup(blank(), 0)).toBe(true);
-  expect(needsSetup({ ...blank(), categories: [rent] }, 0)).toBe(true);
-  // Accounts and categories typed by hand, with no amounts or money still to assign.
-  expect(needsSetup({ ...blank(), accounts: [account], categories: [rent] }, 350000)).toBe(true);
-  expect(needsSetup({ ...blank(), accounts: [account], categories: [{ ...rent, target: 100000 }] }, 250000)).toBe(true);
-  // All of it done by hand: only how it's kept up to date is unsaid, and that isn't asked on its own.
-  expect(needsSetup({ ...blank(), accounts: [account], categories: [{ ...rent, target: 100000 }] }, 0)).toBe(false);
-  // In use: something has been spent or received in it.
-  expect(needsSetup({ ...blank(), accounts: [account], categories: [rent], transactions: [purchase] } as Budget, 350000)).toBe(false);
-  // Set up somewhere else.
-  expect(needsSetup({ ...blank(), sample: {} }, 0)).toBe(false);
-  expect(needsSetup({ ...blank(), ynabPlanId: "plan" } as Budget, 0)).toBe(false);
-  expect(needsSetup({ ...blank(), importedFrom: "YNAB" } as Budget, 0)).toBe(false);
+it("counts the steps a budget doesn't answer yet, and takes in one that isn't in use, as the engine does for the phones", () => {
+  type Case = { name: string; budget: Partial<Budget>; known: { unassigned?: number; assigned?: boolean; kept?: boolean }; status: { left: number[]; offered: boolean; takeIn: boolean } };
+  const cases = JSON.parse(fs.readFileSync("../shared/fixtures/setup-status.json", "utf8")) as Case[];
+  for (const { name, budget, known, status } of cases) {
+    const b = { ...blank(), ...budget };
+    const mark = { card: true, ...(known.assigned ? { assigned: true } : {}), ...(known.kept ? { keep: "type" as const } : {}) };
+    expect(stepsLeft(b, known.unassigned ?? 0, mark), name).toEqual(status.left);
+    expect(needsSetup(b, known.unassigned ?? 0), name).toBe(status.takeIn);
+  }
 });
 
 it("sends typed accounts to the engine to add, and adds categories as it would have made them", () => {
@@ -188,18 +160,6 @@ it("sends typed accounts to the engine to add, and adds categories as it would h
   const more = produce(budget, (d) => addCategories(d, [{ key: "+0", name: "Sport", group: "Other" }]));
   expect(more.categories.map((c) => c.name)).toEqual(["Miete", "Hund", "Sport", "Karte"]);
   expect(more.groupOrder).toEqual(["Fixkosten", "Other"]);
-});
-
-it("finds Emergency fund by the name the engine gives it in either language", () => {
-  const ar = catalog("ar")!;
-  const arabic = ar["Emergency fund"] as string;
-  expect(leftoverCategory([{ name: "Rent" }, { name: "Emergency fund" }])?.name).toBe("Emergency fund");
-  expect(leftoverCategory([{ name: arabic }])?.name).toBe(arabic);
-  expect(leftoverCategory([{ name: "Vacation" }])).toBeUndefined();
-  // The engine's own Arabic for it and for the added categories' group (arabic.rs), which these must match.
-  const engine = fs.readFileSync("../crates/urbudget-core/src/i18n/arabic.rs", "utf8");
-  expect(engine).toContain(`("Emergency fund", "${arabic}")`);
-  expect(engine).toContain(`("Other", "${ar["Other"] as string}")`);
 });
 
 it("reads what's owed on a card, a month's cost and income by their size, typed with a minus or not", () => {

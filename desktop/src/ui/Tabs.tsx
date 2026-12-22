@@ -39,7 +39,14 @@ export function Tabs<T extends string>({
     return () => observer.disconnect();
   }, [tabs.length]);
   useLayoutEffect(() => {
-    list.current?.querySelector<HTMLElement>(`[data-tab="${value}"]`)?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    // Only the row slides: scrollIntoView would take the page with it, down to tabs further along it.
+    const el = list.current;
+    const tab = el?.querySelector<HTMLElement>(`[data-tab="${value}"]`);
+    if (!el || !tab) return;
+    const row = el.getBoundingClientRect();
+    const at = tab.getBoundingClientRect();
+    if (at.left < row.left) el.scrollLeft += at.left - row.left;
+    else if (at.right > row.right) el.scrollLeft += at.right - row.right;
   }, [value]);
   // With nothing chosen among them (the value is something these tabs don't list), the first is the way in.
   const reachable = tabs.some((t) => t.id === value) ? value : tabs[0]?.id;

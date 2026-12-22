@@ -22,7 +22,6 @@ import {
   blankRow,
   clearDraft,
   draftCategories,
-  leftoverCategory,
   looseCents,
   sizeCents,
   monthly,
@@ -44,7 +43,7 @@ import {
   type SetupCategory,
   type SetupDraft,
   type SetupMark,
-  type SetupPreview,
+  type SetupPlan,
 } from "./setup";
 import { useBudgetTemplates } from "./TemplatePicker";
 import { SlowSpinner, useToast } from "./ui";
@@ -629,82 +628,23 @@ function amountsProblem(texts: string[], decimal: NumberFormat["decimal"]): stri
 
 // ---------- Step 4: giving the money its jobs ----------
 
-/** A category Underfunded has something for: what it gets from the money there is, and what it would get with money for everything. */
-type PlanRow = { id: string; name: string; group: string; card: boolean; amount: number; wanted: number };
-/** What Underfunded would assign, for the screen. */
-type Plan = {
-  rows: PlanRow[];
-  /** Unassigned now. */
-  have: number;
-  /** The category leftover money is offered to, if the budget has it. */
-  spare?: { id: string; name: string; assigned: number };
-};
-
-function planOf(
-  categories: { id: string; name: string; group: string; paymentAccountId?: string | null }[],
-  preview: SetupPreview,
-  assignedNow: (id: string) => number,
-): Plan {
-  const change = (list: SetupPreview["changes"], id: string) => {
-    const found = list.find((x) => x.id === id);
-    return found ? found.after - found.before : 0;
-  };
-  const rows = categories
-    .map((c) => ({ id: c.id, name: c.name, group: c.group, card: !!c.paymentAccountId, amount: change(preview.changes, c.id), wanted: change(preview.wanted, c.id) }))
-    .filter((row) => row.amount !== 0 || row.wanted !== 0);
-  const spare = leftoverCategory(categories.filter((c) => !c.paymentAccountId));
-  return {
-    rows,
-    have: preview.readyToAssign,
-    spare: spare && { id: spare.id, name: spare.name, assigned: preview.changes.find((x) => x.id === spare.id)?.after ?? assignedNow(spare.id) },
-  };
-}
-
-/**
- * What a plan assigns in all and what that leaves; how far the month's own categories fall short
- * of what they cost; and, apart from that, what is set aside for cards and how much of what they
- * owe has to wait. Categories are funded before cards, so a card going short isn't the month
- * costing too much.
- */
-function sums(plan: Plan) {
-  const total = plan.rows.reduce((sum, row) => sum + row.amount, 0);
-  const cards = plan.rows.filter((row) => row.card);
-  const own = plan.rows.filter((row) => !row.card);
-  const toCards = cards.reduce((sum, row) => sum + row.amount, 0);
-  const owed = cards.reduce((sum, row) => sum + Math.max(row.wanted, row.amount), 0);
-  return {
-    total,
-    left: plan.have - total,
-    short: own.reduce((sum, row) => sum + Math.max(0, row.wanted - row.amount), 0),
-    cards,
-    toCards,
-    owed,
-    cardsShort: owed - toCards,
-  };
-}
 /** The leftover that goes to the spare category, when that was asked for and there is one. */
-const spared = (plan: Plan, toSpare: boolean) => {
-  const { left, short, cardsShort } = sums(plan);
-  return toSpare && short <= 0 && cardsShort <= 0 && left > 0 && plan.spare ? left : 0;
-};
+const spared = (plan: SetupPlan, toSpare: boolean) => (toSpare && plan.spare ? plan.left : 0);
 
 /** The edit "Assign it" makes: Underfunded for every category, then the leftover if it was given a home. One step for Undo. */
-const fund = (month: string, ids: string[], plan: Plan, leftover: number): Step[] => [
-  ...(plan.rows.some((row) => row.amount) ? [workflow(autoAssignAction("underfunded", month, ids, true, month))] : []),
+const fund = (month: string, ids: string[], plan: SetupPlan, leftover: number): Step[] => [
+  ...(plan.total ? [workflow(autoAssignAction("underfunded", month, ids, true, month))] : []),
   ...(leftover > 0 && plan.spare ? [workflow({ type: "assignAmount", month, categoryId: plan.spare.id, amount: plan.spare.assigned + leftover })] : []),
 ];
 
 function AssignPlan({
   plan,
-  groups,
   failed,
   toSpare,
   onToSpare,
   format,
 }: {
-  plan: Plan | null;
-  /** Group names in the budget's order. */
-  groups: string[];
+  plan: SetupPlan | null;
   /** It couldn't be worked out; the step says why. */
   failed: boolean;
   /** The leftover goes to the spare category too. */
@@ -713,9 +653,8 @@ function AssignPlan({
   format: Money;
 }) {
   if (!plan) return failed ? null : <p className="muted"><SlowSpinner size={14}>{t("Working it out…")}</SlowSpinner></p>;
-  const { total, left, short, cards, toCards, owed, cardsShort } = sums(plan);
+  const { total, left, short, cards, card: one, toCards, owed, cardsShort } = plan;
   const sparing = spared(plan, toSpare) > 0;
-  const funded = plan.rows.filter((row) => row.amount > 0);
   const bold = (cents: number) => <strong>{show(cents, format)}</strong>;
   // The month's own categories first: short, covered, left over, or exactly spent.
   const month =
@@ -731,7 +670,6 @@ function AssignPlan({
             ? t("All of it has a job.")
             : t("There's nothing to assign yet. Add your accounts and what a month costs, then come back to this step.");
   // Then the cards, in a sentence of their own: all set aside, part of it, or none yet.
-  const one = cards.length === 1 ? cards[0].name : null;
   const values = { set: bold(toCards), owed: bold(owed), rest: bold(cardsShort) };
   const card =
     cardsShort > 0
@@ -743,7 +681,7 @@ function AssignPlan({
           ? t("The {owed} you owe on {card} waits for payday.", { owed: bold(owed), card: one })
           : t("The {owed} you owe on your cards waits for payday.", { owed: bold(owed) })
       : toCards > 0
-        ? tn(cards.length, "{amount} is set aside to pay your card.", "{amount} is set aside to pay your cards.", { amount: bold(toCards) })
+        ? tn(cards, "{amount} is set aside to pay your card.", "{amount} is set aside to pay your cards.", { amount: bold(toCards) })
         : null;
   const tone = short > 0 ? " warning" : total > 0 || sparing || left > 0 ? " good" : "";
   return (
@@ -754,32 +692,29 @@ function AssignPlan({
           <span>{month}</span>
           {card && <> <span>{card}</span></>}
         </p>
-        {short <= 0 && cardsShort <= 0 && left > 0 && plan.spare && (
+        {plan.spare && (
           <button type="button" className="secondary" aria-pressed={sparing} onClick={() => onToSpare(!sparing)}>
             {sparing ? t("Keep it for next month") : t("Put it in {category}", { category: plan.spare.name })}
           </button>
         )}
       </div>
       <div className="setup-plan">
-        {groups
-          .map((group) => ({ group, rows: funded.filter((row) => row.group === group) }))
-          .filter((g) => g.rows.length)
-          .map(({ group, rows }) => (
-            <details key={group}>
-              <summary>
-                <span>{group}</span>
-                <span className="setup-figure">{show(rows.reduce((sum, row) => sum + row.amount, 0), format)}</span>
-              </summary>
-              <ul>
-                {rows.map((row) => (
-                  <li key={row.id}>
-                    <span>{row.name}</span>
-                    <span className="setup-figure">{show(row.amount, format)}</span>
-                  </li>
-                ))}
-              </ul>
-            </details>
-          ))}
+        {plan.groups.map((group) => (
+          <details key={group.name}>
+            <summary>
+              <span>{group.name}</span>
+              <span className="setup-figure">{show(group.amount, format)}</span>
+            </summary>
+            <ul>
+              {group.categories.map((row) => (
+                <li key={row.id}>
+                  <span>{row.name}</span>
+                  <span className="setup-figure">{show(row.amount, format)}</span>
+                </li>
+              ))}
+            </ul>
+          </details>
+        ))}
         {sparing && (
           <p className="setup-plan-line">
             <span>{plan.spare!.name}</span>
@@ -872,7 +807,7 @@ function DraftSetup({ month, openBudget, transform, close, onBudget }: Shared & 
   const cost = monthCost(categories, draft.amounts, decimal);
 
   // The last step's budget, built once the answers are in, and what Underfunded would give it.
-  const [built, setBuilt] = useState<{ budget: Budget; plan: Plan } | null>(null);
+  const [built, setBuilt] = useState<{ budget: Budget; plan: SetupPlan } | null>(null);
   const [toSpare, setToSpare] = useState(false);
   const created = useRef<string | null>(null);
   useEffect(() => {
@@ -881,9 +816,8 @@ function DraftSetup({ month, openBudget, transform, close, onBudget }: Shared & 
     setBuilt(null);
     setError("");
     void (async () => {
-      const budget = await api.setupBudget(answersOf(draft, 4));
-      const preview = await api.setupPreview(budget, month);
-      if (active) setBuilt({ budget, plan: planOf(budget.categories, preview, () => 0) });
+      const next = await api.setupDraft(answersOf(draft, 4), month);
+      if (active) setBuilt(next);
     })().catch((e) => {
       if (active) setError(errorText(e));
     });
@@ -923,7 +857,7 @@ function DraftSetup({ month, openBudget, transform, close, onBudget }: Shared & 
       const leftover = spared(plan, toSpare);
       const id = await make(budget);
       try {
-        if (plan.rows.some((row) => row.amount) || leftover > 0) await transform(fund(month, budget.categories.map((c) => c.id), plan, leftover));
+        if (plan.total || leftover > 0) await transform(fund(month, budget.categories.map((c) => c.id), plan, leftover));
         updateMark(id, { assigned: true });
         onBudget(5);
       } catch (e) {
@@ -1022,7 +956,6 @@ function DraftSetup({ month, openBudget, transform, close, onBudget }: Shared & 
     >
       <AssignPlan
         plan={built?.plan ?? null}
-        groups={built ? groupNames(built.budget) : []}
         failed={!!error}
         toSpare={toSpare}
         onToSpare={setToSpare}
@@ -1123,7 +1056,7 @@ function BudgetSetup({
   const incomeText = income ?? (budget.expectedIncome ? fieldText(budget.expectedIncome, format) : "");
 
   // Step 4: Underfunded on the open budget, as Quick assign previews it.
-  const [plan, setPlan] = useState<{ budget: Budget; plan: Plan } | null>(null);
+  const [plan, setPlan] = useState<{ budget: Budget; plan: SetupPlan } | null>(null);
   const [toSpare, setToSpare] = useState(false);
   const ids = useMemo(() => budget.categories.map((c) => c.id), [budget.categories]);
   useEffect(() => {
@@ -1131,12 +1064,8 @@ function BudgetSetup({
     let active = true;
     setError("");
     void (async () => {
-      // Underfunded as the engine previews it, within what can be assigned safely and in full.
-      const underfunded = (limit: boolean) => (ids.length ? api.autoAssignPreview(budget, month, "underfunded", ids, limit, { asOfMonth: month }) : null);
-      const [within, all] = [await underfunded(true), await underfunded(false)];
-      const preview = { readyToAssign: summary.readyToAssign, needed: all?.net ?? 0, changes: within?.changes ?? [], wanted: all?.changes ?? [] };
-      const assigned = (id: string) => budget.assignments.find((a) => a.month === month && a.categoryId === id)?.amount ?? 0;
-      if (active) setPlan({ budget, plan: planOf(budget.categories, preview, assigned) });
+      const next = await api.setupPlan(budget, month);
+      if (active) setPlan({ budget, plan: next });
     })().catch((e) => {
       if (active) setError(errorText(e));
     });
@@ -1286,7 +1215,7 @@ function BudgetSetup({
           const leftover = spared(current, toSpare);
           setError("");
           setBusy(true);
-          void (current.rows.some((row) => row.amount) || leftover > 0 ? transform(fund(month, ids, current, leftover)) : Promise.resolve())
+          void (current.total || leftover > 0 ? transform(fund(month, ids, current, leftover)) : Promise.resolve())
             .then(() => {
               updateMark(budgetId, { assigned: true });
               go(5);
@@ -1295,7 +1224,7 @@ function BudgetSetup({
             .finally(() => setBusy(false));
         }}
       >
-        <AssignPlan plan={current} groups={groupNames(budget)} failed={!!error} toSpare={toSpare} onToSpare={setToSpare} format={format} />
+        <AssignPlan plan={current} failed={!!error} toSpare={toSpare} onToSpare={setToSpare} format={format} />
       </Frame>
     );
   // The budget is made and funded by now: there's nothing left to skip, and nothing behind to

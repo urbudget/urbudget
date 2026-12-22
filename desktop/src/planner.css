@@ -906,10 +906,12 @@ td.negative .cell-edit {
   font-weight: 600;
   color: var(--accent);
 }
+/* A name with no room beside its amount has a line of its own, rather than two letters of it. */
 .day-chip {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
-  gap: 6px;
+  column-gap: 6px;
   padding: 1px 6px;
   border-radius: 4px;
   background: var(--zero-soft);
@@ -917,11 +919,17 @@ td.negative .cell-edit {
   min-width: 0;
 }
 .day-chip > span {
+  flex: 1 1 60px;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  /* Cut at its own end, whichever way the page reads. */
+  unicode-bidi: plaintext;
+  text-align: start;
 }
 .day-chip b {
+  margin-inline-start: auto;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -938,13 +946,11 @@ td.negative .cell-edit {
 .day-more {
   color: var(--muted);
 }
+/* Never cut: right to left, that would take a figure's first digits. It wraps under its word. */
 .day-left {
   margin-top: auto;
   font-variant-numeric: tabular-nums;
   color: var(--muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .day.below .day-left {
   color: var(--negative);

@@ -94,6 +94,13 @@ export function Planner({
     measure();
     return () => observer.disconnect();
   }, []);
+  // The calendar and a plan share the scroller: a plan opens at its top, and the calendar comes
+  // back where it was left.
+  const onPlan = !!focus.categoryId;
+  const calendarAt = useRef(0);
+  useLayoutEffect(() => {
+    if (scroller.current) scroller.current.scrollTop = onPlan ? 0 : calendarAt.current;
+  }, [onPlan]);
   const [error, setError] = useState<string | null>(null);
   // The budget as the views read it, each category with the engine's list of its changes; engine
   // calls get the budget itself.
@@ -168,7 +175,7 @@ export function Planner({
   const trying = { trial, working: !!trial && !fresh, onTrial: setTrial, onKeep: keepTrial, onCancel: () => setTrial(null), onRemove: removeChange };
   return (
     <div className="planner">
-      <div className="planner-scroll" ref={scroller}>
+      <div className="planner-scroll" ref={scroller} onScroll={(e) => { if (!onPlan && e.target === e.currentTarget) calendarAt.current = e.currentTarget.scrollTop; }}>
         <div className="planner-head">
           <div className="planner-top">
             <button className="link-button planner-back" onClick={back}>
