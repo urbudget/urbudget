@@ -2,43 +2,69 @@
 
 The Worker serves the protocol under `/api/v2/sync`. `src/sync-v2/protocol.ts`
 defines the wire types and validation. All counters are canonical decimal strings.
-Every route requires the ordinary account bearer session (or the existing
-same-origin cookie protection). A subscription is required at commit for
-create/update/restore; it is not required for reads, receipts, cancellation,
-deletion, or recovery of already stored content.
+All routes accept an authenticated native bearer session. The HTTP sync routes also
+accept protected web sessions. The live upgrade requires the native bearer session. A subscription is required at commit for
+create, update, restore and conversion. Reads, receipts, cancellation,
+deletion and recovery of already stored content remain available without it.
 
 ## Deployment boundary
 
-Migration `0012_sync_v2.sql` is additive. Production has had it since 29 October 2026, and
-activation has been on since 22 November 2026: `SYNC_V2_ENABLED` is `"1"` in `wrangler.jsonc`.
-With it on, a v2 app (desktop 1.0.11 and later, Android, iOS 1.0.1 and later) that sets up a
-new passphrase creates a v2 account (`keySetup`), and one that enters an existing account's
-passphrase moves that account to v2 (`migrateProtocol`). Nothing moves on its own. Once an
-account is on v2, a v1 app (desktop 1.0.10 and earlier, iOS 1.0.0) gets HTTP 426
-`sync_upgrade_required` ("Update UrBudget to continue syncing") and keeps its local budgets.
+At release apply migrations [0022](migrations/0022_sync_actions.sql),
+[0023](migrations/0023_sync_edit_receipts.sql), [0024](migrations/0024_sync_effects.sql),
+[0025](migrations/0025_legacy_conversion.sql) and [0026](migrations/0026_budget_identity.sql)
+in order before deploying this Worker. Apply only migrations that are outstanding.
+Migration 0026 assigns one resource ID to every existing head, including retained
+trash. Its insert trigger covers older Workers and legacy imports during rollout.
+Check that every head has exactly one identity before switching Workers.
+No ciphertext, event, receipt, encrypted context or key needs rewriting.
+`SYNC_EFFECTS_ENABLED="1"` is safe to deploy before any app that reads format 10 is out:
+each budget moves on its own. Released apps go on syncing a budget among themselves until
+an updated device saves to it. That save converts the budget, and from then on a released
+app is refused there: it keeps its own edits, says to update, and sends them after it does.
+Release the stores together, so no device is told to update before it can. The live
+notification switch is independent.
 
-An account whose devices are already unlocked on v1 is offered the move instead. This is in apps
-built after 22 November 2026, so desktop 1.0.13, Android 1.0.1 and iPhone 1.0.0 don't have it.
-Each sync saves the bootstrap, and sync status then reports `upgradeAvailable` for a signed-in
-protocol-1 account that has a passphrase while `activationEnabled` is true. Account & sync shows
-"Move to the new sync", warns that every device then needs desktop 1.0.11, Android 1.0.1 or
-iPhone 1.0.1 or later, and calls `sync_upgrade`. A device unlocked on v1 moves without the
-passphrase: `migrateProtocol` copies the v1 generation, salt and key check, so the v1 key saved
-on the device is the moved account's key. It is used only once it opens the account's key check;
-otherwise (a locked device, or a key from before a reset elsewhere) status reports
-`upgradeNeedsPassphrase` and the dialog asks for it. For the same reason, a v2 app that was
-unlocked on v1 stays unlocked after another device moves the account: its next sync adopts the
-saved key for the current generation after the same check.
+New accounts and updated apps use v2 only. [Protocol 1's routes](src/sync-v1.ts) stay for
+released apps on accounts that never left it, and answer HTTP 426 once an account has. An
+updated app moves such an account during its next sync, with the key it already saved. With `SYNC_V2_ENABLED="1"`, a new account uses
+`keySetup`. An unmigrated account can import its existing key and ledger via
+`migrateProtocol` using a verified saved key or its passphrase. An explicit
+forgotten-passphrase reset goes through one v2 `keyReset` control bound to
+the original protocol, key generation and catalog epoch. Registration can
+supply a missing epoch only while the identity and key remain unchanged.
+Disabling activation blocks first setup and import. Existing v2 accounts
+retain access.
 
-With the flag off, first-time key setup and account migration are disabled, and installation
-registration and new prepares are rejected for accounts that have not activated v2. Existing
-v2 accounts keep access when the flag is off.
+### Converting legacy ciphertext automatically
+
+A v2 account can still have `legacy-v1` payloads. On the next authorized,
+unlocked sync, after user edits and lifecycle work, [Rust](../crates/urbudget-services/src/cloud/v2/conversion.rs)
+checks the catalog for these objects, including retained trash. The device
+authenticates each original, validates it and reopens the encrypted format-10
+checkpoint to compare the complete budget, including unknown properties.
+The Worker never sees plaintext. No budget needs to be opened in the UI.
+
+`convertLegacy` uses the same frozen bytes, sequence and receipt as other
+uploads. The Worker checks the source generation, epoch, incarnation, version,
+format and eligibility at prepare and commit. A concurrent winner invalidates
+the stale conversion. A lost response replays the receipt. The replacement
+preserves identity, device, ancestry, trash state, deletion time and expiry.
+It increments the version once and creates no user edit or Undo entry.
+A locked device, paused publication, missing entitlement or disabled enrollment
+leaves the source for a later eligible sync. Failed authentication or validation
+leaves the original in place.
+
+Migration 0025 retains a reference to the original encrypted object for up to
+14 days, capped by any earlier trash expiry. Purge, a new incarnation, key
+reset and account deletion end that reference. Maintenance removes expired
+references and normal object cleanup retires unreferenced objects. This copy
+never appears in the catalog. Monitor aggregate counts by state and payload
+format, plus unexpired backup counts. An offline account may remain pending.
 
 The deploy workflow first applies every migration to a disposable local database,
 after TypeScript and Worker tests pass, before its remote migration step.
 
-The compatibility Worker must be deployed before enabling account activation.
-It understands both reference schemas during cleanup. D1 triggers fence old
+The Worker checks both old and current references during cleanup. D1 triggers fence old
 budget writes and key resets after cutover, including requests already past an
 old Worker's middleware. Another trigger prevents an old Worker's ambiguous
 upload cleanup from receiving an adopted object key via `INSERT ... RETURNING`.
@@ -58,11 +84,577 @@ digits, which no app makes), with their version then standing in for the revisio
 
 After activation, rollback must retain this compatible schema/protocol. Set
 `SYNC_V2_ENABLED=0` to stop further activations. Set
-`SYNC_V2_PUBLICATION_PAUSED=1` to pause new create/update/restore and key controls;
+`SYNC_V2_PUBLICATION_PAUSED=1` to pause new content, conversions and key controls;
 the server returns retryable 503 without consuming their delivery slot. Read,
 receipt replay, cancellation, trash, and purge continue. Existing staged leases
 can expire normally with a terminal receipt. Remove the pause to resume. Never
 drop tombstones/receipts, reopen legacy writes, or rewind D1 independently of R2.
+
+## What each encrypted update contains
+
+The shared [publication policy](../crates/urbudget-services/src/cloud/v2/publish.rs)
+writes only format 10. Enrollment needs `SYNC_EFFECTS_ENABLED="1"` and server
+support for edit proofs and receipts. It is independent of `SYNC_ACTIONS_ENABLED`.
+While enrollment is off, new and unconverted budgets keep pending edits locally.
+Existing effects streams continue without downgrade. A small delta can skip
+checkpoint compression if the serialized recovery image fits a conservative
+bound. Otherwise the encoder checks its compressed size. Individual deltas
+are capped at 256 KiB, limiting a new stream to under 8 MiB of trailing deltas.
+
+The [effect codec](../crates/urbudget-core/src/ordered_edits/effects.rs)
+serializes a save ID and ordered groups. A group carries the sparse resulting
+fields, structural changes, ownership paths and any supersession reason.
+Equal sets still carry ownership. Only the sender stores predecessor values
+and reversal plans. The receiver checks the authenticated parent, applies the
+resolved writes and validates the budget before advancing the cursor.
+The sender verifies this mechanical replay before sealing. A complete
+checkpoint anchors conversion, rotation and large updates where the delta
+would cost more. A promoted stream cannot revert to an earlier writer.
+
+All platforms share the [SQLite journal](../crates/urbudget-core/src/ordered_edits.rs)
+and [action interpreter](../crates/urbudget-core/src/ordered_edits/actions.rs).
+The [native writer](../crates/urbudget-core/src/ordered_edits/actions/writer.rs)
+records sets, removals, keyed inserts, deletes and order changes from the resolved
+command. Direct replacements use the same writer. Applying the action must
+reproduce the candidate before SQLite can commit. Memo, payee text and status edits verify
+the complete affected posting when eligible for the single-row path. The inverse stays local. A save
+with several steps has one ID and one Undo boundary. A failed step rolls back
+the entire save. The Rust service takes a contiguous prefix of that queue,
+checks that applying it to the confirmed budget reproduces the saved revision,
+then freezes one immutable encrypted request for the entire prefix.
+
+A **save** owns one journal ID, one receipt and one local inverse. Each
+**operation** in it has a stable ordinal. The first operation uses the
+original fields and `then` holds the rest in order. The engine evaluates
+each operation against the result of the previous one. A stale dependency
+can supersede that operation without cancelling a different command in
+the same save. A move keeps both legs together. A published Undo checks
+the guards of every operation against the same parent before writing
+anything. Independent fields can be reversed separately. A **page** groups complete
+saves for delivery. Changing page boundaries cannot change their effects.
+
+The [transport crate](../crates/urbudget-sync-transport/src/lib.rs) handles
+authenticated requests, payload descriptors, page reads, delivery and
+installation receipts. It has no dependency on the budget engine. The
+[reader](../crates/urbudget-services/src/cloud/v2/read.rs) decrypts the
+verified suffix and calls the shared engine. WebSocket events only wake
+this reader. Reconnects and periodic catch-up use the same path.
+
+For example, clearing an existing purchase writes the following transaction
+fields. The action also carries its ID, format and the affected leg's account
+and generation. It carries no memo, amount, payee or calculated balance.
+
+```json
+{"transactions":{"t":{"status":{"set":"cleared"}}}}
+```
+
+The authenticated `context.writer` identifies the encrypted payload.
+
+| Writer | Content | Publication rule |
+| --- | --- | --- |
+| Absent or `ordered-1` | Legacy checkpoint | Historical input and pre-cutover retries. |
+| `effects-1` | Format 10, accepted writes in save and group order | Append only to an existing effects stream with its exact parent. |
+| `effects-base-1` | Format 10, complete state and confirmed owners | Create, conversion, rotation, restore or large update. |
+| `actions-1` | Historical format 9, an ordered array of actions | Historical input and pre-cutover retries. |
+| `actions-base-1` | Format 9, a complete checkpoint and the last edit ID for each written property | Historical input and pre-cutover retries. |
+
+Each accepted page advances the budget version by one. The sender orders
+the actions within that page. D1 checks the expected parent during prepare
+and checks again inside the commit transaction. If a peer wins the race,
+the sender reads that version and reapplies its remaining original actions
+in order. It retries automatically with a fresh request identity. An old
+receipt beyond the cursor still triggers the historical gap reader.
+Format 8, 9 and 10 deltas require an authenticated parent of exactly `version - 1`.
+
+The service uses the existing prepare, blob and commit routes. D1 writes
+the head, catalog event and installation receipt in one transaction.
+[Migration 0022](migrations/0022_sync_actions.sql) retains prior objects
+while they are needed and preserves accepted page receipts through checkpoint
+rotation. A retry of the same installation sequence and digest returns its
+receipt. Reusing a committed page ID with different content is rejected.
+
+[Migration 0023](migrations/0023_sync_edit_receipts.sql) records each edit
+in the same transaction. A Worker advertising `editReceipts: 1` accepts
+`editIds` in the signed-in client's manifest. An action update must identify
+between 1 and 512 edits, in order. More saves wait for the next page.
+When the Worker advertises `editProofs: 1`, the sender also provides one
+opaque tag per edit. It uses HMAC-SHA256 with the budget encryption key
+and a domain-separated canonical encoding of the budget, incarnation and
+original action. For a new reversal, the proof binds its ID and target ID. Its provisional inverse may change during re-execution. A new request or checkpoint can change the page digest
+while keeping every edit proof unchanged. The manifest digest binds IDs,
+proofs and ciphertext. D1 stores the proofs inside the page receipt.
+Field names, values, financial evidence and writer history remain encrypted.
+
+The Rust sender resolves a journal prefix into one immutable publication.
+The encoder borrows its budget, writer history and optional page. The store
+moves the verified budget into the durable request after checking the local
+token, binding and journal in the freeze transaction. A retry reuses the
+stored bytes. The receiver still independently verifies the resulting writes.
+
+Each successful response includes `edits` with an ID and zero-based ordinal
+per edit. Its exact position is the pair of budget version and ordinal
+inside the incarnation. The client verifies every ID and ordinal against
+the frozen journal before acknowledging any part of the request. Another
+operation reusing a single accepted ID is rejected in full. To look up an
+individual receipt use `GET /budgets/:id/edits/:edit?incarnation=I` with
+the current account scope. It returns the ID, version, ordinal, operation ID
+and digest. The installation receipt and this lookup survive compaction.
+
+A device returning with a restored outbox uses `POST /budgets/:id/receipts`
+with its installation scope and a JSON body containing `incarnation`,
+`through` and up to 512 `ids`. The response covers only that incarnation
+and versions at or before the verified parent. The client checks each
+proof against its original edit and removes confirmed IDs before replay.
+Pending purchases on the same file remain eligible. A missing proof on a
+historical duplicate, a mismatched proof or an unknown format preserves
+the journal and stops the publication. An absent ID is still pending.
+
+`GET /budgets/:id/content?version=N&incarnation=I` returns the head. Add
+`&at=V` to fetch one earlier page in that chain. The client walks back to
+its verified cursor or the nearest checkpoint, then applies pages in
+ascending order. A changed head during a read causes a retry. A missing or
+unsupported page cannot advance the applied cursor. WebSocket hints only
+wake the same HTTP loop used on resume and reconnect.
+
+The first update based on a positive multiple of 32 requests a new checkpoint.
+An exact version check protects ordinary appends that race this write.
+Checkpoint replacement releases older ciphertext references. Receipts remain
+for the life of the incarnation. The latest head plus referenced history
+counts toward the account size limit.
+
+### Mixed app versions
+
+With enrollment enabled the Worker rejects new content from older writers.
+Already prepared uploads can finish against the original parent. Terminal
+receipts stay replayable. Trash and purge carry a capability marker for the
+current stream and no encrypted content. Keep readers for offline journals,
+older checkpoints, backups and immutable requests until they have a verified
+upgrade path. A rollback build must still read all promoted streams and files.
+
+The SQLite writer capability is 14. Existing floor 12 and 13 journals remain
+migration inputs. The first journal append or receipt
+of a converted budget installs the writer guards. A dirty pre-journal
+file imports its pending changes once from its verified ancestor.
+A missing queue on an upgraded, acknowledged file with unexplained
+changes is an integrity error. Protocol 1 is migration-only in this client.
+
+Readers accept legacy action envelopes 6 through 9 and effects envelope 10. Save versions 1 through 4
+keep their original replay rules. Version 3 introduced ordered operations
+and ownership of accepted writes whose value already matches. Version 4
+keeps those rules and records create-only transaction rows, category
+replacement requests, guarded schedule advances and atomic changes of
+transaction form. Version 5 allows independently guarded Undo and Redo
+operations in a save. It also distinguishes a stale replacement from a
+failed calculation. New private saves use version 6. They preserve observed
+transaction lifetimes, feed assignments, selected posting legs and movement
+compensation. The private save version is independent of envelope 10. Older
+pending saves keep their original execution rules. An effects upload that
+includes one uses a full checkpoint, since old journals can lack the complete
+set of secondary writes. An older reader
+must stop on an unsupported save version and retain its own queue.
+Distribute the reader update before enabling new action streams. Turning
+off live notifications does not downgrade an existing stream.
+
+The engine applies each save locally before commit and again at its
+position in the server order. An existing transaction ID keeps its row.
+Re-entry after deletion must have observed that deletion. An earlier
+catch-up cannot rewind a schedule. Replacing a category consumes the
+source once and moves its current assignments, references and history.
+A change to transfer structure owns the dependent endpoints and lines.
+A manual source status keeps its account and generation guard. A sparse
+transaction form explicitly targeting a scalar such as a memo can advance
+the local revision and acquire ownership even if its value already matches.
+An empty form creates no journal entry.
+
+Publication uses `Store::resolve_upload`. The freeze transaction rechecks
+the binding, exact queued actions and candidate before persisting the private
+execution alongside the upload. Promoted catch-up uses `Store::install_page`.
+Legacy readers retain `Store::execute_page`. The engine
+returns the budget and writer checkpoint together. A failed operation
+cannot publish ownership for the prefix that preceded it. The journal
+keeps local execution groups, transaction flags and deleted transaction
+IDs outside the published action. SQLite indexes pending deletions and
+re-creations. A write looks up the affected IDs and replays pending work
+only for a relevant lifetime change or a row without the index metadata.
+Independent imports of the same initial occurrence share one identity.
+Re-creating a deleted transaction starts a new lifetime. An edit targeting
+the old lifetime cannot modify or delete its replacement. A replay is still required to check history
+when the file has unacknowledged edits.
+
+A local request receipt belongs to one command fingerprint. At the same
+revision a retry can replay the saved patch. After another save, the reply
+includes the current snapshot, an empty patch and `replayed: true`. Hosts
+install that snapshot without issuing a new command. Undo and Redo protect
+the revisions still reachable from the session history. With no proof for
+a linked revision, the engine suppresses the reversal.
+
+The [implementation and verification notes](../docs/plans/2026-12-21-sync-architecture-audit/follow-up/execution.md)
+include the offline benchmark and model tests.
+
+An enrolled recovery draft at version 3 retains the resolved save ID and
+operations alongside the patch. Restore verifies the budget identity,
+revision and replayed result before commit. Version 2 drafts have only
+an absolute patch. Compatibility checkpoints carry the encrypted writer
+map even when live notifications are disabled.
+
+Run the [decision regressions](scripts/sync-v2-decisions.mjs) with
+`node web/scripts/sync-v2-checks.mjs --structural --decisions` from the repo
+root. Run these and the [structural regression tests](scripts/sync-v2-structural.mjs) using
+the [four local configurations](../docs/plans/2026-12-21-sync-architecture-audit/follow-up/implementation.md).
+
+Old checkpoints without
+writer IDs cannot prove that a value changed away and back. For a legacy
+snapshot, the client retains the version that changed a guarded field
+while conditional work is pending. A full effects checkpoint anchors this
+state when converting. Full ownership tracking requires writer-aware clients. Ship the receipt-capable Worker before enabling new conversions.
+An older reader must preserve its local edits on an unsupported format.
+
+## Diagnosing a local budget
+
+Run `node web/scripts/sync-v2-state.mjs /path/to/budget.sqlite3` on a local
+test file or consistent copy. Append an opaque edit ID to look up a
+specific pending or retained save. The read-only tool reports queue counts,
+revision numbers, opaque queued edit IDs, conditional writes and delivery
+state. The last ten local receipt outcomes include the version, ordinal,
+operation count, distinct written target count, reason and any writer IDs
+blocking Undo. Each operation shows its ordinal, kind, written target count
+and available writer IDs. An outcome of `awaiting gap` carries
+`provisional: true` because the sender recorded it before reading the
+missing versions. Catch-up advances the cursor without rewriting that
+trace. Check `fetchThrough` for a current gap. The command omits
+financial values, record identifiers, paths, keys, payloads and drafts.
+On device, `sync_edit_log` links original paths to their observed writers
+before and after each acknowledged save. The local trace records the
+accepted paths and skip reason per operation. A partially applied save
+keeps its original input for recovery. Ordinary entries age out after
+256 receipts. Superseded actions retain their original input locally until
+the binding is cleared. Treat this database as sensitive budget data.
+
+| Observation | What it means |
+| --- | --- |
+| `frozenThrough` has a value | A request already has a durable identity. Resolve the original receipt before sending another request. |
+| `fetchThrough` exceeds `appliedThrough` | The server accepted this device's page after other edits. The sender still needs those versions. |
+| `queued` is positive | Local actions still need to be applied to the server order. |
+| `JOURNAL_MISSING` | An upgraded dirty file lacks its original IDs. Preserve a consistent copy and investigate the journal. |
+| `ACTION_MISMATCH` | The recorded actions did not reproduce the stored collection at the reported revision. The journal is retained. |
+| `SYNC_GAP` | The proposed cursor was earlier than a known receipt. The client must download the missing pages. |
+
+## Automatic sync policy
+
+An upload freezes a prefix ending at the captured local revision. A retry
+with an unknown outcome uses the same request and receipt identity.
+Acceptance retires only that prefix. The binding advances once all preceding pages are accounted for. A rejection
+keeps the original instructions. A receive writes the checkpoint and
+projected budget together, without authoring edits from the projection.
+This matters when a bank claim is provisionally displaced and a third
+device corrects the competing transaction before commit.
+
+Undo of an isolated unfrozen tail withdraws the original. A rejected
+attempt can also be withdrawn when the verified receipt lookup covers
+the unchanged tail and proves neither save was accepted. Redo of a
+withdrawn move reissues the original relative decision with a fresh ID.
+
+After handoff, Undo references the target save. A frozen private execution
+becomes eligible only on its matching receipt. A target on the same page
+is resolved at its actual position. A target separated by a page cut pins
+its accepted evidence into the suffix. A restored queue whose target
+committed elsewhere cannot substitute guessed predecessor values.
+[Property ownership](../crates/urbudget-core/src/ordered_edits/actions/owners.rs)
+is checked before any part of a conditional edit runs. Overlapping groups
+share their guard outcome. Later writes, including a change away and back,
+protect their groups. Only a proven chain of local reversals can restore
+eligibility. Diagnostic retention has no role in Undo eligibility.
+
+The four service methods for ordinary edits, Undo, Redo and recovery
+accept a caller-stable `requestId`. A retry of a keyed write consults the
+local receipt before validating the original token. A different request
+under that ID is refused. If the budget has advanced, `ALREADY_COMMITTED`
+indicates a refresh is required. Recent local receipts are bounded to 64
+entries and scoped to this file. They are separate from cloud edit receipts.
+
+An outstanding receipt beyond a gap keeps optimistic ownership separate
+from the confirmed cursor until catch-up. Checkpoints carry confirmed
+ownership. Older dirty files import once from the saved ancestor. Old
+journal rows without IDs receive stable IDs in the opening transaction.
+
+Independent edits combine. For a collision on the same value, the last
+change accepted by the server wins. The app saves a verified recovery
+copy before displacing competing server data. A failed backup stops
+publication and leaves the edits available for retry. Clean catch-up
+does not back up every revision. A format upgrade reuses a verified copy
+when its revision and content still match.
+
+A direct assignment and a confirmed Quick Assign plan set specific cells.
+A move from the budget screen or an accepted assistant proposal records
+a signed source and destination together and applies its
+amount to the current balances. Separate equal moves have different IDs.
+A missing target supersedes the whole command. A category or account
+removal checks references in the proposed final state. Removing the last
+required split supersedes that structural operation. An independent memo still applies.
+The publication service makes none of these budget decisions.
+Independent single-line amount edits
+recompute the total. A competing redistribution stays balanced as a unit. An ordinary purchase can move accounts independently.
+Classification follows identifiable lines through amount changes and reorders,
+including surviving keyed lines when another line is added or removed.
+New purchases in linked budgets get durable line identities at commit. A scheduled
+occurrence keeps its template identities. Older lines without IDs require
+an unambiguous match. A register clear belongs to its account leg
+and generation. Moving away and back creates a different leg.
+Reconciliation follows an unchanged account, date and amount through a
+classification edit. A field edit cannot bring back a deleted purchase.
+Recreating the purchase requires an explicit operation.
+If a new reimbursement races the removal of
+its purchase, sync preserves the purchase and the reimbursement together.
+A later deliberate removal does not recreate the purchase from an old link.
+If a corrected purchase instead becomes an inflow, a newly linked,
+categorized deposit keeps its amount and category and loses the invalid
+link. A competing classification of an existing deposit can supersede
+a new reimbursement link.
+Competing payment categories for the same card are reconciled before
+merging assignments and movement history, so funding follows the surviving
+category. Independent postings on both devices remain in the ledger.
+If the combined budget still fails validation, automatic sync preserves the
+saved local work and the server version and retries without publishing a
+replacement budget or asking the user to choose. Authentication, schema
+checks, account boundaries and local draft protection still apply.
+
+Each independently confirmed transaction, reconciliation adjustment or
+deposit counts. Matching dates and amounts alone never collapse transfers.
+Exact record identities and unambiguous bank claims still deduplicate.
+Opposite bank matches on one transfer retain both account keys. Two existing
+purchases or transfers newly matched to the same bank row survive separately.
+The last published claim owns the row. Losing the claim removes its inferred
+clearing while preserving independent evidence on other legs. A correction
+that invalidates a winning claim reactivates the latest eligible displaced
+claim. If none remains, the bank row becomes available on the next import.
+The encrypted budget retains this evidence across checkpoints.
+For a split transfer the test uses the amount on the matched account leg.
+Two cash-limited approvals may leave a shortfall. Keep both assignments.
+The Rust budget calculation supplies `readyToAssign` and `futureShortfalls`
+to every budget screen, including on a first download. Sync neither diagnoses
+that plan nor asks the user to approve it again.
+
+A whole-budget deletion applies only to the version the person deleted.
+If another device saved a newer version first, sync cancels the stale
+deletion and keeps the newer budget active. A subsequent intentional delete
+uses the version then on screen. Accepted tombstones still fence old writes.
+Older clients may have persisted a `deletion_conflict` job. The next
+authorized pass resumes the cancellation for that incarnation automatically.
+It never turns a stale delete into a new delete or restores accepted trash.
+
+If the device was uploading when Trash was requested, the library captures
+the prepared operation and digest alongside the confirmed version. Completing
+that verified receipt can advance the deletion by one direct successor in the
+same transaction that completes delivery. A gap, a rebase containing incoming
+work, a different identity, or an unrelated receipt cannot advance the deletion.
+The original version comparison still applies when the delete reaches the server.
+
+A [restore request](../crates/urbudget-core/src/budgets.rs) records the
+account, remote budget, key generation, catalog epoch, incarnation, version
+and deletion time in the same transaction that queues the request.
+The deletion time survives legacy conversion. A later deletion after a
+restore has a different incarnation and supersedes the old request. An
+older queued restore with no identifiable target cannot reactivate trash.
+A restore requested while a local deletion is pending refers to that
+operation. An unsent deletion can be cancelled locally. If the server
+accepted it, only its verified receipt can identify the trash to restore.
+
+An intentionally removed download follows a restore in the catalog alone
+when no local file or pending operation exists. It stays removed until
+the person opens it. Existing files still require verified ancestry.
+
+A refused Remove download leaves no job. Retirement under the file's write
+lock is the acceptance point. Startup can finish a committed removal and drops
+an abandoned journal when the file shows retirement never committed.
+
+A device preference change shares the sync operation lock. While sync is
+disabled, the client can follow lifecycle metadata, retire stale deletions
+and check a lost receipt. It does not prepare or retry content uploads,
+restore retained content, or start legacy conversions. If the receipt is
+still unknown, the existing delivery slot waits for re-enablement. A device
+without an active subscription retains read access when sync is enabled.
+The final send checks the selected account and its current key, including for
+previously encrypted retries. A locked client can settle an existing receipt
+and follow lifecycle metadata. It holds uncommitted content until unlock.
+
+## What a sync pass reads
+
+The coordinator holds one operation lock through the before/after revision
+checks and publishes one report, including changed budget IDs if a later
+step fails. A catalog error is reported explicitly. An unreadable individual
+file does not turn the rest of the library into an empty list.
+
+The catalog supplies identities, lifecycle state and paths. A read-only
+[per-file check](../crates/urbudget-core/src/sync_storage.rs) reads local
+work flags and a SQLite expression index over the binding. The index covers
+identity, remote version and acknowledged revision. SQLite updates it with
+the binding, so there is no second checkpoint to reconcile. An older file
+acquires the index on normal open. An idle check never creates a file.
+
+The status shown after a pass or restart compares the installed binding
+with the last observed catalog head. A file can be waiting for an incoming
+version even with no outgoing edits. Pending edits, prepared uploads and
+receipt gaps share the same durable work check for status and eviction.
+For a budget in Trash, only an outstanding job or receipt counts as pending.
+A retained edit for local recovery does not queue another upload.
+When a download fails, the content stays queued until the client installs
+the observed version. A device can only report changes it has learned about.
+
+Only a clean active file at the exact same account, generation, epoch,
+budget, incarnation, version and local revision can skip loading its
+ledger. Prepared requests, catch-up, local edits, saved notices and lifecycle
+work use the normal path. Files marked as needing a newer version also
+take that path so an updated app can validate them before enabling edits.
+The observation expires at the end of the pass.
+A later local commit schedules another wake. The socket and periodic repair
+both enter this same path.
+
+## Ordered edit regression tests
+
+Run `node web/scripts/sync-v2-checks.mjs --structural --execution` after
+building the native QA client. Add `--live-off`, `--snapshot-live` or
+`--compat` for each remaining configuration. These switches vary notifications
+and the old actions flag independently. All current clients still write effects.
+`PAUSE` exercises disabled effects enrollment. The matrix covers a disconnect
+before commit and a lost successful response.
+
+From the project root, run the storage tests and the three-client scenarios
+with the web dependencies installed. The scenarios start a local Worker and
+use synthetic accounts.
+
+```sh
+cargo test --locked --manifest-path crates/Cargo.toml -p urbudget-core --test ordered_storage --test ordered_edits --test atomic_operations
+cargo test --locked --manifest-path crates/Cargo.toml -p urbudget-sync-transport
+cargo build --locked --manifest-path crates/Cargo.toml -p urbudget-services --example sync_qa
+node web/scripts/sync-v2-checks.mjs --actions
+node web/scripts/sync-v2-checks.mjs --actions --live-off
+node web/scripts/sync-v2-checks.mjs --atomic
+node web/scripts/sync-v2-checks.mjs --atomic --live-off
+node web/scripts/sync-v2-checks.mjs --atomic --compat
+sh docs/plans/2026-12-21-sync-architecture-audit/replay.sh
+node web/scripts/sync-v2-checks.mjs --ordered
+node web/scripts/sync-v2-checks.mjs --ordered --live-off
+node web/scripts/sync-v2-checks.mjs --only PAUSE,WIRE,FACTS-REBASE
+node web/scripts/sync-v2-checks.mjs --only LEGACY-NINE
+# X02 also needs the path to a released QA binary via --old.
+node web/scripts/sync-v2-checks.mjs --only X02
+node web/scripts/sync-v2-instances.mjs --live
+node web/scripts/sync-v2-protocol.mjs
+```
+
+## Foreground change notifications
+
+`GET /api/v2/sync/live` is an optional WebSocket upgrade. The Worker advertises
+`live` and `fastSaves` independently in bootstrap. The native client uses the HTTPS
+site's WSS origin, the HTTP bearer header and the registered installation, generation
+and epoch headers. It rejects insecure production addresses. The server rejects
+browser origins, cookie-only upgrades, query parameters, inactive installations and
+stale scope. The Worker chooses the recipient from the authenticated session.
+
+Cloudflare's `SYNC_LIVE` binding points to `SyncLive`, registered by the
+`sync-live-v1` Durable Object migration in both Wrangler configurations. Its socket
+attachments survive hibernation. A recipient may have up to 32 sockets and an
+installation up to three. Each lease lasts 15 minutes. The object checks the
+session, installation and current account scope at delivery and expiry. A logout,
+retirement, account deletion or account reset also causes revalidation. An
+application heartbeat carries only `ping` and `pong`.
+
+After registration the server sends `{"v":1,"type":"ready"}`. The client always
+reconciles over HTTP. A newly committed budget event can send
+`{"v":1,"type":"changed","epoch":"example","through":"42"}`. Only the actual
+event insert can trigger this, including maintenance purges. Delivery is best
+effort. The normal journal, snapshot, receipt and editor checks still determine
+what to download, apply and acknowledge. Never use a hinted sequence to advance
+a local cursor. Never publish a budget ID, name, amount or ciphertext in a hint.
+
+The Rust service owns the socket, wake coalescing and retry of unclaimed offers.
+`sync_wait` is a bounded foreground wait outside the command queue. Every host
+continues its periodic and foreground HTTP recovery. Local database commits trigger
+the save timer. New work during a pass survives completion. Releasing the
+last local editor wakes the service immediately only when a download for
+that budget was deferred. Discards with no deferred work are silent.
+
+An accepted HTTP receipt can suppress the matching socket echo only if it
+covers the next contiguous sequence for the same account and catalog epoch.
+A gap still triggers reconciliation. The in-memory suppression never advances
+the stored journal cursor. A continuing foreground pass holds the listener
+lease through long HTTP requests. Stopping the host still cancels the lease.
+Mobile hosts recheck the fallback interval every 30 seconds after sign-in or
+migration while retaining the five-minute cadence for legacy clients.
+
+### Enablement and rollback
+
+Both flags default to `"0"` in `wrangler.jsonc` and `"1"` in the isolated local
+configuration. Stage the binding and class first. Verify upgrades, hibernation,
+lease renewal, receipt replay and disabled-channel recovery. For an observation
+run set `SYNC_LIVE_ENABLED=1`, `SYNC_LIVE_SHADOW=1` and `SYNC_FAST_SAVES=0`.
+The Worker sends `shadow-ready` and `shadow-changed`. These have no scheduling
+effect. The fixed log message `sync_live_shadow_sent` counts send attempts and
+cannot prove the client applied a change. Set `SYNC_LIVE_SHADOW=0` for active
+delivery. Test `SYNC_FAST_SAVES=1` separately.
+
+Optional `SYNC_LIVE_PERCENT` and `SYNC_FAST_SAVES_PERCENT` are whole percentages
+from 0 to 100. Omission selects everyone with the corresponding flag on. Invalid
+input selects nobody. Both use a stable bucket per recipient so each person's
+devices participate together. Start at 1%, compare to controls, then consider
+5%, 25% and 100%. Keep the faster group within the validated live cohort.
+
+Each local budget has its own save timer. The normal quiet interval is two
+seconds with a 15-second batching deadline. Faster saving uses 450 ms and a
+four-second deadline. Sustained batches are spaced at least four seconds
+apart after the initial burst. Automatic passes can read immediately on a
+peer notification and publish only due batches. Once a file is due, a save
+during bootstrap cannot revoke its turn. A later save also retains a wake
+in case the request was already sealed. An explicit sync can flush pending
+batches.
+
+Prepare throttling stays account-wide. Bootstrap exposes `prepareRetryAt`
+after the limit is exceeded. New writes stay queued while reads continue.
+A merge commits the new parent, saved budget and dirty flag together in
+SQLite. The ordinary sender freezes the request when it can publish.
+A pending lifecycle job can wait in SQLite too. An outstanding budget
+request cannot block verification of the existing key during backoff.
+Key setup and reset still require verification of the pending key.
+If a commit response was lost, the client can check
+`GET /installations/:id/receipt` once per 30 seconds for the same operation
+and retry window, even across restarts. The client verifies the installation,
+sequence, operation and digest before acknowledging delivery. Unlock and
+background recovery use the open store for that budget, preserving the
+active draft and revision guard. Existing clients ignore the new fields.
+
+Disable fast saves first for upload pressure. Disable live upgrades and delivery
+for connection problems. Clients learn the flags on HTTP catch-up. Retain the
+Durable Object registration, SQL journal, pending operations and receipts.
+Keep v1 migration enabled independently. Production rollout still needs
+staging evidence for real devices, connection cost and battery impact.
+
+### Budget identity and personal access
+
+| Field | Purpose |
+| --- | --- |
+| `budgetUid` | Opaque server identity, unique across accounts. A restore changes the incarnation and retains this ID. Creating a copy or re-enrolling a budget after a destructive key reset creates a new resource. |
+| `user_id` and `budgetId` | Existing personal address used for authorization, encrypted content and history. The same budgetId can exist under two owners. |
+| `incarnation`, `version` | Lifetime and order within the existing stream. |
+| Library `id` | The local file on this device, including an unpublished budget. |
+| Live recipient | The account receiving the catalog notification. |
+
+A bootstrap advertising `budgetIdentities: 1` triggers one catalog refresh for
+upgraded clients. Older events and Workers can omit `budgetUid`. Until it is
+available the client leaves the ID absent. No device invents one from the owner,
+local path or name. The [identity table](migrations/0026_budget_identity.sql)
+is the point of reference for future membership. Knowing an ID grants no access.
+
+Today, all reads and writes are still personal. Sharing will require explicit
+membership, per-budget keys, authorization at read and commit, and durable feed
+entries for authorized recipients. Subscribing a second account to an owner's
+entire channel would expose private activity.
+
+Fresh Start and Recover as a copy resolve the source owner in the transaction
+that creates the new library row. The same owner can recover a detached file
+when the library retained its origin. A foreign, private, signed-out or
+unattributed copy is marked device-only before file initialization. Future
+sign-ins cannot enroll it automatically. Explicit Add to account remains available.
+An ordinary new budget still follows the normal enrollment preference.
 
 ## Routes
 
@@ -82,6 +674,7 @@ drop tombstones/receipts, reopen legacy writes, or rewind D1 independently of R2
 | `GET /catalog/changes?after=&through=&limit=` | Immutable events through a fixed bound, `cursor`, and `hasMore`; 410 requires resnapshot and known-ID reconciliation. |
 | `POST /budgets/status` | `{ids:[...]}` (at most 100); authoritative head or null for each ID. |
 | `GET /trash?after=` | Recoverable trash, keyset pagination with `next`. |
+| `GET /budgets/:id/edits/:edit?incarnation=` | Read one accepted edit ID, version, ordinal, operation ID and digest for the active account and incarnation. |
 | `GET /budgets/:id/content?version=&incarnation=` | Exact version bytes plus `X-Sync-Payload` containing the original encrypted descriptor/AAD context. Missing referenced storage is 503, never inferred deletion. |
 | `POST /mutations/:sequence/prepare` | Complete immutable manifest; returns prepared state/digest/expiry/blobReady or terminal receipt. |
 | `PUT /mutations/:sequence/blob` | Exact sealed bytes, `X-Sync-Digest`; R2 verifies checksum while consuming a bounded known-length stream. |
@@ -133,7 +726,7 @@ current tombstone in `source:{incarnation,version,sha256}` and supplies newly
 encrypted bytes with a fresh incarnation. `source.sha256` can be null for migrated
 legacy content. Its original decrypt context is in `head.payload.context`.
 
-V2 payload context is exactly:
+The original v2 payload context is shown below. Converted budgets also include the authenticated `writer` field.
 
 ```json
 {"format":"v2","accountId":"...","keyGeneration":"0","budgetId":"...","incarnation":"...","operationId":"...","parentVersion":"0"}
@@ -159,7 +752,7 @@ never reaches the server. The server keeps the sealed key for five minutes and h
 `/recovery` holds at most one recovery copy per account: the key sealed with
 `Argon2id(replacement code, its own salt)`, for someone who lost their recovery code or passphrase
 but still has a device that syncs. `keySetup` and `keyReset` clear it, and a reset also deletes
-the account's pairing messages, as does a protocol-1 reset (`PUT /api/v1/sync/key`).
+the account's pairing messages, including during a reset before import.
 
 None of what the server holds for this opens a budget: `salt`, `check`, the recovery copy and a
 pairing message all need a secret the server never sees. The design, the engine's calls and the
@@ -183,8 +776,9 @@ or without a subscription the budgets stay active and upload when they can. A re
 was lost ends the same way, whether a retry of `sync_reset` or the next sync completes it,
 because the note is written where the receipt is applied.
 
-Two kinds of budget are left out and kept as copies to recover, as before: one with a conflict
-waiting for review, and one holding a draft that was never saved. The pass that enrolls the
+Budgets with unsaved drafts, protected files, or unresolved state from a
+pre-upgrade client stay as recoverable copies. An automatically merged
+budget re-enrolls normally. The pass that enrolls the
 others leaves these as they are, and the pass after it keeps them as copies. Keeping a budget
 closes it if it is open, and the pass inside `sync_reset` reports to no one, so that is left to a
 pass whose report the app acts on. A budget that isn't downloaded to that device has nothing
@@ -241,44 +835,71 @@ state beneath `.wrangler/sync-v2-qa/`. No production data or endpoints are used.
 ```text
 npm run check
 node scripts/sync-v2-protocol.mjs
+node scripts/sync-v2-checks.mjs --only FIELD-MERGE
+node scripts/sync-v2-checks.mjs --only FIELD-UPGRADE --old <path-to-pre-field-sync_qa>
 node scripts/sync-v2-instances.mjs
+node scripts/sync-v2-instances.mjs --preflight
+node scripts/sync-v2-instances.mjs --preflight --live-off
+node scripts/sync-v2-instances.mjs --live
+node scripts/sync-v2-instances.mjs --live --latency-samples 20
+node scripts/sync-v2-instances.mjs --shadow
+node scripts/sync-v2-instances.mjs --live-off
 node scripts/sync-v2-instances.mjs --rounds 300
 node scripts/sync-v2-instances.mjs --rounds 300 --large-transactions 50000
 node scripts/sync-v2-instances.mjs --legacy
 node scripts/sync-v2-approval.mjs
 ```
 
+The live suite uses the native scheduling contract after setup. It waits for
+the service to request a pass, applies edits through the normal local API and
+checks both peers without a polling helper. The optional timing run records
+`latency.json` in the synthetic trace directory. Results measure from a saved
+edit to observation in both peer stores on loopback. They exclude rendering,
+mobile radio latency and WAN throughput.
+The two repair modes run the local Worker with normal save timing. They require
+the receivers to stay idle until the harness exercises the host's 30-second HTTP
+timer, then verify identical budgets. A separate desktop test drives the actual
+React timer with a fake clock.
+
 The instance suite needs the current
 `crates/target/debug/examples/sync_qa` (`sync_qa.exe` on Windows) built from the Rust workspace. It runs
 three separate processes/data folders behind fault proxies. Default stress is
 210 edits; `--rounds 300` performs 900 edits. It checks full budget equality,
-individual transaction preservation, editor recovery, explicit money conflicts,
-stale choices, restart after lost commit response, save during a paused commit,
+individual transaction preservation, editor recovery, automatic resolution of
+competing edits, backup contents, restart after lost commit response, save during a paused commit,
 late old-incarnation upload, eviction, deletion/restore, 5000 transactions, and
 empty-library restart. It also tests locked receipt recovery, expired entitlement,
 key reset during upload, a key reset on the device that asked for it (its budgets back in sync
 when `sync_reset` answers, other devices receiving them and keeping their own copies to recover,
-a lost answer completed by a retry and by the next sync, and a budget with a conflict or a draft
-kept as a copy), offline deletion undo, concurrent restores and deletion
-CAS rejection followed by explicit review, private creation, account switching and durable
-rate-limit recovery. It also checks displayed-review replacement by background sync,
+a lost answer completed by a retry and by the next sync, and a draft
+kept as a copy), offline deletion undo, concurrent restores and automatic
+cancellation of stale deletes, private creation, account switching and durable
+rate-limit recovery. It also checks independent edits alongside competing card links,
 a data folder restored from a backup (new identity, both runs' edits kept), a restore held back
 by the server and asked for again, an editor checkpoint left by a process that has restarted,
 unrelated downloads during blocked publication, safe cancellation of malformed candidates,
 unreadable-cache isolation, and downloading without changing the selected budget.
+The suite also interrupts a content read across restart, exercises offline
+restores across two deletions, follows a restore after eviction and checks
+paused publication, receipt recovery and resumption with three clients.
 `--large-transactions` changes the default 5,000-row large-budget
 case. The rate-limit test advances only its disposable database window; production
-limits remain unchanged. `--legacy` exercises real native v1 encryption and ancestry migration,
-including old email-only session backfill, a Worker without v2 routes, v1 syncing with
-no open budget, a device that moves only after another has rewritten the migrated head (its
+limits remain unchanged. `--legacy` exercises real native v1 encryption and ancestry migration.
+What protocol-1 apps left on the server and on each device comes from a writer built only for tests
+(`cloud::legacy`, reached through `sync_qa`'s `qa_legacy_setup`, `qa_legacy_publish` and
+`qa_legacy_download`), since the apps no longer sync there. It covers old email-only session
+backfill, a Worker without v2 routes and one with the flag off (nothing syncs or registers, and the
+sync says why), a budget published at two revisions, a device that moves only after another has rewritten the migrated head (its
 copy links and both devices' edits are kept), and a stale legacy device returning after restore
 (its copy stays local and its row says so). It also checks the move
 offer (`upgradeAvailable`, none while activation is refused), a locked device refused without
 the passphrase, a move with only the saved v1 key, one with the passphrase, and a device unlocked
 on v1 adopting its saved key after the account moved elsewhere, and a passphrase reset on an
-account still on protocol 1 while activation is on. Scheduler wakes are driven through `sync_now`; this
+account still on protocol 1, refused while activation is off and moving the account at once while
+it is on. Scheduler wakes are driven through `sync_now`; this
 does not substitute for desktop/mobile background-lifecycle testing. Each run
-saves an inspectable trace under `crates/target/sync-v2-instances/`.
+saves a device trace under `crates/target/sync-v2-instances/`. To also retain
+the disposable Worker state set `KEEP_SYNC_QA=1`.
 
 `sync-v2-approval.mjs` runs device approval and the recovery code through the same real
 processes, each account on its own devices: a first setup that makes a recovery code and keeps it
@@ -289,5 +910,6 @@ replacement code that changes neither the key nor any head; a reset that retires
 recovery copy and a waiting approval; a device that can't unlock resetting, with its budgets back
 in sync when the reset answers; a setup whose answer is lost and still ends with its code
 shown; an account with a passphrase that keeps it and gains approval and a recovery code; and
-protocol 1, including an approval that moves the account to protocol 2. It does not cover a
+protocol 1: nothing unlocks or changes while activation is off, and an approval moves the account
+to protocol 2 once it's on. It does not cover a
 camera, which only a device has.

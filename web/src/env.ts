@@ -32,6 +32,14 @@ export interface Env {
   /** "1" in local development: sign-in responses include the code, and emails are only logged. */
   DEV_LOGIN_CODES?: string;
   /** Enables first-time sync v2 setup/migration only. Absent in production until approved. */
+  SYNC_LIVE?: DurableObjectNamespace;
+  SYNC_LIVE_ENABLED?: string;
+  SYNC_ACTIONS_ENABLED?: string;
+  SYNC_EFFECTS_ENABLED?: string;
+  SYNC_LIVE_PERCENT?: string;
+  SYNC_LIVE_SHADOW?: string;
+  SYNC_FAST_SAVES?: string;
+  SYNC_FAST_SAVES_PERCENT?: string;
   SYNC_V2_ENABLED?: string;
   /** Emergency compatible rollback: retain v2 reads/receipts/deletion while pausing publication. */
   SYNC_V2_PUBLICATION_PAUSED?: string;

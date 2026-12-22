@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { signWebhook, verifyWebhook } from "../src/billing/polar";
-import { app } from "../src/index";
+import { app } from "./legacy-worker";
 import { compareVersions } from "../src/releases";
 import { utf8 } from "../src/util";
 import { testEnv, type TestEnv } from "./fakes";

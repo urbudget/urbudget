@@ -1,94 +1,28 @@
 // Requests: features people asked for and problems they (or we) found, each with who asked, for
 // the admin page's Requests tab, under /api/v1/admin/requests. scripts/requests.mjs (`npm run
-// requests`) changes the same tables from a terminal, for Claude and other tools; keep the two
-// agreeing on the rules below. Nothing here is linked to an account. A requester's email is only
-// for telling them it shipped, and the admin log names ids, never their words or address.
+// requests`) changes the same tables from a terminal; the rules both follow are in
+// request-rules.mjs. Nothing here is linked to an account. A requester's email is only for telling
+// them it shipped, and the admin log names ids, never their words or address.
 import { Hono, type Context } from "hono";
 import type { AppEnv } from "./env";
 import { ApiError, jsonBody, now } from "./util";
+import { RuleError, VIEWS, askFields, changeDetail, listQuery, newRequest, parseId, requestChanges } from "./request-rules.mjs";
 
-export const KINDS = ["feature", "problem"] as const;
-export const STATUSES = ["new", "planned", "building", "shipped", "declined"] as const;
-export const PLATFORMS = ["desktop", "android", "ios", "web"] as const;
-export const SOURCES = ["email", "app_store", "google_play", "us", "other"] as const;
-/** What each list on the tab shows. "Open" is everything not yet shipped or declined. */
-const VIEWS: Record<string, readonly string[]> = {
-  open: ["new", "planned", "building"],
-  shipped: ["shipped"],
-  declined: ["declined"],
-  all: STATUSES,
-};
-
-type Body = Record<string, unknown>;
-
-/** A trimmed string field, or undefined when the body leaves it out. */
-function text(body: Body, name: string, label: string, max: number, required = false): string | undefined {
-  const value = body[name];
-  if (value === undefined || value === null) {
-    if (required) throw new ApiError(400, `missing_${name}`, `Give the ${label}.`);
-    return undefined;
+/** The rules' answer, with a broken rule as a 400 the admin page shows. */
+function check<T>(read: () => T): T {
+  try {
+    return read();
+  } catch (error) {
+    if (error instanceof RuleError) throw new ApiError(400, error.code, error.message);
+    throw error;
   }
-  if (typeof value !== "string") throw new ApiError(400, `invalid_${name}`, `The ${label} must be text.`);
-  const trimmed = value.trim();
-  if (required && !trimmed) throw new ApiError(400, `missing_${name}`, `Give the ${label}.`);
-  if (trimmed.length > max) throw new ApiError(400, `invalid_${name}`, `Keep the ${label} under ${max} characters.`);
-  return trimmed;
-}
-
-function choice<T extends string>(body: Body, name: string, label: string, options: readonly T[]): T | undefined {
-  const value = body[name];
-  if (value === undefined || value === null) return undefined;
-  if (typeof value !== "string" || !options.includes(value as T))
-    throw new ApiError(400, `invalid_${name}`, `The ${label} must be one of: ${options.join(", ")}.`);
-  return value as T;
-}
-
-/** "ios,android" or ["ios", "android"] as "android,ios": known platforms only, in a fixed order. */
-export function platformList(value: unknown): string | undefined {
-  if (value === undefined || value === null) return undefined;
-  const parts = Array.isArray(value) ? value : typeof value === "string" ? value.split(",") : null;
-  if (!parts || parts.some((p) => typeof p !== "string"))
-    throw new ApiError(400, "invalid_platforms", `Platforms must be some of: ${PLATFORMS.join(", ")}.`);
-  const chosen = new Set((parts as string[]).map((p) => p.trim().toLowerCase()).filter(Boolean));
-  for (const p of chosen)
-    if (!PLATFORMS.includes(p as (typeof PLATFORMS)[number]))
-      throw new ApiError(400, "invalid_platforms", `Platforms must be some of: ${PLATFORMS.join(", ")}.`);
-  return PLATFORMS.filter((p) => chosen.has(p)).join(",");
 }
 
 /** A request id or ask id from the path. */
 function idParam(value: string, what: string) {
-  const id = Number(value);
-  if (!/^\d{1,12}$/.test(value) || !Number.isSafeInteger(id) || id < 1)
-    throw new ApiError(404, "not_found", `There's no such ${what}.`);
+  const id = parseId(value);
+  if (id === null) throw new ApiError(404, "not_found", `There's no such ${what}.`);
   return id;
-}
-
-/** Who asked, from a body: where it came from, their name and email, the app they had, their words. */
-function askFields(body: Body) {
-  const source = choice(body, "source", "source", SOURCES);
-  if (!source) throw new ApiError(400, "missing_source", `Say where the ask came from: ${SOURCES.join(", ")}.`);
-  const contact = text(body, "contact", "email address", 320) ?? "";
-  if (contact && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact))
-    throw new ApiError(400, "invalid_contact", "That email address doesn't look right.");
-  const askedAt = text(body, "askedAt", "date asked", 40);
-  let at = now();
-  if (askedAt) {
-    // A day (read as UTC midnight) or an exact time. A day that's already today east of UTC is
-    // still ahead of UTC, so allow 14 hours, and keep nothing later than now.
-    const parsed = Date.parse(askedAt);
-    if (Number.isNaN(parsed) || parsed > Date.now() + 14 * 3600_000)
-      throw new ApiError(400, "invalid_askedAt", "The date asked must be a past date, such as 2026-12-06.");
-    at = new Date(Math.min(parsed, Date.now())).toISOString();
-  }
-  return {
-    source,
-    name: text(body, "name", "name", 200) ?? "",
-    contact: contact.toLowerCase(),
-    appVersion: text(body, "appVersion", "app version", 100) ?? "",
-    words: text(body, "words", "words", 4000) ?? "",
-    askedAt: at,
-  };
 }
 
 const log = (c: Context<AppEnv>, action: string, detail: string) =>
@@ -112,20 +46,13 @@ async function find(db: D1Database, id: number) {
 export const requests = new Hono<AppEnv>();
 
 /**
- * The list: `view` open (the default), shipped, declined or all; `kind` feature or problem; `q`
- * matches titles, details and what people wrote. Open requests come most-asked first, the rest
- * latest first. `untold` counts people with an email who haven't been told it shipped.
+ * The list, chosen and ordered as listQuery says. `untold` counts people with an email who
+ * haven't been told it shipped.
  */
 requests.get("/", async (c) => {
-  const view = c.req.query("view") || "open";
-  const statuses = VIEWS[view];
-  if (!statuses) throw new ApiError(400, "invalid_view", `The view must be one of: ${Object.keys(VIEWS).join(", ")}.`);
-  const kind = c.req.query("kind") || "";
-  if (kind && !KINDS.includes(kind as (typeof KINDS)[number]))
-    throw new ApiError(400, "invalid_kind", `The kind must be one of: ${KINDS.join(", ")}.`);
-  const q = (c.req.query("q") || "").trim().slice(0, 100);
-  const like = `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
-  const order = view === "open" ? "asks DESC, COALESCE(lastAskedAt, r.created_at) DESC, r.id DESC" : "r.updated_at DESC, r.id DESC";
+  const { statuses, kind, q, like, order } = check(() =>
+    listQuery({ view: c.req.query("view"), kind: c.req.query("kind"), q: c.req.query("q") }),
+  );
   const [list, counts, untold] = await c.env.DB.batch([
     c.env.DB.prepare(
       `SELECT r.id, r.kind, r.title, r.platforms, r.status, r.shipped_in AS shippedIn,
@@ -148,10 +75,10 @@ requests.get("/", async (c) => {
     ),
   ]);
   const byStatus = Object.fromEntries((counts.results as { status: string; n: number }[]).map((r) => [r.status, r.n]));
-  const count = (view: string) => VIEWS[view].reduce((n, s) => n + (byStatus[s] ?? 0), 0);
+  const count = (view: keyof typeof VIEWS) => VIEWS[view].reduce((n, s) => n + (byStatus[s] ?? 0), 0);
   return c.json({
     requests: list.results,
-    counts: Object.fromEntries(Object.keys(VIEWS).map((v) => [v, count(v)])),
+    counts: Object.fromEntries((Object.keys(VIEWS) as (keyof typeof VIEWS)[]).map((v) => [v, count(v)])),
     // People waiting to hear that what they asked for shipped.
     toTell: (untold.results[0] as { n: number } | undefined)?.n ?? 0,
   });
@@ -173,15 +100,11 @@ requests.get("/:id", async (c) => {
 /** A new request: a title at least; `ask` adds who asked for it in the same step. */
 requests.post("/", async (c) => {
   const body = await jsonBody(c.req.raw);
-  const title = text(body, "title", "title", 200, true)!;
-  const kind = choice(body, "kind", "kind", KINDS) ?? "feature";
-  const status = choice(body, "status", "status", STATUSES) ?? "new";
-  const details = text(body, "details", "details", 4000) ?? "";
-  const platforms = platformList(body.platforms) ?? "";
+  const { title, kind, status, details, platforms } = check(() => newRequest(body));
   const ask = body.ask === undefined || body.ask === null ? null : body.ask;
   if (ask !== null && (typeof ask !== "object" || Array.isArray(ask)))
     throw new ApiError(400, "invalid_ask", "Who asked must be an object.");
-  const asked = ask ? askFields(ask as Body) : null;
+  const asked = ask ? check(() => askFields(ask as Record<string, unknown>)) : null;
   const at = now();
   const created = await c.env.DB.prepare(
     `INSERT INTO requests (kind, title, details, platforms, status, created_at, updated_at)
@@ -209,31 +132,15 @@ requests.patch("/:id", async (c) => {
   const id = idParam(c.req.param("id"), "request");
   const current = await find(c.env.DB, id);
   const body = await jsonBody(c.req.raw);
-  let changes: [string, string][] = [];
-  const title = text(body, "title", "title", 200);
-  if (title !== undefined) {
-    if (!title) throw new ApiError(400, "missing_title", "Give the title.");
-    changes.push(["title", title]);
-  }
-  const kind = choice(body, "kind", "kind", KINDS);
-  if (kind) changes.push(["kind", kind]);
-  const details = text(body, "details", "details", 4000);
-  if (details !== undefined) changes.push(["details", details]);
-  const platforms = platformList(body.platforms);
-  if (platforms !== undefined) changes.push(["platforms", platforms]);
-  const status = choice(body, "status", "status", STATUSES);
-  if (status) changes.push(["status", status]);
-  const shippedIn = text(body, "shippedIn", "release", 200);
-  if (shippedIn !== undefined) changes.push(["shipped_in", shippedIn]);
-  if (!changes.length) throw new ApiError(400, "nothing_to_change", "Nothing to change.");
   // The admin page sends every field; only what differs is changed, and logged.
-  changes = changes.filter(([column, value]) => current[column === "shipped_in" ? "shippedIn" : column] !== value);
+  const changes = check(() => requestChanges(body)).filter(
+    ([column, value]) => current[column === "shipped_in" ? "shippedIn" : column] !== value,
+  );
   if (!changes.length) return c.json({ request: current });
   const set = changes.map(([column], i) => `${column} = ?${i + 3}`).join(", ");
   await c.env.DB.batch([
     c.env.DB.prepare(`UPDATE requests SET updated_at = ?2, ${set} WHERE id = ?1`).bind(id, now(), ...changes.map(([, v]) => v)),
-    // Which fields, and the status, which says nothing about anyone.
-    log(c, "update_request", `#${id}: ${changes.map(([column, v]) => (column === "status" ? `status ${v}` : column)).join(", ")}`),
+    log(c, "update_request", changeDetail(id, changes)),
   ]);
   return c.json({ request: await find(c.env.DB, id) });
 });
@@ -253,7 +160,8 @@ requests.delete("/:id", async (c) => {
 requests.post("/:id/asks", async (c) => {
   const id = idParam(c.req.param("id"), "request");
   await find(c.env.DB, id);
-  const asked = askFields(await jsonBody(c.req.raw));
+  const body = await jsonBody(c.req.raw);
+  const asked = check(() => askFields(body));
   const [inserted] = await c.env.DB.batch([
     c.env.DB.prepare(
       `INSERT INTO request_asks (request_id, asked_at, source, name, contact, app_version, words)

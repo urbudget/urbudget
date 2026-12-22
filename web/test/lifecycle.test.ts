@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 // Regression coverage for concurrent billing, authentication and encrypted sync.
 // All state is synthetic in-memory SQLite/R2; all external fetches are mocked.
-import { app } from "../src/index";
+import { app } from "./legacy-worker";
 import { signWebhook } from "../src/billing/polar";
 import { testEnv } from "./fakes";
 import { cleanupSyncObjects } from "../src/sync";

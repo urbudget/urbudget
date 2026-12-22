@@ -232,12 +232,11 @@ To watch the app update itself from this server, see [desktop/README.md › Tryi
 
 Tests: `npm run check` (types and the API tests, on an in-memory D1 and R2).
 
-Sync between two installs, end to end against this server: with `npm run dev` running,
-`cargo run -p urbudget-services --example sync_qa` (from `crates/`) signs two devices in to a new
-account, starts its sync plan with `dev-webhook.mjs`, and runs them through edits apart and together,
-conflicts, offline edits, races, schedules, a new passphrase, removing and re-adding a budget,
-signing out, a 5,000-transaction budget and a random run that must end with both the same.
-`-- stress 1500` runs only the random run, longer; other names run only those scenarios.
+Sync between installs, end to end: build `cargo build -p urbudget-services --example sync_qa`
+(from `crates/`), then run the scripts in `scripts/sync-v2-*.mjs`. Each starts its own local Worker
+and drives several `sync_qa device` processes, each with its own data folder, through edits apart
+and together, offline edits, races, resets, the move from the first sync protocol and more;
+[SYNC_V2.md](SYNC_V2.md#ordered-edit-regression-tests) lists the runs.
 
 ## Going live
 

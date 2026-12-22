@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
-import { app } from "../src/index";
+import { app } from "./legacy-worker";
 import { createSession } from "../src/auth";
 import { refreshGooglePurchases, verifyGooglePurchase } from "../src/billing/google";
 import { base64url, sha256 } from "../src/util";

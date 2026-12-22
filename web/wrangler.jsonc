@@ -3,6 +3,8 @@
   // Deployment steps are in README.md.
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "urbudget",
+  "durable_objects": { "bindings": [{ "name": "SYNC_LIVE", "class_name": "SyncLive" }] },
+  "migrations": [{ "tag": "sync-live-v1", "new_sqlite_classes": ["SyncLive"] }],
   "main": "src/index.ts",
   "compatibility_date": "2026-09-15",
   "assets": {
@@ -50,7 +52,9 @@
     // Sync v2 (SYNC_V2.md): a v2 app that sets or enters an account's sync passphrase moves the
     // account to v2. "0" (or removing it) stops further moves; accounts already on v2 stay there.
     // SYNC_V2_PUBLICATION_PAUSED: "1" pauses new uploads and key changes during an incident.
-    "SYNC_V2_ENABLED": "1"
+    // SYNC_EFFECTS_ENABLED: "1" lets an updated app move each budget to the new format when it
+    // first saves to it. Released apps keep syncing every budget that hasn't moved.
+    "SYNC_LIVE_ENABLED": "0", "SYNC_FAST_SAVES": "0", "SYNC_V2_ENABLED": "1", "SYNC_EFFECTS_ENABLED": "1"
   }
   // Secrets (npx wrangler secret put NAME, or wrangler secret bulk):
   //   POLAR_ACCESS_TOKEN      Polar organization access token
