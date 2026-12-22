@@ -95,7 +95,7 @@ export async function sharingChecks(kit) {
   if (only === "near-limit checkpoint") {
     const owner = account("checkpoint_owner", true);
     check("near-limit checkpoint survives a lost blob response and restart", async () => {
-      const a = await join(owner, "checkpoint-writer");
+      const a = await join(owner, "checkpoint-writer", { program: process.env.SYNC_QA_CREATE });
       const image = initial();
       const expected = createHash("sha256");
       for (let n = 0; n < 16850; n++) {
@@ -108,6 +108,13 @@ export async function sharingChecks(kit) {
       image.transactions.length = 0;
       a.fault.dropBlob = true;
       const start = performance.now();
+      // Also exercise a writable upgrade on the original empty delivery
+      // queues, before this version freezes its first large upload.
+      if (process.env.SYNC_QA_CREATE) {
+        await a.halt();
+        a.start(binary);
+        await a.call("sync_unlock", { secret });
+      }
       await wake(a);
       const attempts = a.fault.requests.filter(r => r.path.endsWith("/blob"));
       assert.equal(attempts.length, 1);
@@ -119,7 +126,7 @@ export async function sharingChecks(kit) {
       // Change engines on the very same directory while both records are
       // pending. A second reader alone only exercises wire compatibility.
       await a.halt();
-      a.start(process.env.SYNC_QA_RESUME);
+      a.start(process.env.SYNC_QA_RESUME || binary);
       await a.call("sync_unlock", { secret });
       await settled(a);
       const saved = await only1(a);

@@ -3368,6 +3368,7 @@ async fn run_inner(
             }
         }
     }
+    drop(pending);
     let repaired = match deliver(&transport, db, library, &account).await {
         Ok(receipt) => receipt,
         Err(error) if installation_replaced(&error) => return Err(error),

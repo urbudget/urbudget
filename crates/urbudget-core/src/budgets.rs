@@ -1964,7 +1964,7 @@ impl Budgets {
    CREATE TABLE IF NOT EXISTS account_catalog(account_id TEXT NOT NULL,remote_id TEXT NOT NULL,data TEXT NOT NULL CHECK(json_valid(data)),PRIMARY KEY(account_id,remote_id));
    CREATE TABLE IF NOT EXISTS account_sync(account_id TEXT PRIMARY KEY,installation_id TEXT NOT NULL,next_sequence TEXT NOT NULL DEFAULT '1',data TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(data)));
    CREATE TABLE IF NOT EXISTS lifecycle_jobs(operation_id TEXT PRIMARY KEY,local_budget_id TEXT,kind TEXT NOT NULL,state TEXT NOT NULL,data TEXT NOT NULL CHECK(json_valid(data)));
-   CREATE TABLE IF NOT EXISTS delivery_slot(account_id TEXT PRIMARY KEY,data TEXT NOT NULL CHECK(json_valid(data)));
+   CREATE TABLE IF NOT EXISTS delivery_slot(account_id TEXT PRIMARY KEY,data TEXT NOT NULL CHECK(json_valid(rtrim(data))));
    CREATE TABLE IF NOT EXISTS delivery_completed(account_id TEXT NOT NULL,sequence TEXT NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(account_id,sequence));
    CREATE TABLE IF NOT EXISTS sync_hints(local_budget_id TEXT PRIMARY KEY,data TEXT NOT NULL CHECK(json_valid(data)));
    CREATE TABLE IF NOT EXISTS device_only(local_budget_id TEXT PRIMARY KEY);
@@ -3363,11 +3363,7 @@ impl Budgets {
         Ok(())
     }
     pub fn pending_delivery(&self, account: &str) -> Result<Option<DeliverySlot>> {
-        read_json(
-            &self.connection,
-            "SELECT data FROM delivery_slot WHERE account_id=?1",
-            account,
-        )
+        crate::sync_storage::frozen::slot(&self.connection, account)
     }
     pub fn prepare_delivery(
         &mut self,
@@ -3384,11 +3380,7 @@ impl Budgets {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(error)?;
-        if let Some(saved) = read_json::<DeliverySlot>(
-            &tx,
-            "SELECT data FROM delivery_slot WHERE account_id=?1",
-            account,
-        )? {
+        if let Some(saved) = crate::sync_storage::frozen::slot(&tx, account)? {
             return if saved.operation_id == op
                 && saved.local_budget_id.as_deref() == local
                 && saved.manifest == *manifest
@@ -3410,12 +3402,8 @@ impl Budgets {
             let path = folder_path(&self.data_dir, &folder)?.join("budget.sqlite3");
             let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
                 .map_err(error)?;
-            let intent = read_json::<crate::sync_storage::UploadIntent>(
-                &db,
-                "SELECT data FROM sync_upload_v2 WHERE operation_id=?1 AND state='prepared'",
-                op,
-            )?
-            .ok_or("Persist the budget upload intent before allocating account delivery.")?;
+            let intent = crate::sync_storage::frozen::prepared(&db, Some(op))?
+                .ok_or("Persist the budget upload intent before allocating account delivery.")?;
             if intent.identity.account_id != account
                 || intent.manifest != *manifest
                 || intent.payload != payload
@@ -3473,12 +3461,8 @@ impl Budgets {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(error)?;
-        let mut slot = read_json::<DeliverySlot>(
-            &tx,
-            "SELECT data FROM delivery_slot WHERE account_id=?1",
-            account,
-        )?
-        .ok_or("Missing delivery slot; preserve the outcome for recovery.")?;
+        let mut slot = crate::sync_storage::frozen::slot(&tx, account)?
+            .ok_or("Missing delivery slot; preserve the outcome for recovery.")?;
         if slot.sequence != sequence || slot.digest != digest {
             return Err("Receipt identity does not match delivery.".into());
         }
@@ -3501,11 +3485,7 @@ impl Budgets {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(error)?;
-        let stored = read_json::<DeliverySlot>(
-            &tx,
-            "SELECT data FROM delivery_slot WHERE account_id=?1",
-            account,
-        )?;
+        let stored = crate::sync_storage::frozen::slot(&tx, account)?;
         if stored.as_ref() != Some(abandoned) {
             return Err("Delivery changed while its installation was being replaced.".into());
         }
@@ -3594,14 +3574,7 @@ impl Budgets {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(error)?;
-        if read_json::<DeliverySlot>(
-            &tx,
-            "SELECT data FROM delivery_slot WHERE account_id=?1",
-            account,
-        )?
-        .as_ref()
-            != Some(&slot)
-        {
+        if crate::sync_storage::frozen::slot(&tx, account)?.as_ref() != Some(&slot) {
             return Err("Delivery changed during completion.".into());
         }
         if tx
