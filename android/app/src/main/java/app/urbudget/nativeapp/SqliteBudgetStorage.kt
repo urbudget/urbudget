@@ -25,6 +25,24 @@ class SqliteBudgetStorage(private val context: Context) : BudgetStorage {
         snapshot.optJSONObject("budget")?.takeUnless { isNew }?.let(StoredBudget::Parsed) ?: StoredBudget.Empty
     }
 
+    override fun openAfterSync(base: JSONObject, from: String, to: String): StoredBudget {
+        if (!hasSnapshot || isNew || token != from) return open()
+        val reply = NativeServices.call("load_budget", JSONObject().put("light", true).put("sinceToken", from)) as JSONObject
+        // An older host ignores sinceToken. A newer one also sends a snapshot across gaps.
+        if (!reply.has("editResult") && reply.has("budget")) {
+            update(reply)
+            return reply.optJSONObject("budget")?.takeUnless { isNew }?.let(StoredBudget::Parsed) ?: StoredBudget.Empty
+        }
+        val change = BudgetEdit.receive(reply, from, to)
+        if (change == null || reply.optString("databasePath") != identity) {
+            invalidate()
+            return open()
+        }
+        val next = change.applyTo(base)
+        update(reply)
+        return StoredBudget.Parsed(next)
+    }
+
     /** The light copy: what the app keeps of a budget. The rest stays in the store, and `complete` reads it. */
     private fun loadLight() = NativeServices.call("load_budget", JSONObject().put("light", true)) as JSONObject
 

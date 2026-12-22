@@ -30,6 +30,55 @@ const saved = <T extends object>(reply: T) => {
   return reply as Exclude<T, { review: unknown }>;
 };
 
+it("replays a receive on its saved revision and retains unchanged row identity", async () => {
+  const { api } = await import("./bridge");
+  const { budget: base } = await api.load();
+  const row = { id: "t", payee: "Changed" };
+  const patch = { transactions: { upsert: [row], delete: [] } };
+  invoke.mockResolvedValueOnce({ ...edited(patch, "a:2:1"), editResult: { version: 1, kind: "patch", baseToken: "a:1:1" } });
+  const result = await api.load({ from: "a:1:1", to: "a:2:1", base });
+  expect(invoke).toHaveBeenLastCalledWith("load_budget", expect.objectContaining({ sinceToken: "a:1:1", light: true }));
+  expect(result.budget?.transactions).toEqual([row]);
+  expect(result.budget?.accounts).toBe(base!.accounts);
+  expect(base!.transactions).toEqual([]);
+  // A delayed notification about an earlier transition no longer has this base.
+  await api.load({ from: "a:1:1", to: "a:2:1", base });
+  expect(invoke.mock.calls.at(-1)![1]).not.toHaveProperty("sinceToken");
+});
+
+it.each([
+  ["a:0:1", "a:2:1", 1], ["a:1:1", "a:3:1", 1], ["a:1:1", "a:2:1", 2],
+])("reloads after an incompatible receive envelope %s %s v%s", async (baseToken, token, version) => {
+  const { api } = await import("./bridge");
+  const { budget: base } = await api.load();
+  const patch = { transactions: { delete: ["gone"], upsert: [] } };
+  invoke.mockResolvedValueOnce({ ...edited(patch, String(token)), editResult: { version, kind: "patch", baseToken } });
+  const result = await api.load({ from: "a:1:1", to: "a:2:1", base });
+  expect(result.budget).toBe(budget);
+  expect(invoke).toHaveBeenCalledTimes(3);
+  expect(invoke.mock.calls.at(-1)![1]).not.toHaveProperty("sinceToken");
+});
+
+it("falls back on an incomplete transaction patch or a budget change", async () => {
+  const { api } = await import("./bridge");
+  const { budget: base } = await api.load();
+  invoke.mockResolvedValueOnce({ ...edited({ transactions: { delete: [] } }, "a:2:1"),
+    editResult: { version: 1, kind: "patch", baseToken: "a:1:1" } });
+  expect((await api.load({ from: "a:1:1", to: "a:2:1", base })).budget).toBe(budget);
+  expect(invoke).toHaveBeenCalledTimes(3);
+  await api.load({ from: "a:1:1", to: "b:2:1", base });
+  expect(invoke.mock.calls.at(-1)![1]).not.toHaveProperty("sinceToken");
+});
+
+it("accepts a full snapshot from an older host in one call", async () => {
+  const { api } = await import("./bridge");
+  const { budget: base } = await api.load();
+  const newer = { ...budget, name: "Newer" };
+  invoke.mockResolvedValueOnce({ token: "a:2:1", budget: newer });
+  expect((await api.load({ from: "a:1:1", to: "a:2:1", base })).budget).toBe(newer);
+  expect(invoke).toHaveBeenCalledTimes(2);
+});
+
 it("installs the current snapshot when an interrupted edit was already committed", async () => {
   const { api } = await import("./bridge");
   await api.load();

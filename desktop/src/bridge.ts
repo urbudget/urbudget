@@ -189,8 +189,46 @@ const calculationDay = (options: CalculationOptions) =>
 /** An export, once the person has said yes to real figures while amounts are hidden; null (a cancel) if not. */
 const asked = (run: () => Promise<string | null>) => confirmRealValues("export").then((go) => (go ? run() : null));
 
+type RefreshReply = OpenSnapshot | (Omit<OpenSnapshot, "budget"> & EditReply & {
+  editResult: NonNullable<EditReply["editResult"]>;
+});
+
+// Only the native transaction-only receive path opts in. A mismatched host
+// or interrupted transition falls back to an ordinary open.
+function receivedSnapshot(base: Budget, from: string, to: string, reply: RefreshReply): OpenSnapshot | null {
+  if (!("editResult" in reply)) return reply.budget === undefined ? null : reply;
+  const rows = reply.patch?.transactions;
+  if (reply.editResult?.kind !== "patch" || reply.token !== to || !rows || rows.order !== undefined
+    || Object.keys(reply.patch!).length !== 1 || !Array.isArray(rows.delete) || !Array.isArray(rows.upsert)
+    || !rows.delete.every(id => typeof id === "string") || !rows.upsert.every(row => typeof row?.id === "string")) return null;
+  const change = decodeEdit(base, reply, from);
+  return change && { ...reply, budget: change.budget };
+}
+
 export const api = {
-  load: () => reset<OpenSnapshot>("load_budget", loadArgs(), (s) => s.budget, true),
+  load: (revision?: { from: string; to: string; base: Budget | null }) =>
+    queue(async (): Promise<OpenSnapshot> => {
+      try {
+        // Resolve the base inside the queue. A switch or another edit might have
+        // completed since the caller observed the change.
+        const base = revision?.base;
+        if (revision && base && base === synced && revision.from && revision.from !== revision.to
+          && revision.from.split(":")[0] === revision.to.split(":")[0]) {
+          const reply = await engineCall<RefreshReply>("load_budget", { ...loadArgs(), sinceToken: revision.from });
+          const snapshot = receivedSnapshot(base, revision.from, revision.to, reply);
+          if (snapshot) {
+            synced = snapshot.budget;
+            return snapshot;
+          }
+        }
+        const snapshot = await engineCall<OpenSnapshot>("load_budget", loadArgs());
+        synced = snapshot.budget;
+        return snapshot;
+      } catch (e) {
+        synced = null;
+        throw e;
+      }
+    }),
   /** Saves `steps` on `base` as one edit with one Undo (edit_history.rs). `approval` is the key of the
    * review the person saw (EditReview.tsx), for an edit that needs one. Not `undoable`: setup
    * nobody made by hand, with no Undo, and the history starts again after it. */

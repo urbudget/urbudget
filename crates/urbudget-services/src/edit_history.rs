@@ -99,6 +99,20 @@ impl Histories {
         self.snapshot_of(&mut *db.store()?, light)
     }
 
+    /// A light window may already have exactly the revision the last receive replaced.
+    pub fn refresh(&self, db: &Database, from: &str) -> Result<Value, String> {
+        if !db.is_open() { return Ok(crate::library_api::empty_snapshot()); }
+        let mut store = db.store()?;
+        if let Some((status, patch)) = store.received_window_patch(from)? {
+            let (undo, redo) = self.available(store.id(), &status.token);
+            let mut reply = ack(&status, undo, redo);
+            reply["patch"] = value(patch)?;
+            reply["editResult"] = json!({"version":1,"kind":"patch","baseToken":from});
+            return Ok(reply);
+        }
+        self.snapshot_of(&mut store, true)
+    }
+
     fn snapshot_of(&self, store: &mut Store, light: bool) -> Result<Value, String> {
         let mut snapshot = if light { store.load_light()? } else { store.load()? };
         // for_window, because `opened` bypasses Snapshot's light serializer.

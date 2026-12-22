@@ -659,6 +659,49 @@ export async function sharingChecks(kit) {
       assert.deepEqual((await panel(a)).rows,[]);
     });
   }
+  // Use a preceding build that already supports sharing. Keep the same files,
+  // grant and account through both switches, including unacknowledged edits.
+  const previous = process.env.SYNC_QA_PREVIOUS;
+  if (previous) {
+    const o = account("upgrade_owner", true), e = account("upgrade_editor");
+    check("shared budget upgrades in place and reopens on the previous reader", async () => {
+      const a = await join(o, "upgrade-owner", { program: previous });
+      const b = await join(e, "upgrade-editor");
+      const uid = await share(a, 6);
+      await invite(a, uid, b, "editor");
+      const personal = [mine(await budget(a)), mine(await budget(b))];
+      const add = async (d, id) => {
+        const expectedToken = (await d.call("database_status")).token;
+        const saved = await d.call("edit_budget", { expectedToken, ...month,
+          steps: [{ method: "saveTransaction", params: { transaction: transaction(id) } }] });
+        assert.ok(!saved.review);
+      };
+      const reopen = async (program, ids) => {
+        await a.halt();
+        a.start(program);
+        await a.call("sync_unlock", { secret });
+        assert.equal((await only1(a)).id, a.budget);
+        await a.call("library_open", { id: a.budget });
+        await settled(a, b);
+        for (const [index, d] of [a, b].entries()) {
+          const view = await budget(d);
+          assert.deepEqual(mine(view), personal[index]);
+          assert.equal(view.transactions.length, 6 + ids.length);
+          for (const id of ids) assert.equal(view.transactions.filter(t => t.id === id).length, 1);
+        }
+      };
+      await add(a, "before-upgrade");
+      await add(b, "concurrent");
+      await settled(b);
+      const ids = ["before-upgrade", "concurrent"];
+      await reopen(binary, ids);
+      await add(a, "before-rollback");
+      ids.push("before-rollback");
+      await reopen(previous, ids);
+      await reopen(binary, ids);
+    });
+  }
+
   if (tagged) {
     const o = account("tag_owner", true);
     check("tagged client creates both files before upgrade", async () => {

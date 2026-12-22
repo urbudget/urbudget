@@ -250,8 +250,17 @@ enum Candidate {
     Posting { field: PostingField, index: usize, changed: Box<Transaction>, inverse: Box<Patch> },
 }
 
+// Only the last committed transaction change can be replayed to an open window.
+// Never reconstruct this across a reopen, revision gap, adoption or schema change.
+struct WindowChange {
+    from: String,
+    to: String,
+    patch: Patch,
+}
+
 /// The saved budget, without heavy extras. Every edit is made on a copy and committed at once.
 struct Cache {
+    received: Option<Box<WindowChange>>,
     totals: Option<EditTotals>,
     token: String,
     persisted: Budget,
@@ -1273,19 +1282,36 @@ impl Store {
     /// connection changes data_version even if it preserved the revision.
     /// Never let a draft, editor projection or heavy export enter the stream.
     pub fn publication_view(&mut self) -> Result<(std::borrow::Cow<'_, Budget>, Status)> {
-        let mut status = self.status()?;
-        if !self.cache.as_ref().is_some_and(|cache| cache.token == status.token) {
-            let (full, observed) = self.read()?;
-            self.remember(full, observed.token.clone())?;
-            status = observed;
-        }
-        let light = &self.cache.as_ref().expect("revision loaded").persisted;
+        let (light, status) = self.saved_light()?;
         let schema = format::floor(light.schema_version, light.schema_version, format::required(light).schema);
         let mut budget = std::borrow::Cow::Borrowed(light);
         if schema != light.schema_version {
             budget.to_mut().schema_version = schema;
         }
         Ok((budget, status))
+    }
+
+    /// The exact saved revision without heavy extras, before applying publication floors.
+    pub fn saved_light(&mut self) -> Result<(&Budget, Status)> {
+        self.check_resource(false)?;
+        let mut status = self.status()?;
+        if !self.cache.as_ref().is_some_and(|cache| cache.token == status.token) {
+            let (full, observed) = self.read()?;
+            self.remember(full, observed.token.clone())?;
+            status = observed;
+        }
+        Ok((&self.cache.as_ref().expect("revision loaded").persisted, status))
+    }
+
+    pub fn received_window_patch(&self, from: &str) -> Result<Option<(Status, &Patch)>> {
+        self.check_resource(false)?;
+        let Some(cache) = &self.cache else { return Ok(None) };
+        let Some(change) = &cache.received else { return Ok(None) };
+        if from != change.from || cache.token != change.to {
+            return Ok(None);
+        }
+        let status = self.status()?;
+        Ok((status.token == change.to).then_some((status, &change.patch)))
     }
 
     /// Settle the end of write access under the same lock as local edits. A removed
@@ -1336,6 +1362,7 @@ impl Store {
         let mut hidden = HashMap::new();
         keep_hidden(&mut hidden, &light.transactions);
         Ok(self.cache.insert(Cache {
+            received: None,
             totals: None,
             token,
             schema: light.schema_version,
@@ -2445,7 +2472,9 @@ impl Store {
         budget.schema_version = schema;
         let Store { connection, path, id, cache, update_hold, .. } = self;
         let cache = cache.as_mut().expect("cache loaded");
-        let patch = Patch::diff(&cache.persisted, &budget);
+        let mut patch = Patch::diff(&cache.persisted, &budget);
+        let eligible = matches!(&record, Record::V2 { actions: true, adopting: false, dirty: false, .. })
+            && cache.schema == schema;
         let status = write_locked(
             Target { connection, path, id, request:None, hold: update_hold },
             expected_token,
@@ -2462,6 +2491,26 @@ impl Store {
         )?;
         cache.schema = schema;
         cache.content = std::mem::take(&mut cache.content).union(&format::required_by_patch(&patch));
+        cache.totals = None;
+        cache.received = None;
+        if let Some(rows) = patch.transactions.take() {
+            for id in rows.delete.iter().chain(rows.upsert.iter().map(|t| &t.id)) {
+                cache.hidden.remove(id);
+            }
+            keep_hidden(&mut cache.hidden, &rows.upsert);
+            // Reorders carry every id. Mixed or large changes use the full snapshot.
+            if eligible && expected_token != status.token && patch.is_empty()
+                && rows.order.is_none() && rows.upsert.len() + rows.delete.len() <= 256
+            {
+                patch.transactions = Some(rows);
+                for_window_patch(&mut patch);
+                cache.received = Some(Box::new(WindowChange {
+                    from: expected_token.to_owned(),
+                    to: status.token.clone(),
+                    patch,
+                }));
+            }
+        }
         cache.persisted = budget;
         cache.token = status.token.clone();
         Ok(status)

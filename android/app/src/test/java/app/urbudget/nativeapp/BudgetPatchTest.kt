@@ -6,6 +6,24 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class BudgetPatchTest {
+    @Test fun receivedRowsRequireMatchingIdentityAndRevisions() {
+        val library = JSONObject("""{"activeId":"a"}""")
+        val report = JSONObject("""{"changedBudgets":[{"id":"a","revision":"a:2:1"}]}""")
+        assertEquals("a:2:1", syncRefreshRevision(report, library, "a:1:1"))
+        assertNull(syncRefreshRevision(report, library, "b:1:1"))
+        assertNull(syncRefreshRevision(report.put("accessChanges", JSONArray().put(JSONObject().put("id","a"))), library, "a:1:1"))
+        val reply = JSONObject("""{"token":"a:2:1","editResult":{"version":1,"kind":"patch","baseToken":"a:1:1"},
+            "patch":{"transactions":{"upsert":[{"id":"tx"}],"delete":[]}}}""")
+        val base = JSONObject("""{"transactions":[]}""")
+        val edit = requireNotNull(BudgetEdit.receive(reply, "a:1:1", "a:2:1"))
+        assertEquals("tx", edit.applyTo(base).getJSONArray("transactions").getJSONObject(0).getString("id"))
+        assertEquals(0, base.getJSONArray("transactions").length())
+        assertNull(BudgetEdit.receive(reply, "a:0:1", "a:2:1"))
+        assertNull(BudgetEdit.receive(reply, "a:1:1", "a:3:1"))
+        reply.getJSONObject("patch").getJSONObject("transactions").remove("delete")
+        assertNull(BudgetEdit.receive(reply, "a:1:1", "a:2:1"))
+    }
+
     @Test fun sharedEditResults() {
         val rows = JSONArray(javaClass.classLoader!!.getResourceAsStream("edit-results.json")!!.bufferedReader().use { it.readText() })
         assertTrue(rows.length() > 10)

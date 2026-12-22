@@ -1,4 +1,4 @@
-// The emulator can only drive three steps, in order, through its private adb reverse.
+// The emulator can only drive four steps, in order, through its private adb reverse.
 // Everything else, including sign-in, membership and edits, goes through the real service.
 import { createServer } from "node:http";
 import { once } from "node:events";
@@ -47,6 +47,23 @@ export async function mobilePeer(local, expectedName = "Android background save"
         const saved = await d.call("edit_budget", {
           expectedToken: token,
           steps: [{ method: "workflow", params: { action } }],
+        });
+        assert.ok(!saved.review);
+        await sync();
+      },
+    ],
+    [
+      "/transaction",
+      async () => {
+        const { token } = await d.call("database_status");
+        const transaction = {
+          id: "desktop-row", payee: "Added on desktop", date: "2026-10-10", memo: "",
+          accountId: "checking", amount: -100, status: "uncleared",
+          splits: [{ categoryId: "food", amount: -100 }], transferAccountId: null, transferStatus: null,
+        };
+        const saved = await d.call("edit_budget", {
+          expectedToken: token,
+          steps: [{ method: "saveTransaction", params: { transaction } }],
         });
         assert.ok(!saved.review);
         await sync();

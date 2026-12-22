@@ -66,6 +66,48 @@ mod tests {
         held
     }
     #[test]
+    fn window_change_requires_the_precise_committed_pair_and_current_access() {
+        let dir = tempfile::tempdir().unwrap();
+        let held = signed_in(dir.path(), "guest");
+        let path = dir.path().join("budget.db");
+        let mut store = Store::open(&path).unwrap();
+        let mut binding = bound(&mut store);
+        store.set_resource_access("guest", "grant", 1, "viewer").unwrap();
+        let before = store.load_light().unwrap();
+        let mut row = crate::test_support::purchase();
+        row.extra.insert("source".into(), json!({"id":"private"}));
+        binding.base.transactions.push(row);
+        binding.remote_version = "2".into();
+        let first = store.receive_actions(&binding.base, &before.token, &binding, &[], false).unwrap();
+        let (status, patch) = store.received_window_patch(&before.token).unwrap().unwrap();
+        assert_eq!(status.token, first.token);
+        let mut replay = crate::store::for_window(&before.budget);
+        patch.clone().apply(&mut replay);
+        assert_eq!(replay, crate::store::for_window(&store.saved().unwrap().0));
+        assert_eq!(replay.transactions[0].extra.get("hasImportSource"), Some(&json!(true)));
+        assert!(!replay.transactions[0].extra.contains_key("source"));
+        assert!(store.received_window_patch(&first.token).unwrap().is_none());
+        held.store(false, std::sync::atomic::Ordering::SeqCst);
+        assert!(store.received_window_patch(&before.token).is_err());
+        assert!(store.saved_light().is_err());
+        held.store(true, std::sync::atomic::Ordering::SeqCst);
+
+        binding.base.transactions.clear();
+        binding.remote_version = "3".into();
+        store.receive_actions(&binding.base, &first.token, &binding, &[], false).unwrap();
+        assert!(store.received_window_patch(&before.token).unwrap().is_none());
+        let (_, patch) = store.received_window_patch(&first.token).unwrap().unwrap();
+        patch.clone().apply(&mut replay);
+        assert_eq!(replay, binding.base);
+        let other = Store::open(&path).unwrap();
+        assert!(other.received_window_patch(&first.token).unwrap().is_none());
+        // Writes on a second connection invalidate the cache even without a revision bump.
+        other.set_sync_blocked(true).unwrap();
+        assert!(store.received_window_patch(&first.token).unwrap().is_none());
+        assert_eq!(store.saved_light().unwrap().1.token, store.status().unwrap().token);
+    }
+
+    #[test]
     fn a_viewer_receives_and_an_open_window_hears_of_every_change_at_once() {
         let dir=tempfile::tempdir().unwrap();
         let held=signed_in(dir.path(),"guest");

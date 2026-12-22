@@ -95,6 +95,19 @@ actor BudgetRepository {
         return snapshot()
     }
 
+    func loadAfterSync(from: String, to: String) throws -> BudgetSnapshot {
+        guard let base = current, token == from else { return try load() }
+        let reply = try NativeCore.service("load_budget", ["light": true, "sinceToken": .string(from)])
+        if !reply.has("editResult"), reply.has("budget") {
+            adopt(reply, budget: reply["budget"])
+        } else if reply.text("databasePath") == identity, let change = Self.receive(reply, from: from, to: to) {
+            adopt(reply, budget: change.apply(to: base))
+        } else {
+            return try load()
+        }
+        return snapshot()
+    }
+
     /// A cheap probe when the app returns: reloads only when the revision changed (sync, schedules).
     func refresh() throws -> BudgetSnapshot? {
         guard started else { return nil }
@@ -313,6 +326,18 @@ actor BudgetRepository {
             case .unchanged: return base
             }
         }
+    }
+
+    static func receive(_ reply: JSON, from: String, to: String) -> SavedChange? {
+        let patch = reply["patch"]
+        let rows = patch["transactions"]
+        guard from != to, from.split(separator: ":").first == to.split(separator: ":").first,
+              reply["token"] == .string(to), reply["editResult"]["kind"] == .string("patch"),
+              patch.object.count == 1, !rows.has("order"),
+              case .array(let upsert) = rows["upsert"], case .array(let deleted) = rows["delete"],
+              upsert.allSatisfy({ if case .string = $0["id"] { return true }; return false }),
+              deleted.allSatisfy({ if case .string = $0 { return true }; return false }) else { return nil }
+        return decodeEdit(reply, expected: from)
     }
 
     /// Nil means the saved revision must be read back before adopting the token.
@@ -740,6 +765,12 @@ final class BudgetStore {
     }
 
     /// Reloads the open budget from storage, after a change made outside the edit queue.
+    func reloadAfterSync(_ report: JSON, library: JSON) {
+        let from = revision
+        guard let to = syncRefreshRevision(report, library: library, from: from) else { reload(); return }
+        enqueue(showBusy: false, quiet: true) { try await $0.loadAfterSync(from: from, to: to) }
+    }
+
     func reload() { enqueue(showBusy: false, quiet: true) { try await $0.load() } }
 
     /// A storage, account, sync, bank or assistant service (`urbudget-services`), off the main

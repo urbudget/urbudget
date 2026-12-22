@@ -2847,10 +2847,8 @@ async fn process_budget(
             outcome.state = "queued";
             return Ok(());
         }
-        let (mut local, status) = store.saved()?;
-        for field in crate::store::HEAVY_EXTRAS {
-            local.extra.remove(*field);
-        }
+        let (saved, status) = store.saved_light()?;
+        let local = saved.clone();
         let latest = store
             .sync_binding()?
             .ok_or("The local sync ancestry changed during download.")?;

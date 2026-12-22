@@ -2060,7 +2060,13 @@ impl Runtime {
                 if let (Some(keep), true) = (optional::<usize>(&p, "legacyBackupKeep")?, self.db.is_open()) {
                     self.db.store()?.initialize_backup_retention(keep)?;
                 }
-                if p["light"].as_bool().unwrap_or(false) { self.load_light() } else { self.load() }
+                if !p["light"].as_bool().unwrap_or(false) {
+                    self.load()
+                } else if let Some(from) = p["sinceToken"].as_str().filter(|s| !s.is_empty()) {
+                    self.history.refresh(&self.db, from)
+                } else {
+                    self.load_light()
+                }
             }
             "native_budget_status" => self.native_status(),
             "snapshot_budget" => value(self.db.store()?.full_draft(None)?),

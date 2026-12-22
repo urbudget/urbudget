@@ -96,6 +96,7 @@ async function browser(device) {
       calls.push(call);
       try {
         result = { ok: await device.call(args.method, args.params) };
+        if (call.method === "load_budget") call.delta = result.ok?.editResult?.kind === "patch";
       } catch (e) {
         result = { error: { message: e.message, code: null } };
       }
@@ -221,12 +222,17 @@ export async function rendered({ reader, writer, others, wake, transaction, samp
         save: Math.round(end - start),
         http: Math.round(http.completed - http.elapsedMs - commit.completed),
         loads: loads.length,
+        deltas: loads.filter((c) => c.delta).length,
         native: Math.round(loads.at(-1).done - commit.completed),
         display: Math.round(done - loads.at(-1).done),
         paint: Math.round(done - commit.completed),
         total: Math.round(done - start),
       };
       console.log("register", JSON.stringify(sample));
+      if (process.argv.includes("--require-deltas")) {
+        assert.equal(sample.loads, 1, "Unexpected additional register reload");
+        assert.equal(sample.deltas, 1, "Register reloaded the full budget for a single addition");
+      }
       if (repair) {
         assert.ok(sample.http >= 0 && sample.http <= 35000, "Missed foreground repair deadline");
         assert.ok(reader.fault.liveChannels > 0 && reader.fault.mutedFrames > 0, "No confirmed silent loss");

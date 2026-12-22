@@ -463,12 +463,18 @@ class BudgetViewModel internal constructor(application: Application, private val
         val library = NativeServices.call("library_snapshot") as JSONObject
         val current = state.value
         consumedSyncReport = encoded
-        if (syncInvalidatesActive(report, library, current.budgetIdentity, current.budgetRevision)) refresh()
+        if (!syncInvalidatesActive(report, library, current.budgetIdentity, current.budgetRevision)) return
+        val base = current.budget
+        val from = current.budgetRevision
+        val to = syncRefreshRevision(report, library, from)
+        if (base == null || from == null || to == null) refresh()
+        else queueRefresh { repository.loadAfterSync(base, from, to) }
     }
-    fun refresh() {
+    fun refresh() = queueRefresh { repository.load() }
+    private fun queueRefresh(load: suspend () -> BudgetSnapshot) {
         if (refreshQueued.compareAndSet(false, true)) enqueue(showBusy = false) {
             refreshQueued.set(false)
-            publish(repository.load())
+            publish(load())
         }
     }
     // Each moves what Undo would take back next, as a change does.

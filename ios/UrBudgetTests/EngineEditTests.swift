@@ -194,6 +194,25 @@ extension BudgetPatch {
 }
 
 final class BudgetPatchTests: XCTestCase {
+    func testReceivedRowsRequireMatchingIdentityAndRevisions() throws {
+        let library: JSON = ["activeId":"a"]
+        var report: JSON = ["changedBudgets":[["id":"a","revision":"a:2:1"]]]
+        XCTAssertEqual(syncRefreshRevision(report, library: library, from: "a:1:1"), "a:2:1")
+        XCTAssertNil(syncRefreshRevision(report, library: library, from: "b:1:1"))
+        report["accessChanges"] = [["id":"a"]]
+        XCTAssertNil(syncRefreshRevision(report, library: library, from: "a:1:1"))
+        var reply: JSON = ["token":"a:2:1","editResult":["version":1,"kind":"patch","baseToken":"a:1:1"],
+                           "patch":["transactions":["upsert":[["id":"tx"]],"delete":[]]]]
+        let base: JSON = ["transactions":[]]
+        let change = try XCTUnwrap(BudgetRepository.receive(reply, from: "a:1:1", to: "a:2:1"))
+        XCTAssertEqual(change.apply(to: base).rows("transactions").first?.text("id"), "tx")
+        XCTAssertTrue(base.rows("transactions").isEmpty)
+        XCTAssertNil(BudgetRepository.receive(reply, from: "a:0:1", to: "a:2:1"))
+        XCTAssertNil(BudgetRepository.receive(reply, from: "a:1:1", to: "a:3:1"))
+        reply["patch"] = ["transactions":["upsert":[]]]
+        XCTAssertNil(BudgetRepository.receive(reply, from: "a:1:1", to: "a:2:1"))
+    }
+
     func testSharedEditResults() throws {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../shared/fixtures/edit-results.json")
