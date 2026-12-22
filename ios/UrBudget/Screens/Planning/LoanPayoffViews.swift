@@ -892,7 +892,7 @@ struct LoanPlanForm: View {
         if change["after"].array.isEmpty {
             first = String(localized: "\(category) stops setting money aside for this loan.")
         } else {
-            let loans = change.rows("members").map { $0.text("name") }.formatted(.list(type: .and))
+            let loans = AppLanguage.list(change.rows("members").map { $0.text("name") })
             first = String(localized: "\(category)'s target becomes the plan for: \(loans).")
         }
         if change.long("replacesTarget") > 0 {
@@ -1086,7 +1086,7 @@ struct LoanCompareView: View {
                 }
             }
             if let c, !c.rows("excluded").isEmpty {
-                let names = c.rows("excluded").map { "\($0.text("name")) (\(excluded($0.text("reason"))))" }.formatted(.list(type: .and))
+                let names = AppLanguage.list(c.rows("excluded").map { "\($0.text("name")) (\(excluded($0.text("reason"))))" })
                 Section { Text("Not included: \(names).").font(.footnote).foregroundStyle(Color.secondary) }
             }
             if let error { FormErrorView(message: error) }

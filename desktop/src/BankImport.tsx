@@ -457,7 +457,7 @@ export function ImportReview({
                           <p className="import-match-note">
                             {tn(
                               r.candidates.length - listed(r).length,
-                              "{count} more of the same amount within ten days aren't listed",
+                              "{count} more of the same amount within ten days isn't listed",
                               "{count} more of the same amount within ten days aren't listed",
                             )}
                           </p>

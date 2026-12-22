@@ -291,7 +291,7 @@ private fun AmountStepper(label: String, editor: PlanEditor, currency: String, f
                 .clickable(role = Role.Button, onClickLabel = label) { editor.typing = !editor.typing }.padding(horizontal = 10.dp).testTag("planner-amount"), contentAlignment = Alignment.Center) {
                 PadAmount(editor.pad, currency, color = if (editor.typing) ur.accent else ur.text, large = 26.sp)
             }
-            RoundIconButton(Icons.Outlined.Add, stringResource(R.string.tab_more), { step(true) })
+            RoundIconButton(Icons.Outlined.Add, stringResource(R.string.chart_more), { step(true) })
         }
     }
 }

@@ -567,8 +567,8 @@
         <item quantity="one">فئة تجاوزت الإنفاق</item>
         <item quantity="two">فئتان تجاوزتا الإنفاق</item>
         <item quantity="few">فئات تجاوزت الإنفاق</item>
-        <item quantity="many">فئة تجاوزت الإنفاق</item>
-        <item quantity="other">فئة تجاوزت الإنفاق</item>
+        <item quantity="many">فئات تجاوزت الإنفاق</item>
+        <item quantity="other">فئات تجاوزت الإنفاق</item>
     </plurals>
     <string name="common_show">إظهار</string>
     <string name="common_expand_all">توسيع الكل</string>
@@ -2357,7 +2357,7 @@
     <string name="chart_nothing">لا شيء</string>
     <string name="chart_no_spending">لا إنفاق</string>
     <string name="chart_less">أقل</string>
-    <string name="chart_more">المزيد</string>
+    <string name="chart_more">أكثر</string>
     <string name="chart_spending_by_payee">الإنفاق حسب المستفيد</string>
     <!-- Joins two series names in a chart's spoken description. -->
     <string name="chart_and">\u2068%1$s\u2069 و\u2068%2$s\u2069</string>
@@ -4169,7 +4169,7 @@
     <string name="views_repair_open">إزالتها والفتح</string>
     <string name="views_repair_delete">حذف العرض</string>
     <string name="settings_hide_amounts">إخفاء المبالغ في التطبيق</string>
-    <string name="settings_hide_amounts_help">يعرض ••• بدلًا من المبالغ على هذا الجهاز عند مشاركة الشاشة أو استخدام التطبيق في الأماكن العامة. يظهر أي مبلغ قابل للتعديل بمجرد النقر عليه، وتحتوي مراجعة ما قبل التغيير — مثل التخصيص السريع — على أيقونة عين تُظهر مبالغها حتى إغلاقها. قد يظل النص الذي تكتبه بنفسك، كالبيانات والأسماء ورسائل المساعد، يُظهر المبالغ، وتحتفظ ملفات التصدير والمشاركة بالأرقام الحقيقية. للودجات إعدادها الخاص.</string>
+    <string name="settings_hide_amounts_help">يعرض ••• بدلًا من المبالغ على هذا الجهاز عند مشاركة الشاشة أو استخدام التطبيق في الأماكن العامة. يظهر أي مبلغ قابل للتعديل بمجرد الضغط عليه، وتحتوي مراجعة ما قبل التغيير — مثل التخصيص السريع — على أيقونة عين تُظهر مبالغها حتى إغلاقها. قد يظل النص الذي تكتبه بنفسك، كالبيانات والأسماء ورسائل المساعد، يُظهر المبالغ، وتحتفظ ملفات التصدير والمشاركة بالأرقام الحقيقية. للودجات إعدادها الخاص.</string>
     <string name="privacy_hide_amounts">إخفاء المبالغ</string>
     <string name="privacy_show_amounts">إظهار المبالغ</string>
     <string name="privacy_amounts_hidden_toast">المبالغ مخفية على هذا الجهاز.</string>
@@ -4271,7 +4271,7 @@
     <string name="subcategory_renamed">أُعيدت التسمية إلى «⁨%1$s⁩».</string>
     <string name="subcategory_archived_done">أُرشفت «⁨%1$s⁩».</string>
     <string name="subcategory_restored_done">استُعيدت «⁨%1$s⁩».</string>
-    <string name="bank_wait_other_payee">نفس المبلغ مع جهة أخرى: اختر المعاملة المطابقة أو أضفها كمعاملة جديدة</string>
+    <string name="bank_wait_other_payee">المبلغ نفسه مع مستفيد آخر: اختر المعاملة المطابقة أو أضفها كمعاملة جديدة</string>
     <string name="bank_wait_days_apart">نفس المبلغ بفارق أيام: اختر المعاملة المطابقة أو أضفها كمعاملة جديدة</string>
     <string name="bank_wait_several">قد تطابقها عدة معاملات: اختر إحداها أو أضفها كمعاملة جديدة</string>
     <string name="bank_wait_shared">قد يمثّل صف آخر المعاملة نفسها: اختر لكل صف على حدة</string>
@@ -4409,7 +4409,7 @@
     <string name="payoff_compare_minimums">تتمّ المقارنة عند مجموع الحدود الدنيا، وهو \u2068%1$s\u2069 شهريًّا. عند سداد أحد الديون، تنتقل دفعته إلى الدين التالي؛ أدخل مبلغًا أكبر لمعرفة أثر الدفع الإضافي.</string>
     <string name="payoff_compare_debt">المستحق \u2068%1$s\u2069 · \u2068%2$s\u2069 · الحد الأدنى \u2068%3$s\u2069</string>
     <string name="payoff_compare_interest">الفائدة ⁨%1$s⁩</string>
-    <string name="payoff_all_paid_off">سداد الجميع</string>
+    <string name="payoff_all_paid_off">السداد الكامل</string>
     <string name="payoff_time">المدة</string>
     <string name="payoff_compare_excluded">غير مشمول: ⁨%1$s⁩.</string>
     <string name="payoff_excluded_no_terms">لا توجد تفاصيل قرض بعد</string>
@@ -4636,17 +4636,17 @@
         <item quantity="other">⁨%1$s⁩ فئة لديها ⁨%2$s⁩ أكثر من المطلوب.</item>
     </plurals>
     <plurals name="bank_requests_used_count">
-        <item quantity="zero">استُخدم ⁨%2$s⁩ من ⁨%1$s⁩ طلبات اليوم</item>
-        <item quantity="one">استُخدم ⁨%2$s⁩ من ⁨%1$s⁩ طلب اليوم</item>
-        <item quantity="two">استُخدم ⁨%2$s⁩ من ⁨%1$s⁩ طلبين اليوم</item>
+        <item quantity="zero">استُخدم \u2068%2$s\u2069 من \u2068%1$s\u2069 طلب اليوم</item>
+        <item quantity="one">استُخدم \u2068%2$s\u2069 من طلب واحد اليوم</item>
+        <item quantity="two">استُخدم \u2068%2$s\u2069 من طلبين اليوم</item>
         <item quantity="few">استُخدم ⁨%2$s⁩ من ⁨%1$s⁩ طلبات اليوم</item>
         <item quantity="many">استُخدم ⁨%2$s⁩ من ⁨%1$s⁩ طلبًا اليوم</item>
         <item quantity="other">استُخدم ⁨%2$s⁩ من ⁨%1$s⁩ طلب اليوم</item>
     </plurals>
     <plurals name="bank_downloaded_detail_count">
-        <item quantity="zero">حتى ⁨%2$s⁩ · ⁨%3$s⁩ من ⁨%1$s⁩ طلبات اليوم</item>
-        <item quantity="one">حتى ⁨%2$s⁩ · ⁨%3$s⁩ من ⁨%1$s⁩ طلب اليوم</item>
-        <item quantity="two">حتى ⁨%2$s⁩ · ⁨%3$s⁩ من ⁨%1$s⁩ طلبين اليوم</item>
+        <item quantity="zero">حتى \u2068%2$s\u2069 · \u2068%3$s\u2069 من \u2068%1$s\u2069 طلب اليوم</item>
+        <item quantity="one">حتى \u2068%2$s\u2069 · \u2068%3$s\u2069 من طلب واحد اليوم</item>
+        <item quantity="two">حتى \u2068%2$s\u2069 · \u2068%3$s\u2069 من طلبين اليوم</item>
         <item quantity="few">حتى ⁨%2$s⁩ · ⁨%3$s⁩ من ⁨%1$s⁩ طلبات اليوم</item>
         <item quantity="many">حتى ⁨%2$s⁩ · ⁨%3$s⁩ من ⁨%1$s⁩ طلبًا اليوم</item>
         <item quantity="other">حتى ⁨%2$s⁩ · ⁨%3$s⁩ من ⁨%1$s⁩ طلب اليوم</item>
@@ -4756,12 +4756,12 @@
         <item quantity="other">سيحصل ⁨%1$s⁩ بند على الفئة الفرعية.</item>
     </plurals>
     <plurals name="category_delete_keep_lines_plain">
-        <item quantity="zero">لن يحصل أي بند على الفئة الفرعية؛ و⁨%2$s⁩ لا تقبل فئة فرعية وتبقى تابعة لـ «⁨%3$s⁩» مباشرة.</item>
-        <item quantity="one">سيحصل بند واحد على الفئة الفرعية؛ و⁨%2$s⁩ لا تقبل فئة فرعية وتبقى تابعة لـ «⁨%3$s⁩» مباشرة.</item>
-        <item quantity="two">سيحصل بندان على الفئة الفرعية؛ و⁨%2$s⁩ لا تقبل فئة فرعية وتبقى تابعة لـ «⁨%3$s⁩» مباشرة.</item>
-        <item quantity="few">ستحصل ⁨%1$s⁩ بنود على الفئة الفرعية؛ و⁨%2$s⁩ لا تقبل فئة فرعية وتبقى تابعة لـ «⁨%3$s⁩» مباشرة.</item>
-        <item quantity="many">سيحصل ⁨%1$s⁩ بندًا على الفئة الفرعية؛ و⁨%2$s⁩ لا تقبل فئة فرعية وتبقى تابعة لـ «⁨%3$s⁩» مباشرة.</item>
-        <item quantity="other">سيحصل ⁨%1$s⁩ بند على الفئة الفرعية؛ و⁨%2$s⁩ لا تقبل فئة فرعية وتبقى تابعة لـ «⁨%3$s⁩» مباشرة.</item>
+        <item quantity="zero">لا توجد بنود لا تقبل فئة فرعية وتبقى تابعة لـ «\u2068%2$s\u2069» مباشرة.</item>
+        <item quantity="one">بند واحد لا يقبل فئة فرعية ويبقى تابعًا لـ «\u2068%2$s\u2069» مباشرة.</item>
+        <item quantity="two">بندان لا يقبلان فئة فرعية ويبقيان تابعَين لـ «\u2068%2$s\u2069» مباشرة.</item>
+        <item quantity="few">\u2068%1$s\u2069 بنود لا تقبل فئة فرعية وتبقى تابعة لـ «\u2068%2$s\u2069» مباشرة.</item>
+        <item quantity="many">\u2068%1$s\u2069 بندًا لا يقبل فئة فرعية ويبقى تابعًا لـ «\u2068%2$s\u2069» مباشرة.</item>
+        <item quantity="other">\u2068%1$s\u2069 بند لا يقبل فئة فرعية ويبقى تابعًا لـ «\u2068%2$s\u2069» مباشرة.</item>
     </plurals>
     <plurals name="subcategory_count">
         <item quantity="zero">لا فئات فرعية</item>
@@ -4928,7 +4928,7 @@
         <item quantity="one">تغيير مزامنة واحد للمراجعة</item>
         <item quantity="two">تغييرا مزامنة للمراجعة</item>
         <item quantity="few">⁨%1$s⁩ تغييرات مزامنة للمراجعة</item>
-        <item quantity="many">⁨%1$s⁩ تغييرًا للمزامنة للمراجعة</item>
+        <item quantity="many">\u2068%1$s\u2069 تغيير مزامنة للمراجعة</item>
         <item quantity="other">تغييرات مزامنة للمراجعة: ⁨%1$s⁩</item>
     </plurals>
     <plurals name="search_attention_import_review">
@@ -4960,7 +4960,7 @@
         <item quantity="one">عامل تصفية إضافي واحد</item>
         <item quantity="two">عاملا تصفية إضافيان</item>
         <item quantity="few">⁨%1$s⁩ عوامل تصفية إضافية</item>
-        <item quantity="many">⁨%1$s⁩ عامل تصفية إضافي</item>
+        <item quantity="many">\u2068%1$s\u2069 عامل تصفية إضافيًا</item>
         <item quantity="other">⁨%1$s⁩ عامل تصفية إضافي</item>
     </plurals>
     <plurals name="group_delete_hidden">
@@ -5073,12 +5073,12 @@
     <string name="out_amount">صادر \u2068%1$s\u2069</string>
     <string name="out_so_far">الصادر حتى الآن</string>
     <plurals name="over_its_target_count_months_running">
-        <item quantity="zero">تجاوز هدفه \u2068%1$s\u2069 شهرًا متتاليًا</item>
-        <item quantity="one">تجاوز هدفه الشهر الماضي</item>
-        <item quantity="two">تجاوز هدفه شهرين متتاليين</item>
-        <item quantity="few">تجاوز هدفه \u2068%1$s\u2069 أشهر متتالية</item>
-        <item quantity="many">تجاوز هدفه \u2068%1$s\u2069 شهرًا متتاليًا</item>
-        <item quantity="other">تجاوز هدفه \u2068%1$s\u2069 شهرًا متتاليًا</item>
+        <item quantity="zero">لم تتجاوز هدفها بعد</item>
+        <item quantity="one">تجاوزت هدفها شهرًا واحدًا</item>
+        <item quantity="two">تجاوزت هدفها شهرين متتاليين</item>
+        <item quantity="few">تجاوزت هدفها \u2068%1$s\u2069 أشهر متتالية</item>
+        <item quantity="many">تجاوزت هدفها \u2068%1$s\u2069 شهرًا متتاليًا</item>
+        <item quantity="other">تجاوزت هدفها \u2068%1$s\u2069 شهر متتالٍ</item>
     </plurals>
     <string name="plan_everyday_spending">خطّط للإنفاق اليومي</string>
     <string name="plan_later_months_planned">الأشهر القادمة مخططة: تفترض الخطة تمويل كل هدف وتشمل المعاملات المجدولة والفواتير حسب الأهداف والإنفاق اليومي وفق التوقعات.</string>
@@ -5124,7 +5124,7 @@
     <string name="what_it_s_saving_up_for">ما يدّخر من أجله</string>
     <string name="which_months">أي الأشهر</string>
     <string name="with_targets">ذات أهداف</string>
-    <string name="working_it_out">جارٍ الحساب…</string>
+    <string name="working_it_out">جارٍ الاحتساب…</string>
     <plurals name="your_budget_accounts_balance_would_be_below_zero">
         <item quantity="zero">لن يكون رصيد حسابات ميزانيتك دون الصفر في أي يوم.</item>
         <item quantity="one">سيكون رصيد حسابات ميزانيتك دون الصفر في يوم واحد.</item>
@@ -5152,12 +5152,12 @@
     <string name="amount_is_left_over_it_stays_in_unassigned_for">يتبقى \u2068%1$s\u2069. يبقى في غير المخصَّص للشهر القادم.</string>
     <string name="amount_is_left_over_put_it_in_category_or_keep">يتبقى \u2068%1$s\u2069. ضعه في \u2068%2$s\u2069، أو أبقِه للشهر القادم.</string>
     <plurals name="amount_is_set_aside_to_pay_your_cards">
-        <item quantity="zero">خُصِّص \u2068%1$s\u2069 لسداد بطاقاتك.</item>
-        <item quantity="one">خُصِّص \u2068%1$s\u2069 لسداد بطاقتك.</item>
-        <item quantity="two">خُصِّص \u2068%1$s\u2069 لسداد بطاقتيك.</item>
-        <item quantity="few">خُصِّص \u2068%1$s\u2069 لسداد بطاقاتك.</item>
-        <item quantity="many">خُصِّص \u2068%1$s\u2069 لسداد بطاقاتك.</item>
-        <item quantity="other">خُصِّص \u2068%1$s\u2069 لسداد بطاقاتك.</item>
+        <item quantity="zero">جُنِّب \u2068%1$s\u2069 لسداد بطاقاتك.</item>
+        <item quantity="one">جُنِّب \u2068%1$s\u2069 لسداد بطاقتك.</item>
+        <item quantity="two">جُنِّب \u2068%1$s\u2069 لسداد بطاقتيك.</item>
+        <item quantity="few">جُنِّب \u2068%1$s\u2069 لسداد بطاقاتك.</item>
+        <item quantity="many">جُنِّب \u2068%1$s\u2069 لسداد بطاقاتك.</item>
+        <item quantity="other">جُنِّب \u2068%1$s\u2069 لسداد بطاقاتك.</item>
     </plurals>
     <plurals name="apply_to_count_earlier_transactions">
         <item quantity="zero">لا معاملات سابقة للتطبيق عليها</item>
@@ -5213,7 +5213,7 @@
     <string name="pick_the_one_you_ll_keep_doing_you_can_change_it">اختر ما ستواظب عليه. يمكنك تغييره في أي وقت.</string>
     <string name="plan_exported">صُدِّرت الخطة</string>
     <string name="put_it_in_category">وضعه في \u2068%1$s\u2069</string>
-    <string name="read_my_bank_s_texts">أقرأ رسائل بنكي</string>
+    <string name="read_my_bank_s_texts">قراءة رسائل بنكي</string>
     <string name="register">سجل المعاملات</string>
     <string name="register_exported">صُدِّر سجل المعاملات</string>
     <string name="remove_name">إزالة \u2068%1$s\u2069</string>
@@ -5229,8 +5229,8 @@
         <item quantity="other">أُضيفت القاعدة. هل تريد تطبيقها على \u2068%1$s\u2069 معاملة سابقة أيضًا؟</item>
     </plurals>
     <string name="seen_in_a_bank_file">ظهر في كشف حساب</string>
-    <string name="set_of_the_owed_you_owe_on_card_is_set_aside_the">خُصِّص \u2068%1$s\u2069 من \u2068%2$s\u2069 التي عليك لبطاقة \u2068%3$s\u2069؛ والباقي \u2068%4$s\u2069 ينتظر يوم الراتب.</string>
-    <string name="set_of_the_owed_you_owe_on_your_cards_is_set">خُصِّص \u2068%1$s\u2069 من \u2068%2$s\u2069 التي عليك لبطاقاتك؛ والباقي \u2068%3$s\u2069 ينتظر يوم الراتب.</string>
+    <string name="set_of_the_owed_you_owe_on_card_is_set_aside_the">جُنِّب \u2068%1$s\u2069 من \u2068%2$s\u2069 التي عليك لبطاقة \u2068%3$s\u2069؛ والباقي \u2068%4$s\u2069 ينتظر يوم الراتب.</string>
+    <string name="set_of_the_owed_you_owe_on_your_cards_is_set">جُنِّب \u2068%1$s\u2069 من \u2068%2$s\u2069 التي عليك لبطاقاتك؛ والباقي \u2068%3$s\u2069 ينتظر يوم الراتب.</string>
     <string name="skip_setup">تخطي الإعداد</string>
     <string name="spreadsheets_and_ynab_can_read_both_files">يمكن لجداول البيانات وYNAB قراءة الملفين.</string>
     <string name="step_step_of_total">الخطوة \u2068%1$s\u2069 من \u2068%2$s\u2069</string>
@@ -5267,4 +5267,5 @@
     <string name="your_month_costs_cost_plus_owed_owed_on_your">تكلفة شهرك \u2068%1$s\u2069، إضافةً إلى \u2068%2$s\u2069 مستحقة على بطاقاتك. لديك \u2068%3$s\u2069.</string>
     <string name="your_month_costs_cost_you_have_have">تكلفة شهرك \u2068%1$s\u2069. لديك \u2068%2$s\u2069.</string>
     <string name="change">تغيير</string>
+    <string name="over_its_target_last_month">تجاوزت هدفها الشهر الماضي</string>
 </resources>

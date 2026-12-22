@@ -749,8 +749,8 @@ export default function App() {
         t("Replace “{current}” with “{backup}” ({accounts}, {transactions})? A backup of the current budget is made first.", {
           current: String(budget?.name),
           backup: imported.name,
-          accounts: tn(imported.accounts.length, "{count} accounts", "{count} accounts"),
-          transactions: tn(imported.transactions.length, "{count} transactions", "{count} transactions"),
+          accounts: tn(imported.accounts.length, "{count} account", "{count} accounts"),
+          transactions: tn(imported.transactions.length, "{count} transaction", "{count} transactions"),
         }),
         t("Back up & restore"),
         () => model.restoreBackup(imported),
@@ -1237,7 +1237,7 @@ export default function App() {
             ? currentAccount.archived
               ? t("{kind} · Closed", { kind: kindLabel(currentAccount) })
               : kindLabel(currentAccount)
-            : tn(budget.accounts.length, "{count} accounts", "{count} accounts")}
+            : tn(budget.accounts.length, "{count} account", "{count} accounts")}
         </span>
       </div>
       </>

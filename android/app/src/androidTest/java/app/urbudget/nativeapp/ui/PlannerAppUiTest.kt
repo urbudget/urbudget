@@ -111,7 +111,7 @@ class PlannerAppUiTest {
         press(hasText(words(R.string.budget_calendar)))
         // Next month's Rent, opened on its own editor and stepped up once: 1,500.00 to 1,600.00.
         press(hasContentDescription("Rent, ${monthLabel(next.toString())}", substring = true))
-        press(hasContentDescription(words(R.string.tab_more)) and !hasText(words(R.string.tab_more)))
+        press(hasContentDescription(words(R.string.chart_more)) and !hasText(words(R.string.chart_more)))
         compose.waitUntil(20_000) { compose.onAllNodes(hasText(words(R.string.keep_this_change))).fetchSemanticsNodes().isNotEmpty() }
         press(hasText(words(R.string.keep_this_change)))
         waitFor(hasTestTag("planner-drafts"))

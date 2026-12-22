@@ -608,7 +608,7 @@
     <string name="unassigned_income">Przychód w tym miesiącu</string>
     <string name="unassigned_month_targets">Cele %1$s</string>
     <string name="unassigned_recent_changes">Ostatnie zmiany</string>
-    <string name="unassigned_change">Zmień</string>
+    <string name="unassigned_change">Zmiana</string>
     <string name="expected_income">Oczekiwany przychód</string>
     <string name="expected_income_compare">Porównaj swoje cele z oczekiwanymi zarobkami</string>
     <string name="expected_income_short">Cele przekraczają oczekiwany przychód o %1$s</string>
@@ -819,7 +819,7 @@
     <string name="report_grew">Wzrost</string>
     <string name="report_shrank">Spadek</string>
     <string name="report_end_of">koniec %1$s</string>
-    <string name="report_change">Zmień</string>
+    <string name="report_change">Zmiana</string>
     <string name="report_since_began">od początku %1$s</string>
     <string name="report_since_began_percent">od początku %1$s · %2$s</string>
     <string name="report_of_assets">%1$s aktywów</string>
@@ -3933,7 +3933,7 @@
     <string name="payoff_compare_note">To tylko porównanie: nie zmienia żadnego planu. Otwórz plan długu, aby spłacać go w ten sposób. Do 1. dnia następnego miesiąca każdy dług otrzymuje tylko należną ratę wraz z zaległymi płatnościami; kwota miesięczna zaczyna obowiązywać od tego dnia.</string>
     <string name="payoff_counts_toward">Zalicza się na</string>
     <string name="payoff_next_installment">Następną należną ratę</string>
-    <string name="payoff_extra_principal">Tylko nadpłata kapitału</string>
+    <string name="payoff_extra_principal">Tylko nadpłatę kapitału</string>
     <string name="payoff_of_which_costs">W tym odsetki i opłaty (%1$s)</string>
     <string name="payoff_charge_type">Typ opłaty</string>
     <string name="payoff_applied">%1$s na ratę z terminem %2$s</string>
@@ -4233,10 +4233,10 @@
         <item quantity="other">%1$s wierszy otrzyma podkategorię.</item>
     </plurals>
     <plurals name="category_delete_keep_lines_plain">
-        <item quantity="one">%1$s wiersz otrzyma podkategorię; pozostałe (%2$s) nie mogą jej mieć i zostaną bezpośrednio w kategorii %3$s.</item>
-        <item quantity="few">%1$s wiersze otrzymają podkategorię; pozostałe (%2$s) nie mogą jej mieć i zostaną bezpośrednio w kategorii %3$s.</item>
-        <item quantity="many">%1$s wierszy otrzyma podkategorię; pozostałe (%2$s) nie mogą jej mieć i zostaną bezpośrednio w kategorii %3$s.</item>
-        <item quantity="other">%1$s wierszy otrzyma podkategorię; pozostałe (%2$s) nie mogą jej mieć i zostaną bezpośrednio w kategorii %3$s.</item>
+        <item quantity="one">%1$s wiersz nie może jej mieć i pozostanie bezpośrednio w kategorii %2$s.</item>
+        <item quantity="few">%1$s wiersze nie mogą jej mieć i pozostaną bezpośrednio w kategorii %2$s.</item>
+        <item quantity="many">%1$s wierszy nie może jej mieć i pozostanie bezpośrednio w kategorii %2$s.</item>
+        <item quantity="other">%1$s wierszy nie może jej mieć i pozostanie bezpośrednio w kategorii %2$s.</item>
     </plurals>
     <plurals name="subcategory_count">
         <item quantity="one">%1$s podkategoria</item>
@@ -4468,7 +4468,7 @@
     <string name="keep_this_change">Zachowaj zmianę</string>
     <string name="last_3_months_and_the_next_12">Ostatnie 3 miesiące i następne 12</string>
     <string name="later_months_planned_from_the_targets">Kolejne miesiące według celów</string>
-    <string name="loan_payment_2">Spłata kredytu</string>
+    <string name="loan_payment_2">Spłata pożyczki</string>
     <string name="lowest_available">Najniższe Dostępne</string>
     <string name="lowest_available_month">Najniższe Dostępne: %1$s</string>
     <string name="month_day_by_day">%1$s dzień po dniu</string>
@@ -4515,7 +4515,7 @@
     <string name="same_as_month">Tak jak w miesiącu %1$s</string>
     <string name="save_up_for_something">Oszczędzaj na coś</string>
     <string name="show_categories">Pokaż kategorie</string>
-    <string name="show_in_each_square">Pokaż w każdym kwadracie</string>
+    <string name="show_in_each_square">Pokaż w każdym polu</string>
     <string name="show_month_day_by_day">Pokaż %1$s dzień po dniu</string>
     <string name="skip_these_months">Pomiń te miesiące</string>
     <string name="skip_this_month">Pomiń ten miesiąc</string>
@@ -4617,10 +4617,10 @@
     <string name="match_is_already_a_rule_for_payee_change_it_on">„%1$s” jest już regułą dla %2$s. Zmień ją w zakładce Reguły importu.</string>
     <string name="match_is_already_one_of_payee_s_bank_names">„%1$s” jest już jedną z nazw bankowych dla %2$s.</string>
     <string name="optional_it_lets_the_budget_say_whether_the">Opcjonalne. Pozwala budżetowi ocenić, czy miesiąc mieści się w Twoich zarobkach.</string>
-    <string name="pick_the_one_you_ll_keep_doing_you_can_change_it">Wybierz sposób, którego się utrzymasz. Możesz to zmienić w dowolnym momencie.</string>
+    <string name="pick_the_one_you_ll_keep_doing_you_can_change_it">Wybierz sposób, którego będziesz się trzymać. Możesz to zmienić w dowolnym momencie.</string>
     <string name="plan_exported">Wyeksportowano plan</string>
     <string name="put_it_in_category">Włóż do %1$s</string>
-    <string name="read_my_bank_s_texts">Odczytuję SMS-y z banku</string>
+    <string name="read_my_bank_s_texts">Odczytywanie SMS-ów z banku</string>
     <string name="register">Rejestr</string>
     <string name="register_exported">Wyeksportowano rejestr</string>
     <string name="remove_name">Usuń %1$s</string>
@@ -4670,4 +4670,5 @@
     <string name="your_month_costs_cost_plus_owed_owed_on_your">Twój miesiąc kosztuje %1$s, plus %2$s zadłużenia na kartach. Masz %3$s.</string>
     <string name="your_month_costs_cost_you_have_have">Twój miesiąc kosztuje %1$s. Masz %2$s.</string>
     <string name="change">Zmień</string>
+    <string name="over_its_target_last_month">W zeszłym miesiącu ponad cel</string>
 </resources>

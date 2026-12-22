@@ -68,7 +68,9 @@ export function Recent({
         </p>
         {usual.overRunning > 0 && (
           <p className="plan-recent-over" role="status">
-            {tn(usual.overRunning, "Over its target last month", "Over its target {count} months running")}
+            {usual.overRunning === 1
+              ? t("Over its target last month")
+              : tn(usual.overRunning, "Over its target {count} month running", "Over its target {count} months running")}
           </p>
         )}
         {onRaise && raiseTo > target && (

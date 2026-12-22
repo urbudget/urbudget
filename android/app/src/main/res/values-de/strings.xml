@@ -401,7 +401,7 @@
     <string name="split_add_line">Zeile hinzufügen</string>
     <string name="split_two_lines">Füge mindestens zwei Aufteilungszeilen hinzu.</string>
     <string name="split_must_equal_total">Die Teilbeträge müssen dem Gesamtbetrag der Buchung entsprechen.</string>
-    <string name="bulk_change">Änderung</string>
+    <string name="bulk_change">Ändern</string>
     <string name="bulk_cleared_status">Verbuchungsstatus</string>
     <string name="bulk_duplicate">Duplizieren</string>
     <string name="bulk_duplicate_help">Erstellt eine Kopie jeder ausgewählten Buchung.</string>
@@ -3255,7 +3255,7 @@
     <string name="funding_nothing_left">In „Nicht zugewiesen“ ist nichts mehr übrig. Verschiebe Geld aus einer Kategorie mit Überschuss.</string>
     <string name="funding_no_targets">Noch keine Ziele. Gib einer Kategorie ein Ziel, und hier siehst du, wie viel von den Zielen des Monats finanziert ist.</string>
     <string name="funding_return">Zurück zu „Nicht zugewiesen“</string>
-    <string name="funding_show_overspent">Kategorien mit Mehrausgaben anzeigen</string>
+    <string name="funding_show_overspent">Überzogene Kategorien anzeigen</string>
     <string name="funding_show_extra">Kategorien mit mehr Geld als nötig anzeigen</string>
     <string name="more_ways_to_assign">Weitere Zuweisungsmöglichkeiten</string>
     <string name="quick_changes_first">Jede Option zeigt ihre Änderungen, bevor etwas zugewiesen wird.</string>
@@ -3454,7 +3454,7 @@
     <string name="sms_label_from_rule">Aus Regel</string>
     <string name="sms_label_none">Unterkategorie entfernen</string>
     <string name="sms_label_change_spoken">Unterkategorie ändern</string>
-    <string name="bank_statement_charge">Die Gebühr des Kreditgebers für die am %1$s fällige Rate</string>
+    <string name="bank_statement_charge">Die Belastung des Kreditgebers für die am %1$s fällige Rate</string>
     <string name="bank_statement_charge_replaces">Belastung des Kreditgebers für die am %1$s fällige Rate · ersetzt die Schätzung von %2$s</string>
     <string name="bank_option_schedule">Als geplante Buchung „%1$s“ (fällig %2$s) hinzufügen</string>
     <string name="bank_option_schedule_plain">Als geplante Buchung (fällig %1$s) hinzufügen</string>
@@ -3487,11 +3487,11 @@
     <string name="payoff_unavailable_incomplete">Ein Teil des Kreditverlaufs konnte nicht gelesen werden, daher können diese Zahlen abweichen.</string>
     <string name="payoff_repair_missing_charge">Die Zahlung vom %1$s wurde ohne Zinsen und Gebühren erfasst: ca. %2$s.</string>
     <string name="payoff_repair_charge_overlap">Für die Rate vom %1$s wurden Gebühren mehrfach erfasst.</string>
-    <string name="payoff_repair_unneeded_charge">Eine geschätzte Gebühr für %1$s wird nicht mehr benötigt.</string>
+    <string name="payoff_repair_unneeded_charge">Eine geschätzte Belastung für %1$s wird nicht mehr benötigt.</string>
     <string name="payoff_repair_competing_coverage">Mehr als eine Zahlung deckt die am %1$s fällige Umbuchung ab.</string>
     <string name="payoff_review_next_installment">Eine Zahlung könnte für die nächste Rate (fällig %1$s) sein. Bis zu deiner Auswahl zählt sie als Sondertilgung.</string>
     <string name="payoff_review_open_occurrence">Die am %1$s fällige Umbuchung wurde noch nicht erfasst.</string>
-    <string name="payoff_review_unknown_charge">Bei einer Gebühr auf diesem Kredit fehlt der zugehörige Monat.</string>
+    <string name="payoff_review_unknown_charge">Bei einer Belastung auf diesem Kredit fehlt der zugehörige Monat.</string>
     <string name="payoff_review_late_extra">Eine geplante Umbuchung für die am %1$s fällige Rate ging danach ein und war höher als nötig.</string>
     <string name="payoff_needs_a_look">Prüfung nötig</string>
     <string name="payoff_add_estimate">Schätzung hinzufügen</string>
@@ -3589,7 +3589,7 @@
     <string name="payoff_next_installment">Die nächste fällige Rate</string>
     <string name="payoff_extra_principal">Nur Sondertilgung</string>
     <string name="payoff_of_which_costs">Davon Zinsen und Gebühren (%1$s)</string>
-    <string name="payoff_charge_type">Gebührenart</string>
+    <string name="payoff_charge_type">Belastungsart</string>
     <string name="payoff_applied">%1$s für die am %2$s fällige Rate</string>
     <string name="payoff_applied_extra">%1$s für die am %2$s fällige Rate, %3$s extra</string>
     <string name="payoff_applied_principal">%1$s Sondertilgung</string>
@@ -3604,9 +3604,9 @@
     <string name="payoff_reshape_intro">Eine Zahlung über %1$s für die am %2$s fällige Rate. Der Betrag bleibt unverändert und zählt für diese Rate.</string>
     <string name="payoff_reshape_lines">Zinsen und Gebühren in dieser Zahlung</string>
     <string name="payoff_other_charges">Sonstige Gebühren</string>
-    <string name="payoff_charge_amount">Gebührenbetrag (%1$s)</string>
+    <string name="payoff_charge_amount">Belastungsbetrag (%1$s)</string>
     <string name="payoff_payment_category_hint">Kategorie der Zahlung</string>
-    <string name="payoff_charge_category">Gebührenkategorie</string>
+    <string name="payoff_charge_category">Belastungskategorie</string>
     <string name="payoff_reshape_replaces">Geschätzte Gebühren, die diese Zeilen ersetzen</string>
     <string name="payoff_estimated_on">%1$s geschätzt am %2$s</string>
     <string name="payoff_reshape_owed">Jetzt offen: %1$s; nach dieser Änderung: %2$s.</string>
@@ -3617,12 +3617,12 @@
     <string name="payoff_entered_transfer">Die geplante Umbuchung wurde gebucht.</string>
     <string name="payoff_skip_transfer">Überspringen: Eine Zahlung hat sie ersetzt</string>
     <string name="payoff_skipped_transfer">Die geplante Umbuchung mit Fälligkeit %1$s wurde übersprungen.</string>
-    <string name="payoff_split_title">Gebühr des Kreditgebers aufteilen</string>
-    <string name="payoff_statement_intro">Eine Gebühr über %1$s am %2$s. Wähle die zugehörige Rate und ihre Bestandteile.</string>
+    <string name="payoff_split_title">Belastung des Kreditgebers aufteilen</string>
+    <string name="payoff_statement_intro">Eine Belastung über %1$s am %2$s. Wähle die zugehörige Rate und ihre Bestandteile.</string>
     <string name="payoff_installment">Rate</string>
     <string name="payoff_due_on">Fällig %1$s</string>
-    <string name="payoff_parts_total">Die Teilbeträge ergeben %1$s von %2$s Gesamtgebühr.</string>
-    <string name="payoff_saved_statement">Die Gebühr des Kreditgebers wurde als Abrechnung für %1$s gespeichert.</string>
+    <string name="payoff_parts_total">Die Teilbeträge ergeben %1$s von %2$s Gesamtbelastung.</string>
+    <string name="payoff_saved_statement">Die Belastung des Kreditgebers wurde als Abrechnung für %1$s gespeichert.</string>
     <string name="payoff_open_register">Kontobuch öffnen</string>
     <string name="payoff_waived_line_interest">Erlassen: %1$s Zinsen für die am %2$s fällige Rate.</string>
     <string name="payoff_waived_line_fees">Erlassen: %1$s Gebühren für die am %2$s fällige Rate.</string>
@@ -3645,7 +3645,7 @@
     <string name="payoff_waived_part_escrow">Treuhandkonto für %1$s erlassen.</string>
     <string name="payoff_waived_part_other">Sonstige Gebühren für %1$s erlassen.</string>
     <string name="payoff_waive_all">Alle erlassen</string>
-    <string name="payoff_waived_all">Die Gebühren für %1$s wurden erlassen.</string>
+    <string name="payoff_waived_all">Die Belastungen für %1$s wurden erlassen.</string>
     <string name="payoff_overlap_estimated_interest">Geschätzte Zinsen von %1$s am %2$s</string>
     <string name="payoff_overlap_estimated_fees">Geschätzte Gebühren von %1$s am %2$s</string>
     <string name="payoff_overlap_estimated_escrow">Geschätztes Treuhandkonto von %1$s am %2$s</string>
@@ -3671,7 +3671,7 @@
     <string name="payoff_estimate_required_fees">Diese Rate ist bezahlt, daher werden die Gebühren beim Entfernen der Schätzung erlassen: Der Kredit zählt sie nicht mehr. „Rückgängig“ holt sie zurück.</string>
     <string name="payoff_estimate_required_escrow">Diese Rate ist bezahlt, daher wird das Treuhandkonto beim Entfernen der Schätzung erlassen: Der Kredit zählt es nicht mehr. „Rückgängig“ holt es zurück.</string>
     <string name="payoff_estimate_required_other">Diese Rate ist bezahlt, daher werden die sonstigen Gebühren beim Entfernen der Schätzung erlassen: Der Kredit zählt sie nicht mehr. „Rückgängig“ holt sie zurück.</string>
-    <string name="payoff_estimate_covered">Eine andere Gebühr oder ein Erlass deckt sie bereits ab, sodass sie einfach entfernt werden kann.</string>
+    <string name="payoff_estimate_covered">Eine andere Belastung oder ein Erlass deckt sie bereits ab, sodass sie einfach entfernt werden kann.</string>
     <string name="payoff_waive_remove">Erlassen und entfernen</string>
     <string name="payoff_removed_waived_interest">Schätzung entfernt und Zinsen für %1$s erlassen.</string>
     <string name="payoff_removed_waived_fees">Schätzung entfernt und Gebühren für %1$s erlassen.</string>
@@ -3849,8 +3849,8 @@
         <item quantity="other">%1$s Zeilen erhalten die Unterkategorie.</item>
     </plurals>
     <plurals name="category_delete_keep_lines_plain">
-        <item quantity="one">%1$s Zeile erhält die Unterkategorie; %2$s können keine haben und bleiben direkt bei „%3$s“.</item>
-        <item quantity="other">%1$s Zeilen erhalten die Unterkategorie; %2$s können keine haben und bleiben direkt bei „%3$s“.</item>
+        <item quantity="one">%1$s Zeile kann keine haben und bleibt direkt bei „%2$s“.</item>
+        <item quantity="other">%1$s Zeilen können keine haben und bleiben direkt bei „%2$s“.</item>
     </plurals>
     <plurals name="subcategory_count">
         <item quantity="one">%1$s Unterkategorie</item>
@@ -3861,7 +3861,7 @@
         <item quantity="other">%1$s archiviert</item>
     </plurals>
     <plurals name="target_remove_changes">
-        <item quantity="one">Die %1$s geplante Änderung wird ebenfalls entfernt.</item>
+        <item quantity="one">%1$s geplante Änderung wird ebenfalls entfernt.</item>
         <item quantity="other">Die %1$s geplanten Änderungen werden ebenfalls entfernt.</item>
     </plurals>
     <plurals name="payoff_preview">
@@ -3869,12 +3869,12 @@
         <item quantity="other">Abbezahlt im %2$s: %1$s Zahlungen, die letzte %3$s, mit %4$s Zinsen.</item>
     </plurals>
     <plurals name="payoff_reshape_collapse">
-        <item quantity="one">Die %1$s Kostenzeile (%2$s) wird zu einer Gebühr auf dem Kredit als Abrechnungsbeleg; die Zahlung wird zu einer Umbuchung.</item>
-        <item quantity="other">Die %1$s Kostenzeilen (%2$s) werden zu einer Gebühr auf dem Kredit als Abrechnungsbeleg; die Zahlung wird zu einer Umbuchung.</item>
+        <item quantity="one">%1$s Kostenzeile (%2$s) wird zu einer Belastung auf dem Kredit als Abrechnungsbeleg; die Zahlung wird zu einer Umbuchung.</item>
+        <item quantity="other">Die %1$s Kostenzeilen (%2$s) werden zu einer Belastung auf dem Kredit als Abrechnungsbeleg; die Zahlung wird zu einer Umbuchung.</item>
     </plurals>
     <plurals name="payoff_reshape_removed">
-        <item quantity="one">%1$s geschätzte Gebühr wird entfernt.</item>
-        <item quantity="other">%1$s geschätzte Gebühren werden entfernt.</item>
+        <item quantity="one">%1$s geschätzte Belastung wird entfernt.</item>
+        <item quantity="other">%1$s geschätzte Belastungen werden entfernt.</item>
     </plurals>
     <plurals name="search_answer_spent_across">
         <item quantity="one">%2$s ausgegeben in %1$s Buchung</item>
@@ -4056,7 +4056,7 @@
     <string name="plan_tap_income">Tippe auf das Einkommen dieses Monats, um einzutragen, was du jeden Monat erwartest.</string>
     <string name="plan_tap_later_month">Tippe auf einen späteren Monat, um sein Ziel zu ändern.</string>
     <string name="planned_funded">Finanzierung eingeplant</string>
-    <string name="planned_runs_short">Fehlbetrag geplant</string>
+    <string name="planned_runs_short">Geplant: Fehlbetrag</string>
     <string name="planned_underfunded">Geplant: unterfinanziert</string>
     <string name="previous_category">Vorherige Kategorie</string>
     <string name="raise_it_from_from_on">Ab %1$s erhöhen</string>
@@ -4212,4 +4212,5 @@
     <string name="your_month_costs_cost_plus_owed_owed_on_your">Dein Monat kostet %1$s, plus %2$s Schulden auf deinen Karten. Du hast %3$s.</string>
     <string name="your_month_costs_cost_you_have_have">Dein Monat kostet %1$s. Du hast %2$s.</string>
     <string name="change">Ändern</string>
+    <string name="over_its_target_last_month">Letzten Monat über dem Ziel</string>
 </resources>

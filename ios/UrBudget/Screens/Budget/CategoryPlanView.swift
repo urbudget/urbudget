@@ -246,7 +246,9 @@ struct CategoryPlanView: View {
             let target = (planner.steady ?? plan).target(categoryId, next)
             Section("Recent months") {
                 ValueRow(title: String(localized: "Usually spends"), value: money(usual.amount, currency),
-                         subtitle: usual.overRunning > 0 ? String(localized: "Over its target \(usual.overRunning) months running", locale: .app) : nil)
+                         subtitle: usual.overRunning == 1
+                             ? String(localized: "Over its target last month")
+                             : usual.overRunning > 1 ? String(localized: "Over its target \(usual.overRunning) months running", locale: .app) : nil)
                 PlanRecentBars(usual: usual, currency: currency)
                 if TargetChanges.ordinary(category), let target, target.addsUp, usual.raise > target.amount {
                     Button { planner.add([.target(category: categoryId, from: next, through: nil, amount: usual.raise)]) } label: {

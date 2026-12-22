@@ -423,7 +423,7 @@
     <string name="transaction_unsaved_keep">Keep editing</string>
     <string name="bulk_categorize">Categorize %1$s</string>
     <plurals name="delete_transactions_title">
-        <item quantity="one">Delete %1$s transactions?</item>
+        <item quantity="one">Delete %1$s transaction?</item>
         <item quantity="other">Delete %1$s transactions?</item>
     </plurals>
     <string name="delete_transactions_message">Both sides of transfers are removed too. You can undo this.</string>
@@ -485,7 +485,7 @@
     <string name="split_two_lines">Add at least two split lines.</string>
     <string name="split_must_equal_total">The split amounts must equal the transaction total.</string>
     <plurals name="bulk_edit_title">
-        <item quantity="one">Edit %1$s transactions</item>
+        <item quantity="one">Edit %1$s transaction</item>
         <item quantity="other">Edit %1$s transactions</item>
     </plurals>
     <string name="bulk_change">Change</string>
@@ -621,7 +621,7 @@
     <string name="cadence_option_once">Once by a date</string>
     <string name="cadence_option_every_two_years">Every two years</string>
     <plurals name="cadence_option_every_months">
-        <item quantity="one">Every %1$s months</item>
+        <item quantity="one">Every month</item>
         <item quantity="other">Every %1$s months</item>
     </plurals>
     <string name="category_group_hidden">%1$s · Hidden</string>
@@ -813,7 +813,7 @@
     <string name="quick_row_detail">%1$s → %2$s · Available %3$s</string>
     <string name="quick_nothing_to_apply">Nothing to apply</string>
     <plurals name="quick_visible_categories">
-        <item quantity="one">All %1$s visible categories in %2$s.</item>
+        <item quantity="one">The %1$s visible category in %2$s.</item>
         <item quantity="other">All %1$s visible categories in %2$s.</item>
     </plurals>
     <plurals name="quick_categories_stay_overspent">
@@ -892,12 +892,12 @@
     </plurals>
     <!-- A chart readout of days; English keeps "days" for every number, as the chart always has. -->
     <plurals name="report_days_value">
-        <item quantity="one">%1$s days</item>
+        <item quantity="one">%1$s day</item>
         <item quantity="other">%1$s days</item>
     </plurals>
     <!-- A change in days: %2$s is the signed number ("+5"); the plural form follows its size. -->
     <plurals name="report_days_change">
-        <item quantity="one">%2$s days</item>
+        <item quantity="one">%2$s day</item>
         <item quantity="other">%2$s days</item>
     </plurals>
     <string name="report_days_axis">%1$sd</string>
@@ -959,7 +959,7 @@
     <string name="report_average_per_transaction">Average per transaction</string>
     <!-- English says "transactions" for every count here, as it always has. -->
     <plurals name="report_transactions_count">
-        <item quantity="one">%1$s transactions</item>
+        <item quantity="one">%1$s transaction</item>
         <item quantity="other">%1$s transactions</item>
     </plurals>
     <plurals name="report_transactions_plural">
@@ -970,7 +970,7 @@
     <string name="report_of_spending_shown">of spending shown</string>
     <string name="report_share_of_spending_shown">%1$s of spending shown</string>
     <plurals name="report_top_payees">
-        <item quantity="one">Top %1$s payees</item>
+        <item quantity="one">Top %1$s payee</item>
         <item quantity="other">Top %1$s payees</item>
     </plurals>
     <string name="report_where_money_goes">Where your money goes</string>
@@ -1009,7 +1009,7 @@
     <string name="report_average_a_day">Average a day</string>
     <string name="report_no_spend_days">No-spend days</string>
     <plurals name="report_of_days">
-        <item quantity="one">of %1$s days · %2$s</item>
+        <item quantity="one">of %1$s day · %2$s</item>
         <item quantity="other">of %1$s days · %2$s</item>
     </plurals>
     <string name="report_biggest_day">Biggest day</string>
@@ -1099,7 +1099,7 @@
     <string name="report_forecast">Forecast</string>
     <string name="report_known_only">Known transactions only</string>
     <plurals name="report_chart_forecast">
-        <item quantity="one">Forecast balance of budget accounts for the next %1$s months</item>
+        <item quantity="one">Forecast balance of budget accounts for the next %1$s month</item>
         <item quantity="other">Forecast balance of budget accounts for the next %1$s months</item>
     </plurals>
     <string name="report_today">Today</string>
@@ -1111,7 +1111,7 @@
     </plurals>
     <string name="report_lowest_point">Lowest point</string>
     <plurals name="report_in_months">
-        <item quantity="one">In %1$s months</item>
+        <item quantity="one">In %1$s month</item>
         <item quantity="other">In %1$s months</item>
     </plurals>
     <string name="report_from_today">%1$s from today</string>
@@ -1160,11 +1160,11 @@
     <string name="reports_all_budget_accounts">All budget accounts</string>
     <string name="reports_all_accounts">All accounts</string>
     <plurals name="filter_accounts">
-        <item quantity="one">%1$s accounts</item>
+        <item quantity="one">%1$s account</item>
         <item quantity="other">%1$s accounts</item>
     </plurals>
     <plurals name="filter_categories">
-        <item quantity="one">%1$s categories</item>
+        <item quantity="one">%1$s category</item>
         <item quantity="other">%1$s categories</item>
     </plurals>
     <string name="reports_export_csv">Export CSV</string>
@@ -1223,7 +1223,7 @@
     <string name="reports_cash_age_help">How long money sits in your cash accounts before you spend it: the average age of the last ten cash outflows, first in, first out, to the nearest day. Until there are ten, the missing ones count as zero days. It is an estimate when opening balances have no known dates.</string>
     <string name="reports_balance_ahead">Balance ahead</string>
     <plurals name="report_months_option">
-        <item quantity="one">%1$s months</item>
+        <item quantity="one">%1$s month</item>
         <item quantity="other">%1$s months</item>
     </plurals>
     <string name="common_change">Change</string>
@@ -1262,11 +1262,11 @@
     <!-- A payment: its interest (%1$s), escrow or fees (%2$s, %3$s), principal (%4$s) and what's still owed (%5$s). -->
     <string name="loan_schedule_line">Interest %1$s · %2$s %3$s · Principal %4$s · Still owed %5$s</string>
     <plurals name="loan_schedule_title">
-        <item quantity="one">Payment schedule · %1$s payments</item>
+        <item quantity="one">Payment schedule · %1$s payment</item>
         <item quantity="other">Payment schedule · %1$s payments</item>
     </plurals>
     <plurals name="loan_schedule_title_changes">
-        <item quantity="one">Payment schedule with changes · %1$s payments</item>
+        <item quantity="one">Payment schedule with changes · %1$s payment</item>
         <item quantity="other">Payment schedule with changes · %1$s payments</item>
     </plurals>
     <string name="loan_fee_escrow">Escrow</string>
@@ -1301,7 +1301,7 @@
     <string name="loan_current_plan">Current plan</string>
     <string name="loan_with_changes">With changes</string>
     <plurals name="loan_show_all_payments">
-        <item quantity="one">Show all %1$s payments</item>
+        <item quantity="one">Show %1$s payment</item>
         <item quantity="other">Show all %1$s payments</item>
     </plurals>
     <string name="common_remove">Remove</string>
@@ -1826,7 +1826,7 @@
     <!-- What is left out of the review: "2 need attention · 1 left out". -->
     <string name="bank_not_imported">%1$s, not imported.</string>
     <plurals name="bank_need_attention">
-        <item quantity="one">%1$s need attention</item>
+        <item quantity="one">%1$s needs attention</item>
         <item quantity="other">%1$s need attention</item>
     </plurals>
     <string name="bank_check_file">Check the file</string>
@@ -2025,7 +2025,7 @@
     <string name="assistant_working">Working…</string>
     <string name="assistant_continue_reply">Continue interrupted reply</string>
     <plurals name="assistant_selected_transactions">
-        <item quantity="one">%1$s selected transactions</item>
+        <item quantity="one">%1$s selected transaction</item>
         <item quantity="other">%1$s selected transactions</item>
     </plurals>
     <string name="assistant_attach">Attach statement, document, or image</string>
@@ -2054,13 +2054,13 @@
     <!-- A page number out of how many pages. -->
     <string name="assistant_page">%1$s / %2$s</string>
     <plurals name="assistant_more_rows">
-        <item quantity="one">%1$s more rows</item>
+        <item quantity="one">%1$s more row</item>
         <item quantity="other">%1$s more rows</item>
     </plurals>
     <!-- A check the engine ran that did not pass, then what it says. -->
     <string name="assistant_check">Check: %1$s</string>
     <plurals name="assistant_review_import_rows">
-        <item quantity="one">Review %1$s import rows</item>
+        <item quantity="one">Review %1$s import row</item>
         <item quantity="other">Review %1$s import rows</item>
     </plurals>
     <string name="assistant_export_csv">Export converted CSV</string>
@@ -2852,7 +2852,7 @@
     <!-- %1$s is the account, or the accounts, the new transactions are in. -->
     <string name="assistant_categorize_one">Categorize the new transaction in %1$s.</string>
     <plurals name="assistant_categorize_new">
-        <item quantity="one">Categorize the %1$s new transactions in %2$s.</item>
+        <item quantity="one">Categorize the %1$s new transaction in %2$s.</item>
         <item quantity="other">Categorize the %1$s new transactions in %2$s.</item>
     </plurals>
     <!-- More were imported than go with a message: %2$s of the %1$s. -->
@@ -3832,8 +3832,8 @@
     </plurals>
     <!-- %1$s: lines labeled, %2$s: lines that can't have one, %3$s: the destination category. -->
     <plurals name="category_delete_keep_lines_plain">
-        <item quantity="one">%1$s line gets the subcategory; %2$s can\'t have one and stay %3$s\'s own.</item>
-        <item quantity="other">%1$s lines get the subcategory; %2$s can\'t have one and stay %3$s\'s own.</item>
+        <item quantity="one">%1$s line can\'t have one and stays %2$s\'s own.</item>
+        <item quantity="other">%1$s lines can\'t have one and stay %2$s\'s own.</item>
     </plurals>
     <string name="category_delete_loan_plan">Loan payoff plan</string>
     <!-- %1$s: the destination category. -->
@@ -4128,7 +4128,7 @@
     <string name="payoff_estimated_on">%1$s estimated on %2$s</string>
     <!-- %1$s is how many cost lines, %2$s their total. -->
     <plurals name="payoff_reshape_collapse">
-        <item quantity="one">Its %1$s cost line (%2$s) will become one charge on the loan, kept as the statement\'s record; the payment will become one transfer.</item>
+        <item quantity="one">Its %1$s cost line (%2$s) becomes one charge on the loan, kept as the statement\'s record; the payment becomes one transfer.</item>
         <item quantity="other">Its %1$s cost lines (%2$s) become one charge on the loan, kept as the statement\'s record; the payment becomes one transfer.</item>
     </plurals>
     <string name="payoff_reshape_owed">Owed now: %1$s; after this change: %2$s.</string>
@@ -4518,7 +4518,7 @@
     <string name="out_amount">Out %1$s</string>
     <string name="out_so_far">Out so far</string>
     <plurals name="over_its_target_count_months_running">
-        <item quantity="one">Over its target last month</item>
+        <item quantity="one">Over its target %1$s month running</item>
         <item quantity="other">Over its target %1$s months running</item>
     </plurals>
     <string name="plan_everyday_spending">Plan everyday spending</string>
@@ -4684,4 +4684,5 @@
     <string name="your_month_costs_cost_plus_owed_owed_on_your">Your month costs %1$s, plus %2$s owed on your cards. You have %3$s.</string>
     <string name="your_month_costs_cost_you_have_have">Your month costs %1$s. You have %2$s.</string>
     <string name="change">Change</string>
+    <string name="over_its_target_last_month">Over its target last month</string>
 </resources>

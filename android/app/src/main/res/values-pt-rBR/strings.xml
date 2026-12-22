@@ -401,7 +401,7 @@
     <string name="split_add_line">Adicionar linha</string>
     <string name="split_two_lines">Adicione pelo menos duas linhas de divisão.</string>
     <string name="split_must_equal_total">Os valores divididos devem somar o total da transação.</string>
-    <string name="bulk_change">Alteração</string>
+    <string name="bulk_change">Alterar</string>
     <string name="bulk_cleared_status">Status de compensação</string>
     <string name="bulk_duplicate">Duplicar</string>
     <string name="bulk_duplicate_help">Cria uma cópia de cada transação selecionada.</string>
@@ -956,7 +956,7 @@
     <string name="reports_income_title">Receita</string>
     <string name="reports_income_help">A receita esperada por mês. Deixe em branco para usar o que entrou recentemente.</string>
     <string name="reports_income_field">Receita por mês (%1$s)</string>
-    <string name="reports_payday">Dia do pagamento</string>
+    <string name="reports_payday">Dia de pagamento</string>
     <string name="reports_payday_spread">Distribuir ao longo do mês</string>
     <string name="reports_whole_budget_only">O que você digitar aqui, a receita esperada e as metas contam apenas quando a previsão mostra todas as contas do orçamento.</string>
     <string name="reports_range_help">Aplicar usa os meses personalizados. Uma predefinição se aplica assim que você a escolhe.</string>
@@ -2489,7 +2489,7 @@
     <string name="widget_to_account">Para %1$s</string>
     <string name="widget_from_account">A partir de %1$s</string>
     <string name="widget_no_category">Sem categoria</string>
-    <string name="widget_payday">Dia do pagamento</string>
+    <string name="widget_payday">Dia de pagamento</string>
     <string name="widget_payday_none">Agende seu pagamento para fazer a contagem regressiva.</string>
     <string name="widget_about">cerca de %1$s</string>
     <string name="widget_a_day_until">%1$s por dia até lá</string>
@@ -3249,7 +3249,7 @@
     <string name="scheduled_band_out">%1$s saída</string>
     <string name="transaction_delete_message_plain">Você pode desfazer a alteração.</string>
     <string name="funding_targets">Metas</string>
-    <string name="funding_met">%1$s de %2$s financiadas</string>
+    <string name="funding_met">Financiadas: %1$s de %2$s</string>
     <string name="funding_bar">Metas financiadas</string>
     <string name="funding_percent">%1$s%% financiado</string>
     <string name="funding_still_needed">ainda necessário este mês</string>
@@ -3257,7 +3257,7 @@
     <string name="funding_nothing_left">Não há mais saldo em Não alocado para financiá-las. Mova dinheiro de uma categoria que tenha mais do que precisa.</string>
     <string name="funding_no_targets">Nenhuma meta ainda. Defina uma meta em uma categoria para ver aqui quanto das metas do mês já está financiado.</string>
     <string name="funding_return">Devolver para Não alocado</string>
-    <string name="funding_show_overspent">Mostrar categorias com gastos acima do limite</string>
+    <string name="funding_show_overspent">Mostrar categorias estouradas</string>
     <string name="funding_show_extra">Mostrar categorias com mais do que o necessário</string>
     <string name="more_ways_to_assign">Mais formas de alocar</string>
     <string name="quick_changes_first">Cada opção mostra suas alterações antes de qualquer valor ser alocado.</string>
@@ -3446,7 +3446,7 @@
     <string name="bank_wait_days_apart">Mesmo valor, dias de diferença: escolha a transação correspondente ou adicione como nova</string>
     <string name="bank_wait_several">Várias transações podem ser esta: escolha uma ou adicione como nova</string>
     <string name="bank_wait_shared">Outra linha pode ser a mesma transação: escolha para cada uma</string>
-    <string name="bank_wait_matched_before">Já correspondido a outra linha bancária: escolha novamente ou adicione como novo</string>
+    <string name="bank_wait_matched_before">Já vinculada a outra linha bancária: escolha novamente ou adicione como nova</string>
     <string name="bank_wait_near_amount">Os valores diferem um pouco: escolha a transação correspondente ou adicione como nova</string>
     <string name="bank_wait_structural">A correspondência transformaria a transação em uma transferência: escolha ou adicione como nova</string>
     <string name="bank_suggested_same_payee">Sugerido: mesmo beneficiário</string>
@@ -3458,7 +3458,7 @@
     <string name="sms_label_change_spoken">Alterar subcategoria</string>
     <string name="bank_statement_charge">Cobrança do credor para a parcela de %1$s</string>
     <string name="bank_statement_charge_replaces">Cobrança do credor para a parcela com vencimento em %1$s · substitui a estimativa de %2$s</string>
-    <string name="bank_option_schedule">Adicionar como a agendada %1$s de %2$s</string>
+    <string name="bank_option_schedule">Adicionar como a transação agendada de %1$s de %2$s</string>
     <string name="bank_option_schedule_plain">Adicionar como a transação agendada de %1$s</string>
     <string name="activity_spending_by_subcategory">Gastos por subcategoria</string>
     <string name="activity_spending_excluded">Atividade também considera %1$s movido de ou para investimentos, o que Gastos deixa de fora.</string>
@@ -3805,7 +3805,7 @@
         <item quantity="other">Até %2$s · %3$s de %1$s solicitações hoje</item>
     </plurals>
     <plurals name="widget_set_bills_detail">
-        <item quantity="one">Uma conta agendada que vence no próximo %1$s dia cuja categoria ainda não tem saldo suficiente</item>
+        <item quantity="one">Uma conta agendada que vence em %1$s dia cuja categoria ainda não tem saldo suficiente</item>
         <item quantity="many">Uma conta agendada que vence nos próximos %1$s dias cuja categoria ainda não tem saldo suficiente</item>
         <item quantity="other">Uma conta agendada que vence nos próximos %1$s dias cuja categoria ainda não tem saldo suficiente</item>
     </plurals>
@@ -3820,17 +3820,17 @@
         <item quantity="other">Mais %1$s contas sem saldo suficiente</item>
     </plurals>
     <plurals name="widget_more_bills_detail">
-        <item quantity="one">Vence no próximo %1$s dia.</item>
+        <item quantity="one">Vence em %1$s dia.</item>
         <item quantity="many">Vence nos próximos %1$s dias.</item>
         <item quantity="other">Vence nos próximos %1$s dias.</item>
     </plurals>
     <plurals name="widget_all_clear_window">
-        <item quantity="one">Nada estourado, e as contas que vencem no próximo %1$s dia têm o que precisam.</item>
+        <item quantity="one">Nada estourado, e as contas que vencem em %1$s dia têm o que precisam.</item>
         <item quantity="many">Nada estourado, e as contas que vencem nos próximos %1$s dias têm o que precisam.</item>
         <item quantity="other">Nada estourado, e as contas que vencem nos próximos %1$s dias têm o que precisam.</item>
     </plurals>
     <plurals name="widget_all_clear_bills">
-        <item quantity="one">As contas que vencem no próximo %1$s dia têm o que precisam.</item>
+        <item quantity="one">As contas que vencem em %1$s dia têm o que precisam.</item>
         <item quantity="many">As contas que vencem nos próximos %1$s dias têm o que precisam.</item>
         <item quantity="other">As contas que vencem nos próximos %1$s dias têm o que precisam.</item>
     </plurals>
@@ -3870,9 +3870,9 @@
         <item quantity="other">%1$s linhas recebem a subcategoria.</item>
     </plurals>
     <plurals name="category_delete_keep_lines_plain">
-        <item quantity="one">%1$s linha recebe a subcategoria; %2$s não podem ter e ficam direto em %3$s.</item>
-        <item quantity="many">%1$s linhas recebem a subcategoria; %2$s não podem ter e ficam direto em %3$s.</item>
-        <item quantity="other">%1$s linhas recebem a subcategoria; %2$s não podem ter e ficam direto em %3$s.</item>
+        <item quantity="one">%1$s linha não pode ter subcategoria e fica direto em %2$s.</item>
+        <item quantity="many">%1$s linhas não podem ter subcategoria e ficam direto em %2$s.</item>
+        <item quantity="other">%1$s linhas não podem ter subcategoria e ficam direto em %2$s.</item>
     </plurals>
     <plurals name="subcategory_count">
         <item quantity="one">%1$s subcategoria</item>
@@ -4093,7 +4093,7 @@
     <string name="out_amount">Saída %1$s</string>
     <string name="out_so_far">Saídas até agora</string>
     <plurals name="over_its_target_count_months_running">
-        <item quantity="one">Passou da meta %1$s mês seguido</item>
+        <item quantity="one">Passou da meta em %1$s mês</item>
         <item quantity="other">Passou da meta %1$s meses seguidos</item>
     </plurals>
     <string name="plan_everyday_spending">Planejar gastos do dia a dia</string>
@@ -4182,8 +4182,8 @@
     <string name="connect_your_bank_when_you_re_ready">Conecte seu banco quando estiver pronto.</string>
     <string name="continue_setup">Continuar configuração</string>
     <plurals name="count_steps_left">
-        <item quantity="one">Falta %1$s etapa</item>
-        <item quantity="other">Faltam %1$s etapas</item>
+        <item quantity="one">Falta %1$s passo</item>
+        <item quantity="other">Faltam %1$s passos</item>
     </plurals>
     <string name="csv_exports">Exportações CSV</string>
     <string name="e_g_main_account">ex.: Conta principal</string>
@@ -4225,15 +4225,15 @@
         <item quantity="other">Regra adicionada. Aplicar também a %1$s transações anteriores?</item>
     </plurals>
     <string name="seen_in_a_bank_file">Visto em um arquivo bancário</string>
-    <string name="set_of_the_owed_you_owe_on_card_is_set_aside_the">%1$s dos %2$s que você deve em %3$s estão reservados; os outros %4$s aguardam o pagamento.</string>
-    <string name="set_of_the_owed_you_owe_on_your_cards_is_set">%1$s dos %2$s que você deve nos seus cartões estão reservados; os outros %3$s aguardam o pagamento.</string>
+    <string name="set_of_the_owed_you_owe_on_card_is_set_aside_the">%1$s dos %2$s que você deve em %3$s estão reservados; os outros %4$s aguardam o dia de pagamento.</string>
+    <string name="set_of_the_owed_you_owe_on_your_cards_is_set">%1$s dos %2$s que você deve nos seus cartões estão reservados; os outros %3$s aguardam o dia de pagamento.</string>
     <string name="skip_setup">Pular configuração</string>
     <string name="spreadsheets_and_ynab_can_read_both_files">Planilhas e o YNAB conseguem ler os dois arquivos.</string>
     <string name="step_step_of_total">Passo %1$s de %2$s</string>
     <string name="tap_a_category_to_leave_it_out">Toque em uma categoria para deixá-la de fora. Você pode mudar tudo isso depois.</string>
     <string name="text_the_bank_uses_e_g_amzn_mktp">Texto usado pelo banco, ex.: AMZN MKTP</string>
-    <string name="the_owed_you_owe_on_card_waits_for_payday">Os %1$s que você deve em %2$s aguardam o pagamento.</string>
-    <string name="the_owed_you_owe_on_your_cards_waits_for_payday">Os %1$s que você deve nos seus cartões aguardam o pagamento.</string>
+    <string name="the_owed_you_owe_on_card_waits_for_payday">Os %1$s que você deve em %2$s aguardam o dia de pagamento.</string>
+    <string name="the_owed_you_owe_on_your_cards_waits_for_payday">Os %1$s que você deve nos seus cartões aguardam o dia de pagamento.</string>
     <string name="there_s_nothing_to_assign_yet_add_your_accounts">Ainda não há nada para alocar. Adicione suas contas e o custo de um mês, depois volte a este passo.</string>
     <string name="these_are_your_categories_add_any_that_are">Estas são suas categorias. Adicione as que estiverem faltando.</string>
     <string name="these_are_your_categories_tap_one">Estas são suas categorias. Toque em uma para deixá-la de fora e adicione as que estiverem faltando.</string>
@@ -4254,9 +4254,10 @@
     <string name="you_have_amount_to_plan_with_and_owe_owed_on">Você tem %1$s para planejar e deve %2$s em cartões.</string>
     <string name="your_assistant_turns_your_bank_s_texts_into">Seu assistente transforma as mensagens do banco em transações para conferir. Requer um assistente conectado.</string>
     <string name="your_budget_is_ready">Seu orçamento está pronto.</string>
-    <string name="your_month_costs_amount_more_than_you_have_right">Seu mês custa %1$s a mais do que você tem agora. O restante aguarda o pagamento; aloque quando chegar.</string>
+    <string name="your_month_costs_amount_more_than_you_have_right">Seu mês custa %1$s a mais do que você tem agora. O restante aguarda o dia de pagamento; aloque quando chegar.</string>
     <string name="your_month_costs_cost_plus_owed_owed_on_card_you">Seu mês custa %1$s, mais %2$s devidos em %3$s. Você tem %4$s.</string>
     <string name="your_month_costs_cost_plus_owed_owed_on_your">Seu mês custa %1$s, mais %2$s devidos nos seus cartões. Você tem %3$s.</string>
     <string name="your_month_costs_cost_you_have_have">Seu mês custa %1$s. Você tem %2$s.</string>
     <string name="change">Alterar</string>
+    <string name="over_its_target_last_month">Passou da meta no mês passado</string>
 </resources>

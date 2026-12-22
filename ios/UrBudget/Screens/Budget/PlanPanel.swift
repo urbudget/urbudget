@@ -392,7 +392,7 @@ struct PlanAmountField: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label).font(.footnote).foregroundStyle(Color.secondary).accessibilityHidden(true)
             HStack(spacing: 8) {
-                step("minus", "Less", up: false)
+                step("minus", String(localized: "Less"), up: false)
                 Button { amount.keypad.toggle() } label: {
                     PadAmount(pad: amount.pad, currency: currency, color: amount.keypad ? .urAccent : .primary)
                         .frame(maxWidth: .infinity).frame(height: 48)
@@ -411,13 +411,13 @@ struct PlanAmountField: View {
                     @unknown default: break
                     }
                 }
-                step("plus", "More", up: true)
+                step("plus", String(localized: "reports.legend.more", defaultValue: "More", comment: "Step the amount up; opposite of Less."), up: true)
             }
         }
         .sensoryFeedback(.selection, trigger: amount.pad.text)
     }
 
-    private func step(_ symbol: String, _ label: LocalizedStringKey, up: Bool) -> some View {
+    private func step(_ symbol: String, _ label: String, up: Bool) -> some View {
         Button { amount.step(up: up, from: base) } label: {
             Image(systemName: symbol).font(.body.weight(.semibold)).foregroundStyle(Color.urAccent)
                 .frame(width: 48, height: 48)

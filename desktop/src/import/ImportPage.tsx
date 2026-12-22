@@ -408,7 +408,7 @@ export function ImportPage({
             onAssistant={
               onFixWithAssistant ??
               (onAskAssistant && file
-                ? () => onAskAssistant(file, tn(attention, "{count} lines don't read.", "{count} lines don't read."), accountName)
+                ? () => onAskAssistant(file, tn(attention, "{count} line doesn't read.", "{count} lines don't read."), accountName)
                 : undefined)
             }
           />
@@ -432,7 +432,7 @@ export function ImportPage({
                 <Table2 size={14} aria-hidden />
                 {attention || out
                   ? ` ${[
-                      attention && tn(attention, "{count} need attention", "{count} need attention"),
+                      attention && tn(attention, "{count} needs attention", "{count} need attention"),
                       out && tn(out, "{count} left out", "{count} left out"),
                     ]
                       .filter(Boolean)
