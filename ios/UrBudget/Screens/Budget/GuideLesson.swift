@@ -339,12 +339,13 @@ struct GuideExample: View {
             Text(row.label).font(bold ? .body.weight(.semibold) : .body).lineLimit(2)
             Spacer(minLength: 8)
             if let before = row.before {
-                Text(amount(before)).monospacedDigit().foregroundStyle(before < 0 ? Color.urNegative : Color.secondary)
+                // `amounts:`: VoiceOver reads "Amount hidden", not the mask's bullets.
+                Text(amounts: amount(before)).monospacedDigit().foregroundStyle(before < 0 ? Color.urNegative : Color.secondary)
                 // Points the way the line reads, mirrored right to left.
                 Image(systemName: "arrow.forward").font(.footnote.weight(.bold)).foregroundStyle(Color.secondary)
                     .accessibilityHidden(true)
             }
-            Text(amount(row.amount)).monospacedDigit().fontWeight(bold || row.tone != nil ? .semibold : .regular)
+            Text(amounts: amount(row.amount)).monospacedDigit().fontWeight(bold || row.tone != nil ? .semibold : .regular)
                 .foregroundStyle(color(row.tone))
         }
         .lineLimit(1)

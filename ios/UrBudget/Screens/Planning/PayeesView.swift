@@ -17,10 +17,10 @@ private struct PayeeRuleLine: Identifiable {
     var subtitle: String
 }
 
-private func payeeLines(_ budget: JSON) -> [PayeeLine] {
+private func payeeLines(_ budget: JSON, _ payees: [PayeeInfo]) -> [PayeeLine] {
     var categories: [String: String] = [:]
     for c in budget.rows("categories") { categories[c.text("id")] = c.text("name") }
-    return payeeIndex(budget).map { info in
+    return payees.map { info in
         let usage = info.count > 0 ? "\(transactionCount(info.count)) · \(Money.date(info.last))" : String(localized: "Not used in transactions yet")
         let fixed = info.defaultCategory.map { id -> String in
             let name = id == Unassigned ? String(localized: "Unassigned") : categories[id] ?? String(localized: "Deleted category")
@@ -33,7 +33,7 @@ private func payeeLines(_ budget: JSON) -> [PayeeLine] {
 private func ruleLines(_ budget: JSON) -> [PayeeRuleLine] {
     budget.rows("payeeRules").enumerated().map { index, rule in
         let rename = rule.text("payee").trimmingCharacters(in: .whitespaces)
-        let category = rule.text("categoryId").isEmpty ? nil : planningCategoryName(budget, rule.text("categoryId"))
+        let category = rule.text("categoryId").isEmpty ? nil : planningPairName(budget, rule)
         let subtitle = [rename.isEmpty ? nil : String(localized: "Rename to \(rename)"), category].compactMap { $0 }.joined(separator: " · ")
         let match = rule.text("match")
         return PayeeRuleLine(id: rule.text("id").isEmpty ? "rule:\(index)" : rule.text("id"), rule: rule, title: String(localized: "Contains “\(match)”"),
@@ -65,9 +65,11 @@ struct PayeesView: View {
     /// moves the others along.
     @State private var listed = Loaded<[PayeeLine]>()
     /// How many transactions the rules would change, worked out after the payees are listed.
-    @State private var changes = Loaded<Int?>()
+    @State private var changes = Loaded<PayeeRulePreview.Result?>()
+    /// Bumped when an apply was refused as stale (brief 03b): the count is read afresh.
+    @State private var changesAttempt = 0
     private var lines: [PayeeLine]? { listed.value }
-    private var pending: Int? { changes.value ?? nil }
+    private var pending: Int? { (changes.value ?? nil)?.count }
     @State private var editingPayee: PayeeEditorRequest?
     @State private var editingRule: PayeeRuleRequest?
     @State private var deletingRule: PayeeRuleLine?
@@ -105,19 +107,22 @@ struct PayeesView: View {
         .pageProgress(listed)
         .loadPage("payees", version: store.version, into: $listed) {
             guard let budget = store.budget else { throw CancellationError() }
-            return await Task.detached(priority: .userInitiated) { payeeLines(budget) }.value
+            let payees = try await PayeeList.load(store)
+            return await Task.detached(priority: .userInitiated) { payeeLines(budget, payees) }.value
         }
         // Worked out after the payees are listed, at a lower priority.
-        .loadPage("payees.rules", version: listed.current ? store.version : -1, into: $changes) {
-            guard listed.current, let budget = store.budget else { throw CancellationError() }
-            return await Task.detached(priority: .utility) { try? PayeeRulePreview.changes(budget: budget) }.value
+        .loadPage("payees.rules", version: listed.current ? store.version : -1, attempt: changesAttempt, into: $changes) {
+            guard listed.current, store.budget != nil else { throw CancellationError() }
+            return try? await PayeeRulePreview.read(store)
         }
-        .sheet(item: $editingPayee) { PayeeEditor(name: $0.name, category: defaultCategory($0.name)) }
+        .sheet(item: $editingPayee) { PayeeEditor(name: $0.name, category: defaultCategory($0.name), child: defaultChild($0.name)) }
         .sheet(item: $editingRule) { PayeeRuleEditor(rule: $0.rule, payee: $0.payee) }
         .confirmationDialog("Delete this rule?", isPresented: Binding(get: { deletingRule != nil }, set: { if !$0 { deletingRule = nil } }),
                             titleVisibility: .visible, presenting: deletingRule) { line in
             Button("Delete", role: .destructive) {
-                store.remove("payeeRules", id: line.rule.text("id")) { store.showToast(String(localized: "Deleted the rule."), undo: true) }
+                store.workflow(["type": "deletePayeeRule", "id": .string(line.rule.text("id"))]) {
+                    store.showToast(String(localized: "Deleted the rule."), undo: true)
+                }
             }
         } message: { line in
             Text("\(line.title) won't rename or categorize imported transactions any more. Transactions it already changed stay as they are.")
@@ -165,7 +170,8 @@ struct PayeesView: View {
                 Notice(text: String(localized: "The rules would rename or categorize \(transactionCount(pending)) you already have."), tone: "info",
                        icon: "wand.and.stars", action: String(localized: "Apply")) { reapply(pending) }
             }
-            .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
+            // The card's own width, as the cards under it and the bank review's notices.
+            .listRowInsets(EdgeInsets())
             .listRowBackground(Color.clear)
         }
         if all.isEmpty {
@@ -212,9 +218,26 @@ struct PayeesView: View {
         name.flatMap { name in store.budget.flatMap { planningPayeeRecord($0, name: name) } }?.text("categoryId") ?? ""
     }
 
+    /// Its saved default's subcategory, as stored: the editor says when it can't be chosen any more.
+    private func defaultChild(_ name: String?) -> String {
+        name.flatMap { name in store.budget.flatMap { planningPayeeRecord($0, name: name) } }?.text("subcategoryId") ?? ""
+    }
+
     private func reapply(_ count: Int?) {
-        store.workflow(["type": "reapplyPayeeRules"]) {
-            store.showToast(count.map { String(localized: "Updated \(transactionCount($0)).") } ?? String(localized: "Applied the rules."), undo: true)
+        // With the key of the count shown: the engine refuses it when the transactions moved on.
+        var action: JSON = ["type": "reapplyPayeeRules"]
+        if let shown = changes.value ?? nil, shown.count == count { action["confirmedPreviewKey"] = .string(shown.key) }
+        Task { @MainActor in
+            do {
+                try await store.committingWorkflow(action)
+                store.showToast(count.map { String(localized: "Updated \(transactionCount($0)).") } ?? String(localized: "Applied the rules."), undo: true)
+            } catch is ReviewDeclined {
+                // Later or Cancel at its review: nothing was saved, nothing to say.
+            } catch {
+                // Refused as stale: nothing changed, the engine's words say why, and the count is read afresh. Never sent again by itself.
+                if error.serviceCode == EngineCodes.stale { changesAttempt += 1 }
+                store.error = error.localizedDescription
+            }
         }
     }
 
@@ -243,14 +266,17 @@ private struct PayeeEditor: View {
 
     /// `category` is the payee's saved default category, which whoever opens the editor reads
     /// from the budget: the name and it are there from the form's first frame.
-    init(name: String?, category: String) {
+    init(name: String?, category: String, child: String = "") {
         original = name
         _name = State(initialValue: name ?? "")
         _category = State(initialValue: category)
+        _child = State(initialValue: child)
     }
 
     @State private var name: String
     @State private var category: String
+    /// The default's subcategory under `category`, or empty (brief 03b).
+    @State private var child: String
     @State private var info: PayeeInfo?
     @State private var names: [String] = []
     @State private var detail: PayeeDetail?
@@ -275,7 +301,7 @@ private struct PayeeEditor: View {
                     Section {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(original).font(.title2.bold())
-                            Text(usageLine(currency))
+                            Text(amounts: usageLine(currency))
                                 .font(.subheadline).foregroundStyle(Color.secondary).monospacedDigit()
                         }
                         .listRowBackground(Color.clear)
@@ -297,8 +323,9 @@ private struct PayeeEditor: View {
                         PlanningPickerRow(icon: "tag", label: String(localized: "Default category"), value: planningCategoryName(store.budget, category),
                                           placeholder: placeholder)
                     }
+                    ChildChoice(budget: store.budget, category: category, child: $child, label: String(localized: "Default subcategory"))
                     if !category.isEmpty {
-                        Button("Clear default category") { category = "" }
+                        Button { category = "" } label: { Label("Clear default category", systemImage: "xmark.circle") }
                     }
                 } footer: {
                     Text("Filled in when you enter a transaction for this payee. Without one, the category you used last time is suggested.")
@@ -332,25 +359,35 @@ private struct PayeeEditor: View {
             .navigationDestination(for: PayeeRoute.self) { destination($0) }
         }
         .interactiveDismissDisabled(saving)
-        .retainingEditorDraft("payee", values: ["name": .string(name), "category": .string(category)])
+        .retainingEditorDraft("payee", values: ["name": .string(name), "category": .string(category), "child": .string(child)])
+        // A subcategory belongs to its category: another category starts without one.
+        .onChange(of: category) { old, new in if old != new { child = "" } }
         .task(id: store.version) {
             guard let budget = store.budget else { return }
-            let original = original
-            // The bank text its transactions carry is read here with the rest, once for each
-            // state of the budget and off the main thread: it goes through every transaction.
-            let prepared = await Task.detached(priority: .userInitiated) { () -> ([PayeeInfo], PayeeDetail?, PayeeUsage?, [BankNames.Seen]) in
-                (payeeIndex(budget), original.map { PayeeDetail(budget: budget, name: $0) }, original.map { PayeeUsage(budget: budget, name: $0) },
-                 original.map { BankNames.seen(budget, payee: $0) } ?? [])
-            }.value
+            // The payees with this one's figures, and the bank text its transactions carry, read
+            // from the engine once for each state of the budget.
+            let read: (payees: [PayeeInfo], detail: JSON?, seen: [BankNames.Seen])
+            do {
+                if let original {
+                    let found = try await store.query("payees", ["payee": .string(original)])
+                    let suggested = try await store.query("payeeRuleSuggestion", ["payee": .string(original)])
+                    read = (PayeeInfo.list(found), found["detail"], BankNames.seen(suggested))
+                } else {
+                    read = (try await PayeeList.load(store), nil, [])
+                }
+            } catch {
+                if !Task.isCancelled { self.error = error.localizedDescription }
+                return
+            }
             guard !Task.isCancelled else { return }
             // After an edit (a transaction changed from the list below) the payee's figures and
             // recent lines move to their new state; the first reading just shows.
             withAnimation(detail == nil ? nil : .snappy) {
-                names = prepared.0.map(\.name)
-                info = prepared.0.first { $0.name == original }
-                detail = prepared.1
-                usage = prepared.2
-                seen = prepared.3
+                names = read.payees.map(\.name)
+                info = read.payees.first { $0.name == original }
+                detail = read.detail.flatMap { $0.isObject ? PayeeDetail(read: $0, budget: store.budget ?? budget) : nil }
+                usage = read.detail.flatMap { $0.isObject ? PayeeUsage(read: $0["usage"]) : nil }
+                seen = read.seen
             }
         }
         .cover(item: $editing) { TransactionEditor(request: $0) }
@@ -381,21 +418,21 @@ private struct PayeeEditor: View {
         let account = store.budget?.row("accounts", id: line.accountId)?.text("name")
         let category: String? = line.splits > 1 ? String(localized: "Split (\(line.splits))", locale: .app)
             : line.unassigned ? String(localized: "Unassigned")
-            : line.categoryId.isEmpty ? String(localized: "No category") : planningCategoryName(store.budget, line.categoryId)
+            : line.categoryId.isEmpty ? String(localized: "No category") : line.categoryPath ?? planningCategoryName(store.budget, line.categoryId)
         return HStack {
             VStack(alignment: .leading, spacing: 2) {
                 Text(Money.date(line.date)).foregroundStyle(Color.primary)
                 Text([account, category].compactMap { $0 }.joined(separator: " · ")).font(.footnote).foregroundStyle(Color.secondary).lineLimit(1)
             }
             Spacer()
-            Text(money(line.amount, currency)).monospacedDigit().lineLimit(1).layoutPriority(1).foregroundStyle(line.amount > 0 ? Color.urPositive : .primary)
+            Text(amounts: money(line.amount, currency)).monospacedDigit().lineLimit(1).layoutPriority(1).foregroundStyle(line.amount > 0 ? Color.urPositive : .primary)
         }
     }
 
     @ViewBuilder private func destination(_ route: PayeeRoute) -> some View {
         switch route {
         case .category:
-            CategoryPicker(title: String(localized: "Default category"), month: Dates.currentMonth, selected: category, includeUnassigned: true,
+            CategoryPicker(title: String(localized: "Default category"), selected: category, includeUnassigned: true,
                            includePayment: false) { picked in
                 category = picked
                 self.route = []
@@ -413,6 +450,7 @@ private struct PayeeEditor: View {
         var record = stored ?? ["id": .string(UUID().uuidString.lowercased())]
         record["name"] = .string(trimmed)
         record["categoryId"] = JSON.text(orNull: category)
+        record["subcategoryId"] = JSON.text(orNull: category.isEmpty ? "" : child)
         let action: JSON = ["type": "savePayee", "from": JSON.text(orNull: original), "record": record]
         let guarded = stored.map { (collection: "payees", record: $0) }
         let (from, to, merged) = (original, trimmed, merging)
@@ -422,7 +460,7 @@ private struct PayeeEditor: View {
         Task {
             defer { saving = false }
             do {
-                try await store.planningCommand("workflow", ["action": action], original: guarded)
+                try await store.committing("workflow", ["action": action], original: guarded)
                 if let from, merged {
                     store.showToast(described.map { String(localized: "Merged \(from) into \(to) (\($0)).") } ?? String(localized: "Merged \(from) into \(to)."),
                                     undo: true)
@@ -433,7 +471,7 @@ private struct PayeeEditor: View {
                 }
                 dismiss()
             } catch {
-                self.error = BudgetStore.readable(error)
+                self.error = error.localizedDescription
             }
         }
     }
@@ -447,12 +485,12 @@ private struct PayeeBankNames: View {
     @Environment(BudgetStore.self) private var store
     var payee: String
     /// Bank text on this payee's transactions that the rules would name something else, up to
-    /// five (`BankNames.seen`). The payee's editor reads it with its other figures, so typing a
-    /// bank name here doesn't go through every transaction again.
+    /// five (the engine's `payeeRuleSuggestion`). The payee's editor reads it with its other
+    /// figures, so typing a bank name here doesn't read it again.
     var seen: [BankNames.Seen]
     @State private var text = ""
     @State private var error: String?
-    @State private var pending = 0
+    @State private var pending: PayeeRulePreview.Result?
 
     var body: some View {
         let budget = store.budget ?? [:]
@@ -465,7 +503,7 @@ private struct PayeeBankNames: View {
                     Text("“\(rule.text("match"))”")
                     Spacer()
                     if !rule.text("categoryId").isEmpty {
-                        Text(planningCategoryName(store.budget, rule.text("categoryId")) ?? String(localized: "Deleted category"))
+                        Text(planningPairName(budget, rule) ?? String(localized: "Deleted category"))
                             .font(.footnote).foregroundStyle(Color.secondary)
                     }
                 }
@@ -492,8 +530,8 @@ private struct PayeeBankNames: View {
                 }
                 .accessibilityHint("Seen in a bank file")
             }
-            if pending > 0 {
-                Button("Apply to \(pending) earlier transactions") { apply(rules) }
+            if let pending, pending.count > 0 {
+                Button("Apply to \(pending.count) earlier transactions") { apply(rules) }
             }
         } header: {
             Text("Bank names")
@@ -502,8 +540,8 @@ private struct PayeeBankNames: View {
         }
         .task(id: store.version) {
             let ids = rules.map { $0.text("id") }
-            guard !ids.isEmpty, let budget = store.budget else { pending = 0; return }
-            pending = await Task.detached(priority: .userInitiated) { (try? PayeeRulePreview.changes(budget: budget, only: ids)) ?? 0 }.value
+            guard !ids.isEmpty, store.budget != nil else { pending = nil; return }
+            pending = try? await PayeeRulePreview.read(store, only: ids)
         }
     }
 
@@ -511,16 +549,14 @@ private struct PayeeBankNames: View {
         let match = typed.trimmingCharacters(in: .whitespaces)
         guard !match.isEmpty else { return }
         let rules = store.budget?.rows("payeeRules") ?? []
-        if let taken = rules.first(where: { BankNames.normalize($0.text("match")) == BankNames.normalize(match) }) {
+        if let taken = rules.first(where: { PayeeChoices.normalize($0.text("match")) == PayeeChoices.normalize(match) }) {
             error = takenMessage(match, owner: taken.text("payee"))
             return
         }
         let rule: JSON = ["id": .string(UUID().uuidString.lowercased()), "match": .string(match), "payee": .string(payee), "categoryId": .null]
         let name = payee
-        store.edit(then: { store.showToast(String(localized: "Bank payees with “\(match)” are now named \(name)."), undo: true) }) { budget in
-            var list = budget["payeeRules"].array
-            list.append(rule)
-            budget["payeeRules"] = .array(list)
+        store.workflow(["type": "savePayeeRule", "rule": rule]) {
+            store.showToast(String(localized: "Bank payees with “\(match)” are now named \(name)."), undo: true)
         }
         text = ""
         error = nil
@@ -537,14 +573,15 @@ private struct PayeeBankNames: View {
         let match = rule.text("match")
         let id = rule.text("id")
         let name = payee
-        store.edit(then: { store.showToast(String(localized: "Removed “\(match)” from \(name)."), undo: true) }) { budget in
-            budget["payeeRules"] = .array(budget["payeeRules"].array.filter { $0.text("id") != id || $0.text("match") != match })
+        store.workflow(["type": "deletePayeeRule", "id": .string(id)]) {
+            store.showToast(String(localized: "Removed “\(match)” from \(name)."), undo: true)
         }
     }
 
     private func apply(_ rules: [JSON]) {
-        let count = pending
-        store.workflow(["type": "reapplyPayeeRules", "ruleIds": JSON(rules.map { $0.text("id") })]) {
+        guard let pending else { return }
+        let count = pending.count
+        store.workflow(["type": "reapplyPayeeRules", "ruleIds": JSON(rules.map { $0.text("id") }), "confirmedPreviewKey": .string(pending.key)]) {
             store.showToast(String(localized: "Updated \(transactionCount(count))."), undo: true)
         }
     }
@@ -588,7 +625,10 @@ private struct PayeeRuleKey: Hashable {
     var match: String
     var payee: String
     var category: String
+    var child: String
     var version: Int
+    /// Save & apply refused as stale (brief 03b): read again even on the same budget.
+    var asked = 0
 }
 
 /// An import rule: the text to look for in the bank's payee, the name to rename it to and the
@@ -608,14 +648,18 @@ private struct PayeeRuleEditor: View {
         _match = State(initialValue: rule?.text("match") ?? "")
         _payee = State(initialValue: rule?.text("payee") ?? payee)
         _category = State(initialValue: rule?.text("categoryId") ?? "")
+        _child = State(initialValue: rule?.text("subcategoryId") ?? "")
     }
 
     @State private var id: String
     @State private var match: String
     @State private var payee: String
     @State private var category: String
-    /// The preview for the rule as typed; a nil count when the engine couldn't work it out.
-    @State private var changes: (key: PayeeRuleKey, count: Int?)?
+    /// The subcategory the rule fills in with its category, or empty (brief 03b).
+    @State private var child: String
+    /// The engine's preview for the rule as typed; nil when it couldn't work it out.
+    @State private var changes: (key: PayeeRuleKey, found: PayeeRulePreview.Result?)?
+    @State private var asked = 0
     @State private var names: [String] = []
     @State private var error: String?
     @State private var saving = false
@@ -623,11 +667,12 @@ private struct PayeeRuleEditor: View {
     @State private var route: [PayeeRuleRoute] = []
 
     private var ready: Bool { !match.trimmingCharacters(in: .whitespaces).isEmpty && (!payee.trimmingCharacters(in: .whitespaces).isEmpty || !category.isEmpty) }
-    private var key: PayeeRuleKey { PayeeRuleKey(match: match, payee: payee, category: category, version: store.version) }
+    private var key: PayeeRuleKey { PayeeRuleKey(match: match, payee: payee, category: category, child: child, version: store.version, asked: asked) }
     /// The rule as typed has been tried a moment without an answer: only then does it say so.
     @State private var checkingSlow = false
     private var previewed: Bool { changes?.key == key }
-    private var count: Int? { previewed ? changes?.count : nil }
+    private var found: PayeeRulePreview.Result? { previewed ? changes?.found : nil }
+    private var count: Int? { found?.count }
     private var rules: [JSON] { store.budget?.rows("payeeRules") ?? [] }
     private var index: Int? { rules.firstIndex { $0.text("id") == id } }
 
@@ -649,8 +694,9 @@ private struct PayeeRuleEditor: View {
                         PlanningPickerRow(icon: "tag", label: String(localized: "Category"), value: planningCategoryName(store.budget, category),
                                           placeholder: String(localized: "Keep category"))
                     }
+                    ChildChoice(budget: store.budget, category: category, child: $child, label: String(localized: "Subcategory"))
                     if !category.isEmpty {
-                        Button("Keep the category instead") { category = "" }
+                        Button { category = "" } label: { Label("Keep the category instead", systemImage: "xmark.circle") }
                     }
                 } footer: {
                     status
@@ -697,13 +743,12 @@ private struct PayeeRuleEditor: View {
         }
         .sheetDetents([.medium, .large])
         .interactiveDismissDisabled(saving)
-        .retainingEditorDraft("payeeRule", values: ["match": .string(match), "payee": .string(payee), "category": .string(category)])
+        .retainingEditorDraft("payeeRule", values: ["match": .string(match), "payee": .string(payee), "category": .string(category), "child": .string(child)])
+        .onChange(of: category) { old, new in if old != new { child = "" } }
         .task(id: key) { await preview() }
         .whenSlow(ready && !previewed, $checkingSlow)
         .task(id: store.version) {
-            guard let budget = store.budget else { return }
-            let prepared = await Task.detached(priority: .utility) { payeeIndex(budget).map(\.name) }.value
-            if !Task.isCancelled { names = prepared }
+            if let found = try? await PayeeList.load(store), !Task.isCancelled { names = found.map(\.name) }
         }
     }
 
@@ -739,27 +784,23 @@ private struct PayeeRuleEditor: View {
         rule["match"] = .string(match.trimmingCharacters(in: .whitespaces))
         rule["payee"] = .string(payee.trimmingCharacters(in: .whitespaces))
         rule["categoryId"] = JSON.text(orNull: category)
+        rule["subcategoryId"] = JSON.text(orNull: category.isEmpty ? "" : child)
         return rule
     }
 
     private func preview() async {
         let key = key
-        guard ready, let budget = store.budget else { return }
+        guard ready, store.budget != nil else { return }
         try? await Task.sleep(for: .milliseconds(300))
         if Task.isCancelled { return }
-        let draft = record
-        let id = id
-        var list = budget.rows("payeeRules")
-        if let at = list.firstIndex(where: { $0.text("id") == id }) { list[at] = draft } else { list.append(draft) }
-        let rules = list
-        let found = await Task.detached(priority: .userInitiated) { try? PayeeRulePreview.changes(budget: budget, rules: rules, only: [id]) }.value
+        let found = try? await PayeeRulePreview.read(store, rule: record, only: [id])
         if !Task.isCancelled { changes = (key, found) }
     }
 
     @ViewBuilder private func destination(_ route: PayeeRuleRoute) -> some View {
         switch route {
         case .category:
-            CategoryPicker(title: String(localized: "Category"), month: Dates.currentMonth, selected: category, includePayment: false) { picked in
+            CategoryPicker(title: String(localized: "Category"), selected: category, includePayment: false) { picked in
                 category = picked
                 self.route = []
             }
@@ -775,15 +816,20 @@ private struct PayeeRuleEditor: View {
         guard ready else { return }
         let rule = record
         let guarded = original.map { (collection: "payeeRules", record: $0) }
-        let id = id
         let count = count
-        let commands: [(String, JSON)] = apply ? [("workflow", ["action": ["type": "reapplyPayeeRules", "ruleIds": JSON([id])]])] : []
+        // Saved through the engine, which keeps fields this editor doesn't show and checks the pair;
+        // applied, with the key of the count shown (STALE_PREVIEW when the transactions moved on).
+        var action: JSON = ["type": "savePayeeRule", "rule": rule]
+        if apply {
+            action["apply"] = true
+            if let found { action["confirmedPreviewKey"] = .string(found.key) }
+        }
         saving = true
         error = nil
         Task {
             defer { saving = false }
             do {
-                try await store.planningEdit(original: guarded, then: commands) { try $0.upsertRecord("payeeRules", rule) }
+                try await store.committing("workflow", ["action": action], original: guarded)
                 if apply {
                     store.showToast(String(localized: "Saved the rule and updated \(transactionCount(count ?? 0))."), undo: true)
                 } else {
@@ -791,7 +837,10 @@ private struct PayeeRuleEditor: View {
                 }
                 dismiss()
             } catch {
-                self.error = BudgetStore.readable(error)
+                // Refused as stale: the editor stays open on what's typed, says why in the engine's words,
+                // and reads the count again. Never sent again by itself.
+                if apply && error.serviceCode == EngineCodes.stale { asked += 1 }
+                self.error = error.localizedDescription
             }
         }
     }
@@ -803,9 +852,9 @@ private struct PayeeRuleEditor: View {
         Task {
             defer { saving = false }
             do {
-                try await store.planningCommand("workflow", ["action": ["type": "reorderPayeeRule", "id": .string(id), "direction": .string(direction)]])
+                try await store.committing("workflow", ["action": ["type": "reorderPayeeRule", "id": .string(id), "direction": .string(direction)]])
             } catch {
-                self.error = BudgetStore.readable(error)
+                self.error = error.localizedDescription
             }
         }
     }
@@ -817,12 +866,63 @@ private struct PayeeRuleEditor: View {
         Task {
             defer { saving = false }
             do {
-                try await store.planningEdit(original: (collection: "payeeRules", record: original)) { try $0.removeRecord("payeeRules", id: id) }
+                try await store.committing("workflow", ["action": ["type": "deletePayeeRule", "id": .string(id)]],
+                                                original: (collection: "payeeRules", record: original))
                 store.showToast(String(localized: "Deleted the rule."), undo: true)
                 dismiss()
             } catch {
-                self.error = BudgetStore.readable(error)
+                self.error = error.localizedDescription
             }
         }
     }
+}
+
+// MARK: Subcategory of a default or a rule
+
+/// A payee's default or a rule's subcategory under its category (brief 03b): none, or one of the
+/// category's active subcategories. A saved one that can't be chosen any more says so: the
+/// category alone is filled in until it's changed.
+private struct ChildChoice: View {
+    var budget: JSON?
+    var category: String
+    @Binding var child: String
+    var label: String
+
+    var body: some View {
+        let index = SubcategoryIndex(budget: budget ?? [:])
+        let active = index.canHaveChildren(category) ? index.children(category).filter { !$0.archived } : []
+        let saved = child.isEmpty ? nil : index.get(child)
+        let available = child.isEmpty || active.contains { $0.id == child }
+        if !active.isEmpty || !available {
+            // In the icon column, as the Category row above it (A6-F96).
+            Picker(selection: $child) {
+                Text("No subcategory").tag("")
+                ForEach(active, id: \.id) { Text($0.name).tag($0.id) }
+                if !available { Text(saved?.name ?? String(localized: "Deleted subcategory")).tag(child) }
+            } label: {
+                Label { Text(label) } icon: { Image(systemName: "arrow.turn.down.right").foregroundStyle(.secondary) }
+            }
+            if !available {
+                let parent = planningCategoryName(budget, category) ?? ""
+                Label {
+                    if let saved {
+                        Text("Needs updating: \(saved.name) can't be chosen any more, so \(parent) alone is filled in.")
+                    } else {
+                        Text("Needs updating: its subcategory no longer exists, so \(parent) alone is filled in.")
+                    }
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle")
+                }
+                .font(.footnote).foregroundStyle(Color.urWarning)
+            }
+        }
+    }
+}
+
+/// A rule's or a payee default's category, with its subcategory when it has one: "Food › Coffee".
+func planningPairName(_ budget: JSON?, _ record: JSON) -> String? {
+    guard let parent = planningCategoryName(budget, record.text("categoryId")) else { return nil }
+    let child = record.text("subcategoryId")
+    guard !child.isEmpty, let budget, let name = SubcategoryIndex(budget: budget).get(child)?.name else { return parent }
+    return subcategoryPath(parent, name)
 }

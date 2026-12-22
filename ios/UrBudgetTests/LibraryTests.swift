@@ -53,38 +53,35 @@ final class LibraryTests: XCTestCase {
         XCTAssertFalse(format.with(decimal: ",").groups.contains { $0.id == "," })
     }
 
-    func testWritingAFormatKeepsUnknownFields() {
-        var budget: JSON = ["currency": "USD", "numberFormat": ["decimal": ".", "futureField": "kept"]]
-        LibraryNumberFormat(decimal: ",", group: ".", symbol: "after").write(into: &budget)
-        XCTAssertEqual(budget["numberFormat"], ["decimal": ",", "group": ".", "symbol": "after", "futureField": "kept"])
+    /// What Settings saves (`setBudgetSettings`), as the engine saves it in a budget.
+    private func saved(_ budget: JSON, _ settings: JSON) throws -> JSON {
+        var whole: JSON = ["schemaVersion": 2, "name": "Home", "currency": "USD", "accounts": [], "categories": [], "transactions": [], "assignments": []]
+        for (key, value) in budget.object { whole[key] = value }
+        var action = settings
+        action["type"] = "setBudgetSettings"
+        return try EngineEdits.applying("workflow", to: whole, ["action": action])
     }
 
-    func testCurrencyChangeMovesASymbolLeftWhereTheOldCurrencyPutsIt() {
-        var moved: JSON = ["currency": "USD", "numberFormat": ["decimal": ".", "group": ",", "symbol": "before"]]
-        LibrarySettings.change(currency: "CHF", in: &moved)
-        XCTAssertEqual(moved.text("currency"), "CHF")
-        XCTAssertEqual(moved["numberFormat"].text("symbol"), "after")
-
-        var chosen: JSON = ["currency": "USD", "numberFormat": ["symbol": "none"]]
-        LibrarySettings.change(currency: "SAR", in: &chosen)
-        XCTAssertEqual(chosen["numberFormat"].text("symbol"), "none")
-
-        var unsaved: JSON = ["currency": "USD"]
-        LibrarySettings.change(currency: "EUR", in: &unsaved)
-        XCTAssertFalse(unsaved.has("numberFormat"))
+    /// A format choice saves only what it changes; the engine keeps the rest, and fields this app doesn't know.
+    func testAFormatChoiceSavesWhatItChangesAndKeepsUnknownFields() throws {
+        let budget: JSON = ["numberFormat": ["decimal": ".", "futureField": "kept"]]
+        let format = LibraryNumberFormat(budget: budget)
+        let settings = format.with(decimal: ",").settings(changedFrom: format)
+        XCTAssertEqual(settings, ["numberFormat": ["decimal": ",", "group": "."]], "the thousands separator can't be the decimal mark")
+        XCTAssertEqual(try saved(budget, settings)["numberFormat"], ["decimal": ",", "group": ".", "futureField": "kept"])
     }
 
-    func testFlagNamesAreTrimmedAndEmptyOnesRemoved() {
-        var budget: JSON = ["flagNames": ["red": "Old", "teal": "Desktop colour"]]
-        LibrarySettings.set(flagNames: ["red": "  Reimburse ", "blue": String(repeating: "x", count: 60), "green": "   "], in: &budget)
-        XCTAssertEqual(budget["flagNames"].text("red"), "Reimburse")
-        XCTAssertEqual(budget["flagNames"].text("blue").count, 40)
-        XCTAssertFalse(budget["flagNames"].has("green"))
-        XCTAssertEqual(budget["flagNames"].text("teal"), "Desktop colour")
+    func testCurrencyChangeMovesASymbolLeftWhereTheOldCurrencyPutsIt() throws {
+        let moved: JSON = ["currency": "USD", "numberFormat": ["decimal": ".", "group": ",", "symbol": "before"]]
+        let after = try saved(moved, LibrarySettings.currency("CHF", budget: moved))
+        XCTAssertEqual(after.text("currency"), "CHF")
+        XCTAssertEqual(after["numberFormat"].text("symbol"), "after")
 
-        var cleared: JSON = ["flagNames": ["red": "Tax"]]
-        LibrarySettings.set(flagNames: [:], in: &cleared)
-        XCTAssertFalse(cleared.has("flagNames"))
+        let chosen: JSON = ["currency": "USD", "numberFormat": ["symbol": "none"]]
+        XCTAssertEqual(try saved(chosen, LibrarySettings.currency("SAR", budget: chosen))["numberFormat"].text("symbol"), "none")
+
+        let unsaved: JSON = ["currency": "USD"]
+        XCTAssertFalse(try saved(unsaved, LibrarySettings.currency("EUR", budget: unsaved)).has("numberFormat"))
     }
 
     func testBudgetNames() {

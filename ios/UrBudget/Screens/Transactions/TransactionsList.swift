@@ -2,7 +2,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// One transaction as the register draws it: everything formatted once, off the main thread.
-private struct TransactionLine: Identifiable, Equatable, Sendable {
+struct TransactionLine: Identifiable, Equatable, Sendable {
     struct Chip: Sendable, Hashable { var text: String; var attention: Bool; var positive = false }
     var id: String
     var date: String
@@ -24,26 +24,69 @@ private struct TransactionLine: Identifiable, Equatable, Sendable {
     /// One ordinary line, which a category can be given from the list. A transfer or a split is
     /// categorized in its form: the engine gives a category in bulk only to ordinary, unsplit lines.
     var categorizable = true
+    /// A split's lines as this register shows each, for a match on some of them (Request 57).
+    /// Empty for a single line.
+    var parts: [Part] = []
+    /// The legs this row stands for when a match narrowed it to some of a movement's legs (their
+    /// split indexes): its cleared mark is theirs alone (Request 57, check S02). Empty otherwise.
+    var legs: [Int] = []
+
+    struct Part: Sendable, Equatable {
+        var chip: Chip
+        /// A leg reaching this account from a split elsewhere: its own amount on this side, memo,
+        /// flag and clearing.
+        var leg: Leg?
+    }
+    struct Leg: Sendable, Equatable { var amount: Int64; var memo: String; var flag: String; var cleared: String }
+
+    /// The row as a match on `ordinals` of its lines shows it (register-contract.md section 2): a
+    /// movement's matched legs alone, as "Reserve" in Savings shows the 30 leg of a movement of
+    /// 50, or a receipt's matched lines in its chips. All of them matched, or none known: as it is.
+    func narrowed(to ordinals: [Int], currency: String) -> TransactionLine {
+        let legs = parts.indices.filter { parts[$0].leg != nil }
+        let side = legs.isEmpty ? Array(parts.indices) : legs
+        let picked = side.filter(ordinals.contains)
+        guard !picked.isEmpty, picked.count < side.count else { return self }
+        var line = self
+        let back = chips.filter(\.positive)
+        if !legs.isEmpty {
+            let matched = picked.compactMap { parts[$0].leg }
+            line.amount = matched.reduce(0) { $0 + $1.amount }
+            line.amountText = Money.plus(line.amount, currency: currency)
+            line.memo = matched.first { !$0.memo.isEmpty }?.memo ?? memo
+            line.flag = matched[0].flag
+            line.cleared = matched[0].cleared
+            line.legs = picked
+            line.chips = picked.prefix(2).map { parts[$0].chip }
+        } else {
+            // The lines that matched, then how many others the receipt has.
+            line.chips = picked.prefix(2).map { parts[$0].chip }
+            let rest = side.count - min(2, picked.count)
+            if rest > 0 { line.chips.append(.init(text: AppLanguage.leftToRight("+\(rest)"), attention: false)) }
+        }
+        line.chips += back
+        return line
+    }
 }
 
-private struct DaySection: Identifiable, Equatable, Sendable {
+struct DaySection: Identifiable, Equatable, Sendable {
     var id: String
     var label: String
     var lines: [TransactionLine]
 }
 
 /// Formats the entries as the register draws them, as one account's register sees them.
-private func registerLines(_ entries: [RegisterIndex.Entry], account: String, budget: JSON, today: String) -> [TransactionLine] {
+func registerLines(_ entries: [RegisterIndex.Entry], account: String, budget: JSON, today: String) -> [TransactionLine] {
     let currency = budget.text("currency")
     var accounts: [String: JSON] = [:]
     for a in budget.rows("accounts") { accounts[a.text("id")] = a }
-    var categories: [String: String] = [:]
-    for c in budget.rows("categories") { categories[c.text("id")] = c.text("name") }
-    let uncategorized = Uncategorized(budget: budget, today: today)
+    let uncategorized = Uncategorized(budget: budget)
+    // A line with a subcategory shows its path, "Food & Drinks › Coffee" (Request 35).
+    let subcategories = SubcategoryIndex(budget: budget)
     func splitName(_ t: JSON, _ part: JSON) -> String {
         if !part.text("transferAccountId").isEmpty { return String(localized: "Transfer") }
         if uncategorized.unassigned(t, part) { return String(localized: "Unassigned") }
-        return categories[part.text("categoryId")] ?? String(localized: "Uncategorized")
+        return subcategories.lineName(transaction: t, line: part) ?? String(localized: "Uncategorized")
     }
     return entries.map { entry -> TransactionLine in
         let t = entry.transaction
@@ -56,17 +99,24 @@ private func registerLines(_ entries: [RegisterIndex.Entry], account: String, bu
         let otherAccount = accounts[other]
         let splits = t.rows("splits")
         var chips: [TransactionLine.Chip] = []
+        // Each line as this side shows it, for a match on some of them (Request 57).
+        let receiving = !account.isEmpty && account != t.text("accountId")
+        let parts: [TransactionLine.Part] = splits.count < 2 ? [] : splits.enumerated().map { i, part in
+            let needs = entry.needsCategory.contains(i)
+            let chip = TransactionLine.Chip(text: "\(needs ? String(localized: "Needs a category") : splitName(t, part)) \(money(part.long("amount"), currency))", attention: needs)
+            guard receiving, part.text("transferAccountId") == account else { return .init(chip: chip) }
+            let source = part["transferSource"]
+            return .init(chip: chip, leg: .init(amount: -part.long("amount"), memo: source.text("memo"), flag: source.text("flag_color"),
+                                                cleared: part.text("transferStatus", "uncleared")))
+        }
         if splits.count > 1 {
-            for (i, part) in splits.prefix(2).enumerated() {
-                let needs = entry.needsCategory.contains(i)
-                chips.append(.init(text: "\(needs ? String(localized: "Needs a category") : splitName(t, part)) \(money(part.long("amount"), currency))", attention: needs))
-            }
+            chips = parts.prefix(2).map(\.chip)
             if splits.count > 2 { chips.append(.init(text: AppLanguage.leftToRight("+\(splits.count - 2)"), attention: false)) }
         } else if entry.needsCategory.contains(0) {
             chips = [.init(text: String(localized: "Needs a category"), attention: true)]
         } else if let first = splits.first {
             if uncategorized.unassigned(t, first) { chips = [.init(text: String(localized: "Unassigned"), attention: false)] }
-            else if !first.text("categoryId").isEmpty { chips = [.init(text: categories[first.text("categoryId")] ?? String(localized: "Category"), attention: false)] }
+            else if !first.text("categoryId").isEmpty { chips = [.init(text: subcategories.lineName(transaction: t, line: first) ?? String(localized: "Category"), attention: false)] }
         }
         // Money back, after the categories: how much of spending has come back, or that it's money back.
         switch entry.reimbursed {
@@ -79,12 +129,12 @@ private func registerLines(_ entries: [RegisterIndex.Entry], account: String, bu
             id: entry.id, date: entry.date,
             payee: !transferId.isEmpty ? transferLabel(amount: amount, otherAccount?.text("name")) : (t.text("payee").isEmpty ? String(localized: "No payee") : t.text("payee")),
             transfer: !transferId.isEmpty, card: !transferId.isEmpty && otherAccount?.text("kind") == "credit", otherAccount: other,
-            amount: amount, amountText: AppLanguage.leftToRight((amount > 0 ? "+" : "") + money(amount, currency)), chips: chips,
+            amount: amount, amountText: Money.plus(amount, currency: currency), chips: chips,
             accountName: account.isEmpty ? accounts[t.text("accountId")]?.text("name") ?? "" : "",
             memo: registerMemo(t, account: account),
             cleared: statuses.first ?? entry.status, future: entry.date > today,
             flag: entry.flag(for: account), approved: entry.approved, reimbursable: entry.reimbursed != nil,
-            categorizable: transferId.isEmpty && splits.count == 1 && splits[0].text("transferAccountId").isEmpty)
+            categorizable: transferId.isEmpty && splits.count == 1 && splits[0].text("transferAccountId").isEmpty, parts: parts)
     }
 }
 
@@ -102,32 +152,46 @@ private func registerSections(_ lines: [TransactionLine], order: String, monthFi
 /// One register's lines (an account's, or all of them), formatted once per snapshot: each filter
 /// then only picks and orders them, quickly enough to do as the filter changes, so its rows arrive
 /// with it rather than a moment after (or, worse, another filter's rows staying meanwhile).
-private struct RegisterBase: Sendable {
+struct RegisterBase: Sendable {
     var index: RegisterIndex
     var lines: [String: TransactionLine]
     var monthFirst: Bool
+    var currency: String
 
     init(index: RegisterIndex, account: String, budget: JSON, today: String) {
         self.index = index
+        currency = budget.text("currency")
         let mine = account.isEmpty ? index.entries : index.entries.filter { $0.accountAmounts[account] != nil }
         lines = Dictionary(registerLines(mine, account: account, budget: budget, today: today).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         monthFirst = budget.text("dateFormat") == "mdy"
     }
 
     func shown(_ filter: RegisterIndex.Filter, schedules: [JSON]) -> RegisterShown {
-        let picked = index.matching(filter).compactMap { lines[$0.id] }
+        let matched = filter.matched
+        let picked = index.matching(filter).compactMap { entry -> TransactionLine? in
+            guard let line = lines[entry.id] else { return nil }
+            // Matched on some of its lines, or search's focus on them: the row shows those (Request 57).
+            guard let ordinals = matched?.lines[entry.id] ?? filter.focus[entry.id] else { return line }
+            return line.narrowed(to: ordinals, currency: currency)
+        }
+        // The schedules the matcher found (their next payment), or all of them with no filter.
+        let listed = matched.map { matched in schedules.filter { matched.schedules.contains($0.text("id")) } } ?? schedules
+        // Search's ids that the budget no longer has.
+        let missing = filter.scope.map { scope in scope.count - index.entries.lazy.filter { scope.contains($0.id) }.count } ?? 0
         return RegisterShown(sections: registerSections(picked, order: filter.order, monthFirst: monthFirst),
-                             awaiting: index.awaitingApproval(filter.account), schedules: filter.search.isEmpty ? schedules : [])
+                             awaiting: index.awaitingApproval(filter.account), schedules: listed, missing: missing)
     }
 }
 
 /// What the register shows for a filter: its rows, how many of the account's wait for approval,
 /// and the schedules above them, all from one snapshot, so a schedule entered leaves as its
 /// transaction arrives and the notice changes with the rows.
-private struct RegisterShown {
+struct RegisterShown {
     var sections: [DaySection]
     var awaiting: Int
     var schedules: [JSON]
+    /// How many of search's ids the budget no longer has (Request 57).
+    var missing = 0
 }
 
 /// What a register last showed, kept beside the page and not observed (nothing is drawn again as
@@ -183,27 +247,33 @@ extension TransactionsList {
         guard let budget = store.budget else { return nil }
         // Its lines say which are in the future, so the day is part of what they're of.
         let keep = PageKeep.shared, owner = store.pageOwner, version = DayVersion(store.version)
-        if let kept: PageKeep.Kept<RegisterBase> = keep.kept("register.base", scope: account, owner: owner), kept.version == AnyHashable(version) {
+        // Its lines' amounts are written as the setting stood (AmountPrivacy.scope).
+        let hidden = AmountPrivacy.shared.hidden, scope = AmountPrivacy.scope(account, hidden: hidden)
+        if let kept: PageKeep.Kept<RegisterBase> = keep.kept("register.base", scope: scope, owner: owner), kept.version == AnyHashable(version) {
             return kept.value
         }
         let kept: PageKeep.Kept<RegisterIndex>? = keep.kept("register.index", scope: "", owner: owner)
         let held = kept?.version == AnyHashable(version) ? kept?.value : nil
         let today = version.today
+        // The money-back and needs-a-category marks, the engine's reads of the store's copy.
+        let reads = held == nil ? await RegisterIndex.Reads.load(store, budget: budget) : RegisterIndex.Reads()
         let built = await Task.detached(priority: .userInitiated) { () -> (RegisterIndex, RegisterBase) in
-            let index = held ?? RegisterIndex(budget: budget)
+            let index = held ?? RegisterIndex(budget: budget, reads: reads)
             return (index, RegisterBase(index: index, account: account, budget: budget, today: today))
         }.value
         // Each holds a copy of the whole budget and is only ever used at its own snapshot: the
         // last snapshot's go as these are kept.
         keep.keep("register.index", scope: "", version: version, owner: owner, built.0, onlyThisVersion: true)
-        keep.keep("register.base", scope: account, version: version, owner: owner, built.1, onlyThisVersion: true)
+        // The setting changed meanwhile: these lines are for the other one, and aren't kept.
+        guard hidden == AmountPrivacy.shared.hidden else { return built.1 }
+        keep.keep("register.base", scope: scope, version: version, owner: owner, built.1, onlyThisVersion: true)
         return built.1
     }
 
     /// A filter's rows at the budget's snapshot, where its base is in hand and the register is
     /// short enough to work them out as the filter changes (`mostRowsPickedAtOnce`).
     @MainActor fileprivate static func instant(_ store: BudgetStore, _ filter: RegisterIndex.Filter, schedules: [JSON]) -> RegisterShown? {
-        guard let kept: PageKeep.Kept<RegisterBase> = PageKeep.shared.kept("register.base", scope: filter.account, owner: store.pageOwner),
+        guard let kept: PageKeep.Kept<RegisterBase> = PageKeep.shared.kept("register.base", scope: AmountPrivacy.scope(filter.account), owner: store.pageOwner),
               kept.version == AnyHashable(DayVersion(store.version)), picksAtOnce(rows: kept.value.lines.count) else { return nil }
         return kept.value.shown(filter, schedules: schedules)
     }
@@ -238,7 +308,8 @@ extension PageWarm {
 }
 
 /// A transfer's payee line: "To: Savings" for money going out, "From: Savings" for money coming in.
-private func transferLabel(amount: Int64, _ account: String?) -> String {
+/// A schedule's transfer and Forecast's rows with no payee are named the same way.
+func transferLabel(amount: Int64, _ account: String?) -> String {
     let name = account ?? String(localized: "Account")
     return amount < 0 ? String(localized: "To: \(name)") : String(localized: "From: \(name)")
 }
@@ -250,34 +321,34 @@ private let datePresets: [(id: String, label: String)] = [
     ("last12", String(localized: "Last 12 months")), ("ytd", String(localized: "Year to date")), ("lastYear", String(localized: "Last year")),
 ]
 
-private func datePreset(_ id: String) -> (String, String) {
-    let now = Dates.currentMonth
-    func months(_ back: Int) -> (String, String) { (Dates.monthBounds(Dates.addMonths(now, -back)).0, Dates.monthBounds(now).1) }
-    switch id {
-    case "thisMonth": return months(0)
-    case "lastMonth": return Dates.monthBounds(Dates.addMonths(now, -1))
-    case "last3": return months(2)
-    case "last6": return months(5)
-    case "last12": return months(11)
-    case "ytd": return ("\(now.prefix(4))-01-01", Dates.monthBounds(now).1)
-    case "lastYear":
-        let year = Dates.year(now) - 1
-        return ("\(year)-01-01", "\(year)-12-31")
-    default: return ("", "")
-    }
-}
 
-private func dateRangeLabel(_ from: String, _ through: String) -> String {
+/// The filter line's dates, in the budget's date format as the reports and the rest of the app
+/// write them ("12/01/2026 – 12/31/2026").
+func dateRangeLabel(_ from: String, _ through: String) -> String {
     switch (from.isEmpty, through.isEmpty) {
-    case (false, false): return "\(Dates.shortDay(from)) – \(Dates.shortDay(through))"
-    case (false, true): return String(localized: "From \(Dates.shortDay(from))")
-    case (true, false): return String(localized: "Through \(Dates.shortDay(through))")
-    default: return String(localized: "Any date")
+    case (true, true): return String(localized: "Any date")
+    case (false, false): return "\(Money.date(from)) – \(Money.date(through))"
+    case (false, true): return String(localized: "From \(Money.date(from))")
+    case (true, false): return String(localized: "Through \(Money.date(through))")
     }
 }
 
-private func bulkAction(_ ids: Set<String>, _ operation: String, _ value: String, _ account: String) -> JSON {
-    ["type": "bulk", "ids": JSON(Array(ids)), "operation": .string(operation), "value": .string(value), "accountId": .string(account.isEmpty ? "all" : account)]
+private func bulkAction(_ ids: Set<String>, _ operation: String, _ value: String, _ account: String, subcategory: String? = nil) -> JSON {
+    var action: JSON = ["type": "bulk", "ids": JSON(Array(ids)), "operation": .string(operation), "value": .string(value), "accountId": .string(account.isEmpty ? "all" : account)]
+    if let subcategory { action["subcategoryId"] = .string(subcategory) }
+    return action
+}
+
+/// Whether every transaction in `ids` can take a subcategory with bulk categorize: unsplit, no transfer, from a budget account.
+func bulkTakesChild(_ budget: JSON, _ ids: Set<String>) -> Bool {
+    guard !ids.isEmpty else { return false }
+    let index = SubcategoryIndex(budget: budget)
+    let chosen = budget.rows("transactions").filter { ids.contains($0.text("id")) }
+    return chosen.count == ids.count && chosen.allSatisfy { t in
+        let splits = t.rows("splits")
+        return t.text("transferAccountId").isEmpty && splits.count == 1 && splits[0].text("transferAccountId").isEmpty
+            && index.carries(account: t.text("accountId"), transfer: nil)
+    }
 }
 
 /// "1 transaction", "3 transactions".
@@ -301,6 +372,7 @@ struct TextFile: FileDocument {
 struct TransactionsList: View {
     @Environment(BudgetStore.self) private var store
     @Environment(SyncCoordinator.self) private var sync
+    @Environment(\.dynamicTypeSize) private var typeSize
     var target: RegisterTarget
 
     @State private var search = ""
@@ -308,6 +380,9 @@ struct TransactionsList: View {
     @State private var status = ""
     @State private var flag = ""
     @State private var category: String
+    /// Which of that category's lines (a report's subcategory choice, or a saved view's), kept with the
+    /// category it's of: another category chosen here leaves it behind.
+    @State private var subcategoryFor: String
     @State private var from: String
     @State private var through: String
     @State private var order = "newest"
@@ -317,6 +392,12 @@ struct TransactionsList: View {
     @State private var shown = Loaded<RegisterShown>()
     /// The rows it showed last, which stay while another filter's are on their way (`RegisterStandIn`).
     @State private var standIn = RegisterStandIn()
+    /// The Scheduled band's next 30 days, as the engine counts them (`schedulesSummary`).
+    @State private var scheduled = Loaded<JSON>()
+    /// The shared matcher's answer for the filters in force (Request 57, RegisterMatching.swift).
+    @State private var match = RegisterMatch()
+    /// The matches are taking a moment: loading's and stale's words show.
+    @State private var matchSlow = false
     /// For a moment once the last transaction waiting is approved, the notice says so before it goes.
     @State private var allApproved = false
     /// How many of the rows the list holds: the first screenfuls as the register first shows, then
@@ -338,6 +419,8 @@ struct TransactionsList: View {
     @State private var confirmDelete = false
     @State private var exportFile: TextFile?
     @State private var exporting = false
+    /// Asks before the file leaves while amounts are hidden (AmountPrivacy).
+    @State private var realValues: RealValuesRequest?
     @Environment(\.horizontalSizeClass) private var widthClass
     /// The search field, open, where it's opened from the filter menu.
     @State private var searching = false
@@ -348,6 +431,10 @@ struct TransactionsList: View {
     /// The spending whose money back is being recorded (ReimburseSheet).
     @State private var reimbursing: String?
     @State private var loanFor: String?
+    /// A planned loan payment whose lines to review (LoanReshapeSheet, brief 06).
+    @State private var reshaping: LoanReshapeRequest?
+    /// A planned loan's estimate to remove: asked first, waived when still needed (brief 06).
+    @State private var removingEstimate: LoanEstimateRequest?
     /// A loan whose payment is being recorded, from its register's loan card.
     @State private var recordingLoan: String?
     @State private var editingSchedule: IdentifiedJSON?
@@ -368,10 +455,24 @@ struct TransactionsList: View {
     /// The transactions a card of the assistant asked to see: the list shows them alone, as a
     /// filter that Clear takes off.
     @State private var only: Set<String>
+    /// The dates' rule, kept as chosen (a preset's key, "custom" or "all"), never guessed from the dates.
+    @State private var datePreset: String
+    /// The budget's saved views (SavedViews), and the one this register was opened on.
+    @State private var savedViews: SavedViewsModel
+    /// Search's repair (`RegisterTarget.repair`) was asked for: once.
+    @State private var askedRepair = false
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.searchHost) private var searchHost
 
-    init(target: RegisterTarget) {
+    /// The stack's tab when this register is a tab's root (the Transactions tab); nil when it's
+    /// pushed on the tab in use. Search's results push above it either way (Request 57, S12).
+    var searchTab: AppTab?
+
+    init(target: RegisterTarget, searchTab: AppTab? = nil) {
         self.target = target
+        self.searchTab = searchTab
         _category = State(initialValue: target.category)
+        _subcategoryFor = State(initialValue: RegisterIndex.pair(target.view?.state.category ?? target.category, target.view?.state.subcategory ?? target.subcategory))
         _from = State(initialValue: target.from)
         _through = State(initialValue: target.through)
         _only = State(initialValue: Set(target.only))
@@ -379,15 +480,99 @@ struct TransactionsList: View {
         // A register opened on a search (a report's payee) lists what it found from the start,
         // not everything in the range first.
         _query = State(initialValue: target.search)
+        _datePreset = State(initialValue: target.from.isEmpty && target.through.isEmpty ? "all" : "custom")
+        _savedViews = State(initialValue: SavedViewsModel(current: target.view?.id))
+        // Search's register (Request 57) starts on its status or flag.
+        if !target.status.isEmpty { _status = State(initialValue: target.status) }
+        if !target.flag.isEmpty { _flag = State(initialValue: target.flag) }
+        // A saved view opened from another register starts this one on it.
+        if let view = target.view?.state {
+            _status = State(initialValue: view.status); _flag = State(initialValue: view.flag); _category = State(initialValue: view.category)
+            _datePreset = State(initialValue: view.preset); _from = State(initialValue: view.from); _through = State(initialValue: view.through)
+            _minimum = State(initialValue: view.minimum.map { Money.editable($0) } ?? ""); _maximum = State(initialValue: view.maximum.map { Money.editable($0) } ?? "")
+            _order = State(initialValue: view.order); _search = State(initialValue: view.search); _query = State(initialValue: view.search)
+        }
+    }
+
+    /// Where saved views are kept: this budget's, for the signed-in profile (none until that's known).
+    private var viewScope: SavedViews.Scope? {
+        guard let budget = store.budgetKey, let profile = SavedViews.profile(of: sync.status) else { return nil }
+        return SavedViews.Scope(profile: profile, budget: budget)
+    }
+    /// The register's filters as a view keeps them.
+    private var viewState: SavedViews.State {
+        SavedViews.State(account: target.account, search: search, status: status, flag: flag, category: category, preset: datePreset,
+                         from: from, through: through, minimum: minimum.isEmpty ? nil : try? Money.parse(minimum),
+                         maximum: maximum.isEmpty ? nil : try? Money.parse(maximum), order: order, subcategory: subcategory)
+    }
+    /// The subcategory choice while the register shows the category it was made for.
+    private var subcategory: String {
+        let child = String(subcategoryFor.split(separator: "\u{0}", omittingEmptySubsequences: false).last ?? "")
+        return !category.isEmpty && RegisterIndex.pair(category, child) == subcategoryFor ? child : ""
+    }
+    /// A view's filters, here, or on another account's register.
+    private func applyView(_ id: String, _ view: SavedViews.State) {
+        guard view.account == target.account else {
+            jump = RegisterTarget(account: view.account, view: .init(id: id, state: view))
+            return
+        }
+        status = view.status; flag = view.flag; category = view.category; order = view.order
+        subcategoryFor = RegisterIndex.pair(view.category, view.subcategory)
+        datePreset = view.preset; from = view.from; through = view.through
+        minimum = view.minimum.map { Money.editable($0) } ?? ""; maximum = view.maximum.map { Money.editable($0) } ?? ""
+        search = view.search; only = []
+        if !view.search.isEmpty { searching = true }
+    }
+    /// A preset (this month, the last 3 months) moves on with the date.
+    private func rollDates() {
+        guard SavedViews.relative(datePreset) else { return }
+        let (a, b) = SavedViews.range(datePreset)
+        if a != from || b != through { from = a; through = b }
+    }
+
+    /// Lists rows down to search's focus and brings it into view, once its rows are in hand.
+    private func focus(_ proxy: ScrollViewProxy) async {
+        guard !target.focus.isEmpty, let sections else { return }
+        guard let index = sections.flatMap(\.lines).firstIndex(where: { $0.id == target.focus }) else { return }
+        window.reach(index + 1)
+        try? await Task.sleep(for: .milliseconds(150))
+        proxy.scrollTo(target.focus, anchor: .center)
     }
 
     private var filter: RegisterIndex.Filter {
         let low = minimum.isEmpty ? nil : try? Money.parse(minimum)
         let high = maximum.isEmpty ? nil : try? Money.parse(maximum)
-        return RegisterIndex.Filter(account: target.account, status: status, category: category, flag: flag, from: from, through: through,
-                                    minimum: low, maximum: high,
-                                    invalidAmount: !minimum.isEmpty && low == nil || !maximum.isEmpty && high == nil,
-                                    search: query, order: order, only: only)
+        var filter = RegisterIndex.Filter(account: target.account, status: status, category: category, flag: flag, from: from, through: through,
+                                          minimum: low, maximum: high,
+                                          invalidAmount: !minimum.isEmpty && low == nil || !maximum.isEmpty && high == nil,
+                                          search: query, order: order, only: only, scope: target.scope.map(Set.init), subcategory: subcategory)
+        if !target.chips.isEmpty { filter.terms = target.chips.compactMap(\.registerTerm) }
+        filter.focus = RegisterIndex.Filter.focusLines(target.focus, target.focusLines)
+        filter.matched = match.matched(RegisterMatchQuery.make(filter))
+        return filter
+    }
+
+    /// The filters as the shared matcher reads them (Request 57); nil: every row, nothing to ask.
+    private var matchQuery: RegisterQuery? { RegisterMatchQuery.make(filter) }
+    private var matchState: RegisterMatchState { match.state(matchQuery, revision: store.revision) }
+    /// What the matcher is asked about: the query, this register's side, the day and the budget's revision.
+    private var matchAsk: String {
+        (store.pageOwner ?? "") + "|" + (matchQuery.map { RegisterMatched.key($0, account: target.account, today: Dates.today, revision: store.revision) } ?? "")
+    }
+    private func askMatcher() {
+        match.ask(matchQuery, account: target.account, today: Dates.today, owner: store.pageOwner, revision: store.revision)
+    }
+
+    /// What search opened this register on that it no longer has (Request 57): its receipt, or
+    /// some of its list's ids.
+    private var missingLine: String? {
+        guard let drawn = shown.value, shown.current, matchState != .loading else { return nil }
+        if case .failed = matchState { return nil }
+        if !target.focus.isEmpty, !drawn.sections.contains(where: { $0.lines.contains { $0.id == target.focus } }) {
+            return String(localized: "This transaction is no longer in this register.")
+        }
+        guard drawn.missing > 0 else { return nil }
+        return String(localized: "\(drawn.missing) of these transactions are no longer in the budget.", locale: .app)
     }
 
     private var account: JSON? { target.account.isEmpty ? nil : store.budget?.row("accounts", id: target.account) }
@@ -398,7 +583,15 @@ struct TransactionsList: View {
     private func stop(_ id: String) -> GuideStop? { tabRoot && !selecting ? GuideStop(page: "transactions", id: id) : nil }
     private var sections: [DaySection]? { shown.value?.sections }
     /// The line naming the filters in force, with Clear.
-    private var filterLine: String? { !from.isEmpty || !through.isEmpty || activeFilters > 0 ? filterSummary : nil }
+    private var filterLine: String? {
+        Self.namesFilters(target, dated: !from.isEmpty || !through.isEmpty, active: activeFilters) ? filterSummary : nil
+    }
+
+    /// Whether the register names what narrows it: dates, its own filters, or search's view and
+    /// chips (Request 57), which narrow it with none of the register's own filters on.
+    nonisolated static func namesFilters(_ target: RegisterTarget, dated: Bool, active: Int) -> Bool {
+        dated || active > 0 || target.scope != nil || !target.chips.isEmpty
+    }
 
     private var title: String {
         if let account { return account.text("name") }
@@ -406,7 +599,21 @@ struct TransactionsList: View {
         case NeedsCategory: return String(localized: "Uncategorized")
         case Unassigned: return String(localized: "Unassigned")
         case "": return String(localized: "Transactions")
-        default: return store.budget?.row("categories", id: category)?.text("name") ?? String(localized: "Category")
+        default:
+            return withSubcategory(store.budget?.row("categories", id: category)?.text("name") ?? String(localized: "Category"))
+        }
+    }
+
+    /// The category's name with the subcategory the register is narrowed to, "Groceries › Fresh
+    /// food": the title's, and the filter line's when the category is a filter (an account's
+    /// register names it nowhere else).
+    private func withSubcategory(_ name: String) -> String {
+        switch SubcategoryChoice(key: subcategory) {
+        case .all: return name
+        case .plain: return subcategoryPath(name, String(localized: "No subcategory"))
+        case .child(let id):
+            let index = store.subcategories
+            return index.get(id).map { subcategoryPath(name, index.displayName($0)) } ?? name
         }
     }
 
@@ -421,11 +628,12 @@ struct TransactionsList: View {
         }
     }
 
-    /// The title, or how many are selected while selecting.
     /// On a phone an account's or a category's register keeps its bar's room for its name: its
-    /// search is in the filter menu.
+    /// search is in the filter menu. The tab's own register has its magnifier on the bar, as it
+    /// had before Search UrBudget, which is off the bar now (Request 70).
     private var searchInMenu: Bool { widthClass == .compact && !tabRoot }
 
+    /// The title, or how many are selected while selecting.
     private var screenTitle: String {
         selecting ? String(localized: "\(selected.count) selected", locale: .app) : title
     }
@@ -434,6 +642,8 @@ struct TransactionsList: View {
     /// are, so the count stays where it is rather than moving as the line under it comes and goes.
     private var selectionTotal: String {
         guard selecting else { return "" }
+        // An edit changed the budget since the matches were read: the total waits for them.
+        if matchState == .stale { return matchSlow ? String(localized: "Counting matches…") : "" }
         let total = sections?.flatMap(\.lines).filter { selected.contains($0.id) }.reduce(Int64(0)) { $0 + $1.amount } ?? 0
         return AppLanguage.leftToRight(money(total, store.currency))
     }
@@ -441,7 +651,12 @@ struct TransactionsList: View {
     /// The list with its bar, search and selection dock; `body` adds the sheets. In two parts so an
     /// older Xcode (CI's 26.6) type-checks each in reasonable time.
     private var decorated: some View {
-        list
+        ScrollViewReader { proxy in
+            list
+                // Search's focus (Request 57): the receipt listed, scrolled to and marked as open is;
+                // never selected or opened in an editor.
+                .task(id: target.focus.isEmpty ? nil : sections?.count) { await focus(proxy) }
+        }
             // Messages stand above a selection's actions, where the tab bar was.
             .toastFloor()
             .barTitle(Text(screenTitle), large: target.account.isEmpty && target.category.isEmpty && !selecting)
@@ -461,6 +676,8 @@ struct TransactionsList: View {
                     SelectionDock(caption: widthClass == .compact ? nil
                                   : [screenTitle, selectionTotal].filter { !$0.isEmpty }.joined(separator: " · ")) {
                         selectionActions
+                            // Not until the refreshed matches are in (Request 57).
+                            .disabled(matchState == .stale)
                     }
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
@@ -475,6 +692,9 @@ struct TransactionsList: View {
             .loadPage(Self.page, scope: filter, version: store.pageVersion, into: $shown,
                       instant: { [filter, schedules] in Self.instant(store, filter, schedules: schedules) }) { [filter, schedules] in
                 await Self.load(store, filter, schedules: schedules)
+            }
+            .loadPage("register.scheduled", version: DayVersion(store.version), into: $scheduled) {
+                try await store.query("schedulesSummary", ["today": .string(Dates.today)])
             }
             .onChange(of: shown.value?.awaiting) { before, now in
                 // The last one waiting was just approved: the notice says so for a moment before it goes.
@@ -492,22 +712,32 @@ struct TransactionsList: View {
             }
             // Another filter's rows start from the top of theirs.
             .onChange(of: filter) { _, _ in window.startOver() }
+            // The shared matcher, asked again as the filters, the day or the budget change (Request 57).
+            .onChange(of: matchAsk, initial: true) { _, _ in askMatcher() }
+            .whenSlow(matchState == .loading || matchState == .stale, $matchSlow)
+            .onChange(of: viewScope, initial: true) { _, scope in
+                savedViews.use(scope)
+                // Opened from search's "Saved views to repair": its alert, once the views are read.
+                if let repair = target.repair, scope != nil, !askedRepair {
+                    askedRepair = true
+                    savedViews.askToRepair(repair)
+                }
+            }
+            // Coming back to the app, and as the day turns while it's open, a preset moves on.
+            .onChange(of: scenePhase) { _, phase in if phase == .active { rollDates() } }
+            .task { for await _ in NotificationCenter.default.notifications(named: .NSCalendarDayChanged) { rollDates() } }
             .task(id: allApproved) {
                 guard allApproved, (try? await Task.sleep(for: .seconds(1.6))) != nil else { return }
                 withAnimation(.snappy) { allApproved = false }
             }
     }
 
-    /// The register with the sheets that record or change one thing. Kept apart from `body` so
-    /// the compiler checks two shorter chains (a long one times out on older Xcodes).
+    /// The register with the sheets that record or change one thing. Kept apart from `body`, and
+    /// `withEditors` from it, so the compiler checks shorter chains (a long one times out on older Xcodes).
     private var withSheets: some View {
-        decorated
-            .cover(item: $editing) { TransactionEditor(request: $0) }
-            .navigationDestination(item: $jump) { TransactionsList(target: $0) }
-            .sheet(item: Binding(get: { paying.map { IdentifiedText(value: $0) } }, set: { paying = $0?.value })) { CardPaymentSheet(accountId: $0.value) }
-            .sheet(item: Binding(get: { reimbursing.map { IdentifiedText(value: $0) } }, set: { reimbursing = $0?.value })) { ReimburseSheet(expenseId: $0.value) }
-            .sheet(item: Binding(get: { loanFor.map { IdentifiedText(value: $0) } }, set: { loanFor = $0?.value })) { loan in LoanEditor(accountId: loan.value, terms: store.budget?.rows("loans").first { $0.text("accountId") == loan.value }) }
-            .sheet(item: Binding(get: { recordingLoan.map { IdentifiedText(value: $0) } }, set: { recordingLoan = $0?.value })) { loanPayment($0.value) }
+        withEditors
+            .sheet(item: $reshaping) { LoanReshapeSheet(request: $0) }
+            .sheet(item: $removingEstimate) { LoanEstimateSheet(request: $0) }
             .sheet(item: $editingSchedule) { ScheduleEditor(schedule: $0.value) }
             .sheet(isPresented: $importing) { BankFileImportView(account: target.account) }
             .assistant($asking)
@@ -515,12 +745,34 @@ struct TransactionsList: View {
             .sheet(item: Binding(get: { reconciling.map { IdentifiedJSON(value: $0) } }, set: { reconciling = $0?.value })) { ReconcileSheet(account: $0.value) }
     }
 
+    /// The register with its transaction editor and the payment, reimbursement and loan sheets.
+    private var withEditors: some View {
+        decorated
+            .cover(item: $editing) { TransactionEditor(request: $0) }
+            .navigationDestination(item: $jump) { TransactionsList(target: $0) }
+            .searchResults(searchTab)
+            .sheet(item: Binding(get: { paying.map { IdentifiedText(value: $0) } }, set: { paying = $0?.value })) { CardPaymentSheet(accountId: $0.value) }
+            .sheet(item: Binding(get: { reimbursing.map { IdentifiedText(value: $0) } }, set: { reimbursing = $0?.value })) { ReimburseSheet(expenseId: $0.value) }
+            .sheet(item: Binding(get: { loanFor.map { IdentifiedText(value: $0) } }, set: { loanFor = $0?.value })) { loan in LoanEditor(opening: loan.value, budget: store.budget) }
+            .sheet(item: Binding(get: { recordingLoan.map { IdentifiedText(value: $0) } }, set: { recordingLoan = $0?.value })) { loanPayment($0.value) }
+    }
+
     var body: some View {
         withSheets
             .sheet(isPresented: $bulkCategory) {
                 NavigationStack {
-                    CategoryPicker(title: String(localized: "Categorize \(selected.count)", locale: .app), month: Dates.currentMonth, selected: "",
-                                   includeUnassigned: true, includePayment: false) { id in
+                    CategoryPicker(title: String(localized: "Categorize \(selected.count)", locale: .app), selected: "",
+                                   includeUnassigned: true, includePayment: false,
+                                   // Subcategories are offered when every entry chosen can take one.
+                                   children: ChildOffer(selected: nil, eligible: store.budget.map { bulkTakesChild($0, selected) } ?? false) { id, child in
+                        bulkCategory = false
+                        let ids = selected
+                        let label = store.subcategories.get(child).map(store.subcategories.pathText) ?? categoryName(id)
+                        endSelection()
+                        store.workflow(bulkAction(ids, "category", id, target.account, subcategory: child)) {
+                            store.showToast(String(localized: "Categorized \(transactionCount(ids.count)) as \(label)."), undo: true)
+                        }
+                    }) { id in
                         bulkCategory = false
                         onSelection("category", id) { String(localized: "Categorized \($0) as \(categoryName(id)).") }
                     }
@@ -529,7 +781,7 @@ struct TransactionsList: View {
             }
             .sheet(item: Binding(get: { categorizing.map { IdentifiedText(value: $0) } }, set: { categorizing = $0?.value })) { item in
                 NavigationStack {
-                    CategoryPicker(title: String(localized: "Category"), month: Dates.currentMonth, selected: "", includeUnassigned: true, includePayment: false) { id in
+                    CategoryPicker(title: String(localized: "Category"), selected: "", includeUnassigned: true, includePayment: false) { id in
                         categorizing = nil
                         bulk([item.value], "category", id, done: String(localized: "Categorized \(payee(item.value)) as \(categoryName(id))."))
                     }
@@ -548,7 +800,7 @@ struct TransactionsList: View {
             }
             .sheet(isPresented: $pickingCategory) {
                 NavigationStack {
-                    CategoryPicker(title: String(localized: "register.showCategory", defaultValue: "Show category", comment: "Shows one category's transactions."), month: Dates.currentMonth, selected: category, includeUnassigned: true) { id in
+                    CategoryPicker(title: String(localized: "register.showCategory", defaultValue: "Show category", comment: "Shows one category's transactions."), selected: category, includeUnassigned: true) { id in
                         category = id
                         pickingCategory = false
                     }
@@ -561,13 +813,15 @@ struct TransactionsList: View {
                 }
             }
             .sheet(isPresented: $moreFilters) {
-                RegisterFiltersSheet(minimum: $minimum, maximum: $maximum, from: $from, through: $through)
+                RegisterFiltersSheet(minimum: $minimum, maximum: $maximum, from: $from, through: $through, preset: $datePreset)
             }
+            .savedViewsAlerts(savedViews, budget: store.budget ?? [:], state: viewState, apply: applyView)
             .confirmationDialog("Delete \(transactionCount(selected.count))?", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("Delete", role: .destructive) { onSelection("delete") { String(localized: "Deleted \($0).") } }
             } message: {
                 Text("Both sides of transfers are removed too. You can undo this.")
             }
+            .realValuesConfirmation($realValues)
             .fileExporter(isPresented: $exporting, document: exportFile, contentType: .commaSeparatedText, defaultFilename: exportName) { _ in }
     }
 
@@ -622,33 +876,61 @@ struct TransactionsList: View {
 
     private var schedules: [JSON] { Self.schedules(store, category: category, account: target.account) }
 
-    /// The Scheduled band: how many there are, what the next 30 days bring in and take out, and
-    /// a tap folds them away.
+    /// The Scheduled band: how many there are, what the next 30 days bring in and take out (the
+    /// engine's `schedulesSummary`: every occurrence still open, this account's side of each in an
+    /// account's register), and a tap folds them away.
     private func scheduledBand(_ schedules: [JSON], currency: String) -> some View {
-        let horizon = Dates.addDays(Dates.today, 30)
-        let soon = schedules.filter { !$0.flag("paused") && $0.text("nextDate") <= horizon }.map { schedule -> Int64 in
-            let t = schedule["transaction"]
-            return !target.account.isEmpty && t.text("transferAccountId") == target.account ? -t.long("amount") : t.long("amount")
+        let read = scheduled.value
+        let side = target.account.isEmpty ? read : read.map { $0.rows("accounts").first { $0.text("accountId") == target.account } ?? [:] }
+        let figures = Self.bandFigures(incoming: side?.long("comingIn") ?? 0, outgoing: -(side?.long("goingOut") ?? 0), currency: currency)
+        let title = HStack(spacing: 6) {
+            Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(Color.secondary)
+                .rotationEffect(.degrees(scheduledOpen ? 90 : 0)).flipsForRightToLeftLayoutDirection(true)
+            Text("Scheduled · \(schedules.count)").font(.body.weight(.bold)).foregroundStyle(Color.primary)
         }
-        let incoming = soon.filter { $0 > 0 }.reduce(0, +), outgoing = soon.filter { $0 < 0 }.reduce(0, +)
-        let figures = [incoming != 0 ? AppLanguage.leftToRight("+" + money(incoming, currency)) : nil,
-                       outgoing != 0 ? AppLanguage.leftToRight(money(outgoing, currency)) : nil].compactMap { $0 }
+        let soonText = Text(amounts: String(localized: "30 days: \(Self.bandLine(figures))")).font(.subheadline.weight(.semibold)).monospacedDigit()
+            .foregroundStyle(Color.secondary)
         return Button { withAnimation { scheduledOpen.toggle() } } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(Color.secondary)
-                    .rotationEffect(.degrees(scheduledOpen ? 90 : 0)).flipsForRightToLeftLayoutDirection(true)
-                Text("Scheduled · \(schedules.count)").font(.body.weight(.bold)).foregroundStyle(Color.primary)
-                Spacer(minLength: 8)
-                if !figures.isEmpty {
-                    Text("30 days: \(figures.joined(separator: "  "))").font(.subheadline.weight(.semibold)).monospacedDigit()
-                        .foregroundStyle(Color.secondary).lineLimit(1).minimumScaleFactor(0.8)
+            // The figures beside the title while they fit there on one line; else under it (always
+            // at accessibility sizes), where they wrap between figures and never inside one (A6-F53).
+            ViewThatFits(in: .horizontal) {
+                if !typeSize.isAccessibilitySize {
+                    HStack(spacing: 6) {
+                        title
+                        Spacer(minLength: 8)
+                        if !figures.isEmpty { soonText.lineLimit(1) }
+                    }
                 }
+                VStack(alignment: .leading, spacing: 2) {
+                    title
+                    if !figures.isEmpty { soonText.fixedSize(horizontal: false, vertical: true) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityHint(scheduledOpen ? "Folds the scheduled transactions away" : "Shows the scheduled transactions")
         .listBand(minHeight: 44)
+    }
+
+    /// The Scheduled band's figures: "+1,200.00" in and "-480.00" out, their signs saying which.
+    /// While amounts are hidden the masks have no sign, so each says it in words: "••• in", "••• out".
+    static func bandFigures(incoming: Int64, outgoing: Int64, currency: String) -> [String] {
+        let hidden = AmountPrivacy.shared.hidden, mask = AmountPrivacy.mask
+        let into = incoming == 0 ? nil : hidden
+            ? String(localized: "\(mask) in", comment: "The Scheduled band while amounts are hidden: the money scheduled to come in over the next 30 days, its figure masked (•••).")
+            : Money.plus(incoming, currency: currency)
+        let out = outgoing == 0 ? nil : hidden
+            ? String(localized: "\(mask) out", comment: "The Scheduled band while amounts are hidden: the money scheduled to go out over the next 30 days, its figure masked (•••).")
+            : AppLanguage.leftToRight(money(outgoing, currency))
+        return [into, out].compactMap { $0 }
+    }
+
+    /// The band's figures as one line that may wrap only between them: a sign stays with its
+    /// amount (`ReportFigureRowView.signsKept`) and a masked figure with its "in" or "out".
+    nonisolated static func bandLine(_ figures: [String]) -> String {
+        figures.map { ReportFigureRowView.signsKept($0).replacingOccurrences(of: " ", with: "\u{00A0}") }.joined(separator: "  ")
     }
 
     private var activeFilters: Int {
@@ -689,7 +971,7 @@ struct TransactionsList: View {
                 .listRowBackground(Color.groupedBackground)
             }
             // An investment account nothing fills is asked about once; "Not now" puts the question away.
-            if let account, !selecting, !brokerPromptHidden, Investments.promptable(account, budget: store.budget) {
+            if let account, !selecting, !brokerPromptHidden, Investments.promptable(account, budget: store.budget, accounts: AccountsKeep.shared.latest(store)) {
                 Section {
                     BrokerPrompt(setUp: { holdingsSetup.choosing = account }, dismiss: {
                         brokerPromptHidden = true
@@ -704,10 +986,22 @@ struct TransactionsList: View {
                 Section {
                     HStack {
                         Image(systemName: "line.3.horizontal.decrease.circle.fill").foregroundStyle(Color.urAccent)
-                        Text(filterLine).font(.subheadline).lineLimit(2)
+                        Text(amounts: filterLine).font(.subheadline).lineLimit(2)
                         Spacer()
-                        Button("Clear") { clearFilters() }.font(.subheadline.weight(.semibold)).buttonStyle(.borderless)
+                        // Search's view and chips are what the register was opened on: Clear has
+                        // nothing to clear when they're all the line names.
+                        if !from.isEmpty || !through.isEmpty || activeFilters > 0 {
+                            Button("Clear") { clearFilters() }.font(.subheadline.weight(.semibold)).buttonStyle(.borderless)
+                        }
                     }
+                }
+                .plainRow()
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.groupedBackground)
+            }
+            if let missingLine, !selecting {
+                Section {
+                    Label(missingLine, systemImage: "exclamationmark.circle").font(.subheadline).foregroundStyle(Color.secondary)
                 }
                 .plainRow()
                 .listRowSeparator(.hidden)
@@ -754,7 +1048,14 @@ struct TransactionsList: View {
             if let sections = drawn?.sections {
                 if sections.isEmpty || sections.allSatisfy(\.lines.isEmpty) {
                     Section {
-                        if status == "approval" && query.isEmpty && toApprove == 0 {
+                        if case .failed(let message) = matchState {
+                            // The engine couldn't say what matches: why, rather than rows it didn't choose.
+                            EmptyState(title: String(localized: "Couldn’t complete that"), detail: message, symbol: "exclamationmark.triangle",
+                                       action: String(localized: "Retry")) { askMatcher() }
+                        } else if matchState == .loading {
+                            // The matcher's first answer is on its way (Request 57).
+                            if matchSlow { ProgressRow("Finding matching transactions…") }
+                        } else if status == "approval" && query.isEmpty && toApprove == 0 {
                             // Reviewing what waits for approval, once the last of it is approved.
                             EmptyState(title: String(localized: "All transactions approved"), detail: String(localized: "Nothing is waiting for approval."),
                                        symbol: "checkmark.seal", action: String(localized: "Show all transactions")) { status = "" }
@@ -775,9 +1076,10 @@ struct TransactionsList: View {
                 // Rows stay in use while an edit's rows are worked out: what a row does reads
                 // its transaction by id when it runs, not the row's moment-old copy.
                 RegisterRows(sections: sections, window: window, account: target.account, selecting: selecting, selected: selected,
-                             openId: pane?.openId, guide: stop("row"), categorizing: $categorizing)
+                             openId: pane?.openId ?? (target.focus.isEmpty ? nil : target.focus), guide: stop("row"),
+                             categorizing: $categorizing, removingEstimate: $removingEstimate)
             }
-            Color.clear.frame(height: 64).listRowSeparator(.hidden).listRowBackground(Color.clear)
+            Color.clear.frame(height: AddTransactionButton.listClearance).listRowSeparator(.hidden).listRowBackground(Color.clear)
                 // The list's end in view while rows are still unlisted (another filter chosen far
                 // down the last one's rows, past the rows that ask): the next rows are added.
                 .onAppear { window.asked(.now(window.limit)) }
@@ -806,6 +1108,12 @@ struct TransactionsList: View {
         var parts: [String] = []
         // The ones a card of the assistant named: "Assistant · 3 transactions".
         if !only.isEmpty { parts += [String(localized: "Assistant"), transactionCount(only.count)] }
+        // Search's view: its ids are the whole membership (Request 57).
+        if let scope = target.scope {
+            parts += [String(localized: "search.register.view", defaultValue: "Search",
+                             comment: "A noun, not the Search button: names search's list of transactions in the register's title, \"Search · 12 transactions\"."),
+                      transactionCount(scope.count)]
+        }
         if !from.isEmpty || !through.isEmpty { parts.append(dateRangeLabel(from, through)) }
         switch status {
         case "approval": parts.append(String(localized: "Needs approval"))
@@ -818,9 +1126,10 @@ struct TransactionsList: View {
         if flag == "__any" { parts.append(String(localized: "Flagged")) }
         else if !flag.isEmpty { parts.append(String(localized: "Flag: \(flagColorName(flag))")) }
         if category == NeedsCategory && target.category != NeedsCategory { parts.append(String(localized: "Needs a category")) }
-        else if !category.isEmpty && category != target.category { parts.append(categoryName(category)) }
+        else if !category.isEmpty && category != target.category { parts.append(withSubcategory(categoryName(category))) }
         if order != "newest" { parts.append(orderLabel) }
         if !minimum.isEmpty || !maximum.isEmpty { parts.append(amountRange) }
+        parts += target.chips.map { SearchWords.chip($0, budget: store.budget) }.filter { !$0.isEmpty }
         return parts.joined(separator: " · ")
     }
 
@@ -833,10 +1142,13 @@ struct TransactionsList: View {
         }
     }
 
+    /// The amounts as typed (or a saved view's), the mask for each while amounts are hidden.
     private var amountRange: String {
-        if minimum.isEmpty { return String(localized: "Up to \(maximum)") }
-        if maximum.isEmpty { return String(localized: "At least \(minimum)") }
-        return String(localized: "\(minimum) to \(maximum)")
+        let hidden = AmountPrivacy.shared.hidden
+        let low = hidden ? AmountPrivacy.mask : minimum, high = hidden ? AmountPrivacy.mask : maximum
+        if minimum.isEmpty { return String(localized: "Up to \(high)") }
+        if maximum.isEmpty { return String(localized: "At least \(low)") }
+        return String(localized: "\(low) to \(high)")
     }
 
     private func categoryName(_ id: String) -> String {
@@ -844,14 +1156,13 @@ struct TransactionsList: View {
     }
 
     private func clearFilters() {
-        status = ""; flag = ""; order = "newest"; from = ""; through = ""; category = target.category; minimum = ""; maximum = ""; only = []
+        status = ""; flag = ""; order = "newest"; from = ""; through = ""; datePreset = "all"; category = target.category; minimum = ""; maximum = ""; only = []
     }
 
-    /// Opens the account's form, with its balance as the summary has it: the form reads an
-    /// account with no type saved by it, as the accounts list does.
+    /// Opens the account's form on the type the engine reads it as, as the accounts list does.
     private func editAccount(_ account: JSON) {
-        let balance = store.summary?.rows("accounts").first { $0.text("id") == account.text("id") }?.long("balance")
-        accountForm = AccountFormRequest(account: account, balance: balance)
+        let editingType = AccountsKeep.shared.latest(store)?.account(account.text("id"))?.editingType
+        accountForm = AccountFormRequest(account: account, editingType: editingType)
     }
 
     /// Opens a transaction's form: beside the list where there's room, else over the screen.
@@ -898,6 +1209,12 @@ struct TransactionsList: View {
                     Label("Go to \(other.text("name"))", systemImage: "arrow.forward.circle")
                 }
             }
+            // A planned loan payment's lines change shape only on its review sheet (brief 06, L07).
+            if let t = store.budget?.row("transactions", id: line.id), let loan = LoanQuote.plannedLoanPaid(store.budget, t) {
+                Button { reshaping = LoanReshapeRequest(transactionId: line.id, loanAccountId: loan) } label: {
+                    Label("Review payment lines…", systemImage: "building.columns")
+                }
+            }
             Button { bulk([line.id], "duplicate", done: String(localized: "Duplicated \(line.payee).")) } label: {
                 Label("Duplicate", systemImage: "plus.square.on.square")
             }
@@ -907,19 +1224,53 @@ struct TransactionsList: View {
                 selected = [line.id]
             } label: { Label("Select", systemImage: "checkmark.circle") }
             Divider()
-            Button(role: .destructive) { bulk([line.id], "delete", done: String(localized: "Deleted \(line.payee).")) } label: { Label("Delete", systemImage: "trash") }
+            Button(role: .destructive) {
+                if let request = LoanEstimateRequest.of(line.id, in: store.budget) {
+                    removingEstimate = request
+                } else {
+                    bulk([line.id], "delete", done: String(localized: "Deleted \(line.payee)."))
+                }
+            } label: { Label("Delete", systemImage: "trash") }
         }
     }
 
     private func toggleCleared(_ line: TransactionLine) { Self.toggleCleared(line, account: target.account, in: store) }
 
-    /// From the transaction as it is now, not as its row last showed it.
+    /// From the transaction as it is now, not as its row last showed it. A row narrowed to some of
+    /// a movement's legs clears those legs alone: "Reserve" in Savings never clears the 20 leg.
     fileprivate static func toggleCleared(_ line: TransactionLine, account: String, in store: BudgetStore) {
+        if !line.legs.isEmpty, let t = store.budget?.row("transactions", id: line.id) {
+            // Saved as an editor saves it, refused if it changed since; with no day to save
+            // through, so a mark on a later day's transaction makes nothing a schedule.
+            if let edited = clearing(t, legs: line.legs, account: account) {
+                store.enqueue { try await $0.command("saveTransaction", ["transaction": edited], original: (collection: "transactions", record: t)) }
+            }
+            return
+        }
         let now = store.budget?.row("transactions", id: line.id).map { t -> String in
             let statuses = account.isEmpty ? [t.text("status")] : registerStatuses(t, account: account)
             return statuses.first ?? t.text("status")
         } ?? line.cleared
         bulk([line.id], "status", now == "cleared" ? "uncleared" : "cleared", account: account, in: store)
+    }
+
+    /// `t` with its legs `legs` into `account` marked cleared, or uncleared when the first of them
+    /// is cleared already: every other line as it was, a reconciled leg left alone. Nil when
+    /// nothing would change.
+    nonisolated static func clearing(_ t: JSON, legs: [Int], account: String) -> JSON? {
+        var splits = t.rows("splits")
+        let mine = legs.filter { splits.indices.contains($0) && !account.isEmpty && splits[$0].text("transferAccountId") == account }
+        guard let first = mine.first else { return nil }
+        let next = splits[first].text("transferStatus", "uncleared") == "cleared" ? "uncleared" : "cleared"
+        var changed = false
+        for i in mine where splits[i].text("transferStatus", "uncleared") != "reconciled" && splits[i].text("transferStatus", "uncleared") != next {
+            splits[i]["transferStatus"] = .string(next)
+            changed = true
+        }
+        guard changed else { return nil }
+        var edited = t
+        edited["splits"] = .array(splits)
+        return edited
     }
 
     /// Recording a payment to a loan with saved details, from its register's loan card.
@@ -1010,6 +1361,8 @@ struct TransactionsList: View {
                 .disabled(selected.isEmpty)
     }
 
+    /// Filters and what can be done to the register, in one menu (Request 70: as before Search
+    /// UrBudget, whose words this register's search can still go on to).
     private var filterMenu: some View {
         Menu {
             if searchInMenu {
@@ -1035,12 +1388,17 @@ struct TransactionsList: View {
             }
             .pickerStyle(.menu)
             Button { moreFilters = true } label: { Label("Amount and custom dates…", systemImage: "slider.horizontal.3") }
+            // The one chosen is marked by its rule, never by dates that happen to match a preset.
             Menu("Dates") {
-                Button("Any date") { from = ""; through = "" }
+                Button { from = ""; through = ""; datePreset = "all" } label: { checked(String(localized: "Any date"), datePreset == "all" && from.isEmpty && through.isEmpty) }
                 ForEach(datePresets, id: \.id) { preset in
-                    Button(preset.label) { (from, through) = datePreset(preset.id) }
+                    Button { (from, through) = SavedViews.range(preset.id); datePreset = preset.id } label: { checked(preset.label, datePreset == preset.id) }
                 }
             }
+            SavedViewsMenu(model: savedViews, budget: store.budget ?? [:], state: viewState,
+                           // Search's temporary list of ids is never saved as a view (Request 57).
+                           savable: target.scope == nil && target.chips.isEmpty && (minimum.isEmpty || (try? Money.parse(minimum)) != nil) && (maximum.isEmpty || (try? Money.parse(maximum)) != nil),
+                           apply: applyView)
             if target.category.isEmpty {
                 Button { pickingCategory = true } label: {
                     Label(category.isEmpty || category == NeedsCategory ? "Category…" : "Category: \(categoryName(category))", systemImage: "tag")
@@ -1060,15 +1418,31 @@ struct TransactionsList: View {
             Button { export() } label: {
                 Label(filtered ? "Export these transactions" : "Export all transactions", systemImage: "square.and.arrow.up")
             }
-            .disabled(sections?.allSatisfy(\.lines.isEmpty) ?? true)
+            // A stale view's figures aren't for leaving the app (Request 57).
+            .disabled(sections?.allSatisfy(\.lines.isEmpty) ?? true || shown.waiting || matchState == .stale)
+            if !search.isEmpty {
+                Divider()
+                // The words go to Search UrBudget, and nothing else of this register (Request 57).
+                Button { searchHost?.open(page: "transactions", accountId: target.account.isEmpty ? nil : target.account, text: search) } label: {
+                    Label("Search all of UrBudget", systemImage: "magnifyingglass")
+                }
+            }
         } label: {
-            Image(systemName: activeFilters > 0 ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+            // Its name with the symbol: the bar shows the symbol alone, and the menu a narrow bar
+            // folds it into (an iPad's "•••") shows both, as More actions does.
+            Label("Filters and actions", systemImage: activeFilters > 0 ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
         }
         .accessibilityLabel("Filters and actions")
+        .accessibilityValue(activeFilters > 0 ? Text("\(activeFilters) filters on") : Text(""))
+    }
+
+    /// A menu choice, ticked when it's the one in force.
+    @ViewBuilder private func checked(_ title: String, _ on: Bool) -> some View {
+        if on { Label(title, systemImage: "checkmark") } else { Text(title) }
     }
 
     /// Whether the list shows less than the whole register, so an export takes just what it shows.
-    private var filtered: Bool { !target.account.isEmpty || !category.isEmpty || !query.isEmpty || activeFilters > 0 }
+    private var filtered: Bool { !target.account.isEmpty || !category.isEmpty || !query.isEmpty || activeFilters > 0 || target.scope != nil || !target.chips.isEmpty }
 
     private func export() {
         var params: JSON = [:]
@@ -1078,9 +1452,9 @@ struct TransactionsList: View {
             do {
                 let csv = try await store.query("exportRegister", params)
                 exportFile = TextFile(data: Data(csv.string.utf8))
-                exporting = true
+                RealValuesRequest.ask(.export, into: $realValues) { exporting = true }
             } catch {
-                store.error = BudgetStore.readable(error)
+                store.error = error.localizedDescription
             }
         }
     }
@@ -1134,6 +1508,11 @@ struct IdentifiedJSON: Identifiable {
         wanted = false
         limit = limit < Self.step ? Self.step : limit + Self.step
     }
+    /// Lists at least `rows` rows (search's focus further down).
+    func reach(_ rows: Int) {
+        guard limit < rows else { return }
+        limit = (rows / Self.step + 1) * Self.step
+    }
     /// Another filter's rows start from the top of theirs.
     func startOver() {
         wanted = false
@@ -1168,6 +1547,7 @@ private struct RegisterRows: View, Equatable {
     /// The tour's stop on the first row, on the tab's own register.
     var guide: GuideStop?
     @Binding var categorizing: String?
+    @Binding var removingEstimate: LoanEstimateRequest?
 
     nonisolated static func == (a: RegisterRows, b: RegisterRows) -> Bool {
         a.sections == b.sections && a.window === b.window && a.account == b.account && a.selecting == b.selecting
@@ -1184,7 +1564,7 @@ private struct RegisterRows: View, Equatable {
                     TransactionRow(line: line, account: account, selecting: selecting, isSelected: selected.contains(line.id),
                                    isOpen: !selecting && openId == line.id, guide: line.id == first ? guide : nil,
                                    asks: line.id == listed.now ? .now(limit) : line.id == listed.soon ? .soon(limit) : nil,
-                                   window: window, categorizing: $categorizing)
+                                   window: window, categorizing: $categorizing, removingEstimate: $removingEstimate)
                 }
             } header: {
                 if !section.label.isEmpty { Text(section.label).font(.body.weight(.bold)).foregroundStyle(Color.primary).listBand(minHeight: 44) }
@@ -1246,6 +1626,7 @@ private struct TransactionRow: View, Equatable {
     var asks: RegisterWindow.Ask?
     var window: RegisterWindow
     @Binding var categorizing: String?
+    @Binding var removingEstimate: LoanEstimateRequest?
 
     /// The cleared mark's column at the row's end; the lines under the amount stop short of it.
     private static let clearedColumn: CGFloat = 34
@@ -1257,6 +1638,55 @@ private struct TransactionRow: View, Equatable {
 
     private func toggleCleared() { TransactionsList.toggleCleared(line, account: account, in: store) }
     private func approve() { TransactionsList.bulk([line.id], "approve", account: account, in: store) }
+
+    /// The chips line's end: Approve, then the cleared mark's column.
+    @ViewBuilder private var trailing: some View {
+        // Approving is a labelled button under the amount, so it never reads as a second cleared mark.
+        if !line.approved && !selecting {
+            Button(action: approve) {
+                Label("Approve", systemImage: "checkmark").font(.footnote.weight(.semibold)).labelStyle(.titleAndIcon)
+                    .foregroundStyle(Color.urAccent)
+                    .padding(.horizontal, 9).frame(minHeight: 26)
+                    .background(Color.urAccent.opacity(0.12), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+        }
+        Color.clear.frame(width: Self.clearedColumn - 6, height: 1)
+    }
+
+    /// The chips on one line. Each keeps its whole width (`fixedSize`): a line shares out what's
+    /// left evenly among what can shrink, so without it a long chip was cut to its share while
+    /// the row had room (`ViewThatFits` picks this only when the whole chips fit).
+    private var chipsInline: some View {
+        HStack(spacing: 6) {
+            ForEach(line.chips, id: \.self) { chip in
+                TagChip(text: chip.text, attention: chip.attention, positive: chip.positive).fixedSize()
+            }
+            Text(line.accountName).font(.subheadline).foregroundStyle(Color.secondary).lineLimit(1)
+                .frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, alignment: .trailing)
+                .padding(.leading, 4)
+            trailing
+        }
+    }
+
+    /// One chip a line, then the account's name and the line's end under them.
+    private var chipsStacked: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(line.chips, id: \.self) { chip in
+                TagChip(text: chip.text, attention: chip.attention, positive: chip.positive)
+            }
+            if !line.accountName.isEmpty || (!line.approved && !selecting) {
+                HStack(spacing: 6) {
+                    Spacer(minLength: 4)
+                    if !line.accountName.isEmpty {
+                        Text(line.accountName).font(.subheadline).foregroundStyle(Color.secondary).lineLimit(1)
+                    }
+                    trailing
+                }
+            }
+        }
+    }
 
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
@@ -1277,7 +1707,7 @@ private struct TransactionRow: View, Equatable {
                     Text(line.payee).font(.body.weight(.semibold)).lineLimit(1)
                         .foregroundStyle(line.approved ? .primary : Color.urAccent)
                     Spacer(minLength: 8)
-                    Text(line.amountText).figure(17, weight: .semibold).lineLimit(1).layoutPriority(1)
+                    Text(amounts: line.amountText).figure(17, weight: .semibold).lineLimit(1).layoutPriority(1)
                         .foregroundStyle(line.amount > 0 ? Color.urPositive : .primary)
                     // Cleared sits beside the amount it's about, and a tap changes it.
                     if selecting || line.cleared == "reconciled" {
@@ -1288,26 +1718,17 @@ private struct TransactionRow: View, Equatable {
                             .accessibilityHint("Changes whether it has cleared")
                     }
                 }
-                HStack(spacing: 6) {
-                    ForEach(line.chips, id: \.self) { chip in
-                        // Money back is said in full; the account's name gives way to it first.
-                        TagChip(text: chip.text, attention: chip.attention, positive: chip.positive).layoutPriority(chip.positive ? 1 : 0)
+                // A split's lines one a line, each path whole, in every language, size and with
+                // amounts hidden (its masked figures are short enough to squeeze onto one line,
+                // where the paths were cut). Other chips in full on one line, the account's name
+                // giving way first; when they don't fit (large text), one chip a line.
+                if line.parts.isEmpty {
+                    ViewThatFits(in: .horizontal) {
+                        chipsInline
+                        chipsStacked
                     }
-                    Spacer(minLength: 4)
-                    if !line.accountName.isEmpty {
-                        Text(line.accountName).font(.subheadline).foregroundStyle(Color.secondary).lineLimit(1)
-                    }
-                    // Approving is a labelled button under the amount, so it never reads as a second cleared mark.
-                    if !line.approved && !selecting {
-                        Button(action: approve) {
-                            Label("Approve", systemImage: "checkmark").font(.footnote.weight(.semibold)).labelStyle(.titleAndIcon)
-                                .foregroundStyle(Color.urAccent)
-                                .padding(.horizontal, 9).frame(minHeight: 26)
-                                .background(Color.urAccent.opacity(0.12), in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    Color.clear.frame(width: Self.clearedColumn - 6, height: 1)
+                } else {
+                    chipsStacked
                 }
                 if !line.memo.isEmpty {
                     Text(line.memo).font(.subheadline).foregroundStyle(Color.secondary).lineLimit(1).padding(.trailing, Self.clearedColumn)
@@ -1342,7 +1763,11 @@ private struct TransactionRow: View, Equatable {
         .swipeActions(edge: .trailing) {
             if !selecting {
                 Button(role: .destructive) {
-                    TransactionsList.bulk([line.id], "delete", account: account, in: store, done: String(localized: "Deleted \(line.payee)."))
+                    if let request = LoanEstimateRequest.of(line.id, in: store.budget) {
+                        removingEstimate = request
+                    } else {
+                        TransactionsList.bulk([line.id], "delete", account: account, in: store, done: String(localized: "Deleted \(line.payee)."))
+                    }
                 } label: { Label("Delete", systemImage: "trash") }
             }
         }
@@ -1358,6 +1783,7 @@ private struct ScheduleLine: View {
     var currency: String
     var edit: () -> Void
     @State private var confirmDelete = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let t = schedule["transaction"]
@@ -1370,30 +1796,28 @@ private struct ScheduleLine: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Image(systemName: "repeat").foregroundStyle(Color.secondary)
-                Text(title(t))
+                Text(title(t, amount: amount))
                     .font(.body.weight(.semibold)).foregroundStyle(Color.secondary).lineLimit(1)
                 Spacer()
-                Text(AppLanguage.leftToRight((amount > 0 ? "+" : "") + money(amount, currency))).figure(17, weight: .semibold)
+                Text(amounts: Money.plus(amount, currency: currency)).figure(17, weight: .semibold)
                     .foregroundStyle(amount > 0 ? Color.urPositive : .secondary)
             }
-            HStack(spacing: 8) {
-                if let categoryName { TagChip(text: categoryName) }
-                Text(paused ? String(localized: "Paused") : when(next, today: today, due: due))
-                    .font(.subheadline).foregroundStyle(due ? Color.urWarning : .secondary)
-                Spacer()
-                if !paused {
-                    Button("Enter") {
-                        store.runCommand("applySchedules", ["through": .string(today), "selected": .string(schedule.text("id"))]) {
-                            store.showToast(String(localized: "Entered \(name)."), undo: true)
-                        }
-                    }
-                    .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small).tint(.urAccent)
-                    Button("Skip") {
-                        store.runCommand("applySchedules", ["through": .string(today), "selected": .string(schedule.text("id")), "skip": true]) {
-                            store.showToast(String(localized: "Skipped \(name) on \(Money.date(next))."), undo: true)
-                        }
-                    }
-                    .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small).tint(.secondary)
+            let whenText = Text(paused ? String(localized: "Paused") : when(next, today: today, due: due))
+                .font(.subheadline).foregroundStyle(due ? Color.urWarning : .secondary)
+            // At accessibility sizes the date and the buttons go under the category, each whole,
+            // as the budget rows stack, rather than breaking inside a date or a word.
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 6) {
+                    if let categoryName { TagChip(text: categoryName) }
+                    whenText
+                    if !paused { HStack(spacing: 8) { actions(next: next, today: today) } }
+                }
+            } else {
+                HStack(spacing: 8) {
+                    if let categoryName { TagChip(text: categoryName) }
+                    whenText
+                    Spacer()
+                    if !paused { actions(next: next, today: today) }
                 }
             }
         }
@@ -1402,25 +1826,45 @@ private struct ScheduleLine: View {
         .onTapGesture(perform: edit)
         .contextMenu {
             Button(action: edit) { Label("Edit", systemImage: "pencil") }
-            Button { store.upsert("schedules", ["id": .string(schedule.text("id")), "paused": .bool(!paused)]) } label: {
+            Button { store.workflow(ScheduleActions.paused(id: schedule.text("id"), !paused)) } label: {
                 Label(paused ? "Resume" : "Pause", systemImage: paused ? "play" : "pause")
             }
             Button(role: .destructive) { confirmDelete = true } label: { Label("Delete", systemImage: "trash") }
         }
         .confirmationDialog("Delete the \(name) schedule?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete schedule", role: .destructive) {
-                store.remove("schedules", id: schedule.text("id")) { store.showToast(String(localized: "Deleted the \(name) schedule."), undo: true) }
+                store.workflow(ScheduleActions.delete(id: schedule.text("id"))) { store.showToast(String(localized: "Deleted the \(name) schedule."), undo: true) }
             }
         } message: {
             Text("Transactions it already entered stay.")
         }
     }
 
-    /// The payee, else the account a transfer goes to, else "Scheduled".
-    private func title(_ t: JSON) -> String {
+    /// Enter and Skip.
+    @ViewBuilder private func actions(next: String, today: String) -> some View {
+        Button("Enter") {
+            store.runCommand("applySchedules", ["through": .string(today), "selected": .string(schedule.text("id"))]) {
+                store.showToast(String(localized: "Entered \(name)."), undo: true)
+            }
+        }
+        .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small).tint(.urAccent)
+        Button("Skip") {
+            store.runCommand("applySchedules", ["through": .string(today), "selected": .string(schedule.text("id")), "skip": true]) {
+                store.showToast(String(localized: "Skipped \(name) on \(Money.date(next))."), undo: true)
+            }
+        }
+        .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small).tint(.secondary)
+    }
+
+    /// The payee, else a transfer named after the account at its other end from this register's
+    /// side, as an entered transfer's row is ("From: Everyday Checking" in the loan's register,
+    /// "To: Auto Loan" elsewhere), else "Scheduled".
+    private func title(_ t: JSON, amount: Int64) -> String {
         if !t.text("payee").isEmpty { return t.text("payee") }
-        guard let transferName = store.budget?.row("accounts", id: t.text("transferAccountId"))?.text("name") else { return String(localized: "Scheduled") }
-        return String(localized: "Transfer: \(transferName)")
+        let transfer = t.text("transferAccountId")
+        let other = !account.isEmpty && transfer == account ? t.text("accountId") : transfer
+        guard !transfer.isEmpty, let name = store.budget?.row("accounts", id: other)?.text("name") else { return String(localized: "Scheduled") }
+        return transferLabel(amount: amount, name)
     }
 
     /// "Split", "To Unassigned" or the category's name, for the chip.
@@ -1465,19 +1909,22 @@ private struct AccountSummary: View {
         let currency = store.currency
         let total = store.summary?.rows("accounts").first { $0.text("id") == account.text("id") }
         let balance = total?.long("balance") ?? 0
+        // What the account is for, the engine's: its type (an imported one counts), whether it
+        // takes a card payment and whether it has loan details.
+        let read = AccountsKeep.shared.latest(store)?.account(account.text("id"))
         VStack(alignment: .leading, spacing: 12) {
-            // The whole name, which the bar may have to cut short, over the kind of account it is.
+            // The whole name, which the bar may have to cut short, over the type of account it is.
             VStack(alignment: .leading, spacing: 1) {
                 Text(account.text("name")).font(.headline).lineLimit(2)
-                Text(AccountTypes.typeLabel(account)).font(.subheadline).foregroundStyle(Color.secondary)
+                Text(read.map { AccountTypes.label($0.type) } ?? " ").font(.subheadline).foregroundStyle(Color.secondary)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text("Working balance").font(.footnote).foregroundStyle(Color.secondary)
-                Text(money(balance, currency)).font(.system(.title, weight: .heavy)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+                Text(amounts: money(balance, currency)).font(.system(.title, weight: .heavy)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
                     .foregroundStyle(balance < 0 ? Color.urNegative : .primary)
-                // A card with a limit: what can still be spent on it.
-                if total != nil, let left = AccountTypes.creditLeft(account, balance: balance) {
-                    Text("Credit left: \(money(left, currency))").font(.footnote).monospacedDigit()
+                // A card with a limit: what can still be spent on it (the engine's `creditLeft`).
+                if let left = total.flatMap({ $0["creditLeft"].isNull ? nil : $0.long("creditLeft") }) {
+                    Text(amounts: String(localized: "Credit left: \(money(left, currency))")).font(.footnote).monospacedDigit()
                         .foregroundStyle(left < 0 ? Color.urNegative : Color.secondary)
                 }
             }
@@ -1485,11 +1932,11 @@ private struct AccountSummary: View {
                 Figure(label: String(localized: "Cleared"), value: money(total?.long("cleared") ?? 0, currency))
                 Figure(label: String(localized: "Uncleared"), value: money(total?.long("uncleared") ?? 0, currency))
             }
-            if account.text("kind") == "credit" && !account.flag("archived") {
+            if read?.cardDestination == true {
                 Button(action: pay) { Label("Make a payment", systemImage: "creditcard").frame(maxWidth: .infinity) }
                     .buttonStyle(.borderedProminent)
             }
-            if hasLoan(balance) {
+            if read?.loanCapable == true {
                 RegisterLoanCard(account: account, balance: balance, details: loan, record: record)
             }
             HStack(spacing: 8) {
@@ -1505,6 +1952,7 @@ private struct AccountSummary: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.cardBackground, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .task(id: store.version) { await AccountsKeep.shared.load(store) }
     }
 
     /// One of the card's actions: an outlined capsule, its symbol beside its name, as on Android.
@@ -1518,65 +1966,82 @@ private struct AccountSummary: View {
         .overlay { Capsule().strokeBorder(Color.urHairline, lineWidth: 1) }
         .contentShape(Capsule())
     }
-
-    /// A tracking debt, or any account with loan details saved (Planning.tsx's hasLoan).
-    private func hasLoan(_ balance: Int64) -> Bool {
-        let loans = Set(store.budget?.rows("loans").map { $0.text("accountId") } ?? [])
-        let type = AccountTypes.infer(account, balance: balance)
-        return loans.contains(account.text("id")) || account.text("kind") == "tracking" && AccountTypes.isLiability(type)
-    }
 }
 
 /// Where a loan stands, in its register's card (Android's LoanHeader): what's owed, the rate and
 /// payment, when it's paid off and the interest still to pay, with Record payment and its details
-/// and planner. A loan account without details asks for them instead.
+/// and planner. A loan account without details asks for them instead. Every figure is the
+/// engine's quote for today (loanSummary, brief 06), the same the loan editor and Budget show.
 private struct RegisterLoanCard: View {
     @Environment(BudgetStore.self) private var store
     var account: JSON
     var balance: Int64
     var details: () -> Void
     var record: () -> Void
-    /// When it's paid off and the interest on the way, kept per loan: the card opens on them, and
-    /// after a change rolls to the new ones rather than blanking to "—" each time.
+    /// The loan's quote, kept per loan: the card opens on it, and after a change rolls to the new
+    /// one rather than blanking to "—" each time.
     @State private var projection = Loaded<JSON?>()
 
     private var accountId: String { account.text("id") }
     private var terms: JSON? { store.budget?.rows("loans").first { $0.text("accountId") == accountId } }
     private var owed: Int64 { max(0, -balance) }
     private var archived: Bool { account.flag("archived") }
-    private var type: String { AccountTypes.infer(account, balance: balance) }
-    /// What the projection is worked out from: a change to any of it asks again.
-    private var key: String { "\(owed)|\(terms.map { "\($0)" } ?? "")|\(store.version)" }
+    /// Its type, the engine's (`AccountsKeep`).
+    private var type: String { AccountsKeep.shared.latest(store)?.account(accountId)?.type ?? "" }
+    /// A type that can have loan details: a debt tracked outside the budget.
+    private var loanType: Bool { AccountsKeep.shared.types[type]?.loan == true }
+    /// What the quote is read for: the budget's version (the day is DayVersion's).
+    private var key: Int { store.version }
 
     var body: some View {
         if let terms {
             facts(terms)
-        } else if account.text("kind") == "tracking" && LoanMath.isLoanType(type) && !archived {
+        } else if account.text("kind") == "tracking" && loanType && !archived {
             prompt
         }
     }
 
     private func facts(_ terms: JSON) -> some View {
         let currency = store.currency
-        let month = String(Dates.today.prefix(7))
-        let plan = projection.value ?? nil
-        let payoff = owed == 0 ? String(localized: "Paid off") : plan.map { Dates.shortMonthLabel(String($0.text("payoffDate").prefix(7))) } ?? "—"
-        let interest = owed == 0 ? money(0, currency) : plan.map { money($0.long("totalInterest"), currency) } ?? "—"
+        let quote = projection.value ?? nil
+        let plan = terms["payoffPlan"].isObject ? terms["payoffPlan"] : nil
+        // The rate in effect today, the quote's (loans.rs `rate_at`).
+        let rate = quote.flatMap { $0.has("rate") ? "\(LoanMath.rateText($0.long("rate"), decimal: Money.decimalMark()))%" : nil } ?? "—"
+        let paidOff = quote?.text("unavailable") == "paidOff"
+        let owedNow = quote.map { $0.long("owed") } ?? -balance
         return VStack(alignment: .leading, spacing: 12) {
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 12) {
                 GridRow {
-                    Figure(label: String(localized: "Owed"), value: money(owed, currency))
-                    Figure(label: String(localized: "Rate"), value: "\(LoanMath.rateText(LoanMath.rateIn(terms, month: month), decimal: Money.decimalMark()))%")
-                    Figure(label: String(localized: "Payment"), value: money(terms.long("monthlyPayment"), currency))
+                    Figure(label: String(localized: "Owed"), value: money(max(0, owedNow), currency))
+                    Figure(label: String(localized: "Rate"), value: rate)
+                    Figure(label: String(localized: "Payment"), value: money(LoanQuote.payment(quote, terms: terms, plan: plan), currency))
                 }
                 GridRow {
-                    Figure(label: String(localized: "Paid off"), value: payoff)
-                    Figure(label: String(localized: "Interest to pay"), value: interest).gridCellColumns(2)
+                    Figure(label: String(localized: "Paid off"), value: quote == nil ? "—" : LoanQuote.payoff(quote))
+                    Figure(label: String(localized: "Interest to pay"), value: LoanQuote.interest(quote, currency)).gridCellColumns(2)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentTransition(.numericText())
             .accessibilityElement(children: .combine)
+            // A6-F8: "Owed" is more than the register while an estimate isn't saved; say by what.
+            if let includes = LoanQuote.owedIncludes(quote, currency) {
+                Text(amounts: includes).font(.footnote).foregroundStyle(Color.secondary)
+            }
+            if let quote, quote.text("basis") == "plan", quote["firstOpen"].isObject {
+                let open = quote["firstOpen"]
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(amounts: LoanQuote.installment(open, currency)).foregroundStyle(open.flag("overdue") ? Color.urWarning : Color.primary)
+                    if let funding = LoanQuote.funding(quote, currency) { Text(amounts: funding).foregroundStyle(Color.secondary) }
+                }
+                .font(.footnote)
+            }
+            if paidOff && owedNow < 0 {
+                Text(amounts: String(localized: "\(money(-owedNow, currency)) more was paid than owed: a credit on this loan.")).font(.footnote)
+            }
+            if let quote, !quote.rows("repairs").isEmpty || !quote.rows("reviews").isEmpty {
+                Label("Needs a look: open Loan details & payoff.", systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Color.urWarning)
+            }
             if owed > 0 && !archived {
                 Button(action: record) { Label("Record payment", systemImage: "banknote").frame(maxWidth: .infinity) }
                     .buttonStyle(.borderedProminent)
@@ -1616,13 +2081,9 @@ private struct RegisterLoanCard: View {
         .background(Color.groupedBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
-    /// When it's paid off at its payment, and the interest on the way, from the shared engine.
+    /// The loan's quote for today from the shared engine (loanSummary).
     private func project(_ terms: JSON) async -> JSON? {
-        guard owed > 0, let budget = store.budget else { return nil }
-        let id = accountId
-        let today = Dates.today
-        let start = await Task.detached(priority: .utility) { LoanMath.nextPayment(budget, accountId: id, today: today) }.value
-        return try? await store.planningPure("loanProjection", ["balance": .int(owed), "terms": terms, "start": .string(start)])
+        try? await store.query("loanSummary", LoanQuote.ask(accountId))
     }
 }
 
@@ -1655,20 +2116,54 @@ private struct BulkTextSheet: View {
     }
 }
 
+/// The register's dates as its Filters sheet leaves them on Done (`RegisterFiltersSheet`).
+enum RegisterFilterDates {
+    /// With "Custom range" off: no dates and no preset, whatever the sheet opened on. On: the two
+    /// days in order, an unset one as the sheet showed it, and "custom" unless they're still the
+    /// days of the preset it opened on (which then keeps moving on with the date). Nil when that's
+    /// the rule and days it opened on: the register's are left as they are, so a preset that moved
+    /// on while the sheet was up (at midnight) isn't put back.
+    static func done(custom: Bool, from: String, through: String, preset: String, opened: (String, String),
+                     today: String = Dates.today) -> (preset: String, from: String, through: String)? {
+        let chosen: (preset: String, from: String, through: String)
+        if custom {
+            var from = from.isEmpty ? Dates.addDays(today, -30) : from
+            var through = through.isEmpty ? today : through
+            if from > through { (from, through) = (through, from) }
+            chosen = (preset == "all" || (from, through) != opened ? "custom" : preset, from, through)
+        } else {
+            chosen = ("all", "", "")
+        }
+        return chosen == (preset, opened.0, opened.1) ? nil : chosen
+    }
+}
+
 /// Filters a menu can't hold: an amount range (outflows and inflows alike) and a custom date range.
+/// Amounts apply as they're typed; the dates are chosen here and reach the register on Done, so a
+/// swipe down leaves its dates as they were.
 private struct RegisterFiltersSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Binding var minimum: String
     @Binding var maximum: String
     @Binding var from: String
     @Binding var through: String
+    /// The dates' rule: a range set here is "custom"; one opened on a preset stays it unless its days change.
+    @Binding var preset: String
     @State private var custom: Bool
+    /// The days being chosen, the register's own until Done.
+    @State private var start: String
+    @State private var end: String
+    private let opened: (String, String)
 
-    init(minimum: Binding<String>, maximum: Binding<String>, from: Binding<String>, through: Binding<String>) {
+    init(minimum: Binding<String>, maximum: Binding<String>, from: Binding<String>, through: Binding<String>, preset: Binding<String>) {
         _minimum = minimum
         _maximum = maximum
         _from = from
         _through = through
+        _preset = preset
+        opened = (from.wrappedValue, through.wrappedValue)
+        _start = State(initialValue: from.wrappedValue)
+        _end = State(initialValue: through.wrappedValue)
         // A range already set opens on its two days: switched on once the sheet was up, the
         // sheet was laid out without them first and then again with them.
         _custom = State(initialValue: !from.wrappedValue.isEmpty || !through.wrappedValue.isEmpty)
@@ -1688,13 +2183,14 @@ private struct RegisterFiltersSheet: View {
                 Section("Dates") {
                     Toggle("Custom range", isOn: $custom.animation())
                     if custom {
-                        DayPicker(title: String(localized: "From"), iso: Binding(get: { from.isEmpty ? Dates.addDays(Dates.today, -30) : from }, set: { from = $0 }))
-                        DayPicker(title: String(localized: "Through"), iso: Binding(get: { through.isEmpty ? Dates.today : through }, set: { through = $0 }))
+                        DayPicker(title: String(localized: "From"), iso: Binding(get: { start.isEmpty ? Dates.addDays(Dates.today, -30) : start }, set: { start = $0 }))
+                        DayPicker(title: String(localized: "Through"), iso: Binding(get: { end.isEmpty ? Dates.today : end }, set: { end = $0 }))
                     }
                 }
                 Section {
+                    // Clears the register at once, dates too, as the amounts are.
                     Button("Clear these filters", role: .destructive) {
-                        minimum = ""; maximum = ""; from = ""; through = ""; custom = false
+                        minimum = ""; maximum = ""; from = ""; through = ""; start = ""; end = ""; custom = false; preset = "all"
                     }
                 }
             }
@@ -1706,10 +2202,8 @@ private struct RegisterFiltersSheet: View {
     }
 
     private func finish() {
-        if custom {
-            if from.isEmpty { from = Dates.addDays(Dates.today, -30) }
-            if through.isEmpty { through = Dates.today }
-            if from > through { (from, through) = (through, from) }
+        if let chosen = RegisterFilterDates.done(custom: custom, from: start, through: end, preset: preset, opened: opened) {
+            (preset, from, through) = chosen
         }
         dismiss()
     }
@@ -1788,7 +2282,7 @@ struct RegisterTab: View {
         // By the window's width, or by a fold: the register ends where it runs and the form takes the far side.
         let split = WideLayout.split(.register, span: span, fold: fold)
         ListDetail(split: split) {
-            NavigationStack { TransactionsList(target: target) }
+            NavigationStack { TransactionsList(target: target, searchTab: .transactions) }
                 .environment(\.editorPane, split == nil ? nil : pane)
         } detail: {
             FarSide(pane: pane) {

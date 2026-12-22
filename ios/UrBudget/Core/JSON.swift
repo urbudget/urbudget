@@ -179,42 +179,19 @@ extension JSON: ExpressibleByStringLiteral, ExpressibleByIntegerLiteral, Express
     init(_ values: [String]) { self = .array(values.map(JSON.string)) }
 }
 
-// MARK: Record editing
-
-let editableCollections: Set<String> = ["accounts", "categories", "transactions", "schedules", "loans", "payeeRules", "payees"]
-
-extension JSON {
-    /// Merges edited fields into a record (adding it when new) and never drops fields this app doesn't know.
-    mutating func upsertRecord(_ collection: String, _ patch: JSON) throws {
-        guard editableCollections.contains(collection) else { throw AppError(String(localized: "Unsupported record collection.")) }
-        let identity = collection == "loans" ? "accountId" : "id"
-        let id = patch.text(identity)
-        guard !id.isEmpty else { throw AppError(String(localized: "Every record needs an ID.")) }
-        var rows = self[collection].array
-        self[collection] = .null
-        if let index = rows.firstIndex(where: { $0.text(identity) == id }) {
-            var merged = rows[index]
-            for (key, value) in patch.object { merged[key] = value }
-            rows[index] = merged
-        } else {
-            rows.append(patch)
-        }
-        self[collection] = .array(rows)
-    }
-
-    mutating func removeRecord(_ collection: String, id: String) throws {
-        guard editableCollections.contains(collection) else { throw AppError(String(localized: "Unsupported record collection.")) }
-        let identity = collection == "loans" ? "accountId" : "id"
-        let rows = self[collection].array.filter { $0.text(identity) != id }
-        self[collection] = .array(rows)
-    }
-}
-
 /// An error with a message written for the person using the app.
 struct AppError: LocalizedError {
     let message: String
-    init(_ message: String) { self.message = message }
+    /// A service refusal's code, as the reply's envelope gives it ("CONFLICT", "STALE_PREVIEW",
+    /// "SEARCH_NO_SESSION"…); nil for any other error. The message is the sentence people see.
+    var code: String?
+    init(_ message: String, code: String? = nil) { (self.message, self.code) = (message, code) }
     var errorDescription: String? { message }
+}
+
+extension Error {
+    /// A service refusal's code (`AppError.code`).
+    var serviceCode: String? { (self as? AppError)?.code }
 }
 
 /// Text that sheets can present by its value, such as an account id.

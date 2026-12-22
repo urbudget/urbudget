@@ -284,7 +284,7 @@ struct BankConnectionsView: View {
             }
             Spacer(minLength: 8)
             if !bank["balance"].isNull {
-                Text(money(bank.long("balance"), bank.text("currency").isEmpty ? store.currency : bank.text("currency")))
+                Text(amounts: money(bank.long("balance"), bank.text("currency").isEmpty ? store.currency : bank.text("currency")))
                     .monospacedDigit().foregroundStyle(bank.long("balance") < 0 ? Color.urNegative : .primary)
             }
         }
@@ -411,7 +411,7 @@ struct BankConnectionsView: View {
         self.importing = importing
         error = nil
         Task {
-            do { try await work() } catch { self.error = BudgetStore.readable(error) }
+            do { try await work() } catch { self.error = error.localizedDescription }
             busy = false
             self.importing = false
             if recheckAfter, download != nil, store.revision != attempted { recheck() }
@@ -450,11 +450,7 @@ struct BankConnectionsView: View {
         let bankId = bank.text("id")
         download = nil
         entries = []
-        store.edit { budget in
-            var rows = budget["accounts"].array
-            for index in rows.indices where rows[index]["simplefin"].text("id") == bankId { rows[index].remove("simplefin") }
-            budget["accounts"] = .array(rows)
-        }
+        store.workflow(["type": "unlinkBank", "bankId": .string(bankId)])
     }
 
     /// Downloads the activity of every linked account (one request per 45 days needed) and checks
@@ -498,7 +494,7 @@ struct BankConnectionsView: View {
             // download is then checked again against the budget that has them. If that can't be saved
             // now, the bank's rows are still reviewed, and the next sync brings the holdings.
             if download?.rows("reviews").contains(where: { $0.long("holdings") > 0 }) == true,
-               (try? await store.service("simplefin_holdings", changesBudget: true)) != nil {
+               (try? await store.edit("simplefin_holdings")) != nil {
                 try await sync(refresh: false)
             }
             guard let download else { return }
@@ -510,8 +506,8 @@ struct BankConnectionsView: View {
             }.map { $0.text("accountId") }
             if !quiet.isEmpty {
                 for id in quiet {
-                    _ = try await store.service("simplefin_import", ["account": .string(id), "through": .string(through), "choices": [],
-                                                                     "expectedToken": .string(store.revision)], changesBudget: true)
+                    try await store.edit("simplefin_import", ["account": .string(id), "through": .string(through), "choices": [],
+                                                                       "expectedToken": .string(store.revision)])
                 }
                 try await sync(refresh: false)
             }
@@ -532,8 +528,9 @@ struct BankConnectionsView: View {
             // account held before it and not the balance the import has just changed.
             held = (account: entry.accountId, balance: ourBalance(entry.accountId))
             defer { held = nil }
-            _ = try await store.service("simplefin_import", ["account": .string(entry.accountId), "through": .string(through), "choices": choices,
-                                                             "expectedToken": .string(revision)], changesBudget: true)
+            // One that changes protected entries is reviewed first (F05); declined, nothing is saved.
+            try await store.edit("simplefin_import", ["account": .string(entry.accountId), "through": .string(through), "choices": choices,
+                                                               "expectedToken": .string(revision)])
             let name = entry.name
             let date = Money.date(through)
             // The message offers the assistant for the ones that came in with no category.
@@ -642,7 +639,7 @@ private struct BankLinkSheet: View {
                 Section {
                     LabeledContent("Bank", value: bank.text("org").isEmpty ? "SimpleFIN" : bank.text("org"))
                     if !bank["balance"].isNull {
-                        LabeledContent("Balance", value: money(bank.long("balance"), bank.text("currency").isEmpty ? store.currency : bank.text("currency")))
+                        LabeledContent { Text(amounts: money(bank.long("balance"), bank.text("currency").isEmpty ? store.currency : bank.text("currency"))) } label: { Text("Balance") }
                     }
                 }
                 Section {
@@ -700,34 +697,16 @@ private struct BankLinkSheet: View {
             guard Dates.day(from) != nil, from <= Dates.today else { throw AppError(String(localized: "Choose today or an earlier date.")) }
             let currency = bank.text("currency")
             guard currency.isEmpty || currency == store.currency else { throw AppError(String(localized: "This bank account uses a different currency.")) }
-            let bankId = bankId
-            let accountId = account
-            let from = from
-            let flip = flip
-            store.edit { budget in
-                var rows = budget["accounts"].array
-                guard let index = rows.firstIndex(where: { $0.text("id") == accountId }) else { throw AppError(String(localized: "Choose an account.")) }
-                // The same account staying linked keeps its last sync, so the next download continues from there.
-                var link: JSON = rows[index]["simplefin"].text("id") == bankId ? rows[index]["simplefin"] : [:]
-                link["id"] = .string(bankId)
-                link["from"] = .string(from)
-                link["flipSigns"] = .bool(flip)
-                for other in rows.indices where other != index && rows[other]["simplefin"].text("id") == bankId { rows[other].remove("simplefin") }
-                rows[index]["simplefin"] = link
-                budget["accounts"] = .array(rows)
-            }
+            // The same account staying linked keeps its last sync, so the next download continues
+            // from there; another account linked to this bank account is unlinked.
+            store.workflow(["type": "setBankLink", "accountId": .string(account), "bankId": .string(bankId), "from": .string(from), "flipSigns": .bool(flip)])
             onChange()
             dismiss()
         }
     }
 
     private func unlink() {
-        let bankId = bankId
-        store.edit { budget in
-            var rows = budget["accounts"].array
-            for index in rows.indices where rows[index]["simplefin"].text("id") == bankId { rows[index].remove("simplefin") }
-            budget["accounts"] = .array(rows)
-        }
+        store.workflow(["type": "unlinkBank", "bankId": .string(bankId)])
         onChange()
         dismiss()
     }
@@ -842,7 +821,7 @@ private struct BankSyncReview: View {
             summary = BankReview.summarize(prepared)
         } catch is CancellationError {
         } catch {
-            problem = BudgetStore.readable(error)
+            problem = error.localizedDescription
         }
     }
 

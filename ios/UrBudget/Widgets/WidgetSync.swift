@@ -55,6 +55,11 @@ enum WidgetSync {
         await task.value
     }
 
+    /// What `widgetSnapshot` is asked for: today, and this phone's warning window for bills.
+    nonisolated static func ask(_ prefs: WidgetPrefs = .load()) -> JSON {
+        ["today": .string(Dates.today), "billNudgeDays": .int(Int64(prefs.billDays))]
+    }
+
     private static func write(from store: BudgetStore) async {
         guard !store.loading else { return }
         // The key the widgets' questions for the assistant carry (`WidgetLinkKey`), made the
@@ -64,16 +69,28 @@ enum WidgetSync {
         // The file is read, decoded, compared and written off the main thread: this runs a second
         // after every change, often while a screen is still moving, and took a frame or more there.
         var file = await Task.detached(priority: .utility) { WidgetGroup.read() ?? WidgetFile() }.value
+        if file.budgetKey != store.budgetKey {
+            file = WidgetFile()
+            file.budgetKey = store.budgetKey
+        }
         file.language = AppLanguage.code
         // The figures as the engine gives them now, for the shopping runs: nil when it gave none
         // and the file keeps its older ones.
         var fresh: WidgetSnapshot?
+        // The budget and window it's asked for. Either changed by the time it answers (another
+        // budget opened, a new window chosen), the answer is of neither: dropped, and asked again.
+        let window = WidgetPrefs.load()
+        let asked = (store.identity, store.generation, window.billDays)
         if let budget = store.budget {
             file.format = format(budget)
-            if let reply = try? await store.query("widgetSnapshot", ["today": .string(Dates.today)]),
+            if let reply = try? await store.query("widgetSnapshot", ask(window)),
                let snapshot = await Task.detached(priority: .utility, operation: {
                    try? JSONDecoder().decode(WidgetSnapshot.self, from: reply.data())
                }).value {
+                guard asked == (store.identity, store.generation, WidgetPrefs.load().billDays) else {
+                    again = true
+                    return
+                }
                 file.snapshot = snapshot
                 file.format = format(snapshot)
                 fresh = snapshot
@@ -91,8 +108,10 @@ enum WidgetSync {
         }
         // The week's note shows beside the budget it was written about, not one opened since.
         file.assistant.note = WeeklyNote.saved().flatMap { $0.budget == nil || $0.budget == store.identity ? $0 : nil }
+        guard asked == (store.identity, store.generation, WidgetPrefs.load().billDays) else { again = true; return }
         let finished = file
         await Task.detached(priority: .utility) { write(finished) }.value
+        guard asked == (store.identity, store.generation, WidgetPrefs.load().billDays) else { again = true; return }
         ShoppingRuns.update(store, fresh)
     }
 
@@ -138,9 +157,10 @@ enum WidgetSync {
     /// after midnight. What the app wrote last (its format, the assistant's parts) stays.
     nonisolated static func refreshInBackground() {
         guard var file = WidgetGroup.read(), file.snapshot != nil else { return }
+        let prefs = WidgetPrefs.load()
         do {
             try NativeCore.initialize(directory: BudgetRepository.directory())
-            let ask: JSON = ["method": "widgetSnapshot", "params": ["today": .string(Dates.today)]]
+            let ask: JSON = ["method": "widgetSnapshot", "params": WidgetSync.ask(prefs)]
             let reply: JSON
             do {
                 reply = try NativeCore.service("query_budget", ask)
@@ -150,6 +170,8 @@ enum WidgetSync {
                 reply = try NativeCore.service("query_budget", ask)
             }
             let snapshot = try JSONDecoder().decode(WidgetSnapshot.self, from: reply.data())
+            // Written by the app meanwhile, or asked for another window: what it has is newer.
+            guard WidgetGroup.read()?.writtenAt == file.writtenAt, WidgetPrefs.load().billDays == prefs.billDays else { return }
             file.snapshot = snapshot
             file.format = format(snapshot)
             write(file)
@@ -262,7 +284,8 @@ enum WeeklyNote {
 }
 
 /// A shopping run: what's left in a category on the Lock Screen and in the Dynamic Island while
-/// you shop, kept up to date as purchases are recorded, and ended after two hours.
+/// you shop, kept up to date as purchases are recorded and as Settings › Widgets' privacy
+/// switches change, and ended after two hours.
 @MainActor
 enum ShoppingRuns {
     static var supported: Bool { ActivityAuthorizationInfo().areActivitiesEnabled }
@@ -271,6 +294,7 @@ enum ShoppingRuns {
         guard supported, let budget = store.budget, let category = budget.row("categories", id: categoryId) else { return }
         for activity in Activity<ShoppingRunAttributes>.activities { Task { await activity.end(nil, dismissalPolicy: .immediate) } }
         let name = category.text("name")
+        let owner = store.pageOwner
         if store.month == Dates.currentMonth {
             guard let state = state(categoryId, store) else { return }
             request(categoryId, name, state, store)
@@ -279,17 +303,18 @@ enum ShoppingRuns {
         // A run is about what's left to spend now. With another month on screen the store's
         // figures are that month's, so today's are asked of the engine, as the widgets' are.
         Task {
-            guard let reply = try? await store.query("widgetSnapshot", ["today": .string(Dates.today)]),
+            guard let reply = try? await store.query("widgetSnapshot", WidgetSync.ask()),
                   let snapshot = await Task.detached(priority: .userInitiated, operation: {
                       try? JSONDecoder().decode(WidgetSnapshot.self, from: reply.data())
                   }).value,
+                  store.pageOwner == owner,
                   let shown = state(categoryId, store, snapshot) else { return }
             request(categoryId, name, shown, store)
         }
     }
 
     private static func request(_ categoryId: String, _ name: String, _ state: ShoppingRunAttributes.ContentState, _ store: BudgetStore) {
-        let attributes = ShoppingRunAttributes(categoryId: categoryId, categoryName: name, language: AppLanguage.code, startedAt: Date())
+        let attributes = ShoppingRunAttributes(categoryId: categoryId, categoryName: name, language: AppLanguage.code, startedAt: Date(), budgetKey: store.budgetKey)
         do {
             _ = try Activity.request(attributes: attributes, content: ActivityContent(state: state, staleDate: Date().addingTimeInterval(ShoppingRunAttributes.length)))
         } catch {
@@ -301,7 +326,8 @@ enum ShoppingRuns {
     /// They're the store's own while it shows this month, and otherwise `snapshot`'s, the
     /// engine's `widgetSnapshot` for today. With neither there's nothing to show, and a run
     /// keeps what it has: never another month's figures.
-    static func state(_ categoryId: String, _ store: BudgetStore, _ snapshot: WidgetSnapshot? = nil) -> ShoppingRunAttributes.ContentState? {
+    static func state(_ categoryId: String, _ store: BudgetStore, _ snapshot: WidgetSnapshot? = nil,
+                      prefs: WidgetPrefs = .load()) -> ShoppingRunAttributes.ContentState? {
         let figures: (available: Int64, assigned: Int64, activity: Int64)
         if store.month == Dates.currentMonth {
             guard let summary = store.summary?.rows("categories").first(where: { $0.text("id") == categoryId }) else { return nil }
@@ -310,25 +336,62 @@ enum ShoppingRuns {
             guard let snapshot, snapshot.month == Dates.currentMonth, let category = snapshot.category(categoryId) else { return nil }
             figures = (category.available, category.assigned, category.activity)
         }
-        let available = figures.available
-        let spent = max(0, -figures.activity)
-        let had = spent + max(0, available)
-        return .init(left: money(available, store.currency), assigned: money(figures.assigned, store.currency),
-                     spent: available < 0 ? 1 : had > 0 ? Double(spent) / Double(had) : 0, over: available < 0)
+        return content(available: figures.available, assigned: figures.assigned, activity: figures.activity, currency: store.currency, prefs: prefs)
     }
 
-    /// Brings every run up to date with the budget, and ends the ones that have run their time.
-    /// `snapshot` is this month's figures as the engine has just given them for the widgets,
-    /// which a run follows while another month is on screen.
+    /// A run's state from a category's figures, under Settings › Widgets' privacy switches, as the
+    /// widgets follow them:
+    /// - "Show colours without amounts" leaves both figures out: the run says how the category
+    ///   stands, beside its bar and colour, and the system never holds a figure.
+    /// - "Hide amounts while locked" marks them privacy-sensitive: the system hides them on the
+    ///   Lock Screen and in StandBy, and they come back by themselves once the device is unlocked.
+    ///
+    /// The app's own Hide amounts doesn't change a run, as it doesn't change the widgets: its
+    /// figures are exact.
+    static func content(available: Int64, assigned: Int64, activity: Int64, currency: String,
+                        prefs: WidgetPrefs) -> ShoppingRunAttributes.ContentState {
+        let spent = max(0, -activity)
+        let had = spent + max(0, available)
+        let standing: ShoppingRunAttributes.ContentState.Standing = available < 0 ? .over : available > 0 ? .left : spent > 0 ? .spent : .empty
+        let figures = !prefs.noAmounts
+        return .init(left: figures ? exactMoney(available, currency) : nil, assigned: figures ? exactMoney(assigned, currency) : nil,
+                     spent: available < 0 ? 1 : had > 0 ? Double(spent) / Double(had) : 0, over: available < 0,
+                     hideLocked: prefs.hideWhileLocked, standing: standing)
+    }
+
+    /// Brings every run up to date with the budget and the privacy switches, and ends the ones
+    /// that have run their time. `snapshot` is this month's figures as the engine has just given
+    /// them for the widgets, which a run follows while another month is on screen.
     static func update(_ store: BudgetStore, _ snapshot: WidgetSnapshot? = nil) {
+        let prefs = WidgetPrefs.load()
         for activity in Activity<ShoppingRunAttributes>.activities {
             let started = activity.attributes.startedAt
-            if Date().timeIntervalSince(started) > ShoppingRunAttributes.length {
+            let shown = activity.content.state
+            if activity.attributes.budgetKey == nil || activity.attributes.budgetKey != store.budgetKey ||
+                store.budget?.row("categories", id: activity.attributes.categoryId) == nil ||
+                Date().timeIntervalSince(started) > ShoppingRunAttributes.length {
                 Task { await activity.end(nil, dismissalPolicy: .immediate) }
-            } else if let state = state(activity.attributes.categoryId, store, snapshot), state != activity.content.state {
-                Task { await activity.update(ActivityContent(state: state, staleDate: started.addingTimeInterval(ShoppingRunAttributes.length))) }
+            } else {
+                let next = state(activity.attributes.categoryId, store, snapshot, prefs: prefs) ?? following(prefs, shown)
+                if next != shown {
+                    Task { await activity.update(ActivityContent(state: next, staleDate: started.addingTimeInterval(ShoppingRunAttributes.length))) }
+                }
             }
         }
+    }
+
+    /// What a run shows under the switches as they are now, when there are no figures this month to
+    /// make its state again from (another month on screen, and the engine not asked yet). Either
+    /// switch takes effect at once, except that figures "Show colours without amounts" took away
+    /// come back only with the next figures.
+    static func following(_ prefs: WidgetPrefs, _ state: ShoppingRunAttributes.ContentState) -> ShoppingRunAttributes.ContentState {
+        var state = state
+        state.hideLocked = prefs.hideWhileLocked
+        if prefs.noAmounts {
+            state.left = nil
+            state.assigned = nil
+        }
+        return state
     }
 
     static func end() {

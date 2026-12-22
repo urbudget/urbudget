@@ -380,9 +380,17 @@ final class AssistantController {
 
     // MARK: Service calls
 
-    private func call(_ method: String, _ params: JSON = [:], changesBudget: Bool = false) async throws -> JSON {
+    /// Saves the notes, or applies or undoes a card's change, as an edit (`BudgetStore.edit`): its
+    /// reply patches the budget. One that needs the person's approval (a protected reconciled
+    /// entry) is reviewed first and, approved, made again with its key. Nil when declined.
+    private func edit(_ method: String, _ params: JSON) async throws -> JSON? {
         guard let store else { throw AppError(String(localized: "Budget services are still starting. Try again.")) }
-        return try await store.service(method, params, changesBudget: changesBudget)
+        do { return try await store.edit(method, params) } catch is ReviewDeclined { return nil }
+    }
+
+    private func call(_ method: String, _ params: JSON = [:]) async throws -> JSON {
+        guard let store else { throw AppError(String(localized: "Budget services are still starting. Try again.")) }
+        return try await store.service(method, params)
     }
 
     /// Runs `work` once at a time per label, showing its error as Android's operation does: in
@@ -407,7 +415,7 @@ final class AssistantController {
     func dismissQuiet() { quiet.dismiss() }
 
     private static func message(_ error: Error) -> String {
-        let text = BudgetStore.readable(error)
+        let text = error.localizedDescription
         return text.isEmpty ? String(localized: "The assistant could not complete that action.") : text
     }
 
@@ -990,7 +998,7 @@ final class AssistantController {
         Task { @MainActor in
             defer { busy.remove("notes") }
             do {
-                _ = try await call("assistant_notes_commit", ["notes": JSON(notes)], changesBudget: true)
+                _ = try await edit("assistant_notes_commit", ["notes": JSON(notes)])
                 done(nil)
             } catch {
                 done(Self.message(error))
@@ -1224,7 +1232,12 @@ final class AssistantController {
             try await settleChoices(proposal)
             let outcome: JSON
             do {
-                outcome = try await call("assistant_apply_commit", proposalParams(id, proposal), changesBudget: true)
+                guard let reviewed = try await edit("assistant_apply_commit", proposalParams(id, proposal)) else {
+                    // Declined at its review: nothing was saved, and the card stays to apply later.
+                    if threadId == id { try await loadThread(id) }
+                    return
+                }
+                outcome = reviewed
             } catch {
                 // Where the card stands is read again before the error shows.
                 if threadId == id { try? await loadThread(id) }
@@ -1246,12 +1259,13 @@ final class AssistantController {
 
     /// Takes an applied proposal's change back. The service allows it only while that change is
     /// still the budget's latest, and says so when it isn't; the budget's revision goes with the
-    /// call as `expectedToken` (`BudgetStore.service`).
+    /// call as `expectedToken` (`BudgetStore.edit`).
     func undo(_ proposal: String) {
         card(proposal, "undo") { [self] in
             let id = threadId
             do {
-                let outcome = try await call("assistant_undo_commit", proposalParams(id, proposal), changesBudget: true)
+                // Declined at its review (a protected reconciled entry): the change and the card stay.
+                guard let outcome = try await edit("assistant_undo_commit", proposalParams(id, proposal)) else { return }
                 if threadId == id { withAnimation(.snappy) { place(outcome["proposal"]) } }
             } catch {
                 // Whether it can still be undone is read again before the error shows.

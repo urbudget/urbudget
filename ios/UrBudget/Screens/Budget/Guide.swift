@@ -68,10 +68,10 @@ enum Guide {
 
     /// A sentence from the engine with its amounts and months filled in: `{amount}`, `{amount2}` and
     /// `{amount3}` as money in the budget's format, in bold, and `{month}` and `{month2}` as month
-    /// names. A `{month}` with no months is `shown`, the month on screen (a tip's). A placeholder
-    /// with nothing to fill it is left as it is.
-    static func phrase(_ text: String, amounts: [Int64], months: [String], shown: String? = nil,
-                       money: (Int64) -> String, monthName: (String) -> String) -> AttributedString {
+    /// names, and `{date}` and `{date2}` as `dateName` writes days. A `{month}` with no months is
+    /// `shown`, the month on screen (a tip's). A placeholder with nothing to fill it is left as it is.
+    static func phrase(_ text: String, amounts: [Int64], months: [String], shown: String? = nil, dates: [String] = [],
+                       money: (Int64) -> String, monthName: (String) -> String, dateName: (String) -> String = { $0 }) -> AttributedString {
         var out = AttributedString()
         var rest = Substring(text)
         while let open = rest.firstIndex(of: "{") {
@@ -82,6 +82,7 @@ enum Guide {
             rest = rest[rest.index(after: close)...]
             let amountAt = ["amount": 0, "amount2": 1, "amount3": 2][name]
             let monthAt = ["month": 0, "month2": 1][name]
+            let dateAt = ["date": 0, "date2": 1][name]
             if let index = amountAt, amounts.indices.contains(index) {
                 var figure = AttributedString(AppLanguage.leftToRight(money(amounts[index])))
                 figure.inlinePresentationIntent = .stronglyEmphasized
@@ -90,6 +91,8 @@ enum Guide {
                 out += AttributedString(monthName(months[index]))
             } else if monthAt == 0, months.isEmpty, let shown {
                 out += AttributedString(monthName(shown))
+            } else if let index = dateAt, dates.indices.contains(index) {
+                out += AttributedString(dateName(dates[index]))
             } else {
                 out += AttributedString(token)
             }
@@ -177,29 +180,6 @@ enum Guide {
     }
     private static let learnCache = GuideKept<GuideLearn?>(nil)
 
-    /// What a page's help lists, by the engine's ids: its lessons, and the words on it. Ids this
-    /// app's Learn doesn't have are left out where they're shown.
-    static func pageLessons(_ page: String) -> [String] {
-        switch page {
-        case "budget": return ["minute", "numbers", "unassigned", "overspend", "bills", "targets", "weekly"]
-        case "transactions": return ["adding", "importing", "income", "future", "repeating"]
-        case "accounts": return ["accounts", "tracking", "reconcile", "cardDebt", "starting", "loans"]
-        case "reports": return ["reports", "ahead"]
-        default: return []
-        }
-    }
-
-    static func pageTerms(_ page: String) -> [String] {
-        switch page {
-        case "budget": return ["unassigned", "assigned", "activity", "available", "carried", "overspent", "overspentCard", "payment",
-                               "target", "needed", "underfunded", "quickAssign", "hidden"]
-        case "transactions": return ["payee", "memo", "transfer", "income", "refund", "split", "cleared", "scheduled", "needsCategory"]
-        case "accounts": return ["budgetAccount", "trackingAccount", "transfer", "cleared", "reconciled", "adjustment"]
-        case "reports": return ["cashAge", "income", "trackingAccount"]
-        default: return []
-        }
-    }
-
     /// The pages with a tour, in the tabs' order, as Learn lists them: each row goes to its tab,
     /// which starts the tour.
     static var tourPages: [(page: String, title: String, symbol: String)] {
@@ -259,17 +239,6 @@ enum Guide {
         var all = ticks
         for id in seen(kept) where !all.contains(id) { all.append(id) }
         return ["today": .string(today), "ticks": JSON(all)]
-    }
-
-    /// Whether money went from one category to another (the first month's "The plan bent"), read
-    /// from the budget's own log of moves: one that took from a category and gave to another,
-    /// however it was made (Move money from a pill, a category, a tip's or the check-in's Cover,
-    /// or the assistant), and on whichever device.
-    static func movedBetweenCategories(_ budget: JSON) -> Bool {
-        budget.rows("moneyMoves").contains { row in
-            let changes = row.rows("changes").map { $0.long("amount") }
-            return row.text("kind") == "move" && changes.contains { $0 < 0 } && changes.contains { $0 > 0 }
-        }
     }
 
     /// The one guide card at the top of Budget: in practice, its task bar alone; otherwise a tip
@@ -345,12 +314,15 @@ enum Guide {
     /// The target form's stops, as it lays them out: the amount at the top, then the four kinds;
     /// how often it repeats for Set aside and Refill up to; and a due date where one shows (a
     /// repeat that isn't every month, a weekly target's day, Reach a balance by a date's date).
-    static func targetStops(behaviour: String, cadence: Int, interval: Int) -> [String] {
+    static func targetStops(behaviour: String, cadence: Int, interval: Int, changes: Bool = false) -> [String] {
         let need = behaviour == "set" || behaviour == "refill"
         var stops = ["amount", "behavior"]
         if need { stops.append("repeat") }
         // Every repeating target has a due day or date (a monthly one, its day of the month).
         if need || behaviour == "TBD" { stops.append("due") }
+        // A target that can change from a later month: its "Change from a later month…", under
+        // the fields (Request 59).
+        if changes { stops.append("changes") }
         return stops
     }
 
@@ -450,20 +422,30 @@ struct GuideTip: Equatable {
     var amount: Int64? { amounts.first }
 }
 
-/// A sentence with amounts and months for the app to fill in (guide.rs `Phrase`).
+/// A sentence with amounts, months and days for the app to fill in (guide.rs `Phrase`).
 struct GuidePhrase: Equatable {
     var text: String
     var amounts: [Int64] = []
     var months: [String] = []
+    var dates: [String] = []
 
-    init(text: String, amounts: [Int64] = [], months: [String] = []) {
+    init(text: String, amounts: [Int64] = [], months: [String] = [], dates: [String] = []) {
         self.text = text
         self.amounts = amounts
         self.months = months
+        self.dates = dates
     }
 
     init(_ json: JSON) {
-        self.init(text: json.text("text"), amounts: json["amounts"].array.map(\.int), months: json["months"].array.map(\.string))
+        self.init(text: json.text("text"), amounts: json["amounts"].array.map(\.int), months: json["months"].array.map(\.string),
+                  dates: json["dates"].array.map(\.string))
+    }
+
+    /// The sentence as plain text, its figures in `currency` and its months as month labels;
+    /// `dateName` writes its days.
+    func plain(currency: String, dateName: (String) -> String) -> String {
+        String(Guide.phrase(text, amounts: amounts, months: months, dates: dates, money: { money($0, currency) },
+                            monthName: Dates.monthLabel, dateName: dateName).characters)
     }
 }
 
@@ -519,6 +501,9 @@ struct GuideLearn {
     /// The forms' tours, the same way, by form ("transaction", "account", "target").
     var forms: [String: (title: String, stops: [(id: String, text: String)])]
     var tasks: [GuideTaskWords]
+    /// What each page's help lists, by page (`pageHelp`): its lessons, and the words on it, by
+    /// the ids of this platform's lessons and glossary.
+    var pageHelp: [String: (lessons: [String], terms: [String])]
 
     init(_ reply: JSON) {
         tracks = reply.rows("tracks").map { track in
@@ -548,6 +533,11 @@ struct GuideLearn {
         }
         self.forms = forms
         tasks = reply.rows("tasks").map { GuideTaskWords(id: $0.text("id"), title: $0.text("title"), hint: $0.text("hint"), done: $0.text("done")) }
+        var pageHelp: [String: (lessons: [String], terms: [String])] = [:]
+        for help in reply.rows("pageHelp") {
+            pageHelp[help.text("page")] = (help["lessons"].array.map(\.string), help["terms"].array.map(\.string))
+        }
+        self.pageHelp = pageHelp
     }
 
     func lesson(_ id: String) -> GuideLessonInfo? {

@@ -31,21 +31,34 @@ enum UsualPurchases {
     /// Adds the purchase, dated today and uncleared, and tells the widget, which offers Undo. When
     /// it can't be saved (no budget open, its account or category gone), nothing is added and the
     /// widget offers the editor filled in instead.
-    static func add(payee: String, amount: Int64, account: String, category: String, store: BudgetStore = .live) async {
+    ///
+    /// `subcategory` is the one the widget showed. It's saved only while the payee's own rule or
+    /// saved default still gives exactly it under `category` (plan 3.6); changed, archived or gone
+    /// since, the purchase is saved under the category alone, never under another subcategory.
+    static func add(payee: String, amount: Int64, account: String, category: String, subcategory: String? = nil,
+                    budgetKey: String? = nil, store supplied: BudgetStore? = nil) async {
+        let store = supplied ?? .live
         await inTurn {
-            if let last = WidgetPrefs.load().added, last.failed != true, Date().timeIntervalSince1970 - last.at < again,
+            if let last = WidgetPrefs.load().added, last.budgetKey == (budgetKey ?? store.budgetKey), last.failed != true, Date().timeIntervalSince1970 - last.at < again,
                last.payee == payee, last.amount == amount, last.accountId == account, last.categoryId == category { return }
             var added = UsualAdded(id: UUID().uuidString.lowercased(), payee: payee, amount: amount, at: 0, accountId: account, categoryId: category)
             do {
                 try await open(store)
+                guard (budgetKey ?? store.budgetKey) == store.budgetKey else { return }
+                added.budgetKey = store.budgetKey
                 guard amount > 0, let budget = store.budget, let found = budget.row("accounts", id: account), !found.flag("archived"),
-                      budget.row("categories", id: category) != nil else {
+                      let target = budget.row("categories", id: category), !target.flag("archived"), !target.flag("hidden") else {
                     throw AppError(String(localized: "Create or import a budget first."))
+                }
+                var line: JSON = ["categoryId": .string(category), "unassigned": false, "amount": .int(-amount)]
+                if let child = await child(subcategory, payee: payee, account: account, category: category, store: store) {
+                    line["subcategoryId"] = .string(child)
                 }
                 let record: JSON = ["id": .string(added.id), "date": .string(Dates.today), "accountId": .string(account),
                                     "payee": .string(payee), "memo": "", "amount": .int(-amount), "status": "uncleared",
                                     "approved": true, "flag": .null, "transferAccountId": .null, "transferStatus": .null,
-                                    "splits": .array([["categoryId": .string(category), "unassigned": false, "amount": .int(-amount)]])]
+                                    "splits": .array([line])]
+                guard added.budgetKey == store.budgetKey else { return }
                 try await store.saveTransaction(record)
             } catch {
                 added.failed = true
@@ -57,14 +70,25 @@ enum UsualPurchases {
         }
     }
 
+    /// The subcategory to save: `intended` while the engine says the payee's configured pair still
+    /// gives it (`widgetUsualChild`), else none. A read that fails saves none too.
+    static func child(_ intended: String?, payee: String, account: String, category: String, store: BudgetStore) async -> String? {
+        guard let intended, !intended.isEmpty else { return nil }
+        let asked: JSON = ["payee": .string(payee), "categoryId": .string(category), "accountId": .string(account),
+                           "subcategoryId": .string(intended)]
+        let held = (try? await store.query("widgetUsualChild", asked))?["subcategoryId"].string ?? ""
+        return held == intended ? held : nil
+    }
+
     /// Removes the transaction a usual just added. If it can't, the widget goes on saying it was
     /// added, since it still is.
-    static func undo(id: String, store: BudgetStore = .live) async {
+    static func undo(id: String, budgetKey: String? = nil, store supplied: BudgetStore? = nil) async {
+        let store = supplied ?? .live
         await inTurn {
             do {
                 try await open(store)
-                guard store.budget != nil else { return }
-                try await store.removing("transactions", id: id)
+                guard store.budget != nil, (budgetKey ?? store.budgetKey) == store.budgetKey else { return }
+                try await store.committingWorkflow(["type": "bulk", "operation": "delete", "ids": [.string(id)]])
                 WidgetGroup.defaults.removeObject(forKey: WidgetPrefs.Key.added)
             } catch {
                 return

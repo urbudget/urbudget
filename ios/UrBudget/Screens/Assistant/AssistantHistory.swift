@@ -145,7 +145,7 @@ struct AssistantContextPicker: View {
                                     Text(row.detail).font(.footnote).foregroundStyle(Color.secondary).lineLimit(1)
                                 }
                                 Spacer(minLength: 8)
-                                Text(row.amount).monospacedDigit().foregroundStyle(Color.primary)
+                                Text(amounts: row.amount).monospacedDigit().foregroundStyle(Color.primary)
                             }
                         }
                         .disabled(!on && selected.count >= Self.limit)
@@ -194,8 +194,10 @@ struct AssistantContextRow: Identifiable, Sendable {
                 let payee = transaction.text("payee").isEmpty ? String(localized: "No payee") : transaction.text("payee")
                 let amount = money(transaction.long("amount"), currency)
                 let detail = [Money.date(transaction.text("date")), account, transaction.text("memo")].filter { !$0.isEmpty }.joined(separator: " · ")
+                // Searched by its real figure, as the register is: the mask while amounts are hidden matches nothing.
+                let exact = exactMoney(transaction.long("amount"), currency)
                 return AssistantContextRow(id: transaction.text("id"), payee: payee, detail: detail, amount: amount,
-                                           search: [payee, account, transaction.text("memo"), amount, transaction.text("date")].joined(separator: " ").lowercased())
+                                           search: [payee, account, transaction.text("memo"), exact, transaction.text("date")].joined(separator: " ").lowercased())
             }
     }
 }

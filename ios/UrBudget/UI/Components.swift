@@ -40,7 +40,7 @@ struct AvailablePill: View {
         let colors = StatusColors(status)
         HStack(spacing: 4) {
             mark.font(.system(size: 13, weight: .semibold)).accessibilityHidden(true)
-            Text(text).font(.sized(size, weight: .bold)).monospacedDigit().lineLimit(1)
+            Text(amounts: text).font(.sized(size, weight: .bold)).monospacedDigit().lineLimit(1)
         }
         .foregroundStyle(colors.content)
         .padding(.horizontal, 10)
@@ -115,7 +115,7 @@ struct TagChip: View {
     var positive = false
 
     var body: some View {
-        Text(text)
+        Text(amounts: text)
             .font(.subheadline.weight(.semibold))
             .lineLimit(1)
             .foregroundStyle(attention ? Color.urOnAttention : positive ? Color.urPositive : .primary)
@@ -135,6 +135,7 @@ struct Notice: View {
     /// A second, quieter action before the main one.
     var secondary: Secondary?
     var onAction: (() -> Void)?
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     struct Secondary {
         var label: String
@@ -156,13 +157,13 @@ struct Notice: View {
     private static let besideLength = 16
 
     var body: some View {
-        // What it says and its main action on one line; a long action, and a second action, have
-        // lines under them, so the words keep their room on a narrow screen.
-        let below = (action?.count ?? 0) > Self.besideLength
+        // What it says and its main action on one line; a long action, any action at accessibility
+        // sizes, and a second action, have lines under them, so the words keep their room.
+        let below = (action?.count ?? 0) > Self.besideLength || typeSize.isAccessibilitySize
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: below ? .top : .center, spacing: 10) {
                 Image(systemName: icon).foregroundStyle(ink).font(.body.weight(.semibold))
-                Text(text).font(.subheadline.weight(secondary == nil ? .regular : .semibold)).foregroundStyle(Color.primary)
+                Text(amounts: text).font(.subheadline.weight(secondary == nil ? .regular : .semibold)).foregroundStyle(Color.primary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if !below, let action, let onAction {
                     Button(action, action: onAction).font(.subheadline.weight(.bold)).foregroundStyle(ink).buttonStyle(.borderless)
@@ -210,7 +211,7 @@ struct Figure: View {
     var body: some View {
         VStack(alignment: alignment, spacing: 2) {
             Text(label).font(.footnote).foregroundStyle(Color.secondary)
-            Text(value).figure(17, weight: .semibold).foregroundStyle(color).lineLimit(1).minimumScaleFactor(0.7)
+            Text(amounts: value).figure(17, weight: .semibold).foregroundStyle(color).lineLimit(1).minimumScaleFactor(0.7)
         }
     }
 }
@@ -221,16 +222,33 @@ struct ValueRow: View {
     var value: String
     var subtitle: String?
     var color: Color = .primary
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                if let subtitle { Text(subtitle).font(.footnote).foregroundStyle(Color.secondary) }
+        let names = VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+            if let subtitle { Text(amounts: subtitle).font(.footnote).foregroundStyle(Color.secondary) }
+        }
+        // At accessibility sizes the figure goes under the title, as the budget rows stack, so the
+        // title keeps the row's width and isn't broken mid-word ("Fr/o/m Ju/ly").
+        if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 4) {
+                names
+                if !value.isEmpty {
+                    HStack {
+                        Spacer(minLength: 0)
+                        Text(amounts: value).monospacedDigit().foregroundStyle(color)
+                            .multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
             }
-            Spacer(minLength: 12)
-            // A figure is never broken over two lines; its title gives way.
-            Text(value).monospacedDigit().foregroundStyle(color).lineLimit(1).layoutPriority(1)
+        } else {
+            HStack {
+                names
+                Spacer(minLength: 12)
+                // A figure is never broken over two lines; its title gives way.
+                Text(amounts: value).monospacedDigit().foregroundStyle(color).lineLimit(1).layoutPriority(1)
+            }
         }
     }
 }
@@ -261,6 +279,8 @@ struct AmountField: View {
     var title: String
     @Binding var text: String
     var labeled = true
+    /// What the empty field shows: "0.00" in the budget's format unless given.
+    var prompt: String? = nil
 
     var body: some View {
         if labeled {
@@ -273,16 +293,23 @@ struct AmountField: View {
                     .accessibilityHidden(true)
                 Spacer(minLength: 0)
                 // Room for the amount, at least a few digits' worth; the label keeps the rest of the row.
-                TextField(title, text: $text, prompt: Text(Money.editable(0)))
+                // Hidden amounts (AmountPrivacy): a figure it opens with shows as the mask until tapped.
+                TextField(title, text: $text, prompt: Text(prompt ?? Money.editable(0)))
                     .decimalKeyboard().monospacedDigit().multilineTextAlignment(Self.endAlignment)
+                    .privateAmount(text, title: title, alignment: Self.edge(Self.endAlignment))
                     .amountDirection()
                     .frame(minWidth: 96, maxWidth: 150)
             }
         } else {
+            // Split lines draw it in a box (`.filled`), which it keeps while masked.
             TextField(title, text: $text).decimalKeyboard().monospacedDigit()
-                .multilineTextAlignment(Self.startAlignment).amountDirection()
+                .multilineTextAlignment(Self.startAlignment)
+                .privateAmount(text, title: title, alignment: Self.edge(Self.startAlignment), bordered: true)
+                .amountDirection()
         }
     }
+
+    private static func edge(_ alignment: TextAlignment) -> Alignment { alignment == .leading ? .leading : .trailing }
 
     // A typed amount reads left to right in every language ("-12.50", never "12.50-"), so in Arabic
     // the field is laid out left to right and its alignment swapped to stay at the row's end or start.
@@ -290,26 +317,69 @@ struct AmountField: View {
     private static var startAlignment: TextAlignment { AppLanguage.isRightToLeft ? .trailing : .leading }
 }
 
+/// A split line's amount and memo: a box in the fields' colour, a step in from the card
+/// (`insetBackground`: grey on white in light, navy on navy in dark, as Android's fields).
+/// `.roundedBorder` drew iOS's own black in dark, a hole in the form's navy card.
+struct FilledFieldStyle: TextFieldStyle {
+    /// Where the text sits inside the box, which a masked amount's mask matches (`privateAmount`).
+    static let inset: CGFloat = 7
+
+    func _body(configuration: TextField<Self._Label>) -> some View {
+        configuration
+            .padding(.horizontal, Self.inset)
+            .padding(.vertical, 7)
+            .background(Color.insetBackground, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+}
+
+extension TextFieldStyle where Self == FilledFieldStyle {
+    static var filled: FilledFieldStyle { FilledFieldStyle() }
+}
+
 extension View {
     /// Amounts and sums are typed left to right, also in right-to-left languages.
     func amountDirection() -> some View { environment(\.layoutDirection, .leftToRight) }
 }
 
-/// A month as a form row that opens the month grid.
+/// A month as a form row (Request 65): written as the budget writes dates (`Money.month`:
+/// "01/2027", "2027-01" or "Jan 2027") in a pill, as a day's field is (`DayField`). A tap anywhere
+/// on it opens the month grid on its month, offering only the months `limits` allows. Its own
+/// button style keeps the tap to the row: a list makes a whole row of the default style's one, so
+/// a rate typed beside it opened the grid.
 struct MonthRow: View {
     var title: String
     @Binding var month: String
+    var limits = MonthLimits()
     @State private var picking = false
 
     var body: some View {
         Button { picking = true } label: {
-            HStack {
-                Text(title).foregroundStyle(Color.primary)
-                Spacer()
-                Text(Dates.monthLabel(month)).foregroundStyle(Color.secondary)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    Text(title).foregroundStyle(Color.primary)
+                    Spacer(minLength: 8)
+                    pill
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(title).foregroundStyle(Color.primary)
+                    pill
+                }
             }
+            .contentShape(Rectangle())
         }
-        .sheet(isPresented: $picking) { MonthPickerSheet(month: month) { month = $0; picking = false } }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(title))
+        .accessibilityValue(Text(Dates.isMonth(month) ? Dates.monthLabel(month) : ""))
+        .sheet(isPresented: $picking) { MonthPickerSheet(month: month, limits: limits) { month = $0; picking = false } }
+    }
+
+    private var pill: some View {
+        Text(Money.month(month))
+            .monospacedDigit()
+            .foregroundStyle(picking ? Color.urAccent : Color.primary)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 6)
+            .background(Color(.tertiarySystemFill), in: Capsule())
     }
 }
 
@@ -317,9 +387,11 @@ struct MonthRow: View {
 struct DayPicker: View {
     var title: String
     @Binding var iso: String
+    /// The first day that can be chosen, if any.
+    var earliest: String? = nil
 
     var body: some View {
-        DayField(iso: $iso) { Text(title) }
+        DayField(iso: $iso, earliest: earliest) { Text(title) }
     }
 }
 
@@ -336,10 +408,17 @@ struct DayField<Title: View>: View {
 
     var body: some View {
         LabeledContent {
-            Button { open = true } label: {
-                Text(Money.date(iso))
+            Button {
+                // An empty day takes the one its calendar opens on and shows chosen (today, or the
+                // nearest day allowed): a tap on the day already chosen changes nothing, so today
+                // could never be picked otherwise. Another day is a tap away, as it always was.
+                if iso.isEmpty { iso = Dates.pickerStart(iso, earliest: earliest, latest: latest) }
+                open = true
+            } label: {
+                // A day not chosen yet says so, where the pill would be blank.
+                Text(iso.isEmpty ? String(localized: "Choose") : Money.date(iso))
                     .monospacedDigit()
-                    .foregroundStyle(open ? Color.urAccent : Color.primary)
+                    .foregroundStyle(open ? Color.urAccent : iso.isEmpty ? Color.secondary : Color.primary)
                     .padding(.horizontal, 11)
                     .padding(.vertical, 6)
                     .background(Color(.tertiarySystemFill), in: Capsule())
@@ -354,8 +433,11 @@ struct DayField<Title: View>: View {
     private var calendar: some View {
         let lower = earliest.map(Dates.pickerDate) ?? .distantPast
         let upper = latest.map(Dates.pickerDate) ?? .distantFuture
-        // Choosing a day is the answer: the calendar closes, as the system's does on a phone.
-        return DatePicker(selection: Binding(get: { Dates.pickerDate(iso) }, set: { iso = Dates.fromPicker($0); open = false }),
+        // Choosing a day is the answer: the calendar closes, as the system's does on a phone. A day
+        // is shown at its local midnight (`pickerStart`), as a tap gives one, never the moment the
+        // calendar opened.
+        let start = Dates.pickerStart(iso, earliest: earliest, latest: latest)
+        return DatePicker(selection: Binding(get: { Dates.pickerDate(start) }, set: { iso = Dates.fromPicker($0); open = false }),
                           in: lower...upper, displayedComponents: .date) { EmptyView() }
             .datePickerStyle(.graphical)
             .labelsHidden()
@@ -371,7 +453,7 @@ func attempt(_ message: Binding<String?>, _ action: () throws -> Void) {
         try action()
         message.wrappedValue = nil
     } catch {
-        message.wrappedValue = BudgetStore.readable(error)
+        message.wrappedValue = error.localizedDescription
     }
 }
 
@@ -385,7 +467,7 @@ func attempt(_ message: Binding<String?>, _ action: () throws -> Void) {
         do {
             try await action()
         } catch {
-            message.wrappedValue = BudgetStore.readable(error)
+            message.wrappedValue = error.localizedDescription
         }
         saving.wrappedValue = false
     }

@@ -6,6 +6,85 @@ import XCTest
 /// (docs/plans/2026-11-24-sync-device-approval.md): the status fields, which rows the screen
 /// shows, a recovery code to show, where a shown device code stands, and the QR code's squares.
 final class SyncKeyTests: XCTestCase {
+    @MainActor func testAutomaticSyncRespectsBatchingAndShowsQueuedRetriesWithoutAReview() async throws {
+        let store = BudgetStore()
+        let coordinator = SyncCoordinator()
+        coordinator.attach(store)
+        let defaults = UserDefaults.standard
+        let previous = defaults.object(forKey: SyncCoordinator.automaticKey)
+        let answering = NativeCore.answering
+        defer {
+            NativeCore.answering = answering
+            defaults.set(previous, forKey: SyncCoordinator.automaticKey)
+        }
+        defaults.set(true, forKey: SyncCoordinator.automaticKey)
+        let report = try JSON.parse(#"{"state":"waiting","budgets":[{"id":"a","state":"queued","message":"Saved changes will retry."}]}"#)
+        let account: JSON = ["email":"qa@example.test", "sync":["enabled":true, "protocol":2, "unlocked":true, "last":report]]
+        let attempted = expectation(description: "An automatic pass reaches the engine")
+        NativeCore.answering = { @Sendable method, params in
+            switch method {
+            case "cloud_status": return account
+            case "library_snapshot": return ["entries":[]]
+            case "sync_now":
+                XCTAssertEqual(params["automatic"], .bool(true))
+                attempted.fulfill()
+                return report
+            default: return nil
+            }
+        }
+        await coordinator.syncAutomatically()
+        await fulfillment(of: [attempted], timeout: 2)
+        XCTAssertEqual(coordinator.standing, .waiting)
+        XCTAssertFalse(coordinator.needsYou)
+        XCTAssertEqual(SyncBudgets.waitingForPerson(coordinator.lastReport), 0)
+        XCTAssertTrue(SyncBudgets.needing(coordinator.lastReport).isEmpty)
+    }
+
+    /// An account still on protocol 1 syncs nothing (sync.rs `held_back`), but its passes still
+    /// run (one after a move made on another device syncs): this one says to move, which the
+    /// status line says and the move row offers.
+    @MainActor func testAnAccountOnProtocol1IsToldToMove() async throws {
+        let store = BudgetStore()
+        let coordinator = SyncCoordinator()
+        coordinator.attach(store)
+        let defaults = UserDefaults.standard
+        let previous = defaults.object(forKey: SyncCoordinator.automaticKey)
+        let answering = NativeCore.answering
+        defer {
+            NativeCore.answering = answering
+            defaults.set(previous, forKey: SyncCoordinator.automaticKey)
+        }
+        defaults.set(true, forKey: SyncCoordinator.automaticKey)
+        let move = "Move to the new sync in Sync settings to keep syncing. Your budgets are saved on this device."
+        let report: JSON = ["state": "attention", "message": .string(move), "budgets": []]
+        let account: JSON = ["email": "qa@example.test", "sync": ["protocol": 1, "unlocked": true, "upgradeAvailable": true, "last": report]]
+        let attempted = expectation(description: "A pass for an account on protocol 1 reaches the engine")
+        NativeCore.answering = { @Sendable method, _ in
+            switch method {
+            case "cloud_status": return account
+            case "library_snapshot": return ["entries": []]
+            case "sync_now":
+                attempted.fulfill()
+                return report
+            default: return nil
+            }
+        }
+        await coordinator.syncAutomatically()
+        await fulfillment(of: [attempted], timeout: 2)
+        XCTAssertEqual(coordinator.standing, .attention)
+        XCTAssertTrue(coordinator.needsYou)
+        XCTAssertEqual(SyncLine.line(syncing: false, pending: false, report: coordinator.lastReport), .failed(move))
+        XCTAssertTrue(SyncMove.offered(try XCTUnwrap(coordinator.status)))
+    }
+
+    func testFundingNotesStayVisibleWithoutAskingForAttention() throws {
+        let report = try JSON.parse(#"{"state":"ok","budgets":[{"id":"a","state":"synced","notes":["Check February"]},{"id":"b","state":"merged","notes":[]}]}"#)
+        XCTAssertEqual(SyncBudgets.needing(report).map { $0.text("id") }, ["a"])
+        XCTAssertEqual(SyncBudgets.syncingCount(report), 2)
+        XCTAssertEqual(SyncBudgets.waitingForPerson(report), 0)
+        XCTAssertEqual(SyncCoordinator.standing(unlocked: true, enabled: true, syncing: false, pending: false, report: report), .synced)
+    }
+
     private func status(_ sync: String) throws -> JSON {
         try JSON.parse(#"{"email":"qa@example.test","sync":\#(sync)}"#)
     }
@@ -61,11 +140,6 @@ final class SyncKeyTests: XCTestCase {
         XCTAssertEqual(SyncKey.secret(locked, info: nil), "code")
         XCTAssertEqual(SyncKey.secret(unheard, info: none), "")
         XCTAssertTrue(SyncKey.hasRecoveryCopy(locked, info: passphrase))
-        // A reset's wording follows the account's protocol: the fresh answer first here too.
-        XCTAssertEqual(SyncKey.protocolNumber(locked), 2)
-        XCTAssertEqual(SyncKey.protocolNumber(unheard), 1)
-        XCTAssertEqual(SyncKey.protocolNumber(unheard, info: code), 2)
-        XCTAssertEqual(SyncKey.protocolNumber(locked, info: passphrase), 1)
         XCTAssertFalse(SyncKey.hasRecoveryCopy(try status(#"{"recovery":true}"#), info: code))
     }
 
@@ -93,7 +167,6 @@ final class SyncKeyTests: XCTestCase {
         XCTAssertEqual(SyncKey.stage(status, info: nil), .asking)
         XCTAssertNil(RecoveryCode(try NativeCore.service("sync_recovery_unsaved")))
         XCTAssertEqual(try NativeCore.service("sync_recovery_saved"), .null)
-        XCTAssertThrowsError(try NativeCore.service("sync_pair_request"))
     }
 
     /// `sync_pair_offer`'s answer, and what `sync_pair_state` then says of it: a device is added
@@ -192,18 +265,18 @@ final class SyncKeyTests: XCTestCase {
         }
         let at = try XCTUnwrap(SyncKey.date("2026-11-24T09:58:00.000Z"))
         let synced = #"{"id":"1","name":"Home","state":"synced"}"#
-        let conflict = #"{"id":"2","name":"Trip","state":"conflict"}"#
+        let queued = #"{"id":"2","name":"Trip","state":"queued"}"#
         let kept = #"{"id":"3","name":"Old","state":"recovery"}"#
         let deviceOnly = #"{"id":"4","name":"Private","state":"local_only"}"#
 
         XCTAssertEqual(SyncLine.line(syncing: false, pending: false, report: nil), .on(nil), "on, and not synced yet")
         XCTAssertEqual(SyncLine.line(syncing: false, pending: false, report: try report("ok", synced)), .on(at))
-        XCTAssertEqual(SyncLine.line(syncing: true, pending: false, report: try report("ok", conflict)), .syncing)
-        XCTAssertEqual(SyncLine.line(syncing: false, pending: false, report: try report("ok", [synced, conflict, kept].joined(separator: ","))), .needsYou(2))
+        XCTAssertEqual(SyncLine.line(syncing: true, pending: false, report: try report("ok", queued)), .syncing)
+        XCTAssertEqual(SyncLine.line(syncing: false, pending: false, report: try report("ok", [synced, queued, kept].joined(separator: ","))), .needsYou(1))
         // A budget kept only on this device is a choice, not something sync waits for.
         XCTAssertEqual(SyncLine.line(syncing: false, pending: false, report: try report("ok", [synced, deviceOnly].joined(separator: ","))), .on(at))
         XCTAssertEqual(SyncLine.line(syncing: false, pending: false, report: try report("offline", synced)), .offline)
-        XCTAssertEqual(SyncLine.line(syncing: false, pending: false, report: try report("offline", conflict)), .needsYou(1))
+        XCTAssertEqual(SyncLine.line(syncing: false, pending: false, report: try report("offline", queued)), .offline)
         XCTAssertEqual(SyncLine.line(syncing: false, pending: true, report: try report("ok", synced)), .waiting)
         XCTAssertEqual(SyncLine.line(syncing: false, pending: false, report: try report("ok", #"{"id":"1","state":"queued"}"#)), .waiting)
         XCTAssertEqual(SyncLine.line(syncing: false, pending: false, report: try report("waiting")), .waiting)
@@ -216,7 +289,6 @@ final class SyncKeyTests: XCTestCase {
         let report = try JSON.parse(#"""
         {"state":"ok","budgets":[
           {"id":"1","name":"Home","state":"synced"},
-          {"id":"2","name":"Trip","state":"conflict","message":"Both devices changed March."},
           {"id":"3","name":"Old","state":"recovery"},
           {"id":"4","name":"Private","state":"local_only"},
           {"id":"5","name":"Shop","state":"uploaded"},
@@ -228,33 +300,24 @@ final class SyncKeyTests: XCTestCase {
           {"id":"11","name":"Queued","state":"queued"}
         ]}
         """#)
-        XCTAssertEqual(SyncBudgets.needing(report, protocolNumber: 2).map { $0.text("id") }, ["2", "3", "4", "6", "9"])
-        // The old sync offers to download a budget that isn't on this device.
-        XCTAssertEqual(SyncBudgets.needing(report, protocolNumber: 1).map { $0.text("id") }, ["2", "3", "4", "6", "7", "9"])
+        XCTAssertEqual(SyncBudgets.needing(report).map { $0.text("id") }, ["3", "4", "6", "9"])
         XCTAssertEqual(SyncBudgets.syncingCount(report), 3)
-        XCTAssertEqual(SyncBudgets.waitingForPerson(report), 3)
-        XCTAssertEqual(SyncBudgets.needing(nil, protocolNumber: 2), [])
+        XCTAssertEqual(SyncBudgets.waitingForPerson(report), 2)
+        XCTAssertEqual(SyncBudgets.needing(nil), [])
         XCTAssertEqual(SyncBudgets.syncingCount(nil), 0)
 
         let rows = Dictionary(uniqueKeysWithValues: report.rows("budgets").map { ($0.text("id"), $0) })
         func row(_ id: String) throws -> JSON { try XCTUnwrap(rows[id]) }
         // One action a row.
-        XCTAssertEqual(SyncBudgets.action(try row("2"), protocolNumber: 2), .review)
-        XCTAssertEqual(SyncBudgets.action(try row("3"), protocolNumber: 2), .library)
-        XCTAssertEqual(SyncBudgets.action(try row("4"), protocolNumber: 2), .startSyncing)
-        XCTAssertEqual(SyncBudgets.action(try row("4"), protocolNumber: 1), .startSyncing)
-        XCTAssertEqual(SyncBudgets.action(try row("6"), protocolNumber: 2), SyncBudgets.Action.none)
-        XCTAssertEqual(SyncBudgets.action(try row("7"), protocolNumber: 1), .download)
-        XCTAssertEqual(SyncBudgets.action(try row("7"), protocolNumber: 2), SyncBudgets.Action.none)
+        XCTAssertEqual(SyncBudgets.action(try row("3")), .library)
+        XCTAssertEqual(SyncBudgets.action(try row("4")), .startSyncing)
+        XCTAssertEqual(SyncBudgets.action(try row("6")), SyncBudgets.Action.none)
+        // A budget in the account that isn't on this device opens from the budget library.
+        XCTAssertEqual(SyncBudgets.action(try row("7")), SyncBudgets.Action.none)
         // One sentence: the engine's words where it has some.
-        XCTAssertEqual(SyncBudgets.sentence(try row("2")), .message("Both devices changed March."))
-        XCTAssertEqual(SyncBudgets.sentence(["state": "conflict"]), .conflict)
         XCTAssertEqual(SyncBudgets.sentence(try row("3")), .keptCopy)
         XCTAssertEqual(SyncBudgets.sentence(try row("4")), .deviceOnly)
         XCTAssertEqual(SyncBudgets.sentence(["state": "update_app"]), .state("update_app"))
-        // A cloud copy is removed by hand on the old sync only, from any budget that has one.
-        XCTAssertEqual(SyncBudgets.removable(report, protocolNumber: 1).map { $0.text("id") }, ["1", "2", "3", "5", "6", "7", "8", "9", "10", "11"])
-        XCTAssertEqual(SyncBudgets.removable(report, protocolNumber: 2), [])
     }
 
     /// The plan sits beside the account only while there is something to do or to know.
@@ -295,7 +358,7 @@ final class SyncKeyTests: XCTestCase {
     func testTheEngineSignedOutListsNoDevices() async throws {
         _ = try await TestLibrary.repository()
         XCTAssertThrowsError(try NativeCore.service("sync_devices")) { error in
-            XCTAssertTrue(BudgetStore.readable(error).contains("Sign in"), BudgetStore.readable(error))
+            XCTAssertTrue(error.localizedDescription.contains("Sign in"), error.localizedDescription)
         }
     }
 

@@ -12,6 +12,8 @@ private struct SplitDraft: Identifiable {
     var transfer = ""
     var payee = ""
     var transferStatus = "uncleared"
+    /// The line's subcategory, chosen with its category (its saved line's own until changed).
+    var subcategory: String?
 }
 
 /// How often a new transaction repeats; "never" saves it once.
@@ -56,11 +58,20 @@ struct TransactionEditor: View {
     @State private var flag = ""
     @State private var approved = true
     @State private var splitMode = false
-    @State private var category = ""
+    /// The category ("" for none, Unassigned) and where it came from (PayeeChoices): a new
+    /// transaction's suggestion follows its payee until a category is chosen by hand.
+    @State private var choice = PayeeChoices.Choice()
+    /// The engine's suggestions for the budget on screen; nil until it answers.
+    @State private var choices: PayeeChoices.Projection?
+    /// The payee chosen last, which a change of direction, account or transfer looks up again.
+    @State private var committedPayee = ""
+    /// Each line's own saved line: a split's first line is the one there was, and one category
+    /// again is the line left.
     @State private var splits: [SplitDraft] = []
     @State private var repeatEvery = "never"
     @State private var error: String?
     @State private var confirmDelete = false
+    @State private var removingEstimate: LoanEstimateRequest?
     @State private var route: [EditorRoute] = []
     @State private var payees: [PayeeInfo] = []
     @State private var saving = false
@@ -108,10 +119,17 @@ struct TransactionEditor: View {
         }
     }
 
+    private var category: String { choice.category }
+
+    /// Where a payee's suggestion is looked up: this account's context, money in or out.
+    private func choiceKey(_ name: String, transfer: String) -> String {
+        PayeeChoices.key(PayeeChoices.context(AccountsKeep.shared.latest(store), account: account, transfer: transfer), direction == "in" ? "inflow" : "outflow", name)
+    }
+
     private func accountName(_ id: String) -> String? { budget.row("accounts", id: id)?.text("name") }
     private var accountSymbol: String {
         guard let chosen = budget.row("accounts", id: account) else { return "building.columns" }
-        return AccountTypes.symbol(type: AccountTypes.infer(chosen, balance: chosen.long("openingBalance")), kind: chosen.text("kind"))
+        return AccountTypes.symbol(type: AccountsKeep.shared.latest(store)?.account(account)?.type ?? "", kind: chosen.text("kind"))
     }
     private func categoryName(_ id: String) -> String? {
         switch id {
@@ -119,6 +137,23 @@ struct TransactionEditor: View {
         case Unassigned: return String(localized: "Unassigned")
         default: return budget.row("categories", id: id)?.text("name")
         }
+    }
+
+    // Subcategories (Request 35): offered where the line can carry one, shown as the category's path while the child holds.
+    private func carries(_ lineTransfer: String = "") -> Bool {
+        let peer = lineTransfer.isEmpty ? transfer : lineTransfer
+        return store.subcategories.carries(account: account, transfer: peer.isEmpty ? nil : peer)
+    }
+    private func held(_ category: String, _ child: String?, _ lineTransfer: String = "") -> Subcategory? {
+        guard let child, let s = store.subcategories.get(child), s.categoryId == category, carries(lineTransfer) else { return nil }
+        return s
+    }
+    private func lineLabel(_ category: String, _ child: String?, _ lineTransfer: String = "") -> String? {
+        held(category, child, lineTransfer).map(store.subcategories.pathText) ?? categoryName(category)
+    }
+    /// A saved subcategory that no longer holds here: it counts as the category's own spending and stays until cleared or replaced.
+    private var staleChild: Bool {
+        choice.subcategory != nil && !category.isEmpty && category != Unassigned && held(category, choice.subcategory) == nil
     }
 
     /// The payee row's value: the payee, or the account a transfer goes to or comes from.
@@ -164,10 +199,21 @@ struct TransactionEditor: View {
          "direction": .string(direction), "status": .string(status),
          "transfer": .string(transfer), "peerStatus": .string(peerStatus), "flag": .string(flag),
          "approved": .bool(approved), "splitMode": .bool(splitMode), "category": .string(category),
+         "categoryChoice": choiceDraft,
          "repeat": .string(repeatEvery), "splits": .array(splits.map { part in
-             ["category": .string(part.category), "amount": .string(part.amount), "memo": .string(part.memo),
-              "transfer": .string(part.transfer), "payee": .string(part.payee), "transferStatus": .string(part.transferStatus)]
+             var line: JSON = ["category": .string(part.category), "amount": .string(part.amount), "memo": .string(part.memo),
+                               "transfer": .string(part.transfer), "payee": .string(part.payee), "transferStatus": .string(part.transferStatus)]
+             if !part.original.text("id").isEmpty { line["line"] = .string(part.original.text("id")) }
+             if let child = part.subcategory { line["subcategory"] = .string(child) }
+             return line
          })]
+    }
+
+    /// Where the category came from, with the payee it was looked up for.
+    private var choiceDraft: JSON {
+        var d = choice.draft
+        d["payee"] = .string(committedPayee)
+        return d
     }
 
     private var rawDraft: JSON {
@@ -209,13 +255,17 @@ struct TransactionEditor: View {
         flag = draft.text("flag")
         approved = draft.flag("approved", true)
         splitMode = draft.flag("splitMode")
-        category = draft.text("category")
+        // An untouched suggestion is checked against the engine again once it answers.
+        let kept = draft["categoryChoice"]
+        choice = PayeeChoices.restored(kept.isObject ? kept : ["categoryId": .string(draft.text("category"))])
+        committedPayee = kept.isObject ? kept.text("payee") : draft.text("payee")
         repeatEvery = draft.text("repeat", "never")
         splits = draft.rows("splits").enumerated().map { (index, part) -> SplitDraft in
             // The line as it's stored goes with it: the draft has only what the form shows.
             let stored: JSON = carried.lines.indices.contains(index) ? carried.lines[index] : [:]
             return SplitDraft(original: stored, category: part.text("category"), amount: part.text("amount"), memo: part.text("memo"),
-                              transfer: part.text("transfer"), payee: part.text("payee"), transferStatus: part.text("transferStatus", "uncleared"))
+                              transfer: part.text("transfer"), payee: part.text("payee"), transferStatus: part.text("transferStatus", "uncleared"),
+                              subcategory: part.text("subcategory").isEmpty ? nil : part.text("subcategory"))
         }
         statusTouched = carried.statusTouched
         opening = carried.opening
@@ -260,7 +310,7 @@ struct TransactionEditor: View {
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 8)
                         }
-                        .accessibilityLabel("Amount, \(money(pad.cents ?? 0, currency)). Edit amount")
+                        .accessibilityLabel(Text("Amount, \(pad.spoken(currency)). Edit amount"))
                     }
                     .guideField("amount", part: 1, scrollsHere: false)
                     .listRowBackground(keypad ? Color.urAccent.opacity(0.12) : Color.cardBackground)
@@ -279,10 +329,17 @@ struct TransactionEditor: View {
                     .guideField("payee")
                     if !splitMode && needsCategory {
                         NavigationLink(value: EditorRoute.category) {
-                            formRow("tag", String(localized: "Category"), categoryName(category), placeholder: String(localized: "Choose category"),
-                                    attention: category.isEmpty, note: categoryNote)
+                            formRow("tag", String(localized: "Category"), lineLabel(category, choice.subcategory), placeholder: String(localized: "Choose category"),
+                                    attention: category.isEmpty, note: categoryNote, lines: 2)
                         }
                         .guideField("category")
+                        if staleChild {
+                            HStack {
+                                Label("Subcategory unavailable", systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Color.urWarning)
+                                Spacer()
+                                Button("Clear") { choice = PayeeChoices.picked(category) }.accessibilityIdentifier("subcategory-clear")
+                            }
+                        }
                     }
                     NavigationLink(value: EditorRoute.account) {
                         // The account's own symbol (a card for a card), as the account list and picker show it.
@@ -342,7 +399,15 @@ struct TransactionEditor: View {
                 }
                 if original != nil {
                     Section {
-                        Button("Delete transaction", role: .destructive) { confirmDelete = true }.frame(maxWidth: .infinity)
+                        Button("Delete transaction", role: .destructive) {
+                            // A planned loan's estimate is asked about first, and waived when still needed.
+                            if let id = original?.text("id"), let request = LoanEstimateRequest.of(id, in: store.budget) {
+                                removingEstimate = request
+                            } else {
+                                confirmDelete = true
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
                     }
                 }
             }
@@ -366,6 +431,12 @@ struct TransactionEditor: View {
             }
             .navigationDestination(for: EditorRoute.self) { destination($0) }
             // It works on the saved budget: what's typed here and not saved yet stays as it is.
+            .sheet(item: $removingEstimate) { request in
+                LoanEstimateSheet(request: request) {
+                    checkpoint?.discard()
+                    close()
+                }
+            }
             .sheet(item: Binding(get: { reimbursing.map { IdentifiedText(value: $0) } }, set: { reimbursing = $0?.value })) { item in
                 ReimburseSheet(expenseId: item.value) { deleted in
                     if original?.text("id") == deleted {
@@ -401,14 +472,20 @@ struct TransactionEditor: View {
                 Button("Delete", role: .destructive) {
                     guard let id = original?.text("id") else { return }
                     attempt($error, saving: $saving) {
-                        try await store.removing("transactions", id: id)
+                        try await store.committingWorkflow(["type": "bulk", "operation": "delete", "ids": [.string(id)]])
                         store.showToast(String(localized: "Deleted the transaction."), undo: true)
                         checkpoint?.discard()
                         close()
                     }
                 }
             } message: {
-                Text("Both sides of a transfer will be removed. You can undo the change.")
+                // Transfers only: a purchase has no other side to mention.
+                let saved = original ?? [:]
+                if !saved.text("transferAccountId").isEmpty || saved.rows("splits").contains(where: { !$0.text("transferAccountId").isEmpty }) {
+                    Text("Both sides of a transfer will be removed. You can undo the change.")
+                } else {
+                    Text("You can undo the change.")
+                }
             }
         }
         // The tour is the form's, drawn over it and its bar inside the cover.
@@ -450,13 +527,24 @@ struct TransactionEditor: View {
         // draft is behind the form, so a key draws that again and not the form.
         .background { PadReader { Color.clear.onChange(of: pad.text) { _, _ in drafted() } } }
         .task(id: store.version) {
-            let budget = budget
-            payees = await Task.detached(priority: .userInitiated) { payeeIndex(budget) }.value
+            if let found = try? await PayeeList.load(store), !Task.isCancelled { payees = found }
         }
+        // The accounts' types, for the account's symbol, and whether its money is in the budget.
+        .task(id: store.version) { await AccountsKeep.shared.load(store) }
+        .task(id: loaded) { await fillDefaultAccount() }
+        // A new transaction's category comes from the engine's suggestions for the budget on
+        // screen; a lookup waiting for them takes its answer when they come.
+        .task(id: store.version) {
+            choices = nil
+            guard original == nil, let found = await PayeeChoices.fetch(store) else { return }
+            choices = found
+            if let pending = choice.pending { choice = PayeeChoices.answered(choice, pending, found) }
+        }
+        // Money in or out, another account or a transfer: the payee chosen last is looked up again.
+        .onChange(of: choiceKey(committedPayee, transfer: transfer)) { _, key in choice = PayeeChoices.reevaluated(choice, key, choices) }
         .task(id: store.version) {
             guard let id = original?.text("id") else { return }
-            let budget = budget
-            let links = await Task.detached(priority: .userInitiated) { Reimbursements.Links(budget: budget, transaction: id) }.value
+            let links = await Reimbursements.Links.load(store, budget: budget, transaction: id)
             if !Task.isCancelled { moneyBack = links }
         }
     }
@@ -474,7 +562,7 @@ struct TransactionEditor: View {
                             switch status {
                             case .full: Text("Reimbursed").font(.subheadline).foregroundStyle(Color.urPositive).lineLimit(1)
                             case .partial(let back):
-                                Text("\(money(back, currency)) of \(money(links.spent, currency)) reimbursed")
+                                Text(amounts: String(localized: "\(money(back, currency)) of \(money(links.spent, currency)) reimbursed"))
                                     .font(.subheadline).monospacedDigit().foregroundStyle(Color.urPositive).lineLimit(1).minimumScaleFactor(0.8)
                             case .none: EmptyView()
                             }
@@ -486,7 +574,7 @@ struct TransactionEditor: View {
                         Label {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(paidTitle(paid)).lineLimit(1)
-                                Text([Money.date(paid.expense.text("date")), money(paid.expense.long("amount"), currency)].joined(separator: " · "))
+                                Text(amounts: [Money.date(paid.expense.text("date")), money(paid.expense.long("amount"), currency)].joined(separator: " · "))
                                     .font(.footnote).monospacedDigit().foregroundStyle(Color.secondary).lineLimit(1)
                             }
                         } icon: {
@@ -517,15 +605,18 @@ struct TransactionEditor: View {
         loaded = true
         // The window's split went or came back with this form open: it carries on as it stood.
         if let carried = host?.carried(for: request.id) { restore(carried); return }
-        let defaultAccount = request.account.isEmpty
-            ? (accounts.first { $0.text("kind") != "tracking" } ?? accounts.first)?.text("id") ?? ""
-            : request.account
+        // An open register's or widget's account, else the first budget account, Cash then Credit,
+        // as the engine picks it (`purchaseDefault`): at once when the form names no account and the
+        // accounts are read for this budget, else as soon as they are (`fillDefaultAccount`). With
+        // none, the person chooses.
+        let known = request.account.isEmpty ? AccountsKeep.shared.current(store)?.purchaseDefault : nil
         guard let original else {
-            account = defaultAccount
+            account = known ?? ""
             status = newStatus
             // Quick add on a widget: a payee used often, with its category.
             payee = request.payee
-            category = request.category
+            committedPayee = request.payee
+            choice = PayeeChoices.opening(isNew: true, splits: 0, own: "", preset: request.category)
             // The keypad widget's amount is already typed: the form opens on the rest.
             if request.amount > 0 { pad = PadState(request.amount) }
             keypad = request.amount <= 0
@@ -548,35 +639,51 @@ struct TransactionEditor: View {
         let uncategorized = Uncategorized(budget: budget)
         // A category wins over a mark left from before it was given one: saving keeps the category.
         let unassigned = { (part: JSON) in uncategorized.unassigned(original, part) }
-        if let first = parts.first { category = unassigned(first) ? Unassigned : first.text("categoryId") }
+        choice = PayeeChoices.opening(isNew: false, splits: parts.count, own: parts.first.map { unassigned($0) ? Unassigned : $0.text("categoryId") } ?? "",
+                                      ownChild: parts.first?.text("subcategoryId"))
         let sign: Int64 = original.long("amount") < 0 ? -1 : 1
         splits = parts.map { part in
             SplitDraft(original: part, category: unassigned(part) ? Unassigned : part.text("categoryId"),
                        amount: Money.editable(part.long("amount") * sign), memo: part.text("memo"),
-                       transfer: part.text("transferAccountId"), payee: part.text("payee"), transferStatus: part.text("transferStatus", "uncleared"))
+                       transfer: part.text("transferAccountId"), payee: part.text("payee"), transferStatus: part.text("transferStatus", "uncleared"),
+                       subcategory: part.text("subcategoryId").isEmpty ? nil : part.text("subcategoryId"))
         }
+    }
+
+    /// A new transaction's account when it wasn't known as the form opened: the engine's pick for
+    /// the account the form was opened for, unless one was chosen meanwhile. It's part of the form
+    /// as it opened, so closing it untouched asks nothing.
+    private func fillDefaultAccount() async {
+        guard loaded, original == nil, account.isEmpty else { return }
+        guard let picked = await AccountsKeep.shared.purchaseDefault(store, scope: request.account), account.isEmpty else { return }
+        if opening?.text("account") == "" { opening?["account"] = .string(picked) }
+        account = picked
     }
 
     @ViewBuilder private func destination(_ route: EditorRoute) -> some View {
         switch route {
         case .payee:
             PayeePicker(payees: payees, account: account, payee: payee, transfer: transfer, onPayee: { name in
+                let before = choice
                 payee = name
                 transfer = ""
-                // The payee's usual category fills in when none is chosen yet; its usual "none" is Unassigned only for income.
-                if let usual = payees.first(where: { $0.name == name })?.category, !splitMode, category.isEmpty {
-                    if usual == Unassigned || usual.isEmpty { if direction == "in" { category = Unassigned } }
-                    else { category = usual }
-                }
-                self.route = category.isEmpty && !splitMode ? [.category] : []
+                committedPayee = name
+                // Its saved default, else its latest category, for an untouched category; a payee with none clears what an
+                // earlier one suggested. The category's list opens next only when there was none to clear and none is on its way.
+                choice = PayeeChoices.committed(choice, choiceKey(name, transfer: ""), choices)
+                self.route = choice.category.isEmpty && before.category.isEmpty && choice.pending == nil && !splitMode ? [.category] : []
             }, onTransfer: { id in
                 transfer = id
                 self.route = []
             })
         case .category:
-            CategoryPicker(title: String(localized: "Category"), month: String(date.prefix(7)), selected: category, includeUnassigned: true,
-                           includeUncategorized: true, includePayment: false, allowsCreate: true, onSplit: { self.route = []; startSplit() }) { id in
-                category = id
+            CategoryPicker(title: String(localized: "Category"), selected: category, includeUnassigned: true,
+                           includeUncategorized: true, includePayment: false, allowsCreate: true, onSplit: { self.route = []; startSplit() },
+                           children: ChildOffer(selected: choice.subcategory, eligible: carries()) { parent, child in
+                choice = PayeeChoices.picked(parent, subcategory: child)
+                self.route = []
+            }) { id in
+                choice = PayeeChoices.picked(id)
                 self.route = []
             }
         case .account:
@@ -586,9 +693,13 @@ struct TransactionEditor: View {
                 self.route = []
             }
         case .splitCategory(let index):
-            CategoryPicker(title: String(localized: "Split category"), month: String(date.prefix(7)), selected: splits.indices.contains(index) ? splits[index].category : "",
-                           includeUnassigned: true, includeUncategorized: true, includePayment: false, allowsCreate: true) { id in
-                if splits.indices.contains(index) { splits[index].category = id }
+            CategoryPicker(title: String(localized: "Split category"), selected: splits.indices.contains(index) ? splits[index].category : "",
+                           includeUnassigned: true, includeUncategorized: true, includePayment: false, allowsCreate: true,
+                           children: splits.indices.contains(index) ? ChildOffer(selected: splits[index].subcategory, eligible: carries(splits[index].transfer)) { parent, child in
+                if splits.indices.contains(index) { splits[index].category = parent; splits[index].subcategory = child }
+                self.route = []
+            } : nil) { id in
+                if splits.indices.contains(index) { splits[index].category = id; splits[index].subcategory = nil }
                 self.route = []
             }
         }
@@ -609,12 +720,14 @@ struct TransactionEditor: View {
         return refund ? String(localized: "Money in with a category is a refund to it. Pay and other income go to Unassigned.") : nil
     }
 
+    /// `lines`: the category's path takes two ("Coffee & Cafés › Espresso bar"), so the
+    /// subcategory isn't cut away at large text or in a longer language.
     private func formRow(_ icon: String, _ label: String, _ value: String?, placeholder: String, attention: Bool = false,
-                         note: String? = nil) -> some View {
-        Label {
+                         note: String? = nil, lines: Int = 1) -> some View {
+        EditorRowLabel {
             VStack(alignment: .leading, spacing: 1) {
                 if value != nil { Text(label).font(.caption).foregroundStyle(Color.secondary) }
-                Text(value ?? placeholder).foregroundStyle(value != nil ? .primary : attention ? Color.urWarning : .secondary).lineLimit(1)
+                Text(value ?? placeholder).foregroundStyle(value != nil ? .primary : attention ? Color.urWarning : .secondary).lineLimit(lines)
                 if let note {
                     Text(note).font(.footnote).foregroundStyle(Color.secondary).fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 3)
@@ -644,7 +757,7 @@ struct TransactionEditor: View {
     /// A split line's heading: Transfer, its category, or the prompt to choose one.
     private func splitName(_ part: SplitDraft) -> String {
         if !part.transfer.isEmpty { return String(localized: "Transfer") }
-        return categoryName(part.category) ?? String(localized: "Choose category")
+        return lineLabel(part.category, part.subcategory, part.transfer) ?? String(localized: "Choose category")
     }
 
     /// The category row gives way to the split's lines in place, as a line added or taken away does.
@@ -656,9 +769,11 @@ struct TransactionEditor: View {
                 // reimburses, for one); the second starts empty.
                 var first = splits.first ?? SplitDraft()
                 first.category = category
+                first.subcategory = choice.subcategory
                 first.amount = Money.editable(pad.cents ?? 0)
                 splits = [first, SplitDraft(amount: Money.editable(0))]
             }
+            choice = PayeeChoices.Choice(provenance: "split")
         }
     }
 
@@ -674,6 +789,8 @@ struct TransactionEditor: View {
                             HStack {
                                 Text(splitName(part))
                                     .fontWeight(.semibold)
+                                    // A path that wraps keeps to the line's start, not centred under it.
+                                    .multilineTextAlignment(.leading)
                                     .foregroundStyle(part.category.isEmpty && part.transfer.isEmpty ? Color.urWarning : .primary)
                                 Image(systemName: "chevron.forward").font(.caption.weight(.bold)).foregroundStyle(Color.urTertiary)
                             }
@@ -688,12 +805,12 @@ struct TransactionEditor: View {
                         AmountField(title: String(localized: "Amount"), text: $part.amount, labeled: false).frame(maxWidth: 130)
                         TextField("Memo", text: $part.memo)
                     }
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.filled)
                     if ((try? Money.parse(part.amount)) ?? 0) == 0 {
                         PadReader {
                             let left = (pad.cents ?? 0) - assigned
                             if left != 0 {
-                                Button("Use the \(money(Int64(left.magnitude), currency)) left") { part.amount = Money.editable(left) }
+                                Button(amounts: String(localized: "Use the \(money(Int64(left.magnitude), currency)) left")) { part.amount = Money.editable(left) }
                                     .font(.subheadline).buttonStyle(.borderless)
                             }
                         }
@@ -708,8 +825,9 @@ struct TransactionEditor: View {
             if splits.count <= 1 {
                 Button("Undo split") {
                     withAnimation(.snappy) {
+                        // The line left is the one kept, even when the first was taken away.
                         splitMode = false
-                        category = splits.first?.category ?? ""
+                        choice = PayeeChoices.collapsed(isNew: original == nil, splits.first?.category ?? "", subcategory: splits.first?.subcategory)
                     }
                 }
             }
@@ -720,7 +838,8 @@ struct TransactionEditor: View {
                 PadReader {
                     let total = pad.cents ?? 0
                     let left = total - assigned
-                    Text(left == 0 ? "Fully split" : (total < 0) == (left < 0) ? "\(money(Int64(left.magnitude), currency)) left to split" : "\(money(Int64(left.magnitude), currency)) over the total")
+                    Text(amounts: left == 0 ? String(localized: "Fully split") : (total < 0) == (left < 0) ? String(localized: "\(money(Int64(left.magnitude), currency)) left to split")
+                         : String(localized: "\(money(Int64(left.magnitude), currency)) over the total"))
                         .textCase(nil)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(left == 0 ? Color.urPositive : Color.urWarning)
@@ -752,10 +871,15 @@ struct TransactionEditor: View {
             record["flag"] = JSON.text(orNull: flag)
             record["transferAccountId"] = JSON.text(orNull: transfer)
             record["transferStatus"] = transfer.isEmpty ? .null : .string(peerStatus)
-            let single = original?.rows("splits").count == 1 ? original!.rows("splits")[0] : JSON.object([:])
+            // The one line is the line the form kept (the saved one, or the one a split was taken
+            // back to), never another line's records.
+            let kept = splits.count == 1 ? SplitIdentity.surviving(original: splits[0].original, memo: splits[0].memo) : nil
+            // An untouched suggestion answers the payee as it is now.
+            let final = PayeeChoices.saving(choice, choiceKey(payee, transfer: transfer), choices)
+            choice = final
             var parts: [JSON]
             if !needsCategory {
-                var part = single
+                var part = SplitIdentity.kept(kept, category: "")
                 part["categoryId"] = .null
                 part["unassigned"] = false
                 part["amount"] = .int(cents)
@@ -763,7 +887,7 @@ struct TransactionEditor: View {
             } else if splitMode {
                 guard splits.count >= 2 else { throw AppError(String(localized: "Add at least two split lines.")) }
                 parts = try splits.map { draft in
-                    var part = draft.original
+                    var part = SplitIdentity.kept(draft.original, category: draft.category)
                     part["categoryId"] = draft.category.isEmpty || draft.category == Unassigned ? .null : .string(draft.category)
                     part["unassigned"] = .bool(draft.category == Unassigned)
                     part["amount"] = .int(try Money.parse(draft.amount) * sign)
@@ -771,17 +895,26 @@ struct TransactionEditor: View {
                     part["payee"] = JSON.text(orNull: draft.payee)
                     part["transferAccountId"] = JSON.text(orNull: draft.transfer)
                     part["transferStatus"] = draft.transfer.isEmpty ? .null : .string(draft.transferStatus)
-                    return part
+                    return SplitIdentity.withChild(part, draft.category.isEmpty || draft.category == Unassigned ? nil : draft.subcategory)
                 }
                 guard parts.reduce(Int64(0), { $0 + $1.long("amount") }) == cents else {
                     throw AppError(String(localized: "The split amounts must equal the transaction total."))
                 }
             } else {
-                var part = single
-                part["categoryId"] = category.isEmpty || category == Unassigned ? .null : .string(category)
-                part["unassigned"] = .bool(category == Unassigned)
+                var part = SplitIdentity.kept(kept, category: final.category)
+                part["categoryId"] = final.category.isEmpty || final.category == Unassigned ? .null : .string(final.category)
+                part["unassigned"] = .bool(final.category == Unassigned)
                 part["amount"] = .int(cents)
-                parts = [part]
+                parts = [SplitIdentity.withChild(part, final.category.isEmpty || final.category == Unassigned ? nil : final.subcategory)]
+            }
+            // Each line keeps the child chosen with its category only where it holds (its saved line's own as it was
+            // stays); a payee's suggested child only while it's active.
+            let savedLines: [JSON?] = needsCategory && splitMode ? splits.map { $0.original } : [kept]
+            let index = store.subcategories
+            for i in parts.indices {
+                let saved = savedLines.indices.contains(i) ? savedLines[i] : nil
+                parts[i] = SplitIdentity.withChild(parts[i], index.childToSave(transaction: record, line: parts[i], saved: saved,
+                                                                                activeOnly: !splitMode && final.provenance == "suggested"))
             }
             for i in parts.indices where !transfer.isEmpty || parts[i].long("amount") <= 0 || !parts[i].text("transferAccountId").isEmpty {
                 parts[i].remove(Reimbursements.link)
@@ -797,13 +930,14 @@ struct TransactionEditor: View {
                 store.showToast(date <= today ? String(localized: "Saved. It repeats \(often).")
                                 : String(localized: "Scheduled \(often) from \(Money.date(date))."))
             } else {
-                let rules = budget.rows("payeeRules")
+                // A new entry's category cleared on purpose stays cleared: no payee rule fills it in (brief 03b).
+                if needsCategory && !splitMode && PayeeChoices.clearedOnPurpose(final, isNew: original == nil) { record[PayeeChoices.keepCategory] = true }
                 try await store.saveTransaction(record, original: original)
                 // A new transaction saved by hand counts toward asking for a rating, which waits for the form to close.
                 if original == nil { AppRating.shared.saved(closing: !another) }
                 // A bank payee renamed by hand: offer to name that bank text the same way from now on.
-                if let rule = BankNames.learn(original: original, payee: payee, transfer: !transfer.isEmpty, rules: rules) {
-                    store.offerPayeeRule(rule)
+                if let bankText = BankNames.renamed(original: original, payee: payee, transfer: !transfer.isEmpty) {
+                    await store.offerPayeeRule(payee: payee, bankText: bankText)
                 }
                 if another {
                     let name = transfer.isEmpty ? (payee.isEmpty ? String(localized: "the transaction") : payee) : String(localized: "the transfer")
@@ -819,7 +953,8 @@ struct TransactionEditor: View {
 
     /// After Save & add another: a fresh transaction in the same account on the same date, as the desktop's.
     private func startAnother(saved: String) {
-        payee = ""; memo = ""; category = ""; transfer = ""; flag = ""
+        payee = ""; memo = ""; transfer = ""; flag = ""
+        choice = PayeeChoices.reset(); committedPayee = ""
         pad = PadState(nil)
         splits = []; splitMode = false
         approved = true; peerStatus = "uncleared"
@@ -830,6 +965,29 @@ struct TransactionEditor: View {
         addedAnother += 1
         route = []
         keypad = true
+    }
+}
+
+/// A form row's symbol and its words, as a Label. At accessibility sizes a list's Label runs a
+/// title's later lines on under the symbol, at the row's edge ("Coffee & Cafés ›" beside it,
+/// "Espresso bar" under it); here the words keep their column, every line under the first, with
+/// the symbol beside the first line as the list puts it.
+private struct EditorRowLabel<Title: View, Icon: View>: View {
+    @ViewBuilder var title: Title
+    @ViewBuilder var icon: Icon
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// The symbol's column, about the width a list keeps for a Label's symbol.
+    @ScaledMetric(relativeTo: .body) private var iconWidth: CGFloat = 24
+
+    var body: some View {
+        if typeSize.isAccessibilitySize {
+            HStack(alignment: .firstTextBaseline, spacing: 16) {
+                icon.frame(width: iconWidth)
+                title.frame(maxWidth: .infinity, alignment: .leading)
+            }
+        } else {
+            Label { title } icon: { icon }
+        }
     }
 }
 

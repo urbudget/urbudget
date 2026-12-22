@@ -58,13 +58,17 @@ struct LibraryNumberFormat: Equatable, Sendable {
                                                  placement: symbol, symbol: Money.currencySymbol(currency)))
     }
 
-    /// Writes this format into the budget, keeping any numberFormat fields this app doesn't know.
-    func write(into budget: inout JSON) {
-        var saved: JSON = budget["numberFormat"].isObject ? budget["numberFormat"] : [:]
-        saved["decimal"] = .string(decimal)
-        saved["group"] = .string(group)
-        saved["symbol"] = .string(symbol)
-        budget["numberFormat"] = saved
+    /// The format as a new budget saves it.
+    var json: JSON { ["decimal": .string(decimal), "group": .string(group), "symbol": .string(symbol)] }
+
+    /// The settings to save (`setBudgetSettings`) for the parts of this format that differ from
+    /// `old`: the engine keeps the rest of the saved format, and any fields this app doesn't know.
+    func settings(changedFrom old: LibraryNumberFormat) -> JSON {
+        var changed: JSON = [:]
+        for (key, value, before) in [("decimal", decimal, old.decimal), ("group", group, old.group), ("symbol", symbol, old.symbol)] where value != before {
+            changed[key] = .string(value)
+        }
+        return ["numberFormat": changed]
     }
 }
 
@@ -104,27 +108,16 @@ enum LibrarySettings {
         return !trimmed.isEmpty && trimmed.utf8.count <= 200
     }
 
-    /// Changes the currency label (amounts are never converted). A symbol saved where the old
-    /// currency puts it moves to where the new one does, as the desktop's format fields do.
-    static func change(currency: String, in budget: inout JSON) {
+    /// The settings to save (`setBudgetSettings`) for a new currency label (amounts are never
+    /// converted). A symbol saved where the old currency puts it moves to where the new one does,
+    /// as the desktop's format fields do: the engine leaves that to the apps, which know the symbols.
+    static func currency(_ currency: String, budget: JSON) -> JSON {
+        var settings: JSON = ["currency": .string(currency)]
         let old = budget.text("currency", "SAR")
-        var saved = budget["numberFormat"]
-        if saved.isObject, saved.text("symbol") == LibraryNumberFormat.defaultSymbol(old) {
-            saved["symbol"] = .string(LibraryNumberFormat.defaultSymbol(currency))
-            budget["numberFormat"] = saved
+        if budget["numberFormat"].text("symbol") == LibraryNumberFormat.defaultSymbol(old) {
+            settings["numberFormat"] = ["symbol": .string(LibraryNumberFormat.defaultSymbol(currency))]
         }
-        budget["currency"] = .string(currency)
-    }
-
-    /// Saves the flag colours' names (up to 40 characters each); an empty name goes back to the colour.
-    /// Without any names, `flagNames` is removed, as Android saves it.
-    static func set(flagNames names: [String: String], in budget: inout JSON) {
-        var saved: JSON = budget["flagNames"].isObject ? budget["flagNames"] : [:]
-        for color in flagColors {
-            let name = String((names[color] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
-            if name.isEmpty { saved.remove(color) } else { saved[color] = .string(name) }
-        }
-        if saved.object.isEmpty { budget.remove("flagNames") } else { budget["flagNames"] = saved }
+        return settings
     }
 }
 

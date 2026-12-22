@@ -36,60 +36,18 @@ enum ImportFiles {
         }
     }
 
-    /// A bank statement's text: UTF-16 or UTF-8 as the byte-order mark says (Excel saves "Unicode
-    /// text" as UTF-16), else UTF-8, else the encoding the engine finds the bytes fit (Windows-1250 or
-    /// -1252 in Europe, Shift_JIS, GBK, Windows-1251…), as banks still write. The engine gets the bytes
-    /// as ISO-8859-1, a character for each.
-    static func text(_ data: Data) throws -> String {
-        // An Excel or OpenDocument workbook, a ZIP of statements, a PDF: the engine reads a workbook's
-        // sheet as CSV and a ZIP's statements, and says what a PDF needs.
-        let binary: [[UInt8]] = [[0x50, 0x4B, 0x03, 0x04], [0xD0, 0xCF, 0x11, 0xE0], [0x25, 0x50, 0x44, 0x46]]
-        if binary.contains(where: { data.starts(with: $0) }) {
-            let latin1 = String(data: data, encoding: .isoLatin1) ?? ""
-            return try NativeCore.engine("decodeStatement", params: ["latin1": .string(latin1)]).text("text")
-        }
-        if data.starts(with: [0xFF, 0xFE]), let text = String(data: data.dropFirst(2), encoding: .utf16LittleEndian) { return text }
-        if data.starts(with: [0xFE, 0xFF]), let text = String(data: data.dropFirst(2), encoding: .utf16BigEndian) { return text }
-        let bom = Data([0xEF, 0xBB, 0xBF])
-        let body = data.starts(with: bom) ? data.dropFirst(3) : data
-        if let text = String(data: body, encoding: .utf8) { return text }
-        if let latin1 = String(data: body, encoding: .isoLatin1),
-           let decoded = try? NativeCore.engine("decodeStatement", params: ["latin1": .string(latin1)]) {
-            return decoded.text("text")
-        }
-        return String(data: body, encoding: .windowsCP1252) ?? String(decoding: body, as: UTF8.self)
-    }
-
-    /// A statement's text (see `text`), and a workbook's sheets with the one read: at `sheet` when
-    /// it has one by that name, else the one most like a statement.
-    static func statement(_ data: Data, sheet: String?, workbook: (String, String?) throws -> JSON = { latin1, sheet in
-        try NativeCore.engine("decodeStatement", params: ["latin1": .string(latin1), "sheet": JSON.text(orNull: sheet)])
-    }) throws -> DecodedStatement {
-        let binary: [[UInt8]] = [[0x50, 0x4B, 0x03, 0x04], [0xD0, 0xCF, 0x11, 0xE0]]
-        guard binary.contains(where: { data.starts(with: $0) }) else { return DecodedStatement(text: try text(data)) }
-        let read = try workbook(String(data: data, encoding: .isoLatin1) ?? "", sheet)
+    /// A statement file's text, as the engine decodes its bytes (`decode_statement`): a workbook's
+    /// sheet as CSV (at `sheet` when it has one by that name, else the one most like a statement),
+    /// with the sheets it has; a ZIP's statements; and text in any encoding: as a byte-order mark
+    /// says (Excel saves "Unicode text" as UTF-16), UTF-16 without one, UTF-8, else the legacy
+    /// encoding the bytes fit (Windows-1250 or -1252 in Europe, Shift_JIS, GBK, Windows-1251…), as
+    /// banks still write. A PDF is refused with what it needs. Blocks: call off the main thread.
+    static func statement(_ data: Data, sheet: String? = nil) throws -> DecodedStatement {
+        var params: JSON = ["base64": .string(data.base64EncodedString())]
+        if let sheet { params["sheet"] = .string(sheet) }
+        let read = try NativeCore.service("decode_statement", params)
         return DecodedStatement(text: read.text("text"), sheet: read["sheet"].isNull ? nil : read.text("sheet"), sheets: read["sheets"].array.map(\.string))
     }
-
-    /// The format a statement is in: what its content says, as the engine reads it (an MT940
-    /// statement saved as .txt), else what its extension says.
-    static func statementFormat(name: String, text: String) -> String? {
-        let head = String(text.drop(while: { $0 == "\u{feff}" || $0.isWhitespace }).prefix(4096)).uppercased()
-        let lines = head.split(whereSeparator: \.isNewline).map { $0.drop(while: { $0 == " " || $0 == "\t" }) }.filter { !$0.isEmpty }
-        let ext = (name as NSString).pathExtension.lowercased()
-        if head.hasPrefix("OFXHEADER") || head.contains("<OFX>") { return ext == "qfx" ? "qfx" : "ofx" }
-        if head.contains("CAMT.053") || head.contains("BKTOCSTMRSTMT>") { return "camt053" }
-        if lines.contains(where: { $0.hasPrefix(":20:") }) && lines.contains(where: { $0.hasPrefix(":61:") }) { return "mt940" }
-        if let first = lines.first, ["!TYPE:", "!ACCOUNT", "!OPTION:", "!CLEAR:"].contains(where: { first.hasPrefix($0) }) { return "qif" }
-        switch ext {
-        case "csv", "ofx", "qfx", "qif": return ext
-        case "xlsx", "xlsm", "xlsb", "xls", "ods", "zip": return "csv"
-        case "xml": return "camt053"
-        case "sta", "940", "mt940": return "mt940"
-        default: return nil
-        }
-    }
-
 }
 
 /// A statement's text, and a workbook's sheets with the one read.
@@ -190,15 +148,36 @@ enum BankStatementText {
     }
 
     /// What money in may be: a refund of a purchase, with its category when the purchases agree on one.
-    static func refund(_ refund: JSON, categories: [String: String], currency: String) -> String {
+    static func refund(_ refund: JSON, categories: [String: String], currency: String,
+                       subcategories: [String: (category: String, name: String)] = [:]) -> String {
         let payee = refund.text("payee")
         let category = refund.text("categoryId")
         let purchases = refund.long("purchases")
         if purchases > 1 && category.isEmpty { return String(localized: "Possible refund · \(purchases) purchases from \(payee) match", locale: .app) }
         let amount = Money.format(-refund.long("amount"), currency: currency)
         let date = Money.date(refund.text("date"))
-        guard let name = categories[category] else { return String(localized: "Refund of \(payee) · \(amount) on \(date)") }
+        guard var name = categories[category] else { return String(localized: "Refund of \(payee) · \(amount) on \(date)") }
+        // The subcategory its purchases all have, under the same parent.
+        if let child = subcategories[refund.text("subcategoryId")], child.category == category { name = subcategoryPath(name, child.name) }
         return String(localized: "Refund of \(payee) · \(amount) on \(date) · \(name)")
+    }
+
+    /// Adding a row as a schedule's occurrence not entered yet: the choice, and which occurrence
+    /// under it ("Rent · due 5 Jan 2027"), so a long payee never cuts the date away.
+    static func scheduleLink(_ link: JSON) -> (label: String, detail: String) {
+        let due = String(localized: "due \(Money.date(link.text("scheduledDate")))")
+        let payee = link.text("payee")
+        return (String(localized: "Add as the scheduled transaction"), payee.isEmpty ? due : ImportsText.line([payee, due]))
+    }
+
+    /// A lender's row on a planned loan's account, imported as new (`bank_import::StatementCharge`): the installment it's
+    /// the statement for, and the estimate it replaces ("The lender's charge for the installment due 20 Jan 2027 ·
+    /// replaces the estimate of 60.00").
+    static func statementCharge(_ charge: JSON, currency: String) -> String {
+        let due = Money.date(charge.text("dueDate"))
+        guard !charge["replaces"].array.isEmpty else { return String(localized: "The lender's charge for the installment due \(due)") }
+        let estimate = Money.format(charge.long("estimated"), currency: currency)
+        return String(localized: "The lender's charge for the installment due \(due) · replaces the estimate of \(estimate)")
     }
 
     /// What became of fixes applied to an import (`bankApplyFixes`): the lines changed, how many applied, and what to say.

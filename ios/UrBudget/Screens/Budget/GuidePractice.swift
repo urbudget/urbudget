@@ -52,7 +52,7 @@ final class GuidePractice {
                     UserDefaults.standard.removeObject(forKey: Guide.tasksKey)
                 }
             } catch {
-                store.error = BudgetStore.readable(error)
+                store.error = error.localizedDescription
             }
         }
     }
@@ -74,7 +74,7 @@ final class GuidePractice {
                 UserDefaults.standard.removeObject(forKey: Guide.practiceFromKey)
                 picked = nil
             } catch {
-                store.error = BudgetStore.readable(error)
+                store.error = error.localizedDescription
             }
         }
     }
@@ -100,9 +100,10 @@ final class GuidePractice {
                 if let old, old != id {
                     _ = try? await store.service("library_trash", ["id": .string(old)])
                     _ = try? await store.service("library_purge", ["id": .string(old)])
+                    SavedViews.forget(.standard, budget: old)
                 }
             } catch {
-                store.error = BudgetStore.readable(error)
+                store.error = error.localizedDescription
             }
         }
     }

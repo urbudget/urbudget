@@ -26,6 +26,8 @@ struct LibraryView: View {
     @State private var discarding = false
     @State private var export: LibraryExport?
     @State private var exporting = false
+    /// Asks before the file leaves while amounts are hidden (AmountPrivacy).
+    @State private var realValues: RealValuesRequest?
     /// The library is busy and has been for a moment: only then does it say so, so a quick action doesn't flash it.
     @State private var slowBusy = false
 
@@ -122,10 +124,11 @@ struct LibraryView: View {
         } message: {
             Text("The changes that weren't saved are deleted. Export them first if you want to keep a copy.")
         }
+        .realValuesConfirmation($realValues)
         .fileExporter(isPresented: $exporting, document: export?.file, contentType: export?.type ?? .json, defaultFilename: export?.name) { result in
             switch result {
             case .success: store.showToast(export?.done ?? String(localized: "Exported"))
-            case .failure(let failure): store.error = BudgetStore.readable(failure)
+            case .failure(let failure): store.error = failure.localizedDescription
             }
         }
     }
@@ -252,16 +255,17 @@ struct LibraryView: View {
         let trashed = ["trashed", "purged"].contains(entry.text("lifecycle"))
         let remote = ["remote", "evicted"].contains(entry.text("availability"))
         let recovery = entry.text("lifecycle") == "recovery"
-        let deletionConflict = entry.text("status") == "deletion_conflict"
+        let resuming = trashed && entry.text("status") == "waiting"
         let account = entry.text("scope") == "account"
         // Learn's practice budget: kept on this device, never offered to sync.
         let practice = GuidePractice.isPractice(entry: entry.text("id"))
-        return Button { if deletionConflict { libraryAction("review_deletion", entry) } else if !trashed && !recovery { open(entry) } } label: {
+        return Button { if !trashed && !recovery { open(entry) } } label: {
             VStack(alignment: .leading) {
                 LibraryBudgetLabel(entry: entry)
                 // A copy kept after sync was reset or its account copy went away: a tap doesn't open
                 // it, so the row says how it comes back.
-                Text(deletionConflict ? String(localized: "Newer changes need review before deletion")
+                // Brief 01: made by a newer UrBudget, it stays closed here; every other budget still opens.
+                Text(entry.flag("updateRequired") && !trashed ? String(localized: "Update UrBudget on this device to open this budget. Your other budgets stay available.")
                      : recovery ? String(localized: "Kept copy. Hold to recover it as a new budget.")
                      : practice ? String(localized: "Practice budget") + " · " + String(localized: "The practice budget isn't synced.")
                      : libraryStatus(entry.text("status")))
@@ -275,7 +279,9 @@ struct LibraryView: View {
                 }
             }
             if !trashed && !recovery {
-                Button { open(entry) } label: { Label("Open", systemImage: "folder") }
+                if !entry.flag("updateRequired") {
+                    Button { open(entry) } label: { Label("Open", systemImage: "folder") }
+                }
                 if account && !remote && !entry.flag("pending") {
                     Button { libraryAction("evict", entry) } label: { Label("Remove download", systemImage: "icloud") }
                 }
@@ -287,9 +293,7 @@ struct LibraryView: View {
                     }
                 }
                 Button(role: .destructive) { deleting = entry } label: { Label("Move to Trash", systemImage: "trash") }
-            } else if deletionConflict {
-                Button { libraryAction("review_deletion", entry) } label: { Label("Review newer version", systemImage: "doc.text.magnifyingglass") }
-            } else if entry.text("lifecycle") == "trashed" {
+            } else if entry.text("lifecycle") == "trashed" && !resuming {
                 Button { libraryAction("restore", entry) } label: { Label("Restore", systemImage: "arrow.uturn.backward") }
             }
             if entry.text("lifecycle") == "recovery" || (trashed && !remote && !entry.flag("missing")) {
@@ -304,7 +308,7 @@ struct LibraryView: View {
             if LibraryTrash.onDeviceOnly(entry) { Button(role: .destructive) { purging = entry } label: { Label("Delete", systemImage: "trash.slash") } }
         }
         .swipeActions(edge: .leading) {
-            if entry.text("lifecycle") == "trashed" && !deletionConflict {
+            if entry.text("lifecycle") == "trashed" && !resuming {
                 Button { libraryAction("restore", entry) } label: { Label("Restore", systemImage: "arrow.uturn.backward") }.tint(.urAccent)
             }
         }
@@ -314,10 +318,10 @@ struct LibraryView: View {
         switch value {
         case "Saved on this device", "local_only": return String(localized: "Saved on device")
         case "In Trash": return String(localized: "Trash")
-        case "Waiting", "queued", "waiting", "Deletion waiting": return String(localized: "Waiting to sync")
+        case "Waiting", "queued", "waiting", "conflict", "Deletion waiting": return String(localized: "Waiting to sync")
         case "Available online", "Download removed": return String(localized: "Available to download")
         case "Synced", "synced", "uploaded", "downloaded", "merged": return String(localized: "Synced")
-        case "Needs attention", "error", "recovery", "conflict": return String(localized: "Sync needs you")
+        case "Needs attention", "error", "recovery": return String(localized: "Sync needs you")
         case "locked", "paused", "signed_out": return String(localized: "Sync paused")
         default: return value
         }
@@ -325,10 +329,12 @@ struct LibraryView: View {
 
     private func libraryAction(_ action: String, _ entry: JSON) {
         run {
-            _ = try await store.service("library_" + action, ["id": entry["id"]], changesBudget: action == "review_deletion")
+            let method = "library_" + action, params: JSON = ["id": entry["id"]]
+            _ = try await store.service(method, params)
+            // Gone for good: its saved views go too, for every profile (SavedViews).
+            if action == "purge" { SavedViews.forget(.standard, budget: SavedViews.key(of: entry)) }
             store.reload()
             sync.syncSoon()
-            if action == "review_deletion" { dismiss() }
         }
     }
 
@@ -353,7 +359,14 @@ struct LibraryView: View {
             Button { confirmRestore(backup) } label: { Label("Restore", systemImage: "arrow.counterclockwise") }
                 .disabled(busy || store.revision.isEmpty)
             if backup.portable {
-                ShareLink(item: URL(fileURLWithPath: backup.path)) { Label("Share", systemImage: "square.and.arrow.up") }
+                // While amounts are hidden it asks first (AmountPrivacy): the backup has the real figures.
+                if AmountPrivacy.shared.hidden {
+                    Button {
+                        RealValuesRequest.ask(.share, into: $realValues) { WebPresenter.share(URL(fileURLWithPath: backup.path)) }
+                    } label: { Label("Share", systemImage: "square.and.arrow.up") }
+                } else {
+                    ShareLink(item: URL(fileURLWithPath: backup.path)) { Label("Share", systemImage: "square.and.arrow.up") }
+                }
             }
         }
     }
@@ -368,7 +381,7 @@ struct LibraryView: View {
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
             if matches {
-                Button { restoreRecovery(recovery) } label: { Label("Restore changes", systemImage: "arrow.uturn.backward.circle") }
+                Button { restoreRecovery() } label: { Label("Restore changes", systemImage: "arrow.uturn.backward.circle") }
                     .disabled(busy)
             }
             Button { exportRecovery(recovery) } label: { Label("Export them", systemImage: "square.and.arrow.up") }
@@ -387,6 +400,7 @@ struct LibraryView: View {
     private func read() async throws -> LibraryState {
         var state = LibraryState()
         state.budgets = try await store.listBudgets()
+        SavedViews.forgetPurged(.standard, entries: state.budgets)
         if store.budget != nil {
             state.backups = try await store.service("list_backups").array.filter(\.isObject).map(LibraryBackup.init)
             state.keep = Int(try await store.service("backup_retention").int)
@@ -405,7 +419,7 @@ struct LibraryView: View {
                 try await work()
                 if let success { store.showToast(success) }
             } catch {
-                store.error = BudgetStore.readable(error)
+                store.error = error.localizedDescription
             }
             working = false
             reads += 1
@@ -413,7 +427,7 @@ struct LibraryView: View {
     }
 
     private func open(_ entry: JSON) {
-        guard !store.busy, !entry.flag("missing") || ["remote", "evicted"].contains(entry.text("availability")) else { return }
+        guard !store.busy, !entry.flag("updateRequired"), !entry.flag("missing") || ["remote", "evicted"].contains(entry.text("availability")) else { return }
         let id = entry.text("id"), name = entry.text("name")
         run(String(localized: "Opened \(name)")) {
             try await store.perform { repository in ((), try await repository.open(id: id)) }
@@ -423,7 +437,10 @@ struct LibraryView: View {
     /// Deletes for good every budget in Trash that lives only on this device.
     private func emptyTrash() {
         run {
+            let trash = try await store.listBudgets().filter { ["trashed", "recovery"].contains($0.text("lifecycle")) }
             let result = try await store.service("library_empty_trash")
+            let left = Set(try await store.listBudgets().filter { $0.text("lifecycle") != "purged" }.map { $0.text("id") })
+            for entry in trash where !left.contains(entry.text("id")) { SavedViews.forget(.standard, budget: SavedViews.key(of: entry)) }
             store.reload()
             if let failed = result.rows("failed").first {
                 throw AppError(failed.text("error"))
@@ -445,7 +462,7 @@ struct LibraryView: View {
         let params: JSON = ["name": .string(name.trimmingCharacters(in: .whitespaces)), "asOf": .string(asOf)]
         run(String(localized: "Fresh start created")) {
             try await store.perform { repository in
-                let (id, _) = try await repository.commitService("fresh_start", params)
+                let (id, _) = try await repository.saving("fresh_start", params)
                 return ((), try await repository.open(id: id.string))
             }
         }
@@ -484,24 +501,20 @@ struct LibraryView: View {
     /// Restores a backup file in the edit queue with the revision that was showing, so a newer change stops it.
     private func restore(_ backup: LibraryBackup) {
         let params: JSON = ["path": .string(backup.path), "expectedToken": .string(restoreToken)]
-        run(String(localized: "Backup restored")) { _ = try await store.service("restore_backup_file", params, changesBudget: true) }
+        run(String(localized: "Backup restored")) { _ = try await store.saving("restore_backup_file", params) }
     }
 
-    /// Puts the unsaved changes back as the draft (Rust restores the fields it keeps out of it) and commits them.
-    private func restoreRecovery(_ recovery: JSON) {
-        let draft = recovery["budget"]
+    /// Saves the unsaved changes as one edit, the way every other change is saved, so Undo takes
+    /// them back (`restore_recovery`); the store works out the change and lets the file go. One
+    /// that touches reconciled entries is reviewed first.
+    private func restoreRecovery() {
         let store = store
-        run(String(localized: "Unsaved changes restored")) {
+        run {
             do {
-                try await store.perform { repository in
-                    _ = try await store.service("replace_draft", ["budget": draft])
-                    let (_, snapshot) = try await repository.commitService("commit_budget", [:])
-                    return ((), snapshot)
-                }
-            } catch {
-                // Never leave a half-applied draft behind the next edit.
-                store.reload()
-                throw error
+                try await store.restoreRecovery()
+                store.showToast(String(localized: "Unsaved changes restored"))
+            } catch is ReviewDeclined {
+                // Later at its review: nothing was saved, and the changes are still offered here.
             }
         }
     }
@@ -518,7 +531,7 @@ struct LibraryView: View {
         let data = (try? JSONSerialization.data(withJSONObject: budget.foundation, options: [.prettyPrinted, .sortedKeys])) ?? budget.data()
         export = LibraryExport(file: TextFile(data: data), type: .json, name: "UrBudget-unsaved-changes-\(Dates.today).json",
                                done: String(localized: "Unsaved changes exported"))
-        exporting = true
+        RealValuesRequest.ask(.export, into: $realValues) { exporting = true }
     }
 
     private func present<Value>(_ value: Binding<Value?>) -> Binding<Bool> {

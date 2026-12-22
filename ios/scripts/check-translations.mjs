@@ -57,6 +57,51 @@ function texts(localization, forms, where) {
   return out;
 }
 
+// The arguments a localization varies by count: its plural substitutions' argument numbers, and
+// for a whole-string plural, its only counted argument (or every integer one, if it has several).
+function countedArguments(localization, expected) {
+  const counted = new Set();
+  for (const substitution of Object.values(localization?.substitutions ?? {})) {
+    if (substitution.variations?.plural) counted.add(substitution.argNum);
+  }
+  if (localization?.variations?.plural) {
+    for (const [position, kind] of expected) if (kind === 'integer') counted.add(position);
+  }
+  return counted;
+}
+
+function canDropCount(lang, form) {
+  return lang.rtl ? ['zero', 'one', 'two'].includes(form) : (!lang.zeroUsesOne && !lang.oneNeedsCount && form === 'one');
+}
+
+// A translation must vary by count wherever its English does: a single form, written before the
+// English gained plural forms, passes every other check with stale words. Each plural
+// substitution's forms must be translated and keep its argument (%arg), as whole-string forms do.
+function checkCounts(english, loc, lang, where, expected) {
+  const englishCounts = countedArguments(english, expected);
+  if (!englishCounts.size) return;
+  const given = countedArguments(loc, expected);
+  for (const position of englishCounts) {
+    if (!given.has(position)) {
+      problems.push(`${where} [${lang.code}]: English varies by count (argument ${position}), so this needs plural forms (${lang.forms.join(', ')})`);
+    }
+  }
+  for (const [name, substitution] of Object.entries(loc.substitutions ?? {})) {
+    const plural = substitution.variations?.plural;
+    if (!plural) continue;
+    if (!new RegExp(`%(\\d+\\$)?#@${name}@`).test(loc.stringUnit?.value ?? '')) {
+      problems.push(`${where} [${lang.code}]: substitution "${name}" isn't used in the text`);
+    }
+    for (const [form, unit] of Object.entries(plural)) {
+      const at = `${where} [${lang.code}] (${name}, ${form})`;
+      if (!unit.stringUnit || unit.stringUnit.state !== 'translated') { problems.push(`${at}: not marked translated`); continue; }
+      const value = unit.stringUnit.value ?? '';
+      if (!value.trim()) problems.push(`${at}: empty translation`);
+      else if (!value.includes('%arg') && !canDropCount(lang, form)) problems.push(`${at}: %arg is missing`);
+    }
+  }
+}
+
 for (const name of catalogs) {
   let catalog;
   try {
@@ -78,6 +123,7 @@ for (const name of catalogs) {
       const before = problems.length;
       const loc = entry.localizations?.[lang.code];
       if (!loc) { problems.push(`${where} [${lang.code}]: missing`); continue; }
+      checkCounts(english, loc, lang, where, expected);
       for (const [label, unit, substitutions] of texts(loc, lang.forms, `${where} [${lang.code}]`)) {
         const at = label ? `${where} [${lang.code}] (${label})` : `${where} [${lang.code}]`;
         if (!unit || unit.state !== 'translated') { problems.push(`${at}: not marked translated`); continue; }
@@ -88,9 +134,8 @@ for (const name of catalogs) {
         for (const [position, kind] of given) {
           if (expected.get(position) !== kind) problems.push(`${at}: argument ${position} (${kind}) doesn't match the English`);
         }
-        const canDropCount = lang.rtl ? Boolean(label) : (!lang.zeroUsesOne && !lang.oneNeedsCount && label === 'one');
         for (const [position, kind] of expected) {
-          if (!given.has(position) && !(canDropCount && kind !== 'object')) problems.push(`${at}: argument ${position} is missing`);
+          if (!given.has(position) && !(canDropCount(lang, label) && kind !== 'object')) problems.push(`${at}: argument ${position} is missing`);
         }
         if (lang.rtl) {
           for (const match of value.matchAll(/%(\d+\$)?@/g)) {

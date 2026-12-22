@@ -140,8 +140,10 @@ targets:
     sources:
       - path: UrBudgetWidgets
       - path: UrBudget/Core/CurrencyText.swift
+      - path: UrBudget/Core/SubcategoryPath.swift
       - path: UrBudget/Widgets/WidgetModel.swift
       - path: UrBudget/Widgets/WidgetViews.swift
+      - path: UrBudget/Widgets/WidgetMore.swift
       - path: UrBudget/Widgets/WidgetIntents.swift
       - path: UrBudget/Localizable.xcstrings
     info:
@@ -179,11 +181,39 @@ targets:
       # The patch cases Rust, Kotlin and TypeScript apply too (BudgetPatchTests).
       - path: ../shared/fixtures/patch-cases.json
         buildPhase: resources
+      # Every search destination and its platforms (Request 57, contract section 4): the route test (SearchRoutesTests).
+      - path: ../shared/fixtures/search-destinations.json
+        buildPhase: resources
+      # Saved views schema 2's exact bytes, schema 1 and newer cases (Request 57, register contract section 4).
+      - path: ../shared/fixtures/saved-views-v2.json
+        buildPhase: resources
+      # The account rules Rust, Kotlin and TypeScript check too (AccountRulesTests).
+      - path: ../shared/fixtures/accounts.json
+        buildPhase: resources
       - path: ../shared/fixtures/investments-report.json
         buildPhase: resources
       - path: ../shared/fixtures/investments-report-expected.json
         buildPhase: resources
       - path: ../shared/fixtures/investments-report-legacy.json
+        buildPhase: resources
+      # The subcategory examples Rust, Kotlin and TypeScript read too (SubcategoriesTests).
+      - path: ../shared/fixtures/subcategories.json
+        buildPhase: resources
+      - path: ../shared/fixtures/subcategories-expected.json
+        buildPhase: resources
+      # The payee suggestions and editor steps the desktop and Android run too (PayeeChoicesTests).
+      - path: ../shared/fixtures/payee-choices.json
+        buildPhase: resources
+      # The Forecast's due-now example and X14's linked loan goal, as the engine writes them (FundingTests).
+      - path: ../shared/fixtures/forecast-due-now.json
+        buildPhase: resources
+      - path: ../shared/fixtures/loan-funding-x14.json
+        buildPhase: resources
+      # The payoff experience's quotes, plans and comparison, as the engine gives them (LoanPayoffTests, brief 06).
+      - path: ../shared/fixtures/loan-payoff.json
+        buildPhase: resources
+      # The engine's Needs-a-category answers the desktop and Android check too (NeedsCategorySetTests).
+      - path: ../shared/fixtures/needs-category.json
         buildPhase: resources
     dependencies:
       - target: UrBudget

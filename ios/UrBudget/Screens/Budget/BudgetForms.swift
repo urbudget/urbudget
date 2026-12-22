@@ -43,7 +43,7 @@ struct FormSheet<Content: View>: View {
                                     try await onConfirm()
                                     dismiss()
                                 } catch {
-                                    self.error = BudgetStore.readable(error)
+                                    self.error = error.localizedDescription
                                 }
                                 saving = false
                             }
@@ -126,12 +126,7 @@ struct NewGroupForm: View {
         let trimmed = name.trimmingCharacters(in: .whitespaces)
         let taken = existing.contains(trimmed)
         FormSheet(title: String(localized: "New category group"), confirm: String(localized: "Add"), enabled: !trimmed.isEmpty && !taken) {
-            try await store.editing { budget in
-                var order = budget["groupOrder"].array
-                if order.isEmpty { order = existing.map(JSON.string) }
-                order.append(.string(trimmed))
-                budget["groupOrder"] = .array(order)
-            }
+            try await store.committingWorkflow(["type": "addGroup", "name": .string(trimmed)])
         } content: {
             TextField("Group name", text: $name).wordsCapitalized()
             if taken { FormErrorView(message: String(localized: "There is already a group called \(trimmed).")) }
@@ -178,15 +173,11 @@ struct DeleteGroupForm: View {
         let count = members.count
         let hidden = members.count { $0.flag("hidden") }
         FormSheet(title: String(localized: "Delete \(group)"), confirm: String(localized: "Delete"), enabled: count == 0 || !target.isEmpty, destructive: true) {
-            if count == 0 {
-                try await store.editing { budget in
-                    budget["groupOrder"] = .array(budget["groupOrder"].array.filter { $0.string != group })
-                }
-                store.showToast(String(localized: "Deleted \(group)."), undo: true)
-            } else {
-                try await store.committingWorkflow(["type": "renameGroup", "from": .string(group), "to": .string(target)])
-                store.showToast(String(localized: "Deleted \(group). Its categories moved to \(target)."), undo: true)
-            }
+            // Its categories, hidden ones too, move first.
+            var action: JSON = ["type": "deleteGroup", "name": .string(group)]
+            if count > 0 { action["moveTo"] = .string(target) }
+            try await store.committingWorkflow(action)
+            store.showToast(count == 0 ? String(localized: "Deleted \(group).") : String(localized: "Deleted \(group). Its categories moved to \(target)."), undo: true)
         } content: {
             if count == 0 {
                 Text("The group is empty.").foregroundStyle(Color.secondary)
@@ -307,7 +298,7 @@ final class EditorDraftCheckpoint {
                                     "target": .string(target), "baseline": baseline, "values": values]
                 _ = try await Task.detached { try NativeCore.service("editor_checkpoint", params) }.value
                 checkpointFailed = false
-            } catch { checkpointFailed = true; store?.error = BudgetStore.readable(error) }
+            } catch { checkpointFailed = true; store?.error = error.localizedDescription }
         }
     }
     func discard(onlyIfActive: Bool = false) {
@@ -319,7 +310,7 @@ final class EditorDraftCheckpoint {
                 if onlyIfActive && checkpointFailed { return }
                 let params: JSON = ["budgetId": .string(budget), "id": .string(id), "epoch": .string(String(savedEpoch)), "onlyIfActive": .bool(onlyIfActive)]
                 _ = try await Task.detached { try NativeCore.service("editor_discard", params) }.value
-            } catch { store?.error = BudgetStore.readable(error) }
+            } catch { store?.error = error.localizedDescription }
         }
     }
 }

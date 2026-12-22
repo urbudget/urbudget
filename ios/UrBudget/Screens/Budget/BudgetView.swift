@@ -10,6 +10,35 @@ struct RegisterTarget: Hashable {
     var only: [String] = []
     /// Words the register starts searching for: a report's payee.
     var search = ""
+    /// A saved view the register starts on, opened from another register (SavedViews).
+    var view: SavedViews.Opening?
+    /// Which of `category`'s lines a report's drill was on (`SubcategoryChoice.key`): all, plain or one child's.
+    var subcategory = ""
+    /// Search's exact focus (Request 57): the receipt scrolled to and highlighted, with its lines
+    /// expanded and these line keys (`{id}:{ordinal}`) marked. Inspection only: never a selection,
+    /// an editor or an approval.
+    var focus = ""
+    var focusLines: [String] = []
+    /// Search's temporary view: exactly these transactions (`[]` an empty view), separate from the
+    /// assistant's `only`. Never restored, and never saved as a view.
+    var scope: [String]?
+    /// A view of search's: its words and ids aren't kept with the scene.
+    var transient = false
+    /// A status (`RegisterIndex.Filter.status`) or flag (`__any`) the register starts on.
+    var status = ""
+    var flag = ""
+    /// Search's saved view to repair (Request 57): the register opens with its Repair alert; empty
+    /// for the first one this build can repair (the Saved views to repair count).
+    var repair: String?
+    /// See all's chips this register has no control of its own for (an exact payee, a kind, an
+    /// account, a second category): only the shared matcher reads them (Request 57). Never saved.
+    var chips: [SearchChip] = []
+
+    /// Exactly what a Needs-a-category count counts on `day` (the engine's set): the chip, dated
+    /// through the day. Searching for it without a date still finds what's dated later.
+    static func needsCategory(on day: String) -> RegisterTarget {
+        RegisterTarget(category: NeedsCategory, through: day.isEmpty ? Dates.today : day)
+    }
 }
 
 /// A request to move money: the category it starts from, and whether money goes to or comes from another.
@@ -42,6 +71,8 @@ enum BudgetSheet: Identifiable {
     case reconcile(String)
     case importFile
     case practiceTasks
+    /// Add subcategory, from a category's menu or the row at the end of its subcategories (Request 35).
+    case addSubcategory(String)
 
     var id: String {
         switch self {
@@ -63,6 +94,7 @@ enum BudgetSheet: Identifiable {
         case .reconcile(let account): return "reconcile:\(account)"
         case .importFile: return "importFile"
         case .practiceTasks: return "practiceTasks"
+        case .addSubcategory(let id): return "addSubcategory:\(id)"
         }
     }
 }
@@ -81,18 +113,15 @@ extension PageWarm {
 }
 
 /// A month's list worked out off the main thread, from the budget as it was when asked for. What
-/// needs a category is the count kept for that snapshot; where there's none yet, it's counted
+/// needs a category is the engine's set kept for that snapshot; where there's none yet, it's read
 /// with this list and kept, so the next month opened has it.
 @MainActor private func loadBudgetModel(_ store: BudgetStore, budget: JSON, summary: JSON, month: String,
                                         counted key: NeedsCategoryKeep.Key) async -> BudgetModel {
-    let known = NeedsCategoryKeep.counts(key)
-    let model = await Task.detached(priority: .userInitiated) {
+    // Read for the snapshot this list is of: one that has moved on since keeps its own.
+    let known = key == NeedsCategoryKeep.key(store) ? await NeedsCategoryKeep.load(store) : NeedsCategoryKeep.counts(key)
+    return await Task.detached(priority: .userInitiated) {
         buildBudgetModel(budget: budget, summary: summary, month: month, needsCategory: known)
     }.value
-    // Kept while the budget still stands as it was counted: a count that arrives late doesn't
-    // take a newer one's place.
-    if known == nil, key == NeedsCategoryKeep.key(store) { NeedsCategoryKeep.keep(model.needsCategory, for: key) }
-    return model
 }
 
 /// The budget, as YNAB's app lays it out on a phone: Unassigned as a solid banner, then each group a
@@ -106,6 +135,13 @@ struct BudgetView: View {
     // Hidden categories start folded, as on the desktop; folds are kept per budget.
     @State private var collapsed: Set<String> = [HiddenGroup]
     @State private var foldsLoaded = false
+    /// Categories whose subcategory rows are closed on this device (Request 35): open by default.
+    @State private var subFolds: Set<String> = []
+    /// This month's spending by subcategory for the categories that show it, and the reads it's made of.
+    @State private var subSpending = Loaded<SubcategorySpending>()
+    @State private var subReads = SubcategorySpendingReads()
+    /// A subcategory row's Rename….
+    @State private var renamingSub: Subcategory?
     @State private var sheet: BudgetSheet?
     @State private var path: [RegisterTarget] = []
     /// The list for the budget's month. Another month's opens on its own figures, so the last
@@ -122,6 +158,9 @@ struct BudgetView: View {
     @State private var span = WindowSpan()
     /// The category open beside the budget on a wide window, where a phone shows it as a sheet.
     @State private var docked: DockedCategory?
+    /// How far the list was scrolled, for the list made in its place when a category opens or closes
+    /// beside it under the iPad's floating tab bar (`madeBesideTopTabs`).
+    @State private var listScroll = KeptScroll()
     /// Categories an assistant's card named ("Show in the budget"): marked until one is opened or
     /// the tab is left.
     @State private var marked: Set<String> = []
@@ -141,8 +180,9 @@ struct BudgetView: View {
     @State private var lesson: GuideLessonRequest?
     /// Your first month, while this new budget has one and it isn't hidden (GuideJourney.swift).
     @State private var journey: GuideJourney?
-    /// The first month in numbers, once all of it is done: shown this once.
-    @State private var journeySummary: AttributedString?
+    /// The first month in numbers, once all of it is done: shown this once. Kept as the engine's
+    /// phrase and written out as it's drawn, so its figures follow Hide amounts (AmountPrivacy).
+    @State private var journeySummary: GuidePhrase?
     @State private var journeyDone = false
     /// Counts the ticks recorded here ("That's all of them"), so the first month is read again.
     @State private var ticked = 0
@@ -192,6 +232,11 @@ struct BudgetView: View {
     @Environment(\.horizontalSizeClass) private var widthClass
     /// A phone held upright: its bar has room for the month and two buttons beside it.
     private var phone: Bool { widthClass == .compact }
+    /// A category open beside the budget under the iPad's floating tab bar, which the budget's
+    /// navigation is made for (`madeBesideTopTabs`).
+    private var besideTopTabs: Bool {
+        WideLayout.besideTopTabs(split: wide && split?.hinge != true && docked != nil, pad: UIDevice.current.userInterfaceIdiom == .pad)
+    }
 
     /// Opens a category: beside the budget where there's room, else as a sheet. Everything else
     /// (Move money, Unassigned, the forms) is a sheet either way.
@@ -202,8 +247,10 @@ struct BudgetView: View {
         switch request {
         case .category(let id, let assign):
             docked = DockedCategory(opened: id, shown: id, assign: assign, count: (docked?.count ?? 0) + 1)
+            listScroll.row = id
         case .categoryPage(let id, let route):
             docked = DockedCategory(opened: id, shown: id, route: route, count: (docked?.count ?? 0) + 1)
+            listScroll.row = id
         default:
             sheet = request
         }
@@ -221,7 +268,7 @@ struct BudgetView: View {
                                   move: { sheet = .move(MoveRequest(category: $0, direction: $1)) },
                                   transactions: { target in self.docked = nil; path.append(target) },
                                   startRoute: docked.route,
-                                  close: { self.docked = nil }, shows: { self.docked?.shown = $0 })
+                                  close: { self.docked = nil }, shows: { self.docked?.shown = $0; listScroll.row = $0 })
                         .id(docked.count)
                 } else {
                     FoldSideHint()
@@ -268,6 +315,8 @@ struct BudgetView: View {
         .assistant($asking)
         .cover(item: $launchEditor) { TransactionEditor(request: $0) }
         .onAppear(perform: loadFolds)
+        .background { subcategoryReads }
+        .modifier(SubcategoryRenameAlert(renaming: $renamingSub))
         // A widget's link: a category, Cover overspending or Assign for one, or Unassigned.
         .onChange(of: AppActions.shared.budgetRequest, initial: true) { _, request in takeWidgetRequest(request) }
         // One that came with another month showing waits there until this month's figures are in.
@@ -285,11 +334,10 @@ struct BudgetView: View {
                 if let first = store.budget?.rows("categories").first { show(.category(first.text("id"), assign: false)) }
             // A category with a target that still needs money, and its pages.
             case "needs", "assign", "target", "categoryDetails":
-                let month = store.month
                 let totals = store.summary?.rows("categories") ?? []
                 let ordinary = store.budget?.rows("categories").filter { $0.text("paymentAccountId").isEmpty && !$0.flag("hidden") } ?? []
                 let short = ordinary.first { c in
-                    CategoryStatus(category: c, summary: totals.first { $0.text("id") == c.text("id") }, month: month).needed > 0
+                    CategoryStatus(summary: totals.first { $0.text("id") == c.text("id") }).needed > 0
                 } ?? ordinary.first
                 if let id = short?.text("id") {
                     switch LaunchRoute.open {
@@ -332,7 +380,7 @@ struct BudgetView: View {
                 .toolbar {
                     // A phone's bar is Android's: the views and the page's help on the start side,
                     // the month in the middle, the assistant and ⋯ on the end side, each its own
-                    // button.
+                    // button. Search UrBudget is off the bar (Request 70): More has its field.
                     ToolbarItem(placement: .leadingBar) { viewsMenu }
                     if phone {
                         BarGap(placement: .leadingBar)
@@ -344,10 +392,12 @@ struct BudgetView: View {
                     if phone { BarGap(placement: .trailingBar) }
                     ToolbarItem(placement: .trailingBar) { BudgetActionsMenu(checkin: openCheckin) }
                 }
+                .searchResults(.budget)
                 .navigationDestination(for: RegisterTarget.self) { TransactionsList(target: $0) }
                 .overlay(alignment: .bottomTrailing) { AddTransactionButton(shrink: addShrink, guide: .add) }
                 .startPaneContent()
         }
+        .madeBesideTopTabs(besideTopTabs)
     }
 
     private func takeWidgetRequest(_ request: AppActions.Link?) {
@@ -377,6 +427,36 @@ struct BudgetView: View {
         foldsLoaded = true
         guard let key = store.budgetKey else { return }
         if let saved = UserDefaults.standard.stringArray(forKey: "folds.\(key)") { collapsed = Set(saved) }
+        subFolds = SubcategoryFolds.closed(key)
+    }
+
+    /// The month's spending by subcategory for the categories that show it (Request 35), read
+    /// beside the list: one read per category, month and revision, reused until the revision
+    /// changes. Only categories with subcategories that are open are read (and those whose chevron
+    /// waits on it); hidden ones only while Hidden shows, and none in a folded group: unfolded,
+    /// its categories are read then.
+    private var subcategoryReads: some View {
+        let index = store.subcategories
+        let unseen: Set<String> = index.list.isEmpty ? []
+            : SubcategoryRows.unseen(store.budget?.rows("categories") ?? [], showHidden: showHidden, folded: collapsed)
+        let wanted = SubcategoryRows.wanted(index, closed: subFolds, skip: unseen.contains)
+        let month = store.month
+        let stamp = SubcategoryReadStamp(owner: store.pageOwner, month: month, version: store.pageVersion)
+        let reads = subReads
+        return Color.clear
+            .loadPage("budget.subcategories", scope: month, version: SubcategoryReadVersion(stamp: stamp, wanted: wanted), into: $subSpending) {
+                // The engine's read carries each category's Activity, as the category sheet reads
+                // it: what Activity counts beyond Spending is then the category's own.
+                try await reads.spending(wanted, stamp: stamp) { id in
+                    let json = try await store.query("subcategoryBreakdown", ReportMath.activitySpendingRequest(parent: id, month: month))
+                    return ReportMath.activitySpending(json)
+                }
+            }
+            .onChange(of: subFolds) { _, closed in
+                guard foldsLoaded else { return }
+                SubcategoryFolds.save(closed, store.budgetKey)
+            }
+            .accessibilityHidden(true)
     }
 
     /// Asks the engine which tip this budget is at today, if any; none on another month, with the
@@ -402,7 +482,7 @@ struct BudgetView: View {
         if action.kind == "guide" {
             let path = Guide.sitePath(shown.path)
             Task {
-                do { _ = try await store.service("account_open", ["next": .string(path)]) } catch { store.error = BudgetStore.readable(error) }
+                do { _ = try await store.service("account_open", ["next": .string(path)]) } catch { store.error = error.localizedDescription }
             }
         } else {
             perform(action.kind, category: shown.categoryId, account: shown.accountId, lesson: shown.lesson)
@@ -423,7 +503,7 @@ struct BudgetView: View {
             if let category { show(.category(category, assign: true)) } else { sheet = .unassigned }
         case "target":
             if let category { show(.categoryPage(category, .target)) }
-        case "categorize": path.append(RegisterTarget(category: NeedsCategory))
+        case "categorize": path.append(.needsCategory(on: Dates.today))
         case "reconcile":
             if let account { sheet = .reconcile(account) }
         // The first month's adds: the form's tour starts by itself the first time.
@@ -448,12 +528,9 @@ struct BudgetView: View {
             journey = nil
             return
         }
-        var ticks = Guide.seen(defaults.string(forKey: Guide.ticksKey(key)))
-        // A move between categories made anywhere counts, not only from the Move money sheet.
-        if !ticks.contains("moved"), Guide.movedBetweenCategories(budget) {
-            Guide.mark("moved", in: Guide.ticksKey(key))
-            ticks.append("moved")
-        }
+        // A move between categories made anywhere bends the plan: the engine reads that from the
+        // budget's moves itself, besides the "moved" tick the Move money sheet sends.
+        let ticks = Guide.seen(defaults.string(forKey: Guide.ticksKey(key)))
         let params = Guide.journeyParams(today: Dates.today, ticks: ticks, kept: defaults.string(forKey: Guide.milestonesKey(key)))
         let reply = try? await store.query("guideJourney", params)
         guard !Task.isCancelled, key == store.budgetKey else { return }
@@ -464,14 +541,9 @@ struct BudgetView: View {
         let (kept, stored) = Guide.sticky(found, done: defaults.string(forKey: Guide.milestonesKey(key)))
         defaults.set(stored, forKey: Guide.milestonesKey(key))
         if kept.milestones.allSatisfy(\.done), !journeyDone {
-            let currency = store.currency
             journeyDone = true
             defaults.set("on", forKey: Guide.journeyHiddenKey(key))
-            withAnimation(.snappy) {
-                journeySummary = kept.summary.map {
-                    Guide.phrase($0.text, amounts: $0.amounts, months: $0.months, money: { money($0, currency) }, monthName: Dates.monthName)
-                } ?? AttributedString()
-            }
+            withAnimation(.snappy) { journeySummary = kept.summary ?? GuidePhrase(text: "") }
         }
         if kept != journey { withAnimation(.snappy) { journey = kept } }
     }
@@ -524,16 +596,12 @@ struct BudgetView: View {
 
     /// The month's list as the budget stands, worked out here and now: quick enough for a month's
     /// categories, so a new month opens on its own figures. What needs a category isn't the
-    /// month's: it's the count kept for the snapshot (`NeedsCategoryKeep`), which reading every
-    /// transaction for would hold the month's first frame back.
+    /// month's: it's the engine's set kept for the snapshot (`NeedsCategoryKeep`). Before it has
+    /// been read for this snapshot, the list is the load's, which reads it.
     private static func model(_ store: BudgetStore) -> BudgetModel? {
-        guard let budget = store.budget, let summary = store.summary else { return nil }
-        let key = NeedsCategoryKeep.key(store)
-        let known = NeedsCategoryKeep.counts(key)
-        let built = buildBudgetModel(budget: budget, summary: summary, month: store.month, needsCategory: known)
-        // Nothing has counted it for this snapshot yet: counted here this once, and kept.
-        if known == nil { NeedsCategoryKeep.keep(built.needsCategory, for: key) }
-        return built
+        guard let budget = store.budget, let summary = store.summary,
+              let known = NeedsCategoryKeep.counts(NeedsCategoryKeep.key(store)) else { return nil }
+        return buildBudgetModel(budget: budget, summary: summary, month: store.month, needsCategory: known)
     }
 
     @ViewBuilder private var content: some View {
@@ -579,6 +647,8 @@ struct BudgetView: View {
         // spending category, a card's payment category only when there's nothing else.
         let shownRows = visible.filter { !collapsed.contains($0.group.name) }.flatMap(\.rows)
         let firstRow = (shownRows.first { !$0.payment } ?? shownRows.first)?.id
+        // Subcategories show as rows under their open category (Request 35).
+        let subs = SubcategoryShown(index: store.subcategories, closed: subFolds, spending: subSpending.value, currency: currency, month: store.month)
         // Nothing is ever selected the list's way: the binding only lets the list tell which
         // category a tap or a hold is on (`openCategory`, `categoryMenu`).
         return ScrollViewReader { proxy in AppList(selection: .constant([])) {
@@ -609,7 +679,10 @@ struct BudgetView: View {
                                  act: { act($0, on: tip) }, hide: { act(nil, on: tip) })
                         .transition(.opacity.combined(with: .move(edge: .top)))
                 } else if card == .firstMonth, let journeySummary {
-                    GuideJourneySummary(summary: journeySummary.characters.isEmpty ? nil : journeySummary, hide: hideJourney)
+                    GuideJourneySummary(summary: journeySummary.text.isEmpty ? nil
+                                            : Guide.phrase(journeySummary.text, amounts: journeySummary.amounts, months: journeySummary.months,
+                                                           money: { money($0, currency) }, monthName: Dates.monthName),
+                                        hide: hideJourney)
                         .transition(.opacity)
                 } else if card == .firstMonth, let journey {
                     GuideJourneyCard(journey: journey, act: { act($1, on: $0) },
@@ -624,9 +697,9 @@ struct BudgetView: View {
                     Notice(text: futureText(model, currency), tone: model.shortfalls.isEmpty ? "info" : "negative",
                            icon: model.shortfalls.isEmpty ? "info.circle.fill" : "exclamationmark.triangle.fill")
                 }
-                if model.needsCategory.total > 0 {
-                    Notice(text: needsCategoryText(model.needsCategory.total, money(model.needsCategory.amount, currency)),
-                           tone: "attention", icon: "tag.fill", action: String(localized: "Review")) { path.append(RegisterTarget(category: NeedsCategory)) }
+                if let needs = model.needsCategory, needs.total > 0 {
+                    Notice(text: needsCategoryText(needs.total, money(needs.amount, currency)),
+                           tone: "attention", icon: "tag.fill", action: String(localized: "Review")) { path.append(.needsCategory(on: needs.day)) }
                 }
                 if overspent > 0 && filter == "all" {
                     // The assistant opens with the request in its field, for the person to send.
@@ -658,9 +731,14 @@ struct BudgetView: View {
 
             if model.uncategorized < 0 && (filter == "all" || filter == "overspent") {
                 Section {
-                    UncategorizedLine(activity: model.uncategorized, credit: model.uncategorizedCredit > 0, currency: currency,
+                    // Card debt only when cards spent all of it beyond their cash; with any cash in it,
+                    // it's overspending, as a category's (desktop uncategorizedStatus). It opens the
+                    // month's spending it adds up.
+                    UncategorizedLine(activity: model.uncategorized,
+                                      credit: model.uncategorizedCredit > 0 && model.uncategorizedCredit >= -model.uncategorized, currency: currency,
                                       assignedWidth: assignedWidth, availableWidth: availableWidth) {
-                        path.append(RegisterTarget(category: NeedsCategory))
+                        let (from, through) = Dates.monthBounds(store.month)
+                        path.append(RegisterTarget(category: NeedsCategory, from: from, through: through))
                     }
                 }
                 .plainRow()
@@ -684,15 +762,15 @@ struct BudgetView: View {
                 let open = !collapsed.contains(group.name)
                 Section {
                     if open {
-                        ForEach(rows) { row in line(row, assignedWidth, availableWidth, guide: row.id == firstRow) }
+                        ForEach(subs.items(rows)) { item in self.item(item, assignedWidth, availableWidth, firstRow: firstRow) }
                         if rows.isEmpty && group.name != HiddenGroup {
                             Button { sheet = .newCategory(group: group.name) } label: { Label("Add a category", systemImage: "plus") }.plainRow()
                                 .selectionDisabled()
                         }
                     }
                 } header: {
-                    GroupHeader(name: group.name, open: open, rows: rows, currency: currency, assignedWidth: assignedWidth, availableWidth: availableWidth,
-                                actions: group.name != HiddenGroup, asks: asks)
+                    GroupHeader(name: group.name, open: open, rows: rows, assigned: group.assigned, available: group.available, currency: currency,
+                                assignedWidth: assignedWidth, availableWidth: availableWidth, actions: group.name != HiddenGroup, asks: asks)
                 }
                 .heldStill(self.model.held)
             }
@@ -716,7 +794,7 @@ struct BudgetView: View {
                 .plainRow(vertical: 4)
                 .listRowBackground(Color.groupedBackground)
             }
-            Color.clear.frame(height: 64).listRowSeparator(.hidden).listRowBackground(Color.clear)
+            Color.clear.frame(height: AddTransactionButton.listClearance).listRowSeparator(.hidden).listRowBackground(Color.clear)
         }
         // "Show in the budget" on an assistant's card: its categories are marked, with whatever
         // hid them out of the way (a view, a search, a folded group, Hidden), and the first of
@@ -727,6 +805,11 @@ struct BudgetView: View {
             mark(marking.categories, in: model, proxy: proxy)
         }
         .onDisappear { marked = [] }
+        // Made anew as a category opens or closes beside it, the list starts at the top: if it had
+        // been scrolled, the category comes back into view (`KeptScroll`).
+        .onAppear {
+            if let row = listScroll.start(beside: besideTopTabs) { proxy.scrollTo(row, anchor: .center) }
+        }
         .onChange(of: asks.count) { _, _ in
             if let ask = asks.last { answer(ask, model) }
         }
@@ -739,6 +822,7 @@ struct BudgetView: View {
         .contextMenu(forSelectionType: String.self) { categoryMenu($0, model) } primaryAction: { openCategory($0, model) }
         .pageGround()
         .shrinksAddButton(addShrink)
+        .notingScroll(listScroll, beside: besideTopTabs)
         // A phone's bar keeps its room for the month's arrows: finding a category is in the Views menu.
         .modifier(MenuSearch(text: $search, searching: $searching, inMenu: phone, prompt: "Find a category"))
         .refreshable {
@@ -750,9 +834,20 @@ struct BudgetView: View {
 
     /// A category's row, as close to its neighbours as Android's. The category open beside the
     /// budget is marked in it, as are those an assistant's card showed.
-    private func line(_ row: CategoryRowModel, _ assignedWidth: CGFloat, _ availableWidth: CGFloat, guide: Bool = false) -> some View {
+    private func line(_ row: CategoryRowModel, _ assignedWidth: CGFloat, _ availableWidth: CGFloat, guide: Bool = false,
+                      subs: SubcategoryFold? = nil) -> some View {
         CategoryLine(row: row, assignedWidth: assignedWidth, availableWidth: availableWidth, guide: guide, showNeeded: showNeeded, showTargetBars: showTargetBars,
-                     marked: wide && docked?.shown == row.id || marked.contains(row.id), asks: asks)
+                     marked: wide && docked?.shown == row.id || marked.contains(row.id), subs: subs, asks: asks)
+    }
+
+    /// A row of a group: a category, or one of the subcategory rows under it. One view either way.
+    @ViewBuilder private func item(_ item: BudgetItem, _ assignedWidth: CGFloat, _ availableWidth: CGFloat, firstRow: String?) -> some View {
+        switch item {
+        case .category(let row, let subs):
+            line(row, assignedWidth, availableWidth, guide: row.id == firstRow, subs: subs)
+        case .sub(let sub, let figure, let spoken):
+            SubcategoryLine(line: sub, figure: figure, spoken: spoken, availableWidth: availableWidth)
+        }
     }
 
     /// What a row asked for (`BudgetRowAsks`), answered with the page as it is now.
@@ -767,6 +862,8 @@ struct BudgetView: View {
             sheet = .move(MoveRequest(category: id, direction: row.available < 0 ? "from" : "to"))
         case .fold(let group):
             withAnimation { if collapsed.contains(group) { collapsed.remove(group) } else { collapsed.insert(group) } }
+        case .subcategories(let id):
+            withAnimation(.snappy) { subFolds = SubcategoryFolds.toggled(subFolds, id) }
         case .group(let name, let action):
             if let group = model.groups.first(where: { $0.name == name }) { groupAction(action, group) }
         }
@@ -781,12 +878,50 @@ struct BudgetView: View {
     /// A tap on a category opens it.
     private func openCategory(_ ids: Set<String>, _ model: BudgetModel) {
         if let row = categoryRow(ids, model) { show(.category(row.id, assign: false)) }
+        else if ids.count == 1, let sub = ids.first.flatMap(SubcategoryLineModel.parse) { openSubcategoryRow(sub.categoryId, sub.kind) }
+    }
+
+    /// A subcategory row's tap: its transactions this month (No subcategory: the category's own
+    /// lines), as the category sheet opens them; Add subcategory's sheet.
+    private func openSubcategoryRow(_ categoryId: String, _ kind: SubcategoryLineModel.Kind) {
+        let choice: SubcategoryChoice
+        switch kind {
+        case .add:
+            sheet = .addSubcategory(categoryId)
+            return
+        case .plain: choice = .plain
+        case .child(let id): choice = .child(id)
+        }
+        let (from, through) = Dates.monthBounds(store.month)
+        docked = nil
+        path.append(RegisterTarget(category: categoryId, from: from, through: through, subcategory: choice.key))
+    }
+
+    /// A subcategory row held down: the Subcategories settings' own Rename… and Archive (Restore
+    /// for an archived one). No subcategory and Add subcategory have none.
+    @ViewBuilder private func subcategoryMenu(_ kind: SubcategoryLineModel.Kind) -> some View {
+        // Settings' own actions, named as its buttons are: "Rename Produce", as on Android.
+        if case .child(let id) = kind, let s = store.subcategories.get(id) {
+            let name = store.subcategories.displayName(s)
+            if s.archived {
+                Button { SubcategoryActions.run(store, SubcategoryActions.archive(s, false), SubcategoryActions.archived(s, false)) } label: {
+                    Label("Restore \(name)", systemImage: "arrow.uturn.backward")
+                }
+            } else {
+                Button { renamingSub = s } label: { Label("Rename \(name)", systemImage: "pencil") }
+                Button { SubcategoryActions.run(store, SubcategoryActions.archive(s, true), SubcategoryActions.archived(s, true)) } label: {
+                    Label("Archive \(name)", systemImage: "archivebox")
+                }
+            }
+        }
     }
 
     /// What can be done to a category held down, made only once it's held: a menu on every row
     /// was laid out with each row as it scrolled in.
     @ViewBuilder private func categoryMenu(_ ids: Set<String>, _ model: BudgetModel) -> some View {
-        if let row = categoryRow(ids, model) {
+        if ids.count == 1, let sub = ids.first.flatMap(SubcategoryLineModel.parse) {
+            subcategoryMenu(sub.kind)
+        } else if let row = categoryRow(ids, model) {
             Button { show(.category(row.id, assign: false)) } label: { Label("Details", systemImage: "info.circle") }
             Button { show(.category(row.id, assign: true)) } label: { Label("Assign", systemImage: "plus.forwardslash.minus") }
             Button { sheet = .move(MoveRequest(category: row.id, direction: row.available < 0 ? "from" : "to")) } label: {
@@ -796,9 +931,27 @@ struct BudgetView: View {
             if !row.payment {
                 Button { show(.categoryPage(row.id, .details)) } label: { Label("Name, group & note…", systemImage: "pencil") }
                 Button { sheet = .moveToGroup(row.id) } label: { Label("Move to group…", systemImage: "folder") }
+                if store.subcategories.canHaveChildren(row.id) {
+                    Button { sheet = .addSubcategory(row.id) } label: { Label("Add subcategory…", systemImage: "list.bullet.indent") }
+                }
                 Button { setHidden(row, !row.hidden) } label: {
                     Label(row.hidden ? "Show category" : "Hide category", systemImage: row.hidden ? "eye" : "eye.slash")
                 }
+            }
+            // Putting the budget in order from where a category is held (Request 71): Arrange on
+            // this category, the groups on its own. A card payment moves there too; a hidden
+            // category isn't arranged, it keeps its place.
+            if !row.hidden {
+                Section {
+                    Button { sheet = .arrange(ArrangeStart(tab: .categories, focus: "category:\(row.id)")) } label: {
+                        Label("Arrange categories", systemImage: "arrow.up.arrow.down")
+                    }
+                    Button { sheet = .arrange(ArrangeStart(tab: .groups, focus: "group:\(row.group)")) } label: {
+                        Label("Reorder groups", systemImage: "rectangle.stack")
+                    }
+                }
+            }
+            if !row.payment {
                 Divider()
                 Button(role: .destructive) { show(.categoryPage(row.id, .delete)) } label: { Label("Delete category…", systemImage: "trash") }
             }
@@ -910,7 +1063,7 @@ struct BudgetView: View {
     }
 
     private func setHidden(_ row: CategoryRowModel, _ hidden: Bool) {
-        store.upsert("categories", ["id": .string(row.id), "hidden": .bool(hidden)]) {
+        store.workflow(CategoryActions.save(id: row.id, hidden: hidden)) {
             store.showToast(hidden ? String(localized: "Hid \(row.name). Find it under Hidden categories.")
                                    : String(localized: "\(row.name) is shown again."), undo: true)
         }
@@ -923,7 +1076,7 @@ struct BudgetView: View {
         case "delete": sheet = .deleteGroup(group.name)
         case "quickAssign": sheet = .quickAssign(group: group.name)
         case "hide":
-            store.upsertMany("categories", group.rows.map { ["id": .string($0.id), "hidden": true] }) {
+            store.workflows(group.rows.map { CategoryActions.save(id: $0.id, hidden: true) }) {
                 store.showToast(String(localized: "Hid the categories in \(group.name). Find them under Hidden categories."), undo: true)
             }
         case "reorder": sheet = .arrange(ArrangeStart(tab: .groups, focus: "group:\(group.name)"))
@@ -951,7 +1104,11 @@ struct BudgetView: View {
         case .unassigned:
             UnassignedSheet(assignTo: {
                 sheet = .move(MoveRequest(category: Unassigned, direction: (store.summary?.long("readyToAssign") ?? 0) < 0 ? "from" : "to"))
-            }, editIncome: { sheet = .planning })
+            }, editIncome: { sheet = .planning }, showView: { view in
+                // The Targets' Show: the budget in that view, the sheet out of the way (Request 68).
+                sheet = nil
+                withAnimation(.snappy) { filter = view }
+            })
         case .planning:
             BudgetPlanningForm(month: store.month)
         case .newCategory(let group):
@@ -980,6 +1137,8 @@ struct BudgetView: View {
             BankFileImportView()
         case .practiceTasks:
             GuidePracticeTasks()
+        case .addSubcategory(let id):
+            AddSubcategoryForm(categoryId: id) { subFolds.remove($0) }
         }
     }
 }
@@ -1016,23 +1175,37 @@ struct UnassignedBanner: View {
     /// No accounts yet: there's no money in the budget to have assigned.
     var empty = false
     var action: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let fill: Color = amount > 0 ? .urPositive : amount < 0 ? .urNegative : .urZero
         let ink: Color = amount == 0 ? .primary : .urOnSolid
         Button(action: action) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(money(amount, currency)).font(.system(.title, weight: .heavy)).monospacedDigit()
-                        .lineLimit(1).minimumScaleFactor(0.6)
-                        // Another month's figure, or an edit's, rolls in.
-                        .contentTransition(.numericText(value: Double(amount)))
-                    Text(amount > 0 ? "Tap to assign" : amount < 0 ? "More is assigned than you have" : empty ? "No money in yet" : "All of it is assigned")
-                        .font(.footnote).opacity(0.85)
+            Group {
+                // At accessibility sizes the label goes under the figure, as the budget rows stack,
+                // so neither the figure nor "Unassigned" is squeezed into breaking.
+                if typeSize.isAccessibilitySize {
+                    VStack(alignment: .leading, spacing: 4) {
+                        figure
+                        HStack {
+                            Text("Unassigned").font(.headline)
+                            Spacer(minLength: 8)
+                            Image(systemName: "chevron.forward").font(.subheadline.weight(.bold))
+                        }
+                        note
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            figure
+                            note
+                        }
+                        Spacer()
+                        Text("Unassigned").font(.headline)
+                        Image(systemName: "chevron.forward").font(.subheadline.weight(.bold))
+                    }
                 }
-                Spacer()
-                Text("Unassigned").font(.headline)
-                Image(systemName: "chevron.forward").font(.subheadline.weight(.bold))
             }
             .foregroundStyle(ink)
             .padding(.horizontal, 18)
@@ -1040,7 +1213,19 @@ struct UnassignedBanner: View {
             .background(fill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Unassigned \(money(amount, currency)). Assign money")
+        .accessibilityLabel("Unassigned \(spokenMoney(amount, currency)). Assign money")
+    }
+
+    private var figure: some View {
+        Text(amounts: money(amount, currency)).font(.system(.title, weight: .heavy)).monospacedDigit()
+            .lineLimit(1).minimumScaleFactor(0.6)
+            // Another month's figure, or an edit's, rolls in.
+            .contentTransition(.numericText(value: Double(amount)))
+    }
+
+    private var note: some View {
+        Text(amount > 0 ? "Tap to assign" : amount < 0 ? "More is assigned than you have" : empty ? "No money in yet" : "All of it is assigned")
+            .font(.footnote).opacity(0.85)
     }
 }
 
@@ -1054,6 +1239,8 @@ struct UnassignedBanner: View {
         case open(String), assign(String), move(String)
         /// A group folded or unfolded, and an action of its menu.
         case fold(String), group(String, String)
+        /// A category's subcategory rows opened or closed (Request 35).
+        case subcategories(String)
     }
 
     private(set) var last: Ask?
@@ -1066,11 +1253,66 @@ struct UnassignedBanner: View {
     }
 }
 
+/// A row of a group in the budget's list: a category, or a row under it (Request 35).
+enum BudgetItem: Identifiable {
+    case category(CategoryRowModel, SubcategoryFold?)
+    case sub(SubcategoryLineModel, figure: String?, spoken: String)
+
+    var id: String {
+        switch self {
+        case .category(let row, _): row.id
+        case .sub(let line, _, _): line.id
+        }
+    }
+}
+
+/// The snapshot a month's subcategory reads are for: the budget, its month and revision (and day).
+struct SubcategoryReadStamp: Hashable {
+    var owner: String?
+    var month: String
+    var version: DayVersion
+}
+
+/// What the reads are asked for: the snapshot, and which categories show them.
+private struct SubcategoryReadVersion: Hashable {
+    var stamp: SubcategoryReadStamp
+    var wanted: [String]
+}
+
+/// Subcategories as the list is drawn: which categories open, and the rows under the open ones,
+/// with their figures written as the budget writes them (masked while amounts are hidden).
+struct SubcategoryShown {
+    var index: SubcategoryIndex
+    var closed: Set<String>
+    var spending: SubcategorySpending?
+    var currency: String
+    var month: String
+
+    func items(_ rows: [CategoryRowModel]) -> [BudgetItem] {
+        guard !index.list.isEmpty else { return rows.map { .category($0, nil) } }
+        var out: [BudgetItem] = []
+        for row in rows {
+            let read = spending?.read(row.id) ?? .pending
+            let fold = SubcategoryRows.fold(index, categoryId: row.id, closed: closed, read: read)
+            out.append(.category(row, fold))
+            guard fold?.open == true else { continue }
+            for line in SubcategoryRows.lines(index, categoryId: row.id, parentName: row.name, read: read) {
+                out.append(.sub(line, figure: SubcategoryRows.figure(line, currency: currency),
+                                spoken: SubcategoryRows.spoken(line, month: month, currency: currency)))
+            }
+        }
+        return out
+    }
+}
+
 /// A group as a band across the list, with its Assigned and Available totals for the rows shown.
 private struct GroupHeader: View, Equatable {
     var name: String
     var open: Bool
     var rows: [CategoryRowModel]
+    /// The whole group's Assigned and Available, the engine's, whatever rows a view or search shows.
+    var assigned: Int64
+    var available: Int64
     var currency: String
     var assignedWidth: CGFloat
     var availableWidth: CGFloat
@@ -1078,9 +1320,14 @@ private struct GroupHeader: View, Equatable {
     var actions: Bool
     var asks: BudgetRowAsks
     @Environment(\.dynamicTypeSize) private var typeSize
+    /// The menu's "···" box grows with its glyph, so the gap to the name stays as at the default
+    /// size: a fixed 24 points at large text left the glyph spilling out against the name.
+    @ScaledMetric(relativeTo: .footnote) private var menuWidth: CGFloat = 24
+    @ScaledMetric(relativeTo: .footnote) private var menuHeight: CGFloat = 28
 
     nonisolated static func == (a: GroupHeader, b: GroupHeader) -> Bool {
-        a.name == b.name && a.open == b.open && a.rows == b.rows && a.currency == b.currency && a.assignedWidth == b.assignedWidth
+        a.name == b.name && a.open == b.open && a.rows == b.rows && a.assigned == b.assigned && a.available == b.available
+            && a.currency == b.currency && a.assignedWidth == b.assignedWidth
             && a.availableWidth == b.availableWidth && a.actions == b.actions && a.asks === b.asks
     }
 
@@ -1088,8 +1335,6 @@ private struct GroupHeader: View, Equatable {
     private func action(_ id: String) { asks.ask(.group(name, id)) }
 
     var body: some View {
-        let assigned = rows.reduce(0) { $0 + $1.assigned }
-        let available = rows.reduce(0) { $0 + $1.available }
         let stacked = VStack(alignment: .leading, spacing: 4) {
             title(wraps: true)
             HStack {
@@ -1112,42 +1357,55 @@ private struct GroupHeader: View, Equatable {
         .listBand(minHeight: 48)
     }
 
+    /// What can be done to the group: its ⋯ menu, and its name held down.
+    @ViewBuilder private var menuItems: some View {
+        Button { action("add") } label: { Label("Add category", systemImage: "plus") }
+        if !rows.isEmpty {
+            Button { action("quickAssign") } label: { Label("Quick assign…", systemImage: "wand.and.stars") }
+        }
+        Button { action("rename") } label: { Label("Rename group", systemImage: "pencil") }
+        // The category menu's icon for it too; Arrange categories has the arrows.
+        Button { action("reorder") } label: { Label("Reorder groups", systemImage: "rectangle.stack") }
+        if !rows.isEmpty {
+            Button { action("hide") } label: { Label("Hide all categories", systemImage: "eye.slash") }
+        }
+        Divider()
+        Button(role: .destructive) { action("delete") } label: { Label("Delete group…", systemImage: "trash") }
+    }
+
     /// The group's name; the hidden categories' own group is named in the app's language.
     private var displayName: String { name == HiddenGroup ? String(localized: "Hidden categories") : name }
 
     private func title(wraps: Bool) -> some View {
         let displayName = displayName
+        let face = HStack(spacing: 5) {
+            // Points the way text reads while folded (mirrored right to left), down when open.
+            Image(systemName: "chevron.right")
+                .font(.footnote.weight(.bold))
+                .rotationEffect(.degrees(open ? 90 : 0))
+                .flipsForRightToLeftLayoutDirection(true)
+                .foregroundStyle(Color.secondary)
+            Text(displayName).font(.headline).foregroundStyle(Color.primary).lineLimit(wraps ? 3 : 1).multilineTextAlignment(.leading)
+                .minimumScaleFactor(0.85)
+                .fixedSize(horizontal: !wraps, vertical: false)
+        }
         return HStack(spacing: 2) {
-            Button(action: toggle) {
-                HStack(spacing: 5) {
-                    // Points the way text reads while folded (mirrored right to left), down when open.
-                    Image(systemName: "chevron.right")
-                        .font(.footnote.weight(.bold))
-                        .rotationEffect(.degrees(open ? 90 : 0))
-                        .flipsForRightToLeftLayoutDirection(true)
-                        .foregroundStyle(Color.secondary)
-                    Text(displayName).font(.headline).foregroundStyle(Color.primary).lineLimit(wraps ? 3 : 1).multilineTextAlignment(.leading)
-                        .minimumScaleFactor(0.85)
-                        .fixedSize(horizontal: !wraps, vertical: false)
-                }
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(open ? "Collapse \(displayName)" : "Expand \(displayName)")
             if actions {
-                Menu {
-                    Button { action("add") } label: { Label("Add category", systemImage: "plus") }
-                    if !rows.isEmpty {
-                        Button { action("quickAssign") } label: { Label("Quick assign…", systemImage: "wand.and.stars") }
-                    }
-                    Button { action("rename") } label: { Label("Rename group", systemImage: "pencil") }
-                    Button { action("reorder") } label: { Label("Reorder groups", systemImage: "arrow.up.arrow.down") }
-                    if !rows.isEmpty {
-                        Button { action("hide") } label: { Label("Hide all categories", systemImage: "eye.slash") }
-                    }
-                    Divider()
-                    Button(role: .destructive) { action("delete") } label: { Label("Delete group…", systemImage: "trash") }
-                } label: {
-                    Image(systemName: "ellipsis").font(.footnote.weight(.bold)).foregroundStyle(Color.secondary).frame(width: 24, height: 28)
+                // A tap folds it; held down, it has the ⋯ menu's actions, as a category's row has its
+                // own (Request 71). A list's section header takes no `contextMenu`, so it's a menu
+                // whose tap is the fold.
+                Menu { menuItems } label: { face } primaryAction: { toggle() }
+                    .menuIndicator(.hidden)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(open ? "Collapse \(displayName)" : "Expand \(displayName)")
+            } else {
+                Button(action: toggle) { face }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(open ? "Collapse \(displayName)" : "Expand \(displayName)")
+            }
+            if actions {
+                Menu { menuItems } label: {
+                    Image(systemName: "ellipsis").font(.footnote.weight(.bold)).foregroundStyle(Color.secondary).frame(width: menuWidth, height: menuHeight)
                 }
                 .accessibilityLabel("Actions for group \(name)")
             }
@@ -1159,7 +1417,7 @@ private struct GroupHeader: View, Equatable {
             Text(label).font(.caption2.weight(.medium)).foregroundStyle(Color.secondary)
             // Only Unassigned rolls: every figure of the list rolling at once after an edit was
             // drawn frame by frame on the main thread.
-            Text(value).font(.sized(14, weight: .bold)).monospacedDigit().foregroundStyle(color).lineLimit(1).minimumScaleFactor(0.7)
+            Text(amounts: value).font(.sized(14, weight: .bold)).monospacedDigit().foregroundStyle(color).lineLimit(1).minimumScaleFactor(0.7)
         }
         .frame(width: width, alignment: .trailing)
     }
@@ -1177,15 +1435,23 @@ private struct CategoryLine: View, Equatable {
     var showTargetBars: Bool
     /// Open beside the budget, or one an assistant's card showed.
     var marked: Bool
+    /// Its subcategory rows' chevron, when it has some to show (Request 35).
+    var subs: SubcategoryFold?
     var asks: BudgetRowAsks
     @Environment(\.dynamicTypeSize) private var typeSize
+    /// The chevron's height: the name's first line, so it sits beside it.
+    @ScaledMetric(relativeTo: .body) private var chevronHeight: CGFloat = 22
+    /// The chevron's room for a finger beyond what's drawn, and the same taken back from its layout.
+    private static let chevronRoom = EdgeInsets(top: 10, leading: 0, bottom: 10, trailing: 18)
+    private static let chevronRoomBack = EdgeInsets(top: -10, leading: 0, bottom: -10, trailing: -18)
 
     nonisolated static func == (a: CategoryLine, b: CategoryLine) -> Bool {
         a.row == b.row && a.assignedWidth == b.assignedWidth && a.availableWidth == b.availableWidth && a.guide == b.guide
-            && a.showNeeded == b.showNeeded && a.showTargetBars == b.showTargetBars && a.marked == b.marked && a.asks === b.asks
+            && a.showNeeded == b.showNeeded && a.showTargetBars == b.showTargetBars && a.marked == b.marked && a.subs == b.subs && a.asks === b.asks
     }
 
     private func open() { asks.ask(.open(row.id)) }
+    private func toggleSubcategories() { asks.ask(.subcategories(row.id)) }
     private func assign() { asks.ask(.assign(row.id)) }
     private func move() { asks.ask(.move(row.id)) }
 
@@ -1228,17 +1494,28 @@ private struct CategoryLine: View, Equatable {
     }
 
     private var names: some View {
+        // The name starts at the row's edge and the bar takes the column's width, as its siblings'
+        // do; the chevron for its subcategory rows comes after the name (Request 67).
         VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 5) {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
                 Text(row.name).font(.body.weight(.medium)).lineLimit(2)
+                // Closed, how many subcategory rows it folds away: "Dining Out · 2".
+                if let subs, !subs.open {
+                    Text(verbatim: "· \(subs.count.formatted(.number.locale(.app)))").font(.subheadline).foregroundStyle(Color.secondary)
+                        .fixedSize()
+                        .accessibilityHidden(true)
+                }
                 if !row.note.isEmpty {
                     Image(systemName: "note.text").font(.caption).foregroundStyle(Color.secondary)
                         .accessibilityLabel("Note: \(row.note)")
                 }
+                if let subs { chevron(subs) }
             }
-            // Settings can hide what targets still need; overspending always shows.
+            // Settings can hide what targets still need; overspending always shows. It wraps
+            // as far as it needs, as the desktop's does: a loan's "…, overdue since November
+            // 28th" never loses its date.
             if let detail = row.needs && !showNeeded ? nil : row.detail {
-                Text(detail).lineLimit(2).minimumScaleFactor(0.9)
+                Text(amounts: detail).fixedSize(horizontal: false, vertical: true)
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(row.tone.color)
             }
@@ -1249,12 +1526,32 @@ private struct CategoryLine: View, Equatable {
         }
     }
 
+    /// After the name (and its count while closed), drawn as a group's: points the way text reads
+    /// while closed (mirrored right to left), down when open. Its finger room reaches above and
+    /// below it and into the space after it, never back over the name, which opens the category.
+    private func chevron(_ subs: SubcategoryFold) -> some View {
+        Button(action: toggleSubcategories) {
+            Image(systemName: "chevron.right")
+                .font(.footnote.weight(.bold))
+                .rotationEffect(.degrees(subs.open ? 90 : 0))
+                .flipsForRightToLeftLayoutDirection(true)
+                .foregroundStyle(Color.secondary)
+                .frame(width: 16, height: chevronHeight)
+                .padding(Self.chevronRoom)
+                .contentShape(Rectangle())
+                .padding(Self.chevronRoomBack)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(subs.open ? Text("Hide subcategories of \(row.name)") : Text("Show subcategories of \(row.name)"))
+        .accessibilityValue(Text("\(subs.count) subcategories"))
+    }
+
     private func assignedButton(width: CGFloat?) -> some View {
         Button(action: assign) {
             HStack(spacing: 4) {
                 if row.moved { Circle().fill(Color.urAccent).frame(width: 6, height: 6) }
                 if width == nil { Text("Assigned").font(.footnote).foregroundStyle(Color.secondary) }
-                Text(row.assignedText).font(.sized(14)).monospacedDigit().foregroundStyle(row.assigned == 0 ? .secondary : .primary)
+                Text(amounts: row.assignedText).font(.sized(14)).monospacedDigit().foregroundStyle(row.assigned == 0 ? .secondary : .primary)
                     .lineLimit(1).minimumScaleFactor(0.7)
                     .guideTarget(.assigned, guide)
             }
@@ -1263,7 +1560,7 @@ private struct CategoryLine: View, Equatable {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Assign to \(row.name), \(row.assignedText)")
+        .accessibilityLabel("Assign to \(row.name), \(AmountPrivacy.spoken(row.assignedText))")
     }
 
     private var pillDescription: String {
@@ -1275,7 +1572,7 @@ private struct CategoryLine: View, Equatable {
         default: reason = nil
         }
         let percent = row.progress.map { String(localized: "Target \($0)% funded") }
-        return [reason, row.detail, percent].compactMap { $0 }.joined(separator: ", ")
+        return AmountPrivacy.spoken([reason, row.detail, percent].compactMap { $0 }.joined(separator: ", "))
     }
 
     private func pillButton(width: CGFloat?) -> some View {
@@ -1285,7 +1582,7 @@ private struct CategoryLine: View, Equatable {
         }
             .buttonStyle(.plain)
             .frame(width: width, alignment: .trailing)
-            .accessibilityLabel("Move money for \(row.name), \(row.availableText) available")
+            .accessibilityLabel("Move money for \(row.name), \(AmountPrivacy.spoken(row.availableText)) available")
             .accessibilityValue(Text(pillDescription))
     }
 }
@@ -1298,30 +1595,58 @@ private struct UncategorizedLine: View {
     var assignedWidth: CGFloat
     var availableWidth: CGFloat
     var review: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let name = VStack(alignment: .leading, spacing: 2) {
             Text("Uncategorized").font(.body.weight(.medium)).foregroundStyle(Color.primary)
             Text("Needs a category").font(.footnote.weight(.semibold)).foregroundStyle(Color.urNegative)
         }
-        let amounts = HStack(spacing: 6) {
-            Text(money(0, currency)).font(.sized(14)).monospacedDigit().foregroundStyle(Color.secondary).frame(maxWidth: assignedWidth, alignment: .trailing)
-            AvailablePill(text: money(activity, currency), status: credit ? "credit" : "negative", size: 14).frame(maxWidth: availableWidth, alignment: .trailing)
-        }
+        // Laid out as `CategoryLine` is, so its figures sit in the same columns (fixed widths: two
+        // flexible frames would share the room evenly and move off the grid), and at large text
+        // the same stacked layout, with Assigned named.
         Button(action: review) {
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 6) {
-                    name.frame(minWidth: 108, idealWidth: 108, maxWidth: .infinity, alignment: .leading)
-                    amounts.frame(width: assignedWidth + availableWidth + 6)
+                if !typeSize.isAccessibilitySize {
+                    HStack(spacing: 6) {
+                        name.frame(minWidth: 108, idealWidth: 108, maxWidth: .infinity, alignment: .leading)
+                        assigned(width: assignedWidth)
+                        pill.frame(width: availableWidth, alignment: .trailing)
+                    }
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     name
-                    amounts.frame(maxWidth: .infinity, alignment: .trailing)
+                    ViewThatFits(in: .horizontal) {
+                        HStack {
+                            assigned(width: nil)
+                            Spacer(minLength: 8)
+                            pill
+                        }
+                        VStack(alignment: .trailing, spacing: 2) {
+                            assigned(width: nil)
+                            pill
+                        }.frame(maxWidth: .infinity, alignment: .trailing)
+                    }
                 }
             }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Uncategorized spending, \(money(activity, currency)). Show transactions")
+        .accessibilityLabel("Uncategorized spending, \(spokenMoney(activity, currency)). Show transactions")
+    }
+
+    /// Nothing is assigned to it: the zero in Assigned's column, named when it isn't in one.
+    private func assigned(width: CGFloat?) -> some View {
+        HStack(spacing: 4) {
+            if width == nil { Text("Assigned").font(.footnote).foregroundStyle(Color.secondary) }
+            Text(amounts: money(0, currency)).font(.sized(14)).monospacedDigit().foregroundStyle(Color.secondary)
+                .lineLimit(1).minimumScaleFactor(0.7)
+        }
+        .frame(width: width, alignment: .trailing)
+        .padding(.vertical, 8)
+    }
+
+    private var pill: some View {
+        AvailablePill(text: money(activity, currency), status: credit ? "credit" : "negative", size: 14)
     }
 }
 

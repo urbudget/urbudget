@@ -1,16 +1,19 @@
 import Foundation
 
-/// The Swift twin of crates/urbudget-core/src/patch.rs: the patches `edit_budget` replies with, and
-/// the ones an edit made here sends. Android's is BudgetPatch.kt. `JSON` is a value, so a patched
-/// budget shares every record the patch didn't touch with the one before it.
+/// Applies crates/urbudget-core/src/patch.rs's patches, the ones `edit_budget` replies with, to the
+/// app's copy. Android's is BudgetPatch.kt. `JSON` is a value, so a patched budget shares every
+/// record the patch didn't touch with the one before it.
 enum BudgetPatch {
-    private static let scalars = ["schemaVersion", "name", "currency"]
+    private static let scalars = ["name", "currency"]
     private static let collections = ["accounts", "categories", "transactions"]
-    private static let typed: Set<String> = ["schemaVersion", "name", "currency", "accounts", "categories", "transactions", "assignments"]
 
     /// `base` with `patch` applied. An empty patch gives `base` back.
     static func apply(_ patch: JSON, to base: JSON) -> JSON {
         guard case .object(let change) = patch, !change.isEmpty, case .object(var next) = base else { return base }
+        // The schema is a floor (format.rs): a patch never lowers it.
+        if let schema = change["schemaVersion"], schema.int > (next["schemaVersion"]?.int ?? 0) {
+            next.updateValue(schema, forKey: "schemaVersion")
+        }
         for key in scalars {
             if let value = change[key] { next.updateValue(value, forKey: key) }
         }
@@ -64,66 +67,5 @@ enum BudgetPatch {
             if let at = index[key] { rows[at] = row } else { index[key] = rows.count; rows.append(row) }
         }
         return rows
-    }
-
-    /// What turned `base` into `edited`: a patch of whole records, or an empty object. Records are
-    /// compared by value; the engine diffs what it ends up with, so a record sent unchanged costs
-    /// nothing but its size.
-    static func diff(from base: JSON, to edited: JSON) -> JSON {
-        let before = base.object, after = edited.object
-        var patch: [String: JSON] = [:]
-        for key in scalars {
-            if let value = after[key], before[key] != value { patch[key] = value }
-        }
-        for key in collections where before[key] != after[key] {
-            if let change = collectionChange(base.rows(key), edited.rows(key)) { patch[key] = change }
-        }
-        if before["assignments"] != after["assignments"], let change = assignmentChange(base.rows("assignments"), edited.rows("assignments")) {
-            patch["assignments"] = change
-        }
-        var set: [String: JSON] = [:]
-        for (key, value) in after where !typed.contains(key) && before[key] != value { set[key] = value }
-        let delete = before.keys.filter { !typed.contains($0) && after[$0] == nil }.sorted()
-        if !set.isEmpty || !delete.isEmpty { patch["extras"] = ["set": .object(set), "delete": JSON(delete)] }
-        return .object(patch)
-    }
-
-    private static func collectionChange(_ before: [JSON], _ after: [JSON]) -> JSON? {
-        var previous: [String: JSON] = [:]
-        for row in before { previous[row.text("id")] = row }
-        let order = after.map { $0.text("id") }
-        let present = Set(order)
-        let upsert = after.filter { previous[$0.text("id")] != $0 }
-        let delete = before.map { $0.text("id") }.filter { !present.contains($0) }
-        // Without an order, survivors keep their place and new records go last.
-        let implied = before.map { $0.text("id") }.filter(present.contains) + order.filter { previous[$0] == nil }
-        if upsert.isEmpty && delete.isEmpty && implied == order { return nil }
-        var change: JSON = ["upsert": .array(upsert), "delete": JSON(delete)]
-        if implied != order { change["order"] = JSON(order) }
-        return change
-    }
-
-    private static func assignmentChange(_ before: [JSON], _ after: [JSON]) -> JSON? {
-        var previous: [AssignmentKey: JSON] = [:]
-        for row in before { previous[AssignmentKey(row)] = row }
-        let present = Set(after.map(AssignmentKey.init))
-        let upsert = after.filter { previous[AssignmentKey($0)] != $0 }
-        let delete: [JSON] = before.filter { !present.contains(AssignmentKey($0)) }
-            .map { ["month": .string($0.text("month")), "categoryId": .string($0.text("categoryId"))] }
-        if upsert.isEmpty && delete.isEmpty { return nil }
-        return ["upsert": .array(upsert), "delete": .array(delete)]
-    }
-
-    /// Whether two copies hold the same budget. A reload sorts assignments; a patched copy keeps
-    /// them where they were added.
-    static func same(_ left: JSON, _ right: JSON) -> Bool {
-        func sorted(_ budget: JSON) -> JSON {
-            var copy = budget
-            copy["assignments"] = .array(budget.rows("assignments").sorted {
-                ($0.text("month"), $0.text("categoryId")) < ($1.text("month"), $1.text("categoryId"))
-            })
-            return copy
-        }
-        return sorted(left) == sorted(right)
     }
 }

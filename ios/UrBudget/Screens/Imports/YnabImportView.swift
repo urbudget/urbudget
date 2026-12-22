@@ -78,7 +78,7 @@ enum ImportYnabText {
         if !text.isEmpty { return text }
         switch value {
         case .string(let string): return string.isEmpty ? String(localized: "(empty)") : string
-        case .int(let number): return field == "amount" ? money(number, currency) : String(number)
+        case .int(let number): return field == "amount" ? exactMoney(number, currency) : String(number)
         case .double(let number): return String(number)
         case .bool(let flag): return flag ? String(localized: "Yes") : String(localized: "No")
         default:
@@ -122,6 +122,8 @@ struct YnabImportView: View {
     @State private var differences: JSON?
     @State private var conflicts: JSON?
     @State private var choices: [String: String] = [:]
+    /// Hidden amounts (AmountPrivacy): the competing values, written with their figures, show with this review's eye.
+    @State private var reveal = AmountReveal()
     @State private var reviewRevision = ""
     @State private var planName = ""
 
@@ -200,7 +202,7 @@ struct YnabImportView: View {
         .confirmationDialog("Replace this budget?", isPresented: $confirmReplace, titleVisibility: .visible) {
             Button("Replace with “\(preview?.text("name") ?? "YNAB")”", role: .destructive) { replaceBudget() }
         } message: {
-            Text("Everything in this budget is replaced by the YNAB export. You can undo it.")
+            Text("Everything in this budget is replaced by the YNAB export. You can undo it.") + Text(verbatim: " ") + Text("Subcategories aren't kept: YNAB has none.")
         }
         .task { await loadTokens(initial: true) }
         .task(id: credentialKey) { await loadPlans() }
@@ -337,7 +339,7 @@ struct YnabImportView: View {
         Section {
             Picker("If this budget already has data", selection: $replace) {
                 choice("Merge with this budget", "Brings in YNAB's changes and keeps edits made here. Competing changes are shown for review.").tag(false)
-                choice("Replace this budget", "Starts over from YNAB's version. The current budget stays in a backup.").tag(true)
+                choice("Replace this budget", "Starts over from YNAB's version. The current budget stays in a backup.", "Subcategories aren't kept: YNAB has none.").tag(true)
             }
             .pickerStyle(.inline)
             .labelsHidden()
@@ -347,10 +349,11 @@ struct YnabImportView: View {
         }
     }
 
-    private func choice(_ title: LocalizedStringKey, _ detail: LocalizedStringKey) -> some View {
+    private func choice(_ title: LocalizedStringKey, _ detail: LocalizedStringKey, _ more: LocalizedStringKey? = nil) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
             Text(detail).font(.footnote).foregroundStyle(Color.secondary)
+            if let more { Text(more).font(.footnote).foregroundStyle(Color.secondary) }
         }
     }
 
@@ -410,6 +413,13 @@ struct YnabImportView: View {
                 Label("Choose for all", systemImage: "checklist")
             }
             .disabled(busy)
+            if AmountPrivacy.shared.hidden {
+                HStack {
+                    Text("Amounts are hidden. Show them to compare the versions.").font(.footnote).foregroundStyle(Color.secondary)
+                    Spacer()
+                    AmountRevealButton(reveal: reveal)
+                }
+            }
         } header: {
             Text("Choose which changes to keep")
         }
@@ -417,8 +427,9 @@ struct YnabImportView: View {
             let path = conflict.text("path")
             let field = conflict.text("field")
             Section {
-                ValueBlock(title: "This budget", value: ImportYnabText.conflictValue(conflict["local"], field: field, text: conflict.text("localText"), currency: currency))
-                ValueBlock(title: "In YNAB", value: ImportYnabText.conflictValue(conflict["remote"], field: field, text: conflict.text("remoteText"), currency: currency))
+                let masked = AmountPrivacy.shared.hidden && !reveal.revealed
+                ValueBlock(title: "This budget", value: masked ? AmountPrivacy.mask : ImportYnabText.conflictValue(conflict["local"], field: field, text: conflict.text("localText"), currency: currency))
+                ValueBlock(title: "In YNAB", value: masked ? AmountPrivacy.mask : ImportYnabText.conflictValue(conflict["remote"], field: field, text: conflict.text("remoteText"), currency: currency))
                 Picker("Keep", selection: Binding(get: { choices[path] ?? "" }, set: { choices[path] = $0 })) {
                     Text("This budget's").tag("local")
                     Text("YNAB's").tag("remote")
@@ -565,7 +576,7 @@ struct YnabImportView: View {
         message = nil
         progress = nil
         Task {
-            do { try await work() } catch { failure = BudgetStore.readable(error) }
+            do { try await work() } catch { failure = error.localizedDescription }
             busy = false
             progress = nil
         }
@@ -615,7 +626,7 @@ struct YnabImportView: View {
             guard !Task.isCancelled else { return }
             plans = nil
             planId = ""
-            plansError = BudgetStore.readable(error)
+            plansError = error.localizedDescription
         }
         loadingPlans = false
     }
@@ -654,7 +665,7 @@ struct YnabImportView: View {
         // The pasted token isn't kept on screen once it's been used.
         token = ""
         run {
-            let result = try await store.service("sync_ynab", params, changesBudget: true)
+            let result = try await store.saving("sync_ynab", params)
             if !result.text("savedToken").isEmpty {
                 remember = false
                 await loadTokens(pick: result.text("savedToken"))
@@ -697,14 +708,14 @@ struct YnabImportView: View {
 
     private func accept(_ pending: JSON) {
         let params: JSON = ["reviewId": .string(pending.text("reviewId")), "expectedToken": .string(reviewRevision)]
-        run { settle(try await store.service("accept_ynab_import", params, changesBudget: true)) }
+        run { settle(try await store.saving("accept_ynab_import", params)) }
     }
 
     private func resolve(_ pending: JSON) {
         let params: JSON = ["reviewId": .string(pending.text("reviewId")), "choices": .object(choices.mapValues(JSON.string)),
                             "expectedToken": .string(reviewRevision)]
         run {
-            _ = try await store.service("resolve_ynab", params, changesBudget: true)
+            _ = try await store.saving("resolve_ynab", params)
             conflicts = nil
             choices = [:]
             message = String(localized: "Reviewed changes imported and saved. A backup was created.")
@@ -715,7 +726,7 @@ struct YnabImportView: View {
         let urls: [URL]
         switch result {
         case .success(let picked): urls = picked
-        case .failure(let failure): fileError = BudgetStore.readable(failure); return
+        case .failure(let failure): fileError = failure.localizedDescription; return
         }
         guard !urls.isEmpty else { return }
         reading = true
@@ -726,7 +737,7 @@ struct YnabImportView: View {
                 files = try await Task.detached(priority: .userInitiated) { try ImportFiles.readYnab(urls) }.value
                 readFiles()
             } catch {
-                fileError = BudgetStore.readable(error)
+                fileError = error.localizedDescription
                 reading = false
             }
         }
@@ -749,7 +760,7 @@ struct YnabImportView: View {
                 let value: JSON
                 if chosen.count == 1 && chosen[0].name.lowercased().hasSuffix(".json") {
                     let export = try await Task.detached(priority: .userInitiated) { try JSON.parse(chosen[0].data) }.value
-                    value = try await store.query("importYnab", ["export": export])
+                    value = try await store.service("importYnab", ["export": export])
                 } else {
                     value = try await Task.detached(priority: .userInitiated) {
                         try ImportsEngine.importYnabFiles(chosen, dateOrder: order, currency: currency)
@@ -761,24 +772,27 @@ struct YnabImportView: View {
                 previewRevision = store.revision
             } catch {
                 guard current == generation else { return }
-                fileError = BudgetStore.readable(error)
+                fileError = error.localizedDescription
             }
             reading = false
         }
     }
 
-    /// The open budget's date and number formats carry over, as on the desktop.
-    private func styled(_ preview: JSON) -> JSON {
+    /// The open budget's formats carry over by the engine's rule (`import_formats`): its separators,
+    /// date format and hidden currency, and the whole number format for the same currency; another
+    /// currency keeps its own usual symbol position.
+    private func styled(_ preview: JSON) async throws -> JSON {
+        let like: JSON = ["currency": budget["currency"], "numberFormat": budget["numberFormat"], "dateFormat": budget["dateFormat"]]
+        let formats = try await store.service("import_formats", ["currency": .string(preview.text("currency")), "like": like])
         var imported = preview
-        if budget.has("dateFormat") { imported["dateFormat"] = budget["dateFormat"] }
-        if imported.text("currency") == budget.text("currency") && budget["numberFormat"].isObject { imported["numberFormat"] = budget["numberFormat"] }
+        for (key, value) in formats.object { imported[key] = value }
         return imported
     }
 
     private func createBudget(_ preview: JSON) {
-        let imported = styled(preview)
         let name = preview.text("name")
         run {
+            let imported = try await styled(preview)
             let id = try await store.service("create_budget", ["budget": imported]).string
             store.showToast(String(localized: "Created “\(name)” from YNAB's export and opened it."))
             dismiss()
@@ -788,11 +802,11 @@ struct YnabImportView: View {
 
     private func replaceBudget() {
         guard let preview else { return }
-        let imported = styled(preview)
         let name = preview.text("name")
         let revision = previewRevision
         let empty = blank
         run {
+            let imported = try await styled(preview)
             let data = await Task.detached(priority: .userInitiated) { imported.data() }.value
             do {
                 try await store.importsReplace(with: data, since: revision,
@@ -817,7 +831,8 @@ private struct ValueBlock: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title).font(.footnote).foregroundStyle(Color.secondary)
-            Text(value).font(.callout).lineLimit(12).textSelection(.enabled)
+            // While masked, read as "Amount hidden" (AmountPrivacy), never as bullets.
+            Text(amounts: value).font(.callout).lineLimit(12).textSelection(.enabled)
         }
         .accessibilityElement(children: .combine)
     }
@@ -857,7 +872,7 @@ private struct YnabTokenList: View {
             Button("Delete", role: .destructive) {
                 guard let id = confirming?.text("id") else { return }
                 Task {
-                    do { try await forget(id); error = nil } catch { self.error = BudgetStore.readable(error) }
+                    do { try await forget(id); error = nil } catch { self.error = error.localizedDescription }
                 }
             }
         } message: {

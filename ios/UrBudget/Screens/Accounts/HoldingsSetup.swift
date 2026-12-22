@@ -22,15 +22,16 @@ extension Investments {
     }
 
     /// The accounts the Investments page lists: the open ones that can hold investments (an
-    /// investment or retirement account, or a tracking asset with no type of its own), and any
-    /// other account something already fills.
-    static func rows(_ budget: JSON?) -> [JSON] {
+    /// investment or retirement account, or a tracking asset with no type of its own, by the
+    /// engine's reading of its type), and any other account something already fills.
+    static func rows(_ budget: JSON?, accounts: AccountsRead?) -> [JSON] {
         guard let budget else { return [] }
         let filled = Set(budget.rows(key).map { $0.text("accountId") })
         return budget.rows("accounts").filter { account in
             guard !account.flag("archived") else { return false }
             if filled.contains(account.text("id")) { return true }
-            return account.text("kind") == "tracking" && ["investment", "retirement", "otherAsset"].contains(AccountTypes.infer(account))
+            return account.text("kind") == "tracking"
+                && ["investment", "retirement", "otherAsset"].contains(accounts?.account(account.text("id"))?.type ?? "")
         }
     }
 
@@ -181,8 +182,8 @@ private struct HoldingsSetupModifier: ViewModifier {
 
     private func unlink(_ account: String) {
         Task {
-            do { try await store.editing { budget in Investments.unlink(&budget, account: account) } }
-            catch { store.showToast(BudgetStore.readable(error)) }
+            do { try await store.committingWorkflow(["type": "unlinkHoldings", "accountId": .string(account)]) }
+            catch { store.showToast(error.localizedDescription) }
         }
     }
 }
@@ -197,7 +198,7 @@ struct InvestmentsHomeView: View {
     @AppStorage(Investments.typedKey) private var typed = false
 
     var body: some View {
-        let rows = Investments.rows(store.budget)
+        let rows = Investments.rows(store.budget, accounts: AccountsKeep.shared.latest(store))
         AppList {
             Section {
                 Text("See what your investment accounts hold and how they're doing. Each one is kept up to date its own way: by Interactive Brokers, by your bank connection, or from a positions file you bring in.")
@@ -248,6 +249,7 @@ struct InvestmentsHomeView: View {
         .groupedList()
         .navigationTitle("Investments")
         .inlineTitle()
+        .task(id: store.version) { await AccountsKeep.shared.load(store) }
         .navigationDestination(isPresented: $showingBroker) { InvestmentsView() }
         .holdingsSetup($setup) { showingBroker = true }
     }
@@ -274,7 +276,7 @@ struct InvestmentsHomeView: View {
                     Text(about).font(.footnote).foregroundStyle(Color.secondary)
                 }
                 Spacer(minLength: 8)
-                if let held { Text(money(held.long("total"), store.currency)).monospacedDigit().lineLimit(1).layoutPriority(1).foregroundStyle(Color.primary) }
+                if let held { Text(amounts: money(held.long("total"), store.currency)).monospacedDigit().lineLimit(1).layoutPriority(1).foregroundStyle(Color.primary) }
                 Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(Color.secondary).accessibilityHidden(true)
             }
             .contentShape(Rectangle())
@@ -317,7 +319,7 @@ struct PositionsFileSheet: View {
                 Section {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(account.text("name")).font(.headline)
-                        if let read { Text(summary(read)).font(.footnote).foregroundStyle(Color.secondary) }
+                        if let read { Text(amounts: summary(read)).font(.footnote).foregroundStyle(Color.secondary) }
                     }
                 }
                 if let problem { FormErrorView(message: problem) }
@@ -384,10 +386,10 @@ struct PositionsFileSheet: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(name.isEmpty ? symbol : name)
                             let about = detail(position)
-                            if !about.isEmpty { Text(about).font(.footnote).foregroundStyle(Color.secondary) }
+                            if !about.isEmpty { Text(amounts: about).font(.footnote).foregroundStyle(Color.secondary) }
                         }
                         Spacer(minLength: 8)
-                        Text(figure(position.text("value"))).monospacedDigit().lineLimit(1).layoutPriority(1)
+                        Text(amounts: figure(position.text("value"))).monospacedDigit().lineLimit(1).layoutPriority(1)
                     }
                 }
             }
@@ -403,7 +405,9 @@ struct PositionsFileSheet: View {
         var parts: [String] = []
         if !name.isEmpty && !symbol.isEmpty && symbol.count <= 12 { parts.append(AppLanguage.leftToRight(symbol)) }
         if !quantity.isEmpty && !price.isEmpty {
-            parts.append(AppLanguage.leftToRight("\(Investments.plain(quantity)) × \(Investments.plain(price))"))
+            // Quantity times price is the holding's value: hidden with the other amounts, as the
+            // Holdings page hides it (HoldingsPage.instrument).
+            parts.append(AmountPrivacy.shared.hidden ? AmountPrivacy.mask : AppLanguage.leftToRight("\(Investments.plain(quantity)) × \(Investments.plain(price))"))
         } else if !quantity.isEmpty {
             parts.append(AppLanguage.leftToRight(Investments.plain(quantity)))
         }
@@ -453,14 +457,14 @@ struct PositionsFileSheet: View {
                 problem = String(localized: "UrBudget can't read a PDF here.")
                 return
             }
-            let text = try await Task.detached(priority: .userInitiated) { try ImportFiles.statement(picked.data, sheet: nil).text }.value
+            let text = try await Task.detached(priority: .userInitiated) { try ImportFiles.statement(picked.data).text }.value
             let found = try await store.query("holdingsFile", ["content": .string(text)])
             if !found.text("asOf").isEmpty { date = found.text("asOf") }
             if !found.text("currency").isEmpty { currency = found.text("currency") }
             read = found
         } catch is CancellationError {
         } catch {
-            problem = BudgetStore.readable(error)
+            problem = error.localizedDescription
         }
     }
 
@@ -477,7 +481,7 @@ struct PositionsFileSheet: View {
                 store.showToast(String(localized: "\(name) is up to date."), undo: true)
                 dismiss()
             } catch {
-                problem = BudgetStore.readable(error)
+                problem = error.localizedDescription
             }
             saving = false
         }
@@ -521,7 +525,7 @@ struct TypedValueSheet: View {
                 } footer: {
                     VStack(alignment: .leading, spacing: 6) {
                         if let known, !known["values"].array.isEmpty {
-                            Text("Last value: \(money(known.long("total"), store.currency)) on \(Money.date(known.text("asOf"))). An earlier day adds to its history.")
+                            Text(amounts: String(localized: "Last value: \(money(known.long("total"), store.currency)) on \(Money.date(known.text("asOf"))). An earlier day adds to its history."))
                         }
                         Text("The account's balance becomes this value. From here on, what it changes by beyond the money you put in or take out is recorded as Market change.")
                     }
@@ -548,7 +552,7 @@ struct TypedValueSheet: View {
         guard !saving else { return }
         let cents: Int64
         do { cents = try Money.parse(value) } catch {
-            problem = BudgetStore.readable(error)
+            problem = error.localizedDescription
             return
         }
         saving = true
@@ -562,7 +566,7 @@ struct TypedValueSheet: View {
                 store.showToast(String(localized: "\(name) is up to date."), undo: true)
                 dismiss()
             } catch {
-                problem = BudgetStore.readable(error)
+                problem = error.localizedDescription
             }
             saving = false
         }

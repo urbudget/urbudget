@@ -8,14 +8,56 @@ final class BankReviewTests: XCTestCase {
         Money.configure(budget: ["currency": "SAR"])
     }
 
+    /// The review of a file as the import screen reads it: a session on the file, then its preview.
+    private func review(_ budget: JSON, account: String, content: String) throws -> JSON {
+        let file: JSON = ["accountId": .string(account), "content": .string(content)]
+        var start = file, ask = file
+        start["sessionId"] = "s1"
+        start["budgetId"] = ""
+        ask["session"] = try NativeCore.engine("bankSession", budget: budget, params: start)
+        return try NativeCore.engine("bankImportPreview", budget: budget, params: ask)["review"]
+    }
+
     func testDefaultsFollowTheDesktop() {
-        XCTAssertEqual(BankReview.defaultChoice(duplicate: true, possibleDuplicate: true, candidates: ["a"], previouslyMatched: []), "skip")
-        XCTAssertEqual(BankReview.defaultChoice(duplicate: false, possibleDuplicate: true, candidates: [], previouslyMatched: []), "review")
-        XCTAssertEqual(BankReview.defaultChoice(duplicate: false, possibleDuplicate: false, candidates: [], previouslyMatched: []), "new")
-        XCTAssertEqual(BankReview.defaultChoice(duplicate: false, possibleDuplicate: false, candidates: ["a"], previouslyMatched: []), "match:a")
-        // A side already imported from another source matches only when someone chooses it.
-        XCTAssertEqual(BankReview.defaultChoice(duplicate: false, possibleDuplicate: false, candidates: ["a"], previouslyMatched: ["a"]), "review")
-        XCTAssertEqual(BankReview.defaultChoice(duplicate: false, possibleDuplicate: false, candidates: ["a", "b"], previouslyMatched: []), "review")
+        // The engine's suggestion, a match only to a candidate the row still has.
+        XCTAssertEqual(BankReview.defaultChoice(duplicate: false, possibleDuplicate: false, candidates: ["a"], suggestedAction: "match", suggestedMatch: "a"), "match:a")
+        XCTAssertEqual(BankReview.defaultChoice(duplicate: false, possibleDuplicate: false, candidates: ["a"], suggestedAction: "match", suggestedMatch: "b"), "review")
+        XCTAssertEqual(BankReview.defaultChoice(duplicate: false, possibleDuplicate: false, candidates: ["a"], suggestedAction: "review"), "review")
+        XCTAssertEqual(BankReview.defaultChoice(duplicate: false, possibleDuplicate: false, candidates: [], suggestedAction: "new"), "new")
+        XCTAssertEqual(BankReview.defaultChoice(duplicate: true, possibleDuplicate: false, candidates: [], suggestedAction: "skip"), "skip")
+        // A row without one (an older engine's) is never matched on its amount alone.
+        XCTAssertEqual(BankReview.defaultChoice(duplicate: true, possibleDuplicate: true, candidates: ["a"]), "skip")
+        XCTAssertEqual(BankReview.defaultChoice(duplicate: false, possibleDuplicate: true, candidates: []), "review")
+        XCTAssertEqual(BankReview.defaultChoice(duplicate: false, possibleDuplicate: false, candidates: []), "new")
+        XCTAssertEqual(BankReview.defaultChoice(duplicate: false, possibleDuplicate: false, candidates: ["a"]), "review")
+        XCTAssertEqual(BankReview.defaultChoice(duplicate: false, possibleDuplicate: false, candidates: ["a", "b"]), "review")
+    }
+
+    func testARowWaitingForAChoiceSaysWhyAndASuggestedMatchSaysWhatBacksIt() {
+        XCTAssertEqual(BankReview.waiting("dateGap", possibleDuplicate: false), "Same amount, days apart: choose the matching transaction, or add it as new")
+        XCTAssertEqual(BankReview.waiting("noMerchantEvidence", possibleDuplicate: true), "May already be imported: compare the memo and amount, then choose")
+        XCTAssertEqual(BankReview.waiting("", possibleDuplicate: false), "Choose the matching transaction, or add it as new")
+        XCTAssertEqual(BankReview.because("sameMerchant"), "Suggested: same payee")
+        XCTAssertNil(BankReview.because("transferSure"))
+    }
+
+    /// The unrelated purchase B03 is about: 90.00 to Electricity Co on 1 Dec, then 90.00 at Corner
+    /// Market on 11 Dec. Through the real engine the second waits for a choice; added, it stays two.
+    func testAnUnrelatedPurchaseOfTheSameAmountWaitsAndTheSuggestionGoesBackOnlyWhenLeftToIt() throws {
+        var budget = try NativeCore.engine("defaultBudget", params: ["name": "Test", "currency": "SAR"])
+        try budget.upsertRecord("accounts", ["id": "cash", "name": "Checking", "kind": "cash", "openingBalance": 30000, "archived": false])
+        try budget.upsertRecord("transactions", ["id": "bill", "date": "2026-12-01", "accountId": "cash", "payee": "Electricity Co", "memo": "",
+                                                 "amount": -9000, "status": "cleared", "splits": [["categoryId": .null, "amount": -9000]]])
+        let preview = try review(budget, account: "cash", content: "Date,Payee,Amount\n2026-12-11,CORNER MARKET,-90.00\n2026-12-01,ELECTRICITY CO,-90.00\n")
+        let rows = try BankReview.prepare(rows: preview.rows("items"), budget: budget, allowIdlessDuplicate: true, candidateSets: preview["candidateSets"].array)
+        XCTAssertEqual(rows.map(\.initial), ["review", "match:bill"])
+        XCTAssertEqual(rows.map(\.reason), ["dateGap", "sameMerchant"])
+        // Left to the review, the match goes with its suggestion; the user's choice goes without one.
+        let sent = BankReview.choices(rows, [0: "new"], allowIdlessDuplicate: true).array
+        XCTAssertEqual(sent.map { $0["row"].text("suggestedAction") }, ["", "match"])
+        let changed = try EngineEdits.applying("bankApply", to: budget, ["accountId": "cash", "choices": .array(sent)])
+        XCTAssertEqual(changed.rows("transactions").count, 2)
+        XCTAssertEqual(changed.rows("transactions").map { $0.long("amount") }.reduce(0, +), -18000)
     }
 
     func testAnExplicitTransferShowsItsAccountAndKeepsItsDestination() throws {
@@ -115,20 +157,21 @@ final class BankReviewTests: XCTestCase {
 
     func testASingleCleanMatchIsImportedAndClearedByDefault() throws {
         let budget = try JSON.parse(#"{"currency":"SAR","transactions":[{"id":"t1","date":"2026-10-01","payee":"Shop","memo":"Weekly","amount":-500,"splits":[{"amount":-500,"memo":""}]}]}"#)
-        let rows = [try JSON.parse(#"{"id":"bank-1","date":"2026-10-02","payee":"SHOP 123","rename":"Shop","memo":"Card","amount":-500,"candidates":["t1"]}"#)]
+        let rows = [try JSON.parse(#"{"id":"bank-1","date":"2026-10-02","payee":"SHOP 123","rename":"Shop","memo":"Card","amount":-500,"candidates":["t1"],"suggestedAction":"match","suggestedMatchId":"t1","matchReason":"payeeRule"}"#)]
         let prepared = try BankReview.prepare(rows: rows, budget: budget, allowIdlessDuplicate: true)
         let row = try XCTUnwrap(prepared.first)
         XCTAssertEqual(row.initial, "match:t1")
         XCTAssertEqual(row.payee, "Shop")
         XCTAssertEqual(row.bankText, "SHOP 123")
         XCTAssertEqual(row.detail, "2026-10-02 · Card")
-        XCTAssertEqual(row.amountText, "-5.00 SAR")
+        XCTAssertEqual(row.amountText, "-5.00\u{00A0}SAR")  // A6-F15: the code stays with its amount
         XCTAssertTrue(row.options.contains(BankReviewOption(id: "match:t1", label: "Match: 2026-10-01 · Shop · Weekly")))
         XCTAssertEqual(row.options.first?.id, "review")
         let choice = BankReview.choices(prepared, [:], allowIdlessDuplicate: true)[0]
         XCTAssertEqual(choice.text("action"), "match")
         XCTAssertEqual(choice.text("matchId"), "t1")
         XCTAssertFalse(choice["row"].has("candidates"))
+        XCTAssertEqual(choice["row"].text("suggestedAction"), "match")
         let counts = BankReview.counts(prepared, [:])
         XCTAssertEqual(counts.importing, 1)
         XCTAssertEqual(counts.undecided, 0)
@@ -190,9 +233,12 @@ final class BankReviewTests: XCTestCase {
     func testSharedCandidatePoolsAreReadFromTheirSet() throws {
         let budget = try JSON.parse(#"{"transactions":[{"id":"t1","date":"2026-10-01","payee":"Shop"}]}"#)
         let sets = [try JSON.parse(#"{"candidates":["t1"],"previouslyMatchedCandidates":[],"candidateDetails":[]}"#)]
-        let rows = try [#"{"id":"1","amount":-1,"candidateSet":0}"#, #"{"id":"2","amount":-2,"candidateSet":0}"#].map { try JSON.parse($0) }
+        // One pool, each row judged on its own: only the one the engine found evidence for is matched.
+        let rows = try [#"{"id":"1","amount":-1,"candidateSet":0,"suggestedAction":"match","suggestedMatchId":"t1","matchReason":"sameMerchant"}"#,
+                        #"{"id":"2","amount":-1,"candidateSet":0,"suggestedAction":"review","matchReason":"noMerchantEvidence"}"#].map { try JSON.parse($0) }
         let prepared = try BankReview.prepare(rows: rows, budget: budget, allowIdlessDuplicate: true, candidateSets: sets)
-        XCTAssertEqual(prepared.map(\.initial), ["match:t1", "match:t1"])
+        XCTAssertEqual(prepared.map(\.initial), ["match:t1", "review"])
+        XCTAssertTrue(prepared[1].options.contains { $0.id == "match:t1" })
         XCTAssertFalse(BankReview.choices(prepared, [:], allowIdlessDuplicate: true)[0]["row"].has("candidateSet"))
         XCTAssertThrowsError(try BankReview.prepare(rows: [try JSON.parse(#"{"id":"1","amount":-1,"candidateSet":3}"#)], budget: budget,
                                                     allowIdlessDuplicate: true, candidateSets: sets))
@@ -203,16 +249,14 @@ final class BankReviewTests: XCTestCase {
     func testBankPreviewAndApplyThroughTheEngine() throws {
         var budget = try NativeCore.engine("defaultBudget", params: ["name": "Test", "currency": "SAR"])
         try budget.upsertRecord("accounts", ["id": "cash", "name": "Checking", "kind": "cash", "openingBalance": 10000, "archived": false])
-        let params: JSON = ["accountId": "cash", "content": "Date,Payee,Amount\n2026-10-01,Shop,-12.50\n2026-10-02,Salary,1000.00\n",
-                            "format": "csv", "dateFormat": "ymd", "flipSigns": false]
-        let preview = try NativeCore.engine("bankPreview", budget: budget, params: params)
+        let content = "Date,Payee,Amount\n2026-10-01,Shop,-12.50\n2026-10-02,Salary,1000.00\n"
+        let preview = try review(budget, account: "cash", content: content)
         let rows = try BankReview.prepare(rows: preview.rows("items"), budget: budget, allowIdlessDuplicate: true, candidateSets: preview["candidateSets"].array)
         XCTAssertEqual(rows.map(\.initial), ["new", "new"])
         XCTAssertEqual(rows.map(\.amount), [-1250, 100_000])
-        let applied = try NativeCore.engine("bankApply", budget: budget, params: ["accountId": "cash", "choices": BankReview.choices(rows, [:], allowIdlessDuplicate: true)])
-        let changed = applied["budget"].isObject ? applied["budget"] : applied
+        let changed = try EngineEdits.applying("bankApply", to: budget, ["accountId": "cash", "choices": BankReview.choices(rows, [:], allowIdlessDuplicate: true)])
         XCTAssertEqual(changed.rows("transactions").count, 2)
-        let again = try NativeCore.engine("bankPreview", budget: changed, params: params)
+        let again = try review(changed, account: "cash", content: content)
         let second = try BankReview.prepare(rows: again.rows("items"), budget: changed, allowIdlessDuplicate: true, candidateSets: again["candidateSets"].array)
         XCTAssertTrue(second.allSatisfy(\.duplicate))
         XCTAssertEqual(BankReview.counts(second, [:]).importing, 0)
@@ -243,11 +287,11 @@ final class ImportYnabTests: XCTestCase {
 
     func testDifferencesReadAsTheDesktopWritesThem() {
         XCTAssertEqual(ImportYnabText.difference(["kind": "account", "account": "Car Loan", "field": "balance", "actual": -1_060_000, "expected": -1_083_127], currency: "SAR"),
-                       "Car Loan balance: -10,600.00 SAR here, -10,831.27 SAR in YNAB")
+                       "Car Loan balance: -10,600.00\u{00A0}SAR here, -10,831.27\u{00A0}SAR in YNAB")
         XCTAssertEqual(ImportYnabText.difference(["category": "Groceries", "month": "2026-10-01", "field": "balance", "actual": 500, "expected": 700], currency: "SAR"),
-                       "Groceries, October 2026, available: 5.00 SAR here, 7.00 SAR in YNAB")
+                       "Groceries, October 2026, available: 5.00\u{00A0}SAR here, 7.00\u{00A0}SAR in YNAB")
         XCTAssertEqual(ImportYnabText.difference(["kind": "readyToAssign", "month": "2026-10", "actual": 0, "expected": 100], currency: "SAR"),
-                       "Ready to Assign, October 2026: 0.00 SAR here, 1.00 SAR in YNAB")
+                       "Ready to Assign, October 2026: 0.00\u{00A0}SAR here, 1.00\u{00A0}SAR in YNAB")
         let audit: JSON = ["importAudit": ["accountDifferences": [["account": "A"]], "categoryDifferences": [["category": "C"]]]]
         XCTAssertEqual(ImportYnabText.differences(audit).map { $0.text("kind") }, ["account", "category"])
     }
@@ -255,7 +299,7 @@ final class ImportYnabTests: XCTestCase {
     func testConflictValuesInWords() {
         XCTAssertEqual(ImportYnabText.conflictValue(.null, field: "memo", text: "", currency: "SAR"), "Deleted")
         XCTAssertEqual(ImportYnabText.conflictValue("x", field: "payee", text: "Shop, 2026-10-01", currency: "SAR"), "Shop, 2026-10-01")
-        XCTAssertEqual(ImportYnabText.conflictValue(-2000, field: "amount", text: "", currency: "SAR"), "-20.00 SAR")
+        XCTAssertEqual(ImportYnabText.conflictValue(-2000, field: "amount", text: "", currency: "SAR"), "-20.00\u{00A0}SAR")
         XCTAssertEqual(ImportYnabText.conflictValue(true, field: "approved", text: "", currency: "SAR"), "Yes")
         XCTAssertEqual(ImportYnabText.conflictValue("", field: "memo", text: "", currency: "SAR"), "(empty)")
         XCTAssertEqual(ImportYnabText.conflictField("transferStatus"), "transfer's cleared")
@@ -279,18 +323,6 @@ final class ImportYnabTests: XCTestCase {
         XCTAssertEqual(rebuilt.rows("accounts").count, Set(budget.rows("transactions").map { $0.text("accountId") }).count)
         XCTAssertEqual(rebuilt.rows("transactions").count, budget.rows("transactions").count)
         XCTAssertThrowsError(try ImportsEngine.importYnabFiles([ImportPickedFile(name: "notes.csv", data: Data("a,b\n1,2".utf8))], dateOrder: "mdy", currency: "SAR"))
-    }
-
-    func testStatementTextFallsBackToWindowsLatin() throws {
-        XCTAssertEqual(try ImportFiles.text(Data([0xEF, 0xBB, 0xBF]) + Data("Date".utf8)), "Date")
-        XCTAssertEqual(try ImportFiles.text(Data([0x43, 0x61, 0x66, 0xE9])), "Café")
-        // A PDF is the assistant's to read.
-        XCTAssertThrowsError(try ImportFiles.text(Data("%PDF-1.7".utf8)))
-        // The engine tells other encodings apart: Windows-1251, as Russian banks write.
-        let russian = Data([0xC4, 0xE0, 0xF2, 0xE0, 0x3B, 0xD1, 0xF3, 0xEC, 0xEC, 0xE0, 0x3B, 0xCE, 0xEF, 0xE8, 0xF1, 0xE0, 0xED, 0xE8, 0xE5, 0x0A,
-                            0x32, 0x31, 0x2E, 0x31, 0x30, 0x2E, 0x32, 0x30, 0x32, 0x36, 0x3B, 0x2D, 0x31, 0x35, 0x33, 0x34, 0x2C, 0x39, 0x30, 0x3B,
-                            0xD1, 0xF3, 0xEF, 0xE5, 0xF0, 0xEC, 0xE0, 0xF0, 0xEA, 0xE5, 0xF2])
-        XCTAssertEqual(try ImportFiles.text(russian), "Дата;Сумма;Описание\n21.10.2026;-1534,90;Супермаркет")
     }
 }
 
@@ -405,8 +437,59 @@ final class BankStatementTests: XCTestCase {
         let one = try JSON.parse(#"{"id":"t1","date":"2026-10-07","payee":"Amazon EU","amount":-2399,"categoryId":"shopping","purchases":1}"#)
         let text = BankStatementText.refund(one, categories: ["shopping": "Shopping"], currency: "EUR")
         XCTAssertTrue(text.hasPrefix("Refund of Amazon EU · ") && text.hasSuffix(" · Shopping"), text)
+        // The subcategory its purchases all have, when it's under the same category.
+        let child = try JSON.parse(#"{"id":"t1","date":"2026-10-07","payee":"Amazon EU","amount":-2399,"categoryId":"shopping","subcategoryId":"sc-books","purchases":2}"#)
+        XCTAssertTrue(BankStatementText.refund(child, categories: ["shopping": "Shopping"], currency: "EUR",
+                                               subcategories: ["sc-books": ("shopping", "Books")]).hasSuffix(" · " + subcategoryPath("Shopping", "Books")))
+        XCTAssertTrue(BankStatementText.refund(child, categories: ["shopping": "Shopping"], currency: "EUR",
+                                               subcategories: ["sc-books": ("other", "Books")]).hasSuffix(" · Shopping"))
         let many = try JSON.parse(#"{"id":"t1","date":"2026-10-07","payee":"Amazon EU","amount":-2399,"purchases":2}"#)
         XCTAssertEqual(BankStatementText.refund(many, categories: [:], currency: "EUR"), "Possible refund · 2 purchases from Amazon EU match")
+    }
+
+    /// Brief 04 wave 3 (Requests 36, 44): a lender's row on a planned loan's account says which installment's statement it
+    /// is, and the estimate it replaces.
+    func testALendersChargeSaysWhichInstallmentItIsTheStatementFor() throws {
+        let replacing = try JSON.parse(#"{"dueDate":"2027-01-20","interest":6000,"fees":0,"escrow":0,"replaces":["loan-charge:x"],"estimated":6000}"#)
+        let text = BankStatementText.statementCharge(replacing, currency: "USD")
+        XCTAssertTrue(text.hasPrefix("The lender's charge for the installment due ") && text.contains(" · replaces the estimate of ") && text.contains("60"), text)
+        let first = try JSON.parse(#"{"dueDate":"2027-01-20","interest":6010,"replaces":[],"estimated":0}"#)
+        XCTAssertFalse(BankStatementText.statementCharge(first, currency: "USD").contains("·"))
+        // In the review, only on a row still to import.
+        let preview = try JSON.parse(#"""
+        {"items":[{"id":"a","date":"2027-01-21","payee":"INTEREST","memo":"","amount":-6000,"duplicate":false,"candidateSet":0,
+                   "statementCharge":{"dueDate":"2027-01-20","interest":6000,"replaces":["loan-charge:x"],"estimated":6000}},
+                  {"id":"b","date":"2027-01-21","payee":"INTEREST","memo":"","amount":-6000,"duplicate":true,"candidateSet":0,
+                   "statementCharge":{"dueDate":"2027-01-20","interest":6000,"replaces":[],"estimated":0}}],
+         "candidateSets":[{"candidates":[],"previouslyMatchedCandidates":[],"candidateDetails":[],"transferCandidates":[],"transferSure":false}]}
+        """#)
+        let rows = try BankReview.prepare(rows: preview.rows("items"), budget: ["currency": "USD"], allowIdlessDuplicate: false,
+                                          candidateSets: preview["candidateSets"].array)
+        XCTAssertEqual(rows.map { $0.statement != nil }, [true, false])
+    }
+
+    /// Brief 04 wave 3 (Requests 36, 44): a schedule's unentered occurrence is offered after adding
+    /// plainly, never chosen for the person; chosen, the row goes as the `schedule` action.
+    func testAScheduleOccurrenceIsOfferedButNeverChosenForThePerson() throws {
+        let preview = try JSON.parse(#"""
+        {"items":[{"id":"a","date":"2027-01-06","payee":"ACME","memo":"","amount":-9000,"duplicate":false,"candidateSet":0,
+                   "suggestedAction":"new","matchReason":"noCandidates",
+                   "scheduleLink":{"scheduleId":"rent","scheduledDate":"2027-01-05","payee":"Rent"}}],
+         "candidateSets":[{"candidates":[],"previouslyMatchedCandidates":[],"candidateDetails":[],"transferCandidates":[],"transferSure":false}]}
+        """#)
+        let rows = try BankReview.prepare(rows: preview.rows("items"), budget: ["currency": "USD"], allowIdlessDuplicate: false,
+                                          candidateSets: preview["candidateSets"].array)
+        let row = try XCTUnwrap(rows.first)
+        let at = try XCTUnwrap(row.options.firstIndex { $0.id == "new" })
+        XCTAssertEqual(row.options[at + 1].id, "schedule")
+        // The choice, and under it which occurrence, so the date is never cut away (A6-F26).
+        XCTAssertEqual(row.options[at + 1].label, "Add as the scheduled transaction")
+        XCTAssertEqual(row.options[at + 1].detail, "Rent · due \(Money.date("2027-01-05"))")
+        XCTAssertEqual(row.decision(nil), "new")
+        let sent = BankReview.choices(rows, [0: "schedule"], allowIdlessDuplicate: false)
+        XCTAssertEqual(sent[0]["action"].string, "schedule")
+        XCTAssertEqual(sent[0]["row"]["scheduleLink"]["scheduleId"].string, "rent")
+        XCTAssertEqual(BankStatementText.scheduleLink(["scheduledDate": "2027-01-05"]).detail, "due \(Money.date("2027-01-05"))")
     }
 
     func testTheAssistantsFixesSayWhichAppliedAndWhyOthersDidnt() throws {
@@ -421,15 +504,23 @@ final class BankStatementTests: XCTestCase {
         XCTAssertEqual(all.notice, "Applied the assistant's 2 fixes.")
     }
 
-    func testAWorkbookIsReadAtTheSheetAskedForAndSaysItsSheets() throws {
-        var asked: String?
-        let read = try ImportFiles.statement(Data([0x50, 0x4B, 0x03, 0x04, 1, 2, 3]), sheet: "Resumen") { _, sheet in
-            asked = sheet
-            return ["text": "Date,Amount\n", "sheet": "Resumen", "sheets": ["Movimientos", "Resumen"]]
+    /// A statement file goes to the engine as its bytes (`decode_statement`), with the sheet asked
+    /// for; the engine's encodings and workbooks are Rust's (bank_csv.rs).
+    func testAStatementFileIsSentAsItsBytesAndReadAtTheSheetAskedFor() throws {
+        var asked: [JSON] = []
+        NativeCore.answering = { method, params in
+            guard method == "decode_statement" else { return nil }
+            asked.append(params)
+            return params.has("sheet") ? ["text": "Date,Amount\n", "encoding": "spreadsheet", "sheet": "Resumen", "sheets": ["Movimientos", "Resumen"]]
+                : ["text": "Date,Amount\n", "encoding": "UTF-16LE"]
         }
-        XCTAssertEqual(asked, "Resumen")
-        XCTAssertEqual(read, DecodedStatement(text: "Date,Amount\n", sheet: "Resumen", sheets: ["Movimientos", "Resumen"]))
-        XCTAssertEqual(try ImportFiles.statement(Data("Date,Amount\n".utf8), sheet: nil), DecodedStatement(text: "Date,Amount\n"))
+        defer { NativeCore.answering = nil }
+        let bytes = Data([0x50, 0x4B, 0x03, 0x04, 1, 2, 3])
+        XCTAssertEqual(try ImportFiles.statement(bytes, sheet: "Resumen"),
+                       DecodedStatement(text: "Date,Amount\n", sheet: "Resumen", sheets: ["Movimientos", "Resumen"]))
+        XCTAssertEqual(asked.last, ["base64": .string(bytes.base64EncodedString()), "sheet": "Resumen"])
+        XCTAssertEqual(try ImportFiles.statement(Data("Date,Amount\n".utf8)), DecodedStatement(text: "Date,Amount\n"))
+        XCTAssertEqual(asked.last, ["base64": .string(Data("Date,Amount\n".utf8).base64EncodedString())])
     }
 
     /// A line that doesn't read, fixed, imported with the rest through the real engine; the same
@@ -453,9 +544,8 @@ final class BankStatementTests: XCTestCase {
                                           candidateSets: preview["review"]["candidateSets"].array)
         XCTAssertEqual(rows.map(\.amount), [-320, -1240])
         let choices = BankReview.choices(rows, [:], allowIdlessDuplicate: true)
-        let done = try NativeCore.engine("bankApply", budget: budget, params: ["accountId": "cash", "choices": choices,
-                                                                                "remember": BankStatement(preview["statement"]).remember])
-        let changed = done["budget"].isObject ? done["budget"] : done
+        let changed = try EngineEdits.applying("bankApply", to: budget, ["accountId": "cash", "choices": choices,
+                                                                         "remember": BankStatement(preview["statement"]).remember])
         XCTAssertEqual(changed.rows("transactions").count, 2)
         let again = try NativeCore.engine("bankSession", budget: changed, params: params(["sessionId": "s2", "budgetId": ""]))
         let second = try NativeCore.engine("bankImportPreview", budget: changed, params: params(["session": again, "problemsOnly": true]))
@@ -501,9 +591,24 @@ final class InvestmentsTests: XCTestCase {
         XCTAssertNil(Investments.holdings(budget, account: "cash"))
         XCTAssertNil(Investments.holdings(budget, account: ""))
         XCTAssertNil(Investments.holdings(nil, account: "broker"))
-        // The starting value and a deposit aren't gains; the two months' changes are.
-        XCTAssertEqual(Investments.gain(budget, account: "broker"), 120_000)
-        XCTAssertNil(Investments.gain(budget, account: "pension"))
+        // The card's gain is the engine's page's over all of it: the starting value and a deposit
+        // aren't gains; what the value moved beyond them is.
+        var stored = budget
+        stored["transactions"] = .array(budget.rows("transactions").map { row in
+            var t = row
+            t["memo"] = ""
+            t["status"] = "cleared"
+            t["splits"] = [["unassigned": true, "amount": row["amount"]]]
+            return t
+        })
+        let page = try NativeCore.engine("investmentPage", budget: stored, params: ["accountId": "broker"])
+        XCTAssertEqual(Investments.gain(page: page), 120_000)
+        // The chart's running gain is the period's own, from the engine: it ends at the gain.
+        let all = HoldingsPage.series(page, try XCTUnwrap(HoldingsPage.period(page, "all")))
+        XCTAssertEqual(all.gains.first, 0)
+        XCTAssertEqual(all.gains.last, 120_000)
+        XCTAssertEqual(all.days.count, all.gains.count)
+        XCTAssertNil(Investments.gain(page: try NativeCore.engine("investmentPage", budget: stored, params: ["accountId": "pension"])))
         XCTAssertEqual(Investments.trackedSince(held), "2026-09-30")
         XCTAssertNil(Investments.trackedSince(["values": []]))
         XCTAssertFalse(Investments.stale(held, today: "2026-11-16"))
@@ -517,8 +622,8 @@ final class InvestmentsTests: XCTestCase {
         {"days":["2025-12-31","2026-09-30","2026-10-30","2026-11-12","2026-11-13"],
          "values":[2000000,2422000,2550000,2690000,2701250],
          "gains":[0,422000,450000,550000,556250],
-         "periods":[{"period":"1m","first":1,"from":"2026-09-30","to":"2026-11-13","gain":134250,"rate":0.0534},
-                    {"period":"all","first":0,"from":"2025-12-31","to":"2026-11-13","gain":556250,"rate":null}]}
+         "periods":[{"period":"1m","first":1,"from":"2026-09-30","to":"2026-11-13","gain":134250,"rate":0.0534,"gains":[0,28000,128000,134250]},
+                    {"period":"all","first":0,"from":"2025-12-31","to":"2026-11-13","gain":556250,"rate":null,"gains":[0,422000,450000,550000,556250]}]}
         """#)
     }
 
@@ -527,7 +632,7 @@ final class InvestmentsTests: XCTestCase {
         XCTAssertEqual([0.0552, -0.1, 0, -0.0001].map { HoldingsPage.percent($0, signed: true) }, ["+5.5%", "-10.0%", "0.0%", "0.0%"])
         // Income and costs are small beside the account: to a tenth, and never "0.0%" for something.
         XCTAssertEqual([0.0031, -0.0005, 0.0003, 0, -0.12].map { HoldingsPage.tenths($0) }, ["0.3%", "0.1%", "<0.1%", "0.0%", "12.0%"])
-        // A period's days come out of the whole run, with its gains starting at nothing.
+        // A period's days come out of the whole run, with the engine's gains for the period, starting at nothing.
         let page = try holdingsPage()
         let month = HoldingsPage.series(page, try XCTUnwrap(HoldingsPage.period(page, "1m")))
         XCTAssertEqual(month.days, ["2026-09-30", "2026-10-30", "2026-11-12", "2026-11-13"])
@@ -615,13 +720,15 @@ final class InvestmentsTests: XCTestCase {
         XCTAssertFalse(Investments.dailyDue(filled: false, on: true, triedOn: "", today: "2026-11-17"))
         XCTAssertEqual(Investments.newestPrices(budget), Investments.holdings(budget, account: "broker")?.text("asOf"))
         XCTAssertEqual(Investments.newestPrices(nil), "")
-        // Only an open investment account no broker fills is asked about.
+        // Only an open investment account no broker fills is asked about; its type is the engine's.
         let open = try JSON.parse(#"{"id":"brokerage","name":"Brokerage","kind":"tracking","accountType":"investment"}"#)
-        XCTAssertTrue(Investments.promptable(open, budget: budget))
-        XCTAssertFalse(Investments.promptable(try JSON.parse(#"{"id":"broker","kind":"tracking","accountType":"investment"}"#), budget: budget))
-        XCTAssertFalse(Investments.promptable(try JSON.parse(#"{"id":"old","kind":"tracking","accountType":"investment","archived":true}"#), budget: budget))
-        XCTAssertFalse(Investments.promptable(try JSON.parse(#"{"id":"pension","kind":"tracking","accountType":"retirement"}"#), budget: budget))
-        XCTAssertFalse(Investments.promptable(try JSON.parse(#"{"id":"cash","kind":"cash","accountType":"checking"}"#), budget: budget))
+        let read = try AccountsReadFixture.read(budget.rows("accounts") + [open])
+        XCTAssertTrue(Investments.promptable(open, budget: budget, accounts: read))
+        XCTAssertFalse(Investments.promptable(open, budget: budget, accounts: nil))
+        XCTAssertFalse(Investments.promptable(try JSON.parse(#"{"id":"broker","kind":"tracking","accountType":"investment"}"#), budget: budget, accounts: read))
+        XCTAssertFalse(Investments.promptable(try JSON.parse(#"{"id":"old","kind":"tracking","accountType":"investment","archived":true}"#), budget: budget, accounts: read))
+        XCTAssertFalse(Investments.promptable(try JSON.parse(#"{"id":"pension","kind":"tracking","accountType":"retirement"}"#), budget: budget, accounts: read))
+        XCTAssertFalse(Investments.promptable(try JSON.parse(#"{"id":"cash","kind":"cash","accountType":"checking"}"#), budget: budget, accounts: read))
         // A login is called by the accounts it brings: an alias from the statement at hand, else the id.
         let accounts = [try JSON.parse(#"{"id":"U1234567","alias":"Long term"}"#), try JSON.parse(#"{"id":"U7654321","alias":""}"#)]
         XCTAssertEqual(Investments.loginName(try JSON.parse(#"{"query":"987654","accounts":["U1234567","U7654321","U9999999"]}"#), accounts: accounts),
@@ -640,8 +747,9 @@ final class InvestmentsTests: XCTestCase {
         var held = budget["investments"].array
         held.append(try JSON.parse(#"{"accountId":"savings","source":"manual","asOf":"2026-11-13","total":500000,"positions":[],"cash":[],"values":[["2026-11-13",500000]]}"#))
         budget["investments"] = .array(held)
-        XCTAssertEqual(Investments.rows(budget).map { $0.text("id") }, ["broker", "pension", "untyped", "savings"])
-        XCTAssertEqual(Investments.rows(nil).count, 0)
+        let types = try AccountsReadFixture.read(budget.rows("accounts"))
+        XCTAssertEqual(Investments.rows(budget, accounts: types).map { $0.text("id") }, ["broker", "pension", "untyped", "savings"])
+        XCTAssertEqual(Investments.rows(nil, accounts: types).count, 0)
         XCTAssertEqual(Investments.sourceName(held[0]), "Interactive Brokers")
         XCTAssertEqual(["simplefin", "file", "manual"].map { Investments.sourceName(["source": .string($0)]) }, ["Bank connection", "Positions file", "Value you type in"])
 
@@ -684,9 +792,9 @@ final class InvestmentsTests: XCTestCase {
         let held = try XCTUnwrap(Investments.holdings(try sample(), account: "broker"))
         XCTAssertEqual(HoldingsPage.line(held.rows("positions")[0]), "VWRA · 120.5 × 141.9087 USD")
         XCTAssertEqual(Investments.cashLine(held.rows("cash")[0]), "820 USD")
-        XCTAssertEqual(Investments.signed(120_000, "SAR"), "+1,200.00 SAR")
-        XCTAssertEqual(Investments.signed(-8_000, "SAR"), "-80.00 SAR")
-        XCTAssertEqual(Investments.signed(0, "SAR"), "0.00 SAR")
+        XCTAssertEqual(Investments.signed(120_000, "SAR"), "+1,200.00\u{00A0}SAR")
+        XCTAssertEqual(Investments.signed(-8_000, "SAR"), "-80.00\u{00A0}SAR")
+        XCTAssertEqual(Investments.signed(0, "SAR"), "0.00\u{00A0}SAR")
         // A budget that writes numbers the European way reads them that way here too.
         Money.configure(budget: ["currency": "EUR", "numberFormat": ["decimal": ",", "group": "."]])
         XCTAssertEqual(Investments.plain("1234.5"), "1.234,5")
@@ -703,7 +811,7 @@ final class InvestmentsTests: XCTestCase {
     func testAStatementsAccountsGoWhereTheyAreToldAndNewOnesByDefault() throws {
         let budget = try sample()
         // The broker's own account is filled already, a loan isn't an investment, and a closed account takes nothing.
-        let targets = Investments.targets(budget)
+        let targets = Investments.targets(budget, accounts: try AccountsReadFixture.read(budget.rows("accounts")))
         XCTAssertEqual(targets.map { $0.text("id") }, ["pension"])
         let accounts = try JSON.parse(#"""
         [{"id":"U1","alias":"","accountId":"broker","needsRate":null,"rows":[{"id":"a","duplicate":false},{"id":"b","duplicate":true}]},
@@ -733,43 +841,21 @@ final class InvestmentsTests: XCTestCase {
         XCTAssertEqual(Investments.links(waiting, into: [:], rates: [:], targets: targets), [])
     }
 
-    /// The holdings are an extra the app doesn't model: an edit elsewhere must send none of it,
-    /// and unlinking is the one edit that takes an entry out.
-    func testEditsKeepTheHoldingsAndUnlinkingTakesOneOut() throws {
+    /// The holdings are an extra the app doesn't model: what unlinking (the engine's
+    /// `unlinkHoldings`, budget_settings/tests.rs `unlink_holdings_drops_the_key_when_empty`) leaves,
+    /// and what a sync brings, arrive as a patch and are kept whole.
+    func testHoldingsFromAPatchAreKeptWhole() throws {
         let budget = try sample()
-        var renamed = budget
-        var accounts = renamed["accounts"].array
-        accounts[0]["name"] = "Everyday"
-        renamed["accounts"] = .array(accounts)
-        let patch = BudgetPatch.diff(from: budget, to: renamed)
-        XCTAssertFalse(patch.has("extras"))
-        XCTAssertFalse(patch.has("transactions"))
-        let after = BudgetPatch.apply(patch, to: budget)
-        XCTAssertEqual(after["investments"], budget["investments"])
-        XCTAssertEqual(after.rows("transactions").count { $0.text("investment") == "change" }, 2)
-
-        var unlinked = budget
-        Investments.unlink(&unlinked, account: "broker")
-        XCTAssertFalse(unlinked.has("investments"))
-        // Its history stays, so its balance does.
-        XCTAssertEqual(unlinked["transactions"], budget["transactions"])
-        let removal = BudgetPatch.diff(from: budget, to: unlinked)
-        XCTAssertEqual(removal["extras"]["delete"].array.map(\.string), ["investments"])
-        XCTAssertNil(Investments.holdings(BudgetPatch.apply(removal, to: budget), account: "broker"))
-
-        // With another account filled too, the list is sent without the one unlinked.
         var two = budget
         var list = two["investments"].array
         var second = list[0]
         second["accountId"] = "pension"
         list.append(second)
         two["investments"] = .array(list)
-        var one = two
-        Investments.unlink(&one, account: "broker")
-        XCTAssertEqual(one.rows("investments").map { $0.text("accountId") }, ["pension"])
-        XCTAssertEqual(BudgetPatch.diff(from: two, to: one)["extras"]["set"]["investments"], one["investments"])
         // What a sync on another device brought arrives as a patch and is kept whole.
-        let arrived = BudgetPatch.apply(["extras": ["set": ["investments": two["investments"]], "delete": []]], to: unlinked)
+        var shown = budget
+        shown.remove("investments")
+        let arrived = BudgetPatch.apply(["extras": ["set": ["investments": two["investments"]], "delete": []]], to: shown)
         XCTAssertEqual(arrived["investments"], two["investments"])
     }
 }

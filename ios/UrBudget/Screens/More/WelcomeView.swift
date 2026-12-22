@@ -126,6 +126,14 @@ struct WelcomeView: View {
                     }
                 }
             }
+            .toolbar {
+                // Search UrBudget with no budget open (Request 57, plan section 3): setup, the app's
+                // own pages and Learn, from the bar's outermost trailing item. With a budget open,
+                // it's More's field (Request 70).
+                if leaving == nil, openLibrary != nil {
+                    SearchBarButton(page: "welcome")
+                }
+            }
         }
     }
 
@@ -137,7 +145,7 @@ struct WelcomeView: View {
         let number = local.number.with(decimal: decimal)
         let date = dateFormat
         store.createBudget(name: name, currency: currency, template: template, adjust: { budget in
-            number.write(into: &budget)
+            budget["numberFormat"] = number.json
             budget["dateFormat"] = .string(date)
         }, then: leaveSample)
     }
@@ -153,7 +161,7 @@ struct WelcomeView: View {
                 _ = try await store.deleteBudget(id: leaving.id)
                 store.showToast(String(localized: "Deleted the sample budget."))
             } catch {
-                store.error = BudgetStore.readable(error)
+                store.error = error.localizedDescription
             }
         }
     }

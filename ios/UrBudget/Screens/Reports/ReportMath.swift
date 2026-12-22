@@ -16,6 +16,9 @@ enum ReportColors {
     static let line = 6
     static let positive = -3
     static let negative = -4
+    /// The same, paler: later months, which are planned.
+    static let positiveAhead = -5
+    static let negativeAhead = -6
     static let divergingPositive = 0
     static let divergingNegative = 7
 }
@@ -91,8 +94,11 @@ struct ReportScoped<Scope: Equatable, Value> {
 enum ReportMath {
     /// The report-only bucket for spending without a category, as the engine names it.
     static let uncategorized = "__uncategorized"
-    /// The bucket's name in the app's language; reports use it as that bucket's group and name throughout.
+    /// The bucket's name in the app's language: its name as a category and, at display, as a group.
     static let needsCategory = String(localized: "Needs a category")
+
+    /// A group's name from its key: a group is keyed by its name, but the bucket by the engine's key.
+    static func groupLabel(_ key: String) -> String { key == uncategorized ? needsCategory : key }
 
     // MARK: Text
 
@@ -150,22 +156,6 @@ enum ReportMath {
         return out
     }
 
-    /// The day `count` days before another; the day itself when it isn't a real date.
-    static func day(_ iso: String, back count: Int) -> String {
-        guard var day = dayParts(iso) else { return iso }
-        for _ in 0..<Swift.max(0, count) {
-            if day.day > 1 {
-                day.day -= 1
-            } else if day.month > 1 {
-                day.month -= 1
-                day.day = daysIn(day.year, day.month)
-            } else {
-                day = (day.year - 1, 12, 31)
-            }
-        }
-        return dayText(day.year, day.month, day.day)
-    }
-
     /// Months added to a day, the day kept within the month (java.time's plusMonths).
     static func addMonths(day iso: String, _ count: Int) -> String {
         guard let parts = dayParts(iso) else { return iso }
@@ -210,8 +200,6 @@ enum ReportMath {
         if rounded <= -9.2e18 { return Int64.min }
         return Int64(rounded)
     }
-
-    static func roundDiv(_ total: Int64, _ count: Int) -> Int64 { jround(Double(total) / Double(max(1, count))) }
 
     /// JavaScript's `toFixed`: half away from zero on the exact value, the sign kept for small negatives.
     static func fixed(_ value: Double, _ digits: Int) -> String {
@@ -260,6 +248,7 @@ enum ReportMath {
 
     /// Axis label for an amount in cents: 0, 950, 1.5K, 12K, 1.2M.
     static func compactMoney(_ cents: Double, decimal: String = Money.decimalMark()) -> String {
+        if AmountPrivacy.shared.hidden { return AmountPrivacy.mask }
         let value = cents / 100 + 0.0
         let size = abs(value)
         func part(_ number: Double, _ digits: Int) -> String {
@@ -367,20 +356,83 @@ enum ReportMath {
                         assets: m.long("assets"), debt: m.long("debt"), netWorth: m.long("netWorth"), inflow: m.long("inflow"),
                         outflow: m.long("outflow"), categories: ReportAmounts(json: m["categories"]),
                         incomeSources: ReportAmounts(json: m["incomeSources"]), accounts: ReportAmounts(json: m["accounts"]),
-                        market: m.long("market"), invested: m.long("invested"), margin: ReportAmounts(json: m["margin"]))
+                        market: m.long("market"), invested: m.long("invested"),
+                        groups: ReportAmounts(json: m["groups"]), netFlow: m.long("netFlow"), runningNetFlow: m.long("runningNetFlow"),
+                        runningNetIncome: m.long("runningNetIncome"), surplusRate: optionalAmount(m, "surplusRate"),
+                        netWorthChange: m.long("netWorthChange"), otherChange: m.long("otherChange"))
         }
         let payees = json["payees"].object.filter { $0.value.isObject }.sorted { $0.key < $1.key }
             .map { ReportPayeeSpend(name: $0.key, amount: $0.value.long("amount"), count: $0.value.long("count"),
-                                    category: $0.value.text("category").isEmpty ? nil : $0.value.text("category")) }
+                                    category: $0.value.text("category").isEmpty ? nil : $0.value.text("category"), average: $0.value.long("average")) }
             .reportSorted(descending: { $0.amount })
         var ages: [String: Int64?] = [:]
         for (key, value) in json["ageOfMoneyByMonth"].object { ages[key] = value.isNull ? nil : value.int }
         return ReportData(months: months, categories: ReportAmounts(json: json["categories"]), incomeSources: ReportAmounts(json: json["incomeSources"]),
                           payees: payees, days: ReportAmounts(json: json["days"]), income: json.long("income"), spending: json.long("spending"),
-                          transactionCount: json.has("transactionCount") ? json.long("transactionCount") : nil,
+                          transactionCount: json.long("transactionCount"),
                           ageOfMoney: json["ageOfMoney"].isNull ? nil : json.long("ageOfMoney"),
-                          openingAccounts: json["openingAccounts"].isObject ? ReportAmounts(json: json["openingAccounts"]) : nil,
-                          ageOfMoneyByMonth: ages, invested: json.long("invested"), openingMargin: ReportAmounts(json: json["openingMargin"]))
+                          openingAccounts: ReportAmounts(json: json["openingAccounts"]),
+                          ageOfMoneyByMonth: ages, invested: json.long("invested"),
+                          figures: parseFigures(json))
+    }
+
+    private static func optionalText(_ json: JSON, _ key: String) -> String? {
+        json[key].isNull ? nil : json.text(key)
+    }
+
+    /// The range's figures the engine works out beside the totals (reports/figures.rs `Figures`).
+    private static func parseFigures(_ json: JSON) -> ReportFigures {
+        func changes(_ rows: JSON) -> [String: ReportChange] {
+            var out: [String: ReportChange] = [:]
+            for (key, value) in rows.object { out[key] = ReportChange(change: value.long("change"), average: value.long("average")) }
+            return out
+        }
+        func day(_ json: JSON) -> (date: String, amount: Int64) { (json.text("date"), json.long("amount")) }
+        let t = json["trend"]
+        let c = json["calendar"]
+        let weekdays = c["weekdays"].array.map(\.int)
+        let changed = json["changes"]
+        let age = json["cashAge"]
+        let averages = json["averages"]
+        return ReportFigures(
+            groups: ReportAmounts(json: json["groups"]),
+            inflowPerMonth: json.long("inflowPerMonth"), outflowPerMonth: json.long("outflowPerMonth"),
+            averages: ReportAverages(groups: ReportAmounts(json: averages["groups"]), categories: ReportAmounts(json: averages["categories"]),
+                                     incomeSources: ReportAmounts(json: averages["incomeSources"]), groupsPerDay: ReportAmounts(json: averages["groupsPerDay"])),
+            highestMonth: optionalText(json, "highestMonth"), lowestMonth: optionalText(json, "lowestMonth"),
+            netWorthChangeRate: optionalAmount(json, "netWorthChangeRate"), marketShare: optionalAmount(json, "marketShare"),
+            netIncome: json.long("netIncome"), surplusRate: optionalAmount(json, "surplusRate"),
+            surplusMonths: Int(json.long("surplusMonths")), bestMonth: optionalText(json, "bestMonth"),
+            inflow: json.long("inflow"), outflow: json.long("outflow"), netFlow: json.long("netFlow"), flowMonths: Int(json.long("flowMonths")),
+            openingNetWorth: json.long("openingNetWorth"),
+            netWorthChange: json.long("netWorthChange"), market: json.long("market"), otherChange: json.long("otherChange"),
+            accountsRange: json.rows("accountsRange").map {
+                ReportAccountRange(accountId: $0.text("accountId"), start: $0.long("start"), end: $0.long("end"), change: $0.long("change"),
+                                   low: $0.long("low"), high: $0.long("high"), idle: $0.flag("idle"))
+            },
+            biggestMover: optionalText(json, "biggestMover"),
+            incomeReceived: json.long("incomeReceived"), incomeTakenOut: json.long("incomeTakenOut"), biggestSource: optionalText(json, "biggestSource"),
+            incomeMonths: Int(json.long("incomeMonths")),
+            spendingPerMonth: json.long("spendingPerMonth"), incomePerMonth: json.long("incomePerMonth"),
+            surplusPerMonth: json.long("surplusPerMonth"), netFlowPerMonth: json.long("netFlowPerMonth"),
+            spendingPerDay: optionalAmount(json, "spendingPerDay"),
+            categoriesWithSpending: Int(json.long("categoriesWithSpending")), biggestCategory: optionalText(json, "biggestCategory"),
+            groupsWithSpending: Int(json.long("groupsWithSpending")), biggestGroup: optionalText(json, "biggestGroup"),
+            payeeSpending: json.long("payeeSpending"), payeeRefunds: json.long("payeeRefunds"), topFivePayees: json.long("topFivePayees"),
+            averagePerTransaction: optionalAmount(json, "averagePerTransaction"),
+            trend: t.isObject ? ReportTrend(months: Int(t.long("months")), recent: t.long("recent"), earlier: t.long("earlier"),
+                                            change: optionalAmount(t, "change"), direction: t.text("direction")) : nil,
+            calendar: ReportCalendarFigures(
+                days: Int(c.long("days")), average: optionalAmount(c, "average"), noSpendDays: Int(c.long("noSpendDays")),
+                biggestDay: c["biggestDay"].isObject ? day(c["biggestDay"]) : nil,
+                weekdays: weekdays.count == 7 ? weekdays : [Int64](repeating: 0, count: 7),
+                biggestDays: c.rows("biggestDays").map(day), from: optionalText(c, "from"), to: optionalText(c, "to")),
+            changes: changed.isObject ? ReportChangesFigures(month: changed.text("month"), months: Int(changed.long("months")),
+                                                             groups: changes(changed["groups"]),
+                                                             categories: changes(changed["categories"])) : nil,
+            cashAge: ReportCashAge(change: optionalAmount(age, "change"), highest: optionalAmount(age, "highest"), lowest: optionalAmount(age, "lowest")),
+            incomeLead: ReportIncomeLead(rawValue: json.text("incomeLead")) ?? .nothing,
+            folds: ReportFolds(groups: ReportPartFold(json["folds"]["groups"]), incomeSources: ReportPartFold(json["folds"]["incomeSources"])))
     }
 
     // MARK: The engine's investments report
@@ -406,7 +458,7 @@ enum ReportMath {
     }
 
     private static func parseShares(_ rows: [JSON]) -> [PortfolioPart] {
-        rows.map { PortfolioPart(key: $0.text("key"), parent: $0.text("parent").isEmpty ? nil : $0.text("parent"), value: $0.long("value"), share: optionalNumber($0, "share") ?? 0, amount: optionalDecimal($0, "amount")) }
+        rows.map { PortfolioPart(key: $0.text("key"), parent: $0.text("parent").isEmpty ? nil : $0.text("parent"), value: $0.long("value"), share: optionalNumber($0, "share") ?? 0, amount: optionalDecimal($0, "amount"), positive: $0.long("positive"), parentShare: optionalNumber($0, "parentShare")) }
     }
 
     /// An account's cash today, by currency.
@@ -431,7 +483,7 @@ enum ReportMath {
             PortfolioMonth(month: m.text("month"), value: m.long("value"), gain: m.long("gain"), put: m.long("put"),
                            byAccount: ReportAmounts(json: m["byAccount"]), realised: optionalAmount(m, "realised"),
                            split: m["split"].object.mapValues { ReportMonthSplit(start: $0.long("start"), put: $0.long("put"), gain: $0.long("gain")) },
-                           rate: optionalNumber(m, "rate"))
+                           rate: optionalNumber(m, "rate"), putIn: m.long("putIn"), cumulativeGain: m.long("cumulativeGain"))
         }
         let accounts = json.rows("accounts").map { a in
             PortfolioAccount(accountId: a.text("accountId"), source: a.text("source"), sourceAccount: a.text("sourceAccount"), asOf: a.text("asOf"),
@@ -450,16 +502,18 @@ enum ReportMath {
             balance: optionalAmount(held, "balance"), positiveTotal: optionalAmount(held, "positiveTotal"),
             balanceOn: held.text("balanceOn"), reconcile: held.rows("reconcile").map { r in
                 ReportReconciliation(account: r.text("accountId"), asOf: r.text("asOf"), statement: r.long("statement"),
-                                     ledger: r.long("ledger"), moved: r.long("moved"))
+                                     ledger: r.long("ledger"), moved: r.long("moved"), difference: r.long("difference"))
             },
             components: held.rows("components").map { c in
                 AllocationComponent(account: c.text("accountId"), kind: c.text("kind"), instrument: c.text("instrument"),
                                     currency: c.text("currency"), value: c.long("value"))
-            })
+            },
+            kinds: parseShares(held.rows("kinds")), cashShare: optionalNumber(held, "cashShare"), difference: held.long("difference"))
         let holdings = json.rows("holdings").map { h in
             PortfolioHolding(positions: h.rows("byAccount").map { r in
                 ReportPosition(account: r.text("accountId"), date: r.text("asOf"), value: r.long("value"), currency: r.text("currency"),
-                               amount: optionalDecimal(r, "amount"), cost: optionalAmount(r, "cost"), gain: optionalAmount(r, "gain"))
+                               amount: optionalDecimal(r, "amount"), cost: optionalAmount(r, "cost"), gain: optionalAmount(r, "gain"),
+                               rate: optionalNumber(r, "rate"), share: optionalNumber(r, "share") ?? 0)
             }, key: h.text("key"), symbol: h.text("symbol"), name: h.text("name"), group: h.text("group"), one: h.text("one"),
                              currency: h.text("currency"), value: h.long("value"), cost: optionalAmount(h, "cost"), gain: optionalAmount(h, "gain"),
                              rate: optionalNumber(h, "rate"), share: optionalNumber(h, "share") ?? 0, accounts: h["accounts"].array.map(\.string),
@@ -468,14 +522,16 @@ enum ReportMath {
         let paid = json["income"]
         let incomeMonths = paid.rows("months").map { m in
             PortfolioIncomeMonth(month: m.text("month"), dividends: m.long("dividends"), interest: m.long("interest"), tax: m.long("tax"),
-                                 fees: m.long("fees"), other: m.long("other"), commissions: optionalAmount(m, "commissions"))
+                                 fees: m.long("fees"), other: m.long("other"), commissions: optionalAmount(m, "commissions"),
+                                 earned: m.long("earned"), costs: m.long("costs"), net: m.long("net"))
         }
         let commissions = paid.rows("commissions").map { c in
             PortfolioCommission(accountId: c.text("accountId"), from: c.text("from"), to: c.text("to"), amount: c.long("amount"))
         }
         let incomeAccounts = paid.rows("byAccount").map { a in
             PortfolioIncomeAccount(untied: optionalAmount(a, "untied"), accountId: a.text("accountId"), dividends: a.long("dividends"), interest: a.long("interest"), tax: a.long("tax"),
-                                   fees: a.long("fees"), other: a.long("other"), commissions: optionalAmount(a, "commissions"))
+                                   fees: a.long("fees"), other: a.long("other"), commissions: optionalAmount(a, "commissions"),
+                                   earned: a.long("earned"), costs: a.long("costs"), net: a.long("net"))
         }
         let incomeHoldings = paid.rows("byHolding").map { h in
             PortfolioIncomeHolding(payments: h.rows("payments").map { ReportPayment(account: $0.text("accountId"), month: $0.text("month"), dividends: $0.long("dividends"), tax: $0.long("tax")) }, key: h.text("key"), symbol: h.text("symbol"), name: h.text("name"), dividends: h.long("dividends"), tax: h.long("tax"),
@@ -484,14 +540,50 @@ enum ReportMath {
         let income = PortfolioIncome(
             months: incomeMonths, byAccount: incomeAccounts, byHolding: incomeHoldings, dividends: paid.long("dividends"), interest: paid.long("interest"), tax: paid.long("tax"), fees: paid.long("fees"),
             other: paid.long("other"), yieldRate: optionalNumber(paid, "yield"), commissions: commissions,
-            reporting: paid["reporting"].array.map(\.string), silent: paid["silent"].array.map(\.string))
+            reporting: paid["reporting"].array.map(\.string), silent: paid["silent"].array.map(\.string),
+            earned: paid.long("earned"), commissionsByMonth: optionalAmount(paid, "commissionsByMonth"), costs: paid.long("costs"), net: paid.long("net"))
         return Portfolio(from: json.text("from"), to: json.text("to"), total: total, months: months, accounts: accounts, allocation: allocation,
                          holdings: holdings, income: income, unfilled: json["unfilled"].array.map(\.string))
     }
 
+    /// The engine's balance sheet (`balanceSheet`).
+    static func parseSheet(_ json: JSON) -> ReportSheet {
+        func lines(_ rows: [JSON]) -> [ReportSheetLine] {
+            rows.map { ReportSheetLine(key: $0.text("key"), accountId: $0.text("accountId"), section: $0.text("section"), part: $0.text("part"),
+                                       asOf: optionalText($0, "asOf"), start: optionalAmount($0, "start"), end: $0.long("end")) }
+        }
+        func sections(_ rows: [JSON]) -> [ReportSheetSection] {
+            rows.map { ReportSheetSection(section: $0.text("section"), start: optionalAmount($0, "start"), end: $0.long("end")) }
+        }
+        let totals = json["totals"]
+        let cash = json["cash"]
+        let covered = cash["covered"]
+        let change = json["investments"]
+        var held: [String: [String]] = [:]
+        for (section, keys) in json["held"].object { held[section] = keys.array.map(\.string) }
+        return ReportSheet(
+            from: json.text("from"), to: json.text("to"),
+            assets: lines(json.rows("assets")), debts: lines(json.rows("debts")), apart: lines(json.rows("apart")),
+            assetSections: sections(json["sections"].rows("assets")), debtSections: sections(json["sections"].rows("debts")),
+            assetsStart: totals["assets"].long("start"), assetsEnd: totals["assets"].long("end"),
+            debtsStart: totals["debts"].long("start"), debtsEnd: totals["debts"].long("end"),
+            netStart: totals["netWorth"].long("start"), netEnd: totals["netWorth"].long("end"),
+            startUnknown: json["startUnknown"].array.map(\.string), unsplit: json["unsplit"].array.map(\.string),
+            stocksAndFunds: optionalAmount(json, "stocksAndFunds"), crossed: json.flag("crossed"),
+            liquid: cash.long("liquid"), budgetCash: cash.long("budget"), brokerCash: cash.long("broker"), otherCash: cash.long("other"),
+            showBroker: cash.flag("showBroker"),
+            covered: covered.isObject ? ReportSheetCoverage(tenths: covered.long("tenths"), months: covered.long("months"),
+                                                            moreThanTenYears: covered.flag("moreThanTenYears")) : nil,
+            investments: change.isObject ? ReportSheetInvestments(start: change.long("start"), put: change.long("put"), gain: change.long("gain"),
+                                                                  end: change.long("end"), firstTracked: change.rows("firstTracked").map { $0.text("accountId") },
+                                                                  balances: change.long("balances"), difference: change.long("difference")) : nil,
+            held: held, portfolio: json["portfolio"].isObject ? parsePortfolio(json["portfolio"]) : nil,
+            accountStarts: Dictionary(json.rows("byAccount").map { ($0.text("accountId"), $0.long("start")) }, uniquingKeysWith: { first, _ in first }))
+    }
+
     // MARK: The budget, as reports read it
 
-    /// The balance sheet's sections, named in the app's language; a section's name is also its key.
+    /// The balance sheet's sections, named in the app's language.
     enum SheetSection {
         static let cash = String(localized: "Cash and bank")
         /// Holdings no source gave a kind for, and an investment account nothing breaks down.
@@ -509,36 +601,16 @@ enum ReportMath {
         static let overdrawn = String(localized: "Overdrawn accounts")
     }
 
-    private static let sections: [String: String] = [
-        "checking": SheetSection.cash, "savings": SheetSection.cash, "cash": SheetSection.cash,
-        "investment": SheetSection.otherInvestments, "retirement": SheetSection.otherInvestments, "property": SheetSection.property,
-        "vehicle": SheetSection.vehicles, "receivable": SheetSection.receivables, "otherAsset": SheetSection.otherAssets,
-        "creditCard": SheetSection.creditCards, "lineOfCredit": SheetSection.linesOfCredit, "mortgage": SheetSection.mortgages,
-        "autoLoan": SheetSection.loans, "studentLoan": SheetSection.loans, "personalLoan": SheetSection.loans,
-        "medicalDebt": SheetSection.otherDebts, "otherDebt": SheetSection.otherDebts,
+    /// The names of the engine's balance sheet sections (`balanceSheet`), by its keys; a kind of
+    /// holding is named as the Holdings page names it.
+    private static let sheetSectionNames: [String: String] = [
+        "cash": SheetSection.cash, otherInvestmentsKey: SheetSection.otherInvestments, "property": SheetSection.property,
+        "vehicles": SheetSection.vehicles, "receivables": SheetSection.receivables, "otherAssets": SheetSection.otherAssets,
+        "inCredit": SheetSection.inCredit, "creditCards": SheetSection.creditCards, "linesOfCredit": SheetSection.linesOfCredit,
+        "mortgages": SheetSection.mortgages, "loans": SheetSection.loans, "otherDebts": SheetSection.otherDebts, "overdrawn": SheetSection.overdrawn,
     ]
-    private static let liabilities: Set<String> = ["creditCard", "lineOfCredit", "mortgage", "autoLoan", "studentLoan", "personalLoan", "medicalDebt", "otherDebt"]
 
-    /// The kinds of holding with a section of their own on the balance sheet, as the engine names them, in the statement's order.
-    static let sheetKinds = ["Stocks", "Funds", "Bonds", "Options", "Futures", "Currencies", "Crypto", "Commodities", "CFDs"]
-
-    /// The section a kind of holding goes under: its own, or Other investments where a source gave no kind.
-    static func sectionOf(kind: String) -> String {
-        sheetKinds.contains(kind) ? HoldingsPage.kindName(kind) : SheetSection.otherInvestments
-    }
-
-    static func isLiability(_ type: String) -> Bool { liabilities.contains(type) }
-    static func sectionOf(_ type: String) -> String { sections[type] ?? (isLiability(type) ? SheetSection.otherDebts : SheetSection.otherAssets) }
-
-    /// An account's type: the one chosen, else the imported one, else a guess from its kind and balance.
-    static func accountType(chosen: String, imported: String, kind: String, balance: Int64) -> String {
-        if sections[chosen] != nil { return chosen }
-        if imported == "otherLiability" { return "otherDebt" }
-        if sections[imported] != nil { return imported }
-        if kind == "credit" { return "creditCard" }
-        if kind == "cash" { return "checking" }
-        return balance < 0 ? "otherDebt" : "otherAsset"
-    }
+    static func sectionName(_ key: String) -> String { sheetSectionNames[key] ?? HoldingsPage.kindName(key) }
 
     /// Groups in the budget's order, then in the order their first category appears.
     static func groupNames(_ categories: [ReportCategory], order: [String]) -> [String] {
@@ -556,11 +628,8 @@ enum ReportMath {
     static func parseBudget(_ budget: JSON, today: String) -> ReportBudget {
         let accounts = budget.rows("accounts").map { a -> ReportAccount in
             let kind = a.text("kind")
-            var imported = ""
-            if case .string(let type) = a["source"]["type"] { imported = type }
             return ReportAccount(id: a.text("id"), name: a.text("name"), kind: kind, archived: a.flag("archived"),
-                                 onBudget: kind != "tracking" && a.flag("onBudget", true), inNetWorth: a.flag("netWorth", true),
-                                 chosenType: a.text("accountType"), importedType: imported, openingBalance: a.long("openingBalance"))
+                                 onBudget: kind != "tracking" && a.flag("onBudget", true), inNetWorth: a.flag("netWorth", true))
         }
         let categories = budget.rows("categories").map {
             ReportCategory(id: $0.text("id"), name: $0.text("name"), group: $0.text("group"),
@@ -573,10 +642,11 @@ enum ReportMath {
             groupOf[category.id] = category.group
             nameOf[category.id] = category.name
         }
-        groupOf[uncategorized] = needsCategory
+        // Spending without a category is a group of its own, under the engine's key.
+        groupOf[uncategorized] = uncategorized
         nameOf[uncategorized] = needsCategory
         var spending = groupNames(categories, order: order).filter { group in categories.contains { $0.group == group && !$0.payment } }
-        if !spending.contains(needsCategory) { spending.append(needsCategory) }
+        if !spending.contains(uncategorized) { spending.append(uncategorized) }
         var earliest = today
         for transaction in budget["transactions"].array {
             let date = transaction.text("date")
@@ -585,30 +655,27 @@ enum ReportMath {
         var context = ReportBudget(currency: budget.text("currency"), accounts: accounts, categories: categories, groupOf: groupOf, nameOf: nameOf,
                                    spendingGroups: spending, earliestMonth: String(earliest.prefix(7)))
         context.held = Set(budget.rows(Investments.key).map { $0.text("accountId") })
+        for schedule in budget.rows("schedules") {
+            let t = schedule["transaction"]
+            if !t.text("transferAccountId").isEmpty { context.scheduleEnds[schedule.text("id")] = [t.text("accountId"), t.text("transferAccountId")] }
+        }
         return context
     }
 
     // MARK: Ranges and filters
 
-    /// The months a preset covers, counted from this month (desktop rangeFor at month granularity).
+    /// The months a preset covers on `today` (this month, or a day in it): the engine's
+    /// (`DatePresets`), the register's ranges by month. All dates, a custom range, and one the
+    /// engine couldn't say run from `earliest` through this month.
     static func rangeFor(_ preset: ReportRangePreset, today: String, earliest: String) -> ReportRange {
-        let year = Dates.year(today)
-        let from: String?
-        let to: String
         switch preset {
         case .month: return period(.month, containing: today, today: today)
         case .quarter: return period(.quarter, containing: today, today: today)
         case .year: return period(.year, containing: today, today: today)
-        case .thisMonth: (from, to) = (today, today)
-        case .lastMonth: (from, to) = (shiftMonth(today, -1), shiftMonth(today, -1))
-        case .last3: (from, to) = (shiftMonth(today, -2), today)
-        case .last6: (from, to) = (shiftMonth(today, -5), today)
-        case .last12: (from, to) = (shiftMonth(today, -11), today)
-        case .ytd: (from, to) = (Dates.month(year: year, number: 1), today)
-        case .lastYear: (from, to) = (Dates.month(year: year - 1, number: 1), Dates.month(year: year - 1, number: 12))
-        case .all, .custom: (from, to) = (nil, today)
+        default:
+            let range = DatePresets.range(preset.rawValue, today: today)
+            return ReportRange(preset: preset, from: range?.fromMonth ?? String(earliest.prefix(7)), to: range?.toMonth ?? String(today.prefix(7)))
         }
-        return ReportRange(preset: preset, from: from ?? String(earliest.prefix(7)), to: to)
     }
 
     /// All dates, as a report keeps it once chosen: with no months of its own. Its ends are read
@@ -635,12 +702,6 @@ enum ReportMath {
     static func defaultRange(month: String, today: String, single: Bool = false) -> ReportRange {
         if single { return period(.month, containing: month, today: today) }
         return month == today ? rangeFor(.last12, today: today, earliest: "") : ReportRange(preset: .custom, from: shiftMonth(month, -11), to: month)
-    }
-
-    static func describeRange(_ range: ReportRange) -> String {
-        if range.preset != .custom { return range.preset.label }
-        func show(_ month: String) -> String { month.isEmpty ? "…" : monthName(month, short: true) }
-        return "\(show(range.from)) – \(show(range.to))"
     }
 
     // MARK: Periods
@@ -715,16 +776,6 @@ enum ReportMath {
         }
     }
 
-    /// The days a month's spending is averaged over: all of them, or for this month (`today` a
-    /// date, "2026-11-30"), those so far.
-    static func daysSoFar(_ month: String, today: String) -> Int {
-        let year = Dates.year(month), number = Dates.monthNumber(month)
-        let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
-        let days = number == 2 ? (leap ? 29 : 28) : [4, 6, 9, 11].contains(number) ? 30 : 31
-        guard today.prefix(7) == month.prefix(7), let day = Int(today.dropFirst(8).prefix(2)) else { return days }
-        return Swift.min(days, Swift.max(1, day))
-    }
-
     /// A period by name: "October 2026", "Q4 2026", "2026", "Dec 2025 – Nov 2026" or "All dates".
     static func periodLabel(_ range: ReportRange) -> String {
         switch periodKind(range) {
@@ -761,7 +812,7 @@ enum ReportMath {
         let keys = months.map(\.month)
         let values = months.map { month in
             guard let group else { return month.spending }
-            return month.categories.entries.filter { ctx.groupOf[$0.key] == group }.map(\.value).reportSum
+            return month.groups[group] ?? 0
         }
         let labels = keys.map(monthAbbrev)
         let inside = keys.indices.filter { keys[$0] >= from && keys[$0] <= to }
@@ -872,12 +923,13 @@ enum ReportMath {
         return next
     }
 
-    /// The accounts filter: budget, tracking and closed accounts (only budget accounts for the forecast).
-    static func accountFilterGroups(_ ctx: ReportBudget, budgetOnly: Bool) -> [ReportFilterGroup] {
+    /// The accounts filter: budget, tracking and closed accounts (only budget accounts for the
+    /// forecast), each in the group the engine puts it in (`accountView`'s `reportGroup`, by id).
+    static func accountFilterGroups(_ ctx: ReportBudget, groups reportGroups: [String: String], budgetOnly: Bool) -> [ReportFilterGroup] {
         let groups: [(name: String, budget: Bool, accounts: [ReportAccount])] = [
-            (String(localized: "Budget"), true, ctx.accounts.filter { !$0.archived && $0.kind != "tracking" }),
-            (String(localized: "Tracking"), false, ctx.accounts.filter { !$0.archived && $0.kind == "tracking" }),
-            (String(localized: "Closed"), false, ctx.accounts.filter(\.archived)),
+            (String(localized: "Budget"), true, ctx.accounts.filter { reportGroups[$0.id] == "budget" }),
+            (String(localized: "Tracking"), false, ctx.accounts.filter { reportGroups[$0.id] == "tracking" }),
+            (String(localized: "Closed"), false, ctx.accounts.filter { reportGroups[$0.id] == "closed" }),
         ]
         return groups.filter { !$0.accounts.isEmpty && (!budgetOnly || $0.budget) }
             .map { ReportFilterGroup(name: $0.name, items: $0.accounts.map { ReportFilterItem(id: $0.id, label: $0.name) }) }
@@ -908,7 +960,8 @@ enum ReportMath {
     static func categoryFilterGroups(_ ctx: ReportBudget) -> [ReportFilterGroup] {
         ctx.spendingGroups.map { group in
             let items = ctx.categories.filter { $0.group == group && !$0.payment }.map { ReportFilterItem(id: $0.id, label: $0.name) }
-            return ReportFilterGroup(name: group, items: group == needsCategory ? items + [ReportFilterItem(id: uncategorized, label: needsCategory)] : items)
+            return ReportFilterGroup(name: groupLabel(group), items: group == uncategorized ? items + [ReportFilterItem(id: uncategorized, label: needsCategory)] : items,
+                                     key: group)
         }
     }
 
@@ -1028,9 +1081,183 @@ struct ReportMonth: Sendable {
     var market: Int64 = 0
     /// Money moved from budget accounts into investment accounts less what came back, left out of spending and income.
     var invested: Int64 = 0
-    /// What each investment account owed its broker at the month's end (cash below zero there, a margin
-    /// loan). It is in `debt`, and in `assets` on top of the account's balance, which is net of it.
-    var margin = ReportAmounts()
+    /// Spending by category group (spending without a category under `ReportMath.uncategorized`), as the engine adds it up.
+    var groups = ReportAmounts()
+    /// `inflow − outflow`, and its running total from the range's first month.
+    var netFlow: Int64 = 0
+    var runningNetFlow: Int64 = 0
+    /// The surplus added up from the range's first month.
+    var runningNetIncome: Int64 = 0
+    /// The surplus as a share of income, in thousandths of a percent; none without income.
+    var surplusRate: Int64? = nil
+    /// Net worth's change from the month before (from the opening for the first), and the part markets didn't make.
+    var netWorthChange: Int64 = 0
+    var otherChange: Int64 = 0
+}
+
+/// One row of the last month against the months before it: the change from their average, and the average.
+struct ReportChange: Equatable, Sendable {
+    var change: Int64
+    var average: Int64
+}
+
+/// The engine's last month against the average of the months before it, by group and by category;
+/// only the rows that changed.
+struct ReportChangesFigures: Equatable, Sendable {
+    var month: String
+    var months: Int
+    var groups: [String: ReportChange]
+    var categories: [String: ReportChange]
+}
+
+/// The later half of the months' spending against the earlier half, as monthly averages, and the
+/// change as a rate (thousandths of a percent; none when the earlier half spent nothing).
+struct ReportTrend: Equatable, Sendable {
+    var months: Int
+    var recent: Int64
+    var earlier: Int64
+    var change: Int64?
+    /// The later half against the earlier: "up", "down" or "same", as the engine compares them.
+    var direction = "same"
+}
+
+/// The calendar's figures over the range's days through today. `weekdays` is Sunday first.
+struct ReportCalendarFigures: Sendable {
+    var days = 0
+    var average: Int64?
+    var noSpendDays = 0
+    /// The day the most was spent (the earliest on a tie) and what was spent; none when no day had spending.
+    var biggestDay: (date: String, amount: Int64)?
+    var weekdays = [Int64](repeating: 0, count: 7)
+    /// The days the most was spent, most first (at most ten): the first is `biggestDay`.
+    var biggestDays: [(date: String, amount: Int64)] = []
+    /// The first and last day the heat map draws (the range's days through today, the earliest
+    /// 3,700 of them); none without days.
+    var from: String?
+    var to: String?
+}
+
+/// The engine's averages a month (a day, for groups) by group, category and income source.
+struct ReportAverages: Sendable {
+    var groups = ReportAmounts()
+    var categories = ReportAmounts()
+    var incomeSources = ReportAmounts()
+    var groupsPerDay = ReportAmounts()
+}
+
+/// An account over the range: before it, at its end, the change, its lowest and highest month-end balances.
+struct ReportAccountRange: Equatable, Sendable {
+    var accountId: String
+    var start: Int64
+    var end: Int64
+    var change: Int64
+    var low: Int64
+    var high: Int64
+    /// Closed, with nothing in it all through the range.
+    var idle: Bool
+}
+
+struct ReportCashAge: Equatable, Sendable {
+    var change: Int64?
+    var highest: Int64?
+    var lowest: Int64?
+}
+
+/// How income compares with spending over the months with either.
+enum ReportIncomeLead: String, Sendable {
+    case nothing, about, spendingMore, spendingLess
+}
+
+/// The engine's figures for the range beyond its totals (reports/figures.rs). Rates are in
+/// thousandths of a percent; groups are keyed as the engine keys them, spending without a
+/// category under `ReportMath.uncategorized`.
+struct ReportFigures: Sendable {
+    var groups = ReportAmounts()
+    var inflowPerMonth: Int64 = 0
+    var outflowPerMonth: Int64 = 0
+    var averages = ReportAverages()
+    /// The month the most was spent (the earliest on a tie), and the least among the finished months.
+    var highestMonth: String?
+    var lowestMonth: String?
+    /// Net worth's change against where it opened, and the markets' part of the change.
+    var netWorthChangeRate: Int64?
+    var marketShare: Int64?
+    var netIncome: Int64 = 0
+    var surplusRate: Int64?
+    var surplusMonths = 0
+    var bestMonth: String?
+    var inflow: Int64 = 0
+    var outflow: Int64 = 0
+    var netFlow: Int64 = 0
+    var flowMonths = 0
+    var openingNetWorth: Int64 = 0
+    var netWorthChange: Int64 = 0
+    var market: Int64 = 0
+    var otherChange: Int64 = 0
+    var accountsRange: [ReportAccountRange] = []
+    var biggestMover: String?
+    var incomeReceived: Int64 = 0
+    var incomeTakenOut: Int64 = 0
+    var biggestSource: String?
+    var incomeMonths = 0
+    var spendingPerMonth: Int64 = 0
+    /// Income, the surplus (`netIncome`) and the net flow a month, over the same months.
+    var incomePerMonth: Int64 = 0
+    var surplusPerMonth: Int64 = 0
+    var netFlowPerMonth: Int64 = 0
+    var spendingPerDay: Int64?
+    var categoriesWithSpending = 0
+    var biggestCategory: String?
+    var groupsWithSpending = 0
+    var biggestGroup: String?
+    var payeeSpending: Int64 = 0
+    var payeeRefunds: Int64 = 0
+    var topFivePayees: Int64 = 0
+    var averagePerTransaction: Int64?
+    var trend: ReportTrend?
+    var calendar = ReportCalendarFigures()
+    var changes: ReportChangesFigures?
+    var cashAge = ReportCashAge()
+    var incomeLead = ReportIncomeLead.nothing
+    var folds = ReportFolds()
+}
+
+/// The engine's colours for the spending groups and the income sources (reports `folds`): the
+/// first seven have a colour each, the rest are folded together as Other.
+struct ReportFolds: Equatable, Sendable {
+    var groups = ReportPartFold()
+    var incomeSources = ReportPartFold()
+}
+
+/// One of `ReportFolds`: every part in order, and what's folded into Other.
+struct ReportPartFold: Equatable, Sendable {
+    struct Part: Equatable, Sendable {
+        var key: String
+        /// Its colour, 0 to 6; nil when it's folded into Other.
+        var slot: Int?
+        var amount: Int64
+        /// In the report's months' order.
+        var months: [Int64]
+        var average: Int64
+    }
+    /// The spending groups in the budget's order ("Needs a category" last), those with nothing in
+    /// the range too; the income sources above zero, largest first.
+    var parts: [Part] = []
+    /// The folded parts together (key `__other`); nil when nothing is folded.
+    var other: Part?
+
+    init(parts: [Part] = [], other: Part? = nil) { (self.parts, self.other) = (parts, other) }
+    init(_ json: JSON) {
+        func part(_ p: JSON, key: String) -> Part {
+            Part(key: key, slot: p["slot"].isNull ? nil : Int(p.long("slot")), amount: p.long("amount"), months: p["months"].array.map(\.int),
+                 average: p.long("average"))
+        }
+        parts = json.rows("parts").map { part($0, key: $0.text("key")) }
+        other = json["other"].isObject ? part(json["other"], key: "__other") : nil
+    }
+
+    /// A part's colour: its slot, else Other's.
+    func color(of key: String) -> Int { parts.first { $0.key == key }?.slot ?? ReportColors.other }
 }
 
 /// A part of the holdings: a kind, an account or a currency, with its share of what they're worth.
@@ -1041,6 +1268,10 @@ struct PortfolioPart: Equatable, Sendable {
     var share: Double
     /// For a currency: what is held in it, in that currency, as the engine writes the decimal; nil where any of it isn't known.
     var amount: String? = nil
+    /// Its pieces above zero added up: what its slice and `share` are of.
+    var positive: Int64 = 0
+    /// For a type of instrument: its share of its parent kind; nil where it has none.
+    var parentShare: Double? = nil
 }
 
 /// An account's cash in one currency: the amount in that currency, and its value in the budget's.
@@ -1093,6 +1324,10 @@ struct PortfolioMonth: Equatable, Sendable {
     var realised: Int64?
     var split: [String: ReportMonthSplit] = [:]
     var rate: Double? = nil
+    /// The money put in by the month's end (the value before the range and every month's `put`
+    /// so far), and the gain so far: the line the value columns stand on, and the room above it.
+    var putIn: Int64 = 0
+    var cumulativeGain: Int64 = 0
 }
 
 /// One account with holdings over the range.
@@ -1134,6 +1369,8 @@ struct ReportReconciliation: Equatable, Sendable {
     var account: String
     var asOf: String
     var statement, ledger, moved: Int64
+    /// What the ledger has beyond the statement and the transfers since (`ledger − statement − moved`).
+    var difference: Int64 = 0
 }
 
 struct PortfolioAllocation: Equatable, Sendable {
@@ -1157,6 +1394,13 @@ struct PortfolioAllocation: Equatable, Sendable {
     var balanceOn = ""
     var reconcile: [ReportReconciliation] = []
     var components: [AllocationComponent] = []
+    /// The kinds as the reports show them: holdings no source gave a kind together as Other
+    /// investments (`ReportMath.otherInvestmentsKey`), largest part above zero first.
+    var kinds: [PortfolioPart] = []
+    /// Cash's part above zero as a share of everything above zero; nil when nothing is.
+    var cashShare: Double? = nil
+    /// The accounts' balance less their net at the statements' dates.
+    var difference: Int64 = 0
 }
 
 struct ReportPosition: Hashable, Sendable {
@@ -1167,6 +1411,10 @@ struct ReportPosition: Hashable, Sendable {
     var amount: String?
     var cost: Int64?
     var gain: Int64?
+    /// Its return on cost, where its cost and gain are known and the cost isn't zero, and its
+    /// value's share of everything held above zero (0 at a value of 0 or less).
+    var rate: Double? = nil
+    var share: Double = 0
 }
 
 /// A holding, merged across the accounts that have it.
@@ -1199,6 +1447,10 @@ struct PortfolioIncomeMonth: Equatable, Sendable {
     var other: Int64
     /// The month's commissions on trades; nil where they aren't known by the month.
     var commissions: Int64?
+    /// Dividends and interest; tax, fees and the commissions; and all of it with `other`.
+    var earned: Int64 = 0
+    var costs: Int64 = 0
+    var net: Int64 = 0
 }
 
 /// What one account earned and was charged over the range.
@@ -1212,6 +1464,11 @@ struct PortfolioIncomeAccount: Equatable, Sendable {
     var other: Int64
     /// The commissions on its trades in the range: by the month where known, else its statement's total, else nil.
     var commissions: Int64?
+    /// Dividends and interest; tax, fees and the commissions its months list (a statement's one
+    /// figure, over its own dates, is left out); and all of it with `other`.
+    var earned: Int64 = 0
+    var costs: Int64 = 0
+    var net: Int64 = 0
 }
 
 /// The dividends a holding paid over the range, and the tax withheld from them.
@@ -1259,6 +1516,13 @@ struct PortfolioIncome: Equatable, Sendable {
     /// The accounts with income on record, and the ones without.
     var reporting: [String]
     var silent: [String]
+    /// Dividends and interest; the commissions the months list (nil where none does); tax, fees
+    /// and those commissions (a statement's one figure is shown beside them, not added); and
+    /// `earned + costs + other`.
+    var earned: Int64 = 0
+    var commissionsByMonth: Int64? = nil
+    var costs: Int64 = 0
+    var net: Int64 = 0
 }
 
 /// The engine's `investmentsReport` (crates/urbudget-core investment_stats.rs).
@@ -1281,6 +1545,8 @@ struct ReportPayeeSpend: Equatable, Sendable {
     var count: Int64
     /// The category most of its spending went to; none for a payee with refunds alone.
     var category: String? = nil
+    /// Its spending a transaction, rounded half up (the engine's).
+    var average: Int64 = 0
 }
 
 struct ReportData: Sendable {
@@ -1292,15 +1558,17 @@ struct ReportData: Sendable {
     var days: ReportAmounts
     var income: Int64
     var spending: Int64
-    var transactionCount: Int64?
+    /// Distinct transactions with spending in the range, refunds included (the engine's count).
+    var transactionCount: Int64
     var ageOfMoney: Int64?
-    var openingAccounts: ReportAmounts?
+    /// Each account's balance just before the range starts.
+    var openingAccounts: ReportAmounts
     var ageOfMoneyByMonth: [String: Int64?]
     /// The range's money moved into investment accounts less what came back: positive when more went in.
     /// It counts as neither spending nor income.
     var invested: Int64 = 0
-    /// What each investment account owed its broker just before the range starts.
-    var openingMargin = ReportAmounts()
+    /// The engine's figures for the range beyond these totals.
+    var figures = ReportFigures()
 }
 
 struct ReportAccount: Equatable, Sendable {
@@ -1310,13 +1578,6 @@ struct ReportAccount: Equatable, Sendable {
     var archived: Bool
     var onBudget: Bool
     var inNetWorth: Bool
-    var chosenType: String
-    var importedType: String
-    var openingBalance: Int64
-
-    func type(_ balance: Int64? = nil) -> String {
-        ReportMath.accountType(chosen: chosenType, imported: importedType, kind: kind, balance: balance ?? openingBalance)
-    }
 }
 
 struct ReportCategory: Equatable, Sendable {
@@ -1335,7 +1596,8 @@ struct ReportBudget: Sendable {
     /// Group and name of every category, the "Needs a category" bucket included.
     var groupOf: [String: String]
     var nameOf: [String: String]
-    /// Groups that can hold spending, in budget order, "Needs a category" last.
+    /// Groups that can hold spending, in budget order, "Needs a category" last: the categories
+    /// filter's groups. A report's groups, and their colours, are its `folds`.
     var spendingGroups: [String]
     var earliestMonth: String
     var accountsById: [String: ReportAccount]
@@ -1343,6 +1605,9 @@ struct ReportBudget: Sendable {
     var axisUnit: String?
     /// The accounts something keeps holdings for.
     var held: Set<String> = []
+    /// A transfer schedule's two accounts (its own, then the one it moves money to or from), by
+    /// schedule id: Forecast names a transfer with no payee after its other end, as the register does.
+    var scheduleEnds: [String: [String]] = [:]
 
     init(currency: String, accounts: [ReportAccount], categories: [ReportCategory], groupOf: [String: String], nameOf: [String: String],
          spendingGroups: [String], earliestMonth: String) {
@@ -1355,7 +1620,7 @@ struct ReportBudget: Sendable {
         self.earliestMonth = earliestMonth
         accountsById = Dictionary(accounts.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
         // Without the direction marks Arabic adds around an amount, which aren't a currency sign.
-        let zero = Money.plain(0, currency: currency)
+        let zero = Money.plainExact(0, currency: currency)
         axisUnit = zero.contains { !("0"..."9").contains($0) && !".,' -".contains($0) } ? currency : nil
     }
 
@@ -1366,16 +1631,20 @@ struct ReportBudget: Sendable {
 
     /// The same, for a model that keeps amounts and words them later.
     static func signed(_ cents: Int64, currency: String) -> String {
-        cents > 0 ? AppLanguage.leftToRight("+" + Money.plain(cents, currency: currency)) : Money.format(cents, currency: currency)
-    }
-
-    /// A group's colour: the first seven groups in budget order have their own.
-    func colorOf(_ group: String) -> Int {
-        if let index = spendingGroups.firstIndex(of: group), index <= 6 { return index }
-        return ReportColors.other
+        Money.plus(cents, currency: currency)
     }
 
     func accountName(_ id: String?) -> String { id.flatMap { accountsById[$0]?.name } ?? "" }
+
+    /// A transfer with no payee, named after the account at its other end from `account`'s side
+    /// ("To: Auto Loan"): by its schedule, else by the budget account at the other end; nil when
+    /// it isn't a transfer.
+    func transferTitle(schedule: String?, peer: String? = nil, from account: String, amount: Int64) -> String? {
+        if let schedule, let ends = scheduleEnds[schedule], ends.count == 2 {
+            return transferLabel(amount: amount, accountName(ends[0] == account ? ends[1] : ends[0]))
+        }
+        return peer.map { transferLabel(amount: amount, accountName($0)) }
+    }
 }
 
 // MARK: Ranges and filters
@@ -1445,7 +1714,9 @@ struct ReportFilterItem: Identifiable, Hashable, Sendable {
 struct ReportFilterGroup: Identifiable, Hashable, Sendable {
     var name: String
     var items: [ReportFilterItem]
-    var id: String { name }
+    /// What tells it from another group of the same name: a category group's key.
+    var key: String? = nil
+    var id: String { key ?? name }
 }
 
 // MARK: Chart models

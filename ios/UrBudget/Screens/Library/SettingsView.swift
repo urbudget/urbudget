@@ -29,6 +29,8 @@ struct SettingsView: View {
     @State private var editingFlags = false
     @State private var export: LibraryExport?
     @State private var exporting = false
+    /// Asks before the file leaves while amounts are hidden (AmountPrivacy).
+    @State private var realValues: RealValuesRequest?
     @State private var importing = false
     @State private var pendingImport: Data?
     @State private var reportFrom = Dates.addMonths(Dates.currentMonth, -11)
@@ -47,6 +49,13 @@ struct SettingsView: View {
     init() {}
 
     var body: some View {
+        // Opened from search (Request 57), it scrolls to the setting: each one's `.id` is its anchor.
+        ScrollViewReader { proxy in
+            settings.scrollsToSearchAnchor(proxy)
+        }
+    }
+
+    private var settings: some View {
         CompactForm {
             Section("Appearance") {
                 Picker("Theme", selection: $theme) {
@@ -55,6 +64,7 @@ struct SettingsView: View {
                     Text("Dark").tag("dark")
                 }
                 .pickerStyle(.segmented)
+                .id("theme")
                 languageRow
             }
             if let budget = store.budget {
@@ -100,10 +110,11 @@ struct SettingsView: View {
             case .ynab: YnabImportView()
             }
         }
+        .realValuesConfirmation($realValues)
         .fileExporter(isPresented: $exporting, document: export?.file, contentType: export?.type ?? .json, defaultFilename: export?.name) { result in
             switch result {
             case .success: store.showToast(export?.done ?? String(localized: "Exported"))
-            case .failure(let failure): error = BudgetStore.readable(failure)
+            case .failure(let failure): error = failure.localizedDescription
             }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json, .plainText, .data]) { result in
@@ -115,7 +126,7 @@ struct SettingsView: View {
         .confirmationDialog("Replace the open budget?", isPresented: Binding(get: { pendingImport != nil }, set: { if !$0 { pendingImport = nil } }),
                             titleVisibility: .visible) {
             Button("Import backup", role: .destructive) {
-                if let data = pendingImport { replace(with: data) }
+                if let data = pendingImport { store.importBudget(data) }
                 pendingImport = nil
             }
         } message: {
@@ -145,9 +156,10 @@ struct SettingsView: View {
                 .focused($naming)
                 .submitLabel(.done)
                 .onSubmit(commitName)
-            LibraryCurrencyPicker(selection: setting("currency", budget.text("currency", "SAR")) { budget, code in
-                LibrarySettings.change(currency: code, in: &budget)
+            LibraryCurrencyPicker(selection: setting("currency", budget.text("currency", "SAR")) { code in
+                LibrarySettings.currency(code, budget: budget)
             })
+            .id("currency")
             if let nameError { FormErrorView(message: nameError) }
         } header: {
             Text("Budget")
@@ -167,18 +179,20 @@ struct SettingsView: View {
                     .monospacedDigit()
             }
             .accessibilityElement(children: .combine)
-            Picker("Decimal separator", selection: formatBinding("decimal", format.decimal) { $0 = $0.with(decimal: $1) }) {
+            .id("numberFormat")
+            Picker("Decimal separator", selection: setting("decimal", format.decimal) { format.with(decimal: $0).settings(changedFrom: format) }) {
                 ForEach(LibraryNumberFormat.decimalChoices, id: \.id) { Text($0.label).tag($0.id) }
             }
-            Picker("Thousands separator", selection: formatBinding("group", format.group) { $0.group = $1 }) {
+            Picker("Thousands separator", selection: setting("group", format.group) { ["numberFormat": ["group": .string($0)]] }) {
                 ForEach(format.groups, id: \.id) { Text($0.label).tag($0.id) }
             }
-            Picker("Currency placement", selection: formatBinding("symbol", format.symbol) { $0.symbol = $1 }) {
+            Picker("Currency placement", selection: setting("symbol", format.symbol) { ["numberFormat": ["symbol": .string($0)]] }) {
                 ForEach(LibraryNumberFormat.placementChoices, id: \.id) { Text($0.label).tag($0.id) }
             }
-            Picker("Date format", selection: setting("dateFormat", dateFormat) { $0["dateFormat"] = .string($1) }) {
+            Picker("Date format", selection: setting("dateFormat", dateFormat) { ["dateFormat": .string($0)] }) {
                 ForEach(LibrarySettings.dateFormats, id: \.self) { Text(LibrarySettings.dateExample($0, day: Dates.today)).tag($0) }
             }
+            .id("dateFormat")
         } header: {
             Text("Numbers and dates")
         } footer: {
@@ -300,8 +314,9 @@ struct SettingsView: View {
             Text("Spreadsheets and YNAB can read both files.")
         }
         Section {
-            MonthRow(title: String(localized: "From"), month: $reportFrom)
-            MonthRow(title: String(localized: "Through"), month: $reportThrough)
+            // From on or before Through (Request 65).
+            MonthRow(title: String(localized: "From"), month: $reportFrom, limits: MonthLimits(latest: reportThrough))
+            MonthRow(title: String(localized: "Through"), month: $reportThrough, limits: MonthLimits(earliest: reportFrom))
             let from = reportFrom, through = reportThrough
             exportButton(String(localized: "Export report"), String(localized: "Income, spending and net worth by month, then each category and income source"),
                          "chart.bar.doc.horizontal", key: "report", enabled: from <= through) {
@@ -319,12 +334,24 @@ struct SettingsView: View {
         Section {
             Button {
                 Task {
-                    do { _ = try await store.service("account_open", ["next": "/privacy/app/"]) } catch { self.error = BudgetStore.readable(error) }
+                    do { _ = try await store.service("account_open", ["next": "/privacy/app/"]) } catch { self.error = error.localizedDescription }
                 }
             } label: {
+                // An iPad isn't a phone (A6-F56); the phone keeps its words.
                 rowLabel(String(localized: "Privacy & your data"),
-                         String(localized: "What stays on this phone and what sync, bank links and the assistant share"), "hand.raised")
+                         UIDevice.current.userInterfaceIdiom == .pad
+                             ? String(localized: "What stays on this device and what sync, bank links and the assistant share")
+                             : String(localized: "What stays on this phone and what sync, bank links and the assistant share"), "hand.raised")
             }
+            // On this device alone (AmountPrivacy): never in the budget, a backup or sync.
+            Toggle(isOn: Binding(get: { AmountPrivacy.shared.hidden }, set: { store.setAmountsHidden($0, say: false) })) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Hide amounts in the app")
+                    Text("Shows ••• in place of amounts on this device, for sharing your screen or using the app in public. An amount you can edit shows once you tap it, and a review before a change, such as Quick assign's, has an eye that shows its amounts until it closes. Text you type yourself, such as memos, names and messages to the assistant, can still show amounts, and exports and shared files keep the real figures. The widgets have their own setting.")
+                        .font(.footnote).foregroundStyle(Color.secondary)
+                }
+            }
+            .id("hideAmounts")
             Toggle(isOn: $usageCounts) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Count this copy as in use")
@@ -415,22 +442,16 @@ struct SettingsView: View {
         return "\(short) (\(build))"
     }
 
-    /// A number format change, made to the budget as it is when the edit runs, so quick changes don't undo each other.
-    private func formatBinding(_ key: String, _ value: String, _ change: @escaping @Sendable (inout LibraryNumberFormat, String) -> Void) -> Binding<String> {
-        setting(key, value) { budget, next in
-            var format = LibraryNumberFormat(budget: budget)
-            change(&format, next)
-            format.write(into: &budget)
-        }
-    }
-
     /// One of the budget's own settings (`saved` is its value in the budget): it shows what was
-    /// just chosen while that's being saved (`saving`), and `change` writes it into the budget.
-    private func setting(_ key: String, _ saved: String, _ change: @escaping @Sendable (inout JSON, String) -> Void) -> Binding<String> {
+    /// just chosen while that's being saved (`saving`), and `change` says what to save
+    /// (`setBudgetSettings`). Only the settings given change, so quick changes don't undo each other.
+    private func setting(_ key: String, _ saved: String, _ change: @escaping (String) -> JSON) -> Binding<String> {
         Binding(get: { saving[key] ?? saved }, set: { next in
             guard next != (saving[key] ?? saved) else { return }
             saving[key] = next
-            store.edit(then: { if saving[key] == next { saving[key] = nil } }) { change(&$0, next) }
+            var action = change(next)
+            action["type"] = "setBudgetSettings"
+            store.workflow(action) { if saving[key] == next { saving[key] = nil } }
         })
     }
 
@@ -445,7 +466,7 @@ struct SettingsView: View {
             return
         }
         nameError = nil
-        store.edit { $0["name"] = .string(trimmed) }
+        store.workflow(["type": "setBudgetSettings", "name": .string(trimmed)])
     }
 
     private func exportBackup() {
@@ -454,10 +475,10 @@ struct SettingsView: View {
             do {
                 let data = try await store.exportData()
                 export = LibraryExport(file: TextFile(data: data), type: .json, name: "UrBudget-\(Dates.today).json", done: String(localized: "Backup exported"))
-                exporting = true
+                RealValuesRequest.ask(.export, into: $realValues) { exporting = true }
             } catch {
                 // A backup that can't be made says why, as the other exports do.
-                self.error = BudgetStore.readable(error)
+                self.error = error.localizedDescription
             }
         }
     }
@@ -470,25 +491,11 @@ struct SettingsView: View {
                 let csv = try await make()
                 let (name, done) = file()
                 export = LibraryExport(file: TextFile(data: Data(csv.string.utf8)), type: .commaSeparatedText, name: name, done: done)
-                exporting = true
+                RealValuesRequest.ask(.export, into: $realValues) { exporting = true }
             } catch {
-                self.error = BudgetStore.readable(error)
+                self.error = error.localizedDescription
             }
             preparing = nil
-        }
-    }
-
-    /// Keeps a portable copy of the open budget in its backups, then imports over it (one undo step).
-    private func replace(with data: Data) {
-        Task {
-            do {
-                _ = try await store.service("backup_database")
-            } catch {
-                let reason = BudgetStore.readable(error)
-                self.error = String(localized: "Nothing was imported: the open budget couldn't be backed up first. \(reason)")
-                return
-            }
-            store.importBudget(data)
         }
     }
 }
@@ -506,8 +513,8 @@ private struct FlagNamesForm: View {
 
     var body: some View {
         FormSheet(title: String(localized: "Flag names")) {
-            let edited = names
-            try await store.editing { budget in LibrarySettings.set(flagNames: edited, in: &budget) }
+            // Every colour: an empty name gives the colour back its own.
+            try await store.committingWorkflow(["type": "setBudgetSettings", "flagNames": .object(names.mapValues(JSON.string))])
         } content: {
             Section {
                 ForEach(flagColors, id: \.self) { color in

@@ -63,7 +63,7 @@ struct RecoveryCodeSheet: View {
         error = nil
         Task {
             defer { saving = false }
-            do { try await saved() } catch { self.error = BudgetStore.readable(error) }
+            do { try await saved() } catch { self.error = error.localizedDescription }
         }
     }
 }
@@ -190,7 +190,7 @@ struct AddDeviceSheet: View {
             offer = made
             await watch(made)
         } catch {
-            if !Task.isCancelled { offerError = BudgetStore.readable(error) }
+            if !Task.isCancelled { offerError = error.localizedDescription }
         }
     }
 
@@ -240,7 +240,7 @@ struct AddDeviceSheet: View {
                 added()
                 dismiss()
             } catch {
-                approvalError = BudgetStore.readable(error)
+                approvalError = error.localizedDescription
             }
         }
     }

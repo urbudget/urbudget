@@ -112,6 +112,36 @@ final class LocalizationTests: XCTestCase {
         XCTAssertEqual(Locale.app.numberingSystem.identifier, "latn")
     }
 
+    /// V-ios-plural: a category delete's list of what uses it says "1 loan" (CategorySheet's usageText).
+    func testOneLoanIsSingular() {
+        let one = 1, two = 2
+        XCTAssertEqual(String(localized: "\(one) loans", locale: .app), "1 loan")
+        XCTAssertEqual(String(localized: "\(two) loans", locale: .app), "2 loans")
+    }
+
+    /// I-ios-catalog: counts that had no catalog entry or one English form now read in the
+    /// singular for one, as the screens and widgets format them.
+    func testCountsAreSingularForOne() {
+        let one = 1, two = 2, five = 5
+        let paymentsLeft: Int64 = 1
+        // A category's subcategories in the picker (Pickers.swift) and the widgets' short bills (WidgetModel.swift).
+        XCTAssertEqual(String(localized: "\(one) subcategories", locale: .app), "1 subcategory")
+        XCTAssertEqual(String(localized: "\(two) subcategories", locale: .app), "2 subcategories")
+        XCTAssertEqual(String(localized: "\(one) more bills short", locale: .app), "1 more bill short")
+        // A category delete's subcategory counts (CategorySheet.swift), each of its two counts on its own.
+        XCTAssertEqual(String(localized: "\(one) lines get the subcategory; \(one) can't have one and stay \("Food")'s own.", locale: .app),
+                       "1 line gets the subcategory; 1 can't have one and stays Food's own.")
+        XCTAssertEqual(String(localized: "\(two) lines get the subcategory; \(five) can't have one and stay \("Food")'s own.", locale: .app),
+                       "2 lines get the subcategory; 5 can't have one and stay Food's own.")
+        // A loan's payoff quote (LoanPayoffViews.swift), the count among other arguments.
+        XCTAssertEqual(String(localized: "Paid off \("March 2029"): \(paymentsLeft) payments, the last \("$195.26"), with \("$5.00") of interest.", locale: .app),
+                       "Paid off March 2029: 1 payment, the last $195.26, with $5.00 of interest.")
+        // Existing entries given plural forms: a toast (SchedulesView.swift) and the guide's progress (GuideLearn.swift).
+        XCTAssertEqual(String(localized: "Entered the \(one) schedules that were due.", locale: .app), "Entered the 1 schedule that was due.")
+        XCTAssertEqual(String(localized: "\(one) of \(one) tasks done", locale: .app), "1 of 1 task done")
+        XCTAssertEqual(String(localized: "\(two) of \(five) tasks done", locale: .app), "2 of 5 tasks done")
+    }
+
     private func pluralForms(_ entry: Any?) -> [String]? {
         guard let entry = entry as? [String: Any] else { return nil }
         for case let (key, value as [String: Any]) in entry where key != "NSStringLocalizedFormatKey" {

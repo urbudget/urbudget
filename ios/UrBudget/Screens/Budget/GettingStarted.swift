@@ -183,7 +183,7 @@ struct SampleBanner: View {
                     store.showToast(String(localized: "Opened \(target.text("name"))"))
                 }
             } catch {
-                store.error = BudgetStore.readable(error)
+                store.error = error.localizedDescription
             }
         }
     }

@@ -30,18 +30,26 @@ final class PageLoadingGuardTests: XCTestCase {
         "Screens/Assistant/AssistantView.swift:AssistantView.fromWidget": "A widget's question waits for the assistant's status to arrive before it's sent.",
         "Screens/Planning/LoanPlannerView.swift:LoanEditor.project": "Typing settles before the payoff plan is worked out.",
         "Screens/Planning/LoanPlannerView.swift:LoanEditor.solve": "Typing settles before the payment needed is worked out.",
+        "Screens/Planning/LoanPlannerView.swift:LoanPaymentSheet.plannedSection": "Typing settles before a planned payment's preview is asked for.",
+        "Screens/Planning/LoanPayoffViews.swift:LoanCompareView.load": "Typing the monthly amount settles before the comparison is worked out.",
+        "Screens/Planning/LoanPayoffViews.swift:LoanPlanForm.loadChanges": "Typing settles before the plan's preview and the categories it changes are asked for.",
+        "Screens/Planning/LoanPayoffViews.swift:LoanReshapeSheet.loadPreview": "Typing settles before the payment lines' preview is asked for.",
+        "Screens/Planning/LoanPayoffViews.swift:LoanStatementSheet.body": "Typing settles before the lender's charge's preview is asked for.",
         "Screens/Planning/PayeesView.swift:PayeeRuleEditor.preview": "Typing settles before the rule is tried on every transaction.",
         "Screens/Imports/BankFileImportView.swift:BankFileImportView.applyFix": "Waits for a change made by hand to finish before a card's fixes go on top of it.",
         "Screens/Imports/YnabImportView.swift:YnabImportView.loadPlans": "A pasted token settles before YNAB is asked for its plans.",
         "Screens/Transactions/TransactionsList.swift:TransactionsList.decorated": "Typing settles before the register searches.",
         "Screens/Reports/ReportsView.swift:ReportPage.loadData": "Filters ticked in quick succession ask the engine once.",
         "Screens/Reports/ReportsView.swift:ReportPage.loadPortfolio": "Filters ticked in quick succession ask the engine once.",
+        "Screens/Reports/ReportsView.swift:ReportPage.loadSheet": "Filters ticked in quick succession ask the engine once.",
         "Screens/Budget/BudgetView.swift:BudgetView.mark": "Lets the list take the rows it just unfolded before scrolling to them.",
         "Screens/Budget/ArrangeCategories.swift:ArrangeCategoriesView.body": "Lets the sheet finish rising before scrolling to the category it was opened on.",
         "Screens/Budget/BudgetView.swift:BudgetView.startTour": "Lets the list finish scrolling to its top, and a sheet or page that asked for the tour go, before the tour reads where its controls are.",
         "Screens/Budget/GuideOnBudget.swift:GuideTourOverlay.body": "Lets the bubble finish moving to the next stop before VoiceOver reads it.",
         "Screens/Budget/GuideOnBudget.swift:GuideTourStarter.start": "Lets the page's help (or a lesson) finish closing, and the tab come in, before a page's tour reads where its controls are.",
         "Screens/Budget/GuideJourney.swift:GuideCheckinSheet.body": "Lets the transaction form over the register finish closing before the check-in comes back once everything has a category.",
+        "Screens/Budget/GuideLearn.swift:GuideLearnView.body": "Lets Learn lay out its lessons and terms before scrolling to the one search opened it on.",
+        "Screens/Transactions/TransactionsList.swift:TransactionsList.focus": "Lets the register take the rows it just reached before scrolling to the transaction search opened it on.",
         "Screens/Budget/BudgetView.swift:BudgetView.openCheckin": "Lets Settings (Help) or a sheet over Budget finish closing before the weekly check-in's sheet rises in its place.",
     ]
 
@@ -69,13 +77,14 @@ final class PageLoadingGuardTests: XCTestCase {
 
     /// Every spinner and delay in the app's sources, by the declaration they're in.
     private func scan() throws -> Found {
+        // Ask for relative paths so symlinks in the checkout cannot change the allowlist keys.
         let root = sources
-        let files = try XCTUnwrap(FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil), "No sources at \(root.path)")
-            .compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }
+        let files = try FileManager.default.subpathsOfDirectory(atPath: root.path)
+            .filter { $0.hasSuffix(".swift") }
         XCTAssertGreaterThan(files.count, 50, "The app's sources weren't found at \(root.path)")
         var found = Found()
-        for file in files {
-            let path = file.path.replacingOccurrences(of: root.path + "/", with: "")
+        for path in files {
+            let file = root.appendingPathComponent(path)
             var types: [(indent: Int, name: String)] = []
             var member = ""
             for line in try String(contentsOf: file, encoding: .utf8).components(separatedBy: "\n") {

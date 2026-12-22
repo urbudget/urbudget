@@ -82,18 +82,30 @@ extension WidgetContext {
 
     var dayOfMonth: Int { WidgetDates.calendar.component(.day, from: date) }
 
-    /// What Coming up lists: bills from this day on, and any still short.
+    /// What Coming up lists: bills from this day on, and any still short. A later app's file keeps
+    /// a late bill, with the day it was due, until it's entered; an earlier one's moved it to the day
+    /// it was written, so a past one there may have been entered since.
     var upcomingBills: [WidgetSnapshot.Bill] {
         let today = WidgetDates.iso(date)
-        return (snapshot?.upcoming ?? []).filter { $0.date >= today || $0.status == "short" }
+        return (snapshot?.upcoming ?? []).filter { $0.date >= today || $0.status == "short" || $0.dueDate != nil }
     }
+
+    /// Bills of the fortnight Coming up doesn't show: past the `shown` rows it has room for, and
+    /// those the file counted past its own eight.
+    func moreBills(shown: Int) -> Int {
+        max(0, upcomingBills.count - shown) + max(0, snapshot?.moreBills ?? 0)
+    }
+
+    /// The day a bill's date tile shows: the day it was due, where the file says.
+    func tileDay(_ bill: WidgetSnapshot.Bill) -> String { bill.dueDate ?? bill.date }
 
     // MARK: Safe to spend
 
     /// The chosen categories, else the everyday ones, else those bought from this month, else all.
+    /// Besides the ones chosen by name, a loan's envelope never counts: its money is held for the loan.
     func safeCategories(show: SafeShow = .everyday, pinned: [String] = [], group: String? = nil) -> [WidgetSnapshot.Category] {
         guard let snapshot else { return [] }
-        let ordinary = snapshot.ordinary
+        let ordinary = snapshot.ordinary.filter { $0.loan != true }
         switch show {
         case .pinned:
             let chosen = pinned.compactMap { snapshot.category($0) }
@@ -231,7 +243,7 @@ extension WidgetContext {
 
     /// The usual just added (or the one that couldn't be), while the widget still says so.
     var usualAdded: UsualAdded? {
-        guard let added = prefs.added else { return nil }
+        guard let added = prefs.added, added.budgetKey == file.budgetKey else { return nil }
         let age = date.timeIntervalSince1970 - added.at
         return age > -60 && age < UsualAdded.shown ? added : nil
     }
@@ -270,6 +282,12 @@ extension WidgetContext {
         let days = WidgetDates.days(from: date, to: day)
         if days < 0 { return t("Overdue") }
         return days == 0 ? t("Today") : days == 1 ? t("Tomorrow") : t("In \(days) days")
+    }
+
+    /// When a bill is due: "Overdue · 18 Dec" by the day it was due once that's past, else as `dueWords`.
+    func dueWords(_ bill: WidgetSnapshot.Bill) -> String {
+        if overdue(bill), let due = bill.dueDate { return t("Overdue · \(WidgetDates.shortDay(due, locale))") }
+        return dueWords(bill.date)
     }
 
     /// A bill's standing: its words and their colour.
@@ -524,10 +542,7 @@ struct NextBillView: View {
     var context: WidgetContext
     @ShownFamily private var family
 
-    private var link: URL {
-        guard let bill, bill.status == "short", let category = bill.categoryId else { return WidgetLink.scheduled }
-        return WidgetLink.assign(category, amount: bill.short)
-    }
+    private var link: URL { bill?.link ?? WidgetLink.scheduled }
 
     var body: some View {
         let c = context
@@ -547,10 +562,11 @@ struct NextBillView: View {
             if let bill {
                 let status = c.billStatus(bill)
                 HStack(spacing: 9) {
-                    WidgetDateTile(iso: bill.date, locale: c.locale)
+                    WidgetDateTile(iso: c.tileDay(bill), locale: c.locale)
                     // The tile says the date; beside it, when that is and whether it's covered.
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(c.dueWords(bill.date)).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Color.wgText)
+                        Text(c.dueWords(bill)).font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(c.overdue(bill) ? Color.wgWarning : Color.wgText)
                         Text(status.0).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(status.1)
                             .privacySensitive(c.prefs.hideWhileLocked)
                     }
@@ -577,7 +593,7 @@ struct NextBillView: View {
         VStack(alignment: .leading, spacing: 0) {
             if let bill {
                 Text(bill.payee).font(.headline).lineLimit(1).widgetAccentable()
-                Text(c.money(bill.amount) + " · " + c.dueWords(bill.date))
+                Text(c.money(bill.amount) + " · " + c.dueWords(bill))
                     .font(.system(size: 14, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7)
                     .privacySensitive(c.prefs.hideWhileLocked)
                 Text(c.billStatus(bill).0).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -796,7 +812,7 @@ struct RecentWidgetView: View {
         } else if row.split {
             what = c.t("Split")
         } else {
-            what = row.categoryName ?? (row.amount > 0 ? c.t("Unassigned") : c.t("No category"))
+            what = row.categoryName.map { c.path($0, row.subcategoryName) } ?? (row.amount > 0 ? c.t("Unassigned") : c.t("No category"))
         }
         return what + " · " + c.dayWords(row.date)
     }
@@ -1199,7 +1215,7 @@ struct UsualsWidgetView: View {
                         WidgetButton(text: c.t("Open"), style: .soft).modifier(RoomToTap())
                     }
                 } else {
-                    Button(intent: UndoUsualIntent(id: added.id)) { WidgetButton(text: c.t("Undo"), style: .soft).modifier(RoomToTap()) }
+                    Button(intent: UndoUsualIntent(id: added.id, budgetKey: added.budgetKey)) { WidgetButton(text: c.t("Undo"), style: .soft).modifier(RoomToTap()) }
                         .buttonStyle(.plain)
                 }
             }
@@ -1216,12 +1232,12 @@ struct UsualsWidgetView: View {
 
     @ViewBuilder private func chip(_ usual: WidgetSnapshot.Usual?, _ c: WidgetContext) -> some View {
         if let usual {
-            Button(intent: AddUsualIntent(usual)) {
+            Button(intent: AddUsualIntent(usual, budgetKey: c.file.budgetKey)) {
                 HStack(spacing: 6) {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(usual.payee).font(.system(size: 13, weight: .semibold)).foregroundStyle(mode == .fullColor ? Color.wgText : Color.primary)
                             .lineLimit(1)
-                        Text(c.money(usual.amount) + " · " + usual.categoryName)
+                        Text(c.money(usual.amount) + " · " + c.path(usual.categoryName, usual.subcategoryName))
                             .font(.system(size: 11.5)).foregroundStyle(mode == .fullColor ? Color.wgMuted : Color.secondary).lineLimit(1)
                             .privacySensitive(c.prefs.hideWhileLocked)
                     }

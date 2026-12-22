@@ -37,6 +37,7 @@ struct WidgetFile: Codable, Equatable {
     /// "en" or "ar": the app's language, which the widgets use whatever the system's.
     var language = "en"
     var format = WidgetFormat()
+    var budgetKey: String?
     /// Nil until a budget is open.
     var snapshot: WidgetSnapshot?
     var assistant = WidgetAssistant()
@@ -106,6 +107,15 @@ struct WidgetSnapshot: Codable, Equatable {
     var income: Income? = nil
     var agenda: [Due]? = nil
     var usuals: [Usual]? = nil
+    /// The warning window its bill nudges were worked out for (3, 7 or 14 days), and what Coming
+    /// up and those nudges leave out, counted before their limits. Nil in a file an earlier app
+    /// wrote: a week's window, and no counts.
+    var billNudgeDays: Int? = nil
+    var moreBills: Int? = nil
+    var moreBillWarnings: Int? = nil
+    /// Envelopes' order, worked out by the engine (widgets.rs `attention_order`): the ids of the
+    /// categories that aren't hidden or a card's payment. Nil in a file an earlier app wrote.
+    var attention: [String]? = nil
 
     struct NumberFormat: Codable, Equatable {
         var decimal: String?
@@ -146,6 +156,9 @@ struct WidgetSnapshot: Codable, Equatable {
         /// What its target asks for and has, like for like.
         var targetRequired: Int64? = nil
         var targetFunded: Int64? = nil
+        /// A linked loan goal's envelope: held for the loan's payments, so it has no share for the
+        /// day. Nil in a file an earlier app wrote.
+        var loan: Bool? = nil
     }
 
     struct Account: Codable, Equatable, Identifiable {
@@ -166,6 +179,8 @@ struct WidgetSnapshot: Codable, Equatable {
         var accountId: String
         var accountName: String
         var categoryName: String?
+        /// That line's subcategory, shown as the category's path. Nil in a file an earlier app wrote.
+        var subcategoryName: String? = nil
         /// The other account's name, when it moves money between two.
         var transferAccount: String?
         var split: Bool
@@ -195,17 +210,40 @@ struct WidgetSnapshot: Codable, Equatable {
         var categoryId: String
         var categoryName: String
         var count: Int
+        /// The subcategory the payee's own rule or saved default gives under `categoryId`, which a
+        /// tap checks again before saving it (plan 3.6). Nil in a file an earlier app wrote.
+        var subcategoryId: String? = nil
+        var subcategoryName: String? = nil
     }
 
     struct Bill: Codable, Equatable {
-        var scheduleId: String
+        /// Nil for an obligation with no schedule: a loan plan's own payment.
+        var scheduleId: String?
+        /// The loan it pays. Nil in a file an earlier app wrote.
+        var loanAccountId: String? = nil
+        /// The day it sorts by: a late bill's is the day the file was written.
         var date: String
         var payee: String
         var amount: Int64
         var categoryId: String?
         var categoryName: String?
+        /// funded, short, later or none, as an earlier widget reads it.
         var status: String
         var short: Int64
+        /// The day it was due, which `date` moves on from once it's late. Nil in a file an earlier
+        /// app wrote, which never says a bill is overdue.
+        var dueDate: String? = nil
+        /// funded, short or unknown, and what it's short of (nil when that isn't known).
+        var fundingStatus: String? = nil
+        var shortfall: Int64? = nil
+
+        /// Where a tap on it goes: Assign for a short one, the loan's account for a loan plan's
+        /// own payment (Scheduled doesn't list it), else Scheduled.
+        var link: URL {
+            if status == "short", let category = categoryId { return WidgetLink.assign(category, amount: short) }
+            if scheduleId == nil, let loan = loanAccountId { return WidgetLink.account(loan) }
+            return WidgetLink.scheduled
+        }
     }
 
     struct Payee: Codable, Equatable {
@@ -230,6 +268,8 @@ struct WidgetSnapshot: Codable, Equatable {
         var pace: Int64?
         var daily: Int64?
         var coverable: Bool?
+        /// A billShort's own due date, which `date` moves on from once it's late.
+        var dueDate: String? = nil
     }
 
     /// Categories a person would pick or watch: not hidden, not a card's payment.
@@ -255,6 +295,8 @@ struct WidgetPrefs: Equatable {
     var waiting = false
     var hideWhileLocked = true
     var noAmounts = false
+    /// How near a short bill must be to warn: 3, 7 or 14 days (`billDayChoices`), a week until chosen.
+    var billDays = 7
     /// The keypad widget's amount as it's typed: digits of cents.
     var keypad = ""
     /// The usual just added from its widget, while Undo is offered.
@@ -262,12 +304,20 @@ struct WidgetPrefs: Equatable {
 
     enum Key {
         static let overspent = "widgets.nudge.overspent", bills = "widgets.nudge.bills", needsCategory = "widgets.nudge.needsCategory"
-        static let runningOut = "widgets.nudge.runningOut", newMonth = "widgets.nudge.newMonth"
+        static let runningOut = "widgets.nudge.runningOut", newMonth = "widgets.nudge.newMonth", billDays = "widgets.nudge.billDays"
         static let askAboutNudge = "widgets.assistant.ask", weeklyNote = "widgets.assistant.note", waiting = "widgets.assistant.waiting"
         static let hideWhileLocked = "widgets.privacy.hideLocked", noAmounts = "widgets.privacy.noAmounts"
         /// The weekly note, and when one was last asked for.
         static let note = "widgets.note", noteAsked = "widgets.note.asked"
         static let keypad = "widgets.keypad", added = "widgets.usual.added"
+    }
+
+    /// The warning windows offered, in days; the engine takes no other.
+    static let billDayChoices = [3, 7, 14]
+
+    /// A kept window, or a week for one that's missing or not offered.
+    static func billDays(_ value: Any?) -> Int {
+        (value as? Int).flatMap { billDayChoices.contains($0) ? $0 : nil } ?? 7
     }
 
     static func load(_ defaults: UserDefaults = WidgetGroup.defaults) -> WidgetPrefs {
@@ -276,6 +326,7 @@ struct WidgetPrefs: Equatable {
                            runningOut: flag(Key.runningOut, true), newMonth: flag(Key.newMonth, true),
                            askAboutNudge: flag(Key.askAboutNudge, false), weeklyNote: flag(Key.weeklyNote, false), waiting: flag(Key.waiting, false),
                            hideWhileLocked: flag(Key.hideWhileLocked, true), noAmounts: flag(Key.noAmounts, false),
+                           billDays: billDays(defaults.object(forKey: Key.billDays)),
                            keypad: KeypadText.digits(defaults.string(forKey: Key.keypad) ?? ""),
                            added: defaults.data(forKey: Key.added).flatMap { try? JSONDecoder().decode(UsualAdded.self, from: $0) })
     }
@@ -315,6 +366,7 @@ struct UsualAdded: Codable, Equatable {
     var categoryId: String? = nil
     /// Nothing was added: no budget open, or its account or category is gone.
     var failed: Bool? = nil
+    var budgetKey: String? = nil
 
     /// How long Undo is offered.
     static let shown: TimeInterval = 120
@@ -367,6 +419,13 @@ struct WidgetContext {
         String(localized: key, bundle: bundle, locale: locale)
     }
 
+    /// A category with its subcategory as the app shows it ("Food & Drinks › Coffee"), in the
+    /// app's language; the category alone without one.
+    func path(_ category: String, _ subcategory: String?) -> String {
+        guard let subcategory, !subcategory.isEmpty else { return category }
+        return subcategoryPath(category, subcategory, bundle: bundle, locale: locale)
+    }
+
     /// Cents in the budget's format, kept left to right inside Arabic; dots when amounts are hidden.
     func money(_ cents: Int64) -> String {
         if prefs.noAmounts { return "•••" }
@@ -388,7 +447,7 @@ struct WidgetContext {
 
     /// A category's Available shared over the days left, for this day.
     func daily(_ category: WidgetSnapshot.Category) -> Int64? {
-        category.available > 0 && !category.payment ? category.available / Int64(max(1, daysLeft)) : nil
+        category.available > 0 && !category.payment && category.loan != true ? category.available / Int64(max(1, daysLeft)) : nil
     }
 
     /// Spent on this day and so far this month, by the engine's rule (`spending`): what went out of
@@ -403,26 +462,67 @@ struct WidgetContext {
     var spentThisMonth: Int64 { snapshot?.spending.spent ?? 0 }
 
     /// The category Left to spend shows: the chosen one, or else the one bought from most this
-    /// month that still has money (a bill paid once isn't one to watch), then the week's spending.
+    /// month that still has money (a bill paid once isn't one to watch, nor a loan's envelope,
+    /// held for its payments), then the week's spending.
     func spendCategory(_ id: String?) -> WidgetSnapshot.Category? {
         guard let snapshot else { return nil }
         if let id, let chosen = snapshot.category(id) { return chosen }
-        let ordinary = snapshot.ordinary
+        let ordinary = snapshot.ordinary.filter { $0.loan != true }
         let left = ordinary.filter { $0.available > 0 }
         return (left.isEmpty ? ordinary : left).max {
             ($0.purchases, $0.spentWeek, $1.name) < ($1.purchases, $1.spentWeek, $0.name)
         } ?? ordinary.first
     }
 
+    /// Whether the file's bill nudges were worked out for the window chosen now: an earlier app's
+    /// are a week's. Until the app writes it again, a narrower window's are taken from them and a
+    /// wider one's wait, and the count of more is left out.
+    var billWindowMatches: Bool { (snapshot?.billNudgeDays ?? 7) == prefs.billDays }
+
+    /// Short bills inside the window past the nudges shown, when bill nudges are switched on and the
+    /// count is the window's.
+    var moreBillWarnings: Int {
+        guard prefs.bills, billWindowMatches else { return 0 }
+        return max(0, snapshot?.moreBillWarnings ?? 0)
+    }
+
+    /// Whether a bill is overdue on the day drawn: by the day it was due, which only a later app's
+    /// file says. An earlier one's date may be the day it was written, which says nothing of it.
+    func overdue(_ bill: WidgetSnapshot.Bill) -> Bool {
+        guard let due = bill.dueDate else { return false }
+        return due < max(snapshot?.today ?? "", WidgetDates.iso(date))
+    }
+
+    /// How many days ahead the bill nudges looked: the window chosen, or until the app writes the
+    /// file for it, the narrower of that and the file's own (a week in an earlier app's). None
+    /// with bill nudges switched off.
+    var billDaysChecked: Int? {
+        prefs.bills ? min(prefs.billDays, snapshot?.billNudgeDays ?? 7) : nil
+    }
+
+    /// Needs you's words under All clear: only what the nudges switched on looked at, overspending
+    /// and the short bills of `billDaysChecked` days; none when neither is on.
+    var allClearDetail: String? {
+        switch (prefs.overspent, billDaysChecked) {
+        case (true, let days?): t("Nothing overspent, and bills due in the next \(days) days have what they need.")
+        case (true, nil): t("Nothing overspent.")
+        case (false, let days?): t("Bills due in the next \(days) days have what they need.")
+        case (false, nil): nil
+        }
+    }
+
     /// The nudges that are switched on, most pressing first, with the assistant's last.
     var nudges: [WidgetNudge] {
         guard let snapshot else { return [] }
         var seen: Set<String> = []
+        // A narrower window than the file's: its bills, until the app writes the file for it.
+        let soon = WidgetDates.day(snapshot.today).flatMap { WidgetDates.calendar.date(byAdding: .day, value: prefs.billDays, to: $0) }
+            .map(WidgetDates.iso)
         var out: [WidgetNudge] = snapshot.nudges.compactMap { nudge in
             let on: Bool
             switch nudge.kind {
             case "overAssigned", "overspent": on = prefs.overspent
-            case "billShort": on = prefs.bills
+            case "billShort": on = prefs.bills && (billWindowMatches || (soon.map { (nudge.date ?? "") <= $0 } ?? false))
             case "needsCategory": on = prefs.needsCategory
             case "runningOut": on = prefs.runningOut
             case "newMonth": on = prefs.newMonth
@@ -433,10 +533,14 @@ struct WidgetContext {
             // Two bills short in one category, or one bill due twice in the week, are nudges of
             // their own: the later one's id says which bill and day, so no two rows share one.
             if !seen.insert(made.id).inserted {
-                made.id += ":\(nudge.scheduleId ?? ""):\(nudge.date ?? "")"
+                made.id += ":\(nudge.scheduleId ?? ""):\(nudge.dueDate ?? nudge.date ?? "")"
                 seen.insert(made.id)
             }
             return made
+        }
+        // Short bills past the three, after the last of them: to Scheduled, where they all are.
+        if moreBillWarnings > 0, let last = out.lastIndex(where: { $0.id.hasPrefix("billShort:") }) {
+            out.insert(WidgetNudge(moreBills: moreBillWarnings, self), at: last + 1)
         }
         if prefs.waiting, file.assistant.connected, let waiting = file.assistant.waiting, waiting.count > 0 {
             out.append(WidgetNudge(waiting: waiting, self))
@@ -490,7 +594,12 @@ struct WidgetNudge: Identifiable {
             let payee = n.payee ?? name
             let day = WidgetDates.dayMonth(n.date ?? "", c.locale)
             (tone, symbol) = (.warning, "calendar")
-            title = c.t("\(payee) is due \(day)")
+            // Late, by the day it was due (B08); an earlier app's file never says so.
+            if let due = n.dueDate, due < max(c.snapshot?.today ?? "", WidgetDates.iso(c.date)) {
+                title = c.t("\(payee) was due \(WidgetDates.dayMonth(due, c.locale))")
+            } else {
+                title = c.t("\(payee) is due \(day)")
+            }
             short = c.t("\(payee) is \(amount) short")
             detail = c.t("\(amount) short of what's due.")
             fix = c.t("Assign \(amount)")
@@ -527,6 +636,17 @@ struct WidgetNudge: Identifiable {
             fix = c.t("Assign")
             link = WidgetLink.unassigned
         }
+    }
+
+    /// The short bills inside the window past the three a widget names: how many, to Scheduled.
+    init(moreBills count: Int, _ c: WidgetContext) {
+        id = "billShortMore"
+        (tone, symbol) = (.warning, "calendar")
+        title = c.t("\(count) more bills short")
+        short = title
+        detail = c.t("Due in the next \(c.prefs.billDays) days.")
+        fix = c.t("See bills")
+        link = WidgetLink.scheduled
     }
 
     init(waiting: WidgetAssistant.Waiting, _ c: WidgetContext) {
@@ -1056,7 +1176,9 @@ enum WidgetSample {
                 .init(payee: lunch, amount: 1250, accountId: "checking", categoryId: "dining", categoryName: n("Dining out", "المطاعم"), count: 6),
                 .init(payee: fuelStop, amount: 4500, accountId: "card", categoryId: "fuel", categoryName: n("Fuel", "الوقود"), count: 4),
                 .init(payee: n("Bakery", "المخبز"), amount: 620, accountId: "checking", categoryId: "groceries", categoryName: n("Groceries", "البقالة"), count: 3),
-            ])
+            ],
+            // The engine's order for these categories (widgets.rs `attention_order`).
+            attention: ["coffee", "phone", "dining", "groceries", "fuel", "gifts"])
         return WidgetFile(writtenAt: Date().timeIntervalSince1970, language: language, format: WidgetFormat(), snapshot: snapshot,
                           assistant: WidgetAssistant(connected: true, waiting: .init(count: 2, threadId: "t1", titles: [n("Move money to Coffee", "نقل المال إلى القهوة"), n("Categorize 3 transactions", "تصنيف 3 معاملات")]),
                                                      note: .init(text: n("You spent $318, $42 less than a usual week. Coffee went over; Dining out still has $96 for 15 days.",
