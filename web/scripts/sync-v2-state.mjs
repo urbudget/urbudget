@@ -73,6 +73,15 @@ export function syncState(path, editId = null) {
       )
       .get();
     if (!summary) throw Error("No budget metadata.");
+    // Changes received since the checkpoint advance the version on their own. They leave the
+    // catch-up marker at that same version, for older builds only: nothing is missing.
+    const received = db.prepare("PRAGMA table_info(sync_received)").all().length
+      ? db.prepare("SELECT version FROM sync_received ORDER BY revision DESC LIMIT 1").get()
+      : null;
+    if (received) {
+      summary.appliedThrough = received.version;
+      if (summary.fetchThrough === received.version) summary.fetchThrough = null;
+    }
     const recent = db
       .prepare(
         `

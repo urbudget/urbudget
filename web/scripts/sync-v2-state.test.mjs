@@ -106,3 +106,25 @@ test("transaction summaries, legacy operations and redacted execution traces", (
   assert.equal(syncState(path, "other").frozen.length, 0);
   assert.doesNotMatch(JSON.stringify([result, explained, attempt]), /secret|private/);
 });
+
+test("received changes advance the version, and only a later catch-up marker is outstanding", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "urbudget-sync-state-"));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const path = join(dir, "test.db");
+  const db = new DatabaseSync(path);
+  db.exec(`
+    CREATE TABLE metadata(id,revision); INSERT INTO metadata VALUES(1,4);
+    CREATE TABLE sync_local_state(id,dirty,blocked,retired); INSERT INTO sync_local_state VALUES(1,0,0,0);
+    CREATE TABLE sync_binding_v2(id,data); INSERT INTO sync_binding_v2 VALUES(1,'{"remoteVersion":"3"}');
+    CREATE TABLE sync_catchup(id,through); INSERT INTO sync_catchup VALUES(1,'5');
+    CREATE TABLE sync_upload_v2(data,state); CREATE TABLE editor_checkpoints(id);
+    CREATE TABLE sync_authored(revision,body); CREATE TABLE sync_received(revision,version);
+  `);
+  const state = () => { const { appliedThrough, fetchThrough } = syncState(path); return [appliedThrough, fetchThrough]; };
+  assert.deepEqual(state(), ["3", "5"], "nothing received: the marker means pages are missing");
+  db.exec("INSERT INTO sync_received VALUES(3,'4')");
+  assert.deepEqual(state(), ["4", "5"], "received short of the marker");
+  db.exec("INSERT INTO sync_received VALUES(4,'5')");
+  assert.deepEqual(state(), ["5", null], "received through the marker");
+  db.close();
+});
