@@ -5,6 +5,9 @@
 //! every read asks it: nothing has to be marked as locked when someone signs out, and nothing can
 //! be left open because a mark was missed. A process that installed none reads no such budget.
 //!
+//! What is read is often kept: a prepared search, a register's rows. Those come with a [`Permit`]
+//! from the file, and ask again each time they're used.
+//!
 //! An owner's budget never asks. Sharing it takes nothing from them that a private one has.
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
@@ -17,6 +20,35 @@ pub enum Answer {
     SignIn,
     /// The account is signed in and this device hasn't its key.
     Unlock,
+}
+
+impl Answer {
+    /// The answer as a read gives it.
+    pub(crate) fn check(self) -> Result<(), String> {
+        match self {
+            Answer::Open => Ok(()),
+            Answer::Unlock => Err(format!("ACCESS_CHANGED: {}", crate::t!("Unlock sync on this device first."))),
+            Answer::SignIn => Err(format!("ACCESS_CHANGED: {}", crate::t!("Sign in to the account this budget was shared with."))),
+        }
+    }
+}
+
+/// Leave to use what was taken from a budget's file once the file is closed again
+/// (`Store::permit`). `Permit::default()` is for a budget that needs none.
+#[derive(Clone, Debug, Default)]
+pub struct Permit(Option<(PathBuf, String)>);
+
+impl Permit {
+    /// For the budget in `folder`, shared with `account`.
+    pub(crate) fn shared(folder: &Path, account: String) -> Self {
+        Self(Some((folder.to_owned(), account)))
+    }
+    /// The answer a read of the file would get now. A budget this person was put out of has no
+    /// file here any more, and what was taken from it goes with it.
+    pub fn check(&self) -> Result<(), String> {
+        let Some((folder, account)) = &self.0 else { return Ok(()) };
+        if folder.exists() { ask(folder, account).check() } else { Answer::SignIn.check() }
+    }
 }
 
 /// Answers for an account.

@@ -1086,6 +1086,58 @@ mod tests {
         assert_eq!(runtime.call("search_registry", json!({"platform":"android"})).unwrap()["contract"], CONTRACT_VERSION);
     }
 
+    /// What search and the register keep of a budget is no more open than its file is: signing out,
+    /// or being put out of it, ends both without anyone telling them.
+    #[test]
+    fn what_was_prepared_from_a_shared_budget_closes_with_it() {
+        use urbudget_core::gate::Answer;
+        use urbudget_core::search::contract::{SourceState, CONTRACT_VERSION};
+        let folder = tempfile::tempdir().unwrap();
+        let (runtime, token) = budget_with_a_purchase(folder.path());
+        let answer = std::sync::Arc::new(std::sync::Mutex::new(Answer::Open));
+        let given = answer.clone();
+        urbudget_core::gate::install(folder.path(), std::sync::Arc::new(move |_| *given.lock().unwrap()));
+        let ctx = search_context(runtime.db.store().unwrap().id(), &token, "open");
+        let long = std::time::Duration::from_secs(5);
+        let prepare = || runtime.call("register_prepare", json!({})).map(|r| r["handle"].clone());
+        let rows = |handle: &Value| runtime.call("register_query", json!({"handle":handle,"query":{"text":""},"account":"","today":"2026-12-17"}));
+        let opened = runtime.call("search_open", json!({"contract":CONTRACT_VERSION,"context":ctx})).unwrap();
+        let session = opened["session"].as_str().unwrap().to_owned();
+        let asked = std::cell::Cell::new(0);
+        let finds = || {
+            asked.set(asked.get() + 1);
+            runtime.call("search_query", json!({"context":ctx,"request":{"session":session,"request":asked.get(),"text":"shop"}})).unwrap().to_string().contains("transaction:tx")
+        };
+        let refresh = || {
+            runtime.call("search_refresh", json!({"session":session,"context":ctx})).unwrap();
+            runtime.search.wait(&session, long).unwrap()
+        };
+        let shared = |role: &str, revision| runtime.db.store().unwrap().set_resource_access("me", "grant", revision, role).unwrap();
+
+        // Their own budget, shared: signing out closes nothing of it.
+        shared("owner", 1);
+        assert_eq!(refresh(), SourceState::Complete);
+        let mine = prepare().unwrap();
+        *answer.lock().unwrap() = Answer::SignIn;
+        assert!(finds() && rows(&mine).is_ok());
+        *answer.lock().unwrap() = Answer::Open;
+
+        shared("editor", 2);
+        for shut in [Answer::SignIn, Answer::Unlock] {
+            assert_eq!(refresh(), SourceState::Complete);
+            let handle = prepare().unwrap();
+            assert!(finds() && rows(&handle).is_ok());
+            *answer.lock().unwrap() = shut;
+            assert!(!finds());
+            assert!(rows(&handle).unwrap_err().starts_with("REGISTER_NO_INDEX"));
+            assert!(prepare().unwrap_err().starts_with("ACCESS_CHANGED"));
+            assert_eq!(runtime.search.wait(&session, long).unwrap(), SourceState::Unavailable);
+            // Open again, what was let go of is read afresh, not found where it was left.
+            *answer.lock().unwrap() = Answer::Open;
+            assert!(!finds() && rows(&handle).is_err());
+        }
+    }
+
     #[test]
     fn register_reads_are_independent_of_the_commands_queue() {
         let folder = tempfile::tempdir().unwrap();
@@ -2018,12 +2070,12 @@ impl Runtime {
             // an index per revision, read outside the store's lock and the command queue.
             "register_prepare" => {
                 // The guard ends with this statement: indexing never holds up an edit.
-                let (budget, token) = {
+                let (budget, token, permit) = {
                     let mut store = self.db.store()?;
                     let budget = read_copy(&mut store, &p, "patch")?;
-                    (budget, store.status()?.token)
+                    (budget, store.status()?.token, store.permit()?)
                 };
-                Ok(self.search.register.prepare(&budget, &token))
+                Ok(self.search.register.prepare(&budget, &token, permit))
             }
             "register_query" => self.search.register.query(&p),
             "register_release" => { self.search.register.release(&p); Ok(Value::Null) }

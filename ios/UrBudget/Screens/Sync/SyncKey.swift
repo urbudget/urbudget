@@ -279,7 +279,9 @@ enum SyncPlan {
     /// Whether the account can sync, or nil while that isn't known. Someone in a budget another
     /// person shares can without a subscription of their own.
     static func canSync(_ overview: JSON?) -> Bool? {
-        overview?["sync"]["available"].bool ?? overview?["sync"]["active"].bool
+        guard let sync = overview?["sync"], sync.isObject else { return nil }
+        // A server from before sharing says only whether there is a subscription.
+        return sync.flag("available", sync.flag("active"))
     }
 
     /// The subscription can be bought: there is none, or sync is given by UrBudget (the App

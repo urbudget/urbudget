@@ -193,7 +193,7 @@ fn overlapping_search_refreshes_keep_both_edits() {
         .open(
             &search_context(1),
             ClientSources::default(),
-            Some(before.clone()),
+            Some((before.clone(), Default::default())),
         )
         .unwrap()
         .session;
@@ -211,11 +211,11 @@ fn overlapping_search_refreshes_keep_both_edits() {
     let p1 = Patch::diff(&before, &first);
     let p2 = Patch::diff(&first, &second);
     s.refresh(&id, &search_context(2), Some(p1), Some(("same", 1)), || {
-        Ok(Some(first))
+        Ok(Some((first, Default::default())))
     })
     .unwrap();
     s.refresh(&id, &search_context(3), Some(p2), Some(("same", 2)), || {
-        Ok(Some(second))
+        Ok(Some((second, Default::default())))
     })
     .unwrap();
     wait();
@@ -479,7 +479,7 @@ fn transaction_scope_can_follow_its_own_cursor() {
         row.memo = "starling".into();
     }
     let session = s
-        .open(&search_context(1), ClientSources::default(), Some(before))
+        .open(&search_context(1), ClientSources::default(), Some((before, Default::default())))
         .unwrap()
         .session;
     assert_eq!(
@@ -709,7 +709,7 @@ fn a_promoted_payee_does_not_restart_the_transaction_cursor() {
     let s = Sessions::default();
     let ctx = search_context(1);
     let session = s
-        .open(&ctx, ClientSources::default(), Some(b))
+        .open(&ctx, ClientSources::default(), Some((b, Default::default())))
         .unwrap()
         .session;
     assert_eq!(
@@ -828,7 +828,7 @@ fn a_completed_index_rejects_a_patch_based_on_an_older_draft() {
     let p2 = Patch::diff(&b, &second);
     let s = Sessions::default();
     let id = s
-        .open(&search_context(1), ClientSources::default(), Some(b))
+        .open(&search_context(1), ClientSources::default(), Some((b, Default::default())))
         .unwrap()
         .session;
     let ready = || {
@@ -839,13 +839,13 @@ fn a_completed_index_rejects_a_patch_based_on_an_older_draft() {
     };
     ready();
     s.refresh(&id, &search_context(2), Some(p1), Some(("same", 1)), || {
-        Ok(Some(first))
+        Ok(Some((first, Default::default())))
     })
     .unwrap();
     ready();
     // Both clients' patches were derived from generation 1. The second draft reverted memo 0.
     s.refresh(&id, &search_context(3), Some(p2), Some(("same", 1)), || {
-        Ok(Some(second))
+        Ok(Some((second, Default::default())))
     })
     .unwrap();
     ready();
@@ -878,7 +878,7 @@ fn report_destinations_reject_missing_children_even_without_a_parent() {
     let ctx = search_context(1);
     let cat = b.categories[0].id.clone();
     let session = s
-        .open(&ctx, ClientSources::default(), Some(b))
+        .open(&ctx, ClientSources::default(), Some((b, Default::default())))
         .unwrap()
         .session;
     assert_eq!(

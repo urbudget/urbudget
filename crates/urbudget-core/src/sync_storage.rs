@@ -1171,11 +1171,7 @@ pub(crate) fn closed(db: &Connection, folder: &std::path::Path) -> Result<Option
     Ok(access_row(db)?.filter(|(_, role)| role != "owner").and_then(|(account, _)| crate::gate::closed(folder, &account)))
 }
 pub(crate) fn check_access(db: &Connection, folder: &std::path::Path) -> Result<()> {
-    match closed(db, folder)? {
-        None => Ok(()),
-        Some(crate::gate::Answer::Unlock) => Err(format!("ACCESS_CHANGED: {}", crate::t!("Unlock sync on this device first."))),
-        Some(_) => Err(format!("ACCESS_CHANGED: {}", crate::t!("Sign in to the account this budget was shared with."))),
-    }
+    closed(db, folder)?.map_or(Ok(()), crate::gate::Answer::check)
 }
 fn own_stamp(db: &Connection) -> Result<u64> {
     if !has_table(db, "own_record")? { return Ok(0); }
@@ -1408,6 +1404,12 @@ impl Store {
         }
     }
 
+    /// What comes with anything taken from this budget to be kept: see [`crate::gate::Permit`].
+    pub fn permit(&self) -> Result<crate::gate::Permit> {
+        self.check_resource(false)?;
+        Ok(access_row(&self.connection)?.filter(|(_, role)| role != "owner")
+            .map_or_else(Default::default, |(account, _)| crate::gate::Permit::shared(self.folder(), account)))
+    }
     pub fn require_resource_reader(&self) -> Result<()> {
         self.check_resource(false)
     }
