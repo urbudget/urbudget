@@ -17,7 +17,7 @@ import { usage } from "./usage";
 import { fetchAppStore, fetchAppStoreRatings, fetchPlay, fetchPlayPageRating, fetchStore, snapshotGitHub } from "./channels";
 import { cleanupSyncObjects, syncActive, syncUsage } from "./sync";
 export { SyncLive } from "./sync-v2/live";
-import { leaveAll } from "./sync-v2/resources";
+import { depart, shareable } from "./sync-v2/resources";
 import { dispatch as dispatchSync,notify } from "./sync-v2/live";
 import { syncV1 } from "./sync-v1";
 import { syncV2 } from "./sync-v2";
@@ -52,6 +52,7 @@ api.get("/me", requireUser, async (c) => {
       .first<{ id: string; status: string; current_period_end: string | null; cancel_at: string | null }>(),
     syncUsage(c.env.DB, user.id),
   ]);
+  const active = await syncActive(c.env.DB, user.id);
   return c.json({
     user: { id: user.id, email: user.email, createdAt: user.created_at },
     subscription: subscription && {
@@ -62,7 +63,11 @@ api.get("/me", requireUser, async (c) => {
       endsAt: subscription.cancel_at ?? (subscription.status === "canceled" ? subscription.current_period_end : null),
     },
     sync: {
-      active: await syncActive(c.env.DB, user.id),
+      active,
+      // What the apps ask before offering sync. It takes no plan to sync a budget someone shares.
+      available: active || await shareable(c.env.DB, user.id),
+      // Budgets that stop being shared if this account is deleted or its sync is reset.
+      sharing: await c.env.DB.prepare("SELECT COUNT(*) AS n FROM sync_budget_identities WHERE user_id=?1 AND key_epoch>0").bind(user.id).first<number>("n") ?? 0,
       budgets: synced?.budgets ?? 0,
       bytes: synced?.bytes ?? 0,
     },
@@ -84,9 +89,6 @@ api.delete("/me", requireUser, async (c) => {
     .bind(user.id, token, now(), new Date(Date.now() - 5 * 60_000).toISOString()).first();
   if (!claimed) throw new ApiError(409, "account_deleting", "Account deletion is already in progress. Try again shortly.");
   try {
-    if (await c.env.DB.prepare(`SELECT 1 FROM sync_readers r JOIN sync_budget_identities i USING(budget_uid)
-      WHERE r.user_id=?1 AND r.role='owner' AND i.key_epoch>0 LIMIT 1`).bind(user.id).first())
-      throw new ApiError(409, "shared_resources", "Leave, transfer or close shared budgets before deleting the account.");
     // If a payment provider cannot be reached, keep the account and cloud copies.
     await cancelSubscriptions(c.env, user.id);
     if (!await c.env.DB.prepare("SELECT 1 FROM account_deletions WHERE user_id = ?1 AND token = ?2").bind(user.id, token).first())
@@ -104,7 +106,7 @@ api.delete("/me", requireUser, async (c) => {
           AND id NOT LIKE 'comp:%'
           AND EXISTS (SELECT 1 FROM account_deletions WHERE user_id = ?1 AND token = ?3)`)
         .bind(user.id, now(), token),
-      ...leaveAll(c.env.DB,{user:user.id,claim:token,at:now()},"EXISTS(SELECT 1 FROM account_deletions WHERE user_id=$user AND token=$claim)"),
+      ...depart(c.env.DB,{user:user.id,claim:token,at:now()},"EXISTS(SELECT 1 FROM account_deletions WHERE user_id=$user AND token=$claim)"),
       c.env.DB.prepare(`DELETE FROM users WHERE id = ?1
         AND EXISTS (SELECT 1 FROM account_deletions WHERE user_id = ?1 AND token = ?2)`)
         .bind(user.id, token),

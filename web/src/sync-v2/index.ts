@@ -1,4 +1,5 @@
-import { readable, visibleHead, unlocked, validSession, membership, needsMaintenance } from "./resources";
+import { claim, readable, visibleHead, unlocked, validSession, membership, needsMaintenance, needsUpdate, shareable } from "./resources";
+import { MAX_CELLS_BODY, readCells, writeCells } from "./personal";
 import { enabled, fastSaves, notify, subscribe } from "./live";
 import { Hono, type Context } from "hono";
 import { requireUser } from "../auth";
@@ -17,8 +18,7 @@ const user = (c: Context<AppEnv>) => c.get("user").id;
 const reader = (c:Context<AppEnv>) => ({user:user(c),session:c.get("session").id,id:c.req.header("X-Sync-Installation")??"",at:now(),capable:capable(c)});
 // Manifests and catalog ID lists are small. Apply the bound to bytes actually
 // read, including chunked bodies, before JSON parsing or canonical recursion.
-async function jsonBody(request: Request): Promise<Record<string, unknown>> {
-  const maximum = 64 * 1024;
+async function jsonBody(request: Request, maximum = 64 * 1024): Promise<Record<string, unknown>> {
   if (Number(request.headers.get("Content-Length")) > maximum) throw new ApiError(413, "too_large", "The sync request is too large.");
   if (!request.body) throw new ApiError(400, "invalid_body", "Provide a JSON object.");
   const reader = request.body.getReader(), decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false });
@@ -71,10 +71,14 @@ syncV2.get("/bootstrap", async c => {
   const a = await bootstrapAccount(c.env.DB, user(c));
   const legacy = !a || a.protocol === 1 ? await statement(c.env.DB, "SELECT CAST(generation AS TEXT) AS generation,salt,key_check FROM sync_keys WHERE user_id=$user", { user: user(c) }).first<{ generation: string; salt: string; key_check: string }>() : null;
   const keyGeneration = a?.protocol === 2 ? a.key_generation : legacy?.generation ?? null;
+  const active = await syncActive(c.env.DB, user(c));
   return c.json({ prepareRetryAt: a?.blocked_window ? new Date(Date.parse(a.blocked_window)+3600000).toISOString() : null,
     sharingMaintenance: capable(c) && !!await statement(c.env.DB,`SELECT 1 FROM sync_readers r JOIN sync_budget_identities i USING(budget_uid)
       WHERE r.user_id=$user AND (${needsMaintenance}) LIMIT 1`,{user:user(c)}).first(),
     sharingKey: capable(c) ? await statement(c.env.DB,`SELECT key_id AS keyId,public_key AS publicKey,bundle FROM sync_sharing_keys WHERE user_id=$user AND generation=$generation`,{user:user(c),generation:keyGeneration}).first() : null,
+    // What this account wrote down about each budget it shares, sealed with its own key.
+    trust: capable(c) ? (await statement(c.env.DB,`SELECT budget_uid AS uid,version,sealed FROM sync_personal
+      WHERE user_id=$user AND cell='trust' ORDER BY budget_uid`,{user:user(c)}).all()).results : [],
     sharing: c.env.SYNC_SHARING_ENABLED==="1", budgetIdentities: 1, orderedEdits: 1, editReceipts: 1, editProofs: 1, effects: c.env.SYNC_EFFECTS_ENABLED === "1", convertLegacy: c.env.SYNC_EFFECTS_ENABLED === "1" && c.env.SYNC_V2_PUBLICATION_PAUSED !== "1", actions: c.env.SYNC_ACTIONS_ENABLED === "1", live: enabled(c.env, user(c)), fastSaves: fastSaves(c.env, user(c)), accountId: user(c), protocol: a?.protocol ?? 1, keyGeneration,
     salt: a?.protocol === 2 ? a.salt : legacy?.salt ?? null, check: a?.protocol === 2 ? a.key_check : legacy?.key_check ?? null,
     // What the key is made from, so a device knows what to ask for: a recovery code the app made
@@ -82,7 +86,7 @@ syncV2.get("/bootstrap", async c => {
     secret: keyGeneration === null ? null : a?.protocol === 2 && a.key_secret === "code" ? "code" : "passphrase",
     recovery: a?.protocol === 2 && a.recovery_salt && a.recovery_wrapped ? { salt: a.recovery_salt, wrapped: a.recovery_wrapped } : null,
     catalogEpoch: a?.catalog_epoch ?? null, highwater: a?.catalog_sequence ?? "0", minCursor: a?.min_cursor ?? "0",
-    entitlement: { active: await syncActive(c.env.DB, user(c)) }, activationEnabled: c.env.SYNC_V2_ENABLED === "1", publicationPaused: c.env.SYNC_V2_PUBLICATION_PAUSED === "1" });
+    entitlement: { active, available: active || await shareable(c.env.DB, user(c)) }, activationEnabled: c.env.SYNC_V2_ENABLED === "1", publicationPaused: c.env.SYNC_V2_PUBLICATION_PAUSED === "1" });
 });
 
 // A replacement recovery code. A device that holds the key makes a new code and leaves here a
@@ -238,16 +242,27 @@ syncV2.get("/catalog/changes", async c => {
   if (BigInt(after) < BigInt(a.min_cursor)) throw new ApiError(410, "cursor_expired", "Fetch a new active snapshot and reconcile known IDs.");
   if (BigInt(through) > BigInt(a.catalog_sequence) || BigInt(through) < BigInt(after)) throw new ApiError(400, "invalid_cursor", "The requested catalog bounds are invalid.");
   const limit = Math.min(100, Math.max(1, Math.floor(Number(c.req.query("limit")) || 100)));
-  const rows = await statement(c.env.DB, `SELECT sequence,event FROM sync_events_v2 WHERE user_id=$user AND epoch=$epoch
+  const rows = await statement(c.env.DB, `SELECT sequence,event,
+      CASE WHEN $capable=0 AND json_extract(event,'$.type')='access' THEN (SELECT ${headJson()} FROM sync_heads_v2 h
+        WHERE h.user_id=$user AND h.budget_id=json_extract(event,'$.budgetId')) END AS head
+    FROM sync_events_v2 WHERE user_id=$user AND epoch=$epoch
     AND CAST(sequence AS INTEGER)>CAST($after AS INTEGER) AND CAST(sequence AS INTEGER)<=CAST($through AS INTEGER)
-    ORDER BY CAST(sequence AS INTEGER) LIMIT $limit`, { user: user(c), epoch: a.catalog_epoch, after, through, limit }).all<{ sequence: string; event: string }>();
+    ORDER BY CAST(sequence AS INTEGER) LIMIT $limit`, { user: user(c), epoch: a.catalog_epoch, after, through, limit, capable: capable(c) })
+    .all<{ sequence: string; event: string; head: string | null }>();
   const latest = await scope(c);
   if (BigInt(after) < BigInt(latest.min_cursor)) throw new ApiError(410, "cursor_expired", "The event journal was compacted while reading. Fetch a new snapshot and reconcile known IDs.");
   if (rows.results.some((row,i)=>BigInt(row.sequence)!==BigInt(after)+BigInt(i+1)) ||
       (rows.results.length<limit && BigInt(after)+BigInt(rows.results.length)!==BigInt(through)))
     throw new ApiError(410,"cursor_expired","Refresh the catalog snapshot.");
   const next = rows.results.length === limit ? rows.results.at(-1)!.sequence : through;
-  return c.json({ catalogEpoch: a.catalog_epoch, keyGeneration: a.key_generation, through, cursor: next, hasMore: BigInt(next) < BigInt(through), events: rows.results.map(r => ({ sequence: r.sequence, ...JSON.parse(r.event) })) });
+  return c.json({ catalogEpoch: a.catalog_epoch, keyGeneration: a.key_generation, through, cursor: next, hasMore: BigInt(next) < BigInt(through), events: rows.results.flatMap(r => {
+    const event = JSON.parse(r.event) as { type: string };
+    // An app from before shared budgets stops at an event it doesn't know. A change to one it
+    // owns is an ordinary change to it, and the rest it has no use for.
+    if (!capable(c) && (event.type === "access" || event.type === "refresh"))
+      return r.head ? [{ sequence: r.sequence, type: "budget", head: JSON.parse(r.head) }] : [];
+    return [{ sequence: r.sequence, ...event }];
+  }) });
 });
 syncV2.post("/budgets/status", async c => {
   const a = await scope(c), body = await jsonBody(c.req.raw);
@@ -256,9 +271,9 @@ syncV2.post("/budgets/status", async c => {
   // Distinguish an actual withdrawal from an invalid credential or missing
   // envelope. A transient key failure must never retire a local download.
   const rows = await statement(c.env.DB, `SELECT q.value AS budget_id,
-      CASE WHEN h.budget_id IS NOT NULL AND (r.key_epoch=0 OR ($capable=1 AND r.sealed IS NOT NULL)) THEN ${visibleHead()} END AS head,
+      CASE WHEN h.budget_id IS NOT NULL AND (r.key_epoch=0 OR CASE WHEN $capable=1 THEN r.sealed IS NOT NULL ELSE r.role='owner' END) THEN ${visibleHead()} END AS head,
       CASE WHEN $capable=1 AND NOT (${validSession}) THEN 'session'
-       WHEN r.key_epoch>0 AND r.status='active' AND (r.role='owner' OR h.state='active') AND r.sealed IS NULL THEN 'key' END AS hold
+       WHEN $capable=1 AND r.key_epoch>0 AND r.status='active' AND (r.role='owner' OR h.state='active') AND r.sealed IS NULL THEN 'key' END AS hold
     FROM json_each($ids) q LEFT JOIN sync_access r ON r.user_id=$user AND r.alias=q.value
     LEFT JOIN sync_heads_v2 h ON h.user_id=r.owner_id AND h.budget_id=r.storage_id AND r.status='active'
       AND (r.role='owner' OR h.state='active')
@@ -319,13 +334,14 @@ syncV2.get("/budgets/:id/edits/:edit", async c => {
 syncV2.get("/budgets/:id/content", async c => {
   const a = await scope(c);
   const expected = counter(c.req.query("version"), "version"), incarnation = c.req.query("incarnation");
-  const read = () => statement(c.env.DB, `SELECT h.object_key,${visibleHead()} AS head FROM ${readable} WHERE r.user_id=$user AND r.alias=$budget AND r.generation=$generation AND r.epoch=$epoch
-    AND EXISTS(SELECT 1 FROM sessions WHERE id=$session AND user_id=$user AND expires_at>$at)`, { ...reader(c),generation:a.key_generation,epoch:a.catalog_epoch,budget: c.req.param("id") }).first<{ object_key: string | null; head: string }>();
+  const read = () => statement(c.env.DB, `SELECT h.object_key,${needsUpdate} AS newer,${visibleHead()} AS head FROM ${readable} WHERE r.user_id=$user AND r.alias=$budget AND r.generation=$generation AND r.epoch=$epoch
+    AND EXISTS(SELECT 1 FROM sessions WHERE id=$session AND user_id=$user AND expires_at>$at)`, { ...reader(c),generation:a.key_generation,epoch:a.catalog_epoch,budget: c.req.param("id") }).first<{ object_key: string | null; newer: number; head: string }>();
   const row = await read();
   const head: Head | null = row ? JSON.parse(row.head) : null;
   if (!head) throw new ApiError(404, "unknown_budget", "The account has no such budget identity.");
   if (head.version !== expected || head.incarnation !== incarnation) throw new ApiError(409, "version_changed", "The budget head changed.", { head });
   if (!row!.object_key || head.state === "purged" || (head.state === "trashed" && (!head.retainedUntil || head.retainedUntil <= now()))) throw new ApiError(410, "gone", "The retained payload is no longer available.", { head });
+  if (row!.newer) throw new ApiError(409, "UPDATE_REQUIRED", "Update UrBudget to open this budget.");
   // The current head check above fences concurrent restore and compaction.
   // A reader may walk back only within this authenticated incarnation.
   const at = c.req.query("at");
@@ -450,11 +466,23 @@ syncV2.get("/sharing/resources",async c=>{
     WHERE r.user_id=$user AND ${unlocked}`,p).all();
   return c.json({resources:rows.results});
 });
+// For the owner's devices alone. `proof` shows that a new member's key came with the invitation;
+// while admissions are paused, new members wait and aren't listed.
 syncV2.get("/sharing/:uid/roster",async c=>{
-  const p={...await caller(c),uid:c.req.param("uid")};
+  const p={...await caller(c),uid:c.req.param("uid"),admissions:c.env.SYNC_ADMISSIONS_ENABLED==="1"?1:0};
   const rows=await statement(c.env.DB,`SELECT r.user_id AS accountId,r.grant_id AS grantId,r.status,r.role,
-      r.key_id AS keyId,r.public_key AS publicKey,r.roster FROM sync_access r JOIN sync_budget_identities i USING(budget_uid)
-      WHERE r.budget_uid=$uid AND (i.rotating=0 OR r.status<>'accepted') AND (i.consent=0 OR r.role<>'owner') AND ${unlocked} AND (r.owner_id=$user OR (i.consent=1 AND EXISTS(
-        SELECT 1 FROM sync_members WHERE grant_id=i.successor AND user_id=$user AND status='active'))) ORDER BY r.grant_id`,p).all();
+      r.key_id AS keyId,r.public_key AS publicKey,r.roster,(SELECT proof FROM sync_members m WHERE m.grant_id=r.grant_id) AS proof,
+      CASE WHEN i.consent=1 THEN i.successor END AS successor
+      FROM sync_access r JOIN sync_budget_identities i USING(budget_uid)
+      WHERE r.budget_uid=$uid AND r.owner_id=$user AND (r.status='active' OR $admissions=1) AND ${unlocked} ORDER BY r.grant_id`,p).all();
   return c.json({readers:rows.results});
 });
+// The person an invitation was given to says so. Asked for before there is a plan, a key or even
+// an account ready to sync, so it needs only the sign-in.
+syncV2.post("/sharing/claim",async c=>{
+  await rateLimit(c.env.DB,`sync-v2:claim:${user(c)}`,60,3600);
+  return c.json(await claim(c.env,user(c),(await jsonBody(c.req.raw)).grant));
+});
+syncV2.post("/sharing/personal",async c=>c.json(await writeCells(c.env,await caller(c),await jsonBody(c.req.raw,MAX_CELLS_BODY+64*1024))));
+syncV2.get("/sharing/personal/:uid",async c=>c.json(await readCells(c.env,await caller(c),c.req.param("uid"),
+  Number(counter(c.req.query("after")??"0","after")),c.req.query("from")??"")));

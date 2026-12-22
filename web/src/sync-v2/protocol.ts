@@ -12,7 +12,10 @@ export type Kind = "convertLegacy" | "create" | "update" | "trash" | "restore" |
 export type Payload = { format: string; sha256: string | null; length: number; meta: string; context: Record<string, unknown> };
 export type Resource = {
   uid: string; grant: string; writeRevision: number; roster: number; epoch: number;
+  /** A key change: one envelope for each person the owner's device gives the new key to. */
   wraps?: { grant: string; keyId: string; sealed: string }[];
+  /** With `wraps`, the member who owns the budget once this lands. */
+  successor?: string;
 };
 export type Manifest = {
   resource?: Resource;
@@ -43,6 +46,10 @@ export type Receipt = {
   sequence: string; digest: string; operationId: string; kind: Kind;
   outcome: "accepted" | "rejected" | "cancelled" | "expired"; code: string;
   accountId: string; keyGeneration: string | null; catalogEpoch: string; protocol: number;
+  /** The version an accepted budget change made. On every such receipt since migration 0027,
+   * shared or not, so a client never has to know which kind the budget is by now. */
+  acceptedVersion?: string | null;
+  /** The head as it was then. Not on a shared budget's receipt: it may outlive the access. */
   budget: Head | null;
 };
 export const hasBlob = (kind: Kind) => kind === "convertLegacy" || kind === "create" || kind === "update" || kind === "restore";
@@ -66,6 +73,8 @@ function fields(value: unknown, allowed: string[]) {
 const salt = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9_-]{16,128}$/.test(value);
 /** A sealed 32-byte key is 76 bytes; the bound leaves room without admitting anything else. */
 export const sealedKey = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9_-]{1,344}$/.test(value);
+/** A resource key and, on a hand-over, the new owner and the members they take on. */
+const envelope = (value: unknown) => typeof value === "string" && /^[A-Za-z0-9_-]{100,4096}$/.test(value);
 export function validRecovery(value: unknown): value is Recovery {
   return fields(value, ["salt", "wrapped"]) && salt((value as Recovery).salt) && sealedKey((value as Recovery).wrapped);
 }
@@ -97,16 +106,17 @@ export function parseManifest(value: Record<string, unknown>, account: string, i
   const effects = isEffects(m.payload?.context?.writer);
   const r = m.resource;
   if (r !== undefined) {
-    if (!fields(r, ["uid","grant","writeRevision","roster","epoch","wraps"]) || !r ||
+    if (!fields(r, ["uid","grant","writeRevision","roster","epoch","wraps","successor"]) || !r ||
         !validId(r.uid) || !validId(r.grant) || ![r.roster,r.writeRevision,r.epoch].every(n => Number.isSafeInteger(n) && n >= 0) ||
         !["update","trash","purge","restore"].includes(m.kind) || !(effects || (!hasBlob(m.kind) && m.writer==="effects-1")))
       invalid("Invalid resource scope.");
     if (r.wraps !== undefined) {
       if (m.payload?.context?.writer !== "effects-base-1" || !Array.isArray(r.wraps) || !r.wraps.length || r.wraps.length>8 ||
           new Set(r.wraps.map(w=>w?.grant)).size!==r.wraps.length ||
-          !r.wraps.every(w=>fields(w,["grant","keyId","sealed"]) && validId(w.grant) && validId(w.keyId) && sealedKey(w.sealed) && w.sealed.length===107) ||
+          !r.wraps.every(w=>fields(w,["grant","keyId","sealed"]) && validId(w.grant) && validId(w.keyId) && envelope(w.sealed)) ||
+          (r.successor !== undefined && (!validId(r.successor) || m.kind !== "update" || !r.epoch)) ||
           m.editIds !== undefined || m.editProofs !== undefined) invalid("A key change requires a clean checkpoint and one envelope per reader.");
-    } else if (m.kind==="restore" || !r.epoch) invalid("Missing key transition.");
+    } else if (m.kind==="restore" || !r.epoch || r.successor !== undefined) invalid("Missing key transition.");
   }
   if (!r?.wraps && effects && m.kind === "update" && !Array.isArray(m.editProofs)) invalid("Resolved writes require individual edit proofs.");
   const update = m.kind === "update" && ["actions-1", "actions-base-1", "effects-1", "effects-base-1"].includes(String(m.payload?.context?.writer));
