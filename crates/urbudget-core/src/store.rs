@@ -55,7 +55,7 @@ fn is_backup_name(name: &str) -> bool {
 
 /// Extras that are kept for audit and export but never shown or edited in the UI.
 /// They stay in the database and in exports; they are not sent to the window.
-pub const HEAVY_EXTRAS: &[&str] = &["sourceExport"];
+pub const HEAVY_EXTRAS: &[&str] = crate::audience::DEVICE;
 
 /// Transaction fields the window never shows or edits: an import's own copy of each transaction
 /// (YNAB's), most of an imported budget's size. They are left out of what the window receives

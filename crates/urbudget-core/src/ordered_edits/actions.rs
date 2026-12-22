@@ -1020,8 +1020,9 @@ pub(super) fn run(
     writers: &mut Writers,
     trace: Option<&mut Vec<Trace>>,
     keep_reversals: bool,
-    resolved: Option<&mut Vec<super::effects::Save>>,
+    resolved: Option<super::effects::Wire>,
 ) -> Result<Projection> {
+    let view = resolved.as_ref().and_then(|wire| wire.view);
     let mut aside = BTreeSet::new();
     let mut check_each = false;
     loop {
@@ -1035,7 +1036,7 @@ pub(super) fn run(
             &mut owners,
             trace.is_some().then_some(&mut log),
             keep_reversals,
-            resolved.is_some().then_some(&mut page),
+            resolved.is_some().then_some(super::effects::Wire { page: &mut page, view }),
             Attempt { aside: &aside, check_each },
             &mut at,
         );
@@ -1045,8 +1046,8 @@ pub(super) fn run(
                 if let Some(trace) = trace {
                     trace.append(&mut log);
                 }
-                if let Some(resolved) = resolved {
-                    resolved.append(&mut page);
+                if let Some(wire) = resolved {
+                    wire.page.append(&mut page);
                 }
                 return Ok(done);
             }
@@ -1080,11 +1081,12 @@ fn attempt(
     writers: &mut Writers,
     mut trace: Option<&mut Vec<Trace>>,
     keep_reversals: bool,
-    mut resolved: Option<&mut Vec<super::effects::Save>>,
+    mut resolved: Option<super::effects::Wire>,
     how: Attempt,
     at: &mut Option<usize>,
 ) -> Result<Projection> {
     let mut broken = None;
+    let view = resolved.as_ref().and_then(|wire| wire.view);
     let targets: BTreeSet<_> = actions
         .iter()
         .filter_map(|a| a.reverse_of.as_deref())
@@ -1208,17 +1210,30 @@ fn attempt(
                 }
             }
             let materialized = if mechanical || resolved.is_some() {
+                // The others in a shared budget get their own capture of the same step. What it
+                // leaves out isn't in the group, its owners or its reason.
+                let theirs = view.map(|view| super::effects::Group::capture(
+                    before.as_ref().unwrap(), after, forward.clone().unwrap(),
+                    effect.written.clone(), effect.reason, Some(view),
+                )).transpose()?;
                 let mut group = super::effects::Group::capture(
                     before.as_ref().unwrap(),
                     after,
                     forward.unwrap(),
                     effect.written.clone(),
                     effect.reason,
+                    None,
                 )?;
                 if mechanical {
                     group.complete(&mut effect.written);
                 }
-                Some(group)
+                Some(match (theirs, view) {
+                    (Some(mut theirs), Some(view)) => {
+                        if mechanical { theirs.own(&effect.written, view); }
+                        theirs
+                    }
+                    _ => group,
+                })
             } else {
                 None
             };
@@ -1250,8 +1265,8 @@ fn attempt(
                 }
             }
         }
-        if let Some(out) = resolved.as_deref_mut() {
-            out.push(super::effects::Save {
+        if let Some(wire) = resolved.as_mut() {
+            wire.page.push(super::effects::Save {
                 id: action.action_id.clone(),
                 groups,
             });

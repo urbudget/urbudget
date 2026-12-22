@@ -1,12 +1,41 @@
 //! Exact-parent wire format. Only values and writer identities cross this
 //! boundary. Readers do not execute the originating feature or its undo logic.
 use super::*;
+use crate::audience::View;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Save {
     pub(super) id: String,
     pub(super) groups: Vec<Group>,
+}
+
+/// Where a run puts the page it resolves, and who the page is for: this person's own devices, or
+/// with a `view` everyone in a shared budget.
+pub(super) struct Wire<'a> {
+    pub(super) page: &'a mut Vec<Save>,
+    pub(super) view: Option<&'a View>,
+}
+
+/// Leaves a record what `view` shows of it.
+trait Narrow {
+    fn narrow(&mut self, view: &View);
+}
+macro_rules! narrow {
+    ($($record:ty),*) => {$(impl Narrow for $record {
+        fn narrow(&mut self, view: &View) {
+            if let Some(fields) = view.shown(&self.extra) { self.extra = fields.into(); }
+        }
+    })*};
+}
+narrow!(crate::domain::Account, crate::domain::Category, crate::domain::Assignment);
+impl Narrow for crate::domain::Transaction {
+    fn narrow(&mut self, view: &View) {
+        if let Some(fields) = view.shown(&self.extra) { self.extra = fields.into(); }
+        for line in &mut self.splits {
+            if let Some(fields) = view.shown(&line.extra) { line.extra = fields.into(); }
+        }
+    }
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -21,24 +50,35 @@ pub(super) struct Group {
     extras: Fields,
 }
 
-fn separate<T: Keyed + Serialize>(
+fn separate<T: Keyed + Serialize + Clone + Narrow>(
     before: &[T],
     after: &mut Option<Collection<T>>,
+    view: Option<&View>,
 ) -> Result<Records> {
     let mut fields = Records::new();
     let Some(rows) = after else { return Ok(fields) };
     let old: BTreeMap<_, _> = before.iter().map(|v| (v.key(), v)).collect();
-    for value in std::mem::take(&mut rows.upsert) {
+    for mut value in std::mem::take(&mut rows.upsert) {
+        if let Some(view) = view {
+            value.narrow(view);
+        }
         if let Some(prior) = old.get(value.key()) {
-            let a = serde_json::to_value(prior).map_err(error)?;
+            let a = match view {
+                Some(view) => {
+                    let mut prior = (*prior).clone();
+                    prior.narrow(view);
+                    serde_json::to_value(prior)
+                }
+                None => serde_json::to_value(prior),
+            }.map_err(error)?;
             let b = serde_json::to_value(&value).map_err(error)?;
-            fields.insert(
-                value.key().into(),
-                writes(
-                    a.as_object().ok_or("Invalid record")?,
-                    b.as_object().ok_or("Invalid record")?,
-                ),
+            let changed = writes(
+                a.as_object().ok_or("Invalid record")?,
+                b.as_object().ok_or("Invalid record")?,
             );
+            if view.is_none() || !changed.is_empty() {
+                fields.insert(value.key().into(), changed);
+            }
         } else {
             rows.upsert.push(value);
         }
@@ -95,23 +135,35 @@ impl Group {
         before: &Budget,
         after: &Budget,
         mut structural: Patch,
-        writes: BTreeSet<String>,
+        mut writes: BTreeSet<String>,
         reason: Option<&str>,
+        view: Option<&View>,
     ) -> Result<Self> {
         if reason.is_some() && (!structural.is_empty() || !writes.is_empty()) {
             return Err("Superseded operation changed state".into());
         }
-        let accounts = separate(&before.accounts, &mut structural.accounts)?;
-        let categories = separate(&before.categories, &mut structural.categories)?;
-        let transactions = separate(&before.transactions, &mut structural.transactions)?;
+        let accounts = separate(&before.accounts, &mut structural.accounts, view)?;
+        let categories = separate(&before.categories, &mut structural.categories, view)?;
+        let transactions = separate(&before.transactions, &mut structural.transactions, view)?;
         let mut extras = Fields::new();
         if let Some(updates) = structural.extras.take() {
             for k in updates.set.keys().chain(&updates.delete) {
-                extras.insert(
-                    k.clone(),
-                    change(k, before.extra.get(k), after.extra.get(k)),
-                );
+                let (old, new) = (before.extra.get(k), after.extra.get(k));
+                let Some(view) = view else {
+                    extras.insert(k.clone(), change(k, old, new));
+                    continue;
+                };
+                if !view.shows(k) { continue; }
+                let part = |v: Option<&Value>| v.map(|v| view.shown_value(k, v).unwrap_or_else(|| v.clone()));
+                let (old, new) = (part(old), part(new));
+                if old != new {
+                    extras.insert(k.clone(), change(k, old.as_ref(), new.as_ref()));
+                }
             }
+        }
+        if let Some(view) = view {
+            for row in structural.assignments.iter_mut().flat_map(|a| &mut a.upsert) { row.narrow(view); }
+            writes.retain(|path| view.shows_path(path));
         }
         Ok(Self {
             writes,
@@ -130,6 +182,11 @@ impl Group {
         let missing = self.unowned();
         written.extend(missing.iter().cloned());
         self.writes.extend(missing);
+    }
+
+    /// The owners a mechanical step added, as far as the others may know them.
+    pub(super) fn own(&mut self, written: &BTreeSet<String>, view: &View) {
+        self.writes.extend(written.iter().filter(|path| view.shows_path(path)).cloned());
     }
 
     // Ownership can include equal decisions. Every materialized change must
@@ -253,7 +310,7 @@ impl Store {
         owners: &Writers,
     ) -> Result<(Budget, Writers, Value)> {
         let edits: Vec<Action> = serde_json::from_value(actions).map_err(error)?;
-        let (next, frozen, page) = Self::record_page(base, owners, &edits, true)?;
+        let (next, frozen, page) = Self::record_page(base, owners, &edits, true, None)?;
         Ok((next, frozen.writers, page.ok_or("Missing effects")?))
     }
 
@@ -262,14 +319,35 @@ impl Store {
         actions: Value,
         effects: bool,
     ) -> Result<Publication<'_>> {
+        Self::resolve_for(binding, actions, effects, None)
+    }
+
+    /// `resolve_upload` for a shared budget. The publication's candidate is still everything this
+    /// device has; [`Publication::wire`] is what the others get of it.
+    pub fn resolve_shared<'b>(
+        binding: &'b crate::sync_storage::Binding,
+        actions: Value,
+        effects: bool,
+        view: &View,
+    ) -> Result<Publication<'b>> {
+        Self::resolve_for(binding, actions, effects, Some(view))
+    }
+
+    fn resolve_for<'b>(
+        binding: &'b crate::sync_storage::Binding,
+        actions: Value,
+        effects: bool,
+        view: Option<&View>,
+    ) -> Result<Publication<'b>> {
         let queue: Vec<Action> = serde_json::from_value(actions).map_err(error)?;
         // Older pending edits keep their historical ownership semantics.
         // They may not describe every secondary effect. Publish the resulting
         // state as a checkpoint instead of minting a partial delta.
         let effects = effects && queue.iter().all(|edit| edit.version >= actions::DECISIONS);
         let (next, frozen, page) =
-            Self::record_page(&binding.base, &binding.writers.confirmed, &queue, effects)?;
+            Self::record_page(&binding.base, &binding.writers.confirmed, &queue, effects, view)?;
         Ok(Publication {
+            shared: view.map(|view| (view.shared(&next).into_owned(), view.shared_writers(&frozen.writers))),
             candidate: next,
             page,
             evidence: Evidence { binding: Some(binding), queue, frozen },
@@ -281,6 +359,7 @@ impl Store {
         owners: &Writers,
         edits: &[Action],
         effects: bool,
+        view: Option<&View>,
     ) -> Result<(Budget, FrozenExecution, Option<Value>)> {
         if !(1..=512).contains(&edits.len()) {
             return Err("Invalid publication length".into());
@@ -294,7 +373,7 @@ impl Store {
             &mut writers,
             Some(&mut trace),
             true,
-            effects.then_some(&mut page),
+            effects.then_some(Wire { page: &mut page, view }),
         )?
         .budget;
         let frozen = freeze_results(edits, writers, trace)?;
@@ -304,8 +383,15 @@ impl Store {
         let values = serde_json::to_value(page).map_err(error)?;
         // A reader checks the budget after every save. An edit a later one put right can leave it
         // invalid in between: the finished budget is then sent whole instead.
-        let page = match Self::install_page(base.clone(), values.clone(), owners.clone()) {
-            Ok((checked, observed)) if checked == next && observed == frozen.writers => Some(values),
+        // In a shared budget the reader is someone else, who starts from what they were sent.
+        let (parent, owners, end, ended) = match view {
+            Some(view) => (view.shared(base).into_owned(), view.shared_writers(owners),
+                view.shared(&next), std::borrow::Cow::Owned(view.shared_writers(&frozen.writers))),
+            None => (base.clone(), owners.clone(), std::borrow::Cow::Borrowed(&next),
+                std::borrow::Cow::Borrowed(&frozen.writers)),
+        };
+        let page = match Self::install_page(parent, values.clone(), owners) {
+            Ok((checked, observed)) if checked == *end && observed == *ended => Some(values),
             Ok(_) => {
                 debug_assert!(false, "Resolved writes do not reproduce their execution");
                 None

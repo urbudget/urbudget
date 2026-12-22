@@ -925,6 +925,8 @@ fn freeze_results(
 /// but cannot manufacture or modify their private execution record.
 pub struct Publication<'a> {
     candidate: Budget,
+    /// In a shared budget, what the others get of the candidate and its writers.
+    shared: Option<(Budget, Writers)>,
     page: Option<Value>,
     evidence: Evidence<'a>,
 }
@@ -939,6 +941,7 @@ impl<'a> Publication<'a> {
     pub fn initial(candidate: Budget) -> Self {
         Self {
             candidate,
+            shared: None,
             page: None,
             evidence: Evidence {
                 binding: None,
@@ -950,6 +953,11 @@ impl<'a> Publication<'a> {
     pub fn budget(&self) -> &Budget { &self.candidate }
     pub fn writers(&self) -> &Writers { &self.evidence.frozen.writers }
     pub fn page(&self) -> Option<&Value> { self.page.as_ref() }
+    /// The budget and writers to upload: everything in a private budget, and in a shared one
+    /// what everyone in it may see. The page always matches these.
+    pub fn wire(&self) -> (&Budget, &Writers) {
+        self.shared.as_ref().map_or((&self.candidate, self.writers()), |(b, w)| (b, w))
+    }
 
     pub(crate) fn into_parts(self) -> (Budget, Evidence<'a>) {
         (self.candidate, self.evidence)
