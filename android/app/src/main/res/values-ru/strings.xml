@@ -4735,4 +4735,12 @@
         <item quantity="other">Изменения затронут %2$s из %1$s категории.</item>
     </plurals>
     <string name="report_age_change">Изменение %1$s</string>
+    <string name="assistant_choose_model">Выберите модель</string>
+    <string name="assistant_choose_model_help">Выберите модель с поддержкой инструментов и контекстом не менее 32K токенов.</string>
+    <string name="assistant_custom_help">Любой ИИ-сервис, который работает с API OpenAI. Оплату взимает его компания, а ваш ключ отправляется только на этот адрес.</string>
+    <string name="assistant_model_name">Название модели (необязательно)</string>
+    <string name="assistant_model_name_help">Нужно, только если сервис не показывает список своих моделей.</string>
+    <string name="assistant_provider_custom">Другой ИИ-сервис (совместимый с OpenAI)</string>
+    <string name="assistant_service_address">Адрес сервиса</string>
+    <string name="connected_to_address">Подключено к %1$s.</string>
 </resources>

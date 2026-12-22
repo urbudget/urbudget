@@ -4744,4 +4744,12 @@
         <item quantity="other">%2$s of %1$s categories will change.</item>
     </plurals>
     <string name="report_age_change">Change %1$s</string>
+    <string name="assistant_choose_model">Choose a model</string>
+    <string name="assistant_choose_model_help">Choose one that can use tools, with a context of at least 32K tokens.</string>
+    <string name="assistant_custom_help">Any AI service that works with OpenAI\'s API. Its company bills you, and your key is sent only to this address.</string>
+    <string name="assistant_model_name">Model name (optional)</string>
+    <string name="assistant_model_name_help">Needed only if the service doesn\'t list its models.</string>
+    <string name="assistant_provider_custom">Another AI service (OpenAI-compatible)</string>
+    <string name="assistant_service_address">Service address</string>
+    <string name="connected_to_address">Connected to %1$s.</string>
 </resources>

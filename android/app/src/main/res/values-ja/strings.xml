@@ -4041,4 +4041,12 @@
         <item quantity="other">%1$s件中%2$s件のカテゴリが変更されます。</item>
     </plurals>
     <string name="report_age_change">変化 %1$s</string>
+    <string name="assistant_choose_model">モデルを選択</string>
+    <string name="assistant_choose_model_help">ツール呼び出しに対応し、コンテキスト長が32Kトークン以上のモデルを選択してください。</string>
+    <string name="assistant_custom_help">OpenAIのAPIに対応するAIサービスを利用できます。料金はそのサービスの提供会社から請求され、キーはこのアドレスにのみ送信されます。</string>
+    <string name="assistant_model_name">モデル名（任意）</string>
+    <string name="assistant_model_name_help">サービスがモデルの一覧を提供していない場合のみ必要です。</string>
+    <string name="assistant_provider_custom">ほかのAIサービス（OpenAI互換）</string>
+    <string name="assistant_service_address">サービスのアドレス</string>
+    <string name="connected_to_address">%1$s に接続しました。</string>
 </resources>

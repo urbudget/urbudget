@@ -4319,4 +4319,12 @@
         <item quantity="other">Alteração em %2$s de %1$s categorias.</item>
     </plurals>
     <string name="report_age_change">Variação %1$s</string>
+    <string name="assistant_choose_model">Escolha um modelo</string>
+    <string name="assistant_choose_model_help">Escolha um compatível com ferramentas e com contexto de pelo menos 32K tokens.</string>
+    <string name="assistant_custom_help">Qualquer serviço de IA que funcione com a API da OpenAI. A empresa do serviço cobra pelo uso, e sua chave é enviada somente para este endereço.</string>
+    <string name="assistant_model_name">Nome do modelo (opcional)</string>
+    <string name="assistant_model_name_help">Necessário apenas se o serviço não listar seus modelos.</string>
+    <string name="assistant_provider_custom">Outro serviço de IA (compatível com OpenAI)</string>
+    <string name="assistant_service_address">Endereço do serviço</string>
+    <string name="connected_to_address">Conectado a %1$s.</string>
 </resources>

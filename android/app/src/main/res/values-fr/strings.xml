@@ -4319,4 +4319,12 @@
         <item quantity="other">%2$s catégories sur %1$s changent.</item>
     </plurals>
     <string name="report_age_change">Variation %1$s</string>
+    <string name="assistant_choose_model">Choisissez un modèle</string>
+    <string name="assistant_choose_model_help">Choisissez-en un capable d\'utiliser des outils, avec un contexte d\'au moins 32 K jetons.</string>
+    <string name="assistant_custom_help">Tout service d\'IA qui fonctionne avec l\'API d\'OpenAI. Son fournisseur vous facture, et votre clé n\'est envoyée qu\'à cette adresse.</string>
+    <string name="assistant_model_name">Nom du modèle (facultatif)</string>
+    <string name="assistant_model_name_help">Nécessaire uniquement si le service ne fournit pas la liste de ses modèles.</string>
+    <string name="assistant_provider_custom">Autre service d\'IA (compatible OpenAI)</string>
+    <string name="assistant_service_address">Adresse du service</string>
+    <string name="connected_to_address">Connecté à %1$s.</string>
 </resources>

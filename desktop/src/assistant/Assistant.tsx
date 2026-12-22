@@ -527,12 +527,18 @@ const planLabel = (s: Status) =>
       ? t("Using your OpenAI key")
       : s.provider === "local"
         ? t("Using your own model")
-        : t("Using your Anthropic key");
-/** What the panel says when the chosen service still needs a key, or (for a local model) its server's address. */
+        : s.provider === "custom"
+          ? t("Using {service}", { service: s.customHost ?? "" })
+          : t("Using your Anthropic key");
+/** What the panel says when the chosen service still needs a key, a model, or (for a local model) its server's address. */
 const missingSetup = (s: Status) =>
   s.provider === "local"
     ? t("The assistant is set to use a model you run yourself. Add its server's address in Settings.")
-    : t("The assistant is set to use your own {provider} API key. Add it in Settings.", { provider: s.provider === "openai" ? "OpenAI" : "Anthropic" });
+    : s.provider === "custom"
+      ? s.connected
+        ? t("Choose a model for {service} in Settings.", { service: s.customHost ?? "" })
+        : t("The assistant is set to use another AI service. Add its address and API key in Settings.")
+      : t("The assistant is set to use your own {provider} API key. Add it in Settings.", { provider: s.provider === "openai" ? "OpenAI" : "Anthropic" });
 
 /**
  * The latest change still waiting to be applied, whose rows the page highlights. A thing the
@@ -557,7 +563,15 @@ function SignIn({ status, onStatus, onOpenSettings }: { status: Status; onStatus
         <span className="assistant-badge">
           <MessageSquareText size={20} aria-hidden />
         </span>
-        <h3>{status.provider === "local" ? t("Connect your model server") : t("Add your API key")}</h3>
+        <h3>
+          {status.provider === "local"
+            ? t("Connect your model server")
+            : status.provider !== "custom"
+              ? t("Add your API key")
+              : status.connected
+                ? t("Choose a model")
+                : t("Connect your AI service")}
+        </h3>
         <p>{missingSetup(status)}</p>
         <button className="primary" onClick={onOpenSettings}>
           {t("Open settings")}
@@ -674,7 +688,7 @@ function SentNotice({
                 address: status.localAddress ?? "",
               })
             : t("Your messages, what's on screen, the files you attach, and the budget details the assistant looks up to answer you go to {provider}. Its terms and privacy policy govern how it processes and retains them.", {
-                provider: status.provider === "anthropic" ? "Anthropic" : "OpenAI",
+                provider: status.provider === "custom" ? (status.customHost ?? "") : status.provider === "anthropic" ? "Anthropic" : "OpenAI",
               })}
         </p>
         <p>{t("Your budget file, conversation history and sign-in are kept on this computer. Nothing in the budget changes until you apply a change yourself.")}</p>

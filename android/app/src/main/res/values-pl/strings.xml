@@ -4734,4 +4734,12 @@
         <item quantity="other">Zmieni się %2$s z %1$s kategorii.</item>
     </plurals>
     <string name="report_age_change">Zmiana %1$s</string>
+    <string name="assistant_choose_model">Wybierz model</string>
+    <string name="assistant_choose_model_help">Wybierz model obsługujący narzędzia z kontekstem co najmniej 32K tokenów.</string>
+    <string name="assistant_custom_help">Dowolna usługa AI zgodna z API OpenAI. Opłaty nalicza jej dostawca, a Twój klucz jest wysyłany tylko na ten adres.</string>
+    <string name="assistant_model_name">Nazwa modelu (opcjonalnie)</string>
+    <string name="assistant_model_name_help">Potrzebna tylko wtedy, gdy usługa nie podaje listy modeli.</string>
+    <string name="assistant_provider_custom">Inna usługa AI (zgodna z OpenAI)</string>
+    <string name="assistant_service_address">Adres usługi</string>
+    <string name="connected_to_address">Połączono z %1$s.</string>
 </resources>

@@ -93,10 +93,7 @@ async fn turn(assistant: &Assistant, job: &Job, cancelled: &AtomicBool, written:
             // Said in the conversation, where it stays: the instructions never change.
             assistant.with_thread_guarded(&job.folder, &job.thread_id, Some(cancelled), |t| t.items.push(Item::Note { text: LAST.into() })).map_err(other)?;
         }
-        let provider = match credentials.provider {
-            llm::Provider::Anthropic => "anthropic",
-            _ => "openai",
-        };
+        let provider = credentials.provider.records();
         // Busy services get two more tries, as long as nothing was shown yet.
         let mut attempt = 0;
         let reply = loop {

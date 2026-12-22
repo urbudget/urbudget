@@ -5,12 +5,17 @@ import type { Budget } from "../types";
 import type { Saved } from "../useBudget";
 import { t } from "../i18n";
 
-/** `local` is a model the user runs on their own server (Ollama, LM Studio and the like). */
-export type Provider = "chatgpt" | "openai" | "anthropic" | "local";
+/**
+ * `local` is a model the user runs on their own server (Ollama, LM Studio and the like); `custom`
+ * is another AI service that works with OpenAI's API, at an address they type, with their key for it.
+ */
+export type Provider = "chatgpt" | "openai" | "anthropic" | "local" | "custom";
 export type Status = {
   provider: Provider;
-  /** Signed in, or a key is saved, or the local server answered, for the chosen service. */
+  /** The chosen service can be asked: signed in, or a key is saved, or the local server answered, and a model is known. */
   ready: boolean;
+  /** The same, though a `custom` service may still need its model chosen. */
+  connected?: boolean;
   account?: { sub: string; email: string; name: string } | null;
   model?: string | null;
   shareMemos: boolean;
@@ -22,6 +27,9 @@ export type Status = {
   hasAnthropicKey: boolean;
   /** The user's own model server, once it answered; empty before. */
   localAddress?: string;
+  /** The `custom` service's address and host, kept when its key is removed; empty before there was one. */
+  customAddress?: string;
+  customHost?: string;
   /** Where secrets are kept; null when they only last until the app closes. */
   storage: string | null;
   signingIn: boolean;
@@ -207,8 +215,12 @@ export const assistant = {
   /** `told` says the user read the notice of what gets sent, for the service in use. */
   settings: (change: Partial<{ provider: Provider; model: string; shareMemos: boolean; keepHistory: boolean; planNoticeSeen: boolean; told: boolean }>) =>
     noted(assistantCall<Status>("assistant_settings", { change })),
-  /** Saves an API key, or for `local` the server's address; either must list models first. */
-  setKey: (provider: Provider, key: string) => noted(assistantCall<Status>("assistant_set_key", { provider, key })),
+  /**
+   * Saves an API key, or for `local` the server's address; either must list models first. A `custom`
+   * service's key goes with its address, and the model's name where the service lists none.
+   */
+  setKey: (provider: Provider, key: string, at?: { address: string; model: string }) =>
+    noted(assistantCall<Status>("assistant_set_key", { provider, key, ...(at && { at }) })),
   /** Forgets the key, or for `local` the server's address (the service stays as it is). */
   forgetKey: (provider: Provider) => noted(assistantCall<Status>("assistant_forget_key", { provider })),
   /**

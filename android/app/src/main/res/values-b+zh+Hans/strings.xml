@@ -4041,4 +4041,12 @@
         <item quantity="other">共 %1$s 个分类中有 %2$s 个将变更。</item>
     </plurals>
     <string name="report_age_change">变化 %1$s</string>
+    <string name="assistant_choose_model">选择模型</string>
+    <string name="assistant_choose_model_help">请选择支持工具调用且上下文长度至少 32K tokens 的模型。</string>
+    <string name="assistant_custom_help">任何兼容 OpenAI API 的 AI 服务。费用由该服务的公司收取，您的密钥只会发送到此地址。</string>
+    <string name="assistant_model_name">模型名称（可选）</string>
+    <string name="assistant_model_name_help">仅当该服务不提供模型列表时才需要填写。</string>
+    <string name="assistant_provider_custom">其他 AI 服务（兼容 OpenAI）</string>
+    <string name="assistant_service_address">服务地址</string>
+    <string name="connected_to_address">已连接到 %1$s。</string>
 </resources>

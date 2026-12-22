@@ -5335,4 +5335,12 @@
         <item quantity="other">تتغير \u2068%2$s\u2069 من أصل \u2068%1$s\u2069 فئة.</item>
     </plurals>
     <string name="report_age_change">التغير \u2068%1$s\u2069</string>
+    <string name="assistant_choose_model">اختر نموذجًا</string>
+    <string name="assistant_choose_model_help">اختر نموذجًا يستطيع استخدام الأدوات، بسياق لا يقل عن 32K من الرموز.</string>
+    <string name="assistant_custom_help">أي خدمة ذكاء اصطناعي تعمل بواجهة OpenAI البرمجية. تحاسبك الشركة صاحبة الخدمة، ولا يُرسَل مفتاحك إلا إلى هذا العنوان.</string>
+    <string name="assistant_model_name">اسم النموذج (اختياري)</string>
+    <string name="assistant_model_name_help">مطلوب فقط إذا كانت الخدمة لا تعرض قائمة بنماذجها.</string>
+    <string name="assistant_provider_custom">خدمة ذكاء اصطناعي أخرى (متوافقة مع OpenAI)</string>
+    <string name="assistant_service_address">عنوان الخدمة</string>
+    <string name="connected_to_address">متصل بـ \u2068%1$s\u2069.</string>
 </resources>

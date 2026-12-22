@@ -313,7 +313,9 @@ class AssistantController(
             android.util.Log.i("UrBudgetSignIn", "Phase: $phase")
         }
         mutable.update { it.copy(status = status, statusFailed = false) }
-        if (status.optBoolean("ready") && (previous?.optString("provider") != status.optString("provider") || previous?.optBoolean("ready") != true)) {
+        // Another service is connected before a model is chosen from its list, and its address can change.
+        if (assistantConnected(status) && (previous?.optString("provider") != status.optString("provider") ||
+                previous.optString("customAddress") != status.optString("customAddress") || !assistantConnected(previous))) {
             operation("models", clearError = false) { loadModels(false) }
         }
     }
@@ -567,8 +569,9 @@ class AssistantController(
     }
     fun cancelSignIn() = operation("cancel") { call("assistant_cancel_sign_in"); loadStatus() }
     fun signOut() = operation("signOut") { try { call("assistant_sign_out") } finally { loadStatus() } }
-    fun setKey(provider: String, key: String, done: () -> Unit) = operation("key") {
-        call("assistant_set_key", JSONObject().put("provider", provider).put("key", key)); done(); loadStatus()
+    /** [at]: another service's `address`, and its `model` by name where it doesn't list any. */
+    fun setKey(provider: String, key: String, at: JSONObject? = null, done: () -> Unit) = operation("key") {
+        call("assistant_set_key", JSONObject().put("provider", provider).put("key", key).putOpt("at", at)); done(); loadStatus()
     }
     fun forgetKey(provider: String) = operation("key") { call("assistant_forget_key", JSONObject().put("provider", provider)); loadStatus() }
     fun openLink(link: String) = operation("link") { call("assistant_open", JSONObject().put("link", link)) }

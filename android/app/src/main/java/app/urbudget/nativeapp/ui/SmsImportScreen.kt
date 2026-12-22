@@ -145,7 +145,7 @@ private fun sizeText(size: SmsReadingSize, brings: Boolean): String = listOfNotN
 
 /** The assistant's provider by name, as the button that sends to it says it: "OpenAI". */
 private fun smsProvider(connection: JSONObject): String =
-    when (connection.text("provider")) { "anthropic" -> "Anthropic"; "openai" -> "OpenAI"; "chatgpt" -> "ChatGPT"; else -> connection.text("provider") }
+    when (connection.text("provider")) { "anthropic" -> "Anthropic"; "openai" -> "OpenAI"; "chatgpt" -> "ChatGPT"; "custom" -> connection.text("customHost"); else -> connection.text("provider") }
 
 /** Who reads the messages, as the consent and the status name it: "Anthropic · claude-…". */
 @Composable

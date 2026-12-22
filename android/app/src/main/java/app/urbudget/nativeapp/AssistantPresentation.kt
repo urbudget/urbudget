@@ -205,7 +205,7 @@ internal data class AssistantUsage(val sent: Long, val cached: Long, val receive
  * translated: it's read by whoever handles the report.
  */
 internal fun assistantReportDetails(version: String, provider: String, model: String?, tools: List<String>, language: String): String {
-    val service = when (provider) { "anthropic" -> "Anthropic"; "openai" -> "OpenAI"; else -> "ChatGPT" }
+    val service = when (provider) { "anthropic" -> "Anthropic"; "openai" -> "OpenAI"; "custom" -> "own (OpenAI-compatible)"; else -> "ChatGPT" }
     return "App: UrBudget Android $version · Service: $service · Model: ${model?.takeIf(String::isNotBlank) ?: "default"} · " +
         "Tools: ${tools.filter(String::isNotBlank).joinToString(", ").ifEmpty { "none" }} · Language: $language"
 }
@@ -293,8 +293,18 @@ internal enum class AssistantErrorAction(val label: Int) {
     }
 }
 
-/** Whose service the messages go to, as the notice of what's sent names it: a ChatGPT plan and an OpenAI key are both OpenAI's. */
-internal fun assistantProviderCompany(provider: String): String = if (provider == "anthropic") "Anthropic" else "OpenAI"
+/**
+ * Whose service the messages go to, as the notice of what's sent names it: a ChatGPT plan and an OpenAI key are both OpenAI's,
+ * and another service the user added is known by its host.
+ */
+internal fun assistantProviderCompany(status: JSONObject?): String = when (status?.optString("provider")) {
+    "anthropic" -> "Anthropic"
+    "custom" -> status.optString("customHost")
+    else -> "OpenAI"
+}
+
+/** Signed in, or a key is saved, for the chosen service, though another service may still need its model chosen before it's ready. */
+internal fun assistantConnected(status: JSONObject?): Boolean = status != null && status.optBoolean("connected", status.optBoolean("ready"))
 
 /**
  * What a proposal card can offer, as the core names it in the card's `actions`. The card draws a

@@ -12,10 +12,12 @@ const SERVICES: [Provider, string][] = [
   ["chatgpt", msg("ChatGPT plan (sign in)")],
   ["openai", msg("OpenAI API key")],
   ["anthropic", msg("Anthropic API key (Claude)")],
+  ["custom", msg("Another AI service (OpenAI-compatible)")],
   ["local", msg("Your own model (Ollama, LM Studio…)")],
 ];
-/** Ollama's address, as an example of what to type. */
+/** Ollama's address, as an example of what to type, and another service's. */
 const LOCAL_EXAMPLE = "http://localhost:11434/v1";
+const SERVICE_EXAMPLE = "https://api.example.com/v1";
 /** The most a note holds; the core cuts a longer one short. */
 const NOTE = 200;
 
@@ -112,13 +114,18 @@ export function AssistantSettings({
   const reachedAs = status && [
     status.provider,
     status.localAddress ?? "",
+    ...(status.provider === "custom" ? [status.customAddress ?? ""] : []),
     status.account?.sub ?? "",
     status.provider === "openai" ? status.hasOpenaiKey : status.provider === "anthropic" ? status.hasAnthropicKey : false,
   ];
-  const listed = usePageData<Model[]>("assistantModels", reachedAs, status?.ready ? () => assistant.models() : null, [], { service: true });
-  const models = (status?.ready && listed.data) || [];
+  const connected = !!(status?.connected ?? status?.ready);
+  const listed = usePageData<Model[]>("assistantModels", reachedAs, connected ? () => assistant.models() : null, [], { service: true });
+  const models = (connected && listed.data) || [];
   const [key, setKey] = useState("");
   const [address, setAddress] = useState("");
+  // Another service's address as typed; until then, the one it had.
+  const [service, setService] = useState<string | null>(null);
+  const [named, setNamed] = useState("");
   const [busy, setBusy] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const fail = (e: unknown) => toast({ message: errorText(e), tone: "error" });
@@ -145,6 +152,8 @@ export function AssistantSettings({
       </section>
     );
   const local = status.provider === "local";
+  const custom = status.provider === "custom";
+  const serviceAddress = service ?? status.customAddress ?? "";
   const keyed = status.provider === "openai" || status.provider === "anthropic";
   const hasKey = status.provider === "openai" ? status.hasOpenaiKey : status.hasAnthropicKey;
   const config = JSON.stringify(status.mcp.config, null, 2);
@@ -162,7 +171,9 @@ export function AssistantSettings({
               <small>
                 {local
                   ? t("A model you run yourself, on this computer or your network. Nothing goes to an AI company.")
-                  : t("Your ChatGPT Plus or Pro plan, or your own API key, pays for the assistant.")}
+                  : custom
+                    ? t("Any AI service that works with OpenAI's API. Its company bills you, and your key is sent only to this address.")
+                    : t("Your ChatGPT Plus or Pro plan, or your own API key, pays for the assistant.")}
               </small>
             </span>
             <select
@@ -223,6 +234,65 @@ export function AssistantSettings({
                 </form>
               )}
             </div>
+          ) : custom ? (
+            connected ? (
+              <div className="setting-row">
+                <span>
+                  <strong>{t("API key")}</strong>
+                  <small>
+                    {t("Connected to {address}.", { address: status.customAddress ?? "" })}{" "}
+                    {status.storage ? t("Saved in {storage}.", { storage: status.storage }) : t("Saved until the app closes.")}
+                  </small>
+                </span>
+                <button className="secondary" disabled={!!busy} onClick={() => void run("forget", () => assistant.forgetKey("custom"))}>
+                  {t("Remove key")}
+                </button>
+              </div>
+            ) : (
+              <form
+                className="assistant-service"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void run("key", async () => {
+                    const next = await assistant.setKey("custom", key, { address: serviceAddress, model: named });
+                    setKey("");
+                    setNamed("");
+                    setService(null);
+                    return next;
+                  });
+                }}
+              >
+                <label className="setting-row">
+                  <span>
+                    <strong>{t("Service address")}</strong>
+                  </span>
+                  <input
+                    placeholder={SERVICE_EXAMPLE}
+                    value={serviceAddress}
+                    onChange={(e) => setService(e.target.value)}
+                    autoComplete="off"
+                    spellCheck={false}
+                    dir="ltr"
+                  />
+                </label>
+                <label className="setting-row">
+                  <span>
+                    <strong>{t("API key")}</strong>
+                  </span>
+                  <input type="password" value={key} onChange={(e) => setKey(e.target.value)} autoComplete="off" dir="ltr" />
+                </label>
+                <label className="setting-row">
+                  <span>
+                    <strong>{t("Model name (optional)")}</strong>
+                    <small>{t("Needed only if the service doesn't list its models.")}</small>
+                  </span>
+                  <input value={named} onChange={(e) => setNamed(e.target.value)} autoComplete="off" spellCheck={false} dir="ltr" />
+                </label>
+                <button className="primary" disabled={!serviceAddress.trim() || !key.trim() || !!busy}>
+                  <BusySpinner busy={busy === "key"} /> {t("Connect")}
+                </button>
+              </form>
+            )
           ) : !keyed ? (
             <div className="setting-row">
               <span>
@@ -310,19 +380,21 @@ export function AssistantSettings({
                   ? status.ready
                     ? t("The list comes from your server.")
                     : t("Connect to your server to choose.")
-                  : status.ready
-                    ? t("The list comes from your account.")
-                    : t("Sign in or add a key to choose.")}
+                  : custom
+                    ? t("Choose one that can use tools, with a context of at least 32K tokens.")
+                    : connected
+                      ? t("The list comes from your account.")
+                      : t("Sign in or add a key to choose.")}
               </small>
             </span>
             <select
               aria-label={t("Model")}
               value={status.model ?? ""}
-              disabled={!status.ready || !!busy}
+              disabled={!connected || !!busy}
               onChange={(e) => void run("model", () => assistant.settings({ model: e.target.value }))}
             >
-              <option value="">
-                {models[0] && status.provider !== "anthropic" ? t("Default ({model})", { model: models[0].name }) : t("Default")}
+              <option value="" disabled={custom}>
+                {custom ? t("Choose a model") : models[0] && status.provider !== "anthropic" ? t("Default ({model})", { model: models[0].name }) : t("Default")}
               </option>
               {models.map((m) => (
                 <option key={m.id} value={m.id}>

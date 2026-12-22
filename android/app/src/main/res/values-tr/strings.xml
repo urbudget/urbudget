@@ -4272,4 +4272,12 @@
         <item quantity="other">%1$s kategoriden %2$s tanesi değişiyor.</item>
     </plurals>
     <string name="report_age_change">Değişim %1$s</string>
+    <string name="assistant_choose_model">Model seçin</string>
+    <string name="assistant_choose_model_help">Araç kullanabilen ve en az 32K belirteç bağlamına sahip bir model seçin.</string>
+    <string name="assistant_custom_help">OpenAI API\'siyle çalışan herhangi bir yapay zeka hizmeti. Ücreti hizmetin şirketi alır ve anahtarınız yalnızca bu adrese gönderilir.</string>
+    <string name="assistant_model_name">Model adı (isteğe bağlı)</string>
+    <string name="assistant_model_name_help">Yalnızca hizmet modellerini listelemiyorsa gerekir.</string>
+    <string name="assistant_provider_custom">Başka bir yapay zeka hizmeti (OpenAI uyumlu)</string>
+    <string name="assistant_service_address">Hizmet adresi</string>
+    <string name="connected_to_address">%1$s adresine bağlandı.</string>
 </resources>

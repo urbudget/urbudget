@@ -4272,4 +4272,12 @@
         <item quantity="other">%2$s von %1$s Kategorien ändern sich.</item>
     </plurals>
     <string name="report_age_change">Veränderung %1$s</string>
+    <string name="assistant_choose_model">Modell wählen</string>
+    <string name="assistant_choose_model_help">Wähle eines mit Tool-Unterstützung und mindestens 32K Kontext-Tokens.</string>
+    <string name="assistant_custom_help">Jeder KI-Dienst, der mit der API von OpenAI funktioniert. Der Anbieter rechnet mit dir ab, und dein Schlüssel wird nur an diese Adresse gesendet.</string>
+    <string name="assistant_model_name">Modellname (optional)</string>
+    <string name="assistant_model_name_help">Nur nötig, wenn der Dienst seine Modelle nicht auflistet.</string>
+    <string name="assistant_provider_custom">Anderer KI-Dienst (OpenAI-kompatibel)</string>
+    <string name="assistant_service_address">Dienstadresse</string>
+    <string name="connected_to_address">Verbunden mit %1$s.</string>
 </resources>

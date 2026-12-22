@@ -674,6 +674,63 @@ it("connects a model the user runs themselves by its server's address", async ()
   expect(((await screen.findByLabelText("Server address")) as HTMLInputElement).value).toBe("http://localhost:11434/v1");
 });
 
+it("connects another AI service by its address and key, and asks which model to use", async () => {
+  const none: Status = { ...ready, provider: "custom", ready: false, connected: false, account: null, customAddress: "", customHost: "" };
+  const connected: Status = { ...none, connected: true, customAddress: "https://api.example.com/v1", customHost: "api.example.com" };
+  vi.mocked(assistant.status).mockResolvedValue(none);
+  vi.mocked(assistant.models).mockResolvedValue([
+    { id: "big", name: "big" },
+    { id: "small", name: "small" },
+  ]);
+  vi.mocked(assistant.setKey).mockResolvedValue(connected);
+  vi.mocked(assistant.settings).mockResolvedValue({ ...connected, ready: true, model: "small" });
+  vi.mocked(assistant.forgetKey).mockResolvedValue({ ...connected, connected: false });
+  render(
+    <ToastProvider>
+      <AssistantSettings />
+    </ToastProvider>,
+  );
+  const address = (await screen.findByLabelText("Service address", {}, { timeout: 5000 })) as HTMLInputElement;
+  const connect = screen.getByRole("button", { name: "Connect" }) as HTMLButtonElement;
+  fireEvent.change(address, { target: { value: "api.example.com" } });
+  expect(connect.disabled).toBe(true);
+  const key = screen.getByLabelText("API key") as HTMLInputElement;
+  expect(key.type).toBe("password");
+  fireEvent.change(key, { target: { value: "key-1" } });
+  // What was typed goes to the core as it is, the key with the address it's for.
+  fireEvent.click(connect);
+  await waitFor(() => expect(assistant.setKey).toHaveBeenCalledWith("custom", "key-1", { address: "api.example.com", model: "" }));
+  expect(await screen.findByText(/Connected to https:\/\/api\.example\.com\/v1\./)).toBeTruthy();
+  // No model is taken for the user: the list's first may cost more, or not be for conversations.
+  const model = screen.getByLabelText("Model") as HTMLSelectElement;
+  await screen.findByRole("option", { name: "small" });
+  expect(model.selectedOptions[0].textContent).toBe("Choose a model");
+  fireEvent.change(model, { target: { value: "small" } });
+  await waitFor(() => expect(assistant.settings).toHaveBeenCalledWith({ model: "small" }));
+  // The key gone, the address is still there to enter another.
+  fireEvent.click(screen.getByRole("button", { name: "Remove key" }));
+  await waitFor(() => expect(assistant.forgetKey).toHaveBeenCalledWith("custom"));
+  expect(((await screen.findByLabelText("Service address")) as HTMLInputElement).value).toBe("https://api.example.com/v1");
+  expect((screen.getByLabelText("API key") as HTMLInputElement).value).toBe("");
+});
+
+it("names another AI service in what gets sent, and says what it still needs", async () => {
+  vi.mocked(assistant.status).mockResolvedValue(ready);
+  panel();
+  const box = await messageBox();
+  const service: Status = { ...ready, provider: "custom", connected: true, account: null, customAddress: "https://api.example.com/v1", customHost: "api.example.com", noticeDue: true };
+  act(() => tell(service));
+  expect(screen.getByText("Using api.example.com")).toBeTruthy();
+  fireEvent.change(box, { target: { value: "Hi" } });
+  fireEvent.keyDown(box, { key: "Enter" });
+  expect(screen.getByRole("dialog", { name: "What gets sent" }).textContent).toContain("go to api.example.com. Its terms");
+  expect(assistant.send).not.toHaveBeenCalled();
+  act(() => tell({ ...service, ready: false, noticeDue: false }));
+  expect(await screen.findByText("Choose a model for api.example.com in Settings.")).toBeTruthy();
+  act(() => tell({ ...service, ready: false, connected: false, noticeDue: false }));
+  expect(await screen.findByText("The assistant is set to use another AI service. Add its address and API key in Settings.")).toBeTruthy();
+});
+
 it("shows the plan's notice first, and what gets sent once that is read", async () => {
   let now: Status = { ...ready, planNoticeSeen: false, noticeDue: true };
   vi.mocked(assistant.status).mockImplementation(async () => now);
