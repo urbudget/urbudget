@@ -28,6 +28,8 @@ class SyncV2RuntimeTest {
         val context = instrumentation.targetContext
         require(BuildConfig.DEBUG && context.packageName in setOf("app.urbudget.nativeapp", "app.urbudget.syncqa"))
         Os.setenv("URBUDGET_API", origin!!, true)
+        // Instrumentation starts before the activity installs its string resources.
+        Words.source = ResourceWords(context.resources)
         NativeServices.initialize(context)
         assertEquals(origin, (NativeServices.call("cloud_status") as JSONObject).getString("site"))
         /** The open budget renamed, as Settings › Budget saves it: one edit. Its reply has the new token. */
