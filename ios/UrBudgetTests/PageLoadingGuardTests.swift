@@ -17,6 +17,7 @@ final class PageLoadingGuardTests: XCTestCase {
     /// The places allowed a delay in milliseconds of their own, each with why. Loading states
     /// wait through `whenSlow` instead.
     private static let delays: [String: String] = [
+        "Screens/Budget/SetupWalkthrough.swift:SetupWalkthrough.answers": "Return's next field is brought to the middle once iOS has brought it in at the keyboard's edge.",
         "UI/Pickers.swift:PickedAfterSearch.body": "Waits out the search field's closing animation before going back.",
         "Core/HostEvents.swift:HostEvents.start": "How often the engine's events are asked for.",
         "Core/SyncCoordinator.swift:SyncCoordinator.syncNow": "The sync state's one 'syncing' flag, shared by every screen that shows it, lives in the coordinator, not a view.",

@@ -40,6 +40,69 @@ final class SyncKeyTests: XCTestCase {
         XCTAssertTrue(SyncBudgets.needing(coordinator.lastReport).isEmpty)
     }
 
+    /// Leaving the app during a pass keeps it running until that pass is over, and then sends what
+    /// was saved meanwhile. The grant used to be given back at once, with the pass half done.
+    @MainActor func testLeavingTheAppWaitsForThePassUnderWay() async {
+        for (saved, expected) in [(true, ["pass over", "sync"]), (false, ["pass over"])] {
+            let passes = SyncPasses()
+            var log: [String] = []
+            passes.begin()
+            let leaving = Task { @MainActor in
+                await passes.finish(pending: { saved }, sync: { log.append("sync") })
+                log.append("grant back")
+            }
+            for _ in 0..<20 { await Task.yield() }
+            XCTAssertEqual(log, [], "nothing ends while the pass runs")
+            log.append("pass over")
+            passes.end()
+            await leaving.value
+            XCTAssertEqual(log, expected + ["grant back"])
+        }
+        // With no pass under way, leaving makes one, as before.
+        var synced = 0
+        await SyncPasses().finish(pending: { false }, sync: { synced += 1 })
+        XCTAssertEqual(synced, 1)
+        // The OS took the grant back during the pass: nothing new starts.
+        let passes = SyncPasses()
+        passes.begin()
+        let ended = Task { @MainActor in await passes.finish(pending: { true }, sync: { synced += 1 }) }
+        for _ in 0..<20 { await Task.yield() }
+        ended.cancel()
+        passes.end()
+        await ended.value
+        XCTAssertEqual(synced, 1)
+    }
+
+    /// The coordinator's own flag follows its passes: `syncNow` while one runs starts no other.
+    @MainActor func testTheCoordinatorSaysItIsSyncingOnlyDuringAPass() async throws {
+        let store = BudgetStore()
+        let coordinator = SyncCoordinator()
+        coordinator.attach(store)
+        let answering = NativeCore.answering
+        defer { NativeCore.answering = answering }
+        let asked = expectation(description: "One pass reaches the engine")
+        let release = DispatchSemaphore(value: 0)
+        NativeCore.answering = { @Sendable method, _ in
+            switch method {
+            case "cloud_status": return ["email":"qa@example.test", "sync":["enabled":true, "protocol":2, "unlocked":true]]
+            case "library_snapshot": return ["entries":[]]
+            case "sync_now":
+                asked.fulfill()
+                release.wait()
+                return ["state":"ok", "budgets":[]]
+            default: return nil
+            }
+        }
+        let pass = Task { @MainActor in try await coordinator.syncNow() }
+        await fulfillment(of: [asked], timeout: 2)
+        XCTAssertTrue(coordinator.syncing)
+        try await coordinator.syncNow()
+        XCTAssertTrue(coordinator.syncing)
+        release.signal()
+        _ = try await pass.value
+        XCTAssertFalse(coordinator.syncing)
+    }
+
     /// An account still on protocol 1 syncs nothing (sync.rs `held_back`), but its passes still
     /// run (one after a move made on another device syncs): this one says to move, which the
     /// status line says and the move row offers.

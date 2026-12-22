@@ -297,7 +297,20 @@ struct RootView: View {
         following
         .sheet(isPresented: $showingLibrary) { NavigationStack { LibraryView() } }
         .sheet(isPresented: $showingSyncLink) { NavigationStack { AccountSyncView() } }
-        .sheet(isPresented: $welcomePreview) { WelcomeView() }
+        .sheet(isPresented: $welcomePreview, onDismiss: SetupSession.shared.begin) { WelcomeView() }
+        // The setup walkthrough, over the first screen and the budget it makes.
+        .fullScreenCover(item: Binding(get: { SetupSession.shared.request }, set: { SetupSession.shared.request = $0 })) { request in
+            SetupWalkthrough(request: request, store: store).scrollIndicators(.hidden)
+        }
+        #if DEBUG
+        // `-open setup` opens it: on the open budget at `-setupStep`, or on the draft with none.
+        .task(id: store.loading || store.busy) {
+            guard LaunchRoute.open == "setup", !store.loading, !store.busy,
+                  store.budget != nil || !ProcessInfo.processInfo.arguments.contains("-sample") else { return }
+            LaunchRoute.open = nil
+            SetupSession.shared.request = SetupSession.Request(step: store.budget == nil ? nil : max(1, UserDefaults.standard.integer(forKey: "setupStep")))
+        }
+        #endif
         // The quick action and the Add a transaction shortcut, once a budget is open.
         .onChange(of: AppActions.shared.pending, initial: true) { _, _ in takeAction() }
         .onChange(of: store.budget == nil) { _, _ in takeAction() }
@@ -1005,6 +1018,8 @@ struct BudgetActionsMenu: View {
     var category = ""
     /// Budget's weekly check-in, in its menu.
     var checkin: (() -> Void)?
+    /// The Budget calendar, in Budget's menu.
+    var calendar: (() -> Void)?
     /// The page whose help the menu offers, where the bar has no room for its own ? (Transactions).
     var help: String?
     @State private var page: Page?
@@ -1024,8 +1039,9 @@ struct BudgetActionsMenu: View {
                 .keyboardShortcut("z", modifiers: [.command, .shift])
                 .disabled(!store.redoAvailable || store.busy)
             Divider()
-            if let checkin {
-                Button(action: checkin) { Label("Weekly check-in", systemImage: "checklist") }
+            if checkin != nil || calendar != nil {
+                if let calendar { Button(action: calendar) { Label("Budget calendar", systemImage: "calendar") } }
+                if let checkin { Button(action: checkin) { Label("Weekly check-in", systemImage: "checklist") } }
                 Divider()
             }
             if help != nil {

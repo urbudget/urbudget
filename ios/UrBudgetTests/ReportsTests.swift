@@ -574,6 +574,7 @@ final class ReportsTests: XCTestCase {
         XCTAssertEqual(ReportTilesView.rows([1, 2, 3, 4, 5], columns: 2, lead: false), [[1, 2], [3, 4], [5]])
         XCTAssertEqual(ReportTilesView.rows([1, 2, 3, 4], columns: 2, lead: true), [[1, 2], [3, 4]])
         XCTAssertEqual(ReportTilesView.rows([1, 2, 3], columns: 1, lead: true), [[1], [2], [3]])
+        XCTAssertEqual(ReportTilesView.rows([1, 2, 3, 4, 5], columns: 3, lead: false), [[1, 2, 3], [4, 5]], "two left over share a row")
     }
 
     func testTheForecastListsTheBillsAndIncomeItPlansAndAddsWhatItAssumesToTheLine() {

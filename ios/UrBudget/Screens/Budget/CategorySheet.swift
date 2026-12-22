@@ -107,6 +107,8 @@ struct CategorySheet: View {
     }
 
     @State private var asking: AssistantRequest?
+    @State private var planning: PlannerRequest?
+    @Environment(\.inPlanner) private var inPlanner
     @State private var editingAssigned = false
     @State private var pad = PadState(nil)
     /// What the per-category Quick assign options would set Assigned to, kept per category and
@@ -169,6 +171,7 @@ struct CategorySheet: View {
                 }
             }
         }
+        .planner($planning)
         .environment(targetTour)
         .overlay { GuideFormTourLayer(tour: targetTour) }
         .onChange(of: route) { _, route in if !route.contains(.target) { targetTour.end() } }
@@ -490,6 +493,10 @@ struct CategorySheet: View {
                             Label(EffectiveTarget.linked(category: category, summary: total) ? "Edit plan"
                                   : target > 0 || category["goal"].isObject ? "Edit target" : "Create target", systemImage: "target")
                         }
+                    }
+                    // Its months ahead (Request 72), but not over the planner it was opened from.
+                    if !inPlanner, Plan.has(category) {
+                        Button { planning = PlannerRequest(category: categoryId, month: store.month) } label: { Label("Open its plan", systemImage: "calendar") }
                     }
                 }
                 // Covering is the Cover overspending button above, so the sum's own is left out.

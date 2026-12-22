@@ -88,15 +88,21 @@ enum Money {
                                    placement: style.symbol, symbol: currencySymbol(currency))
     }
 
+    /// `plain` without the currency, for a table with more columns of amounts than a phone has room for.
+    static func bare(_ amount: Int64, currency: String) -> String {
+        if AmountPrivacy.shared.hidden { return AmountPrivacy.mask }
+        let style = format
+        return CurrencyText.format(amount, currency: currency, decimal: style.decimal, group: style.group, placement: "none", symbol: "")
+    }
+
     /// A gain with its "+" ("+12.00"), as `format` writes everything else; the mask has no sign.
     static func plus(_ amount: Int64, currency: String) -> String {
         AmountPrivacy.shared.hidden ? AmountPrivacy.mask
             : amount > 0 ? AppLanguage.leftToRight("+" + plainExact(amount, currency: currency)) : exact(amount, currency: currency)
     }
 
-    /// Text typed in a field ("1,200.50", "-12", "7") in cents.
-    static func parse(_ text: String) throws -> Int64 {
-        let style = format
+    /// Text typed in a field ("1,200.50", "-12", "7") in cents, in the open budget's format or `style`.
+    static func parse(_ text: String, style: Format = format) throws -> Int64 {
         var normalized = text.trimmingCharacters(in: .whitespaces)
             // A figure copied from the app groups thousands with a no-break space (CurrencyText.space).
             .replacingOccurrences(of: CurrencyText.space, with: " ")

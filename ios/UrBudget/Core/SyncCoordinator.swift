@@ -13,7 +13,8 @@ import Network
 final class SyncCoordinator {
     /// The latest account and sync status (`cloud_status`), for badges and the sync screen.
     private(set) var status: JSON?
-    private(set) var syncing = false
+    private let passes = SyncPasses()
+    var syncing: Bool { passes.running }
     /// Set once a sync has lasted a moment, and cleared as it ends. Most passes are over in a
     /// fraction of a second, every thirty while the app is open: a status line or spinner that
     /// showed each of them would blink on its own every half minute.
@@ -172,7 +173,8 @@ final class SyncCoordinator {
         monitor = nil
     }
 
-    /// The OS may end this grant at any time. Pending native work survives the process.
+    /// Keeps the app running until the pass under way, and one more for what still waits, are
+    /// over. The OS may end this grant at any time. Pending native work survives the process.
     func enterBackground() {
         stop()
         SyncBackground.schedule(eligible: syncBackgroundEligible(status ?? [:]))
@@ -181,9 +183,15 @@ final class SyncCoordinator {
             self?.finishBackground()
         }
         background = Task { [weak self] in
-            await self?.syncAutomatically()
+            await self?.finishPasses()
+            // Ended early, by the OS: that gave the grant back, and there may be a new one by now.
+            guard !Task.isCancelled else { return }
             self?.finishBackground()
         }
+    }
+
+    private func finishPasses() async {
+        await passes.finish(pending: { pending }, sync: { await syncAutomatically() })
     }
 
     private func finishBackground() {
@@ -213,7 +221,7 @@ final class SyncCoordinator {
     @discardableResult
     func syncNow(automatic: Bool = false) async throws -> JSON {
         guard let store, !syncing else { return lastReport ?? [:] }
-        syncing = true
+        passes.begin()
         lastAttempt = Date()
         let shows = Task { [weak self] in
             guard (try? await Task.sleep(for: .milliseconds(600))) != nil, let self, self.syncing else { return }
@@ -221,8 +229,8 @@ final class SyncCoordinator {
         }
         defer {
             shows.cancel()
-            syncing = false
             showsSyncing = false
+            passes.end()
         }
         let report: JSON
         do { report = try await store.service("sync_now", ["automatic": .bool(automatic)]) }
@@ -235,6 +243,32 @@ final class SyncCoordinator {
     }
 }
 
+/// Whether a sync pass is running, and a way to wait for it: a pass asked for meanwhile doesn't
+/// start (`SyncCoordinator.syncNow`), so its caller learns nothing of when the running one is over.
+@MainActor @Observable
+final class SyncPasses {
+    private(set) var running = false
+    @ObservationIgnored private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    func begin() { running = true }
+
+    func end() {
+        running = false
+        let waited = waiting
+        waiting = []
+        waited.forEach { $0.resume() }
+    }
+
+    /// The last work before the app is suspended. With no pass running, one pass. Otherwise the
+    /// running pass to its end, then another only if something still waits to upload.
+    func finish(pending: () -> Bool, sync: () async -> Void) async {
+        if running {
+            while running { await withCheckedContinuation { waiting.append($0) } }
+            guard pending(), !Task.isCancelled else { return }
+        }
+        await sync()
+    }
+}
 
 /// Registered at launch, so a system wake can reconcile the account without a visible editor.
 @MainActor

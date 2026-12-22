@@ -160,7 +160,7 @@ struct GuideLearnView: View {
                 Image(systemName: "bell").foregroundStyle(Color.urAccent).frame(width: 28).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Weekly check-in reminder")
-                    Text(reminderWhen(time, calendar: calendar)).font(.footnote).foregroundStyle(Color.secondary)
+                    Text(GuideReminder.when(time, calendar: calendar)).font(.footnote).foregroundStyle(Color.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     if on, reminderPermission == .allowed, let next = reminderNext(time, calendar: calendar) {
                         Text(next).font(.footnote).foregroundStyle(Color.secondary)
@@ -203,15 +203,6 @@ struct GuideLearnView: View {
             guard phase == .active else { return }
             reminderPermission = await GuideReminder.permission()
         }
-    }
-
-    /// Under the reminder's switch: when it comes, the time as this phone writes it (12- or 24-hour).
-    private func reminderWhen(_ time: GuideReminder.Time, calendar: Calendar) -> String {
-        let day = calendar.standaloneWeekdaySymbols[GuideReminder.Time.apple(iso: time.weekday) - 1]
-        let clock = time.date(calendar).formatted(Date.FormatStyle(date: .omitted, time: .shortened, calendar: calendar).locale(.app))
-        // An iPad isn't a phone (A6-F56); the phone keeps its words.
-        return UIDevice.current.userInterfaceIdiom == .pad ? String(localized: "Weekly on \(day) at \(clock), on this device.")
-            : String(localized: "Weekly on \(day) at \(clock), on this phone.")
     }
 
     /// Once it's on and allowed, the next time it's planned for on this phone's clock.

@@ -241,16 +241,18 @@ enum Guide {
         return ["today": .string(today), "ticks": JSON(all)]
     }
 
-    /// The one guide card at the top of Budget: in practice, its task bar alone; otherwise a tip
-    /// that's due, or else the first month (its card or its summary) or the note to add an
-    /// account. Closing or acting on a tip brings the first month back.
-    enum BudgetCard: Equatable { case practice, tip, firstMonth, setup, none }
+    /// The one guide card at the top of Budget: in practice, its task bar alone; otherwise the
+    /// setup walkthrough's while it's unfinished (or just finished), then a tip that's due, or
+    /// else the first month (its card or its summary) or the note to add an account. Closing or
+    /// acting on a tip brings the first month back.
+    enum BudgetCard: Equatable { case practice, setup, tip, firstMonth, account, none }
 
-    static func budgetCard(practice: Bool, tip: Bool, firstMonth: Bool, setup: Bool) -> BudgetCard {
+    static func budgetCard(practice: Bool, setup: Bool, tip: Bool, firstMonth: Bool, noAccounts: Bool) -> BudgetCard {
         if practice { return .practice }
+        if setup { return .setup }
         if tip { return .tip }
         if firstMonth { return .firstMonth }
-        return setup ? .setup : .none
+        return noAccounts ? .account : .none
     }
 
     /// Whether a check-in step has just become done: open before, done now.

@@ -9,7 +9,10 @@ struct BudgetTemplate: Identifiable, Equatable {
     var description: String
     /// The groups and how many categories, or the description when there are none.
     var summary: String
-    var hasCategories: Bool
+    /// Its categories in order, each with its place ("<group>.<category>" from 0), which the setup
+    /// walkthrough's answers name them by.
+    var places: [SetupCategory] = []
+    var hasCategories: Bool { !places.isEmpty }
 
     /// The one a new budget starts on, the engine's first.
     static let defaultID = "everyday"
@@ -19,7 +22,11 @@ struct BudgetTemplate: Identifiable, Equatable {
         guard let reply = try? NativeCore.engine("budgetTemplates") else { return [] }
         return reply["templates"].array.map {
             BudgetTemplate(id: $0.text("id"), name: $0.text("name"), description: $0.text("description"),
-                           summary: $0.text("summary"), hasCategories: !$0["groups"].array.isEmpty)
+                           summary: $0.text("summary"), places: $0.rows("groups").enumerated().flatMap { g, group in
+                group["categories"].array.enumerated().map { c, name in
+                    SetupCategory(id: "\(g).\(c)", name: name.string, group: group.text("name"))
+                }
+            })
         }
     }
 }
@@ -157,7 +164,7 @@ struct SampleBanner: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.urAccent.opacity(0.08), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .task { library = (try? await store.listBudgets()) ?? [] }
-        .sheet(item: $exit) { WelcomeView(leaving: $0) }
+        .sheet(item: $exit, onDismiss: SetupSession.shared.begin) { WelcomeView(leaving: $0) }
     }
 
     /// Opens the budget to go back to and deletes the sample once it's closed; with none, starts one.

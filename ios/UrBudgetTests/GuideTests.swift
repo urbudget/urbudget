@@ -352,15 +352,17 @@ final class GuideTests: XCTestCase {
         XCTAssertNil(GuideExplanation(.null))
     }
 
-    /// One guide card at a time at the top of Budget: practice has its bar alone; otherwise a
-    /// tip that's due, then the first month, then the note to add an account.
+    /// One guide card at a time at the top of Budget: practice has its bar alone; otherwise what's
+    /// left of setting up, then a tip that's due, then the first month, then the note to add an account.
     func testBudgetShowsOneGuideCardAtATime() {
-        XCTAssertEqual(Guide.budgetCard(practice: true, tip: true, firstMonth: true, setup: false), .practice)
-        XCTAssertEqual(Guide.budgetCard(practice: false, tip: true, firstMonth: true, setup: false), .tip)
+        XCTAssertEqual(Guide.budgetCard(practice: true, setup: true, tip: true, firstMonth: true, noAccounts: false), .practice)
+        XCTAssertEqual(Guide.budgetCard(practice: false, setup: true, tip: true, firstMonth: true, noAccounts: true), .setup)
+        // Hidden or done: the tip that waited for it.
+        XCTAssertEqual(Guide.budgetCard(practice: false, setup: false, tip: true, firstMonth: true, noAccounts: false), .tip)
         // The tip closed or acted on: the first month comes back.
-        XCTAssertEqual(Guide.budgetCard(practice: false, tip: false, firstMonth: true, setup: true), .firstMonth)
-        XCTAssertEqual(Guide.budgetCard(practice: false, tip: false, firstMonth: false, setup: true), .setup)
-        XCTAssertEqual(Guide.budgetCard(practice: false, tip: false, firstMonth: false, setup: false), .none)
+        XCTAssertEqual(Guide.budgetCard(practice: false, setup: false, tip: false, firstMonth: true, noAccounts: true), .firstMonth)
+        XCTAssertEqual(Guide.budgetCard(practice: false, setup: false, tip: false, firstMonth: false, noAccounts: true), .account)
+        XCTAssertEqual(Guide.budgetCard(practice: false, setup: false, tip: false, firstMonth: false, noAccounts: false), .none)
     }
 
     /// Learn's tours: one per page that has one, in the tabs' order, each one the engine has stops for.

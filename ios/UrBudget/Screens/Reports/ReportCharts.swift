@@ -470,7 +470,7 @@ struct ReportColumnChart: View {
                 out.append(ReportLinePoint(id: out.count, key: before.key, value: before.value, series: "line-\(segment)", color: line.color, dashed: true,
                                            label: line.label, text: "", title: before.title, echo: true))
             }
-            out.append(ReportLinePoint(id: out.count, key: model.keys[index], value: value, series: "line-\(segment)", color: line.color, dashed: index == model.partial,
+            out.append(ReportLinePoint(id: out.count, key: model.keys[index], value: value, series: "line-\(segment)", color: line.color, dashed: line.dashed || index == model.partial,
                                        label: line.label, text: index < model.lineTexts.count ? model.lineTexts[index] ?? "" : "", title: model.titles[index]))
         }
         return out
@@ -1521,9 +1521,10 @@ struct ReportTilesView: View {
         }
     }
 
-    /// The tiles in rows of `columns`; an odd one out has a row of its own, first with `lead`.
+    /// The tiles in rows of `columns`; one left over has a row of its own, first with `lead`, and
+    /// two or more share the last.
     nonisolated static func rows<Tile>(_ tiles: [Tile], columns: Int, lead: Bool) -> [[Tile]] {
-        guard columns > 1, tiles.count % columns != 0 else {
+        guard columns > 1, tiles.count % columns == 1 else {
             return stride(from: 0, to: tiles.count, by: max(1, columns)).map { Array(tiles[$0..<min($0 + columns, tiles.count)]) }
         }
         let alone = lead ? 0 : tiles.count - 1

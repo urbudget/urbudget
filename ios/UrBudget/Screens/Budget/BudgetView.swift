@@ -149,6 +149,8 @@ struct BudgetView: View {
     /// and settles in.
     @State private var model = Loaded<BudgetModel>()
     @State private var launchEditor: TransactionEditorRequest?
+    /// The Budget calendar, or a category's plan, over the page.
+    @State private var planning: PlannerRequest?
     @State private var search = ""
     @State private var addShrink = AddButtonShrink()
     /// A phone's search field, opened from the Views menu.
@@ -183,6 +185,10 @@ struct BudgetView: View {
     /// The first month in numbers, once all of it is done: shown this once. Kept as the engine's
     /// phrase and written out as it's drawn, so its figures follow Hide amounts (AmountPrivacy).
     @State private var journeySummary: GuidePhrase?
+    /// What the budget still lacks of its setup; nil until it's been read.
+    @State private var setup: SetupStatus?
+    /// The budget it was read of: another one's says nothing about this one.
+    @State private var setupOf: String?
     @State private var journeyDone = false
     /// Counts the ticks recorded here ("That's all of them"), so the first month is read again.
     @State private var ticked = 0
@@ -306,6 +312,9 @@ struct BudgetView: View {
         .task(id: JourneyQuery(identity: store.identity, version: store.version, month: store.month, ticked: ticked)) {
             await loadJourney()
         }
+        .task(id: JourneyQuery(identity: store.identity, version: store.version, month: store.month, ticked: SetupMarks.shared.version)) {
+            await loadSetup()
+        }
         // The weekly check-in, asked for by its reminder or by Help.
         .onChange(of: AppActions.shared.checkin, initial: true) { _, request in
             guard request != nil else { return }
@@ -314,6 +323,7 @@ struct BudgetView: View {
         }
         .assistant($asking)
         .cover(item: $launchEditor) { TransactionEditor(request: $0) }
+        .planner($planning)
         .onAppear(perform: loadFolds)
         .background { subcategoryReads }
         .modifier(SubcategoryRenameAlert(renaming: $renamingSub))
@@ -330,6 +340,12 @@ struct BudgetView: View {
             switch LaunchRoute.open {
             case "unassigned": sheet = .unassigned
             case "transaction": launchEditor = TransactionEditorRequest()
+            case "planner": planning = PlannerRequest()
+            // The plan of a category whose target adds up, or `-plan <name>`'s.
+            case "plan":
+                let ordinary = store.budget?.rows("categories").filter(TargetChanges.ordinary) ?? []
+                let asked = UserDefaults.standard.string(forKey: "plan")
+                if let first = ordinary.first(where: { $0.text("name") == asked }) ?? ordinary.first { planning = PlannerRequest(category: first.text("id")) }
             case "category":
                 if let first = store.budget?.rows("categories").first { show(.category(first.text("id"), assign: false)) }
             // A category with a target that still needs money, and its pages.
@@ -390,7 +406,7 @@ struct BudgetView: View {
                     if !phone { ToolbarItem(placement: .trailingBar) { GuidePageHelpButton(page: "budget") } }
                     ToolbarItem(placement: .trailingBar) { AssistantBarButton(page: "budget") }
                     if phone { BarGap(placement: .trailingBar) }
-                    ToolbarItem(placement: .trailingBar) { BudgetActionsMenu(checkin: openCheckin) }
+                    ToolbarItem(placement: .trailingBar) { BudgetActionsMenu(checkin: openCheckin, calendar: { planning = PlannerRequest() }) }
                 }
                 .searchResults(.budget)
                 .navigationDestination(for: RegisterTarget.self) { TransactionsList(target: $0) }
@@ -548,6 +564,41 @@ struct BudgetView: View {
         if kept != journey { withAnimation(.snappy) { journey = kept } }
     }
 
+    /// Asks the engine what this budget still lacks of its setup. One this device has no mark for is
+    /// taken in while it isn't in use yet: made from a template or empty, come from another device,
+    /// or a start that was left. The figures are this month's, so on another month it waits.
+    private func loadSetup() async {
+        guard let key = store.budgetKey, !practice, store.month == Dates.currentMonth, let summary = store.summary else { return }
+        let mark = SetupMarks.shared.mark(key)
+        let reply = try? await store.query("setupStatus", SetupStatus.params(unassigned: summary.long("readyToAssign"), mark: mark))
+        guard !Task.isCancelled, key == store.budgetKey else { return }
+        let status = reply.map(SetupStatus.init) ?? SetupStatus(left: [], offered: false)
+        if mark == nil, status.takeIn { SetupMarks.shared.set(key, SetupMark()) }
+        if status != setup || key != setupOf {
+            withAnimation(.snappy) {
+                setup = status
+                setupOf = key
+            }
+        }
+    }
+
+    /// The setup card's close: hidden for good while there are steps left; the finished line, said once.
+    private func hideSetup() {
+        withAnimation(.snappy) {
+            SetupMarks.shared.update(store.budgetKey) { if $0.ready { $0.ready = false } else { $0.card = false } }
+        }
+    }
+
+    /// The finished line's button: the first thing to do for the way chosen on the last step.
+    private func keepUp(_ route: SetupRoute) {
+        hideSetup()
+        switch route {
+        case .type: launchEditor = TransactionEditorRequest()
+        case .file: sheet = .importFile
+        case .bank: AppActions.shared.destination = AppActions.Destination(page: "bankConnections")
+        }
+    }
+
     /// A milestone's button: its tick, or its flow.
     private func act(_ action: GuideTip.Action, on milestone: GuideMilestone) {
         if action.kind == "tick" {
@@ -668,12 +719,22 @@ struct BudgetView: View {
                 UnassignedBanner(amount: model.readyToAssign, currency: currency, empty: store.budget?.rows("accounts").isEmpty == true) { sheet = .unassigned }
                     .guideTarget(.unassigned)
                     .id(sample || practice ? "unassigned" : Self.top)
-                // One guide card at a time, on today's month only: a tip that's due, else the
-                // first month, else the note to add an account (the first month says that too).
-                let card = Guide.budgetCard(practice: practice, tip: tip != nil && store.month == current,
-                                            firstMonth: (journeySummary != nil || journey != nil) && store.month == current,
-                                            setup: store.budget?.rows("accounts").isEmpty == true)
-                if card == .tip, let tip {
+                // One guide card at a time, on today's month only: what's left of setting up, else
+                // a tip that's due, else the first month, else the note to add an account (the
+                // first month says that too). They wait for what's left of setting up to be read,
+                // so none shows for a moment ahead of it.
+                let today = store.month == current
+                let noAccounts = store.budget?.rows("accounts").isEmpty == true
+                let setup = setupOf == store.budgetKey ? self.setup : nil
+                let setupCard = today ? setup?.card(SetupMarks.shared.mark(store.budgetKey)) : nil
+                let card = Guide.budgetCard(practice: practice, setup: setupCard != nil, tip: tip != nil && today && setup != nil,
+                                            firstMonth: (journeySummary != nil || journey != nil) && today && setup != nil,
+                                            noAccounts: noAccounts && (!today || setup != nil))
+                if card == .setup, let setupCard {
+                    SetupCard(card: setupCard, noAccounts: noAccounts, proceed: { SetupSession.shared.request = SetupSession.Request(step: $0) },
+                              addAccount: { sheet = .addAccount(guided: false) }, keepUp: keepUp, hide: hideSetup)
+                        .transition(.opacity)
+                } else if card == .tip, let tip {
                     GuideTipCard(tip: tip, text: Guide.phrase(tip.text, amounts: tip.amounts, months: tip.months, shown: store.month,
                                                               money: { money($0, currency) }, monthName: Dates.monthName),
                                  act: { act($0, on: tip) }, hide: { act(nil, on: tip) })
@@ -688,7 +749,7 @@ struct BudgetView: View {
                     GuideJourneyCard(journey: journey, act: { act($1, on: $0) },
                                      checkin: Guide.offersCheckin(journey) ? openCheckin : nil, hide: hideJourney)
                         .transition(.opacity)
-                } else if card == .setup {
+                } else if card == .account {
                     Notice(text: String(localized: "Add the account your money is in. Its balance becomes money to assign."), tone: "info",
                            icon: "building.columns.fill", action: String(localized: "Add account")) { sheet = .addAccount(guided: false) }
                 }

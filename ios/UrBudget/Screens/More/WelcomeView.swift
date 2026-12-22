@@ -1,8 +1,10 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The first screen: create a budget, try the sample, or bring a backup from desktop or Android.
-/// The sample's banner opens it again, to leave the sample for a budget of your own.
+/// The first screen: one button into the setup walkthrough, in the money and date formats this
+/// device suggests, with quiet ways around it: the sample, or a budget you already have. No budget
+/// is made until the walkthrough is skipped or assigns the money. The sample's banner opens it
+/// again, to leave the sample for a budget of your own.
 struct WelcomeView: View {
     /// Set when leaving the sample budget (see `SampleBanner`).
     var leaving: SampleExit?
@@ -11,14 +13,14 @@ struct WelcomeView: View {
     var openLibrary: (() -> Void)?
     @Environment(BudgetStore.self) private var store
     @Environment(\.dismiss) private var dismiss
-    @State private var name = String(localized: "My budget")
-    @State private var currency = Locale.current.currency?.identifier ?? "SAR"
+    @Environment(\.isPresented) private var presented
+    /// Answers from an earlier sitting, offered again; else a new draft's guesses.
+    @State private var draft = SetupDraft.load() ?? SetupDraft()
+    @State private var kept = SetupDraft.load() != nil
+    @State private var formatting = false
     @State private var importing = false
     @State private var fileError: String?
-    @State private var template = BudgetTemplate.defaultID
-    @State private var decimal = StarterBudget.localFormats(currency: "SAR").number.decimal
-    @State private var dateFormat = StarterBudget.localFormats(currency: "SAR").date
-    /// How budgeting works, for anyone new to the method; its last button creates the budget.
+    /// How budgeting works, for anyone new to the method; its last button starts the walkthrough.
     @State private var learning = false
 
     init(leaving: SampleExit? = nil, openLibrary: (() -> Void)? = nil) {
@@ -37,76 +39,77 @@ struct WelcomeView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                             .accessibilityHidden(true)
                         Text("Make room for\nwhat matters.").font(.largeTitle.bold()).fixedSize(horizontal: false, vertical: true)
-                        Text("A plan for every part of your money. Your budget lives on this device, and your desktop backups work here too.")
-                            .foregroundStyle(Color.secondary)
+                        // The walkthrough teaches the method by doing it, so nothing explains it here.
+                        Text("Five short steps to a budget where all your money has a job. Skip any time.")
+                            .foregroundStyle(Color.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.vertical, 8)
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 8, leading: 4, bottom: 8, trailing: 4))
                 }
                 Section {
-                    TextField("Budget name", text: $name).wordsCapitalized()
-                    Picker("Currency", selection: $currency) {
-                        ForEach(currencyChoices(currency), id: \.self) { Text($0).tag($0) }
-                    }
-                    Picker("Decimal separator", selection: $decimal) {
-                        ForEach(LibraryNumberFormat.decimalChoices, id: \.id) { Text($0.label).tag($0.id) }
-                    }
-                    Picker("Date format", selection: $dateFormat) {
-                        ForEach(LibrarySettings.dateFormats, id: \.self) { Text(LibrarySettings.dateExample($0, day: Dates.today)).tag($0) }
-                    }
-                    TemplatePicker(selection: $template)
-                    // The one thing this screen is for, so it's the one filled button on it.
-                    Button(action: create) {
-                        SlowSpinner(busy: store.busy, tint: .white) { Text("Create my budget").fontWeight(.semibold) }
-                            .frame(maxWidth: .infinity, minHeight: 34)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .buttonBorderShape(.capsule)
-                    .listRowSeparator(.hidden)
-                    .disabled(!canCreate)
-                    // A quiet link under it: the method in a minute, for anyone new to it, before
-                    // starting. (The website's guide is in Settings' Help.)
-                    Button { learning = true } label: {
-                        HStack(spacing: 5) {
-                            Text("New to budgeting? See how it works").fontWeight(.medium)
-                            Text(verbatim: "·").foregroundStyle(Color.secondary)
-                            Text("1 min").foregroundStyle(Color.secondary)
+                    VStack(spacing: 14) {
+                        // The one thing this screen is for, so it's the one filled button on it.
+                        Button(action: start) {
+                            Text(kept ? "Continue setup" : "Create my budget").fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 34)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .buttonBorderShape(.capsule)
+                        .disabled(store.busy)
+                        // What it starts in, guessed from the device.
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 8) { guess; change }
+                            VStack(spacing: 4) { guess; change }
                         }
                         .font(.subheadline)
-                        .frame(maxWidth: .infinity)
+                        // The method in a minute, for anyone new to it, before starting. (The
+                        // website's guide is in Settings' Help.)
+                        Button { learning = true } label: {
+                            HStack(spacing: 5) {
+                                Text("New to budgeting? See how it works").fontWeight(.medium)
+                                Text(verbatim: "·").foregroundStyle(Color.secondary).accessibilityHidden(true)
+                                Text("1 min").foregroundStyle(Color.secondary)
+                            }
+                            .font(.subheadline)
+                        }
+                        .buttonStyle(.borderless)
                     }
-                    .buttonStyle(.borderless)
-                    .listRowSeparator(.hidden)
+                    .frame(maxWidth: .infinity)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 8, trailing: 4))
                 } footer: {
-                    // Whole sentences, so each is looked up in the app's language.
                     if leaving?.delete == true {
-                        Text("Next, add the accounts your money is in. You can change the formats in Settings. The sample budget is deleted once yours opens.")
-                    } else {
-                        Text("Next, add the accounts your money is in. You can change the formats in Settings.")
+                        Text("The sample budget is deleted once yours opens.")
                     }
                 }
-                Section {
-                    if leaving == nil {
-                        Button { store.createBudget(name: String(localized: "Sample budget"), currency: currency, sample: true) } label: {
+                if leaving == nil {
+                    Section {
+                        Button { store.createBudget(name: String(localized: "Sample budget"), currency: draft.format.currency, sample: true) } label: {
                             Label { rowText("Explore with sample money", "A filled-in budget to try things on") } icon: { Image(systemName: "sparkles") }
                         }
                     }
+                    .disabled(store.busy)
+                }
+                Section {
                     Button { importing = true } label: {
                         Label { rowText("Import UrBudget backup", "A JSON backup from UrBudget on another device") } icon: { Image(systemName: "square.and.arrow.down") }
                     }
                     NavigationLink { AccountSyncView() } label: {
                         Label { rowText("Sign in and sync", "Bring down a budget you sync from another device") } icon: { Image(systemName: "icloud.and.arrow.down") }
                     }
+                } header: {
+                    Text("I already have a budget")
                 }
                 .disabled(store.busy)
                 FormErrorView(message: fileError)
             }
+            .readableWidth(600)
+            .background(Color.groupedBackground.ignoresSafeArea())
             .sheet(isPresented: $learning) {
-                let currency = currency
-                let format = StarterBudget.localFormats(currency: currency).number.with(decimal: decimal)
-                GuideLesson(ending: .create, amount: { format.format($0, currency: currency) }) { if canCreate { create() } }
+                let format = draft.format
+                GuideLesson(ending: .create, amount: format.exact, finish: start)
             }
+            .sheet(isPresented: $formatting) { SetupFormatSheet(draft: $draft) }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.json, .plainText, .data]) { result in
                 // Leaving the sample, a backup is a budget of its own rather than the sample's replacement.
                 readBackup(result) { leaving == nil ? store.importBudget($0) : store.importAsNewBudget($0, then: leaveSample) }
@@ -135,22 +138,39 @@ struct WelcomeView: View {
                 }
             }
         }
+        // The walkthrough left at its first step: its answers are offered again.
+        .onChange(of: SetupSession.shared.request == nil) { _, closed in
+            guard closed, let saved = SetupDraft.load() else { return }
+            draft = saved
+            kept = true
+        }
     }
 
-    private var canCreate: Bool { !store.busy && !name.trimmingCharacters(in: .whitespaces).isEmpty }
-
-    /// A new budget in this device's formats, with the chosen template's categories; Budget then shows its first month.
-    private func create() {
-        let local = StarterBudget.localFormats(currency: currency)
-        let number = local.number.with(decimal: decimal)
-        let date = dateFormat
-        store.createBudget(name: name, currency: currency, template: template, adjust: { budget in
-            budget["numberFormat"] = number.json
-            budget["dateFormat"] = .string(date)
-        }, then: leaveSample)
+    /// "US Dollar · 12/22/2026"
+    private var guess: some View {
+        let format = draft.format
+        let currency = Locale.app.localizedString(forCurrencyCode: format.currency) ?? format.currency
+        return Text(verbatim: currency + " · " + AppLanguage.leftToRight(LibrarySettings.dateExample(format.date, day: Dates.today)))
+            .foregroundStyle(Color.secondary).multilineTextAlignment(.center)
+    }
+    private var change: some View {
+        // Its own key: the older "Change" is a report's difference, a noun in most languages.
+        Button(String(localized: "change.command", defaultValue: "Change", comment: "A button that changes what's beside it.")) { formatting = true }
+            .buttonStyle(.borderless).fontWeight(.medium)
+            .accessibilityLabel(Text("Name, currency & formats"))
     }
 
-    /// Once a budget of your own has opened in place of the sample: closes this, and deletes the sample if asked.
+    /// Opens the walkthrough on this device's draft, once whatever this screen is in has gone.
+    private func start() {
+        guard !store.busy else { return }
+        draft.save()
+        let request = SetupSession.Request(leaving: leaving)
+        guard presented else { SetupSession.shared.request = request; return }
+        SetupSession.shared.waiting = request
+        dismiss()
+    }
+
+    /// Once a backup has opened in place of the sample: closes this, and deletes the sample if asked.
     private func leaveSample() {
         guard let leaving else { return }
         dismiss()
@@ -175,6 +195,33 @@ struct WelcomeView: View {
 
     private func readBackup(_ result: Result<URL, Error>, _ use: (Data) -> Void) {
         attempt($fileError) { use(try readPickedFile(result)) }
+    }
+}
+
+/// What a new budget is called and how it writes money and dates, from the first screen's guess.
+private struct SetupFormatSheet: View {
+    @Binding var draft: SetupDraft
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            CompactForm {
+                TextField("Budget name", text: $draft.name).wordsCapitalized()
+                Picker("Currency", selection: Binding(get: { draft.format.currency }, set: { draft.format = draft.format.with(currency: $0) })) {
+                    ForEach(currencyChoices(draft.format.currency), id: \.self) { Text($0).tag($0) }
+                }
+                Picker("Decimal separator", selection: Binding(get: { draft.format.number.decimal }, set: { draft.format.number = draft.format.number.with(decimal: $0) })) {
+                    ForEach(LibraryNumberFormat.decimalChoices, id: \.id) { Text($0.label).tag($0.id) }
+                }
+                Picker("Date format", selection: $draft.format.date) {
+                    ForEach(LibrarySettings.dateFormats, id: \.self) { Text(LibrarySettings.dateExample($0, day: Dates.today)).tag($0) }
+                }
+            }
+            .navigationTitle("Name, currency & formats")
+            .inlineTitle()
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.fontWeight(.semibold) } }
+        }
+        .sheetDetents([.medium, .large])
     }
 }
 

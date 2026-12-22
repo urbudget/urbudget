@@ -334,6 +334,15 @@ enum GuideReminder {
         calendar.nextDate(after: now, matching: time.components, matchingPolicy: .nextTime, repeatedTimePolicy: .first, direction: .forward)
     }
 
+    /// Under the reminder's switch: when it comes, the time as this phone writes it (12- or 24-hour).
+    @MainActor static func when(_ time: Time = .load(), calendar: Calendar = .app) -> String {
+        let day = calendar.standaloneWeekdaySymbols[Time.apple(iso: time.weekday) - 1]
+        let clock = time.date(calendar).formatted(Date.FormatStyle(date: .omitted, time: .shortened, calendar: calendar).locale(.app))
+        // An iPad isn't a phone (A6-F56); the phone keeps its words.
+        return UIDevice.current.userInterfaceIdiom == .pad ? String(localized: "Weekly on \(day) at \(clock), on this device.")
+            : String(localized: "Weekly on \(day) at \(clock), on this phone.")
+    }
+
     /// Whether this phone lets UrBudget notify.
     enum Permission { case allowed, denied, notAsked }
 

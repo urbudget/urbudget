@@ -209,6 +209,8 @@ struct PlanChange: Equatable, Sendable {
 
 /// The plan `budget_plan` answers, with the steps that save the edits it was asked with.
 struct Plan: Sendable {
+    /// This answer, apart from any other: what's worked out from it is worked out again for another.
+    let stamp = UUID()
     var current: String
     var months: [PlanMonth]
     var expectedIncome: Int64?
@@ -296,9 +298,22 @@ struct Plan: Sendable {
         return TargetChanges.ordinary(category) ? nil : String(localized: "This category has no target. Give it one to plan its months.")
     }
 
-    /// The months from `from` through `to`.
+    /// How many months from `from` through `to`.
     static func months(_ from: String, _ to: String) -> Int {
         (Dates.year(to) - Dates.year(from)) * 12 + Dates.monthNumber(to) - Dates.monthNumber(from) + 1
+    }
+
+    /// The months from `from` through `to`, each.
+    static func each(_ from: String, _ to: String) -> [String] {
+        to < from ? [] : (0..<months(from, to)).map { Dates.addMonths(from, $0) }
+    }
+
+    /// The first month the budget has anything in: an assignment or a transaction.
+    static func start(_ budget: JSON, current: String) -> String {
+        var first = current
+        for assignment in budget.rows("assignments") { first = min(first, assignment.text("month")) }
+        for transaction in budget.rows("transactions") { first = min(first, String(transaction.text("date").prefix(7))) }
+        return Dates.isMonth(first) ? first : current
     }
 
     /// How far − and + move an amount: about a twentieth of it, as 1, 2 or 5 of a power of ten, and

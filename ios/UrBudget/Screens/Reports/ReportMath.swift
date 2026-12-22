@@ -246,13 +246,14 @@ enum ReportMath {
         return String(localized: "\(days) days", locale: .app)
     }
 
-    /// Axis label for an amount in cents: 0, 950, 1.5K, 12K, 1.2M.
-    static func compactMoney(_ cents: Double, decimal: String = Money.decimalMark()) -> String {
+    /// Axis label for an amount in cents: 0, 950, 1.5K, 12K, 1.2M. `extra` more decimals than
+    /// usual tell two figures apart (`compactApart`).
+    static func compactMoney(_ cents: Double, decimal: String = Money.decimalMark(), extra: Int = 0) -> String {
         if AmountPrivacy.shared.hidden { return AmountPrivacy.mask }
         let value = cents / 100 + 0.0
         let size = abs(value)
         func part(_ number: Double, _ digits: Int) -> String {
-            fixed(number, digits).replacingOccurrences(of: #"\.0+$"#, with: "", options: .regularExpression)
+            fixed(number, digits + extra).replacingOccurrences(of: #"\.0+$"#, with: "", options: .regularExpression)
                 .replacingOccurrences(of: ".", with: decimal)
         }
         if size >= 1e6 {
@@ -264,6 +265,16 @@ enum ReportMath {
             return String(localized: "\(thousands)K", comment: "An axis amount in thousands, as 1.5K")
         }
         return AppLanguage.leftToRight(part(value, 0))
+    }
+
+    /// `cents` as `compactMoney` writes it, with as many more decimals as it takes (up to two) to
+    /// differ from `was`: a target changed by 200.00 reads 21.8K beside 22K, not 22K twice.
+    static func compactApart(_ cents: Double, was: Double) -> String {
+        for extra in 0...2 {
+            let text = compactMoney(cents, extra: extra)
+            if text != compactMoney(was, extra: extra) { return text }
+        }
+        return compactMoney(cents)
     }
 
     // MARK: Scales
@@ -997,7 +1008,7 @@ enum ReportMath {
             if series.count > 1 && !grouped && (overlay == nil || abs((overlay ?? 0) - total) >= 0.005) {
                 rows.append(ReportReadout(label: String(localized: "Total"), value: format(total), color: nil))
             }
-            if let overlay, let line { rows.append(ReportReadout(label: line.label, value: format(overlay), color: line.color, line: true)) }
+            if let overlay, let line { rows.append(ReportReadout(label: line.label, value: format(overlay), color: line.color, line: true, dashed: line.dashed)) }
             return rows
         }
         let texts = series.map { s in keys.indices.map { format(at(s, $0)) } }
@@ -1755,6 +1766,7 @@ struct ReportLineOverlay: Hashable, Sendable {
     var label: String
     var color: Int
     var values: [Double?]
+    var dashed = false
 }
 
 struct ReportColumnModel: Hashable, Sendable {

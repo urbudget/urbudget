@@ -465,6 +465,8 @@ struct LibraryView: View {
                 let (id, _) = try await repository.saving("fresh_start", params)
                 return ((), try await repository.open(id: id.string))
             }
+            // Set up already, in the budget it came from.
+            SetupMarks.shared.set(store.budgetKey, SetupMark(card: false))
         }
     }
 

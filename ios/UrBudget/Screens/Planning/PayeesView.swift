@@ -296,55 +296,57 @@ private struct PayeeEditor: View {
     var body: some View {
         let currency = store.currency
         NavigationStack(path: $route) {
-            CompactForm {
-                if let original {
-                    Section {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(original).font(.title2.bold())
-                            Text(amounts: usageLine(currency))
-                                .font(.subheadline).foregroundStyle(Color.secondary).monospacedDigit()
-                        }
-                        .listRowBackground(Color.clear)
-                        .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4))
-                        .accessibilityElement(children: .combine)
-                    }
-                }
-                Section {
-                    TextField(original == nil ? "Payee name" : "Name", text: $name).wordsCapitalized()
-                } footer: {
-                    if merging {
-                        mergeNote.foregroundStyle(Color.urWarning)
-                    } else if original != nil {
-                        Text("Renaming or merging updates saved transactions, split payees, schedules and import rules.")
-                    }
-                }
-                Section {
-                    NavigationLink(value: PayeeRoute.category) {
-                        PlanningPickerRow(icon: "tag", label: String(localized: "Default category"), value: planningCategoryName(store.budget, category),
-                                          placeholder: placeholder)
-                    }
-                    ChildChoice(budget: store.budget, category: category, child: $child, label: String(localized: "Default subcategory"))
-                    if !category.isEmpty {
-                        Button { category = "" } label: { Label("Clear default category", systemImage: "xmark.circle") }
-                    }
-                } footer: {
-                    Text("Filled in when you enter a transaction for this payee. Without one, the category you used last time is suggested.")
-                }
-                if let original { PayeeBankNames(payee: original, seen: seen) }
-                if original != nil && names.count > 1 {
-                    Section {
-                        NavigationLink(value: PayeeRoute.merge) { Label("Merge into another payee", systemImage: "arrow.triangle.merge") }
-                    }
-                }
-                if let detail, !detail.recent.isEmpty {
-                    Section("Recent transactions") {
-                        ForEach(detail.recent) { line in
-                            Button { editing = TransactionEditorRequest(transaction: line.transaction, account: line.accountId) } label: { recentRow(line, currency) }
-                                .accessibilityHint("Opens the transaction")
+            ScrollViewReader { proxy in
+                CompactForm {
+                    if let original {
+                        Section {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(original).font(.title2.bold())
+                                Text(amounts: usageLine(currency))
+                                    .font(.subheadline).foregroundStyle(Color.secondary).monospacedDigit()
+                            }
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4))
+                            .accessibilityElement(children: .combine)
                         }
                     }
+                    Section {
+                        TextField(original == nil ? "Payee name" : "Name", text: $name).wordsCapitalized()
+                    } footer: {
+                        if merging {
+                            mergeNote.foregroundStyle(Color.urWarning)
+                        } else if original != nil {
+                            Text("Renaming or merging updates saved transactions, split payees, schedules and import rules.")
+                        }
+                    }
+                    Section {
+                        NavigationLink(value: PayeeRoute.category) {
+                            PlanningPickerRow(icon: "tag", label: String(localized: "Default category"), value: planningCategoryName(store.budget, category),
+                                              placeholder: placeholder)
+                        }
+                        ChildChoice(budget: store.budget, category: category, child: $child, label: String(localized: "Default subcategory"))
+                        if !category.isEmpty {
+                            Button { category = "" } label: { Label("Clear default category", systemImage: "xmark.circle") }
+                        }
+                    } footer: {
+                        Text("Filled in when you enter a transaction for this payee. Without one, the category you used last time is suggested.")
+                    }
+                    if let original { PayeeBankNames(payee: original, seen: seen) { proxy.scrollTo($0, anchor: .center) } }
+                    if original != nil && names.count > 1 {
+                        Section {
+                            NavigationLink(value: PayeeRoute.merge) { Label("Merge into another payee", systemImage: "arrow.triangle.merge") }
+                        }
+                    }
+                    if let detail, !detail.recent.isEmpty {
+                        Section("Recent transactions") {
+                            ForEach(detail.recent) { line in
+                                Button { editing = TransactionEditorRequest(transaction: line.transaction, account: line.accountId) } label: { recentRow(line, currency) }
+                                    .accessibilityHint("Opens the transaction")
+                            }
+                        }
+                    }
+                    if let error { FormErrorView(message: error) }
                 }
-                if let error { FormErrorView(message: error) }
             }
             .navigationTitle(original == nil ? "Add payee" : "Payee")
             .inlineTitle()
@@ -488,7 +490,10 @@ private struct PayeeBankNames: View {
     /// five (the engine's `payeeRuleSuggestion`). The payee's editor reads it with its other
     /// figures, so typing a bank name here doesn't read it again.
     var seen: [BankNames.Seen]
+    /// Brings a row of the form into view, by its id.
+    var scroll: (String) -> Void
     @State private var text = ""
+    @FocusState private var typing: Bool
     @State private var error: String?
     @State private var pending: PayeeRulePreview.Result?
 
@@ -515,11 +520,15 @@ private struct PayeeBankNames: View {
                     .autocorrectionDisabled()
                     .plainTextEntry()
                     .submitLabel(.done)
+                    .focused($typing)
                     .onSubmit { add(text) }
                 Button("Add") { add(text) }
                     .buttonStyle(.borderless)
                     .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
             }
+            .id("payee:bankName")
+            // The name just added is a row above the field: it would push it behind the keyboard.
+            .onChange(of: rules.count) { old, new in if typing, new > old { withAnimation { scroll("payee:bankName") } } }
             if let error { FormErrorView(message: error) }
             ForEach(offered, id: \.self) { item in
                 Button { add(item.match) } label: {

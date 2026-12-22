@@ -294,9 +294,12 @@ struct AmountField: View {
                 Spacer(minLength: 0)
                 // Room for the amount, at least a few digits' worth; the label keeps the rest of the row.
                 // Hidden amounts (AmountPrivacy): a figure it opens with shows as the mask until tapped.
-                TextField(title, text: $text, prompt: Text(prompt ?? Money.editable(0)))
+                TextField(title, text: $text, prompt: Self.hint(prompt ?? Money.editable(0)))
+                    // A field with a hint of its own is read as the hint alone.
+                    .accessibilityLabel(Text(verbatim: title))
                     .decimalKeyboard().monospacedDigit().multilineTextAlignment(Self.endAlignment)
                     .privateAmount(text, title: title, alignment: Self.edge(Self.endAlignment))
+                    .amountHint(prompt ?? Money.editable(0), over: text)
                     .amountDirection()
                     .frame(minWidth: 96, maxWidth: 150)
             }
@@ -309,11 +312,14 @@ struct AmountField: View {
         }
     }
 
-    private static func edge(_ alignment: TextAlignment) -> Alignment { alignment == .leading ? .leading : .trailing }
+    /// The empty field's hint; in Arabic it's `amountHint`'s to draw.
+    static func hint(_ amount: String) -> Text { Text(verbatim: AppLanguage.isRightToLeft ? "" : amount) }
+
+    static func edge(_ alignment: TextAlignment) -> Alignment { alignment == .leading ? .leading : .trailing }
 
     // A typed amount reads left to right in every language ("-12.50", never "12.50-"), so in Arabic
     // the field is laid out left to right and its alignment swapped to stay at the row's end or start.
-    private static var endAlignment: TextAlignment { AppLanguage.isRightToLeft ? .leading : .trailing }
+    static var endAlignment: TextAlignment { AppLanguage.isRightToLeft ? .leading : .trailing }
     private static var startAlignment: TextAlignment { AppLanguage.isRightToLeft ? .trailing : .leading }
 }
 
@@ -339,6 +345,16 @@ extension TextFieldStyle where Self == FilledFieldStyle {
 extension View {
     /// Amounts and sums are typed left to right, also in right-to-left languages.
     func amountDirection() -> some View { environment(\.layoutDirection, .leftToRight) }
+
+    /// An empty amount field's hint in Arabic, where the amount will be: iOS puts a field's own
+    /// prompt at the language's side whatever the field's alignment, in the middle of the row.
+    func amountHint(_ hint: String, over text: String) -> some View {
+        overlay(alignment: .leading) {
+            if AppLanguage.isRightToLeft, text.isEmpty {
+                Text(verbatim: hint).monospacedDigit().foregroundStyle(Color(.placeholderText)).allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
+    }
 }
 
 /// A month as a form row (Request 65): written as the budget writes dates (`Money.month`:
