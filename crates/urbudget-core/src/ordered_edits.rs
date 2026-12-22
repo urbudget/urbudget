@@ -96,7 +96,8 @@ fn action_change(k: &str, old: Option<&Value>, new: Option<&Value>) -> Write {
         }
         return result;
     }
-    if matches!(k, "bankImportMatches" | "bankImportRows") && old.is_none() {
+    // A month a key: the first one written doesn't replace another device's first.
+    if matches!(k, "bankImportMatches" | "bankImportRows" | crate::snooze::KEY) && old.is_none() {
         if let Some(Value::Object(map)) = new {
             return Write::Object(writes(&Map::new(), map));
         }

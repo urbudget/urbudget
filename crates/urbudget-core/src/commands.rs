@@ -712,7 +712,7 @@ impl Step {
                 Writer::Workflow => match p["action"]["type"].as_str() {
                     Some(
                         "assignAmount" | "moveMoney" | "autoAssign" | "setTarget" | "removeTarget"
-                        | "setTargetChange" | "removeTargetChange",
+                        | "setTargetChange" | "removeTargetChange" | "snoozeTarget",
                     ) => Some(vec![]),
                     Some("bulk") if p["action"]["operation"] == "status" => {
                         Some(required(&p["action"], "ids")?)

@@ -492,6 +492,15 @@ fn calculate_range_at(b: &Budget, month: &str, as_of: &str, day: Option<&str>, r
                     Some(loan) => loan.snoozed(),
                     None => cat.target > 0 && crate::targets::snoozed_in(cat, &m),
                 };
+                // This month or a later one, for a target of its own that has started, or a loan
+                // plan's optional extra: what the row's Snooze button does (snooze.rs).
+                let snooze = if m.as_str() < as_of || payment_account[c].is_some() { None } else {
+                    let (on, can) = match &linked {
+                        Some(loan) => (loan.effective.snoozed, loan.effective.unscheduled_extra > 0),
+                        None => (snoozed, cat.target > 0 && crate::ahead::asks_in(cat, &m)),
+                    };
+                    if on { Some(crate::snooze::Snooze::On) } else { can.then_some(crate::snooze::Snooze::Can) }
+                };
                 let linked_goal = linked.is_some() || crate::funding::linked_loans(cat).is_some()
                     || crate::funding::linked_loans(&b.categories[c]).is_some();
                 let available_indicator = if available < 0 {
@@ -543,6 +552,7 @@ fn calculate_range_at(b: &Budget, month: &str, as_of: &str, day: Option<&str>, r
                         (target_funding_required - target_funding_funded.max(0)).max(0)
                     } else { 0 },
                     snoozed,
+                    snooze,
                     has_target: cat.target > 0 || linked_goal,
                     move_count: 0,
                     moved: false,
@@ -555,10 +565,7 @@ fn calculate_range_at(b: &Budget, month: &str, as_of: &str, day: Option<&str>, r
                 // the original goal. Reuse the same history and as-of date.
                 let unsnoozed;
                 let protection = if snoozed && row.effective_target.is_none() {
-                    let mut active = cat.clone();
-                    if let Some(g) = active.extra.get_mut("goal").and_then(serde_json::Value::as_object_mut) {
-                        g.remove("goal_snoozed_at");
-                    }
+                    let active = crate::snooze::awake(cat, &m);
                     unsnoozed = crate::targets::funding_with_available(&active, target_change, &m, assigned[c],
                         crate::targets::target_balance(cat, available, earlier_scheduled), carry[c],
                         previous_available, &assignment_index, as_of);

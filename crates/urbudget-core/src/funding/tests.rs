@@ -934,3 +934,23 @@ fn invalid_source_is_an_unavailable_plan_not_a_membership_change() {
     assert_eq!(effective(&r).review, Some(Review::Unavailable));
     assert!(!effective(&r).active);
 }
+
+/// The plan's optional extra is what a loan's category snoozes, this month or a later one: the row
+/// offers it while there is one, and the minimum is asked for all the same.
+#[test]
+fn a_plans_extra_is_snoozed_for_a_month() {
+    use crate::snooze::Snooze;
+    let b = budget("2027-01");
+    let snooze = |b: &Budget, month: &str, on: bool| crate::workflows::apply(b.clone(),
+        &json!({"type": "snoozeTarget", "categoryId": "auto", "month": month, "snoozed": on})).unwrap();
+    for month in ["2027-01", "2027-02"] {
+        let before = row(&b, month, "2027-01", None);
+        let extra = effective(&before).unscheduled_extra;
+        assert!(extra > 0 && before.snooze == Some(Snooze::Can), "{month}: {extra}");
+        let on = snooze(&b, month, true);
+        let after = row(&on, month, "2027-01", None);
+        assert_eq!((after.snooze, effective(&after).snoozed, before.needed - after.needed), (Some(Snooze::On), true, extra), "{month}");
+        assert!(after.needed > 0, "{month}: the minimum");
+        assert_eq!(row(&snooze(&on, month, false), month, "2027-01", None).needed, before.needed, "{month}");
+    }
+}

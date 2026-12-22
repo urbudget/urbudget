@@ -57,6 +57,7 @@ pub mod search;
 pub mod setup;
 pub mod sms_import;
 pub mod sms_templates;
+pub mod snooze;
 pub mod split_identity;
 pub mod spending;
 pub mod store;

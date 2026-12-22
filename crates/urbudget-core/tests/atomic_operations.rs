@@ -1362,6 +1362,29 @@ fn a_changed_parent_cannot_freeze_private_evidence_from_a_different_execution() 
     assert_eq!(store.pending_upload().unwrap().unwrap().digest, "immutable");
 }
 
+/// Two devices snooze different months of one target, and a third its amount: every one stays.
+#[test]
+fn snoozes_of_different_months_merge() {
+    let (_dir, mut store, binding) = fixture();
+    let flow = |month: &str, snoozed: bool| {
+        json!([{"method":"workflow","params":{"action":
+            {"type":"snoozeTarget","categoryId":"food","month":month,"snoozed":snoozed}}}])
+    };
+    commit(&mut store, json!([{"method":"workflow","params":{"action":
+        {"type":"setTarget","categoryId":"food","target":500}}}]));
+    commit(&mut store, flow("2098-09", true));
+    commit(&mut store, flow("2098-10", true));
+    commit(&mut store, flow("2098-10", false));
+    let mine = store.ordered_publication().unwrap();
+    let mut parent = binding.base;
+    let food = parent.categories.iter_mut().find(|c| c.id == "food").unwrap();
+    food.target = 900;
+    food.extra.insert("targetSnoozes".into(), json!({"2098-11": true}));
+    let (merged, _, _) = Store::resolve_page(&parent, mine, &Default::default()).unwrap();
+    let food = merged.categories.iter().find(|c| c.id == "food").unwrap();
+    assert_eq!(food.extra["targetSnoozes"], json!({"2098-09": true, "2098-11": true}));
+}
+
 #[test]
 fn equal_controls_and_absent_dated_removals_own_only_their_named_targets() {
     let (_dir, mut store, binding) = fixture();
