@@ -13,6 +13,8 @@
 /// reach people through the account, sync and billing services (`i18n::translate`). Keep each
 /// English text exactly as the server writes it; a test checks they're still there.
 pub(super) const SERVER: &[(&str, &str)] = &[
+    ("Your synced budgets would pass the 1 GB limit.", "ستتجاوز ميزانياتك المتزامنة حد 1 غيغابايت."),
+    ("Sync needs an active subscription. Open Account & sync settings to continue.", "تحتاج المزامنة إلى اشتراك نشط. افتح إعدادات الحساب والمزامنة للمتابعة."),
     // Signing in
     ("Sign in to continue.", "سجّل الدخول للمتابعة."),
     ("Enter a valid email address.", "أدخل بريدًا إلكترونيًا صالحًا."),
@@ -58,6 +60,26 @@ pub(super) const SERVER: &[(&str, &str)] = &[
 pub(super) const MESSAGES: &[(&str, &str)] = &[
     ("Your change to “{name}” couldn't be combined with a change from another device, so it wasn't kept. Check it, and make the change again if you still need it.", "تعذّر دمج تغييرك في “{name}” مع تغيير من جهاز آخر، لذلك لم يُحفظ. راجعه، وأعد التغيير إن كنت لا تزال بحاجة إليه."),
     ("One of your changes couldn't be combined with a change from another device, so it wasn't kept. Check what you changed last in this budget.", "تعذّر دمج أحد تغييراتك مع تغيير من جهاز آخر، لذلك لم يُحفظ. راجع آخر ما غيّرته في هذه الميزانية."),
+    ("Update UrBudget to open this budget.", "حدّث UrBudget لفتح هذه الميزانية."),
+    ("You're offline. Your changes are saved on this device and will sync when you're back online.", "أنت غير متصل بالإنترنت. تغييراتك محفوظة على هذا الجهاز وستُزامَن عند عودة الاتصال."),
+    ("Sync is busy right now. Your changes are saved on this device and will sync soon.", "المزامنة مشغولة الآن. تغييراتك محفوظة على هذا الجهاز وستُزامَن قريبًا."),
+    ("This budget is too large to sync. The limit is 50 MB. Your changes are saved on this device.", "هذه الميزانية أكبر من أن تُزامَن. الحد هو 50 ميغابايت. تغييراتك محفوظة على هذا الجهاز."),
+    ("This budget was changed or reset in your account. This device's copy is kept: recover it from the budget library if it has anything you need.", "تغيّرت هذه الميزانية أو أُعيد تعيينها في حسابك. نسخة هذا الجهاز محفوظة: استعدها من مكتبة الميزانيات إن كان فيها ما تحتاج إليه."),
+    ("Sync couldn't finish. Your changes are saved on this device. Try again in a moment.", "تعذّر إكمال المزامنة. تغييراتك محفوظة على هذا الجهاز. حاول مرة أخرى بعد قليل."),
+    ("Your changes are saved on this device. Renew Sync to upload them.", "تغييراتك محفوظة على هذا الجهاز. جدّد اشتراك المزامنة لرفعها."),
+    ("Sync is still checking an earlier upload. Your changes are saved on this device.", "لا تزال المزامنة تتحقق من عملية رفع سابقة. تغييراتك محفوظة على هذا الجهاز."),
+    ("Removed from this account. What was saved on this device is kept.", "أُزيلت من هذا الحساب. ما كان محفوظًا على هذا الجهاز باقٍ."),
+    ("This budget's file is missing from this device. Download its copy from your account.", "ملف هذه الميزانية غير موجود على هذا الجهاز. نزّل نسختها من حسابك."),
+    ("Save or discard what you're editing in this budget, so changes from your other devices can come in.", "احفظ ما تعدّله في هذه الميزانية أو تجاهله، لتصل التغييرات من أجهزتك الأخرى."),
+    ("This budget belongs to another account.", "هذه الميزانية تابعة لحساب آخر."),
+    ("Sign in to the account that owns this budget.", "سجّل الدخول إلى الحساب الذي يملك هذه الميزانية."),
+    ("Unlock sync on this device first.", "افتح قفل المزامنة على هذا الجهاز أولًا."),
+    ("This device can't keep the sync key safely, so sync can't be set up or reset here.", "لا يستطيع هذا الجهاز حفظ مفتاح المزامنة بأمان، لذلك لا يمكن إعداد المزامنة أو إعادة تعيينها هنا."),
+    ("Restore this budget or recover it as a copy before opening it.", "استعد هذه الميزانية أو استعدها كنسخة قبل فتحها."),
+    ("This budget isn't ready to open yet. Sync, then try again.", "هذه الميزانية غير جاهزة للفتح بعد. زامِن ثم حاول مرة أخرى."),
+    ("Download this budget before opening it.", "نزّل هذه الميزانية قبل فتحها."),
+    ("Sync this budget and finish what you're editing in it before removing its download.", "زامِن هذه الميزانية وأكمل ما تعدّله فيها قبل إزالة التنزيل."),
+    ("This budget was removed from its account. Recover it as a copy to edit it.", "أُزيلت هذه الميزانية من حسابها. استعدها كنسخة لتعديلها."),
     ("Reimbursed", "مُسترَد"),
     ("Reimbursement", "استرداد"),
     ("{amount} reimbursed", "استُرد {amount}"),
@@ -367,7 +389,6 @@ pub(super) const MESSAGES: &[(&str, &str)] = &[
     ("The sync backup was removed by retention. Keep all backups or check the device date before continuing.",
      "حُذفت نسخة المزامنة الاحتياطية وفق إعداد الاحتفاظ. اختر الاحتفاظ بكل النسخ الاحتياطية أو تحقّق من تاريخ الجهاز قبل المتابعة."),
     ("Could not reserve a unique backup filename. Try again.", "تعذّر تخصيص اسم فريد لملف النسخة الاحتياطية. حاول مرة أخرى."),
-    ("This database was created by a newer UrBudget version.", "أُنشئت قاعدة البيانات هذه بإصدار أحدث من UrBudget."),
     ("Invalid backup retention setting.", "إعداد الاحتفاظ بالنسخ الاحتياطية غير صالح."),
     ("Choose all backups, or the newest 5, 10 or 30.", "اختر الاحتفاظ بكل النسخ الاحتياطية، أو بأحدث 5 أو 10 أو 30 منها."),
     ("CONFLICT: The source budget changed. Fetch it and try the fresh start again.",

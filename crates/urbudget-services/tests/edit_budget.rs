@@ -574,7 +574,7 @@ fn blocked_budget_refused_with_draft_unchanged() {
     runtime.db.store().unwrap().set_sync_blocked(true).unwrap();
     let before = state(&runtime);
     let refused = edit(&runtime, json!([status_step("t-plain", "uncleared")])).unwrap_err();
-    assert_eq!(refused, "This budget was removed from its account. Recover your changes as a copy before editing.");
+    assert_eq!(refused, "This budget was removed from its account. Recover it as a copy to edit it.");
     assert_eq!(state(&runtime), before);
 }
 

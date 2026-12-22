@@ -448,6 +448,12 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
             &required::<String>(p, "today")?,
             &optional::<Vec<String>>(p, "seen")?.unwrap_or_default(),
         )?),
+        // The setup walkthrough on a budget that exists: the steps left, what its steps show, what
+        // giving the money jobs would do, and a step's answers as edits (setup/open.rs).
+        "setupStatus" => encode(crate::setup::open::status(budget, serde_json::from_value(p.clone()).map_err(|error| format!("Invalid setup request: {error}"))?)),
+        "setupPage" => encode(crate::setup::open::page(budget)?),
+        "setupPlan" => encode(crate::setup::open::plan(budget, &required::<String>(p, "month")?)?),
+        "setupEdits" => encode(crate::setup::open::edits(budget, &required(p, "answers")?)?),
         // How a number on Budget adds up: Unassigned, or a category's Available (guide/explain.rs).
         // `month` is the one shown, seen on `today` (or `asOfDate`, or a `context`); without a day,
         // the device's local day.

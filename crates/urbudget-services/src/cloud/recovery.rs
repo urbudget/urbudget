@@ -17,7 +17,8 @@
 //!   sees a code. What the key was first made from still works; only a reset retires it.
 //!
 //! See docs/plans/2026-11-24-sync-device-approval.md.
-use super::{codes, crypto, pairing, v2, Cloud};
+use super::told::{offline, told};
+use super::{codes, crypto, v2, Cloud};
 use crate::{t, Library};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as BASE64, Engine as _};
 use reqwest::Method;
@@ -153,7 +154,7 @@ pub async fn create(cloud: &Cloud, library: &Library) -> Result<Value, String> {
 
 /// `create`, for a caller that already holds the sync operation. Returns the code.
 pub(super) async fn replace(cloud: &Cloud, library: &Library) -> Result<Value, String> {
-    let (account, bootstrap) = v2::probe_bootstrap(cloud, library).await.map_err(pairing::told)?.ok_or_else(pairing::offline)?;
+    let (account, bootstrap) = v2::probe_bootstrap(cloud, library).await.map_err(told)?.ok_or_else(offline)?;
     if bootstrap["protocol"] != 2 {
         return Err(t!("Move this account to the new sync first, then make a recovery code."));
     }
@@ -186,7 +187,7 @@ pub(super) async fn replace(cloud: &Cloud, library: &Library) -> Result<Value, S
                 None => forget(cloud, &account)?,
             }
         }
-        return Err(pairing::told(error));
+        return Err(told(error));
     }
     keep(cloud, &account, &code, &wrapped)?;
     v2::save_recovery(library, &account, &recovery)?;

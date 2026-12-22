@@ -105,7 +105,6 @@ pub struct Spec {
 const ALL: &[Platform] = &[Platform::Desktop, Platform::Ios, Platform::Android];
 const DESKTOP: &[Platform] = &[Platform::Desktop];
 const PHONES: &[Platform] = &[Platform::Ios, Platform::Android];
-const NOT_ANDROID: &[Platform] = &[Platform::Desktop, Platform::Ios];
 const ANDROID: &[Platform] = &[Platform::Android];
 const NONE: &[Arg] = &[];
 const NO_CAPS: &[&str] = &[];
@@ -218,7 +217,7 @@ pub static SPECS: &[Spec] = &[
     spec("loans.compare", GoTo, "loans", Page, ALL, NO_CAPS, NONE, NONE, "Compare loans"),
     // Payees and investments.
     spec("payees.rules", GoTo, "payees", Page, ALL, NO_CAPS, NONE, &[A::Payee], "Payees & rules"),
-    spec("payees.bankNames", GoTo, "payees", Page, NOT_ANDROID, NO_CAPS, NONE, &[A::Payee], "Bank names"),
+    spec("payees.bankNames", GoTo, "payees", Page, ALL, NO_CAPS, NONE, &[A::Payee], "Bank names"),
     // Desktop names flags only from a row's flag menu (check S11).
     spec("settings.flagNames", GoTo, "payees", Setting, PHONES, NO_CAPS, NONE, NONE, "Flag names"),
     spec("investments.holding", GHoldings, "investments", Record, ALL, NO_CAPS, &[A::AccountId, A::Symbol], NONE, "Holding"),
@@ -250,8 +249,8 @@ pub static SPECS: &[Spec] = &[
     spec("data.backupRetention", GoTo, "library", Setting, ALL, NO_CAPS, NONE, NONE, "Backup retention"),
     spec("export.register", GoTo, "library", Action, ALL, NO_CAPS, NONE, &[A::AccountId], "Export transactions"),
     spec("export.report", GoTo, "library", Action, ALL, NO_CAPS, NONE, NONE, "Export a report"),
-    spec("export.ynabPlan", GoTo, "library", Action, NOT_ANDROID, NO_CAPS, NONE, NONE, "Export the plan for YNAB"),
-    spec("export.ynab", GoTo, "library", Action, NOT_ANDROID, NO_CAPS, NONE, NONE, "Export for YNAB"),
+    spec("export.ynabPlan", GoTo, "library", Action, ALL, NO_CAPS, NONE, NONE, "Export the plan for YNAB"),
+    spec("export.ynab", GoTo, "library", Action, ALL, NO_CAPS, NONE, NONE, "Export for YNAB"),
     spec("export.budget", GoTo, "library", Action, ALL, NO_CAPS, NONE, NONE, "Full backup file"),
     // App settings.
     spec("settings.theme", GoTo, "settings", Setting, ALL, NO_CAPS, NONE, NONE, "Theme"),
@@ -506,10 +505,9 @@ mod tests {
         assert!(get("reports.overview").is_some());
         // "Move funds" and "Move money" are one key (their aliases are in the catalog).
         assert_eq!(SPECS.iter().filter(|s| s.id.contains("move") && s.area == "budget" && s.kind == Kind::Action).count(), 1);
-        // Android has no bank names and no Plan or YNAB export; bank messages are Android's alone.
+        // Bank names and the Plan and YNAB exports are everywhere; bank messages are Android's alone.
         for id in ["payees.bankNames", "export.ynabPlan", "export.ynab"] {
-            assert!(!get(id).unwrap().on(Platform::Android), "{id}");
-            assert!(get(id).unwrap().on(Platform::Desktop) && get(id).unwrap().on(Platform::Ios), "{id}");
+            assert_eq!(get(id).unwrap().platforms, ALL, "{id}");
         }
         assert_eq!(get("imports.bankMessages").unwrap().platforms, &[Platform::Android]);
         // Desktop alone: Hidden group, shortcuts, reset layout, updates, AI connectors.

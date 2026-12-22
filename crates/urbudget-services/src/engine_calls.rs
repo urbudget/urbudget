@@ -10,7 +10,7 @@ use urbudget_core::{bank_csv, budget_templates, domain, guide, loans, schedules,
 /// The calls that need no budget.
 pub const BUDGETLESS: &[&str] = &[
     "defaultBudget", "budgetTemplates", "guideLesson", "guideLearn", "practiceBudget", "sampleBudget", "importYnab",
-    "decodeStatement", "importYnabFiles", "loanProjection", "loanPaymentByDate", "setupBudget", "setupPreview", "scheduleDates",
+    "decodeStatement", "importYnabFiles", "loanProjection", "loanPaymentByDate", "setupBudget", "setupDraft", "scheduleDates",
 ];
 
 /// A budget an app sends, checked before the engine reads it.
@@ -95,8 +95,13 @@ pub fn call(method: &str, budget: Option<&Value>, p: &Value) -> Result<Value, St
         // The budget a setup walkthrough's answers describe, in the engine's language. Nothing is
         // saved or assigned: the app creates it when the walkthrough gets there.
         "setupBudget" => encode(setup::build(&required(p, "answers")?)?),
-        // What Quick assign › Underfunded would give `budget`, one that isn't in the library yet.
-        "setupPreview" => encode(setup::preview(&required(p, "budget")?, &required::<String>(p, "month")?)?),
+        // That budget with what giving its money jobs in `month` would do (setup/open.rs), for the
+        // walkthrough's fourth step, before there is a budget to read.
+        "setupDraft" => {
+            let budget = setup::build(&required(p, "answers")?)?;
+            let plan = setup::open::plan(&budget, &required::<String>(p, "month")?)?;
+            Ok(json!({"budget": budget, "plan": plan}))
+        }
         // The schedule editor's "Then … and on.": the dates after `nextDate` (`count`, 3 when left
         // out, at most 24) by the engine's rule, from `anchorDate` (`nextDate` when left out).
         "scheduleDates" => {

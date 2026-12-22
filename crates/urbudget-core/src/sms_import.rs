@@ -700,6 +700,11 @@ pub fn apply_batch(
         if decision.action == "skip" || row.row.duplicate {
             continue;
         }
+        // A suggestion left to the review is applied only while it's still the suggestion, for the
+        // budget as it was before this batch: a text's twin just added would suggest itself.
+        if decision.suggested && (row.row.suggested_action != decision.action || (decision.action == "match" && row.row.suggested_match_id != decision.match_id)) {
+            return Err(crate::t!("The budget or this change is different from what you reviewed. Review it again."));
+        }
         if decision.action == "match"
             && !matches.insert(
                 decision
@@ -717,10 +722,6 @@ pub fn apply_batch(
         // no transaction of its own here). One in this account is another transfer of the same
         // money (two placements of one amount on one day), added as well.
         let mut current = review_item(&b, &analysis.items[decision.index])?;
-        // A suggestion left to the review is applied only while it's still the suggestion.
-        if decision.suggested && (current.suggested_action != decision.action || (decision.action == "match" && current.suggested_match_id != decision.match_id)) {
-            return Err(crate::t!("The budget or this change is different from what you reviewed. Review it again."));
-        }
         // Checked here against the text's own words; the bank review needn't again.
         current.suggested_action.clear();
         let other_side = current.candidates.iter().filter(|id| !row.row.candidates.contains(id)).any(|id| {

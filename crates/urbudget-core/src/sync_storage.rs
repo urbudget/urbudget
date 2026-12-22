@@ -1234,7 +1234,7 @@ impl Store {
         // A newer UrBudget's cloud copy holds the budget: refused before anything is read.
         self.check_update_hold()?;
         if self.sync_blocked()? {
-            Err("This budget was removed from its account. Recover your changes as a copy before editing.".into())
+            Err(crate::t!("This budget was removed from its account. Recover it as a copy to edit it."))
         } else {
             Ok(())
         }

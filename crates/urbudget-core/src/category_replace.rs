@@ -126,6 +126,10 @@ fn usage(b: &Budget, id: &str) -> Counts {
     c.subcategories = Index::new(b).children(id).count();
     c
 }
+/// Nothing uses the category yet, so it can be deleted without a replacement.
+pub fn unused(b: &Budget, id: &str) -> bool {
+    !usage(b, id).used()
+}
 fn list<'a>(b: &'a Budget, key: &str) -> impl Iterator<Item = &'a Value> {
     b.extra.get(key).and_then(Value::as_array).into_iter().flatten()
 }

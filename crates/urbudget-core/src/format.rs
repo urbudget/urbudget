@@ -277,9 +277,9 @@ pub fn check_storage(protocol: u32) -> Result<(), String> {
         Ok(())
     }
 }
-/// `UPDATE_REQUIRED:` and the reason, in the language in use.
+/// `UPDATE_REQUIRED:` and what to do, in the language in use.
 pub fn update_required() -> String {
-    format!("{UPDATE_REQUIRED} {}", crate::t!("This database was created by a newer UrBudget version."))
+    format!("{UPDATE_REQUIRED} {}", crate::t!("Update UrBudget to open this budget."))
 }
 /// `UPDATE_REQUIRED:` for a budget whose cloud copy a newer UrBudget made: this device's copy is
 /// readable but kept as it is until this build can read the cloud's (plan 5.4).

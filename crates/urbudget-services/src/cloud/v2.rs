@@ -238,6 +238,12 @@ pub(super) fn is_active(cloud: &Cloud, library: &Library) -> Result<bool> {
 }
 /// Status describes persisted work now, rather than the last successful HTTP attempt.
 pub(super) fn decorate_status(cloud: &Cloud, catalog: &budgets::Budgets, status: &mut super::sync::Status) {
+    describe(cloud, catalog, status);
+    // What waits to be delivered keeps its error with its code, and the last pass may have spoken
+    // another language.
+    status.last = status.last.take().map(super::sync::Report::told);
+}
+fn describe(cloud: &Cloud, catalog: &budgets::Budgets, status: &mut super::sync::Status) {
     let Some(account) = cloud.selected_account() else {
         return;
     };
@@ -931,9 +937,7 @@ fn completed_reset_retry(
         return Ok(None);
     }
     if !pending_key_verified {
-        return Err(
-            "Verify the passphrase used for the pending key change before completing it.".into(),
-        );
+        return Err(pending_secret_needed());
     }
     accepted(receipt)?;
     Ok(Some(json!({"created":false,"protocol":2})))
@@ -1064,7 +1068,7 @@ async fn setup_once(
 ) -> Result<Option<(Value, bool)>> {
     // No answer, for an account not known here to be on protocol 2: said as before protocol 1
     // went, in the app's language.
-    let (account, bootstrap) = probe_bootstrap(cloud, library).await?.ok_or_else(super::pairing::offline)?;
+    let (account, bootstrap) = probe_bootstrap(cloud, library).await?.ok_or_else(super::told::offline)?;
     if !set_up_on_v2(&bootstrap) { return Ok(None); }
     let (account, transport, mut bootstrap) = connect_bootstrap(cloud, library, account, bootstrap).await?;
     if let Secret::Passphrase(passphrase) = secret {
@@ -1102,10 +1106,7 @@ async fn setup_once(
                 Secret::Saved | Secret::Key(_) => None,
             };
             let Some(key) = key.filter(opens) else {
-                return Err(match secret {
-                    Secret::Passphrase(_) => "Enter the passphrase used for the pending key change.".into(),
-                    _ => pending_secret_needed(),
-                });
+                return Err(pending_secret_needed());
             };
             store_key(cloud, &account, &service, key)?;
             owes_code = generating && finished_with.is_none();
@@ -1174,7 +1175,7 @@ async fn setup_once(
         let mut manifest = control_manifest(&account, &transport.installation, &operation, &bootstrap, created, reset);
         if created || reset {
             if super::vault::store().is_none() {
-                return Err("A secure credential store is required to safely create or reset the sync passphrase on this device.".into());
+                return Err(t!("This device can't keep the sync key safely, so sync can't be set up or reset here."));
             }
             let made = match secret {
                 Secret::Generate => Some(super::codes::encode(&super::codes::new(super::codes::Kind::Recovery)?)),
@@ -2041,7 +2042,7 @@ pub fn enable(
     let mut library = library.lock();
     let mut state = library.account_state(&account)?;
     if state["protocol"] != 2 {
-        return Err("Unlock account Sync before enabling automatic sync.".into());
+        return Err(t!("Unlock sync on this device first."));
     }
     state["enabled"] = json!(enabled);
     library.set_account_state(&account, &state)?;
@@ -2052,10 +2053,7 @@ pub fn enable(
                 .ok_or("That budget no longer exists.")?;
             if entry.account_id.is_some() {
                 if entry.account_id.as_deref() != Some(&account) {
-                    return Err(
-                        "This budget belongs to another account. Make a local copy to move it."
-                            .into(),
-                    );
+                    return Err(t!("This budget belongs to another account."));
                 }
                 continue;
             }
@@ -2195,7 +2193,7 @@ async fn send_saved(
     if let Some(phase) = access.hold() {
         outcome.state = phase;
         if access == ContentAccess::ReadOnly {
-            outcome.message = Some("Your local changes are saved. Renew Sync to upload them.".into());
+            outcome.message = Some(t!("Your changes are saved on this device. Renew Sync to upload them."));
         }
         return Ok(());
     }
@@ -2210,7 +2208,7 @@ async fn send_saved(
         return Ok(());
     }
     if library.lock().pending_delivery(account)?.is_some() {
-        return Err("Another sync operation needs attention before this upload can be published. Your changes are saved locally.".into());
+        return Err(t!("Sync is still checking an earlier upload. Your changes are saved on this device."));
     }
     let intent = library_api::with_store(db, library, &entry.id, |store| {
         // Check while holding the store lock, before sealing a new revision.
@@ -2388,7 +2386,7 @@ async fn process_budget(
             if report.message.as_deref().is_some_and(rate_limited) {
                 return Ok(report_entry(entry, "queued", None));
             }
-            return Ok(report_entry(entry, "error", Some("This upload's outcome is unresolved. Your edits are saved; sync will keep checking its receipt.".into())));
+            return Ok(report_entry(entry, "error", Some(t!("Sync is still checking an earlier upload. Your changes are saved on this device."))));
         }
     }
     let remote_id = entry
@@ -2419,7 +2417,7 @@ async fn process_budget(
         if !entry.missing {
             report.open_changed |= close_removed(db, library, &entry.id)?;
         }
-        return Ok(report_entry(entry,"recovery",Some("The account's encryption key changed. Recover this preserved local budget as a new copy.".into())));
+        return Ok(report_entry(entry,"recovery",Some(t!("This budget was changed or reset in your account. This device's copy is kept: recover it from the budget library if it has anything you need."))));
     }
     if head.state != "active" {
         if !entry.missing {
@@ -2433,7 +2431,7 @@ async fn process_budget(
             } else {
                 "trashed"
             },
-            Some("Removed from this account. Local recovery data is retained.".into()),
+            Some(t!("Removed from this account. What was saved on this device is kept.")),
         ));
     }
     // Normal active files have no lifecycle work. Inspect cancellation
@@ -2472,7 +2470,7 @@ async fn process_budget(
         return Ok(report_entry(entry, "paused", None));
     }
     if entry.availability == "unavailable" {
-        return Err("The local budget file is missing. Its identity is preserved; recover it or explicitly download its cloud copy.".into());
+        return Err(t!("This budget's file is missing from this device. Download its copy from your account."));
     }
     if entry.missing || entry.availability == "remote" {
         let (budget,writers)=transport.receive(bootstrap,key,account,&head,None,library,entry).await?;
@@ -2493,7 +2491,7 @@ async fn process_budget(
             .map_err(|e| e.to_string())?;
         let mut store = Store::open_budget(&path, &entry.id)?.with_backup_preferences(&root);
         if store.read_recovery()?.is_some() || !store.editor_checkpoints()?.is_empty() {
-            return Err("Recover or discard this budget's preserved draft before downloading into its file.".into());
+            return Err(t!("Save or discard what you're editing in this budget, so changes from your other devices can come in."));
         }
         let status = store.status()?;
         if !status.saved_at.is_empty() && store.sync_binding()?.is_none() {
@@ -2568,7 +2566,7 @@ async fn process_budget(
         )?;
         report.open_changed |= close_removed(db, library, &entry.id)?;
         observe(library, account, bootstrap, Some(key), &head)?;
-        return Ok(report_entry(entry,"recovery",Some("This budget was restored or its account key changed. Recover your local changes as a copy before adopting the new version.".into())));
+        return Ok(report_entry(entry,"recovery",Some(t!("This budget was changed or reset in your account. This device's copy is kept: recover it from the budget library if it has anything you need."))));
     }
     if binding.remote_version == head.version && !incarnation_changed {
         // The cloud's copy is the one this device last synced, so it is no newer than this build.
@@ -2584,10 +2582,7 @@ async fn process_budget(
         return Ok(report_entry(
             entry,
             "waiting",
-            Some(
-                "Save or finish reviewing your local draft before incoming changes are applied."
-                    .into(),
-            ),
+            Some(t!("Save or discard what you're editing in this budget, so changes from your other devices can come in.")),
         ));
     }
     let (remote,writers)=transport.receive(bootstrap,key,account,&head,(!incarnation_changed).then_some(&binding),library,entry).await?;
@@ -2618,7 +2613,7 @@ async fn process_budget(
             return Ok(());
         }
         if store.read_recovery()?.is_some() || !held.is_empty() {
-            return Err("Save or recover the local draft before receiving changes.".into());
+            return Err(t!("Save or discard what you're editing in this budget, so changes from your other devices can come in."));
         }
         // Coalesce edits until this file's batch is due. A due batch stays
         // eligible while bootstrap and the download are in flight.
@@ -3076,7 +3071,7 @@ async fn run_inner(
     let (account, transport, mut bootstrap) = connect(cloud, library).await?;
     save_bootstrap(library, &account, &bootstrap)?;
     if bootstrap["protocol"] != 2 {
-        return Err("Unlock Sync to activate the account protocol.".into());
+        return Err(t!("Unlock sync on this device first."));
     }
     // Receipt repair does not require a current content key or an active subscription.
     let repaired = match deliver(&transport, db, library, &account).await {
@@ -3217,7 +3212,7 @@ async fn run_inner(
             report_entry(
                 &entry,
                 "signed_out",
-                Some("This budget belongs to another account.".into()),
+                Some(t!("This budget belongs to another account.")),
             )
         } else if after_reset.contains(&entry.id) {
             // Left as it is for this pass (`reenroll_after_reset`).
@@ -3408,7 +3403,7 @@ fn unlinked_legacy_copy(entry: &budgets::Listing, account_budgets: &std::collect
 }
 
 pub fn dismiss_notes(cloud: &Cloud, db: &Database, library: &Library, id:&str, token:&str) -> Result<()> {
-    let account = cloud.selected_account().ok_or("Sign in first.")?;
+    let account = cloud.selected_account().ok_or_else(|| t!("Sign in to your UrBudget account first."))?;
     library_api::with_store(db,library,id,|store|store.dismiss_notices(&account,token))
 }
 
@@ -3420,13 +3415,13 @@ fn resume_newer_budget(
     if entry.account_id.as_deref() != Some(account) || head.state != "active"
         || entry.incarnation.as_deref() != Some(&head.incarnation)
         || bootstrap["keyGeneration"] != head.key_generation {
-        return Err("The budget's identity changed. Recover your local changes as a copy.".into());
+        return Err(t!("This budget was changed or reset in your account. This device's copy is kept: recover it from the budget library if it has anything you need."));
     }
     if !entry.missing {
         let desired = identity(account, bootstrap, head)?;
         library_api::with_store(db, library, id, |store| {
             if store.sync_binding()?.is_some_and(|b| b.identity != desired) {
-                return Err("The budget's identity changed. Recover your local changes as a copy.".into());
+                return Err(t!("This budget was changed or reset in your account. This device's copy is kept: recover it from the budget library if it has anything you need."));
             }
             store.set_sync_blocked(false)
         })?;
@@ -3448,16 +3443,16 @@ async fn ensure_download(cloud: &Cloud, db: &Database, library: &Library, id: &s
         .sync_entry(id)?
         .ok_or("That budget no longer exists.")?;
     if entry.lifecycle != "active" {
-        return Err("Restore this budget or recover it as a copy before opening it.".into());
+        return Err(t!("Restore this budget or recover it as a copy before opening it."));
     }
     if entry.missing || entry.availability == "evicted" {
         let _operation = cloud.sync.operation().await?;
         let (account, transport, bootstrap) = connect(cloud, library).await?;
         if entry.account_id.as_deref() != Some(&account) {
-            return Err("Sign in to the account that owns this budget.".into());
+            return Err(t!("Sign in to the account that owns this budget."));
         }
         let key = read_key(cloud, &account, &string(&bootstrap, "keyGeneration")?)
-            .ok_or("Enter this account's sync passphrase first.")?;
+            .ok_or_else(|| t!("Unlock sync on this device first."))?;
         reconcile_catalog(&transport, library, &account, &bootstrap, Some(&key)).await?;
         let access = ContentAccess::for_account(&library.lock().account_state(&account)?, &bootstrap, true);
         entry = library.lock().sync_entry(id)?.ok_or("That budget no longer exists.")?;
@@ -3481,7 +3476,7 @@ async fn ensure_download(cloud: &Cloud, db: &Database, library: &Library, id: &s
         if !matches!(outcome.state, "downloaded" | "synced" | "uploaded") {
             return Err(outcome
                 .message
-                .unwrap_or("This budget is not available to open yet.".into()));
+                .unwrap_or_else(|| t!("This budget isn't ready to open yet. Sync, then try again.")));
         }
     }
     Ok(())

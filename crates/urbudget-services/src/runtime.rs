@@ -1396,6 +1396,40 @@ mod tests {
         assert_eq!(runtime.db.snapshot(None).unwrap(), saved);
     }
 
+    /// The phones' planner: `budget_plan` with `edits` answers with the plan they make and the steps
+    /// that save them, saving nothing itself; those steps, sent as one edit, make that same plan.
+    #[test]
+    fn a_plan_with_edits_saves_nothing_and_its_steps_make_that_plan() {
+        let folder = tempfile::tempdir().unwrap();
+        let runtime = Runtime::new(folder.path()).unwrap();
+        runtime.call("save_budget", json!({"budget": urbudget_core::test_support::sample(), "expectedToken": ""})).unwrap();
+        let token = runtime.load().unwrap()["token"].clone();
+        // Saving a change checks it against the device's own month, so the test's months count from it.
+        let first = chrono::Datelike::with_day(&chrono::Local::now().date_naive(), 1).unwrap();
+        let month = |i: u32| (first + chrono::Months::new(i)).format("%Y-%m").to_string();
+        let (now, next_month, after) = (month(0), month(1), month(2));
+        let ask = |token: &Value, edits: Value| runtime.call("budget_plan",
+            json!({"today": format!("{now}-20"), "from": now, "to": month(3), "edits": edits, "expectedToken": token}));
+        let target = |plan: &Value, month: &str| plan["months"].as_array().unwrap().iter().find(|m| m["month"] == month).unwrap()["categories"]
+            .as_array().unwrap().iter().find(|c| c["id"] == "food").unwrap()["monthTarget"].clone();
+
+        let saved = ask(&token, json!([])).unwrap();
+        assert_eq!(saved["steps"], json!([]));
+        let was = target(&saved, &next_month).as_i64().unwrap();
+        let tried = ask(&token, json!([{"type": "target", "categoryId": "food", "from": next_month, "through": next_month, "amount": was + 5000}])).unwrap();
+        assert_eq!(target(&tried, &next_month), was + 5000);
+        assert_eq!(target(&tried, &after), was);
+        assert_eq!(runtime.load().unwrap()["token"], token, "a preview saves nothing");
+        assert!(ask(&token, json!([{"type": "target", "categoryId": "nothing", "from": next_month, "through": null, "amount": 1}])).is_err());
+
+        runtime.call("edit_budget", json!({"steps": tried["steps"], "expectedToken": token, "month": now, "asOfMonth": now})).unwrap();
+        let next = runtime.load().unwrap()["token"].clone();
+        assert_ne!(next, token);
+        let applied = ask(&next, json!([])).unwrap();
+        assert_eq!(applied["months"], tried["months"]);
+        assert!(ask(&token, json!([])).is_err(), "a plan asked of an older budget is refused");
+    }
+
     /// Every reply as the apps receive it (`answer`): `{ok, budget}` or `{error: {code, message},
     /// budget}`, where `budget` says what became of the open budget.
     #[test]

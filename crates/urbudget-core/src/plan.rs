@@ -467,16 +467,21 @@ pub fn plan_with(b: &Budget, today: &str, from: &str, to: &str, spending: Spendi
         // Each month given what its targets still ask for, in order, so each starts from the last.
         // Only that: overspending isn't covered, as Fund targets would cover it, so a month a bill
         // takes more than was put aside shows short.
+        // A month that asks for nothing is as it stands: `quiet`.
+        let mut quiet = vec![];
         for month in &simulation {
             let summary = crate::engine::calculate_in(&copy, month, &context)?;
+            let mut given = false;
             for row in summary.categories.iter().filter(|r| visible.contains(r.id.as_str())) {
                 let need = row.target_funding_required - row.target_funding_funded.max(0);
                 if need <= 0 { continue; }
+                given = true;
                 match copy.assignments.iter_mut().find(|a| a.month == *month && a.category_id == row.id) {
                     Some(a) => a.amount += need,
                     None => copy.assignments.push(Assignment { extra: Default::default(), month: (*month).clone(), category_id: row.id.clone(), amount: need }),
                 }
             }
+            if !given { quiet.push((month.clone(), summary)); }
         }
         // Every month from the next one, shown or not, so a shortfall and what covers it don't
         // depend on the period on screen.
@@ -490,6 +495,12 @@ pub fn plan_with(b: &Budget, today: &str, from: &str, to: &str, spending: Spendi
             } else if simulation.contains(&month) {
                 ahead.insert(month, keep(summary));
             }
+        }
+        // The history starts at the first month with anything in it. A new budget with no targets
+        // yet has months before that one, and they're in the budget all the same.
+        for (month, summary) in quiet { ahead.entry(month).or_insert_with(|| keep(summary)); }
+        if let (None, Some(now)) = (&ending, history.get(&current)) {
+            ending = Some(now.categories.iter().filter(|r| visible.contains(r.id.as_str())).map(|r| (r.id.clone(), r.available)).collect());
         }
         {
             // Raising a target only adds the part above money already assigned.
@@ -904,6 +915,33 @@ mod tests {
         // Its everyday spending is what's left of the target, and the month spends the target once.
         assert!(food.iter().any(|e| e.kind == ExpectedKind::Everyday && e.amount == 15_000));
         assert_eq!(row(&p, "2027-01", "food").activity, -20_000);
+    }
+
+    /// A new budget, nothing recorded and no target yet, or one whose first entry is dated ahead:
+    /// every later month has its categories, and the current one its ending.
+    #[test]
+    fn a_budget_with_nothing_in_it_yet_has_every_month_ahead() {
+        let mut b = insured();
+        b.transactions.clear();
+        b.assignments.clear();
+        b.extra.remove("schedules");
+        for c in &mut b.categories { c.target = 0; c.extra.remove("goal"); }
+        let every = |b: &Budget| {
+            let p = plan(b, "2026-12-19", "2026-10", "2027-12").unwrap();
+            for m in &p.months {
+                assert_eq!(m.categories.is_empty(), m.month.as_str() < "2026-12", "{}", m.month);
+            }
+            assert!(p.months.iter().find(|m| m.month == "2026-12").unwrap().ending.is_some());
+            p
+        };
+        every(&b);
+        // The first thing in it is still to come.
+        let mut later = crate::test_support::purchase();
+        later.date = "2027-05-10".into();
+        b.transactions.push(later);
+        let p = every(&b);
+        assert_eq!(row(&p, "2027-04", "food").activity, 0);
+        assert!(row(&p, "2027-05", "food").activity < 0);
     }
 
     #[test]

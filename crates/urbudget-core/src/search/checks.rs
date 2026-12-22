@@ -184,20 +184,19 @@ fn s03_saved_views_read_as_written_with_their_bounds() {
 }
 
 /// S10: a bare "Plan" offers billing, the loans' payoff plans and the plan export as separate
-/// destinations, and never the export where the platform has none (Android).
+/// destinations, on every platform.
 #[test]
 fn s10_a_bare_plan_offers_billing_payoff_and_export_apart() {
     let mut env = Env::new(engine(), "2026-12", "2026-12-17");
     env.ctx.capabilities = vec!["billing".into()];
-    let desktop = shown(&env.ask("Plan"));
-    for key in ["destination:account.billing", "destination:export.ynabPlan"] {
-        assert!(desktop.contains(&key.to_owned()), "{key}: {desktop:?}");
+    for platform in [Platform::Desktop, Platform::Ios, Platform::Android] {
+        env.ctx.platform = platform;
+        let found = shown(&env.ask("Plan"));
+        for key in ["destination:account.billing", "destination:export.ynabPlan"] {
+            assert!(found.contains(&key.to_owned()), "{key}: {found:?}");
+        }
+        assert!(found.iter().any(|k| k.starts_with("destination:loans.") || k.starts_with("loan:")), "a payoff plan: {found:?}");
     }
-    assert!(desktop.iter().any(|k| k.starts_with("destination:loans.") || k.starts_with("loan:")), "a payoff plan: {desktop:?}");
-    env.ctx.platform = Platform::Android;
-    let android = shown(&env.ask("Plan"));
-    assert!(android.contains(&"destination:account.billing".to_owned()), "{android:?}");
-    assert!(!android.iter().any(|k| k.contains("ynab")), "{android:?}");
 }
 
 /// S10: one name shared by a payee, a category and a Learn lesson stays three results, each

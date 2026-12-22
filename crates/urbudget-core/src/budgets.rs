@@ -3580,7 +3580,7 @@ impl Budgets {
                 .with_backup_preferences(&self.data_dir);
             if store.folder().join("recovery.json").exists() {
                 return Err(
-                    "Save, sync and resolve recovery before removing this download.".into(),
+                    crate::t!("Sync this budget and finish what you're editing in it before removing its download."),
                 );
             }
             // Freeze the checked snapshot under the same SQLite write lock. A different
@@ -3593,7 +3593,7 @@ impl Budgets {
                 [], |r| r.get(0)).map_err(error)?;
             if has_editors || crate::sync_storage::has_local_work(&tx)? {
                 return Err(
-                    "Save, sync and resolve recovery before removing this download.".into(),
+                    crate::t!("Sync this budget and finish what you're editing in it before removing its download."),
                 );
             }
             // A failed precondition must never schedule a future removal.

@@ -690,6 +690,28 @@ fn only_a_whole_purchase_to_add_under_the_rules_own_category_gets_a_suggestion()
     assert_eq!(again[0].row.suggested_action, "skip");
 }
 
+/// Two coffees at one shop on one day: each is suggested as new, and both are added as reviewed.
+/// The first one added looks like the second, which isn't the budget changing under the review.
+#[test]
+fn twin_purchases_left_to_the_review_are_both_added() {
+    let b = common::budget("SAR");
+    let two: Vec<Message> = ["sms:a", "sms:b"].iter().map(|id| Message { id: id.to_string(), ..messages()[0].clone() }).collect();
+    let mut v = value();
+    let first = v["items"][0].clone();
+    v["items"] = ["sms:a", "sms:b"].iter().map(|id| {
+        let mut item = first.clone();
+        item["sourceIds"] = json!([id]);
+        item["evidence"][0]["sourceId"] = json!(id);
+        item
+    }).collect();
+    let rows = preview(&b, &two, &analysis(v.clone())).unwrap();
+    assert!(rows.iter().all(|r| r.row.suggested_action == "new"), "{:?}", rows.iter().map(|r| &r.row.suggested_action).collect::<Vec<_>>());
+    let reviewed = decisions().into_iter().map(|d| Decision { suggested: true, ..d }).collect();
+    let before = b.transactions.len();
+    let saved = apply_batch(b, &two, &analysis(v), reviewed).unwrap();
+    assert_eq!(saved.transactions.len(), before + 2);
+}
+
 #[test]
 fn a_texts_own_words_say_which_purchase_it_is_and_two_texts_never_take_one() {
     let (mut b, _, _) = cafe();

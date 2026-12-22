@@ -1,5 +1,5 @@
 //! Host-neutral library and editor commands. UI adapters must not invent lifecycle semantics.
-use crate::{cloud::{self, Cloud}, edit_history::{opened, Histories}, store::{Snapshot, Store}, Database, Library};
+use crate::{cloud::{self, Cloud}, edit_history::{opened, Histories}, store::{Snapshot, Store}, t, Database, Library};
 use serde_json::{json, Value};
 
 /// One of the library's methods (`library_*`) or the open editors' recovery copies (`editor_*`),
@@ -13,7 +13,7 @@ pub async fn dispatch(cloud: &Cloud, db: &Database, library: &Library, histories
     let mut reply = match method {
         "library_snapshot" => return snapshot(db, library),
         "library_open" => {
-            let mut active = cloud::v2::open(cloud, db, library, &text("id")?).await?;
+            let mut active = cloud::v2::open(cloud, db, library, &text("id")?).await.map_err(cloud::told::answer)?;
             histories.mark(db, &mut active);
             return Ok(active);
         }
@@ -207,7 +207,7 @@ pub(crate) fn with_store<T>(
     }
     let path = library.database(id)?;
     if !path.exists() {
-        return Err("Download this budget before opening it.".into());
+        return Err(t!("Download this budget before opening it."));
     }
     let mut store = open_store(&mut library, &path, id)?;
     f(&mut store)
@@ -277,7 +277,7 @@ pub fn open_local(db: &Database, library: &Library, id: &str) -> Result<Value, S
     let mut library = library.lock();
     let path = library.database(id)?;
     if !path.exists() {
-        return Err("Download this budget before opening it.".into());
+        return Err(t!("Download this budget before opening it."));
     }
     // A newer UrBudget's cloud copy: the copy here isn't opened for editing (plan 5.4).
     if library.cloud_update_required(id)? {
@@ -332,7 +332,7 @@ pub async fn lifecycle(
         "restore" => {
             if let Some(account) = entry.account_id.as_deref() {
                 if cloud.selected_account().as_deref() != Some(account) {
-                    return Err("Sign in to the account that owns this budget.".into());
+                    return Err(t!("Sign in to the account that owns this budget."));
                 }
                 library.lock().queue_restore(id, account)?;
             } else {
@@ -349,7 +349,7 @@ pub async fn lifecycle(
                         || s.read_recovery()?.is_some()
                         || !s.editor_checkpoints()?.is_empty()
                     {
-                        Err("Save, sync and resolve recovery before removing this download.".into())
+                        Err(t!("Sync this budget and finish what you're editing in it before removing its download."))
                     } else {
                         Ok(())
                     }

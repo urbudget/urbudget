@@ -8,6 +8,7 @@ pub mod legacy;
 pub mod pairing;
 pub mod recovery;
 pub mod sync;
+pub(crate) mod told;
 mod notifications;
 pub mod live;
 pub mod v2;

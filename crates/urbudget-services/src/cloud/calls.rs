@@ -56,6 +56,11 @@ fn done(result: Result<(), String>) -> Result<Value, String> {
 ///
 /// Methods with no answer answer null.
 pub async fn dispatch(cloud: &Cloud, db: &Database, library: &Library, method: &str, p: &Value) -> Result<Value, String> {
+    let result = call(cloud, db, library, method, p).await;
+    // The account's own answers are already in the app's language (`super::failure`).
+    if method.starts_with("sync_") { result.map_err(super::told::answer) } else { result }
+}
+async fn call(cloud: &Cloud, db: &Database, library: &Library, method: &str, p: &Value) -> Result<Value, String> {
     let text = |key: &str| field::<String>(p, key);
     match method {
         "cloud_status" => value(cloud.status_with_library(library)),
@@ -85,7 +90,7 @@ pub async fn dispatch(cloud: &Cloud, db: &Database, library: &Library, method: &
         }
         "sync_dismiss_notes" => done(v2::dismiss_notes(cloud, db, library, &text("id")?, &text("token")?)),
         "sync_key_info" => sync::sync_key_info(cloud, library).await,
-        "sync_devices" => v2::devices(cloud, library).await.map_err(pairing::told),
+        "sync_devices" => v2::devices(cloud, library).await,
         // Without a passphrase these make a recovery code here and answer with it as `recoveryCode`.
         "sync_setup" => sync::sync_setup(cloud, db, library, optional(p, "passphrase")?).await,
         // Whatever was scanned or typed: a device code, the recovery code or the passphrase.

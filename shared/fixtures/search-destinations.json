@@ -1605,7 +1605,8 @@
       "kind": "page",
       "platforms": [
         "desktop",
-        "ios"
+        "ios",
+        "android"
       ],
       "capabilities": [],
       "required": [],
@@ -2212,7 +2213,8 @@
       "kind": "action",
       "platforms": [
         "desktop",
-        "ios"
+        "ios",
+        "android"
       ],
       "capabilities": [],
       "required": [],
@@ -2231,7 +2233,8 @@
       "kind": "action",
       "platforms": [
         "desktop",
-        "ios"
+        "ios",
+        "android"
       ],
       "capabilities": [],
       "required": [],

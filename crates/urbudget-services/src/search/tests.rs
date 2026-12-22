@@ -198,8 +198,8 @@ fn a_destination_is_revalidated_at_selection() {
     assert_eq!(moved.reason.as_deref(), Some("stale"));
     let no_access = s.resolve(&id, &SearchContext { access: Access::UpdateRequired, ..ctx.clone() }, d("accounts.register", DestinationArgs { account_id: Some("checking".into()), ..Default::default() })).unwrap();
     assert_eq!(no_access.reason.as_deref(), Some("access"));
-    // Android has no Bank names page.
-    let android = s.resolve(&id, &SearchContext { platform: Platform::Android, ..ctx.clone() }, d("payees.bankNames", DestinationArgs::default())).unwrap();
+    // Android has no keyboard shortcuts page.
+    let android = s.resolve(&id, &SearchContext { platform: Platform::Android, ..ctx.clone() }, d("settings.shortcuts", DestinationArgs::default())).unwrap();
     assert_eq!(android.reason.as_deref(), Some("capability"));
     assert!(s.resolve(&id, &ctx, d("no.such.key", DestinationArgs::default())).unwrap_err().starts_with(errors::BAD_DESTINATION));
 }

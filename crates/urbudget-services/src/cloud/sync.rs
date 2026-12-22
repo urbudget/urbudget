@@ -79,6 +79,13 @@ impl Report {
     pub fn new(state: &'static str, message: Option<String>) -> Self {
         Report { at: now(), state, message, budgets: vec![], open_changed: false, changed_budgets: None, library_version: None }
     }
+    /// The report as people read it: its messages and each budget's (`told`).
+    pub(super) fn told(mut self) -> Self {
+        for message in self.budgets.iter_mut().map(|budget| &mut budget.message).chain([&mut self.message]) {
+            *message = message.take().map(super::told::in_pass);
+        }
+        self
+    }
 }
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -314,6 +321,7 @@ impl Engine {
         Ok(())
     }
     pub(super) fn finish(&self, report: Report) -> Report {
+        let report = report.told();
         *self.last.lock().unwrap_or_else(|e| e.into_inner()) = Some(report.clone());
         report
     }
@@ -330,8 +338,8 @@ async fn probe(cloud: &Cloud, library: &Library) -> Result<(String, Value), Stri
     let _one = cloud.sync.operation().await?;
     super::v2::probe_bootstrap(cloud, library)
         .await
-        .map_err(super::pairing::told)?
-        .ok_or_else(super::pairing::offline)
+        .map_err(super::told::told)?
+        .ok_or_else(super::told::offline)
 }
 
 pub async fn sync_now(cloud: &Cloud, db: &Database, library: &Library, open_clean: bool) -> Result<Report, String> {
@@ -384,7 +392,7 @@ async fn not_on_v2(cloud: &Cloud, db: &Database, library: &Library) -> Option<Re
             }
             Some(held)
         }
-        Ok(None) => Some(Report::new("offline", Some(super::pairing::offline()))),
+        Ok(None) => Some(Report::new("offline", Some(super::told::offline_pass()))),
         // As `v2::run` says it.
         Err(error) => {
             let state = if error.starts_with("OFFLINE:") {
@@ -394,7 +402,7 @@ async fn not_on_v2(cloud: &Cloud, db: &Database, library: &Library) -> Option<Re
             } else {
                 "error"
             };
-            Some(Report::new(state, Some(super::pairing::told(error))))
+            Some(Report::new(state, Some(error)))
         }
     }
 }
@@ -594,6 +602,28 @@ mod tests {
         assert_eq!(offered.state, "attention");
         assert!(offered.message.unwrap().contains("Move to the new sync"));
         assert!(offered.budgets.is_empty());
+    }
+
+    /// A pass keeps errors with their codes while it runs; what it reports, and what the screen
+    /// asks for later, is a sentence in the app's language.
+    #[test]
+    fn a_report_is_told_before_anyone_sees_it() {
+        use crate::i18n::{with_language, Language};
+        let row = |message: &str| BudgetSync {
+            id: "home".into(), name: "Home".into(), currency: None, state: "update_app", device: None,
+            updated_at: None, message: Some(message.into()), notes: vec![], notice_token: None,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let engine = Engine::load(dir.path());
+        with_language(Language::German, || {
+            let mut report = Report::new("offline", Some("OFFLINE: Sync will retry when a connection is available.".into()));
+            report.budgets = vec![row("UPDATE_REQUIRED: This budget uses a newer encrypted format."), row("rate_limited: Saved changes will retry after 2026-12-22T10:00:00Z.")];
+            for shown in [engine.finish(report), engine.status().last.unwrap()] {
+                assert_eq!(shown.message.as_deref(), Some("Du bist offline. Deine Änderungen sind auf diesem Gerät gespeichert und werden synchronisiert, sobald du wieder online bist."));
+                assert_eq!(shown.budgets[0].message.as_deref(), Some("Aktualisiere UrBudget, um dieses Budget zu öffnen."));
+                assert!(shown.budgets[1].message.as_deref().unwrap().starts_with("Die Synchronisierung ist gerade ausgelastet."));
+            }
+        });
     }
 
     #[test]
