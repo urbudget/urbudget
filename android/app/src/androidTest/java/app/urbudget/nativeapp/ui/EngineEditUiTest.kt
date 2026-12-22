@@ -36,8 +36,7 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.time.LocalDate
 import java.time.YearMonth
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.sync.Mutex
 
 /**
  * The real app, tapped the way a person taps it, with the kit's checks after each scenario: what the
@@ -655,12 +654,10 @@ class EngineEditUiTest {
         assertEquals("A rule changes nothing until it's applied", before, payees("Spotify AB"))
         finish("U18 rule")
 
-        // What rules leave alone, such as a closed row, is the engine's to say.
-        val expected = changedBudget(stateless("workflow", storedBudget(), JSONObject().put("action", JSONObject().put("type", "reapplyPayeeRules"))))
+        // What rules leave alone, such as a closed row, is the engine's to say (edit_budget.rs, every_command).
         press(words(R.string.common_apply))
         settle()
         assertTrue(payees("Spotify Premium") > 0)
-        assertSameJson("U18 reapply", Canon.forStateless(expected), Canon.forStateless(storedBudget()))
         finish("U18 reapply")
     }
 
@@ -912,24 +909,26 @@ class EngineEditUiTest {
     @Test fun u29AnExportOutlivesTheScreenThatAskedForIt() {
         val file = File(context.cacheDir, "export-${System.nanoTime()}.json").apply { writeText("") }
         val monitor = picker(file)
-        val release = CountDownLatch(1)
+        // The store's lock, held: a reload queued ahead of the export waits on it, and so does the export.
+        val repository = BudgetViewModel::class.java.getDeclaredField("repository").apply { isAccessible = true }.get(vm)
+        val lock = BudgetRepository::class.java.getDeclaredField("mutex").apply { isAccessible = true }.get(repository) as Mutex
+        fun release() { if (lock.isLocked) lock.unlock() }
         try {
             val row = exportRow()
             // Anything queued ahead of the export keeps it waiting while the phone rotates.
-            val running = CountDownLatch(1)
-            vm.editBudget { running.countDown(); release.await() }
-            assertTrue(running.await(10, TimeUnit.SECONDS))
+            assertTrue(lock.tryLock())
+            vm.refresh()
             press(row)
             compose.waitUntil(10_000) { monitor.hits > 0 }
             instrumentation.waitForIdleSync()
             scenario.recreate()
-            release.countDown()
+            release()
             settle()
             compose.waitUntil(20_000) { file.length() > 0 }
             assertSameJson("U29", Canon.storeOrder(storedBudget()), Canon.storeOrder(JSONObject(file.readText())))
             waitForText(words(R.string.backup_exported))
         } finally {
-            release.countDown()
+            release()
             instrumentation.removeMonitor(monitor)
             file.delete()
         }

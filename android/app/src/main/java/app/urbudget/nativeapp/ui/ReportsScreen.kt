@@ -76,6 +76,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -90,6 +91,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import app.urbudget.nativeapp.AmountPrivacy
 import app.urbudget.nativeapp.BalancesView
 import app.urbudget.nativeapp.R
 import app.urbudget.nativeapp.MiniBarsModel
@@ -97,7 +99,6 @@ import app.urbudget.nativeapp.Money
 import app.urbudget.nativeapp.Words
 import app.urbudget.nativeapp.CategoryStatuses
 import app.urbudget.nativeapp.BudgetViewModel
-import app.urbudget.nativeapp.DrillModel
 import app.urbudget.nativeapp.DrillTarget
 import app.urbudget.nativeapp.ForecastData
 import app.urbudget.nativeapp.ForecastView
@@ -106,7 +107,6 @@ import app.urbudget.nativeapp.LegendItem
 import app.urbudget.nativeapp.MonthRange
 import app.urbudget.nativeapp.PageHelp
 import app.urbudget.nativeapp.pageTarget
-import app.urbudget.nativeapp.NEEDS_CATEGORY
 import app.urbudget.nativeapp.OverviewCard
 import app.urbudget.nativeapp.OverviewModel
 import app.urbudget.nativeapp.PayeeRow
@@ -125,13 +125,18 @@ import app.urbudget.nativeapp.balanceAccounts
 import app.urbudget.nativeapp.categoriesApply
 import app.urbudget.nativeapp.categoryFilterGroups
 import app.urbudget.nativeapp.defaultRange
-import app.urbudget.nativeapp.drillFromDetails
+import app.urbudget.nativeapp.drillFrom
+import app.urbudget.nativeapp.drillMonths
+import app.urbudget.nativeapp.SubcategoryChoice
+import app.urbudget.nativeapp.SubcategoryRow
+import app.urbudget.nativeapp.subcategoryRequest
+import app.urbudget.nativeapp.subcategoryRows
+import androidx.compose.foundation.selection.selectable
 import app.urbudget.nativeapp.filterLine
 import app.urbudget.nativeapp.filterSummary
 import app.urbudget.nativeapp.firstDay
 import app.urbudget.nativeapp.forecastView
 import app.urbudget.nativeapp.holdingAccountIds
-import app.urbudget.nativeapp.incomeDrill
 import app.urbudget.nativeapp.investedNote
 import app.urbudget.nativeapp.investmentsView
 import app.urbudget.nativeapp.lastDay
@@ -153,6 +158,8 @@ import app.urbudget.nativeapp.parsePortfolio
 import app.urbudget.nativeapp.BalanceSheetView
 import androidx.compose.material3.TextButton
 import app.urbudget.nativeapp.balanceSheetView
+import app.urbudget.nativeapp.BalanceSheetData
+import app.urbudget.nativeapp.parseBalanceSheet
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import app.urbudget.nativeapp.parseReport
@@ -171,6 +178,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -190,6 +198,9 @@ private val ReportList = listOf(
     ReportInfo(INVESTMENTS_REPORT, R.string.section_investments, R.string.reports_ask_investments, Icons.Outlined.Insights),
     ReportInfo("forecast", R.string.report_forecast, R.string.reports_ask_forecast, Icons.Outlined.Timeline),
 )
+
+/** A report to open from search: a view (null for the overview) and its months. */
+internal data class ReportRequest(val key: Int, val view: String?, val from: String?, val to: String?)
 
 /** What each view is called on its report's switch: short, since the report's name says the rest. */
 private val ViewLabels = mapOf(
@@ -223,9 +234,13 @@ private val OriginSaver = listSaver<ReportOrigin?, String>(
     { if (it.size <= PICK_PARTS + 2) null else ReportOrigin(it[0], it.subList(3, PICK_PARTS + 3), it.drop(PICK_PARTS + 3).toSet(), it[1].toIntOrNull() ?: 0, it[2].toIntOrNull() ?: 0) },
 )
 
-/** A report request: the budget snapshot (by identity), the filter, and the retry attempt. */
-private data class ReportKey(val budget: JSONObject, val from: String, val to: String, val accounts: List<String>, val categories: List<String>, val attempt: Int) {
-    fun filter(): JSONObject = JSONObject().put("from", from).put("to", to).put("accountIds", JSONArray(accounts)).put("categoryIds", JSONArray(categories))
+/**
+ * A report request: the budget snapshot (by identity), the filter, the retry attempt, and today, which
+ * ends the engine's calendar and says which month is still going ("YYYY-MM-DD").
+ */
+private data class ReportKey(val budget: JSONObject, val from: String, val to: String, val accounts: List<String>, val categories: List<String>, val attempt: Int,
+                             val today: String) {
+    fun filter(): JSONObject = JSONObject().put("from", from).put("to", to).put("accountIds", JSONArray(accounts)).put("categoryIds", JSONArray(categories)).put("today", today)
 }
 /** Models carry words, so each key holds the interface's language too: a new language rebuilds them. */
 /** What the overview's cards are about: its month, in a language, with or without the Investments card, as of a day. */
@@ -234,6 +249,42 @@ private data class ViewKey(val data: ReportKey, val id: String, val options: Rep
 private data class ForecastKey(val budget: JSONObject, val today: LocalDate, val months: Int, val accounts: List<String>, val attempt: Int)
 private data class ForecastViewKey(val data: ForecastKey, val language: Any?)
 private data class DrillRequest(val key: ReportKey, val target: DrillTarget)
+
+/**
+ * The report's key for a drill: a category opened for one month (Over time's pinned month) reads that
+ * month's lines, breakdown and export alone; every other drill reads the report's months.
+ */
+private fun ReportKey.within(target: DrillTarget): ReportKey {
+    val months = drillMonths(target) ?: return this
+    return copy(from = months.first, to = months.second)
+}
+
+/**
+ * The transactions behind a figure, kept by what they're of (the target, the report's months, accounts
+ * and categories, and a category's subcategory choice, [SubcategoryChoice]) rather than by the budget
+ * snapshot a [ReportKey] holds: an edit, in the editor or the register it opened, refreshes them in place.
+ */
+private data class DrillScope(val target: DrillTarget, val from: String, val to: String, val accounts: List<String>, val categories: List<String>,
+                              val choice: String = SubcategoryChoice.ALL) {
+    fun fits(key: ReportKey) = key.from == from && key.to == to && key.accounts == accounts && key.categories == categories
+    companion object {
+        fun of(key: ReportKey, target: DrillTarget) = DrillScope(target, key.from, key.to, key.accounts, key.categories)
+    }
+}
+private val DrillSaver = listSaver<DrillScope?, String>(
+    { it?.let { d ->
+        listOf(JSONObject().put("title", d.target.title).put("dimension", d.target.dimension).put("key", d.target.key).put("dayFrom", d.target.from).put("dayTo", d.target.to)
+            .put("from", d.from).put("to", d.to).put("accounts", JSONArray(d.accounts)).put("categories", JSONArray(d.categories)).put("choice", d.choice).toString())
+    } ?: emptyList() },
+    { saved ->
+        saved.firstOrNull()?.let { runCatching { JSONObject(it) }.getOrNull() }?.let { j ->
+            fun list(name: String) = j.optJSONArray(name)?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
+            fun day(name: String) = j.optString(name).takeIf { j.has(name) && !j.isNull(name) && it.isNotEmpty() }
+            DrillScope(DrillTarget(j.optString("title"), j.optString("dimension"), j.optString("key"), day("dayFrom"), day("dayTo")),
+                j.optString("from"), j.optString("to"), list("accounts"), list("categories"), j.optString("choice"))
+        }
+    },
+)
 
 /** Parses a budget for reports once per snapshot and language, from whichever worker asks first. */
 private class ReportBudgetCache {
@@ -268,7 +319,8 @@ private class FigureCache {
 @Composable
 internal fun ReportsScreen(budget: JSONObject, report: JSONObject?, summary: JSONObject?, month: String, onMonth: (String) -> Unit, vm: BudgetViewModel,
                            bar: @Composable RowScope.() -> Unit, openRegister: ((RegisterTarget) -> Unit)? = null,
-                           setUpHoldings: ((String) -> Unit)? = null, editTransaction: (JSONObject) -> Unit) {
+                           setUpHoldings: ((String) -> Unit)? = null, editing: Boolean = false, returned: Int = 0, request: ReportRequest? = null,
+                           editTransaction: (JSONObject) -> Unit) {
     // The open view, by its id: one of the reports there were, so a place saved before still lands on its view.
     var open by rememberSaveable { mutableStateOf<String?>(null) }
     var lastViews by rememberSaveable { mutableStateOf("") }
@@ -294,6 +346,17 @@ internal fun ReportsScreen(budget: JSONObject, report: JSONObject?, summary: JSO
     }
     // The Investments report is there only while an account has holdings; left open, it goes with them.
     val holdings = remember(budget) { holdingAccountIds(budget).isNotEmpty() }
+    // A report search opened (Request 57): its view, over its months when it has them. Taken once.
+    var requestDone by remember { mutableIntStateOf(0) }
+    LaunchedEffect(request?.key) {
+        val asked = request?.takeIf { it.key != requestDone } ?: return@LaunchedEffect
+        requestDone = asked.key
+        val view = asked.view ?: return@LaunchedEffect overview()
+        if (reportPlace(view) == null) return@LaunchedEffect overview()
+        val from = asked.from?.take(7); val to = asked.to?.take(7)
+        if (from != null && to != null && rangeApplies(view)) range = MonthRange(RangePreset.Custom, from, to)
+        chooseView(view)
+    }
     // An account's Holdings page, opened from a report (an account's row, or one on a holding's page):
     // a page of Reports' own, over the report, which stays just as it was under it (its place in the
     // list, what's pinned and open, the page it was opened on), so Back comes straight back to it.
@@ -311,7 +374,7 @@ internal fun ReportsScreen(budget: JSONObject, report: JSONObject?, summary: JSO
             // On its own a report has a way back to the overview; beside the list it needs one only to go back to where it was opened from.
             val back = goBack.takeIf { LocalSplitList.current == null || origin != null }
             ReportPage(ViewInfo(place.second), info, budget, vm, bar, cache, context, today, month, range, { range = it }, accounts, { accounts = it }, categories, { categories = it },
-                chooseView, openFrom, restoring, { restoring = null }, back, openRegister, openHoldings, setUpHoldings, holdings, editTransaction)
+                chooseView, openFrom, restoring, { restoring = null }, back, openRegister, openHoldings, setUpHoldings, holdings, editTransaction, editing, returned)
         }
     }
     ListDetail(
@@ -495,7 +558,7 @@ private fun OverviewCardView(card: OverviewCard, modifier: Modifier, onOpen: (St
                 }
             } else {
                 BigFigure(card.figure, toneColor(card.tone))
-                Text(card.note, color = ur.text2, fontSize = 15.sp, lineHeight = 20.sp)
+                Text(card.note, Modifier.spokenAmounts(card.note), color = ur.text2, fontSize = 15.sp, lineHeight = 20.sp)
             }
             if (bars != null) MiniBars(bars, selected = picked, onSelect = { picked = it })
             if (card.split.isNotEmpty()) {
@@ -517,7 +580,8 @@ private fun PickedMonth(bars: MiniBarsModel, i: Int) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     LegendKey(palette.color(s.color))
                     Spacer(Modifier.width(6.dp))
-                    Text(bars.texts.getOrNull(k)?.getOrNull(i).orEmpty(), color = ur.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, style = Tabular, maxLines = 1)
+                    val said = bars.texts.getOrNull(k)?.getOrNull(i).orEmpty()
+                    Text(said, Modifier.spokenAmounts(said), color = ur.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, style = Tabular, maxLines = 1)
                 }
             }
         }
@@ -526,7 +590,7 @@ private fun PickedMonth(bars: MiniBarsModel, i: Int) {
 
 @Composable
 private fun BigFigure(text: String, color: Color) {
-    Text(text, color = color, fontSize = 32.sp, lineHeight = 38.sp, fontWeight = FontWeight.ExtraBold, style = Tabular, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Text(text, Modifier.spokenAmounts(text), color = color, fontSize = 32.sp, lineHeight = 38.sp, fontWeight = FontWeight.ExtraBold, style = Tabular, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
 // ---------- A report ----------
@@ -597,13 +661,15 @@ private fun ReportPage(
     today: LocalDate, month: String, chosenRange: MonthRange?, setRange: (MonthRange) -> Unit, accounts: Set<String>, setAccounts: (Set<String>) -> Unit,
     categories: Set<String>, setCategories: (Set<String>) -> Unit, choose: (String) -> Unit, openFrom: (ReportOrigin, String) -> Unit,
     restore: ReportOrigin?, restored: () -> Unit, back: (() -> Unit)?, openRegister: ((RegisterTarget) -> Unit)?, openHoldings: ((String) -> Unit)?, setUpHoldings: ((String) -> Unit)?, holdings: Boolean,
-    editTransaction: (JSONObject) -> Unit,
+    editTransaction: (JSONObject) -> Unit, editing: Boolean = false, returned: Int = 0,
 ) {
     val forecast = info.id == "forecast"
-    // The Investments report's views read the portfolio in place of the report; the Balance sheet reads both, to split what the investment accounts hold.
+    // The Investments report's views read the portfolio in place of the report; Net worth reads both, for its performance;
+    // the Balance sheet reads the engine's statement beside the report.
     val investing = place.id == INVESTMENTS_REPORT
-    val wealth = info.id == "balance" || info.id == "networth"
+    val wealth = info.id == "networth"
     val needsPortfolio = investing || (wealth && holdings)
+    val sheeted = info.id == "balance"
     val thisMonth = YearMonth.from(today).toString()
     // The months in force: those chosen, else the budget's month for a view with the strip of months over it, and the twelve ending with it for the rest.
     val strips = showsStrip(info.id)
@@ -613,7 +679,7 @@ private fun ReportPage(
     fun keyFor(view: String): ReportKey {
         val months = chosenRange ?: defaultRange(month, YearMonth.from(today), single = showsStrip(view))
         return ReportKey(budget, months.from.ifEmpty { context?.earliestMonth ?: thisMonth }, months.to.ifEmpty { thisMonth }, accounts.sorted(),
-            if (categoriesApply(view)) categories.sorted() else emptyList(), attempt)
+            if (categoriesApply(view)) categories.sorted() else emptyList(), attempt, today.toString())
     }
     val key = keyFor(info.id)
     val latestKey by rememberUpdatedState(key)
@@ -686,6 +752,14 @@ private fun ReportPage(
             })
     }
     val held = portfolio?.takeIf { it.scope == portfolioKey && needsPortfolio }
+    var sheetData by remember { mutableStateOf<ScopedResult<BalanceSheetData>?>(null) }
+    LaunchedEffect(key, sheeted) {
+        if (!sheeted) return@LaunchedEffect
+        vm.await("balanceSheet", key.filter()).fold(
+            { json -> sheetData = ScopedResult(key, withContext(Dispatchers.Default) { parseBalanceSheet(json) }) },
+            { error = ScopedResult(key, it.message ?: Words[R.string.reports_failed_one]) })
+    }
+    val statement = sheetData?.takeIf { it.scope == key && sheeted }
 
     // A report's own choices start afresh when another report opens, as the desktop's do; coming back
     // to the report a "Use report settings" left, they're as they were there.
@@ -715,37 +789,40 @@ private fun ReportPage(
     val scope = ReportScope(key.from, key.to, accounts, info.categories && categories.isNotEmpty(), today, weekStart)
     val prefs = LocalPreferences.current
     val options = ReportOptions(group, byGroup, chartAccounts, allocationBy, flat = prefs.reportsByCategory)
-    val language = languageKey()
+    // With the amounts setting (AmountPrivacy): a report's words built while figures showed are never kept once they're hidden, or the other way round.
+    val language = AmountPrivacy.scope(languageKey())
     val viewKey = ViewKey(key, info.id, options, scope, language)
     var view by remember { mutableStateOf<ScopedResult<ReportView?>?>(null) }
     // Another view of the report, chosen on its switch, with its figures in hand: built here, as the page is composed, so
     // the frame the switch moves in already shows it. Left to the effect below, the page stood for a frame or more with a
     // placeholder where the report goes: shorter than the report, so a list scrolled a little fell back to its top, and
     // the page was drawn twice. The same view's next period or choice is still built on a worker, its last report staying.
-    val switched = remember(viewKey, current != null, held != null) {
+    val switched = remember(viewKey, current != null, held != null, statement != null) {
         val last = view
         val owned = held?.value
         val another = last != null && last.scope != viewKey && (last.scope as? ViewKey)?.id != info.id
         when {
-            !another || forecast || (needsPortfolio && owned == null) -> null
+            !another || forecast || (needsPortfolio && owned == null) || (sheeted && statement == null) -> null
             investing -> ScopedResult<ReportView?>(viewKey, owned?.let { investmentsView(info.id, it, cache.get(key.budget, today), scope, options) })
-            else -> current?.let { ScopedResult<ReportView?>(viewKey, reportView(info.id, it.value, cache.get(key.budget, today), scope, options, owned)) }
+            else -> current?.let { ScopedResult<ReportView?>(viewKey, reportView(info.id, it.value, cache.get(key.budget, today), scope, options, owned, statement?.value)) }
         }
     }
-    LaunchedEffect(viewKey, current != null, held != null) {
+    LaunchedEffect(viewKey, current != null, held != null, statement != null) {
         switched?.let { view = it; return@LaunchedEffect }
         val owned = held?.value
-        if (needsPortfolio && owned == null) return@LaunchedEffect
+        if ((needsPortfolio && owned == null) || (sheeted && statement == null)) return@LaunchedEffect
         if (investing) view = ScopedResult(viewKey, withContext(Dispatchers.Default) { owned?.let { investmentsView(info.id, it, cache.get(key.budget, today), scope, options) } })
         else {
             val figures = current ?: return@LaunchedEffect
-            view = ScopedResult(viewKey, withContext(Dispatchers.Default) { reportView(info.id, figures.value, cache.get(key.budget, today), scope, options, owned) })
+            val lines = statement?.value
+            view = ScopedResult(viewKey, withContext(Dispatchers.Default) { reportView(info.id, figures.value, cache.get(key.budget, today), scope, options, owned, lines) })
         }
     }
     // The report asked for where it's in hand (the page's own, or the one just built for a switch); else what the page last showed.
     val latest = view?.takeIf { it.scope == viewKey } ?: switched ?: view
     // The last report of this kind stays on screen, dimmed, while the next range or snapshot loads.
-    val shown = latest?.takeIf { it.value?.id == info.id }
+    // While amounts are hidden, a report built while they showed is never on screen, even for the frame its next one takes.
+    val shown = latest?.takeIf { it.value?.id == info.id && (!AmountPrivacy.hidden || (it.scope as? ViewKey)?.language == language) }
     val shownKey = shown?.scope as? ViewKey
     val stale = shownKey != null && shownKey.data != key
     val failed = error?.forScope(key)
@@ -772,13 +849,15 @@ private fun ReportPage(
     }
     val forecastCurrent = forecastData?.takeIf { it.scope == forecastKey }
     val forecastViewKey = ForecastViewKey(forecastKey, language)
-    var forecastShown by remember { mutableStateOf<ScopedResult<ForecastView>?>(null) }
+    var forecastBuilt by remember { mutableStateOf<ScopedResult<ForecastView>?>(null) }
     LaunchedEffect(forecastViewKey, forecastCurrent != null) {
         val figures = forecastCurrent ?: return@LaunchedEffect
-        forecastShown = ScopedResult(forecastViewKey, withContext(Dispatchers.Default) {
-            forecastView(figures.value, cache.get(forecastKey.budget, today), forecastKey.accounts.toSet(), forecastKey.months, today)
+        forecastBuilt = ScopedResult(forecastViewKey, withContext(Dispatchers.Default) {
+            forecastView(figures.value, cache.get(forecastKey.budget, today), forecastKey.months, today)
         })
     }
+    // While amounts are hidden, a forecast built while they showed is never on screen, even for the frame its next one takes.
+    val forecastShown = forecastBuilt?.takeIf { !AmountPrivacy.hidden || (it.scope as? ForecastViewKey)?.language == language }
     val forecastShownKey = forecastShown?.scope as? ForecastViewKey
     val forecastStale = forecastShownKey != null && forecastShownKey.data != forecastKey
     val forecastFailed = forecastError?.forScope(forecastKey)
@@ -786,8 +865,16 @@ private fun ReportPage(
     val forecastDim = animateFloatAsState(if (heldFor(forecastStale)) .55f else 1f, tween(200), label = "forecast dim")
     LaunchedEffect(forecastShown?.value, forecastStale) { if (forecast && !forecastStale) forecastShown?.value?.let { pick.keepTo(it) } }
 
-    // The transactions behind a figure, for this exact report.
-    var drill by remember { mutableStateOf<DrillRequest?>(null) }
+    // The transactions behind a figure, for this report's months, accounts and categories, worked out again from
+    // each budget snapshot. Opening the register keeps it: Back from there ([returned] counts those) opens it
+    // again, as it was; coming to Reports any other way doesn't. It's put away while the editor is open.
+    var drillScope by rememberSaveable(stateSaver = DrillSaver) { mutableStateOf<DrillScope?>(null) }
+    var drillLeftAt by rememberSaveable { mutableIntStateOf(-1) }
+    LaunchedEffect(Unit) {
+        if (drillLeftAt >= 0 && returned <= drillLeftAt) drillScope = null
+        drillLeftAt = -1
+    }
+    val drill = drillScope?.takeIf { it.fits(key) }?.let { DrillRequest(key.within(it.target), it.target) }
     // A report's views share the list's place, so switching between them keeps it. Another report opened in this
     // one's place (beside the list of reports, or by "Use report settings") starts at its top; Back to the report a
     // "Use report settings" came from goes back to where that one was.
@@ -818,12 +905,12 @@ private fun ReportPage(
     val filteredPayees = if (payeeSearch.isEmpty()) null else foundPayees?.takeIf { it.first === payeeView }?.second
     val currency = budget.text("currency")
     val uncategorized = if (info.categories) current?.value?.categories?.get(UNCATEGORIZED_BUCKET) ?: 0L else 0L
-    val notice = remember(uncategorized, currency, language) {
+    val notice = remember(uncategorized, currency, language, AmountPrivacy.hidden) {
         if (uncategorized != 0L) Words[R.string.reports_uncategorized_notice, money(uncategorized, currency)] else null
     }
     // Money moved into or out of investments is neither spending nor income: Spending and Income say how much they leave out.
     val invested = current?.value?.invested ?: 0L
-    val investedText = remember(info.id, invested, currency, language) { investedNote(info.id, invested, currency) }
+    val investedText = remember(info.id, invested, currency, language, AmountPrivacy.hidden) { investedNote(info.id, invested, currency) }
 
     // Filters
     var filterOpen by remember { mutableStateOf(false) }
@@ -840,7 +927,10 @@ private fun ReportPage(
         values.forEach { (key, value) -> action.put(key, value ?: JSONObject.NULL) }
         vm.runCommand("workflow", JSONObject().put("action", action))
     }
-    val accountGroups = remember(context, forecast, investing) { context?.let { accountFilterGroups(it, forecast, investing) }.orEmpty() }
+    val accountView = rememberAccountView(vm, budget)
+    val accountGroups = remember(context, accountView, forecast, investing) {
+        context?.takeIf { accountView != null }?.let { ctx -> accountFilterGroups(ctx, { accountView?.get(it)?.reportGroup }, forecast, investing) }.orEmpty()
+    }
     val categoryGroups = remember(context) { context?.let { categoryFilterGroups(it) }.orEmpty() }
     val accountLabel = filterSummary(accountGroups, accounts, stringResource(if (forecast) R.string.reports_all_budget_accounts else R.string.reports_all_accounts)) {
         Words.count(R.plurals.filter_accounts, it.toLong())
@@ -858,7 +948,7 @@ private fun ReportPage(
     // While a group is open on the Category view, the strip is of that group's spending.
     val stripGroup = group.takeIf { info.id == "categories" }
     val stripDim = animateFloatAsState(if (heldFor(stripCurrent == null)) .55f else 1f, tween(200), label = "strip dim")
-    val stripShown = remember(stripMonths, context, key.from, key.to, language, stripGroup) {
+    val stripShown = remember(stripMonths, context, key.from, key.to, language, stripGroup, AmountPrivacy.hidden) {
         if (stripMonths != null && context != null) stripModel(stripMonths, context, key.from, key.to, thisMonth, stripGroup) else null
     }
 
@@ -866,6 +956,9 @@ private fun ReportPage(
     var csv by remember { mutableStateOf("") }
     var exportError by remember { mutableStateOf<String?>(null) }
     val androidContext = LocalContext.current
+    // Asks before the file leaves while amounts are hidden (AmountPrivacy).
+    val realValues = rememberRealValues()
+    realValues.Host()
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
         val content = csv
         if (uri != null) coroutines.launch {
@@ -885,7 +978,7 @@ private fun ReportPage(
         exportError = null
         coroutines.launch {
             vm.await(if (investments) "investmentsCsv" else "reportCsv", parameters).fold(
-                { json -> if (exportKey == latestKey) { csv = json.text("items"); exporter.launch("urbudget-${if (investments) "investments" else "report"}-${rangeKey.from}-${rangeKey.to}.csv") } },
+                { json -> if (exportKey == latestKey) { csv = json.text("items"); realValues.ask(RealValues.Export) { exporter.launch("urbudget-${if (investments) "investments" else "report"}-${rangeKey.from}-${rangeKey.to}.csv") } } },
                 { if (exportKey == latestKey) exportError = it.message })
         }
     }
@@ -893,9 +986,10 @@ private fun ReportPage(
     // The ways out of a report are the app's of the moment, without making the report's actions anew each time.
     val openHoldingsNow by rememberUpdatedState(openHoldings)
     val setUpHoldingsNow by rememberUpdatedState(setUpHoldings)
-    val actions = remember(key, info.id, pick, openHoldings != null, setUpHoldings != null) {
+    val openRegisterNow by rememberUpdatedState(openRegister)
+    val actions = remember(key, info.id, pick, openHoldings != null, setUpHoldings != null, openRegister != null) {
         ReportActions(
-            drill = { target -> drill = DrillRequest(key, target) },
+            drill = { target -> drillScope = DrillScope.of(key, target) },
             // A slice picked under one grouping is no part of another's: a new grouping starts with none.
             setGroup = { group = it; pick.key = null },
             setFlat = { prefs.setReportsByCategory(it); pick.key = null },
@@ -904,7 +998,7 @@ private fun ReportPage(
                 val figures = data?.takeIf { it.scope == key }?.value
                 val currentView = view?.value as? BalancesView
                 if (figures != null && currentView != null) {
-                    chartAccounts = toggleChartAccount(currentView.chosen, balanceAccounts(figures, cache.get(key.budget, today), accounts), id)
+                    chartAccounts = toggleChartAccount(currentView.chosen, balanceAccounts(figures, cache.get(key.budget, today)), id)
                 }
             },
             toggleExpand = { g -> expanded = if (g in expanded) expanded - g else expanded + g },
@@ -912,6 +1006,7 @@ private fun ReportPage(
             setBy = { allocationBy = it },
             openHoldings = if (openHoldings != null) ({ account -> openHoldingsNow?.invoke(account) }) else null,
             setUpHoldings = if (setUpHoldings != null) ({ account -> setUpHoldingsNow?.invoke(account) }) else null,
+            openRegister = if (openRegister != null) ({ account -> openRegisterNow?.invoke(RegisterTarget(account = account)) }) else null,
         )
     }
     OnTapAway { if (info.id != "allocation") pick.key = null }
@@ -923,7 +1018,7 @@ private fun ReportPage(
     val jumpToPayees: () -> Unit = { payeeView?.let { v -> coroutines.launch { listState.animateScrollToItem(chromeItems + payeeListOffset(v)) } } }
     val bodyActions = remember(actions, payeeView, chromeItems) {
         ReportActions(actions.drill, actions.setGroup, actions.setByGroup, actions.toggleChart, actions.toggleExpand, jumpToPayees, actions.setBy, actions.openHoldings, actions.setUpHoldings,
-            actions.setFlat)
+            actions.setFlat, actions.openRegister)
     }
 
     // The details opened over the report stay open while new figures come, on the last ones, dimmed and waiting.
@@ -937,11 +1032,13 @@ private fun ReportPage(
             // Kept by the month and accounts, not the snapshot: new figures for the same month keep what's open in it.
             val statementOf = Triple(pinned, key.accounts, info.id)
             val child = rememberSaveable(statementOf, saver = ChartPick.Saver) { ChartPick() }
-            var sheet by remember(statementOf) { mutableStateOf<BalanceSheetView?>(null) }
+            // Its words are built with the amounts setting (AmountPrivacy): read again when it changes.
+            val statementHidden = AmountPrivacy.hidden
+            var sheet by remember(statementOf, statementHidden) { mutableStateOf<BalanceSheetView?>(null) }
             var sheetOf by remember(statementOf) { mutableStateOf(one) }
             var message by remember(one) { mutableStateOf<String?>(null) }
             var retry by remember(one) { mutableIntStateOf(0) }
-            LaunchedEffect(one, retry) {
+            LaunchedEffect(one, retry, statementHidden) {
                 message = null
                 val raw = vm.await("reports", one.filter())
                 val figures = raw.getOrNull()
@@ -949,16 +1046,15 @@ private fun ReportPage(
                     message = raw.exceptionOrNull()?.message ?: Words[R.string.reports_failed_one]
                     return@LaunchedEffect
                 }
-                val ctx = withContext(Dispatchers.Default) { cache.get(key.budget, today) }
-                val ids = ctx.accounts.filter { it.inNetWorth && (accounts.isEmpty() || it.id in accounts) }.map { it.id }
-                val positions = if (holdings && ids.isNotEmpty()) vm.await("investmentsReport", one.copy(accounts = ids).filter().put("today", today.toString())) else null
-                message = positions?.exceptionOrNull()?.message
+                val lines = vm.await("balanceSheet", one.filter())
+                message = lines.exceptionOrNull()?.message
                 sheet = withContext(Dispatchers.Default) {
                     val report = parseReport(figures)
-                    if (report.months.isEmpty()) null else balanceSheetView(report, ctx, accounts, positions?.getOrNull()?.let(::parsePortfolio), today)
+                    val read = lines.getOrNull()?.let(::parseBalanceSheet)
+                    if (report.months.isEmpty() || read == null) null else balanceSheetView(read, cache.get(key.budget, today), today)
                 }
                 sheetOf = one
-                if (sheet == null) message = Words[R.string.reports_failed_one]
+                if (sheet == null) message = message ?: Words[R.string.reports_failed_one]
             }
             // The month's last statement stays, dimmed, while the next snapshot's is read.
             val sheetStale = stale || (sheet != null && sheetOf != one)
@@ -1017,7 +1113,7 @@ private fun ReportPage(
                     item(key = "notice", contentType = "notice") {
                         val needsCategory = stringResource(R.string.category_needed)
                         Notice(text, Modifier.padding(top = 10.dp), action = stringResource(R.string.common_review),
-                            onAction = { drill = DrillRequest(key, DrillTarget(needsCategory, "category", UNCATEGORIZED_BUCKET)) })
+                            onAction = { drillScope = DrillScope.of(key, DrillTarget(needsCategory, "category", UNCATEGORIZED_BUCKET)) })
                     }
                 }
                 portfolioFailure?.let { message -> item(key = "portfolio-error") {
@@ -1067,9 +1163,13 @@ private fun ReportPage(
     if (incomeOpen) forecastShown?.value?.let { v ->
         IncomeSheet(v.expected, v.payday ?: 0, currency, { setForecast(*it.toTypedArray()) }) { incomeOpen = false }
     }
-    drill?.takeIf { it.key == key }?.let { request ->
-        DrillSheet(request, vm, cache, today, close = { drill = null }, register = openRegister?.let { go -> registerTarget(request)?.let { target -> { drill = null; go(target) } } }) { record ->
-            drill = null; editTransaction(record)
+    if (!editing) drill?.let { request ->
+        val shown = drillScope!!
+        // A child deleted or moved since it was chosen falls back to the whole category.
+        val choice = if (request.target.dimension == "category") SubcategoryChoice.current(budget, request.target.key, shown.choice) else SubcategoryChoice.ALL
+        DrillSheet(request, choice, { drillScope = shown.copy(choice = it) }, vm, cache, today, close = { drillScope = null },
+            register = openRegister?.let { go -> registerTarget(request, choice)?.let { target -> { drillLeftAt = returned; go(target) } } }) { record ->
+            editTransaction(record)
         }
     }
 }
@@ -1084,7 +1184,7 @@ private fun EverydaySheet(current: Long, currency: String, onSave: (Long?) -> Un
         else runCatching { amountValue(text) }.onSuccess { if (abs(it) != current) onSave(abs(it)); onDismiss() }.onFailure { error = it.message }
     }) {
         HelpText(stringResource(R.string.reports_everyday_help))
-        Field(text, { text = it }, stringResource(R.string.reports_everyday_field, currency), numeric = true)
+        PrivateAmountField(text, { text = it }, stringResource(R.string.reports_everyday_field, currency))
         FormError(error)
     }
 }
@@ -1110,7 +1210,7 @@ private fun IncomeSheet(expected: Long?, payday: Int, currency: String, onSave: 
         }.onFailure { error = it.message }
     }) {
         HelpText(stringResource(R.string.reports_income_help))
-        Field(text, { text = it }, stringResource(R.string.reports_income_field, currency), numeric = true)
+        PrivateAmountField(text, { text = it }, stringResource(R.string.reports_income_field, currency))
         Choice(stringResource(R.string.reports_payday), day, days, { day = it })
         FormError(error)
     }
@@ -1120,54 +1220,107 @@ private fun IncomeSheet(expected: Long?, payday: Int, currency: String, onSave: 
  * Where the register shows a figure's transactions: its category or payee over the report's months,
  * or the day, in the one account the report is filtered to. Income sources have no register filter.
  */
-private fun registerTarget(request: DrillRequest): RegisterTarget? {
+private fun registerTarget(request: DrillRequest, choice: String = SubcategoryChoice.ALL): RegisterTarget? {
     val target = request.target
     val from = target.from ?: firstDay(request.key.from)
     val through = target.to ?: lastDay(request.key.to)
     val account = request.key.accounts.singleOrNull().orEmpty()
     return when (target.dimension) {
-        "category" -> RegisterTarget(if (target.key == UNCATEGORIZED_BUCKET) "__none" else target.key, account, from, through)
+        "category" -> RegisterTarget(if (target.key == UNCATEGORIZED_BUCKET) "__none" else target.key, account, from, through,
+            subcategory = if (target.key == UNCATEGORIZED_BUCKET) SubcategoryChoice.ALL else choice)
         "payee" -> target.key.takeIf { it.isNotBlank() }?.let { RegisterTarget(account = account, from = from, through = through, search = it) }
         "day" -> RegisterTarget(account = account, from = from, through = through)
         else -> null
     }
 }
 
-/** The transactions behind a report figure, newest first; one opens in the editor, or all of them in the register. */
+/**
+ * The transactions behind a report figure, newest first; one opens in the editor, or all of them in the register.
+ * A category with subcategories lists its spending by them above the lines (spending::breakdown); picking a row
+ * ([choice]) narrows the lines, the figures, the register and the export to it.
+ */
 @Composable
-private fun DrillSheet(request: DrillRequest, vm: BudgetViewModel, cache: ReportBudgetCache, today: LocalDate, close: () -> Unit, register: (() -> Unit)? = null,
-                       open: (JSONObject) -> Unit) {
-    var model by remember(request) { mutableStateOf<DrillModel?>(null) }
+private fun DrillSheet(request: DrillRequest, choice: String, choose: (String) -> Unit, vm: BudgetViewModel, cache: ReportBudgetCache, today: LocalDate,
+                       close: () -> Unit, register: (() -> Unit)? = null, open: (JSONObject) -> Unit) {
+    val key = request.key
+    val target = request.target
+    val parent = target.key.takeIf { target.dimension == "category" && it != UNCATEGORIZED_BUCKET }
+    val detail = parent != null && SubcategoryChoice.has(key.budget, parent)
+    // The lines last worked out stay while a new snapshot's are (after an edit): no spinner where they were.
+    var answer by remember { mutableStateOf<Pair<DrillRequest, JSONObject>?>(null) }
+    // Its lines' words follow the amounts setting (AmountPrivacy), as the report's do.
+    val hidden = AmountPrivacy.hidden
     var error by remember(request) { mutableStateOf<String?>(null) }
-    LaunchedEffect(request) {
-        val key = request.key
-        val target = request.target
-        val accounts = key.accounts.toSet()
-        if (target.dimension == "income") {
-            // The engine's details cover spending; income lines come from the same snapshot here.
-            model = withContext(Dispatchers.Default) { incomeDrill(key.budget, cache.get(key.budget, today), target.key, key.from, key.to, accounts) }
-        } else vm.await("reportDetails", key.filter().put("dimension", target.dimension).put("key", target.key)).fold(
-            { json ->
-                model = withContext(Dispatchers.Default) {
-                    drillFromDetails(json.rows("items"), key.budget, cache.get(key.budget, today), target.from ?: firstDay(key.from), target.to ?: lastDay(key.to), accounts)
+    // The engine's lines and figures (all of them, plain or one child's, as chosen): asked again for each choice.
+    val picked by rememberUpdatedState(choice)
+    LaunchedEffect(request, hidden) {
+        snapshotFlow { picked }.collectLatest { chosen ->
+            val params = key.filter().put("dimension", target.dimension).put("key", target.key)
+            if (parent != null) SubcategoryChoice.selector(chosen)?.let { params.put("subcategory", it) }
+            vm.await("reportDrill", params).fold(
+                { json -> answer = request to json; error = null },
+                { error = it.message ?: Words[R.string.reports_drill_failed] })
+        }
+    }
+    val model = rememberPrepared(answer, hidden) {
+        answer?.let { (from, json) ->
+            drillFrom(json, from.target.dimension, from.key.budget, cache.get(from.key.budget, today), from.target.from ?: firstDay(from.key.from),
+                from.target.to ?: lastDay(from.key.to), from.key.accounts.toSet())
+        }
+    }
+    // The rows by subcategory, for the whole category whatever is chosen, from each budget snapshot (the last held meanwhile).
+    val breakdown = rememberPage(vm, "report:subcategories", listOf(parent, key.from, key.to, key.accounts, key.categories, languageKey()), key.budget) {
+        if (parent == null || !detail) emptyList()
+        else subcategoryRows(vm.await("subcategoryBreakdown", subcategoryRequest(key.from, key.to, key.accounts, key.categories, parent)).getOrThrow(), cache.get(key.budget, today))
+    }
+    // Export: the engine writes the chosen rows by month, then the system asks where to save them.
+    val coroutines = rememberCoroutineScope()
+    val androidContext = LocalContext.current
+    var csv by remember { mutableStateOf("") }
+    var exportError by remember { mutableStateOf<String?>(null) }
+    // Asks before the file leaves while amounts are hidden, as the report's own CSV does (AmountPrivacy).
+    val realValues = rememberRealValues()
+    realValues.Host()
+    val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        val content = csv
+        if (uri != null) coroutines.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    replacing { mode -> androidContext.contentResolver.openOutputStream(uri, mode) }?.bufferedWriter()?.use { it.write(content) } ?: error(androidContext.getString(R.string.export_destination_failed))
                 }
-            },
-            { error = it.message ?: Words[R.string.reports_drill_failed] })
+            }.onFailure { exportError = it.message }
+        }
+    }
+    val exportRows: () -> Unit = {
+        exportError = null
+        if (parent != null) coroutines.launch {
+            vm.await("subcategoryCsv", subcategoryRequest(key.from, key.to, key.accounts, key.categories, parent, choice)).fold(
+                { json -> csv = json.text("items"); realValues.ask(RealValues.Export) { exporter.launch("urbudget-subcategories-${key.from}-${key.to}.csv") } },
+                { exportError = it.message })
+        }
     }
     val height = screenHeight()
-    val income = request.target.dimension == "income"
+    val income = target.dimension == "income"
     UrSheet(close) {
-        SheetHeader(request.target.title, close, null, null)
+        SheetHeader(target.title, close, null, null)
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = height * .8f), contentPadding = PaddingValues(start = Gutter, end = Gutter, bottom = 28.dp)) {
             item(key = "range", contentType = "range") { Text(model?.range.orEmpty(), color = ur.muted, style = MaterialTheme.typography.bodyMedium) }
             item(key = "figures", contentType = "figures") {
-                Row(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
-                    Figure(model?.figureLabel ?: stringResource(if (income) R.string.report_received else R.string.report_spent), model?.figure ?: "—", Modifier.weight(1f))
-                    Figure(stringResource(R.string.tab_transactions), model?.count ?: "—", Modifier.weight(1f))
-                    Figure(stringResource(R.string.report_average), model?.average ?: "—", Modifier.weight(1f), alignEnd = true)
+                // Three in a row while each fits its third; at the largest text one under another, so no
+                // label is cut ("Transactio", A6-F68).
+                EvenOrStacked(Modifier.fillMaxWidth().padding(vertical = 12.dp), gap = 8.dp, fill = false) {
+                    Figure(model?.figureLabel ?: stringResource(if (income) R.string.report_received else R.string.report_spent), model?.figure ?: "—")
+                    Figure(stringResource(R.string.tab_transactions), model?.count ?: "—")
+                    Figure(stringResource(R.string.report_average), model?.average ?: "—", alignEnd = true)
                 }
                 if (register != null) SecondaryButton(stringResource(R.string.reports_open_in_register), register, Modifier.fillMaxWidth().padding(bottom = 12.dp), icon = Icons.AutoMirrored.Outlined.ReceiptLong)
                 Hairline()
+            }
+            if (detail) item(key = "subcategories", contentType = "subcategories") {
+                // A failure with rows to hold keeps them (held, taking no taps); with none it says so, with Try again.
+                val failed = stringResource(R.string.reports_subcategories_failed)
+                SubcategoryRows(breakdown.value, choice, breakdown.current, breakdown.error?.takeIf { breakdown.value == null }?.let { it.ifBlank { failed } },
+                    choose, retry = breakdown.retry, export = exportRows, exportError)
             }
             if (model == null && error == null) item(key = "loading", contentType = "loading") { DelayedSpinner(Modifier.fillMaxWidth().height(160.dp)) }
             error?.let { message -> item(key = "error", contentType = "error") { Box(Modifier.padding(top = 12.dp)) { FormError(message) } } }
@@ -1176,5 +1329,48 @@ private fun DrillSheet(request: DrillRequest, vm: BudgetViewModel, cache: Report
                 items(m.lines, key = { it.key }, contentType = { "line" }) { line -> DrillLineRow(line) { m.records[line.transactionId]?.let(open) } }
             }
         }
+    }
+}
+
+/**
+ * A category's spending by subcategory, chosen like tabs: All transactions, each child (archived ones
+ * marked), then No subcategory. Rows from an older snapshot stay, taking no taps, while the new ones come.
+ */
+@Composable
+private fun SubcategoryRows(rows: List<SubcategoryRow>?, choice: String, current: Boolean, error: String?, choose: (String) -> Unit,
+                            retry: () -> Unit, export: () -> Unit, exportError: String?) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+        Text(stringResource(R.string.reports_subcategories), color = ur.muted, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(vertical = 6.dp))
+        if (error != null) {
+            FormError(error)
+            SecondaryButton(stringResource(R.string.page_try_again), retry, Modifier.fillMaxWidth().padding(vertical = 6.dp))
+        } else if (rows == null) DelayedSpinner(Modifier.fillMaxWidth().height(48.dp))
+        else {
+            val total = rows.sumOf { it.count }
+            SubcategoryLine(stringResource(R.string.reports_subcategory_all), null, null, choice == SubcategoryChoice.ALL, current, false) { choose(SubcategoryChoice.ALL) }
+            rows.forEach { row ->
+                val id = row.id ?: SubcategoryChoice.PLAIN
+                SubcategoryLine(row.name, row.amount, Words.count(R.plurals.report_transactions_plural, row.count.toLong()), choice == id, current, row.negative,
+                    if (row.archived) stringResource(R.string.reports_subcategory_archived) else null) { choose(id) }
+            }
+            if (total > 0) SecondaryButton(stringResource(R.string.reports_export_csv), export, Modifier.fillMaxWidth().padding(top = 8.dp), icon = Icons.Outlined.FileDownload)
+            FormError(exportError)
+        }
+        Hairline()
+    }
+}
+
+@Composable
+private fun SubcategoryLine(name: String, amount: String?, count: String?, selected: Boolean, enabled: Boolean, negative: Boolean, note: String? = null, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(if (selected) ur.accentSoft else Color.Transparent)
+        .selectable(selected, enabled = enabled, role = Role.Tab, onClick = onClick).heightIn(min = 48.dp).padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            // A subcategory's name is the person's own: kept in its direction in Arabic, as other report rows keep names.
+            Text(Money.own(name), color = ur.text, style = MaterialTheme.typography.bodyLarge, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            listOfNotNull(count, note).takeIf { it.isNotEmpty() }?.let { Text(Money.joined(it), color = ur.muted, style = MaterialTheme.typography.bodySmall, maxLines = 1) }
+        }
+        if (amount != null) Text(amount, Modifier.padding(start = 10.dp).spokenAmounts(amount), color = if (negative) ur.positive else ur.text,
+            style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }

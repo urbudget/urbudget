@@ -54,8 +54,12 @@ class BankTextsEnterTest {
             val asked = listOf(
                 BankTextEntry(listOf(early.id), "checking", "2026-10-24", -1_234L, "Synthetic Shop", "expense"),
                 BankTextEntry(listOf(waiting.id), "card", "2026-10-25", -3_000L, "Diner", "expense"))
-            assertNull(bankTextEntriesProblem(asked, texts, budget))
-            val checked = vm.smsQuery("smsBatchPreview", bankTextsReading(asked, texts, "USD").params()).rows("items").associate { it.getInt("index") to it.getJSONObject("row") }
+            assertNull(bankTextEntriesProblem(asked, budget))
+            // Each amount is one its text writes; one the text doesn't give is refused, naming its payee.
+            assertNull(bankTextAmountsProblem(bankTextsReading(asked, texts, "USD"), "USD"))
+            val madeUp = bankTextAmountsProblem(bankTextsReading(listOf(asked[0].copy(cents = -4_321L)), texts, "USD"), "USD")
+            assertTrue(madeUp, madeUp!!.startsWith("\"Synthetic Shop\""))
+            val checked = vm.smsQuery("smsBatchPreview", bankTextsReading(asked, texts, "USD").params()).rows("items").associateBy { it.getInt("index") }
             val decided = bankTextsDecide(asked.map { it.copy(match = "new") }, checked, budget)
             assertEquals(2, decided.entries.size)
             val card = JSONObject().put("action", "enter").put("entries", JSONArray(decided.entries.map { it.card() }))

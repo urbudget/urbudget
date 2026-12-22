@@ -44,9 +44,12 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
     val page = rememberPage(vm, "library", Unit, budget, Fresh.of(revision), Fresh.of(syncPass), remember { Fresh.of(Any()) }) { readLibrary(budget != null) }
     val loaded = page.value != null
     val entries = page.value?.entries.orEmpty()
+    LaunchedEffect(entries) { SavedViews.forgetPurged(SavedViews.PreferenceStore(context), entries) }
     val backups = page.value?.backups.orEmpty()
     val keep = page.value?.keep ?: "0"
     val token = page.value?.token.orEmpty()
+    // `read_recovery`'s reply ({budget, matches}) when an edit couldn't be saved.
+    val recovery = page.value?.recovery
     var restoreToken by remember { mutableStateOf("") }
     var dialog by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf<JSONObject?>(null) }
@@ -59,6 +62,9 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
     var asOf by remember { mutableStateOf(LocalDate.now().toString()) }
     var exportPath by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
+    // Asks before the file leaves while amounts are hidden (AmountPrivacy).
+    val realValues = rememberRealValues()
+    realValues.Host()
     val exportBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         val path = exportPath
         if (uri != null && path != null) scope.launch {
@@ -70,6 +76,18 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
             exportPath = null
         }
     }
+    // The unsaved changes as a budget, written whole to the file the person picks (off the main thread: it can be large).
+    var recoveryExport by remember { mutableStateOf<JSONObject?>(null) }
+    val exportRecovery = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        val kept = recoveryExport
+        if (uri != null && kept != null) scope.launch {
+            runCatching { withContext(Dispatchers.IO) {
+                val text = kept.toString(2)
+                replacing { mode -> context.contentResolver.openOutputStream(uri, mode) }?.use { it.write(text.toByteArray(Charsets.UTF_8)) } ?: error(context.getString(R.string.library_save_backup_failed))
+            } }.onSuccess { notice = context.getString(R.string.library_unsaved_exported) }.onFailure { vm.notifyError(it.message ?: context.getString(R.string.library_export_backup_failed)) }
+        }
+        recoveryExport = null
+    }
     // Learn's practice budget: listed after the person's own, named as what it is, and never offered to sync.
     val practiceId = LocalPreferences.current.practiceBudget
     @Composable fun BudgetRow(entry: JSONObject, divider: Boolean = true) {
@@ -77,27 +95,26 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
         val practice = practiceId.isNotEmpty() && entry.text("id") == practiceId
         val trashed = entry.text("lifecycle") in setOf("trashed", "purged")
         val recovery = entry.text("lifecycle") == "recovery"
-        val deletionConflict = entry.text("status") == "deletion_conflict"
+        val resuming = trashed && entry.text("status") == "waiting"
         val remote = entry.text("availability") in setOf("remote", "evicted")
         val missing = entry.optBoolean("missing") && !remote
         val account = entry.text("scope") == "account"
+        // Brief 01: made by a newer UrBudget, it stays closed here; every other budget still opens.
+        val updateRequired = entry.optBoolean("updateRequired") && !trashed
         var menu by remember { mutableStateOf(false) }
         Box {
-            ListRow(entry.text("name"), subtitle = (if (practice) stringResource(R.string.guide_practice_budget) + " · " else "") + "${entry.text("currency")} · ${stringResource(if (deletionConflict) R.string.library_deletion_conflict else if (trashed) R.string.library_trash else if (recovery) R.string.library_kept_copy else if (entry.optBoolean("pending")) R.string.sync_state_waiting else if (remote) R.string.library_available_online else if (current) R.string.library_open_now else if (missing) R.string.library_file_missing else R.string.library_on_device)}",
+            ListRow(entry.text("name"), subtitle = (if (practice) stringResource(R.string.guide_practice_budget) + " · " else "") + if (updateRequired) stringResource(R.string.library_update_required) else "${entry.text("currency")} · ${stringResource(if (resuming) R.string.sync_state_waiting else if (trashed) R.string.library_trash else if (recovery) R.string.library_kept_copy else if (entry.optBoolean("pending")) R.string.sync_state_waiting else if (remote) R.string.library_available_online else if (current) R.string.library_open_now else if (missing) R.string.library_file_missing else R.string.library_on_device)}",
                 icon = Icons.Outlined.AccountBalanceWallet, iconTint = if (current) ur.accent else ur.text2, iconFill = if (current) ur.accentSoft else ur.zeroSoft,
-                onClick = { if (current) dialog = "settings" else if (!state.busy && !missing && !trashed && !recovery) vm.service("library_open", JSONObject().put("id", entry.text("id"))) },
+                onClick = { if (current) dialog = "settings" else if (!state.busy && !missing && !trashed && !recovery && !updateRequired) vm.service("library_open", JSONObject().put("id", entry.text("id"))) },
                 onLongClick = { menu = true }, chevron = !current,
                 trailing = if (current) ({ TagChip(stringResource(R.string.library_open_chip), fill = ur.accentSoft, color = ur.accent) }) else null, divider = divider)
             UrMenu(menu, { menu = false }) {
-                UrMenuItem(text = { Text(stringResource(R.string.common_open)) }, leadingIcon = { Icon(Icons.Outlined.FolderOpen, null) }, enabled = !state.busy && !missing && !trashed && !recovery,
+                UrMenuItem(text = { Text(stringResource(R.string.common_open)) }, leadingIcon = { Icon(Icons.Outlined.FolderOpen, null) }, enabled = !state.busy && !missing && !trashed && !recovery && !updateRequired,
                     onClick = { menu = false; vm.service("library_open", JSONObject().put("id", entry.text("id"))) })
                 if (!missing && !remote) UrMenuItem(text = { Text(stringResource(R.string.library_unfinished_edits)) }, onClick = {
                     menu = false; vm.service("editor_recovery", JSONObject().put("budgetId", entry.text("id"))) { drafts = (it as? JSONArray)?.objects().orEmpty() }
                 })
-                if (deletionConflict) UrMenuItem(text = { Text(stringResource(R.string.library_review_newer)) }, enabled = !state.busy, onClick = {
-                    menu = false; vm.service("library_review_deletion", JSONObject().put("id", entry.text("id"))) { revision++ }
-                })
-                if (entry.text("lifecycle") == "trashed" && !deletionConflict) UrMenuItem(text = { Text(stringResource(R.string.common_restore)) }, onClick = {
+                if (entry.text("lifecycle") == "trashed" && !resuming) UrMenuItem(text = { Text(stringResource(R.string.common_restore)) }, onClick = {
                     menu = false; vm.service("library_restore", JSONObject().put("id", entry.text("id"))) { revision++ }
                 })
                 if (account && !trashed && !remote && !entry.optBoolean("pending")) UrMenuItem(text = { Text(stringResource(R.string.library_remove_download)) }, onClick = {
@@ -163,16 +180,38 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
                     icon = Icons.Outlined.AutoAwesome, onClick = { if (!state.busy && budget != null) { name = freshName; asOf = LocalDate.now().toString(); dialog = "fresh" } })
             }
         }
+        // An edit that couldn't be saved, kept in the recovery file: put back as one change Undo takes back
+        // (`restore_recovery`) while the budget is still the one it was made on, exported, or let go.
+        recovery?.let { kept ->
+            val matches = kept.optBoolean("matches")
+            item(key = "unsaved:title") { Box(pageItem()) { SectionTitle(stringResource(R.string.library_unsaved_title)) } }
+            item(key = "unsaved:notice") {
+                Notice(stringResource(if (matches) R.string.library_unsaved_message else R.string.library_unsaved_changed_message), pageItem(), icon = Icons.Outlined.WarningAmber)
+            }
+            item(key = "unsaved") {
+                ListCard(pageItem().heldBack(page)) {
+                    if (matches) ListRow(stringResource(R.string.library_unsaved_restore), icon = Icons.Outlined.Restore, chevron = false, divider = true, onClick = {
+                        if (!state.busy) vm.restoreRecovery { notice = context.getString(R.string.library_unsaved_restored); revision++ }
+                    })
+                    ListRow(stringResource(R.string.library_unsaved_export), icon = Icons.Outlined.FileUpload, chevron = false, divider = true, onClick = {
+                        recoveryExport = kept.getJSONObject("budget")
+                        realValues.ask(RealValues.Export) { exportRecovery.launch("UrBudget-unsaved-changes-${LocalDate.now()}.json") }
+                    })
+                    ListRow(stringResource(R.string.library_unsaved_keep), icon = Icons.Outlined.Cancel, iconTint = ur.negative, iconFill = ur.negativeSoft, titleColor = ur.negative,
+                        chevron = false, onClick = { if (!state.busy) dialog = "discard" })
+                }
+            }
+        }
         item(key = "backups:title") { Box(pageItem()) { SectionTitle(stringResource(R.string.library_backups), stringResource(R.string.library_backups_detail)) } }
         item(key = "backups:actions") {
             ListCard(pageItem()) {
                 ListRow(stringResource(R.string.library_create_backup), subtitle = stringResource(R.string.library_create_backup_detail), icon = Icons.Outlined.Backup,
-                    onClick = { if (!state.busy && budget != null) vm.service("backup_database") { path -> exportPath = path as? String; revision++; if (exportPath != null) exportBackup.launch("UrBudget-${LocalDate.now()}.json") } }, divider = true)
+                    onClick = { if (!state.busy && budget != null) vm.service("backup_database") { path -> exportPath = path as? String; revision++; if (exportPath != null) realValues.ask(RealValues.Export) { exportBackup.launch("UrBudget-${LocalDate.now()}.json") } } }, divider = true)
                 ListRow(stringResource(R.string.library_export_json), icon = Icons.Outlined.FileUpload, onClick = exportFile, divider = true)
                 ListRow(stringResource(R.string.library_import_json), icon = Icons.Outlined.FileDownload, onClick = importFile)
             }
         }
-        if (budget != null) item(key = "backups:keep") { Box(pageItem()) { Choice(stringResource(R.string.library_keep_backups), keep, listOf("0" to stringResource(R.string.library_keep_all)) + listOf("5", "10", "30").map { it to stringResource(R.string.library_keep_newest, it) }, { value -> page.value?.let { read -> page.put(LibraryRead(read.entries, read.backups, read.token, value)) }; vm.service("set_backup_retention", JSONObject().put("keep", value.toInt())) }) } }
+        if (budget != null) item(key = "backups:keep") { Box(pageItem()) { Choice(stringResource(R.string.library_keep_backups), keep, listOf("0" to stringResource(R.string.library_keep_all)) + listOf("5", "10", "30").map { it to stringResource(R.string.library_keep_newest, it) }, { value -> page.value?.let { read -> page.put(read.copy(keep = value)) }; vm.service("set_backup_retention", JSONObject().put("keep", value.toInt())) }) } }
         if (backups.isNotEmpty()) item(key = "backups") {
             ListCard(pageItem().animateContentSize().heldBack(page)) {
                 backups.forEachIndexed { index, backup ->
@@ -203,6 +242,8 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
         val gone = { deleted: List<JSONObject> ->
             // Its bank texts go with it: the phone keeps them by the budget's file.
             scope.launch(Dispatchers.IO) { deleted.forEach { e -> e.text("path").takeIf { it.isNotBlank() && !File(it).exists() }?.let { SmsInbox.get(context).clear(it) } } }
+            // And its saved views, for every profile (SavedViews).
+            deleted.forEach { SavedViews.forget(SavedViews.PreferenceStore(context), SavedViews.keyOf(it)) }
             dialog = ""; revision++
         }
         AlertDialog(onDismissRequest = { dialog = "" },
@@ -220,11 +261,17 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
             }, enabled = !state.busy) { Text(stringResource(if (dialog == "purge") R.string.library_delete_forever else R.string.library_empty_trash), color = ur.negative) } },
             dismissButton = { TextButton({ dialog = "" }) { Text(stringResource(R.string.common_cancel)) } })
     }
+    if (dialog == "discard") AlertDialog(onDismissRequest = { dialog = "" }, title = { Text(stringResource(R.string.library_unsaved_discard_title)) },
+        text = { Text(stringResource(R.string.library_unsaved_discard_message)) },
+        confirmButton = { TextButton({
+            vm.service("discard_recovery") { dialog = ""; revision++; notice = context.getString(R.string.library_unsaved_discarded) }
+        }, enabled = !state.busy) { Text(stringResource(R.string.library_unsaved_discard), color = ur.negative) } },
+        dismissButton = { TextButton({ dialog = "" }) { Text(stringResource(R.string.common_cancel)) } })
     if (dialog == "delete" || dialog == "restore") AlertDialog(onDismissRequest = { dialog = "" },
         title = { Text(if (dialog == "delete") stringResource(R.string.library_delete_title, selected?.text("name").orEmpty()) else stringResource(R.string.library_restore_title)) },
         text = { Text(if (dialog == "delete") stringResource(R.string.library_trash_message) else stringResource(R.string.library_restore_message, selected?.text("name").orEmpty())) }, confirmButton = { TextButton({
         if (dialog == "delete") vm.service("library_trash", JSONObject().put("id", selected!!.text("id"))) { dialog = ""; revision++ }
-        else vm.service("restore_backup_file", JSONObject().put("path", selected!!.text("path")).put("expectedToken", restoreToken)) { dialog = ""; revision++ }
+        else vm.service("restore_backup_file", JSONObject().put("path", selected!!.text("path")).put("expectedToken", restoreToken).put("light", true)) { dialog = ""; revision++ }
     }, enabled = !state.busy) { Text(if (dialog == "delete") stringResource(R.string.library_move_trash) else stringResource(R.string.common_restore)) } }, dismissButton = { TextButton({ dialog = "" }) { Text(stringResource(R.string.common_cancel)) } })
 }
 
@@ -236,14 +283,19 @@ private fun inTrash(entry: JSONObject) = entry.text("lifecycle") in setOf("trash
 /** A budget in Trash that lives only on this phone: it can be deleted permanently. */
 private fun deviceTrash(entry: JSONObject) = entry.text("lifecycle") in setOf("trashed", "recovery") && entry.text("scope") != "account"
 
-/** What the library page last read: its budgets, backups, the token a restore needs and how many backups are kept. */
-private class LibraryRead(val entries: List<JSONObject>, val backups: List<JSONObject>, val token: String, val keep: String)
+/**
+ * What the library page last read: its budgets, backups, the token a restore needs, how many backups
+ * are kept and the open budget's unsaved changes.
+ */
+private data class LibraryRead(val entries: List<JSONObject>, val backups: List<JSONObject>, val token: String, val keep: String, val recovery: JSONObject?)
 
-/** The library as the page shows it; a budget's backups only with one open. */
+/** The library as the page shows it; a budget's backups and unsaved changes only with one open. */
 private suspend fun readLibrary(open: Boolean): LibraryRead = withContext(Dispatchers.IO) {
     val list = (NativeServices.call("library_snapshot") as JSONObject).getJSONArray("entries")
     val backupList = if (open) NativeServices.call("list_backups") as JSONArray else JSONArray()
     val status = NativeServices.call("native_budget_status") as JSONObject
     val retention = if (open) NativeServices.call("backup_retention") else 0
-    LibraryRead(list.objects(), backupList.objects(), status.getString("token"), retention.toString())
+    // A recovery file that can't be read is left alone, as the desktop and the iPhone do.
+    val recovery = if (open) runCatching { NativeServices.call("read_recovery") as? JSONObject }.getOrNull()?.takeIf { it.optJSONObject("budget") != null } else null
+    LibraryRead(list.objects(), backupList.objects(), status.getString("token"), retention.toString(), recovery)
 }

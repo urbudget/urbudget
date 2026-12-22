@@ -411,13 +411,37 @@ internal data class SmsBatch(val messages: List<BankSms>, val analysis: JSONObje
                               * The payee and category the user set on a row in its editor, by item: another row's change never
                               * overwrites them ([app.urbudget.nativeapp.ui.smsSameName]). Kept apart from the analysis, which the core reads as it's defined.
                               */
-                             val mine: Map<Int, Set<String>> = emptyMap()) {
+                             val mine: Map<Int, Set<String>> = emptyMap(),
+                             /** The subcategory the user chose for a row in the review, by item ([SmsLabelChoice]): never in the analysis. */
+                             val labels: Map<Int, SmsLabelChoice> = emptyMap()) {
     fun params(analysis: JSONObject = this.analysis): JSONObject = JSONObject().put("messages", JSONArray(messages.map { it.json() })).put("analysis", analysis)
     // Drafts reference inbox originals by ID; evidence excerpts are part of the local review.
     fun saved(): String = JSONObject().put("v", 2).put("ids", JSONArray(messages.map { it.id })).put("analysis", analysis)
         .put("ticked", JSONObject(ticked.mapKeys { it.key.toString() })).put("dismissed", JSONArray(dismissed.toList())).put("fresh", JSONArray(fresh.toList()))
         .put("setup", JSONObject(setup.mapValues { it.value.json() })).put("decisions", JSONObject(decisions.mapKeys { it.key.toString() }))
-        .put("mine", JSONObject(mine.map { (i, fields) -> i.toString() to JSONArray(fields.toList()) }.toMap())).toString()
+        .put("mine", JSONObject(mine.map { (i, fields) -> i.toString() to JSONArray(fields.toList()) }.toMap()))
+        .put("labels", JSONObject(labels.map { (i, l) -> i.toString() to l.json() }.toMap())).toString()
+
+    /**
+     * The user's subcategory choice for [item], while it's for the same texts and the same reviewed category; else none
+     * (the row is untouched). Found by its texts when the items were regrouped since, never by position alone.
+     */
+    fun label(item: SmsItem): SmsLabelChoice? = labels[item.index]?.takeIf { it.fits(item) } ?: labels.values.firstOrNull { it.fits(item) }
+
+    /**
+     * The review with the picker's answer for [item] (03a's callback contract): [SmsSubcategoryPick.Untouched] leaves the
+     * choice to the review (a rule's suggestion, or the parent alone), [SmsSubcategoryPick.ParentOnly] keeps the parent on
+     * purpose, and [SmsSubcategoryPick.Child] an active child of the item's category. [category] is the one the row
+     * has once an edit saved with the choice is in (the row's editor may change it).
+     */
+    fun labelled(item: SmsItem, pick: SmsSubcategoryPick, category: String = item.transaction?.text("categoryId").orEmpty()): SmsBatch {
+        val sources = item.sources.map { it.id }
+        return when (pick) {
+            SmsSubcategoryPick.Untouched -> copy(labels = labels - item.index)
+            SmsSubcategoryPick.ParentOnly -> copy(labels = labels + (item.index to SmsLabelChoice(sources, category, null)))
+            is SmsSubcategoryPick.Child -> copy(labels = labels + (item.index to SmsLabelChoice(sources, category, pick.id)))
+        }
+    }
 
     /** Texts a template read on the phone, which the assistant reviewed rather than read in full. */
     val templated: Int get() = analysis.rows("items").filter { it.text("template").isNotBlank() && !it.optBoolean("kept") }.sumOf { sourceIds(it).size }
@@ -494,7 +518,8 @@ internal data class SmsBatch(val messages: List<BankSms>, val analysis: JSONObje
         val at = keep.withIndex().associate { (new, old) -> old to new }
         return SmsBatch(messages.filter { it.id in ids }, JSONObject(analysis.toString()).put("items", JSONArray(keep.map { JSONObject(all.getJSONObject(it).toString()) })),
             ticked.mapNotNull { (i, on) -> at[i]?.let { it to on } }.toMap(), dismissed.mapNotNull { at[it] }.toSet(), fresh, setup,
-            decisions.mapNotNull { (i, d) -> at[i]?.let { it to d } }.toMap(), mine.mapNotNull { (i, f) -> at[i]?.let { it to f } }.toMap())
+            decisions.mapNotNull { (i, d) -> at[i]?.let { it to d } }.toMap(), mine.mapNotNull { (i, f) -> at[i]?.let { it to f } }.toMap(),
+            labels.mapNotNull { (i, l) -> at[i]?.let { it to l } }.toMap())
     }
 
     /** The items with a text from [since] on: a later start takes the rest out of the review. */
@@ -556,7 +581,36 @@ internal data class SmsBatch(val messages: List<BankSms>, val analysis: JSONObje
             val setup = json.optJSONObject("setup")?.let { s -> s.keys().asSequence().mapNotNull { key -> s.optJSONObject(key)?.let(SmsSetupPlan::of)?.let { key to it } }.toMap() }.orEmpty()
             val decisions = json.optJSONObject("decisions")?.let { d -> d.keys().asSequence().associate { it.toInt() to d.getString(it) } }.orEmpty()
             val mine = json.optJSONObject("mine")?.let { m -> m.keys().asSequence().associate { key -> key.toInt() to m.getJSONArray(key).let { a -> (0 until a.length()).map(a::getString).toSet() } } }.orEmpty()
-            SmsBatch(messages, json.getJSONObject("analysis"), ticked, dismissed, fresh, setup, decisions, mine)
+            val labels = json.optJSONObject("labels")?.let { l -> l.keys().asSequence().mapNotNull { key -> l.optJSONObject(key)?.let(SmsLabelChoice::of)?.let { key.toInt() to it } }.toMap() }.orEmpty()
+            SmsBatch(messages, json.getJSONObject("analysis"), ticked, dismissed, fresh, setup, decisions, mine, labels)
+        }.getOrNull()
+    }
+}
+
+/** The answer of the subcategory picker for a review row (brief 03a's callback contract). */
+internal sealed interface SmsSubcategoryPick {
+    /** Left to the review: a payee rule's suggestion when there is one, else the parent alone. */
+    data object Untouched : SmsSubcategoryPick
+    /** The parent alone, on purpose. */
+    data object ParentOnly : SmsSubcategoryPick
+    /** An active child of the row's category. */
+    data class Child(val id: String) : SmsSubcategoryPick
+}
+
+/**
+ * A subcategory chosen for a review row, kept apart from the analysis (which stays parent-only): for the texts it was
+ * chosen for ([sources]) and the category reviewed then ([category]). It holds only while the row reads both the same,
+ * so regrouping, sorting and a partial submit never carry it to another row or another category. A null [subcategoryId]
+ * is the parent alone, on purpose.
+ */
+internal data class SmsLabelChoice(val sources: List<String>, val category: String, val subcategoryId: String?) {
+    fun fits(item: SmsItem): Boolean = category.isNotBlank() && item.sources.map { it.id } == sources && item.transaction?.text("categoryId") == category
+    fun json(): JSONObject = JSONObject().put("sources", JSONArray(sources)).put("categoryId", category).put("subcategoryId", subcategoryId ?: JSONObject.NULL)
+
+    companion object {
+        fun of(json: JSONObject): SmsLabelChoice? = runCatching {
+            val sources = json.getJSONArray("sources").let { a -> (0 until a.length()).map(a::getString) }
+            SmsLabelChoice(sources, json.getString("categoryId"), json.optString("subcategoryId").takeUnless { json.isNull("subcategoryId") || it.isBlank() })
         }.getOrNull()
     }
 }

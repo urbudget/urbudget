@@ -6,6 +6,12 @@ import org.junit.Test
 import java.time.Instant
 
 class SyncApprovalTest {
+    @Test fun successfulMergeNoticesStayVisible() {
+        val result = syncBudgets(synced("""{"state":"ok","budgets":[{"state":"synced","notes":["Check February"]},{"state":"merged","notes":[]}]}"""))
+        assertEquals(BudgetNeed.Notice, result.rows.single().need)
+        assertEquals(2, result.syncing)
+    }
+
     @org.junit.Before fun english() = EnglishWords.install()
 
     private fun status(sync: String) = JSONObject("""{"email":"qa@example.test","sync":$sync}""")
@@ -180,15 +186,14 @@ class SyncApprovalTest {
 
     private fun synced(report: String, protocol: Int = 2) = status("""{"unlocked":true,"protocol":$protocol,"last":$report}""")
     private fun budget(state: String, message: String? = null) =
-        """{"id":"$state","name":"Home","state":"$state","message":${message?.let { "\"$it\"" } ?: "null"},"conflicts":[],"notes":[]}"""
+        """{"id":"$state","name":"Home","state":"$state","message":${message?.let { "\"$it\"" } ?: "null"},"notes":[]}"""
 
     @Test fun theStatusLineSaysSyncIsOnOrWhatNeedsThePerson() {
         assertEquals("Sync is on. Last synced 2 minutes ago.", syncLineText(synced("""{"at":"2026-11-24T11:58:00+00:00","state":"ok","budgets":[${budget("synced")}]}"""), now))
         assertEquals("nothing has synced yet", "Sync is on.", syncLineText(status("""{"unlocked":true,"last":null}"""), now))
         assertEquals("Sync is on. Changes are waiting to sync.", syncLineText(synced("""{"at":"2026-11-24T11:58:00+00:00","state":"waiting","budgets":[${budget("queued")}]}"""), now))
         fun line(report: String) = syncLine(synced(report))
-        assertEquals(SyncLine.Review, line("""{"state":"attention","budgets":[${budget("error")},${budget("conflict")}]}"""))
-        assertEquals(SyncLine.Review, line("""{"state":"attention","budgets":[${budget("deletion_conflict")}]}"""))
+        assertEquals(SyncLine.Attention, line("""{"state":"attention","budgets":[${budget("error")},${budget("synced")}]}"""))
         assertEquals(SyncLine.Update, line("""{"state":"ok","budgets":[${budget("update_app")}]}"""))
         assertEquals(SyncLine.NeedsPlan, line("""{"state":"subscription_required","budgets":[]}"""))
         assertEquals(SyncLine.NeedsPlan, line("""{"state":"attention","budgets":[${budget("subscription_required")}]}"""))
@@ -198,34 +203,58 @@ class SyncApprovalTest {
         // A sync that stopped says why in the engine's words, and plainly when it gave none.
         assertEquals("The server is busy.", syncLineText(synced("""{"state":"error","message":"The server is busy.","budgets":[]}"""), now))
         assertEquals("The last sync didn’t finish.", syncLineText(synced("""{"state":"error","message":null,"budgets":[]}"""), now))
+        // A pass that needs something no budget shows says so in the engine's words, plainly when it gave none.
+        assertEquals("The last sync didn’t finish.", syncLineText(synced("""{"state":"attention","message":null,"budgets":[${budget("synced")}]}"""), now))
+        // A2-F5: a failure kept as it was refused says only its sentence, never the code before it.
+        assertEquals("This device syncs under a new identity now.",
+            syncLineText(synced("""{"state":"error","message":"INSTALLATION_REPLACED: This device syncs under a new identity now.","budgets":[]}"""), now))
         assertNull("a sync that failed isn't when it last synced", lastSyncedAt(synced("""{"at":"2026-11-24T11:58:00+00:00","state":"error","budgets":[]}""")))
     }
 
+    /**
+     * An account still on protocol 1 is told to move. Its passes still run, locked or not: a pass is how
+     * this device hears that another one moved the account (sync.rs `not_on_v2`). Each says to move
+     * (`held_back`), which the status line gives as it is, under the offer to move.
+     */
+    @Test fun anAccountStillOnProtocol1IsToldToMove() {
+        val move = "Move to the new sync in Sync settings to keep syncing. Your budgets are saved on this device."
+        val held = status("""{"protocol":1,"unlocked":true,"upgradeAvailable":true,"upgradeNeedsPassphrase":false,
+            "last":{"at":"2026-11-24T11:59:00+00:00","state":"attention","message":"$move","budgets":[]}}""")
+        assertTrue("the move is offered", syncMoveOffered(held))
+        assertEquals(SyncLine.Failed, syncLine(held))
+        assertEquals(move, syncLineText(held, now))
+        assertTrue("no budget is listed or counted", syncBudgets(held).rows.isEmpty() && syncBudgets(held).syncing == 0)
+        assertTrue("its passes run", syncCanReconcile(held))
+        assertFalse("but no persistent work", syncBackgroundEligible(held))
+        held.getJSONObject("sync").put("unlocked", false)
+        assertTrue("locked here, its passes still run", syncCanReconcile(held))
+        // With the new sync off on urbudget.app, the pass says that instead, and nothing is offered.
+        val off = status("""{"protocol":1,"unlocked":true,"last":{"state":"error","message":"The new sync isn't available for this account yet. Try again later.","budgets":[]}}""")
+        assertFalse(syncMoveOffered(off))
+        assertEquals("The new sync isn't available for this account yet. Try again later.", syncLineText(off, now))
+    }
+
     @Test fun onlyBudgetsThatNeedSomethingAreListedAndTheRestAreCounted() {
-        val all = listOf("synced", "conflict", "uploaded", "recovery", "local_only", "error", "downloaded", "merged", "waiting", "queued",
-            "deletion_conflict", "update_app", "subscription_required", "trashed", "evicted", "paused", "cloud_only")
+        val all = listOf("synced", "uploaded", "recovery", "local_only", "error", "downloaded", "merged", "waiting", "queued",
+            "update_app", "subscription_required", "trashed", "evicted", "paused", "cloud_only")
         val sorted = syncBudgets(synced("""{"state":"attention","budgets":[${all.joinToString(",") { budget(it) }}]}"""))
-        assertEquals(listOf(BudgetNeed.Review, BudgetNeed.KeptCopy, BudgetNeed.DeviceOnly, BudgetNeed.Failed, BudgetNeed.ReviewDeletion, BudgetNeed.Update, BudgetNeed.NeedsPlan),
+        assertEquals(listOf(BudgetNeed.KeptCopy, BudgetNeed.DeviceOnly, BudgetNeed.Failed, BudgetNeed.Update, BudgetNeed.NeedsPlan),
             sorted.rows.map { it.need })
-        assertEquals("in the engine's order", listOf("conflict", "recovery", "local_only", "error", "deletion_conflict", "update_app", "subscription_required"), sorted.rows.map { it.entry.optString("id") })
+        assertEquals("in the engine's order", listOf("recovery", "local_only", "error", "update_app", "subscription_required"), sorted.rows.map { it.entry.optString("id") })
         assertEquals("synced, uploaded, downloaded, merged, waiting and queued", 6, sorted.syncing)
-        // The older sync downloads a budget that is only in the account from here.
-        val older = syncBudgets(synced("""{"state":"ok","budgets":[${budget("cloud_only")},${budget("synced")}]}""", protocol = 1))
-        assertEquals(listOf(BudgetNeed.Download), older.rows.map { it.need })
-        assertEquals(1, older.syncing)
+        // A budget in the account that isn't on this device is the library's, opened from there.
+        assertTrue("cloud_only" !in sorted.rows.map { it.entry.optString("id") })
         val none = syncBudgets(status("""{"unlocked":false,"last":null}"""))
         assertTrue(none.rows.isEmpty() && none.syncing == 0)
         assertTrue(syncBudgets(null).rows.isEmpty())
     }
 
     @Test fun aListedBudgetSaysOnePlainSentence() {
-        fun sentence(state: String, message: String? = null) = budgetSentence(syncBudgets(synced("""{"state":"attention","budgets":[${budget(state, message)}]}""", protocol = 1)).rows.single())
-        assertEquals("It changed on two devices. Choose what to keep.", sentence("conflict"))
-        assertEquals("the engine's own words for what to choose", "The copies differ. Choose which version to keep.", sentence("conflict", "The copies differ. Choose which version to keep."))
+        fun sentence(state: String, message: String? = null) = budgetSentence(syncBudgets(synced("""{"state":"attention","budgets":[${budget(state, message)}]}""")).rows.single())
         assertEquals("Kept only on this phone.", sentence("local_only"))
         assertEquals("It couldn’t sync.", sentence("error"))
         assertEquals("The file is damaged.", sentence("error", "The file is damaged."))
-        assertEquals("In your account, but not on this phone.", sentence("cloud_only"))
+        assertEquals("the engine's sentence, without its code", "The budget changed since it was read.", sentence("error", "CONFLICT: The budget changed since it was read."))
         // A kept copy is worded here: the engine's sentence for it says how sync works.
         assertEquals("A copy kept on this phone. Recover it from the Budget library if you need what’s in it.",
             sentence("recovery", "The account's encryption key changed. Recover this preserved local budget as a new copy."))

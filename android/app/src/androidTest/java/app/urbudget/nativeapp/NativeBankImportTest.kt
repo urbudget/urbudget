@@ -23,20 +23,26 @@ class NativeBankImportTest {
         return response.get("value")
     }
 
-    @Test fun previewApplyAndRepeatUseDesktopDuplicateDetectionThroughJni() {
+    /** A file's review on Checking as the import screen asks for it: a session, then its preview's review. */
+    private fun review(budget: JSONObject, content: String, sessionId: String = "s1"): JSONObject {
+        val base = { JSONObject().put("accountId", "checking").put("content", content) }
+        val session = call("bankSession", budget, base().put("sessionId", sessionId).put("budgetId", "b")) as JSONObject
+        return (call("bankImportPreview", budget, base().put("session", session).put("problemsOnly", true)) as JSONObject).getJSONObject("review")
+    }
+
+    @Test fun previewApplyAndRepeatUseDesktopDuplicateDetectionThroughJni() = runBlocking {
         val budget = JSONObject(asset("native-roundtrip.json"))
-        val params = JSONObject().put("accountId", "checking").put("content", asset("native-bank.csv"))
-            .put("format", "csv").put("dateFormat", "ymd").put("flipSigns", false)
-        val rows = (call("bankPreview", budget, params) as JSONObject).getJSONArray("items")
-        assertEquals(1, rows.length())
-        assertEquals(-1234L, rows.getJSONObject(0).getLong("amount"))
-        assertFalse(rows.getJSONObject(0).getBoolean("duplicate"))
+        val content = asset("native-bank.csv")
+        val items = review(budget, content).records("items")
+        assertEquals(1, items.size)
+        assertFalse(items[0].optBoolean("duplicate"))
+        val rows = prepareBankReview(items, budget, true)
+        assertEquals(-1234L, rows.single().amount)
         assertEquals(4, budget.getJSONArray("transactions").length())
-        val choices = JSONArray().put(JSONObject().put("row", rows.getJSONObject(0)).put("action", "new").put("matchId", JSONObject.NULL))
-        val updated = call("bankApply", budget, JSONObject().put("accountId", "checking").put("choices", choices)) as JSONObject
+        val choices = bankReviewChoices(rows, mapOf(0 to "new"), true)
+        val updated = ServiceTestRuntime.edited(budget, "bankApply", JSONObject().put("accountId", "checking").put("choices", choices))
         assertEquals(5, updated.getJSONArray("transactions").length())
-        val repeated = (call("bankPreview", updated, params) as JSONObject).getJSONArray("items")
-        assertTrue(repeated.getJSONObject(0).getBoolean("duplicate"))
+        assertTrue(review(updated, content, "s2").records("items").single().optBoolean("duplicate"))
         val summary = call("calculate", updated, JSONObject().put("month", "2026-10").put("asOfMonth", "2026-10")) as JSONObject
         assertEquals(142766L, summary.records("accounts").first { it.getString("id") == "checking" }.getLong("balance"))
     }
@@ -58,7 +64,7 @@ class NativeBankImportTest {
         assertEquals(listOf(-320L, -1240L), rows.map { it.amount })
         val choices = bankReviewChoices(rows, rows.indices.associateWith { "new" }, true)
         val remember = parseStatement(preview.getJSONObject("statement")).remember
-        val updated = call("bankApply", budget, JSONObject().put("accountId", "checking").put("choices", choices).put("remember", remember)) as JSONObject
+        val updated = ServiceTestRuntime.edited(budget, "bankApply", JSONObject().put("accountId", "checking").put("choices", choices).put("remember", remember))
         assertEquals(budget.getJSONArray("transactions").length() + 2, updated.getJSONArray("transactions").length())
         // The same broken file again: both lines are known, the fixed one by the line as the file writes it.
         val again = call("bankSession", updated, base().put("sessionId", "s2").put("budgetId", "b")) as JSONObject
@@ -79,13 +85,15 @@ class NativeBankImportTest {
             append("Date,Payee,Memo,Amount\n")
             repeat(500) { append("2026-10-15,Import $it,Synthetic only,-12.34\n") }
         }
-        val params = JSONObject().put("accountId", "checking").put("content", csv).put("format", "csv").put("dateFormat", "ymd")
-        val request = JSONObject().put("version", 1).put("method", "bankPreview").put("budget", budget).put("params", params)
+        val base = { JSONObject().put("accountId", "checking").put("content", csv) }
+        val session = call("bankSession", budget, base().put("sessionId", "s1").put("budgetId", "b")) as JSONObject
+        val request = JSONObject().put("version", 1).put("method", "bankImportPreview").put("budget", budget)
+            .put("params", base().put("session", session).put("problemsOnly", true))
         val wire = NativeBridge.invoke(request.toString())
         assertTrue("Repeated candidate metadata must not grow with rows times candidates", wire.length < 1_000_000)
         val reply = JSONObject(wire)
         assertTrue(reply.optString("error"), reply.getBoolean("ok"))
-        val preview = reply.getJSONObject("value")
+        val preview = reply.getJSONObject("value").getJSONObject("review")
         assertEquals(500, preview.getJSONArray("items").length())
         assertEquals(1, preview.getJSONArray("candidateSets").length())
         assertEquals(1_000, preview.getJSONArray("candidateSets").getJSONObject(0).getJSONArray("candidates").length())
@@ -94,7 +102,7 @@ class NativeBankImportTest {
         assertTrue(prepared.first().options.any { it.first == "match:candidate-999" })
         val choices = bankReviewChoices(prepared, mapOf(0 to "match:candidate-999"), true)
         assertTrue("Import commits must not resend every candidate", choices.toString().length < 1_000_000)
-        val updated = call("bankApply", budget, JSONObject().put("accountId", "checking").put("choices", choices)) as JSONObject
+        val updated = ServiceTestRuntime.edited(budget, "bankApply", JSONObject().put("accountId", "checking").put("choices", choices))
         assertEquals("cleared", updated.records("transactions").first { it.optString("id") == "candidate-999" }.getString("status"))
         assertEquals("uncleared", updated.records("transactions").first { it.optString("id") == "candidate-0" }.getString("status"))
     }

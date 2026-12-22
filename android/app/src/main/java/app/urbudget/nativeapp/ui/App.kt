@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -43,7 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import app.urbudget.nativeapp.AccountTypes
+import app.urbudget.nativeapp.AmountPrivacy
 import app.urbudget.nativeapp.AssistantController
 import app.urbudget.nativeapp.AssistantPlace
 import app.urbudget.nativeapp.AssistantShow
@@ -57,6 +58,12 @@ import app.urbudget.nativeapp.PageRequests
 import app.urbudget.nativeapp.ProposalCards
 import app.urbudget.nativeapp.BudgetUiState
 import app.urbudget.nativeapp.R
+import app.urbudget.nativeapp.SavedViews
+import app.urbudget.nativeapp.search.RegisterHandoff
+import app.urbudget.nativeapp.search.RegisterReadsHolder
+import app.urbudget.nativeapp.search.SearchRoute
+import app.urbudget.nativeapp.search.SearchRoutes
+import app.urbudget.nativeapp.search.SearchScope
 import app.urbudget.nativeapp.TourStops
 import app.urbudget.nativeapp.PageHelp
 import app.urbudget.nativeapp.WeeklyReminder
@@ -70,6 +77,7 @@ import app.urbudget.nativeapp.widgets.ShoppingRun
 import app.urbudget.nativeapp.widgets.WidgetLinkKey
 import app.urbudget.nativeapp.fixOutcome
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -84,8 +92,30 @@ fun UrBudgetApp(vm: BudgetViewModel = viewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val preferences = remember { UiPreferences(NativePreferences(context.applicationContext)) }
+    // Search UrBudget (Request 57): one session for the window, above Welcome and the budget's own
+    // content, so it outlives a page change, a rotation or a fold and ends with the budget or profile.
+    val searchScope = rememberCoroutineScope()
+    val search = remember { SearchController(searchScope) }
+    val syncStatus by NativeServices.syncStatus.collectAsStateWithLifecycle()
+    val profile = SavedViews.profileOf(syncStatus) ?: "local"
+    // The register reads its matches from the engine's prepared index (register_prepare/query/release).
+    // Set once, before any page composes; a test's double, set first, is kept.
+    if (RegisterReadsHolder.native == null) RegisterReadsHolder.native = NativeSearch
+    // The register's prepared indexes go with the budget, and after a minute behind another app.
+    LaunchedEffect(state.budgetIdentity) { if (state.budgetIdentity == null) RegisterReadsHolder.close() }
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.lifecycle.currentStateFlow.collectLatest { now ->
+            if (!now.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) { kotlinx.coroutines.delay(60_000); RegisterReadsHolder.close() }
+        }
+    }
     // Every form, picker and report belongs to one library entry, even when two budgets are identical.
-    CompositionLocalProvider(LocalPreferences provides preferences) { ProvideFold { key(state.budgetIdentity) { BudgetContent(vm, state) } } }
+    CompositionLocalProvider(LocalPreferences provides preferences, LocalSearch provides search) {
+        ProvideFold {
+            key(state.budgetIdentity) { BudgetContent(vm, state) }
+            SearchHost(search, state.budgetIdentity, profile)
+        }
+    }
 }
 
 /** Budget, Transactions, Accounts and Reports are tabs; More opens a drawer of everything else. */
@@ -140,6 +170,11 @@ private class UndoMark(var edit: Long)
 internal fun pageTitle(page: String): String = morePages.firstOrNull { it.key == page }?.let { stringResource(it.title) }
     ?: when (page) { "Assistant" -> stringResource(R.string.assistant_title); "Widgets" -> stringResource(R.string.widget_settings_title); else -> page }
 
+/** Where the app is: what Back from one of search's results goes back to (Request 57). In memory only. */
+private data class NavPlace(val tab: Int, val morePage: String, val parentPage: String, val account: String, val category: String, val subcategory: String,
+                            val from: String, val through: String, val search: String, val returnTab: Int, val holdings: String, val assistant: Boolean,
+                            val handoff: RegisterHandoff?)
+
 @Composable
 private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
     val context = LocalContext.current
@@ -156,6 +191,8 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
     var drawer by remember { mutableStateOf(false) }
     var assistant by rememberSaveable { mutableStateOf(false) }
     val assistantController: AssistantController = viewModel()
+    // Brief 01: a card's change that needs approval is reviewed as any other change is.
+    SideEffect { assistantController.reviewer = vm::approveReview }
     // Another budget has its own conversations; one opened clears an error from before it was.
     LaunchedEffect(state.budgetIdentity) { state.budgetIdentity?.let(assistantController::budgetOpened) }
     // The budget changed, by whatever hand (an edit, the ⋯ menu's Undo or Redo, a message's Undo, a sync):
@@ -190,12 +227,20 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
     // Add an account): its tour may start by itself (formTourStarts), where an ordinary open's never does.
     var editorFromGuide by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<JSONObject?>(null) }
+    // Brief 06: the what-if a payoff plan opens with, and the planned loan payment whose lines are reviewed.
+    var planSeed by remember { mutableStateOf(LoanPlanSeed()) }
+    var reshaping by remember { mutableStateOf<Pair<String, String>?>(null) }
     // A new transaction's payee, category and account from a widget (Quick add, a shopping run's + Add).
     var prefill by remember { mutableStateOf<JSONObject?>(null) }
     // What a widget asked Budget to open, taken there once (BudgetScreen).
     var budgetRequest by remember { mutableStateOf<BudgetRequest?>(null) }
     var accountFilter by rememberSaveable { mutableStateOf("") }
     var categoryFilter by rememberSaveable { mutableStateOf("") }
+    // The subcategory choice a report's drill opened the register on, with the category it's of: it holds
+    // only while the register shows that category. Back to Reports from there is counted, for the drill to open again.
+    var subcategoryFor by rememberSaveable { mutableStateOf("") }
+    val subcategoryFilter = subcategoryFor.substringAfter('\u0000', "").takeIf { categoryFilter.isNotEmpty() && subcategoryFor.substringBefore('\u0000') == categoryFilter }.orEmpty()
+    var reportsReturns by rememberSaveable { mutableIntStateOf(0) }
     // A date range the register opens with, when a budget figure leads to one month's transactions.
     var rangeFrom by rememberSaveable { mutableStateOf("") }
     var rangeThrough by rememberSaveable { mutableStateOf("") }
@@ -209,7 +254,6 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
     var addExpanded by remember { mutableStateOf(true) }
     var fileError by remember { mutableStateOf<String?>(null) }
     var pendingImport by remember { mutableStateOf<String?>(null) }
-    var confirmRestore by remember { mutableStateOf(false) }
     var pendingCreate by remember { mutableStateOf<NewBudget?>(null) }
     // Messages over the page, above the dock (Toasts.kt); their glass blurs the page under them.
     val toasts = remember { Toasts() }
@@ -225,6 +269,16 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
         kotlinx.coroutines.delay(700)
         toasts.show("Imported 12 transactions into Checking. They're waiting for your approval.", undo,
             ToastAction(context.getString(R.string.assistant_categorize)) {}, lastChange = true)
+    }
+    // Hiding amounts, from whichever switch, says so, with Show amounts to take it back (Request 64).
+    // Showing them again, by any switch, takes the message away; opening the app with them hidden
+    // says nothing.
+    LaunchedEffect(toasts, preferences) {
+        AmountPrivacy.changes(snapshotFlow { AmountPrivacy.hidden }).collect { hidden ->
+            val message = Words[R.string.privacy_amounts_hidden_toast]
+            if (hidden) toasts.show(message, ToastAction(Words[R.string.privacy_show_amounts]) { preferences.setHideAmounts(false) })
+            else toasts.withdraw(message)
+        }
     }
     // A large screen has the tabs in a rail at its start instead of the dock. With room for both, the
     // register and Reports show their list and detail side by side, and the register's transaction
@@ -254,6 +308,9 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
     val hingeRoom = hinge?.let { it.start - pageStart }?.takeIf { it >= 280.dp }
     val split = wide && (hingeRoom != null || (rail && room >= SplitWidth))
     val formBeside = split && tab == 1 && morePage.isEmpty() && !holdingsOpen
+    // An editor or a tour owns the screen: Ctrl+K waits for it, as the magnifier does under it. The
+    // transaction form beside a large screen's register isn't one; leaving it asks first (leaveForm).
+    GuardSearch(editor != null && !(formBeside && editor == "transaction") || tour.active)
     // Elsewhere on a large screen the form floats at the side, over the page, rather than taking the screen.
     val formAtSide = appWindow >= MediumWidth && !formBeside
     val paneForm = remember { PaneForm() }
@@ -291,6 +348,9 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
             }.onFailure { fileError = it.message ?: context.getString(R.string.backup_open_failed) }
         }
     }
+    // Asks before the file leaves while amounts are hidden (AmountPrivacy).
+    val realValues = rememberRealValues()
+    realValues.Host()
     val saveFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         // Written after this screen may have gone, so it holds nothing of the screen's.
         val resolver = context.applicationContext.contentResolver
@@ -426,11 +486,14 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
     }
     fun openRegister(target: RegisterTarget, from: Int) {
         categoryFilter = target.category; accountFilter = target.account; rangeFrom = target.from; rangeThrough = target.through; rangeSearch = target.search
+        subcategoryFor = if (target.subcategory.isEmpty() || target.category.isEmpty()) "" else "${target.category}\u0000${target.subcategory}"
         returnTab = from; tab = 1
     }
     fun closeRegister() {
         val back = returnTab
-        categoryFilter = ""; accountFilter = ""; rangeFrom = ""; rangeThrough = ""; rangeSearch = ""; returnTab = -1; tab = back
+        categoryFilter = ""; accountFilter = ""; rangeFrom = ""; rangeThrough = ""; rangeSearch = ""; returnTab = -1; subcategoryFor = ""
+        if (back == 3) reportsReturns++
+        tab = back
     }
     // A widget's, the Quick Settings tile's or a shortcut's place in the app (widgets/WidgetLinks.kt), taken once
     // loading is over, as a notification's page is. Money-changing places open their sheet filled in, to confirm there.
@@ -463,7 +526,7 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
                 openEditor("transaction", fill = fill.takeIf { it.length() > 0 })
             }
             AppLink.Scheduled -> { assistant = false; openPage("Scheduled") }
-            AppLink.Uncategorized -> { assistant = false; leaveForm { morePage = ""; parentPage = ""; accountFilter = ""; openRegister(RegisterTarget(category = "__none"), 0) } }
+            AppLink.Uncategorized -> { assistant = false; leaveForm { morePage = ""; parentPage = ""; accountFilter = ""; openRegister(RegisterTarget.needsCategory(), 0) } }
             AppLink.Reports -> { assistant = false; openTab(3) }
             AppLink.Accounts -> { assistant = false; openTab(2) }
             // An account's own transactions, as tapping it on Accounts opens them; one that's gone opens Accounts.
@@ -506,7 +569,7 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
             "lesson" -> guide.openLearn("minute")
             "tour" -> tour.request()
             "cover", "assign", "fund", "target" -> leaveForm { guide.budgetAsk = act; if (tab != 0 || morePage.isNotEmpty() || accountFilter.isNotEmpty() || categoryFilter.isNotEmpty()) openTab(0) }
-            "categorize" -> leaveForm { morePage = ""; parentPage = ""; openRegister(RegisterTarget(category = "__none"), 0) }
+            "categorize" -> leaveForm { morePage = ""; parentPage = ""; openRegister(RegisterTarget.needsCategory(), 0) }
             "reconcile" -> act.accountId?.let { id -> state.budget?.row("accounts", id) }?.let { openEditor("reconcile", it) }
             "add" -> openEditor("transaction", fromGuide = true)
             "import" -> openEditor("bankImport")
@@ -534,6 +597,162 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
     // One lambda for the app's life, so providing it never redraws the pages; it does what guideAct does now.
     val latestGuideAct by rememberUpdatedState<(GuideAct) -> Unit> { guideAct(it) }
     val guideActs = remember { { act: GuideAct -> latestGuideAct(act) } }
+    // Search UrBudget's results (Request 57), opened with the app's own navigation. A temporary
+    // register view (search's handoff) lives in memory only: never restored or saved.
+    val search = LocalSearch.current
+    var handoff by remember { mutableStateOf<RegisterHandoff?>(null) }
+    var handoffKey by remember { mutableIntStateOf(0) }
+    var reportRequest by remember { mutableStateOf<ReportRequest?>(null) }
+    val pageAnchor = remember { PageAnchor() }
+    // Where search was opened over, to come back to with Back from a result; and where the result went.
+    var searchOrigin by remember { mutableStateOf<NavPlace?>(null) }
+    var searchLanding by remember { mutableStateOf<NavPlace?>(null) }
+    var returnKey by remember { mutableIntStateOf(0) }
+    fun here() = NavPlace(tab, morePage, parentPage, accountFilter, categoryFilter, subcategoryFor, rangeFrom, rangeThrough, rangeSearch, returnTab, holdingsFor, assistant, handoff)
+    fun goBackTo(place: NavPlace) {
+        tab = place.tab; morePage = place.morePage; parentPage = place.parentPage; accountFilter = place.account; categoryFilter = place.category
+        subcategoryFor = place.subcategory; rangeFrom = place.from; rangeThrough = place.through; rangeSearch = place.search; returnTab = place.returnTab
+        holdingsFor = place.holdings; assistant = place.assistant; handoff = place.handoff
+    }
+    fun openHandoff(next: RegisterHandoff) {
+        val budgetNow = state.budget ?: return
+        morePage = ""; parentPage = ""; categoryFilter = ""; rangeFrom = ""; rangeThrough = ""; rangeSearch = ""; subcategoryFor = ""; returnTab = -1; holdingsFor = ""
+        accountFilter = next.account.takeIf { it.isNotEmpty() && budgetNow.row("accounts", it) != null }.orEmpty()
+        // A saved view opens through the register's own hand-over, as one from another account's register does.
+        if (next.savedView != null) {
+            val key = app.urbudget.nativeapp.GuideMemory.budgetKey(state.budgetIdentity)
+            val scope = SavedViews.Scope(SavedViews.profileOf(NativeServices.syncStatus.value) ?: "local", key)
+            SavedViews.load(SavedViews.PreferenceStore(context.applicationContext), scope).firstOrNull { it.id == next.savedView }?.let { view ->
+                // One a newer UrBudget saved, or one with a problem, is never run: the register opens on
+                // what the views list says of it (update, or repair), and the view stays as it is.
+                if (!SavedViews.opensAsSaved(view, budgetNow)) SavedViews.handAsking(key, view.id)
+                else {
+                    val viewState = SavedViews.stateOf(view)
+                    accountFilter = viewState.account
+                    SavedViews.hand(key, viewState.account, view.id, viewState)
+                }
+            }
+            handoff = null
+        } else handoff = next.takeIf { !it.plain }
+        handoffKey++
+        tab = 1
+    }
+    fun applySearch(route: SearchRoute) {
+        drawer = false
+        if (route is SearchRoute.Confirm) { if (route.action == "undo") vm.undo() else vm.redo(); return }
+        if (searchOrigin == null) searchOrigin = here()
+        leaveForm {
+            when (route) {
+                is SearchRoute.Tab -> openTab(route.index)
+                is SearchRoute.Budget -> {
+                    assistant = false; openTab(0)
+                    budgetRequest = BudgetRequest(++requestKey, route.kind, route.id, month = route.month ?: state.month, page = route.page)
+                }
+                is SearchRoute.Report -> { openTab(3); reportRequest = ReportRequest(++requestKey, route.view, route.from, route.to) }
+                is SearchRoute.Register -> openHandoff(route.handoff)
+                is SearchRoute.Editor -> {
+                    val budgetNow = state.budget
+                    val record = route.record?.let { id ->
+                        when (route.kind) {
+                            "schedule" -> budgetNow?.row("schedules", id)
+                            "cardPayment" -> JSONObject().put("id", id)
+                            else -> budgetNow?.row("accounts", id)
+                        }
+                    }
+                    if (route.record != null && record == null) search?.notice = R.string.search_no_longer_there
+                    else openEditor(route.kind, record, route.fill)
+                }
+                is SearchRoute.Page -> { openPage(route.page); pageAnchor.ask(route.page, route.anchor) }
+                is SearchRoute.Holdings -> { morePage = ""; categoryFilter = ""; accountFilter = route.accountId; holdingsFor = route.accountId; returnTab = -1; tab = 1 }
+                is SearchRoute.Assistant -> assistant = true
+                // A preview: it never saves progress or starts practice.
+                is SearchRoute.Learn -> when {
+                    route.kind == "lesson" && route.id != null -> guide.openLearn(route.id, tryIt = false, preview = true)
+                    // A term opens the lesson it belongs to, or Learn with its glossary.
+                    route.kind == "term" && route.id != null -> learnNow?.glossary?.firstOrNull { it.id == route.id }?.lesson
+                        ?.let { guide.openLearn(it, tryIt = false, preview = true) } ?: openPage(LEARN_PAGE)
+                    route.kind == "tour" && route.id != null -> showAround(route.id)
+                    route.part == "checkin" -> guide.checkin = true
+                    else -> openPage(LEARN_PAGE)
+                }
+                is SearchRoute.Help -> guide.help = route.anchor ?: when (tab) { 1 -> PageHelp.TRANSACTIONS; 2 -> PageHelp.ACCOUNTS; 3 -> PageHelp.REPORTS; else -> PageHelp.BUDGET }
+                is SearchRoute.Confirm -> Unit
+            }
+            returnKey++
+            searchLanding = here()
+        }
+    }
+    LaunchedEffect(search?.route) {
+        val request = search?.route ?: return@LaunchedEffect
+        search.opened(request)
+        applySearch(request.route)
+    }
+    LaunchedEffect(search?.returning, search?.shown) {
+        if (search?.returning != true && search?.shown != true) {
+            searchOrigin = null
+            searchLanding = null
+        }
+    }
+    // Going elsewhere from a result (a tab, another page) ends the way back to search.
+    LaunchedEffect(tab, morePage, accountFilter, categoryFilter, holdingsFor) {
+        val landing = searchLanding ?: return@LaunchedEffect
+        val now = here()
+        if (now.tab != landing.tab || now.morePage != landing.morePage || now.account != landing.account || now.category != landing.category || now.holdings != landing.holdings) {
+            searchLanding = null; searchOrigin = null; search?.returning = false
+        }
+    }
+    // What search reads from the page under it, and its handlers' visible titles.
+    val searchNames = remember(state.budget) {
+        state.budget?.let { b ->
+            val own = (b.rows("accounts") + b.rows("categories")).associate { it.text("id") to it.text("name") }
+            // A child by its parent's id and its own (SearchViews.subjectName): "Groceries › Fruit".
+            own + b.rows("subcategories").associate { "${it.text("categoryId")}/${it.text("id")}" to "${own[it.text("categoryId")].orEmpty()} › ${it.text("name")}" }
+        }.orEmpty()
+    }
+    // Every destination's title in the app's language (SearchTitles), read again when it changes.
+    val searchConfiguration = LocalConfiguration.current
+    val searchTitles = remember(searchConfiguration, context) { app.urbudget.nativeapp.search.SearchTitles.of(context.resources) }
+    val searchLanguage = stringResource(R.string.language_code)
+    val searchProfile = SavedViews.profileOf(NativeServices.syncStatus.collectAsStateWithLifecycle().value) ?: "local"
+    val searchPlace = SearchPlace(
+        budgetId = state.budgetIdentity, revision = state.budgetRevision, month = state.month,
+        page = when { state.budget == null -> "welcome"; tab == 4 && morePage.isNotEmpty() -> morePage; else -> listOf("budget", "transactions", "accounts", "reports").getOrElse(tab) { "budget" } },
+        account = accountFilter.ifEmpty { null }, category = categoryFilter.ifEmpty { null }, currency = state.budget?.text("currency").orEmpty(),
+        dateFormat = state.budget?.text("dateFormat")?.ifEmpty { null },
+        access = when { state.budget == null -> "noBudget"; isPracticeBudget(state.budget) -> "practice"; else -> "open" }, names = searchNames,
+    )
+    SideEffect { search?.titles = searchTitles; search?.language = searchLanguage }
+    // Search's own sources for this window: the budget's saved views by name, and bank messages
+    // waiting, by the inbox's own count (the budget's attention groups are the engine's).
+    val appContext = context.applicationContext
+    val identityNow = state.budgetIdentity
+    val revisionNow = state.budgetRevision
+    SideEffect {
+        // The engine knows a budget by its library id (the store's own), not by the database path the
+        // phone's state keeps; asked as a session opens, off the main thread.
+        search?.engineId = { engineBudgetId() }
+        search?.savedViews = {
+            val budgetNow = vm.state.value.budget
+            if (identityNow == null || budgetNow == null) emptyList() else {
+                val scope = SavedViews.Scope(searchProfile, app.urbudget.nativeapp.GuideMemory.budgetKey(identityNow))
+                SavedViews.load(SavedViews.PreferenceStore(appContext), scope).map { view ->
+                    app.urbudget.nativeapp.search.SavedViewSource(view.id, view.name,
+                        view.json.optString("account"),
+                        SavedViews.newer(view) || SavedViews.problems(view, budgetNow).isNotEmpty())
+                }
+            }
+        }
+        search?.attention = {
+            val libraryId = engineBudgetId()
+            if (identityNow == null || libraryId == null) null else {
+                val waiting = runCatching { app.urbudget.nativeapp.SmsInbox.get(appContext).pendingCount(identityNow) }.getOrNull()
+                if (waiting == null || waiting == 0) null
+                else app.urbudget.nativeapp.search.ClientAttention(searchProfile, libraryId, revisionNow.orEmpty(), java.time.Instant.now().toString(),
+                    listOf(app.urbudget.nativeapp.search.ClientAttention.Group("bankMessages", "complete", waiting, "bankMessages.pending", "bankMessages")))
+            }
+        }
+    }
+    LaunchedEffect(searchPlace, searchProfile) { search?.placeChanged(searchPlace, searchProfile) }
     // A loan's actions, from its register, its payment category and its account menu (Planning.tsx's
     // LoanActions). Without details saved, each opens the account form at them.
     val loanActions = remember(vm) {
@@ -552,22 +771,27 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
                     open("loanPlanner", account)
                 }
             },
-            details = { account -> open("loanDetails", account) })
+            details = { account -> open("loanDetails", account) },
+            // Brief 06: every entry point opens the same plan; without details, the details first.
+            setup = { account -> planSeed = LoanPlanSeed(); open(if (terms(account.text("id")) != null) "loanPlan" else "loanDetails", account) },
+            compare = { leaveFormLater { editor = "loanCompare" } },
+            reshape = { transaction, loan -> leaveFormLater { reshaping = transaction to loan; editor = "loanReshape" } },
+            find = { id -> vm.state.value.budget?.row("accounts", id) })
     }
     // The old Loan planner page, which a restored session may still be on: loans are on their
     // accounts now, so it opens the first loan's register (one with details first), as the desktop does.
     LaunchedEffect(morePage, state.budget) {
         val budget = state.budget ?: return@LaunchedEffect
         if (morePage != "Loan planner") return@LaunchedEffect
-        val open = budget.rows("accounts").filter { !it.optBoolean("archived") }
-        val saved = budget.rows("loans").map { it.text("accountId") }.toSet()
-        val balances = state.summary?.rows("accounts")?.associate { it.text("id") to it.optLong("balance") }.orEmpty()
-        val loan = open.firstOrNull { it.text("id") in saved } ?: open.firstOrNull { AccountTypes.hasLoan(it, balances[it.text("id")] ?: it.optLong("openingBalance"), saved) }
+        // The engine's loans (loansOverview), open ones only: the first with saved terms, else the first.
+        val loans = vm.await("loansOverview", JSONObject().put("asOfDate", LocalDate.now().toString())).getOrNull()?.rows("loans").orEmpty()
+            .mapNotNull { row -> budget.row("accounts", row.text("accountId"))?.takeIf { !it.optBoolean("archived") }?.let { row to it } }
+        val loan = (loans.firstOrNull { (row, _) -> row.has("monthlyPayment") } ?: loans.firstOrNull())?.second
         morePage = ""; parentPage = ""
         if (loan != null) openRegister(RegisterTarget(account = loan.text("id")), 0) else tab = 0
     }
     val importFile = { openFile.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
-    val exportFile = { saveFile.launch("UrBudget-${LocalDate.now()}.json") }
+    val exportFile = { realValues.ask(RealValues.Export) { saveFile.launch("UrBudget-${LocalDate.now()}.json") } }
     // Back closes what's open, newest first; pages register their own handlers (search, selection)
     // after this one, so theirs come first. Then an account goes back to Accounts, a page to the first tab.
     // Beside the app the assistant closes once the app has nowhere left to go back to.
@@ -602,7 +826,7 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
     val common: @Composable RowScope.() -> Unit = {
         RoundIconButton(Icons.AutoMirrored.Outlined.Chat, stringResource(R.string.assistant_title), { assistant = true })
         // Sync's state sits in the menu, so a narrow screen keeps room for the month beside these buttons.
-        OverflowMenu(vm, if (cloudStatus?.isNull("email") == false) syncState(cloudStatus) else null, { openPage("Account & sync") },
+        OverflowMenu(vm, if (cloudStatus?.isNull("email") == false) syncMenuLabel(cloudStatus) else null, { openPage("Account & sync") },
             library = { openPage("Budget library") }) { openPage("Settings & data") }
     }
     val budget = state.budget
@@ -687,8 +911,9 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
             // the budgets are compared, and its Undo is still about the import.
             val edit = vm.edits.reporting ?: vm.edits.last.value.edit
             if (before != null && after != null) scope.launch {
-                // Two budgets are compared, off the main thread.
-                val imported = withContext(Dispatchers.Default) { AssistantStart.uncategorized(before, after) }
+                // Two budgets are compared, off the main thread, with the engine's set of what needs a category.
+                val needs = vm.needsCategory()
+                val imported = withContext(Dispatchers.Default) { AssistantStart.uncategorized(before, after, needs) }
                 if (imported.added > 0) {
                     val message = Words.count(if (fromBank) R.plurals.bank_sync_imported_review else R.plurals.bank_imported_review, imported.added.toLong())
                     val undo = undoOf(edit)
@@ -722,7 +947,7 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
         wasCategorizing = categorizing
     }
     CompositionLocalProvider(LocalToast provides toast, LocalToasts provides toasts, LocalLoanActions provides loanActions, LocalInvestmentActions provides investmentActions,
-        LocalSplitList provides splitList, LocalAssistantAsk provides askAssistant,
+        LocalSplitList provides splitList, LocalAssistantAsk provides askAssistant, LocalPageAnchor provides pageAnchor,
         LocalImportSaid provides importSaid, LocalTour provides tour, LocalGuide provides guide, LocalGuideAct provides guideActs) {
     Box(Modifier.fillMaxSize().background(ur.bg)) {
     // The app's own screen: the whole window, or its start side while the assistant shares it. Under the
@@ -761,10 +986,12 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
                         Spacer(Modifier.width(6.dp))
                         Text(stringResource(R.string.page_library))
                     }
+                    // Search UrBudget: settings, Learn and the budgets, before there's a budget.
+                    SearchLauncher()
                 }
                 WelcomeScreen(state.busy, { made ->
                 if (vm.hasExport()) pendingCreate = made else vm.createBudget(made.name, made.currency, made.sample, template = made.template)
-            }, importFile, if (vm.hasExport()) exportFile else null, if (state.recoveryAvailable) ({ confirmRestore = true }) else null) { tab = 4; morePage = "Account & sync" }
+            }, importFile, if (vm.hasExport()) exportFile else null) { tab = 4; morePage = "Account & sync" }
             }
             // Each page's list scrolls under the bar, which turns to glass over it. Bank messages has screens of its own inside and keeps below the bar.
             tab == 4 && morePage.isNotEmpty() -> pageStates.SaveableStateProvider("page:$morePage") { GlassTop(Modifier.fillMaxSize(), padded = morePage == "Bank messages", top = {
@@ -774,7 +1001,7 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
                     when (morePage) {
                         "Account & sync" -> CloudScreen(vm) { openChildPage("Budget library") }
                         "Bank connections" -> BankConnectionsScreen(budget, vm)
-                        "Investments" -> InvestmentsPage(budget) { openChildPage("Interactive Brokers") }
+                        "Investments" -> InvestmentsPage(budget, vm) { openChildPage("Interactive Brokers") }
                         "Interactive Brokers" -> IbkrScreen(budget, vm)
                         "Bank messages" -> SmsImportScreen(budget, vm, setDockHidden = { dockHidden = it }, decline = ::closePage)
                         LEARN_PAGE -> LearnPage(isPracticeBudget(budget), openLesson = { guide.openLearn(it) }, practice = { practiceFrom(null) },
@@ -782,8 +1009,7 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
                             guideSite = { vm.service("account_open", JSONObject().put("next", GUIDE_PATH)) })
                         "Budget library" -> LibraryScreen(budget, vm, importFile, exportFile)
                         "Widgets" -> WidgetSettingsScreen()
-                        else -> MoreScreen(morePage, ::openChildPage, budget, vm, importFile, exportFile,
-                            if (state.recoveryAvailable) ({ confirmRestore = true }) else null) { kind, item -> openEditor(kind, item) }
+                        else -> MoreScreen(morePage, ::openChildPage, budget, vm, importFile, exportFile) { kind, item -> openEditor(kind, item) }
                     }
                 }
             } }
@@ -804,13 +1030,16 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
                 if (account != null) pageStates.SaveableStateProvider("holdings:$openId") {
                     HoldingsScreen(account, budget, vm, onBack = { holdingsFor = "" }, bar = common)
                 }
-            else pageStates.SaveableStateProvider(if (tab == 1) "register:$accountFilter|$categoryFilter|$rangeFrom|$rangeThrough|$rangeSearch" else "tab:$tab") {
+            else pageStates.SaveableStateProvider(if (tab == 1) "register:$accountFilter|$categoryFilter|$subcategoryFilter|$rangeFrom|$rangeThrough|$rangeSearch|${if (handoff != null) "search:$handoffKey" else ""}" else "tab:$tab") {
+            // Search's temporary register view keeps nothing in saved state: no text or ids in a Bundle.
+            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.runtime.saveable.LocalSaveableStateRegistry provides
+                if (tab == 1 && handoff != null) null else androidx.compose.runtime.saveable.LocalSaveableStateRegistry.current) {
                 when (tab) {
                 0 -> BudgetScreen(budget, state.summary, state.month, vm::selectMonth, vm, common,
                     onTransactions = { target -> openRegister(target, 0) },
                     onPayCard = { card -> openEditor("cardPayment", JSONObject().put("id", card)) }, addAccount = { openEditor("account") }, showing = showing,
                     request = budgetRequest)
-                1 -> TransactionsScreen(budget, state.summary, accountFilter, categoryFilter,
+                1 -> TransactionsScreen(budget, state.summary, accountFilter, categoryFilter, subcategoryFilter = subcategoryFilter,
                     onBack = when {
                         returnTab >= 0 -> ({ leaveForm { closeRegister() } })
                         accountFilter.isNotEmpty() -> ({ leaveForm { accountFilter = ""; tab = 2 } })
@@ -822,14 +1051,16 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
                     openAccount = { id -> accountFilter = id; categoryFilter = ""; rangeFrom = ""; rangeThrough = "" },
                     openId = if (formOpenBeside) selected?.text("id") else null,
                     // An assistant card's transactions are shown in the whole register, where every one of them is.
-                    showing = showing?.takeIf { accountFilter.isEmpty() && categoryFilter.isEmpty() && rangeFrom.isEmpty() && rangeThrough.isEmpty() && rangeSearch.isEmpty() })
+                    showing = showing?.takeIf { accountFilter.isEmpty() && categoryFilter.isEmpty() && rangeFrom.isEmpty() && rangeThrough.isEmpty() && rangeSearch.isEmpty() },
+                    handoff = handoff)
                 2 -> AccountsScreen(budget, state.summary, open = { account -> accountFilter = account.text("id"); categoryFilter = ""; tab = 1 },
                     edit = { openEditor("account", it) }, reconcile = { openEditor("reconcile", it) }, add = { openEditor("account") },
                     vm = vm, bar = common)
                 else -> ReportsScreen(budget, state.reports, state.summary, state.month, vm::selectMonth, vm, common,
                     openRegister = { target -> openRegister(target, 3) },
-                    setUpHoldings = { account -> if (account.isEmpty()) openPage("Investments") else holdingsSetup.choose(account) }) { openEditor("transaction", it) }
-            } }
+                    setUpHoldings = { account -> if (account.isEmpty()) openPage("Investments") else holdingsSetup.choose(account) },
+                    editing = editor != null, returned = reportsReturns, request = reportRequest) { openEditor("transaction", it) }
+            } } }
             }
             }
         }
@@ -935,17 +1166,23 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
     if (budget != null) when (editor) {
         // Over the screen, unless it opened beside the register (above).
         "transaction" -> if (!formBeside) transactionForm(budget, state.summary, if (formAtSide) FormHost.Side else FormHost.Screen)
-        "cardPayment" -> selected?.let { CardPaymentSheet(it.text("id"), budget, state.summary, vm) { editor = null } }
+        "cardPayment" -> selected?.let { CardPaymentSheet(it.text("id"), budget, state.summary, vm, addAccount = { openEditor("account") }) { editor = null } }
         "account" -> AccountDialog(selected, budget, vm, fromGuide = editorFromGuide) { editor = null }
         // A loan's details are in its account form; its payment and planner need them saved.
         "loanDetails" -> selected?.let { budget.row("accounts", it.text("id")) }?.let { AccountDialog(it, budget, vm, focusLoan = true) { editor = null } }
             ?: LaunchedEffect(Unit) { editor = null }
-        "loanPayment", "loanPlanner" -> selected?.let { budget.row("accounts", it.text("id")) }?.let { account ->
+        "loanPayment", "loanPlanner", "loanPlan" -> selected?.let { budget.row("accounts", it.text("id")) }?.let { account ->
             val terms = remember(budget, account) { budget.rows("loans").firstOrNull { it.text("accountId") == account.text("id") } }
             if (terms == null) LaunchedEffect(Unit) { editor = null }
             else if (editor == "loanPayment") LoanPaymentSheet(account, terms, budget, state.summary, vm) { editor = null }
-            else LoanPlannerSheet(account, terms, budget, state.summary, vm) { editor = null }
+            else if (editor == "loanPlan") LoanPlanSheet(account, budget, vm, planSeed) { editor = null }
+            // "Use as my plan" and "Edit plan" open the plan in the planner's place; "Compare debts" the comparison.
+            else LoanPlannerSheet(account, terms, budget, state.summary, vm, setup = { seed -> planSeed = seed; editor = "loanPlan" },
+                compare = { editor = "loanCompare" }) { editor = null }
         }
+        "loanCompare" -> LoanCompareSheet(budget, vm, open = { id -> budget.row("accounts", id)?.let { selected = it; planSeed = LoanPlanSeed(); editor = "loanPlan" } }) { editor = null }
+        "loanReshape" -> reshaping?.let { (transaction, loan) -> LoanReshapeSheet(transaction, loan, budget, state.summary, vm) { editor = null; reshaping = null } }
+            ?: LaunchedEffect(Unit) { editor = null }
         "reconcile" -> selected?.let { ReconcileDialog(it, budget, state.summary, vm) { editor = null } }
         "schedule" -> ScheduleDialog(selected, budget, vm) { editor = null }
         "payee" -> PayeeDialog(selected, budget, vm) { editor = null }
@@ -958,6 +1195,15 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
                 fixWithAssistant = { assistantController.prefill(fixImportText); assistant = true }) { editor = null; bankImport = null }
         }
         "ynabImport" -> YnabImportDialog(budget, vm) { editor = null }
+    }
+    // Back from one of search's results: search again, as it was, over the place it was opened from.
+    // Made again with each result opened, so it comes before the page's own Back (but after a form's).
+    key(returnKey) {
+        BackHandler(search?.returning == true && searchOrigin != null && editor == null && !drawer && guide.learn == null && guide.help == null) {
+            searchOrigin?.let(::goBackTo)
+            searchOrigin = null; searchLanding = null
+            search?.comeBack()
+        }
     }
     // Learning the method, part two (LearnViews.kt): Learn, a page's help and the weekly check-in, over the app.
     if (budget != null) CompositionLocalProvider(LocalGuide provides guide, LocalGuideAct provides guideActs) {
@@ -978,7 +1224,8 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
         // A lesson opens in the player over what's showing; Learn itself (its list, its glossary) is a page of More.
         guide.learn?.let { start ->
             if (start.isEmpty()) LaunchedEffect(Unit) { guide.learn = null; openPage(LEARN_PAGE) }
-            else LearnScreen(start, budget.text("currency"), practice = ::practiceFrom, showAround = ::showAround, startTryIt = guide.learnTryIt) { guide.learn = null }
+            else LearnScreen(start, budget.text("currency"), practice = ::practiceFrom, showAround = ::showAround, startTryIt = guide.learnTryIt,
+                preview = guide.learnPreview) { guide.learn = null; guide.learnPreview = false }
         }
     }
     }
@@ -988,6 +1235,15 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
             confirmButton = { TextButton({ afterForm = null; paneForm.discard(); editor = null; then() }) { Text(stringResource(R.string.transaction_unsaved_discard), color = ur.negative) } },
             dismissButton = { TextButton({ afterForm = null }) { Text(stringResource(R.string.transaction_unsaved_keep)) } }, containerColor = ur.surface)
     }
+    // Brief 01: a change that needs the person's approval, over everything.
+    val review by vm.review.collectAsStateWithLifecycle()
+    review?.let { pending -> EditReviewDialog(pending) { answer -> vm.answerReview(answer) } }
+    // Later at a review saved nothing: said so, with the change kept for Try again (brief 01 wave 3).
+    LaunchedEffect(vm, toasts) {
+        vm.notSaved.collect { number ->
+            toasts.show(context.getString(R.string.review_not_saved), ToastAction(context.getString(R.string.page_try_again)) { vm.tryAgain(number) })
+        }
+    }
     val error = state.error ?: fileError ?: state.exportFailure
     if (error != null) AlertDialog(onDismissRequest = { vm.dismissError(); fileError = null }, title = { Text(stringResource(R.string.error_title)) },
         text = { Text(error) }, confirmButton = { TextButton({ vm.dismissError(); fileError = null }) { Text(stringResource(R.string.common_ok)) } }, containerColor = ur.surface)
@@ -995,10 +1251,6 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
         text = { Text(stringResource(R.string.import_replace_message)) },
         confirmButton = { TextButton({ pendingImport?.let { vm.importBudget(it) }; pendingImport = null }) { Text(stringResource(R.string.import_backup_action)) } },
         dismissButton = { TextButton({ pendingImport = null }) { Text(stringResource(R.string.common_cancel)) } }, containerColor = ur.surface)
-    if (confirmRestore) AlertDialog(onDismissRequest = { confirmRestore = false }, title = { Text(stringResource(R.string.restore_previous_title)) },
-        text = { Text(stringResource(R.string.restore_previous_message)) },
-        confirmButton = { TextButton({ vm.restorePreviousBudget(); confirmRestore = false }) { Text(stringResource(R.string.common_restore)) } }, dismissButton = { TextButton({ confirmRestore = false }) { Text(stringResource(R.string.common_cancel)) } },
-        containerColor = ur.surface)
     if (pendingCreate != null) AlertDialog(onDismissRequest = { pendingCreate = null }, title = { Text(stringResource(R.string.create_replace_title)) },
         text = { Text(stringResource(R.string.create_replace_message)) },
         confirmButton = { TextButton({ pendingCreate?.let { vm.createBudget(it.name, it.currency, it.sample, template = it.template) }; pendingCreate = null }) { Text(stringResource(R.string.create_budget_action)) } },
@@ -1127,16 +1379,27 @@ private fun OverflowMenu(vm: BudgetViewModel, sync: Int?, openSync: () -> Unit, 
             UrMenuItem(text = { Text(stringResource(R.string.common_redo)) }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Redo, null) }, enabled = redoAvailable && !busy,
                 onClick = { vm.redo(); open = false })
             MenuDivider()
+            // Hide amounts in the app (AmountPrivacy), from every page with this menu.
+            val prefs = LocalPreferences.current
+            val hidden = AmountPrivacy.hidden
+            UrMenuItem(text = { Text(stringResource(if (hidden) R.string.privacy_show_amounts else R.string.privacy_hide_amounts)) },
+                leadingIcon = { Icon(if (hidden) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff, null) },
+                onClick = { prefs.setHideAmounts(!hidden); open = false })
+            MenuDivider()
             UrMenuItem(text = { Text(stringResource(R.string.library_budgets)) }, leadingIcon = { Icon(Icons.Outlined.FolderOpen, null) }, onClick = { library(); open = false })
             UrMenuItem(text = { Text(stringResource(R.string.page_settings)) }, leadingIcon = { Icon(Icons.Outlined.Settings, null) }, onClick = { settings(); open = false })
         }
     }
 }
 
-/** More: the budget, then every page the tabs don't cover, as a floating panel. */
+/** More: Search UrBudget, the budget, then every page the tabs don't cover, as a floating panel. */
 @Composable
 private fun MoreDrawer(budget: JSONObject, close: () -> Unit, open: (String) -> Unit, bankImport: () -> Unit, ynabImport: () -> Unit) {
     UrSheet(close) {
+        // Search UrBudget's place with a budget open (Request 70): a field over the budget's card that
+        // stays as the rest scrolls. Search opens over the sheet; closing it leaves the sheet as it was.
+        // A phone's bottom sheet (the one with a back of its own) leaves only 4dp under its handle: 8dp in all.
+        SearchUrBudgetField(Modifier.padding(horizontal = Gutter).padding(top = if (LocalSheetBack.current != null) 4.dp else 0.dp, bottom = 14.dp))
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = Gutter).padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(ur.surface2).clickable { open("Budget library") }.padding(14.dp),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -1169,7 +1432,7 @@ private fun MoreDrawer(budget: JSONObject, close: () -> Unit, open: (String) -> 
 private data class NewBudget(val name: String, val currency: String, val sample: Boolean, val template: String?)
 
 @Composable
-private fun WelcomeScreen(busy: Boolean, create: (NewBudget) -> Unit, importFile: () -> Unit, exportFile: (() -> Unit)?, restore: (() -> Unit)?, signIn: () -> Unit) {
+private fun WelcomeScreen(busy: Boolean, create: (NewBudget) -> Unit, importFile: () -> Unit, exportFile: (() -> Unit)?, signIn: () -> Unit) {
     // A new budget's name starts in the language in use; after that it's the person's data.
     val defaultName = stringResource(R.string.welcome_default_name)
     val sampleName = stringResource(R.string.welcome_sample_name)
@@ -1205,10 +1468,7 @@ private fun WelcomeScreen(busy: Boolean, create: (NewBudget) -> Unit, importFile
             ListRow(stringResource(R.string.welcome_import), subtitle = stringResource(R.string.welcome_import_detail), icon = Icons.Outlined.FileOpen, onClick = { if (!busy) importFile() }, divider = true)
             ListRow(stringResource(R.string.welcome_sign_in), subtitle = stringResource(R.string.welcome_sign_in_detail), icon = Icons.Outlined.CloudSync, onClick = { if (!busy) signIn() })
         }
-        if (exportFile != null || restore != null) ListCard {
-            if (exportFile != null) ListRow(stringResource(R.string.welcome_export_recovery), icon = Icons.Outlined.FileUpload, onClick = exportFile, divider = restore != null)
-            if (restore != null) ListRow(stringResource(R.string.welcome_restore_previous), icon = Icons.Outlined.Restore, onClick = restore)
-        }
+        if (exportFile != null) ListCard { ListRow(stringResource(R.string.welcome_export_recovery), icon = Icons.Outlined.FileUpload, onClick = exportFile) }
     }
     if (lesson) LessonScreen(LessonEnd.Create, currency, close = { lesson = false }, finish = {
         lesson = false
@@ -1217,20 +1477,28 @@ private fun WelcomeScreen(busy: Boolean, create: (NewBudget) -> Unit, importFile
     })
 }
 
-/** Where sync stands, as the string the menu shows. */
-private fun syncState(status: JSONObject?): Int {
+/**
+ * Where sync stands, as the string the menu shows; "Sync needs you" and "Sync paused" put a dot on
+ * the menu's button. A pass that didn't end well needs the person even with no budget to list, as
+ * one for an account still on protocol 1 says to move (sync.rs `held_back`), as on the iPhone.
+ */
+internal fun syncMenuLabel(status: JSONObject?): Int {
     val sync = status?.optJSONObject("sync")
     val report = sync?.optJSONObject("last")
     val rows = report?.optJSONArray("budgets")
     val states = (0 until (rows?.length() ?: 0)).map { rows?.optJSONObject(it)?.optString("state") }
     return when {
         sync?.optBoolean("unlocked") != true && (sync?.optBoolean("enabled") == true || report != null) -> R.string.sync_status_paused
-        states.any { it in setOf("conflict", "error", "update_app", "recovery", "subscription_required", "deletion_conflict") } -> R.string.sync_status_attention
+        states.any { it in setOf("error", "update_app", "recovery", "subscription_required") } -> R.string.sync_status_attention
         report?.optString("state") == "offline" -> R.string.sync_status_offline
         report?.optString("state") == "waiting" || status?.optBoolean("libraryPending") == true || states.any { it in setOf("waiting", "queued") } -> R.string.sync_status_waiting
         states.any { it in setOf("paused", "locked", "signed_out") } -> R.string.sync_status_paused
+        report != null && report.optString("state") != "ok" -> R.string.sync_status_attention
         states.any { it == "local_only" } || states.isEmpty() -> R.string.sync_status_device
-        report?.optString("state") == "ok" -> R.string.sync_status_synced
-        else -> R.string.sync_status_attention
+        else -> R.string.sync_status_synced
     }
 }
+
+/** The open budget's library id, the id the engine's search knows it by (`library_snapshot`'s `activeId`). */
+private fun engineBudgetId(): String? =
+    runCatching { (NativeServices.call("library_snapshot") as JSONObject).optString("activeId").ifEmpty { null } }.getOrNull()

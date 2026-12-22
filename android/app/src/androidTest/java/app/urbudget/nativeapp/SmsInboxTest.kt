@@ -81,10 +81,11 @@ class SmsInboxTest {
         val rows = preview.getJSONArray("items")
         assertEquals(1, rows.length())
         assertEquals(-1234L, rows.getJSONObject(0).getJSONObject("row").getLong("amount"))
-        val updated = call("smsBatchApply", budget, base().put("decisions", JSONArray().put(JSONObject().put("index", 0).put("action", "new").put("matchId", JSONObject.NULL))))
+        val updated = ServiceTestRuntime.edited(budget, "smsBatchApply", base().put("decisions", JSONArray().put(JSONObject().put("index", 0).put("action", "new").put("matchId", JSONObject.NULL))))
         val txs = updated.getJSONArray("transactions")
         assertEquals(budget.getJSONArray("transactions").length() + 1, txs.length())
-        assertEquals("uncleared", txs.getJSONObject(txs.length() - 1).getString("status"))
+        val known = budget.records("transactions").map { it.getString("id") }.toSet()
+        assertEquals("uncleared", updated.records("transactions").single { it.getString("id") !in known }.getString("status"))
         assertTrue(call("smsBatchPreview", updated, base()).getJSONArray("items").getJSONObject(0).getJSONObject("row").getBoolean("duplicate"))
     }
 

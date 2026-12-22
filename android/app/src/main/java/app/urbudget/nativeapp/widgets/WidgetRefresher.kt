@@ -1,6 +1,7 @@
 package app.urbudget.nativeapp.widgets
 
 import android.content.Context
+import app.urbudget.nativeapp.GuideMemory
 import android.util.Log
 import app.urbudget.nativeapp.NativeServices
 import app.urbudget.nativeapp.R
@@ -44,9 +45,12 @@ internal object WidgetRefresher {
      * The app showed [budget] (loaded, edited, synced): its format is kept for later writes, and the
      * file is written again once changes have settled for a second.
      */
-    fun budgetShown(context: Context, budget: JSONObject?) {
+    fun budgetShown(context: Context, budget: JSONObject?, identity: String?) {
         runCatching {
             val app = context.applicationContext ?: return
+            val run = WidgetPrefs(app).shopping
+            if (run != null && (budget == null || identity == null ||
+                    run.optString("budgetKey") != GuideMemory.budgetKey(identity))) ShoppingRun.end(app)
             if (budget != null) WidgetPrefs(app).format = WidgetFormat.ofBudget(budget, ::currencySymbol)
             request(app)
         }
@@ -83,7 +87,13 @@ internal object WidgetRefresher {
                 val prefs = WidgetPrefs(app)
                 NativeServices.initialize(app)
                 var assistant: Boolean? = null
-                val text = runCatching { compose(app, prefs).also { assistant = it.optJSONObject("assistant")?.optBoolean("connected") }.toString() }.getOrElse { failure ->
+                val text = runCatching {
+                    val composed = compose(app, prefs)
+                    // The warning window changed while the engine worked: this file is of the old one, and the
+                    // write the change asked for (waiting on this lock) has the new. Nothing is written or drawn.
+                    if (composed.optJSONObject("prefs")?.optInt("billDays") != prefs.settings.billDays) return@withLock
+                    composed.also { assistant = it.optJSONObject("assistant")?.optBoolean("connected") }.toString()
+                }.getOrElse { failure ->
                     // No budget open yet (a new phone), or it couldn't be read: the widgets ask to open the app.
                     Log.i("UrBudgetWidgets", "No snapshot: ${failure.javaClass.simpleName}")
                     JSONObject().put("empty", true).put("writtenAt", System.currentTimeMillis()).put("language", language(app)).toString()
@@ -101,9 +111,10 @@ internal object WidgetRefresher {
 
     private fun compose(context: Context, prefs: WidgetPrefs): JSONObject {
         val today = LocalDate.now()
-        val snapshot = NativeServices.call("query_budget", JSONObject().put("method", "widgetSnapshot")
-            .put("params", JSONObject().put("today", today.toString()))) as JSONObject
+        // The settings first: the file carries the warning window its nudges were worked out for.
         val settings = prefs.settings
+        val snapshot = NativeServices.call("query_budget", JSONObject().put("method", "widgetSnapshot")
+            .put("params", snapshotParams(today, settings))) as JSONObject
         val format = formatFor(snapshot, prefs.format, ::currencySymbol)
         val status = runCatching { NativeServices.call("assistant_status") as JSONObject }.getOrNull()
         val connected = status?.optBoolean("ready") == true
@@ -158,6 +169,10 @@ internal fun formatFor(snapshot: JSONObject, cached: WidgetFormat?, symbolOf: (S
     val symbol = symbolOf(currency)
     return WidgetFormat(symbol = symbol, currency = currency, placement = if (symbol == currency) "after" else "before")
 }
+
+/** What `widgetSnapshot` is asked for: [today], and the phone's warning window for bills. */
+internal fun snapshotParams(today: LocalDate, settings: WidgetSettings): JSONObject =
+    JSONObject().put("today", today.toString()).put("billNudgeDays", WidgetSettings.billDays(settings.billDays))
 
 /** The widget file: the engine's snapshot as it came, with what the phone adds (spec §2). */
 internal fun composeFile(snapshot: JSONObject, format: WidgetFormat, settings: WidgetSettings, assistant: JSONObject, bank: JSONObject?,

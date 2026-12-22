@@ -3,6 +3,7 @@ package app.urbudget.nativeapp
 import android.content.Context
 
 class NativePreferences(context: Context) {
+    private companion object { const val SUBCATEGORIES_CLOSED = "budget.subcategoriesClosed" }
     private val preferences = context.getSharedPreferences("native-preferences", Context.MODE_PRIVATE)
     var automaticSync: Boolean
         get() = preferences.getBoolean("automaticSync", true)
@@ -26,6 +27,13 @@ class NativePreferences(context: Context) {
     var showUpcoming: Boolean
         get() = preferences.getBoolean("showUpcoming", true)
         set(value) { preferences.edit().putBoolean("showUpcoming", value).apply() }
+    /** Unassigned's sheet: its More ways to assign and How Available adds up folds, open (Request 68). */
+    var monthMoreWays: Boolean
+        get() = preferences.getBoolean("monthMoreWays", false)
+        set(value) { preferences.edit().putBoolean("monthMoreWays", value).apply() }
+    var monthSums: Boolean
+        get() = preferences.getBoolean("monthSums", false)
+        set(value) { preferences.edit().putBoolean("monthSums", value).apply() }
     var startPage: String
         get() = preferences.getString("startPage", "budget") ?: "budget"
         set(value) { preferences.edit().putString("startPage", value).apply() }
@@ -48,6 +56,10 @@ class NativePreferences(context: Context) {
     var reportsByCategory: Boolean
         get() = preferences.getBoolean("reportsByCategory", false)
         set(value) { preferences.edit().putBoolean("reportsByCategory", value).apply() }
+    /** Hide amounts in the app (AmountPrivacy): this device's alone. */
+    var hideAmounts: Boolean
+        get() = preferences.getBoolean(AmountPrivacy.KEY, false)
+        set(value) { preferences.edit().putBoolean(AmountPrivacy.KEY, value).apply() }
     /** Count this copy as in use on urbudget.app, anonymously, once a day (UsageCounts). */
     var usageCounts: Boolean
         get() = preferences.getBoolean("usageCounts", true)
@@ -85,16 +97,40 @@ class NativePreferences(context: Context) {
     fun setGuideJourneyHidden(budget: String, value: Boolean) {
         preferences.edit().putString(GuideMemory.forBudget(GuideMemory.JOURNEY_HIDDEN, budget), GuideMemory.tipsValue(value)).apply()
     }
-    /** The weekly check-in's reminder, Sundays at six on this phone: off unless turned on. */
+    /** The weekly check-in's reminder, on the day and at the time chosen on this phone: off unless turned on. */
     var guideReminder: Boolean
         get() = GuideMemory.chosen(preferences.getString(GuideMemory.REMINDER, null))
         set(value) { preferences.edit().putString(GuideMemory.REMINDER, GuideMemory.tipsValue(value)).apply() }
+    /** When it comes: Sunday at 18:00 until chosen; kept when it's turned off, for when it's on again. */
+    internal var guideReminderTime: ReminderTime
+        get() = ReminderTime.of(number(GuideMemory.REMINDER_WEEKDAY), number(GuideMemory.REMINDER_HOUR), number(GuideMemory.REMINDER_MINUTE))
+        set(value) {
+            preferences.edit().putInt(GuideMemory.REMINDER_WEEKDAY, value.day.value).putInt(GuideMemory.REMINDER_HOUR, value.hour)
+                .putInt(GuideMemory.REMINDER_MINUTE, value.minute).apply()
+        }
+    /** The reminder a job waits for, and the last one shown (epoch milliseconds; 0 for none). */
+    var guideReminderPlanned: Long
+        get() = preferences.getLong(GuideMemory.REMINDER_PLANNED, 0L)
+        set(value) { preferences.edit().putLong(GuideMemory.REMINDER_PLANNED, value).apply() }
+    var guideReminderShown: Long
+        get() = preferences.getLong(GuideMemory.REMINDER_SHOWN, 0L)
+        set(value) { preferences.edit().putLong(GuideMemory.REMINDER_SHOWN, value).apply() }
 
     /** The forms whose tour has started by itself on this device (FormTours' names): each does once. */
     var guideForms: Set<String>
         get() = ids(GuideMemory.FORMS)
         set(value) = setIds(GuideMemory.FORMS, value)
 
+    /**
+     * Request 35: the categories whose subcategory rows a budget has folded on the budget, on this
+     * device only (ui/Preferences.kt's SubcategoryFolds reads it), by the budget's key. Never in the budget file.
+     */
+    fun subcategoriesClosed(budget: String): String? = preferences.getString(GuideMemory.forBudget(SUBCATEGORIES_CLOSED, budget), null)
+    fun setSubcategoriesClosed(budget: String, value: String) {
+        preferences.edit().putString(GuideMemory.forBudget(SUBCATEGORIES_CLOSED, budget), value).apply()
+    }
+
     private fun ids(key: String) = GuideMemory.parseIds(preferences.getString(key, null))
+    private fun number(key: String): Int? = if (preferences.contains(key)) runCatching { preferences.getInt(key, 0) }.getOrNull() else null
     private fun setIds(key: String, value: Set<String>) { preferences.edit().putString(key, GuideMemory.formatIds(value)).apply() }
 }

@@ -281,10 +281,7 @@ class PageKeepTest {
     }
 
     @Test
-    fun aFigureRollsOnlyWithinAMonthAndAMonthsNameComesInFromItsSide() {
-        // An edit within November rolls the Unassigned figure; stepping to October draws October's at once.
-        assertTrue(figureMoves(november, november))
-        assertFalse(figureMoves(november, october))
+    fun aMonthsNameComesInFromItsSide() {
         assertEquals(-1, slideWay(november, october, rtl = false))
         assertEquals(1, slideWay(october, november, rtl = false))
         assertEquals(1, slideWay(november, october, rtl = true))

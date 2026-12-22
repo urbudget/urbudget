@@ -36,8 +36,8 @@ class InvestmentReportsTest {
     private fun month(m: String, accounts: Map<String, Long> = emptyMap(), netWorth: Long = 0, market: Long = 0) =
         ReportMonth(m, 0, 0, 0, maxOf(0L, netWorth), 0, netWorth, 0, 0, emptyMap(), emptyMap(), accounts, market)
 
-    private fun data(months: List<ReportMonth>, opening: Map<String, Long>?) =
-        ReportData(months, emptyMap(), emptyMap(), emptyList(), emptyMap(), 0, 0, null, null, opening, months.associate { it.month to null })
+    private fun data(months: List<ReportMonth>, opening: Map<String, Long>) =
+        ReportData(months, emptyMap(), emptyMap(), emptyList(), emptyMap(), 0, 0, 0, null, opening, months.associate { it.month to null })
 
     /** The engine's `investmentsReport`, written to the shape the engine and the three apps agreed (the plan's Appendix A). */
     private val wire = """
@@ -45,9 +45,9 @@ class InvestmentReportsTest {
       "from": "2026-08", "to": "2026-10",
       "total": { "start": 100000, "end": 150000, "put": 30000, "gain": 20000, "rate": 0.16, "yearly": null, "days": 92 },
       "months": [
-        { "month": "2026-08", "value": 110000, "gain": 10000, "put": 0, "byAccount": { "ib": 110000 } },
-        { "month": "2026-09", "value": 135000, "gain": 5000, "put": 20000, "byAccount": { "ib": 115000, "fd": 20000 } },
-        { "month": "2026-10", "value": 150000, "gain": 5000, "put": 10000, "byAccount": { "ib": 128000, "fd": 22000 } }
+        { "month": "2026-08", "value": 110000, "gain": 10000, "put": 0, "byAccount": { "ib": 110000 }, "start": 100000, "putIn": 100000, "cumulativeGain": 10000 },
+        { "month": "2026-09", "value": 135000, "gain": 5000, "put": 20000, "byAccount": { "ib": 115000, "fd": 20000 }, "start": 110000, "putIn": 120000, "cumulativeGain": 15000 },
+        { "month": "2026-10", "value": 150000, "gain": 5000, "put": 10000, "byAccount": { "ib": 128000, "fd": 22000 }, "start": 135000, "putIn": 130000, "cumulativeGain": 20000 }
       ],
       "accounts": [ {
         "accountId": "ib", "source": "ibkr", "sourceAccount": "U1234567", "asOf": "2026-10-20", "joined": "2025-11-14",
@@ -63,11 +63,14 @@ class InvestmentReportsTest {
       } ],
       "allocation": {
         "asOf": "2026-10-19", "total": 150000, "count": 4, "cash": 32000, "accrued": 3000, "cost": 86500, "unrealised": 21500, "unrealisedRate": 0.2486,
-        "largestShare": 0.6, "topFiveShare": 0.7566,
-        "byKind": [ { "key": "Stocks", "value": 90000, "share": 0.6 }, { "key": "Funds", "value": 20000, "share": 0.1333 }, { "key": "Holdings", "value": 5000, "share": 0.0333 },
-          { "key": "Options", "value": -2000, "share": 0 } ],
-        "byAccount": [ { "key": "ib", "value": 128000, "share": 0.8533 }, { "key": "fd", "value": 22000, "share": 0.1467 } ],
-        "byCurrency": [ { "key": "USD", "value": 130000, "share": 0.8667 }, { "key": "EUR", "value": 20000, "share": 0.1333 } ]
+        "largestShare": 0.6, "topFiveShare": 0.7566, "net": 148000, "positiveTotal": 150000, "balance": 148000, "difference": 0, "cashShare": 0.2133,
+        "byKind": [ { "key": "Stocks", "value": 90000, "positive": 90000, "negative": 0, "share": 0.6 }, { "key": "Funds", "value": 20000, "positive": 20000, "negative": 0, "share": 0.1333 },
+          { "key": "Holdings", "value": 5000, "positive": 5000, "negative": 0, "share": 0.0333 }, { "key": "Options", "value": -2000, "positive": 0, "negative": -2000, "share": 0 } ],
+        "kinds": [ { "key": "Stocks", "value": 90000, "positive": 90000, "negative": 0, "share": 0.6 }, { "key": "Cash", "value": 32000, "positive": 32000, "negative": 0, "share": 0.2133 },
+          { "key": "Funds", "value": 20000, "positive": 20000, "negative": 0, "share": 0.1333 }, { "key": "Other investments", "value": 5000, "positive": 5000, "negative": 0, "share": 0.0333 },
+          { "key": "Accrued", "value": 3000, "positive": 3000, "negative": 0, "share": 0.02 }, { "key": "Options", "value": -2000, "positive": 0, "negative": -2000, "share": 0 } ],
+        "byAccount": [ { "key": "ib", "value": 128000, "positive": 128000, "negative": 0, "share": 0.8533 }, { "key": "fd", "value": 22000, "positive": 22000, "negative": 0, "share": 0.1467 } ],
+        "byCurrency": [ { "key": "USD", "value": 130000, "positive": 130000, "negative": 0, "share": 0.8667 }, { "key": "EUR", "value": 20000, "positive": 20000, "negative": 0, "share": 0.1333 } ]
       },
       "holdings": [
         { "key": "US0378331005", "symbol": "AAPL", "name": "Apple", "group": "Stocks", "one": "Stock", "currency": "USD", "value": 90000, "cost": 70000, "gain": 20000, "rate": 0.2857, "share": 0.6, "accounts": ["ib"] },
@@ -80,9 +83,11 @@ class InvestmentReportsTest {
           { "month": "2026-09", "dividends": 0, "interest": 100, "tax": 0, "fees": -50, "other": 0 },
           { "month": "2026-10", "dividends": 800, "interest": 100, "tax": -120, "fees": 0, "other": 0 } ],
         "dividends": 1200, "interest": 300, "tax": -180, "fees": -50, "other": 0, "yield": 0.0123,
+        "earned": 1500, "commissionsByMonth": null, "costs": -230, "net": 1270,
         "commissions": [ { "accountId": "ib", "from": "2025-10-21", "to": "2026-10-20", "amount": -700 } ],
         "reporting": ["ib"], "silent": ["fd"],
-        "byAccount": [ { "accountId": "ib", "dividends": 1200, "interest": 300, "tax": -180, "fees": -50, "other": 0 } ]
+        "byAccount": [ { "accountId": "ib", "dividends": 1200, "interest": 300, "tax": -180, "fees": -50, "other": 0, "commissions": -700, "untied": 0, "incomeReported": true,
+          "earned": 1500, "costs": -230, "net": 1270 } ]
       },
       "unfilled": ["rt"]
     }
@@ -104,15 +109,13 @@ class InvestmentReportsTest {
         val (broker, file) = p.accounts
         assertEquals(listOf("Transfers"), broker.missing)
         assertEquals(2, broker.estimatedDays)
-        assertEquals(AccountParts("2026-07", "2026-07-31", listOf(KindAmount("Stocks", 60000), KindAmount("Bonds", 30000)), 8000, 2000, 0), broker.startParts)
-        assertEquals(2000L, broker.endParts?.rest)
         // What can't be known arrives as null, and stays unknown.
         assertNull(file.rate)
-        assertNull(file.startParts)
         assertTrue(file.sparse)
         assertEquals("2026-09-05", file.joined)
         assertEquals(86500L, p.allocation.cost)
         assertEquals(0.6, p.allocation.largestShare!!, 0.0)
+        // Every parts list stays in the order the engine sent it (it sorts them, allocation.rs).
         assertEquals(listOf("USD", "EUR"), p.allocation.byCurrency.map { it.key })
         assertEquals(listOf("fd", "ib"), p.holdings[1].accounts)
         assertNull(p.holdings[2].cost)
@@ -121,7 +124,13 @@ class InvestmentReportsTest {
         assertEquals(0.0123, p.income.yield!!, 0.0)
         assertEquals(listOf(Commission("ib", "2025-10-21", "2026-10-20", -700)), p.income.commissions)
         assertEquals(listOf("ib") to listOf("fd"), p.income.reporting to p.income.silent)
-        assertEquals(listOf(AccountIncome("ib", 1200, 300, -180, -50, 0)), p.income.byAccount)
+        assertEquals(listOf(AccountIncome("ib", 1200, 300, -180, -50, 0, -700, 0, true, 1500, -230, 1270)), p.income.byAccount)
+        assertEquals(listOf(1500L, -230L, 1270L), listOf(p.income.earned, p.income.costs, p.income.net))
+        assertNull(p.income.commissionsByMonth)
+        assertEquals(listOf(100000L, 120000L, 130000L) to listOf(10000L, 15000L, 20000L), p.months.map { it.putIn } to p.months.map { it.cumulativeGain })
+        assertEquals(listOf("Stocks", "Cash", "Funds", "Other investments", "Accrued", "Options"), p.allocation.kinds.map { it.key })
+        assertEquals(SharePart("Options", -2000, 0.0), p.allocation.kinds.last())
+        assertEquals(0.2133, p.allocation.cashShare!!, 0.0)
         // An engine that knows nothing of trades says nothing of them.
         assertNull(p.total.realised)
         assertTrue(p.months.all { it.realised == null } && p.accounts.all { it.realised == null } && p.income.months.all { it.commissions == null })
@@ -136,21 +145,31 @@ class InvestmentReportsTest {
         assertTrue(holdingAccountIds(budget(emptyList())).isEmpty())
         // An entry for an account that's gone doesn't count.
         assertEquals(setOf("ib"), holdingAccountIds(budget(listOf("ib", "deleted"))))
-        assertFalse(shownReports(holdingAccountIds(budget(emptyList())).isNotEmpty()).any { it.id == INVESTMENTS_REPORT })
-        assertTrue(shownReports(holdingAccountIds(budget()).isNotEmpty()).any { it.id == INVESTMENTS_REPORT })
-        assertEquals(5, shownReports(false).size)
         val ctx = parseReportBudget(budget(), today)
         assertEquals(setOf("ib", "fd"), ctx.holdings)
-        // The investment reports' account filter lists only the accounts with holdings.
-        assertEquals(listOf("Brokerage", "Fund platform"), accountFilterGroups(ctx, budgetOnly = false, holdingsOnly = true).flatMap { it.items }.map { it.label })
-        assertEquals(5, accountFilterGroups(ctx, budgetOnly = false).flatMap { it.items }.size)
+        // The investment reports' account filter lists only the accounts with holdings, in the engine's groups (accountView's reportGroup).
+        val groups = mapOf("ib" to "tracking", "fd" to "closed")
+        assertEquals(listOf("Brokerage", "Fund platform"), accountFilterGroups(ctx, { groups[it] ?: "budget" }, budgetOnly = false, holdingsOnly = true).flatMap { it.items }.map { it.label })
+        assertEquals(5, accountFilterGroups(ctx, { groups[it] ?: "budget" }, budgetOnly = false).flatMap { it.items }.size)
+        assertEquals(3, accountFilterGroups(ctx, { groups[it] ?: "budget" }, budgetOnly = true).flatMap { it.items }.size)
+        assertTrue(accountFilterGroups(ctx, { null }, budgetOnly = false).isEmpty())
     }
 
     @Test fun netWorthsChangeSplitsIntoMarketsAndEverythingElse() {
         val ctx = parseReportBudget(JSONObject().put("currency", "USD").put("accounts", JSONArray(listOf(account("a1", "All", "tracking")))), today)
-        fun months(markets: List<Long>) = listOf("2026-08" to 1000L, "2026-09" to 1500L, "2026-10" to 1400L).mapIndexed { i, (name, worth) -> month(name, mapOf("a1" to worth), worth, markets[i]) }
-        val plain = netWorthView(data(months(listOf(0, 0, 0)), mapOf("a1" to 800L)), ctx, emptySet())
-        val split = netWorthView(data(months(listOf(300, -200, 0)), mapOf("a1" to 800L)), ctx, emptySet())
+        // Supply the monthly and range changes that the engine sends alongside balances.
+        fun report(markets: List<Long>, share: Long? = null): ReportData {
+            val changes = listOf(200L, 500L, -100L)
+            val months = listOf("2026-08" to 1000L, "2026-09" to 1500L, "2026-10" to 1400L).mapIndexed { i, (name, worth) ->
+                month(name, mapOf("a1" to worth), worth, markets[i]).copy(
+                    netWorthChange = changes[i], otherChange = changes[i] - markets[i])
+            }
+            return data(months, mapOf("a1" to 800L)).copy(
+                figures = ReportFigures(openingNetWorth = 800, netWorthChange = 600, market = markets.sum(), marketShare = share))
+        }
+        val plain = netWorthView(report(listOf(0, 0, 0)), ctx, emptySet())
+        // The engine's share of the change markets made, in thousandths of a percent: 100 of 600.
+        val split = netWorthView(report(listOf(300, -200, 0), 16_667), ctx, emptySet())
         // A budget without investments sees what it always did.
         assertEquals(listOf("Grew", "Shrank"), plain.change.series.map { it.label })
         assertEquals(4, plain.tiles.size)
@@ -164,27 +183,88 @@ class InvestmentReportsTest {
         assertEquals(sums(plain), sums(split))
         assertEquals("+5.00", split.change.readouts[1].last().value)
         assertEquals(plain.tiles, split.tiles.take(4))
-        assertEquals(Tile("From markets", "+1.00", "17% of the change", Tone.Positive), split.tiles[4])
-        // Markets against the change's direction are no share of it.
-        assertNull(netWorthView(data(months(listOf(-300, 0, 0)), mapOf("a1" to 800L)), ctx, emptySet()).tiles[4].note)
+        assertEquals(Tile("From markets", "+1.00", "16.7% of the change", Tone.Positive), split.tiles[4])
+        // Markets against the change's direction are no share of it: the engine has none.
+        assertNull(netWorthView(report(listOf(-300, 0, 0)), ctx, emptySet()).tiles[4].note)
     }
 
-    @Test fun theBalanceSheetGroupsAssetsByWhatTheMoneyIsIn() {
-        val ctx = parseReportBudget(budget(), today)
-        val whole = balanceSheetView(report, ctx, emptySet())
-        val view = balanceSheetView(report, ctx, emptySet(), portfolio())
-        fun row(view: BalanceSheetView, key: String) = view.statement.first { it.key == key }
+    /** A line of the statement, as the engine sends it: an account whole, or a part of one ("<account>:<part>"). */
+    private fun line(key: String, section: String, part: String, start: Long?, end: Long, asOf: String? = null) = JSONObject().put("key", key)
+        .put("accountId", key.substringBefore(':')).put("section", section).put("part", part).put("asOf", asOf ?: JSONObject.NULL)
+        .put("start", start ?: JSONObject.NULL).put("end", end)
+    private fun total(section: String, start: Long?, end: Long) = JSONObject().put("section", section).put("start", start ?: JSONObject.NULL).put("end", end)
+    private fun span(start: Long, end: Long) = JSONObject().put("start", start).put("end", end)
+    private fun JSONArray.objects() = (0 until length()).map { getJSONObject(it) }
 
-        // The totals are the accounts', so they are what they were, and what Net worth says.
+    /**
+     * The engine's `balanceSheet` for [report] over the portfolio [p] (balance_sheet.rs): the brokerage spread over what
+     * it held at each end, the fund platform (nothing in it at the start) over its fund and cash, the pension nothing fills whole.
+     */
+    private fun sheet(wire: JSONObject = JSONObject(this.wire), change: (JSONObject) -> Unit = {}): BalanceSheetData {
+        val json = JSONObject().put("from", "2026-08").put("to", "2026-10")
+            .put("assets", JSONArray(listOf(
+                line("chk", "cash", "whole", 50000, 60000),
+                line("ib:kind:Stocks", "Stocks", "kind", 60000, 90000, "2026-10-20"),
+                line("ib:kind:Options", "Options", "kind", 0, -2000, "2026-10-20"),
+                line("ib:kind:Other investments", "Other investments", "kind", 0, 5000, "2026-10-20"),
+                line("ib:cash", "cash", "cash", 8000, 30000, "2026-10-20"),
+                line("ib:accrued", "receivables", "accrued", 2000, 3000, "2026-10-20"),
+                line("ib:rest", "Other investments", "rest", 0, 2000, "2026-10-20"),
+                line("ib:kind:Bonds", "Bonds", "kind", 30000, 0, "2026-07-31"),
+                line("fd:kind:Funds", "Funds", "kind", 0, 20000, "2026-10-19"),
+                line("fd:cash", "cash", "cash", 0, 2000, "2026-10-19"),
+                line("rt", "Other investments", "whole", 40000, 41000))))
+            .put("debts", JSONArray(listOf(line("visa", "creditCards", "whole", 10000, 5000))))
+            .put("apart", JSONArray())
+            .put("sections", JSONObject()
+                .put("assets", JSONArray(listOf(total("cash", 58000, 92000), total("Stocks", 60000, 90000), total("Funds", 0, 20000), total("Bonds", 30000, 0),
+                    total("Options", 0, -2000), total("Other investments", 40000, 48000), total("receivables", 2000, 3000))))
+                .put("debts", JSONArray(listOf(total("creditCards", 10000, 5000)))))
+            .put("totals", JSONObject().put("assets", span(190000, 251000)).put("debts", span(10000, 5000)).put("netWorth", span(180000, 246000)))
+            .put("startUnknown", JSONArray()).put("unsplit", JSONArray()).put("mixed", JSONArray()).put("stocksAndFunds", JSONObject.NULL).put("crossed", false)
+            .put("cash", JSONObject().put("liquid", 92000).put("budget", 60000).put("broker", 32000).put("other", 0).put("showBroker", true).put("covered", JSONObject.NULL))
+            .put("investments", JSONObject().put("start", 100000).put("put", 30000).put("gain", 20000).put("end", 150000)
+                .put("firstTracked", JSONArray(listOf(JSONObject().put("accountId", "fd").put("joined", "2026-09-05")))).put("balances", 50000).put("difference", 0))
+            .put("held", JSONObject()).put("portfolio", wire)
+            // Each account's own start (the engine's: what it held, with what it owed its broker), the pension's unknown.
+            .put("byAccount", JSONArray(listOf("chk" to 50000L, "ib" to 100000L, "fd" to 0L).map { (id, start) -> JSONObject().put("accountId", id).put("start", start) }))
+        change(json)
+        return parseBalanceSheet(json)
+    }
+
+    @Test fun theBalanceSheetParsesFromTheEnginesShape() {
+        val s = sheet()
+        assertEquals("2026-08" to "2026-10", s.from to s.to)
+        assertEquals(SheetLine("ib:kind:Bonds", "ib", "Bonds", "kind", "2026-07-31", 30000, 0), s.assets[7])
+        assertEquals(SheetLine("rt", "rt", "Other investments", "whole", "", 40000, 41000), s.assets.last())
+        assertEquals(SectionTotal("cash", 58000, 92000), s.assetSections.first())
+        assertEquals(listOf(SheetSpan(190000, 251000), SheetSpan(10000, 5000), SheetSpan(180000, 246000)), listOf(s.totalAssets, s.totalDebts, s.netWorth))
+        assertEquals(CashOnHand(92000, 60000, 32000, 0, true, null), s.cash)
+        assertEquals(InvestmentChange(100000, 30000, 20000, 150000, listOf("fd" to "2026-09-05"), 50000, 0), s.investments)
+        assertEquals(listOf("ib", "fd"), s.portfolio!!.accounts.map { it.accountId })
+        // What can't be known arrives as null, and stays unknown.
+        val unknown = sheet { json ->
+            json.getJSONArray("assets").getJSONObject(1).put("start", JSONObject.NULL)
+            json.getJSONObject("cash").put("covered", JSONObject().put("tenths", 25).put("months", 3).put("moreThanTenYears", false))
+            json.put("investments", JSONObject.NULL).put("portfolio", JSONObject.NULL).put("stocksAndFunds", -500).put("held", JSONObject().put("Stocks", JSONArray(listOf("US0378331005"))))
+        }
+        assertNull(unknown.assets[1].start)
+        assertEquals(Coverage(25, 3, false), unknown.cash.covered)
+        assertTrue(unknown.investments == null && unknown.portfolio == null)
+        assertEquals(-500L, unknown.stocksAndFunds)
+        assertEquals(mapOf("Stocks" to listOf("US0378331005")), unknown.held)
+    }
+
+    @Test fun theBalanceSheetShowsTheEnginesStatementByWhatTheMoneyIsIn() {
+        val ctx = parseReportBudget(budget(), today)
+        val view = balanceSheetView(sheet(), ctx, LocalDate.of(2026, 11, 20))
+        fun row(key: String) = view.statement.first { it.key == key }
+
         assertEquals(listOf("2,460.00", "2,510.00", "50.00"), view.tiles.map { it.value })
-        assertEquals(whole.tiles, view.tiles)
-        assertEquals(row(whole, "t:Assets"), row(view, "t:Assets"))
-        assertEquals(row(whole, "__net"), row(view, "__net"))
-        assertEquals(whole.owe, view.owe)
+        assertEquals("+660.00 in this period", view.tiles[0].note)
         // Cash on hand is the Cash and bank section, the cash at brokers with it.
-        assertEquals("600.00" to "920.00", whole.cash.total to view.cash.total)
+        assertEquals("920.00", view.cash.total)
         assertEquals(listOf("Budget cash", "Broker cash"), view.cash.rows.map { it.title })
-        assertEquals(listOf("Budget cash"), whole.cash.rows.map { it.title })
 
         // How the investments changed, in the Performance report's words, adding up to their value; the fund platform
         // was first tracked in September, so its value then counts as money put in, and the footnote says so.
@@ -194,119 +274,116 @@ class InvestmentReportsTest {
         assertEquals(RowStyle.Total, view.change.last().style)
         assertEquals("+500.00", view.changeTotal)
         assertEquals("First valued in this period, with that value counted as money put in: Fund\u00A0platform\u00A0(2026-09-05).", view.changeNote)
-        assertTrue(whole.change.isEmpty() && whole.changeNote == null)
+        assertTrue(view.performance != null)
+        // Where the accounts' balances moved by other than the investments' figures, the footnote says by how much.
+        val moved = balanceSheetView(sheet { it.getJSONObject("investments").put("balances", 52000).put("difference", 2000).put("firstTracked", JSONArray()) },
+            ctx, LocalDate.of(2026, 11, 20))
+        assertEquals("In the statement their balances changed by +520.00, a difference of +20.00.", moved.changeNote)
+        // No account with holdings: no change, and no performance.
+        val none = balanceSheetView(sheet { it.put("investments", JSONObject.NULL).put("portfolio", JSONObject.NULL) }, ctx, today)
+        assertTrue(none.change.isEmpty() && none.changeNote == null && none.performance == null && none.securities.isEmpty())
 
-        // An account is split across the sections, and its lines add up to its balance at each end.
-        val assets = balanceSheetLines(report, ctx, emptySet()).filter { !it.debt }
-        val owned = sheetAssets(assets, portfolio())
-        val broker = owned.parts.filter { it.account.id == "ib" }
-        assertEquals(listOf("Cash and bank", "Stocks", "Bonds", "Options", "Other investments", "Receivables", "Other investments"), broker.map { it.section })
-        assertEquals(128000L, broker.sumOf { it.end })
-        assertEquals(100000L, broker.sumOf { it.start!! })
-        assertEquals(listOf("Cash at Brokerage", "Brokerage", "Brokerage", "Brokerage", "Brokerage", "Accrued income at Brokerage", "Brokerage · Since prices from 2026-10-20"),
-            broker.map { it.title })
-        // What was sold keeps its line (it was there at the start), and an option sold is a line below zero, not a debt.
-        assertEquals(30000L to 0L, broker[2].start to broker[2].end)
-        assertEquals(-2000L, broker[3].end)
-        // An account that held nothing at the start has a start of nothing, known without a snapshot.
-        assertEquals(listOf(0L, 0L), owned.parts.filter { it.account.id == "fd" }.map { it.start })
-        assertTrue(owned.startUnknown.isEmpty() && owned.whole.isEmpty())
-
-        // The sections in order, each only when something is in it; the pension nothing fills goes whole.
+        // The sections in the engine's order, each with its figures and its share of what's owned.
         assertEquals(listOf("Cash and bank", "Stocks", "Funds", "Bonds", "Options", "Other investments", "Receivables"),
             view.statement.filter { it.key.startsWith("s:Assets:") }.map { it.title })
-        assertEquals("920.00" to "From 580.00 · Change 340.00 · 36.7%", row(view, "s:Assets:Cash and bank").let { it.value to it.subtitle })
-        assertEquals("480.00" to "From 400.00 · Change 80.00 · 19.1%", row(view, "s:Assets:Other investments").let { it.value to it.subtitle })
-        assertEquals("From 400.00 · Change 10.00 · 16.3%", row(view, "a:rt").subtitle)
-        assertEquals("-20.00", row(view, "a:ib:Options").value)
-        // The bars of what's owned follow the same sections.
-        assertEquals(listOf("Cash and bank", "Stocks", "Funds", "Options", "Other investments", "Receivables"), view.own.map { it.label })
-        assertEquals("-20.00", view.own.single { it.label == "Options" }.valueText)
-        // One sentence says how the investments changed: put in is the change less what markets did.
-        assertEquals(FigureRow("note:Assets:0", "Investments changed by +500.00: +300.00 put in, +200.00 from markets.", style = RowStyle.Note),
-            view.statement[view.statement.indexOfFirst { it.key == "t:Assets" } + 1])
-        assertEquals(1, view.statement.count { it.style == RowStyle.Note })
+        assertEquals("920.00" to "From 580.00 · Change 340.00 · 36.7%", row("s:Assets:cash").let { it.value to it.subtitle })
+        assertEquals("480.00" to "From 400.00 · Change 80.00 · 19.1%", row("s:Assets:Other investments").let { it.value to it.subtitle })
+        assertEquals("From 400.00 · Change 10.00 · 16.3%", row("a:rt").subtitle)
+        assertEquals("-20.00", row("a:ib:kind:Options").value)
+        // A part says what of the account it is; what's left over is the move since the prices' day.
+        assertEquals(listOf("Cash at Brokerage", "Brokerage", "Accrued income at Brokerage", "Brokerage · Since prices from 2026-10-20"),
+            listOf("a:ib:cash", "a:ib:kind:Stocks", "a:ib:accrued", "a:ib:rest").map { row(it).title })
+        assertTrue(view.statement.none { it.style == RowStyle.Note })
+        assertTrue(view.loans.isEmpty())
+
+        // By account: each account's own start and change, its parts under it, cash first and what's left last.
+        val broker = view.byAccount.dropWhile { it.key != "group:ib" }.drop(1).takeWhile { it.style == RowStyle.Child }
+        assertEquals(listOf("Cash and bank", "Stocks", "Bonds", "Options", "Other investments", "Receivables", "Other investments"), broker.map { it.title })
+        assertEquals(listOf("a:ib:cash", "a:ib:kind:Stocks", "a:ib:kind:Bonds", "a:ib:kind:Options", "a:ib:kind:Other investments", "a:ib:accrued", "a:ib:rest"),
+            broker.map { it.key })
+        assertEquals("1,280.00" to "From 1,000.00 · Change 280.00 · 51.0%", view.byAccount.single { it.key == "group:ib" }.let { it.value to it.subtitle })
+        // The accounts, then what's owed by section as the statement has it.
+        assertEquals(listOf("group:chk", "group:ib", "group:fd", "group:rt", "s:Liabilities:creditCards"), view.byAccount.filter { it.style == RowStyle.Group }.map { it.key })
     }
 
     @Test fun moneyBorrowedFromABrokerIsOwedBesideAllOfWhatTheAccountHolds() {
         val ctx = parseReportBudget(budget(), today)
-        // The broker lent 200.00 by the end of October: the account's balance is the same, net of it.
-        fun borrowing(change: (JSONObject) -> Unit = {}) = portfolio {
-            it.getJSONArray("accounts").getJSONObject(0).getJSONObject("endParts").put("cash", -20000).put("rest", 52000)
-            change(it)
+        // The broker lent 200.00 by the end of October: a line of its own among the debts.
+        fun lent(start: Long? = 0, wire: JSONObject = JSONObject(this.wire)) = sheet(wire = wire) { json ->
+            json.getJSONArray("debts").put(line("ib:margin", "linesOfCredit", "margin", start, 20000))
+            json.getJSONObject("sections").getJSONArray("debts").put(total("linesOfCredit", start, 20000))
+            json.getJSONObject("totals").put("assets", span(190000, 271000)).put("debts", span(10000, 25000))
         }
-        val months = report.months.dropLast(1) + report.months.last().copy(margin = mapOf("ib" to 20000L))
-        val lent = report.copy(months = months)
-        val view = balanceSheetView(lent, ctx, emptySet(), borrowing())
+        val past = LocalDate.of(2026, 11, 20)
+        val view = balanceSheetView(lent(), ctx, past)
         fun row(view: BalanceSheetView, key: String) = view.statement.first { it.key == key }
-
-        // Both sides are larger by the loan, and net worth is what it was.
-        assertEquals(listOf("2,460.00", "2,710.00", "250.00"), view.tiles.map { it.value })
-        assertEquals("From 1,900.00 · Change 810.00", row(view, "t:Assets").subtitle)
-        assertEquals("From 100.00 · Change 150.00", row(view, "t:Liabilities").subtitle)
-        assertEquals(row(balanceSheetView(report, ctx, emptySet(), portfolio()), "__net"), row(view, "__net"))
-        // The loan is a line among the debts, and the account has no cash left among the assets.
         assertEquals(Triple("Margin loan at Brokerage", "200.00", "From 0.00 · Change 200.00 · 80.0%"), row(view, "a:ib:margin").let { Triple(it.title, it.value, it.subtitle) })
-        assertEquals("Lines of credit" to "200.00", row(view, "s:Liabilities:Lines of credit").let { it.title to it.value })
-        assertEquals("0.00" to "From 80.00 · Change -80.00 · 0.0%", row(view, "a:ib:cash").let { it.value to it.subtitle })
-        assertEquals("620.00", view.cash.total)
-        assertEquals(listOf("Credit cards", "Lines of credit"), view.owe.map { it.label })
-        // What it holds adds up to its balance and the loan.
-        val owned = sheetAssets(balanceSheetLines(lent, ctx, emptySet()).filter { !it.debt }, borrowing())
-        assertEquals(148000L, owned.parts.filter { it.account.id == "ib" }.sumOf { it.end })
-        // Borrowing to buy is no money put in: the accounts' own change is.
-        assertEquals("Investments changed by +500.00: +300.00 put in, +200.00 from markets.", view.statement.first { it.style == RowStyle.Note }.title)
-
-        // The same totals without the portfolio, and what was owed at the start where the report says so.
-        val whole = balanceSheetView(lent.copy(openingMargin = mapOf("ib" to 5000L)), ctx, emptySet())
-        assertEquals(listOf("2,460.00", "2,710.00", "250.00"), whole.tiles.map { it.value })
-        assertEquals("1,480.00" to "From 1,050.00 · Change 430.00 · 54.6%", row(whole, "a:ib").let { it.value to it.subtitle })
-        assertEquals("From 50.00 · Change 150.00 · 80.0%", row(whole, "a:ib:margin").subtitle)
-        assertEquals("From 150.00 · Change 100.00", row(whole, "t:Liabilities").subtitle)
+        assertEquals("Lines of credit" to "200.00", row(view, "s:Liabilities:linesOfCredit").let { it.title to it.value })
+        // A margin loan has no loan details: only loans tracked outside the budget open them.
+        assertTrue(view.loans.isEmpty())
 
         // Where what the account held at the start isn't kept, neither is what it owed: the line says its share of what's owed.
-        val unknown = balanceSheetView(lent, ctx, emptySet(), borrowing { it.getJSONArray("accounts").getJSONObject(0).put("startParts", JSONObject.NULL) })
+        val unknown = balanceSheetView(lent(start = null), ctx, past)
         assertEquals("80.0% of liabilities", row(unknown, "a:ib:margin").subtitle)
-        assertEquals("80.0% of liabilities", row(unknown, "s:Liabilities:Lines of credit").subtitle)
-        assertEquals("From 100.00 · Change -50.00 · 20.0%", row(unknown, "s:Liabilities:Credit cards").subtitle)
-
-        // An account that owes more than its balance still holds something: it is on both sides, not overdrawn.
-        val under = lent.copy(months = months.dropLast(1) + months.last().let { it.copy(accounts = it.accounts + ("ib" to -5000L)) })
-        val both = balanceSheetLines(under, ctx, emptySet()).first { it.account.id == "ib" }
-        assertEquals(SheetLine(both.account, "Other investments", false, 100000, 15000, 0, 20000), both)
+        assertEquals("80.0% of liabilities", row(unknown, "s:Liabilities:linesOfCredit").subtitle)
+        assertEquals("From 100.00 · Change -50.00 · 20.0%", row(unknown, "s:Liabilities:creditCards").subtitle)
 
         // Ending this month, the loan says what the cash is in.
-        val now = balanceSheetView(lent, ctx, emptySet(), borrowing {
-            it.getJSONArray("accounts").getJSONObject(0).put("cash", JSONArray(listOf(
-                JSONObject().put("currency", "USD").put("amount", "100.00").put("value", 10000),
-                JSONObject().put("currency", "EUR").put("amount", "-277.80").put("value", -30000))))
-        }, today)
-        assertEquals("100.00 USD · -277.80 EUR\nFrom 0.00 · Change 200.00 · 80.0%", row(now, "a:ib:margin").subtitle)
+        val cash = JSONObject(wire).also { it.getJSONArray("accounts").getJSONObject(0).put("cash", JSONArray(listOf(
+            JSONObject().put("currency", "USD").put("amount", "100.00").put("value", 10000),
+            JSONObject().put("currency", "EUR").put("amount", "-277.80").put("value", -30000)))) }
+        assertEquals("100.00 USD · -277.80 EUR\nFrom 0.00 · Change 200.00 · 80.0%", row(balanceSheetView(lent(wire = cash), ctx, today), "a:ib:margin").subtitle)
+        assertEquals("From 0.00 · Change 200.00 · 80.0%", row(balanceSheetView(lent(wire = cash), ctx, past), "a:ib:margin").subtitle)
+    }
+
+    @Test fun aLoanOpensItsOwnLineAndWhatsLeftOutOfNetWorthIsApart() {
+        val ctx = parseReportBudget(budget(), today)
+        val view = balanceSheetView(sheet { json ->
+            json.getJSONArray("debts").put(line("home", "mortgages", "whole", 0, 0)).put(line("car", "loans", "whole", 0, 0)).put(line("tab", "otherDebts", "whole", 0, 0))
+            json.put("apart", JSONArray(listOf(line("rt", "Other investments", "whole", 40000, 41000)))).put("crossed", true)
+        }, ctx, today)
+        assertEquals(mapOf("a:home" to "home", "a:car" to "car", "a:tab" to "tab"), view.loans)
+        assertEquals("Pension · other investments" to "From 400.00 · Change 10.00", view.statement.single { it.key == "x:rt" }.let { it.title to it.subtitle })
+        assertTrue(view.help.endsWith("whatever their type."))
     }
 
     @Test fun aStartThatIsntKeptShowsOnlyItsShare() {
         val ctx = parseReportBudget(budget(), today)
-        val view = balanceSheetView(report, ctx, emptySet(), portfolio { it.getJSONArray("accounts").getJSONObject(0).put("startParts", JSONObject.NULL) })
+        val view = balanceSheetView(sheet { json ->
+            val assets = json.getJSONArray("assets").objects().filter { it.getString("key") != "ib:kind:Bonds" }
+            assets.filter { it.getString("key").startsWith("ib:") }.forEach { it.put("start", JSONObject.NULL) }
+            json.put("assets", JSONArray(assets))
+            val sections = json.getJSONObject("sections").getJSONArray("assets").objects().filter { it.getString("section") != "Bonds" }
+            sections.filter { it.getString("section") != "Funds" }.forEach { it.put("start", JSONObject.NULL) }
+            json.getJSONObject("sections").put("assets", JSONArray(sections))
+            json.put("startUnknown", JSONArray(listOf("ib")))
+        }, ctx, today)
         fun row(key: String) = view.statement.first { it.key == key }
         // Each of the account's lines, and every section holding one, has no start and no change: it says its share of what's owned.
-        assertEquals("35.9% of assets", row("a:ib:Stocks").subtitle)
+        assertEquals("35.9% of assets", row("a:ib:kind:Stocks").subtitle)
         assertEquals("12.0% of assets", row("a:ib:cash").subtitle)
-        assertEquals("36.7% of assets", row("s:Assets:Cash and bank").subtitle)
+        assertEquals("36.7% of assets", row("s:Assets:cash").subtitle)
         assertEquals("35.9% of assets", row("s:Assets:Stocks").subtitle)
-        // A section without one keeps its figures, and the totals come from the accounts.
+        // A section without one keeps its figures, and the totals are the engine's.
         assertEquals("From 0.00 · Change 200.00 · 8.0%", row("s:Assets:Funds").subtitle)
         assertEquals("From 1,900.00 · Change 610.00", row("t:Assets").subtitle)
         assertEquals("From 1,800.00 · Change 660.00", row("__net").subtitle)
-        // What it sold before the range's end can't be known, so it has no line.
-        assertTrue(view.statement.none { it.key == "a:ib:Bonds" })
-        assertEquals(listOf("Investments changed by +500.00: +300.00 put in, +200.00 from markets.",
-            "Start and change not shown by type, because what was held then isn't kept: Brokerage."),
+        assertEquals(listOf("Start and change not shown by type, because what was held then isn't kept: Brokerage."),
             view.statement.filter { it.style == RowStyle.Note }.map { it.title })
+        // By account, the account still has its own start, from the report's balances.
+        assertEquals("From 1,000.00 · Change 280.00 · 51.0%", view.byAccount.single { it.key == "group:ib" }.subtitle)
     }
 
     @Test fun anAccountThatCantBeSplitGoesWholeUnderOtherInvestments() {
         val ctx = parseReportBudget(budget(), today)
-        val view = balanceSheetView(report, ctx, emptySet(), portfolio { it.getJSONArray("accounts").getJSONObject(1).put("endParts", JSONObject.NULL) })
+        val view = balanceSheetView(sheet { json ->
+            val assets = json.getJSONArray("assets").objects().filter { !it.getString("key").startsWith("fd:") }.toMutableList()
+            assets.add(assets.size - 1, line("fd", "Other investments", "whole", 0, 22000))
+            json.put("assets", JSONArray(assets))
+            json.getJSONObject("sections").put("assets", JSONArray(listOf(total("cash", 58000, 90000), total("Stocks", 60000, 90000), total("Bonds", 30000, 0),
+                total("Options", 0, -2000), total("Other investments", 40000, 70000), total("receivables", 2000, 3000))))
+            json.put("unsplit", JSONArray(listOf("fd")))
+        }, ctx, today)
         val fund = view.statement.first { it.key == "a:fd" }
         assertEquals("Fund platform" to "220.00", fund.title to fund.value)
         assertEquals("From 0.00 · Change 220.00 · 8.8%", fund.subtitle)
@@ -314,9 +391,16 @@ class InvestmentReportsTest {
         assertTrue(view.statement.indexOf(fund) > other && view.statement.none { it.key == "s:Assets:Funds" })
         assertEquals("700.00", view.statement[other].value)
         assertEquals("Not broken down, because what was held then isn't kept: Fund platform.", view.statement.last { it.style == RowStyle.Note }.title)
-        assertEquals("2,510.00", view.tiles[1].value)
-        // Without the portfolio (a budget with no holdings), an investment account is one line there too.
-        assertEquals("Other investments", balanceSheetLines(report, ctx, emptySet()).first { it.account.id == "ib" }.section)
+    }
+
+    @Test fun whereFundsAndStocksCantBeToldApartTheirChangeTogetherIsSaid() {
+        val ctx = parseReportBudget(budget(), today)
+        fun notes(together: Long?) = balanceSheetView(sheet { it.put("mixed", JSONArray(listOf("ib"))).put("stocksAndFunds", together ?: JSONObject.NULL) }, ctx, today)
+            .statement.filter { it.style == RowStyle.Note }.map { it.title }
+        assertEquals(listOf("Stocks and funds together rose 312.40"), notes(31240))
+        assertEquals(listOf("Stocks and funds together fell 5.00"), notes(-500))
+        // Nothing to say when they came out even, or when the engine has no figure for them.
+        assertTrue(notes(0).isEmpty() && notes(null).isEmpty())
     }
 
     @Test fun performanceLaysOutThePortfolio() {
@@ -327,8 +411,9 @@ class InvestmentReportsTest {
         assertEquals(listOf("Prices from 2026-10-19", "over 3 months", null, null), view.tiles.map { it.note })
         assertEquals(listOf("Brokerage", "Fund platform"), view.value.series.map { it.label })
         assertEquals(listOf(0.0, 20000.0, 22000.0), view.value.series[1].values)
-        // The line is what was there to begin with and what was put in since.
+        // The line is what was there to begin with and what was put in since, and the gain so far is the room above it.
         assertEquals(listOf(100000.0, 120000.0, 130000.0), view.value.line?.values)
+        assertEquals(listOf(10000.0, 15000.0, 20000.0), view.cumulative?.series?.single()?.values)
         assertEquals(listOf("Brokerage", "Fund platform", "Money put in"), view.valueLegend.map { it.label })
         assertEquals(listOf("+100.00" to "Gain"), view.gains!!.readouts[0].map { it.value to it.label })
         val (broker, file) = view.accounts
@@ -350,10 +435,10 @@ class InvestmentReportsTest {
 
     @Test fun currencyOffsetKeepsItsGrossBarAndNetAmount() {
         val p = portfolio()
-        val allocation = p.allocation.copy(positiveTotal = 30000L, components = listOf(
-            Component("ib", "Cash", "Cash", "EUR", 10000),
-            Component("ib", "Options", "Put option", "EUR", -10000),
-            Component("ib", "Stocks", "Stock", "USD", 20000)
+        // Cash in euros and a put sold in euros net to nothing; the ring and the share count the cash.
+        val allocation = p.allocation.copy(positiveTotal = 30000L, byCurrency = listOf(
+            SharePart("USD", 20000, 0.6667, positive = 20000),
+            SharePart("EUR", 0, 0.3333, positive = 10000),
         ))
         val view = allocationView(p.copy(allocation = allocation), parseReportBudget(budget(), today), "currency", today)!!
         val euro = view.bars.single { it.key == "EUR" }
@@ -371,7 +456,7 @@ class InvestmentReportsTest {
         val allocation = allocationView(legacy, ctx, "type", today)!!
         assertFalse(allocation.hasType)
         assertEquals("kind", allocation.by)
-        val cost = AccountIncome("fd", 0, 0, 0, 0, 0, commissions = -420, untied = 0, incomeReported = false)
+        val cost = AccountIncome("fd", 0, 0, 0, 0, 0, commissions = -420, incomeReported = false, costs = -420, net = -420)
         val income = investIncomeView(p.copy(income = p.income.copy(byAccount = p.income.byAccount + cost)), ctx)!!
         val row = income.accounts.single { it.key == "a:fd" }
         assertEquals("Trade costs only", row.subtitle)
@@ -381,8 +466,8 @@ class InvestmentReportsTest {
     @Test fun aShortOnlyPortfolioHasNoPositiveShares() {
         val p = portfolio()
         val allocation = p.allocation.copy(total = 0, positiveTotal = 0, net = -2000, count = 1,
-            cash = 0, accrued = 0, largestShare = 0.0, topFiveShare = 0.0,
-            components = listOf(Component("ib", "Options", "Put option", "USD", -2000)))
+            cash = 0, largestShare = null, topFiveShare = null, cashShare = null,
+            components = listOf(Component("ib", "Options", "Put option", "USD", -2000)), kinds = listOf(SharePart("Options", -2000, 0.0)))
         val short = p.copy(holdings = p.holdings.filter { it.value < 0 }, allocation = allocation)
         val view = allocationView(short, parseReportBudget(budget(), today), "kind", today)!!
         assertTrue(view.slices.isEmpty())
@@ -428,6 +513,12 @@ class InvestmentReportsTest {
         assertEquals("Options" to "—", view.bars.last().let { it.label to it.detail })
         assertEquals(listOf("Brokerage", "Fund platform"), allocationView(portfolio(), ctx, "account", today)!!.slices.map { it.label })
         assertEquals(listOf("USD", "EUR"), allocationView(portfolio(), ctx, "currency", today)!!.slices.map { it.label })
+        // The ring and bars show the parts in the engine's order: nothing here sorts them again.
+        val sentFirst = allocationView(portfolio { json ->
+            val sent = json.getJSONObject("allocation").getJSONArray("byCurrency")
+            json.getJSONObject("allocation").put("byCurrency", JSONArray(listOf(sent.getJSONObject(1), sent.getJSONObject(0))))
+        }, ctx, "currency", today)!!
+        assertEquals(listOf("EUR", "USD"), sentFirst.bars.map { it.label })
         assertEquals("4 holdings", view.holdingsAside)
         assertEquals("Unrealised gain +215.00 · Return on cost +24.9%", view.onCost)
         // Before the next sync names what each one is, a holding is called by its kind's singular; an option's long code is left out.
@@ -439,10 +530,14 @@ class InvestmentReportsTest {
         // A holding wears its kind's colour in the ring.
         assertEquals(view.slices.first { it.key == "Funds" }.color, view.holdings[1].color)
         assertEquals(view.slices.first { it.label == "Other investments" }.color, view.holdings[2].color)
-        // Holdings of both unnamed kinds are one part of the ring.
-        val both = allocationView(portfolio { it.getJSONObject("allocation").getJSONArray("byKind").put(JSONObject().put("key", "Other holdings").put("value", 1000).put("share", 0.0067)) }, ctx, "kind", today)!!
+        // Holdings of both unnamed kinds are one part of the ring, as the engine adds them up, and a holding of either is in it.
+        val both = allocationView(portfolio {
+            it.getJSONObject("allocation").getJSONArray("kinds").getJSONObject(3).put("value", 6000).put("positive", 6000)
+            it.getJSONArray("holdings").getJSONObject(2).put("group", "Other holdings")
+        }, ctx, "kind", today)!!
         assertEquals(1, both.bars.count { it.label == "Other investments" })
         assertEquals("60.00", both.bars.first { it.label == "Other investments" }.valueText)
+        assertEquals(listOf("Mystery"), both.holdingsIn("Other investments").map { it.name })
         // The accounts' prices are from different days, so each is dated.
         assertEquals(listOf("Brokerage" to "2026-10-20", "Fund platform" to "2026-10-19"), view.prices.map { it.title to it.value })
     }
@@ -457,8 +552,10 @@ class InvestmentReportsTest {
         assertEquals(4, kinds.holdingsIn(null).size)
         // By type: a holding of no named type is in its kind's part, as the engine adds them up.
         val types = allocationView(named { json -> json.getJSONObject("allocation").put("byInstrument", JSONArray(listOf(
-            JSONObject().put("key", "Stock").put("value", 90000).put("share", .6), JSONObject().put("key", "ETF").put("value", 20000).put("share", .1333),
-            JSONObject().put("key", "Holdings").put("value", 5000).put("share", .0333), JSONObject().put("key", "Put option").put("value", -2000).put("share", 0)))) },
+            JSONObject().put("key", "Stock").put("parent", "Stocks").put("value", 90000).put("positive", 90000).put("share", .6),
+            JSONObject().put("key", "ETF").put("parent", "Funds").put("value", 20000).put("positive", 20000).put("share", .1333),
+            JSONObject().put("key", "Holdings").put("parent", "Holdings").put("value", 5000).put("positive", 5000).put("share", .0333),
+            JSONObject().put("key", "Put option").put("parent", "Options").put("value", -2000).put("negative", -2000).put("share", 0)))) },
             ctx, "type", today)!!
         assertEquals(listOf("Mystery"), types.holdingsIn("Holdings").map { it.name })
         assertEquals(listOf("World fund"), types.holdingsIn("ETF").map { it.name })
@@ -473,14 +570,15 @@ class InvestmentReportsTest {
         val ctx = parseReportBudget(budget(), today)
         val view = investIncomeView(portfolio(), ctx)!!
         assertEquals(listOf("Dividends and interest", "Fees, tax and commissions", "Net", "Yield"), view.tiles.map { it.label })
-        assertEquals(listOf("+15.00", "-9.30", "+5.70", "1.2%"), view.tiles.map { it.value })
+        // A statement's commissions as one figure have dates of their own: they're said under the totals, not in them.
+        assertEquals(listOf("+15.00", "-2.30", "+12.70", "1.2%"), view.tiles.map { it.value })
         assertEquals("Income over the average value", view.tiles[3].note)
         // Only what has a figure is charted: what arrived goes up, what was paid goes down.
         assertEquals(listOf("Dividends", "Interest", "Tax withheld", "Fees"), view.chart!!.series.map { it.label })
         assertEquals(listOf(-60.0, 0.0, -120.0), view.chart!!.series[2].values)
         assertEquals("+4.40", view.chart!!.readouts[0].last().value)
-        assertEquals(listOf("dividends", "interest", "tax", "fees", "commissions:0", "__net"), view.lines.map { it.key })
-        assertEquals("-7.00" to "2025-10-21 to 2026-10-20", view.lines[4].let { it.value to it.subtitle })
+        assertEquals(listOf("dividends", "interest", "tax", "fees", "__net", "statement:0"), view.lines.map { it.key })
+        assertEquals("-7.00" to "Brokerage · 2025-10-21 to 2026-10-20", view.lines[5].let { it.value to it.subtitle })
         assertEquals("Aug 2026 – Oct 2026", view.dates)
         assertEquals(listOf("No income or costs reported: Fund platform."), view.notes.map { it.text })
         // One account reporting is the totals already: it has no row of its own.
@@ -507,8 +605,6 @@ class InvestmentReportsTest {
         p.months.forEach { m -> assertEquals(m.month, m.value, m.byAccount.values.sum()) }
         assertEquals(p.total.gain, p.months.sumOf { it.gain })
         assertEquals(p.total.end - p.total.start, p.total.put + p.total.gain)
-        // An account's split adds up to its balance, which is what lets the Balance sheet take it apart.
-        p.accounts.forEach { a -> a.endParts?.let { parts -> assertEquals(a.accountId, a.end, parts.byKind.sumOf { it.value } + parts.cash + parts.accrued + parts.rest) } }
 
         val performance = performanceView(p, ctx, today)!!
         assertEquals(p.months.size, performance.value.keys.size)
@@ -559,51 +655,23 @@ class InvestmentReportsTest {
         // The fixture's trading account lists its trades: realised gains, commissions by month and dividends by holding.
         assertEquals(p.months.mapNotNull { it.realised }.sum(), p.total.realised)
         assertTrue(performance.tiles[1].note!!.startsWith("Realised "))
-        val byMonth = p.income.months.sumOf { it.commissions ?: 0L }
+        val byMonth = p.income.commissionsByMonth!!
         assertTrue(byMonth != 0L)
         assertEquals(p.income.months.map { (it.commissions ?: 0L).toDouble() }, income.chart!!.series.first { it.label == "Commissions on trades" }.values)
         assertEquals(ctx.signed(byMonth), income.lines.first { it.key == "commissions" }.value)
         assertEquals(p.income.byHolding.map { it.name }, income.holdings.map { it.title })
-        // Each account's row carries its own commissions, so the rows add up to the report's net.
-        val nets = p.income.byAccount.map { a ->
-            a.dividends + a.interest + a.tax + a.fees + a.other + if (p.income.commissions.any { it.accountId == a.accountId }) 0L else a.commissions ?: 0L
-        }
-        assertEquals(7200L, nets.sum())
-        assertEquals(byMonth + p.income.commissions.sumOf { it.amount }, p.income.byAccount.sumOf { it.commissions ?: 0L })
-        assertEquals(nets.map { ctx.signed(it) }, income.accounts.filter { it.style != RowStyle.Child }.map { it.value })
-        assertEquals(ctx.signed(nets.sum()), income.lines.first { it.key == "__net" }.value)
-        assertEquals(ctx.signed(nets.sum()), income.tiles[2].value)
+        // Each account's row is the engine's net for it, and the totals are the engine's.
+        assertEquals(7200L, p.income.net)
+        assertEquals(p.income.byAccount.map { ctx.signed(it.net) }, income.accounts.filter { it.style != RowStyle.Child }.map { it.value })
+        assertEquals(ctx.signed(p.income.net), income.lines.first { it.key == "__net" }.value)
+        assertEquals(listOf(p.income.earned, p.income.costs, p.income.net).map { ctx.signed(it) }, income.tiles.take(3).map { it.value })
         assertTrue(income.notes.single().text.startsWith("No income or costs reported: "))
 
-        // The Balance sheet over the same range, from the balances the portfolio's months carry.
+        // Net worth over the same range lists each account's value in a month.
         val last = p.months.last()
         val balances = data(listOf(month(last.month, accounts = last.byAccount)), opening = p.accounts.associate { it.accountId to it.start })
-        val lines = balanceSheetLines(balances, ctx, emptySet())
-        val owned = sheetAssets(lines, p)
-        p.accounts.forEach { a ->
-            val parts = owned.parts.filter { it.account.id == a.accountId }
-            assertEquals(a.accountId, a.end, parts.sumOf { it.end })
-            if (parts.all { it.start != null }) assertEquals(a.accountId, a.start, parts.sumOf { it.start!! })
-        }
-        // A value typed in says nothing of what's in it: the account is one line, under Other investments.
-        val typed = p.accounts.first { it.source == "manual" }
-        assertEquals(listOf("a:${typed.accountId}" to "Other investments"), owned.parts.filter { it.account.id == typed.accountId }.map { it.key to it.section })
-        val sheet = balanceSheetView(balances, ctx, emptySet(), p, LocalDate.of(2026, 11, 15))
-        val merged = sheet.statement.single { it.security != null && it.subtitle.orEmpty().contains("VWRA") }
-        assertEquals("39,000.00", merged.value)
-        val byAccount = sheet.byAccount.filter { it.security == merged.security }
-        assertEquals("7,000.00", byAccount.single { it.positionAccount == "trading" }.value)
-        assertEquals("32,000.00", byAccount.single { it.positionAccount == "broker" }.value)
-        assertEquals("-500.00", sheet.statement.single { it.key == "s:Assets:Options" }.value)
-        assertTrue(sheet.bars.getValue("s:Assets:Options").let { it.end < it.zero })
-        val past = balanceSheetView(balances, ctx, emptySet(), p, LocalDate.of(2026, 12, 14))
-        assertTrue(past.byAccount.none { it.security != null })
-        assertTrue(past.securities.isEmpty())
         val netWorth = netWorthView(balances, ctx, emptySet(), p)
         assertTrue(netWorth.monthRows.getValue(last.month).any { it.key == "trading" })
-        assertEquals(balanceSheetView(balances, ctx, emptySet()).tiles.take(4), sheet.tiles.take(4))
-        assertEquals(ctx.money(lines.sumOf { it.end }), sheet.statement.first { it.key == "t:Assets" }.value)
-        assertEquals(ctx.money(p.accounts.sumOf { it.endParts?.cash ?: 0L }), sheet.statement.first { it.key == "s:Assets:Cash and bank" }.value)
     }
 
     @Test fun incomeAndCostsAreSaidByAccountWhenSeveralReport() {
@@ -611,26 +679,27 @@ class InvestmentReportsTest {
         val view = investIncomeView(portfolio {
             it.getJSONObject("income").put("reporting", JSONArray(listOf("ib", "fd"))).put("silent", JSONArray())
                 .put("byAccount", JSONArray(listOf(
-                    JSONObject().put("accountId", "ib").put("dividends", 1000).put("interest", 300).put("tax", -150).put("fees", -50).put("other", 0),
-                    JSONObject().put("accountId", "fd").put("dividends", 200).put("interest", 0).put("tax", -30).put("fees", 0).put("other", 0))))
+                    accountIncome("ib", 1000, 300, -150, -50, commissions = -700),
+                    accountIncome("fd", 200, 0, -30, 0))))
         }, ctx)!!
-        // Each account's row: what it earned, and what it was charged with its commissions; then its commissions' own line.
+        // Each account's row: what it earned and what it was charged; then its statement's commissions, dated, on their own line.
         assertEquals(listOf("a:ib", "c:ib:0", "a:fd"), view.accounts.map { it.key })
         val (broker, traded, fund) = view.accounts
-        assertEquals(listOf("Brokerage", "+4.00", "Dividends and interest +13.00 · Fees, tax and commissions -9.00"), listOf(broker.title, broker.value, broker.subtitle))
+        assertEquals(listOf("Brokerage", "+11.00", "Dividends and interest +13.00 · Fees, tax and commissions -2.00"), listOf(broker.title, broker.value, broker.subtitle))
         assertEquals(listOf("Commissions on trades", "-7.00", "2025-10-21 to 2026-10-20"), listOf(traded.title, traded.value, traded.subtitle))
         assertEquals(RowStyle.Child, traded.style)
         assertEquals(listOf("Fund platform", "+1.70", "Dividends and interest +2.00 · Fees, tax and commissions -0.30"), listOf(fund.title, fund.value, fund.subtitle))
-        // The accounts' rows add up to the net (4.00 and 1.70), and the totals say the commissions once, without an account's dates.
-        assertEquals("+5.70", view.lines.last().value)
-        assertEquals(listOf("dividends", "interest", "tax", "fees", "commissions", "__net"), view.lines.map { it.key })
-        assertEquals("-7.00" to null, view.lines[4].let { it.value to it.subtitle })
+        // The accounts' rows add up to the net (11.00 and 1.70).
+        assertEquals("+12.70", view.lines.last().value)
+        assertEquals(listOf("dividends", "interest", "tax", "fees", "__net"), view.lines.map { it.key })
         assertTrue(view.notes.isEmpty())
-        // An engine that doesn't say it by account leaves the card out, and the commissions stay listed by account.
-        val older = investIncomeView(portfolio { it.getJSONObject("income").put("reporting", JSONArray(listOf("ib", "fd"))).remove("byAccount") }, ctx)!!
-        assertTrue(older.accounts.isEmpty())
-        assertEquals("Brokerage · 2025-10-21 to 2026-10-20", older.lines.first { it.key == "commissions:0" }.subtitle)
     }
+
+    /** An account's income and costs as the engine sends them: costs leave out a statement's one figure for commissions, which has dates of its own. */
+    private fun accountIncome(id: String, dividends: Long, interest: Long, tax: Long, fees: Long, commissions: Long? = null, byMonth: Long = 0) = JSONObject()
+        .put("accountId", id).put("dividends", dividends).put("interest", interest).put("tax", tax).put("fees", fees).put("other", 0)
+        .put("commissions", commissions ?: JSONObject.NULL).put("untied", 0).put("incomeReported", true)
+        .put("earned", dividends + interest).put("costs", tax + fees + byMonth).put("net", dividends + interest + tax + fees + byMonth)
 
     /** The engine's figures from a statement that lists its trades and names the holdings its dividends came from. */
     private fun traded() = portfolio {
@@ -639,7 +708,8 @@ class InvestmentReportsTest {
         it.getJSONArray("months").getJSONObject(2).put("realised", 1700)
         val income = it.getJSONObject("income")
         // The account's commissions come by month now, so its statement's one figure is gone.
-        income.put("commissions", JSONArray())
+        income.put("commissions", JSONArray()).put("commissionsByMonth", -200).put("costs", -430).put("net", 1070)
+        income.getJSONArray("byAccount").put(0, accountIncome("ib", 1200, 300, -180, -50, commissions = -200, byMonth = -200))
         listOf(JSONObject.NULL, -120, -80).forEachIndexed { i, paid -> income.getJSONArray("months").getJSONObject(i).put("commissions", paid) }
         income.put("byHolding", JSONArray((1..12).map { n ->
             JSONObject().put("key", "K$n").put("symbol", if (n == 2) "" else "S$n").put("name", "Holding $n").put("dividends", 1300 - n * 100).put("tax", if (n == 1) -180 else 0)
@@ -665,27 +735,28 @@ class InvestmentReportsTest {
         assertEquals(listOf("dividends", "interest", "tax", "fees", "commissions", "__net"), view.lines.map { it.key })
         assertEquals("-2.00" to null, view.lines[4].let { it.value to it.subtitle })
         assertEquals("+10.70", view.lines.last().value)
-        // Each account's row counts its own commissions, by month or from its statement, so the rows add up to the net.
+        // Each account's row counts the commissions its months list; one whose statement gives them as one figure has it on a dated line under it.
         val split = investIncomeView(portfolio { json ->
             val income = json.getJSONObject("income").put("reporting", JSONArray(listOf("ib", "fd"))).put("silent", JSONArray())
+                .put("commissionsByMonth", -200).put("costs", -430).put("net", 1070)
             income.getJSONArray("commissions").getJSONObject(0).put("accountId", "fd")
             income.getJSONArray("months").getJSONObject(1).put("commissions", -200)
             income.put("byAccount", JSONArray(listOf(
-                JSONObject().put("accountId", "ib").put("dividends", 1000).put("interest", 300).put("tax", -150).put("fees", -50).put("other", 0).put("commissions", -200),
-                JSONObject().put("accountId", "fd").put("dividends", 200).put("interest", 0).put("tax", -30).put("fees", 0).put("other", 0).put("commissions", -700))))
+                accountIncome("ib", 1000, 300, -150, -50, commissions = -200, byMonth = -200),
+                accountIncome("fd", 200, 0, -30, 0, commissions = -700))))
         }, ctx)!!
         assertEquals(listOf("a:ib", "a:fd", "c:fd:0"), split.accounts.map { it.key })
         assertEquals("+9.00" to "Dividends and interest +13.00 · Fees, tax and commissions -4.00", split.accounts[0].let { it.value to it.subtitle })
-        assertEquals("-5.30" to "Dividends and interest +2.00 · Fees, tax and commissions -7.30", split.accounts[1].let { it.value to it.subtitle })
-        // The account still listed with its statement's figure keeps the dated line under it.
+        assertEquals("+1.70" to "Dividends and interest +2.00 · Fees, tax and commissions -0.30", split.accounts[1].let { it.value to it.subtitle })
         assertEquals("-7.00" to "2025-10-21 to 2026-10-20", split.accounts[2].let { it.value to it.subtitle })
-        assertEquals("+3.70", split.lines.last().value)
-        // What's known by month and a statement's one figure for another account add up in the one line.
+        assertEquals("+10.70", split.lines.last().value)
+        // What's known by month is in the totals; another account's statement figure is said under them, with its dates.
         val both = investIncomeView(portfolio { json ->
-            json.getJSONObject("income").getJSONArray("months").getJSONObject(1).put("commissions", -120)
+            json.getJSONObject("income").put("commissionsByMonth", -120).put("costs", -350).put("net", 1150).getJSONArray("months").getJSONObject(1).put("commissions", -120)
         }, ctx)!!
-        assertEquals("-8.20", both.lines.first { it.key == "commissions" }.value)
-        assertTrue(both.lines.none { it.key.startsWith("commissions:") })
+        assertEquals("-1.20", both.lines.first { it.key == "commissions" }.value)
+        assertEquals(listOf("commissions", "__net", "statement:0"), both.lines.takeLast(3).map { it.key })
+        assertEquals("-7.00", both.lines.last().value)
     }
 
     @Test fun dividendsAreListedByHolding() {
@@ -724,7 +795,6 @@ class InvestmentReportsTest {
         val p = named()
         assertEquals(listOf("Stock" to "900.00", "ETF" to "18540.00", "" to null, "Put option" to "-20.00"), p.holdings.map { it.instrument to it.amount })
         assertEquals(listOf("1300.00", "18540.00"), p.allocation.byCurrency.map { it.amount })
-        assertNull(p.allocation.byKind.first().amount)
         assertEquals(listOf(CashAmount("USD", "250.00", 25000), CashAmount("EUR", "46.30", 5000)), p.accounts[0].cash)
         // Stored before the engine kept them: no instrument, no own amount, no cash by currency.
         val old = portfolio()
@@ -763,9 +833,27 @@ class InvestmentReportsTest {
         assertTrue(allocation.bars.all { it.note == null })
     }
 
+    /** The holdings the engine lists in place of the sections' lines of a kind, for a range ending this month. */
+    private val heldNow = JSONObject().put("Stocks", JSONArray(listOf("US0378331005"))).put("Funds", JSONArray(listOf("IE00B4L5Y983")))
+        .put("Options", JSONArray(listOf("SPY P"))).put("Other investments", JSONArray(listOf("MYST USD")))
+
+    /** [named], as the engine sends it inside its statement, the fund platform's part of the world fund said by account. */
+    private fun namedWire(change: (JSONObject) -> Unit = {}) = JSONObject(wire).also { json ->
+        json.getJSONArray("accounts").getJSONObject(0).put("cash", JSONArray(listOf(
+            JSONObject().put("currency", "USD").put("amount", "250.00").put("value", 25000),
+            JSONObject().put("currency", "EUR").put("amount", "46.30").put("value", 5000))))
+        json.getJSONArray("accounts").getJSONObject(1).put("cash", JSONArray(listOf(JSONObject().put("currency", "USD").put("amount", "20.00").put("value", 2000))))
+        val holdings = json.getJSONArray("holdings")
+        holdings.getJSONObject(0).put("instrument", "Stock").put("amount", "900.00")
+        holdings.getJSONObject(1).put("instrument", "ETF").put("amount", "18540.00").put("byAccount", JSONArray(listOf(JSONObject().put("accountId", "fd")
+            .put("asOf", "2026-10-19").put("value", 20000).put("currency", "EUR").put("amount", "18540.00").put("cost", 18000).put("gain", 2000).put("rate", 0.1111).put("share", 0.1333))))
+        holdings.getJSONObject(3).put("instrument", "Put option").put("amount", "-20.00")
+        change(json)
+    }
+
     @Test fun theBalanceSheetEndingThisMonthListsWhatsHeld() {
         val ctx = parseReportBudget(budget(), today)
-        val view = balanceSheetView(report, ctx, emptySet(), named(), today)
+        val view = balanceSheetView(sheet(namedWire()) { it.put("held", heldNow) }, ctx, today)
         fun row(key: String) = view.statement.first { it.key == key }
         fun section(name: String): List<FigureRow> {
             val from = view.statement.indexOfFirst { it.key == "s:Assets:$name" }
@@ -780,39 +868,40 @@ class InvestmentReportsTest {
         assertEquals(listOf("Mystery", "Brokerage · Since prices from 2026-10-20", "Pension"), section("Other investments").map { it.title })
         assertEquals("Brokerage", section("Other investments").first().subtitle)
         // A kind nothing is held of any more keeps the account's line, with its start.
-        assertEquals(listOf("a:ib:Bonds"), section("Bonds").map { it.key })
-        // The sections' figures and the totals are the accounts', as before.
-        val past = balanceSheetView(report, ctx, emptySet(), named(), LocalDate.of(2026, 11, 20))
-        assertEquals(past.statement.filter { it.style == RowStyle.Group || it.style == RowStyle.Total || it.style == RowStyle.Net }.map { it.title to it.value },
-            view.statement.filter { it.style == RowStyle.Group || it.style == RowStyle.Total || it.style == RowStyle.Net }.map { it.title to it.value })
-        assertEquals(past.tiles, view.tiles)
+        assertEquals(listOf("a:ib:kind:Bonds"), section("Bonds").map { it.key })
         // Cash at the broker says how much of each currency, then its figures; cash all in the budget's currency doesn't.
         assertEquals("250.00 USD · 46.30 EUR\nFrom 80.00 · Change 220.00 · 12.0%", row("a:ib:cash").subtitle)
         assertEquals("From 0.00 · Change 20.00 · 0.8%", row("a:fd:cash").subtitle)
+        // By account, a kind's line is what the account holds of each holding of that kind; the holding opens its details.
+        val fund = view.byAccount.single { it.key.startsWith("position:fd:") }
+        assertEquals(listOf("World fund", "200.00", "fd", "IE00B4L5Y983"), listOf(fund.title, fund.value, fund.positionAccount, fund.security))
+        assertTrue("IE00B4L5Y983" in view.securities)
         // A range that ended before this month keeps the accounts' lines.
-        assertTrue(past.statement.none { it.key.startsWith("held:") })
-        assertEquals(listOf("a:ib:Stocks"), past.statement.filter { it.key.startsWith("a:ib:Stocks") }.map { it.key })
+        val past = balanceSheetView(sheet(namedWire()) { it.put("held", heldNow) }, ctx, LocalDate.of(2026, 11, 20))
+        assertTrue(past.statement.none { it.key.startsWith("held:") } && past.byAccount.none { it.security != null } && past.securities.isEmpty())
+        assertEquals(listOf("a:ib:kind:Stocks"), past.statement.filter { it.key.startsWith("a:ib:kind:Stocks") }.map { it.key })
         assertEquals("From 80.00 · Change 220.00 · 12.0%", past.statement.first { it.key == "a:ib:cash" }.subtitle)
         // Old data lists the holdings too, by their kind's singular, with no own-currency amounts.
-        val old = balanceSheetView(report, ctx, emptySet(), portfolio(), today)
+        val old = balanceSheetView(sheet { it.put("held", heldNow) }, ctx, today)
         assertEquals("Fund · IWDA · Fund platform, Brokerage", old.statement.first { it.title == "World fund" }.subtitle)
         assertEquals("From 80.00 · Change 220.00 · 12.0%", old.statement.first { it.key == "a:ib:cash" }.subtitle)
-        // Holdings that don't come to what the accounts hold of their kind leave that section's account lines in place.
-        val off = balanceSheetView(report, ctx, emptySet(), named { it.getJSONArray("holdings").getJSONObject(0).put("value", 80000) }, today)
-        assertTrue(off.statement.any { it.key == "a:ib:Stocks" } && off.statement.none { it.title == "Apple" })
+        // A section the engine lists no holdings for keeps its account lines.
+        val off = balanceSheetView(sheet(namedWire()) { it.put("held", JSONObject(heldNow.toString()).also { held -> held.remove("Stocks") }) }, ctx, today)
+        assertTrue(off.statement.any { it.key == "a:ib:kind:Stocks" } && off.statement.none { it.title == "Apple" })
         assertTrue(off.statement.any { it.title == "World fund" })
     }
 
     @Test fun aSectionOfManyHoldingsFoldsToSix() {
         val ctx = parseReportBudget(budget(), today)
-        val many = named { json ->
+        val many = namedWire { json ->
             json.put("holdings", JSONArray((1..10).map { n ->
                 JSONObject().put("key", "K$n").put("symbol", "S$n").put("name", "Stock $n").put("group", "Stocks").put("one", "Stock").put("instrument", "Stock")
                     .put("currency", "USD").put("value", 9000).put("accounts", JSONArray(listOf("ib")))
             } + listOf(JSONObject().put("key", "M").put("symbol", "").put("name", "Mystery").put("group", "Holdings").put("currency", "USD").put("value", 5000)
                 .put("accounts", JSONArray(listOf("ib"))))))
         }
-        val view = balanceSheetView(report, ctx, emptySet(), many, today)
+        val view = balanceSheetView(sheet(many) { it.put("held", JSONObject().put("Stocks", JSONArray((1..10).map { n -> "K$n" })).put("Other investments", JSONArray(listOf("M")))) },
+            ctx, today)
         val stocks = view.statement.filter { it.key.startsWith("held:Stocks:") }
         assertEquals(10, stocks.size)
         assertEquals(listOf(null, null, null, null, null, null, "sheet:Stocks", "sheet:Stocks", "sheet:Stocks", "sheet:Stocks"), stocks.map { it.fold })
@@ -823,12 +912,12 @@ class InvestmentReportsTest {
         assertEquals(10, shownRows(view.statement) { it == "sheet:Stocks" }.count { it.key.startsWith("held:Stocks:") })
         assertEquals(view.statement.size - 4, shownRows(view.statement) { false }.size)
         // Fewer than nine don't fold.
-        assertTrue(balanceSheetView(report, ctx, emptySet(), named(), today).statement.none { it.fold != null || it.style == RowStyle.More })
+        assertTrue(balanceSheetView(sheet(namedWire()) { it.put("held", heldNow) }, ctx, today).statement.none { it.fold != null || it.style == RowStyle.More })
     }
 
     @Test fun theOverviewHasAnInvestmentsCard() {
         val ctx = parseReportBudget(budget(), today)
-        val ahead = ForecastData(mapOf("chk" to 60000L), emptyList(), 0)
+        val ahead = ForecastData(mapOf("chk" to 60000L), emptyList())
         // Six cards with holdings, Investments before the forecast; five without.
         val model = overviewModel(report, ctx, portfolio(), ahead, today)!!
         assertEquals(listOf("spending", "income", "networth", "balance", "investments", "forecast"), model.cards.map { it.report })

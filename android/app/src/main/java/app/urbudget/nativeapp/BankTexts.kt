@@ -53,6 +53,28 @@ internal fun smsOutcomes(settled: List<SmsItem>, adding: List<Pair<Int, String>>
     }.toMap()
 }
 
+/**
+ * [outcomes] with each text added under a reviewed subcategory ([chosen], by item: the child it showed) that the budget
+ * now has without it marked `"subcategoryFallback": true`: the child went stale before the add, which kept the category
+ * alone rather than refuse the batch or take another child. Found by the IDs the import gives the texts ([smsBankIds]).
+ */
+internal fun smsMarkFallbacks(outcomes: Map<String, JSONObject>, added: List<SmsItem>, chosen: Map<Int, String>, budget: JSONObject?): Map<String, JSONObject> {
+    if (budget == null || chosen.isEmpty()) return outcomes
+    val transactions = budget.rows("transactions")
+    val marked = outcomes.toMutableMap()
+    for (item in added) {
+        val child = chosen[item.index] ?: continue
+        val account = item.transaction?.text("accountId").orEmpty()
+        val ids = app.urbudget.nativeapp.ui.smsBankIds(account, item.sources.map { it.id })
+        val saved = transactions.firstOrNull { t ->
+            t.text("id") in ids || t.optJSONArray("bankImportIds")?.let { a -> (0 until a.length()).any { a.optString(it) in ids } } == true
+        } ?: continue
+        val kept = saved.optJSONArray("splits")?.optJSONObject(0)?.optString("subcategoryId").orEmpty()
+        if (kept != child) item.sources.forEach { sms -> marked[sms.id]?.let { marked[sms.id] = JSONObject(it.toString()).put("subcategoryFallback", true) } }
+    }
+    return marked
+}
+
 /** Outcomes with nothing read: texts dismissed or discarded from Bank messages without a reading. */
 internal fun smsPlainOutcomes(ids: List<String>, outcome: String, at: Long = System.currentTimeMillis()): Map<String, JSONObject> =
     ids.associateWith { JSONObject().put("outcome", outcome).put("at", at) }

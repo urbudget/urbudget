@@ -72,9 +72,9 @@ android {
         }
     }
     sourceSets["main"].jniLibs.srcDir(layout.buildDirectory.dir("generated/rustJniLibs").get().asFile)
-    sourceSets["main"].kotlin.srcDir(rootProject.file("../shared/android/src/main/java"))
-    sourceSets["test"].kotlin.srcDir(rootProject.file("../shared/android/src/test/java"))
     sourceSets["androidTest"].assets.srcDir(rootProject.file("../shared/fixtures"))
+    // Not its bank statements (bank-files/), which only the Rust tests read; the rest is aapt's default.
+    androidResources.ignoreAssetsPatterns += "!.svn:!.git:!.ds_store:!*.scc:.*:<dir>_*:!CVS:!thumbs.db:!picasa.ini:!*~:!bank-files".split(':')
     sourceSets["test"].resources.srcDir(rootProject.file("../shared/fixtures"))
     packaging.resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
     testOptions.unitTests.isReturnDefaultValues = true

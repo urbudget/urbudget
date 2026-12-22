@@ -216,16 +216,22 @@ class BankTextsTest {
         // Money out is negative and money in positive, whichever way the assistant wrote it; a transfer keeps its sign.
         val entries = listOf(asked(ride, 45.0), asked(pay, -9000.0, kind = "income", payee = "Employer"), asked(moved, -500.0, kind = "transfer", payee = "Visa", transfer = "card"))
         assertEquals(listOf(-4_500L, 900_000L, -50_000L), entries.map { it.cents })
-        assertNull(bankTextEntriesProblem(entries, texts, b))
+        assertNull(bankTextEntriesProblem(entries, b))
         // An amount the text doesn't give was made up; a text is entered once, into an open account, and a transfer names its other account.
-        assertNotNull(bankTextEntriesProblem(listOf(asked(ride, 54.0)), texts, b))
-        assertNotNull(bankTextEntriesProblem(listOf(asked(ride, 45.0), asked(ride, 45.0)), texts, b))
-        assertNotNull(bankTextEntriesProblem(listOf(asked(ride, 45.0, account = "closed")), texts, b))
-        assertNotNull(bankTextEntriesProblem(listOf(asked(moved, -500.0, kind = "transfer")), texts, b))
-        assertNotNull(bankTextEntriesProblem(listOf(asked(ride, 45.0, transfer = "card")), texts, b))
-        assertNotNull(bankTextEntriesProblem(emptyList(), texts, b))
+        assertNotNull(bankTextEntriesProblem(listOf(asked(ride, 0.0)), b))
+        assertNotNull(bankTextEntriesProblem(listOf(asked(ride, 45.0), asked(ride, 45.0)), b))
+        assertNotNull(bankTextEntriesProblem(listOf(asked(ride, 45.0, account = "closed")), b))
+        assertNotNull(bankTextEntriesProblem(listOf(asked(moved, -500.0, kind = "transfer")), b))
+        assertNotNull(bankTextEntriesProblem(listOf(asked(ride, 45.0, transfer = "card")), b))
+        assertNotNull(bankTextEntriesProblem(emptyList(), b))
         // The engine gets them as a review's reading: each text read once, its money as written, backed by its own first line.
         val reading = bankTextsReading(entries, texts, "SAR")
+        // It checks that a text writes each amount (`sms_check_amounts`); a refusal goes to the assistant with what to do instead.
+        val sent = mutableListOf<JSONObject>()
+        assertNull(bankTextAmountsProblem(reading, "SAR") { sent += it })
+        assertEquals(listOf("SAR", reading.params().toString()), listOf(sent.single().getString("currency"), sent.single().apply { remove("currency") }.toString()))
+        val madeUp = bankTextAmountsProblem(bankTextsReading(listOf(asked(ride, 54.0)), texts, "SAR"), "SAR") { throw ServiceError(null, "\"Careem\": Copy the amounts from the message.") }
+        assertTrue(madeUp!!, madeUp.startsWith("\"Careem\": Copy the amounts") && madeUp.endsWith("(action add)."))
         assertEquals(listOf(ride, pay, moved), reading.messages)
         val first = reading.analysis.getJSONArray("items").getJSONObject(0)
         assertEquals("transaction", first.getString("disposition"))
@@ -248,25 +254,29 @@ class BankTextsTest {
         val day = ride.receivedDate
         fun saved(id: String, date: String) = JSONObject().put("id", id).put("date", date).put("payee", "Careem").put("amount", -4_500L).put("accountId", "checking")
         val b = budget(saved("t1", day), saved("t2", "2026-01-01"))
-        fun row(vararg candidates: String, duplicate: Boolean = false, before: List<String> = emptyList()) = JSONObject().put("duplicate", duplicate)
-            .put("candidates", JSONArray(candidates.toList())).put("previouslyMatchedCandidates", JSONArray(before))
-        fun decide(entry: BankTextEntry, row: JSONObject) = bankTextsDecide(listOf(entry), mapOf(0 to row), b)
+        // The engine's review of the text (smsBatchPreview's item): what it could be, what it suggests, and what it surely is.
+        fun item(vararg candidates: String, action: String, match: String? = null, known: String? = null, duplicate: Boolean = false) = JSONObject()
+            .put("row", JSONObject().put("duplicate", duplicate).put("candidates", JSONArray(candidates.toList())).put("suggestedAction", action)
+                .put("suggestedMatchId", match ?: JSONObject.NULL))
+            .apply { known?.let { put("known", it) } }
+        fun decide(entry: BankTextEntry, item: JSONObject) = bankTextsDecide(listOf(entry), mapOf(0 to item), b)
         val plain = asked(ride, 45.0)
-        // Nothing it could be: added. The one transaction it could be, the same day: matched, as the review does unasked.
-        assertNull(decide(plain, row()).entries.single().match)
-        assertEquals("t1", decide(plain, row("t1")).entries.single().match)
-        // One on another day, one a text matched before, or several: the assistant says which, or that it's new.
-        assertTrue(runCatching { decide(plain, row("t2")) }.exceptionOrNull()!!.message!!.contains("t2 (2026-01-01, Careem, -45.00, Checking)"))
-        assertTrue(runCatching { decide(plain, row("t1", before = listOf("t1"))) }.isFailure)
-        assertTrue(runCatching { decide(plain, row("t1", "t2")) }.isFailure)
-        assertEquals("t2", decide(asked(ride, 45.0, match = "t2"), row("t1", "t2")).entries.single().match)
-        assertNull(decide(asked(ride, 45.0, match = "new"), row("t1", "t2")).entries.single().match)
-        assertTrue(runCatching { decide(asked(ride, 45.0, match = "t7"), row("t1")) }.isFailure)
+        // As Bank messages decides unasked: nothing it could be, added; the one it surely is, or the one the review matches, matched.
+        assertNull(decide(plain, item(action = "new")).entries.single().match)
+        assertEquals("t1", decide(plain, item("t1", action = "review", known = "t1")).entries.single().match)
+        assertEquals("t1", decide(plain, item("t1", "t2", action = "match", match = "t1")).entries.single().match)
+        // What the review leaves to the person: the assistant says which, or that it's new.
+        assertTrue(runCatching { decide(plain, item("t2", action = "review")) }.exceptionOrNull()!!.message!!.contains("t2 (2026-01-01, Careem, -45.00, Checking)"))
+        assertTrue(runCatching { decide(plain, item("t1", "t2", action = "review")) }.isFailure)
+        assertTrue(runCatching { decide(plain, item(action = "review")) }.exceptionOrNull()!!.message!!.contains("Give match \"new\""))
+        assertEquals("t2", decide(asked(ride, 45.0, match = "t2"), item("t1", "t2", action = "review")).entries.single().match)
+        assertNull(decide(asked(ride, 45.0, match = "new"), item("t1", "t2", action = "match", match = "t1")).entries.single().match)
+        assertTrue(runCatching { decide(asked(ride, 45.0, match = "t7"), item("t1", action = "review")) }.isFailure)
         // A split's part is offered by its own id, and named by the transaction it's part of.
-        val part = row("t1:1").put("candidateDetails", JSONArray().put(JSONObject().put("id", "t1:1").put("transactionId", "t1")))
+        val part = item("t1:1", action = "review").apply { getJSONObject("row").put("candidateDetails", JSONArray().put(JSONObject().put("id", "t1:1").put("transactionId", "t1"))) }
         assertEquals("t1:1", decide(asked(ride, 45.0, match = "t1"), part).entries.single().match)
-        // A text the budget already took in isn't entered again.
-        val there = decide(plain, row(duplicate = true))
+        // A text the budget already took in isn't entered again, whatever the assistant said.
+        val there = decide(asked(ride, 45.0, match = "new"), item(action = "skip", duplicate = true))
         assertEquals(emptyList<BankTextEntry>() to listOf(ride.id), there.entries to there.already)
     }
 
@@ -306,7 +316,7 @@ class BankTextsTest {
         // The money back is a transfer from the deposit's account; what's beyond it is income, not a transfer.
         val entry = entered(part(500_000.0, transfer = "deposit", memo = "Principal"), part(1_900.0, memo = "Profit"))
         assertEquals(listOf(50_000_000L, 190_000L), entry.parts.map { it.cents })
-        assertNull(bankTextEntriesProblem(listOf(entry), texts, b))
+        assertNull(bankTextEntriesProblem(listOf(entry), b))
         val t = bankTextsReading(listOf(entry), texts, "SAR").analysis.getJSONArray("items").getJSONObject(0).getJSONObject("transaction")
         // The whole is still the amount the text gives; only the parts are worked out.
         assertEquals(listOf("501900.00", "income"), listOf(t.getString("amount"), t.getString("kind")))
@@ -318,12 +328,12 @@ class BankTextsTest {
         // Money out in parts is negative in each, however it was written.
         assertEquals(listOf(-90_000L, -10_000L), bankTextParts(listOf(BankTextPart(90_000L), BankTextPart(-10_000L)), -100_000L).map { it.cents })
         // What can't be: parts that don't add up, one part, a plain transfer in parts, a transfer with its own account or one that isn't open, every part a transfer.
-        assertNotNull(bankTextEntriesProblem(listOf(entered(part(500_000.0, transfer = "deposit"), part(1_000.0))), texts, b))
-        assertNotNull(bankTextEntriesProblem(listOf(entered(part(501_900.0, transfer = "deposit"))), texts, b))
-        assertNotNull(bankTextEntriesProblem(listOf(entered(part(500_000.0, transfer = "deposit"), part(1_900.0), kind = "transfer")), texts, b))
-        assertNotNull(bankTextEntriesProblem(listOf(entered(part(500_000.0, transfer = "checking"), part(1_900.0))), texts, b))
-        assertNotNull(bankTextEntriesProblem(listOf(entered(part(500_000.0, transfer = "nowhere"), part(1_900.0))), texts, b))
-        assertNotNull(bankTextEntriesProblem(listOf(entered(part(500_000.0, transfer = "deposit"), part(1_900.0, transfer = "card"))), texts, b))
+        assertNotNull(bankTextEntriesProblem(listOf(entered(part(500_000.0, transfer = "deposit"), part(1_000.0))), b))
+        assertNotNull(bankTextEntriesProblem(listOf(entered(part(501_900.0, transfer = "deposit"))), b))
+        assertNotNull(bankTextEntriesProblem(listOf(entered(part(500_000.0, transfer = "deposit"), part(1_900.0), kind = "transfer")), b))
+        assertNotNull(bankTextEntriesProblem(listOf(entered(part(500_000.0, transfer = "checking"), part(1_900.0))), b))
+        assertNotNull(bankTextEntriesProblem(listOf(entered(part(500_000.0, transfer = "nowhere"), part(1_900.0))), b))
+        assertNotNull(bankTextEntriesProblem(listOf(entered(part(500_000.0, transfer = "deposit"), part(1_900.0, transfer = "card"))), b))
         // The card keeps the parts, and checks their accounts again as it's applied.
         assertEquals(entry, BankTextEntry.carded(JSONObject(entry.card().toString())))
         val card = JSONObject().put("action", "enter").put("entries", JSONArray().put(entry.card()))

@@ -553,10 +553,15 @@ class AssistantPresentationTest {
             transaction("n3", "a2", "c2"), transaction("n4", "a3"), transaction("n5", "a2", transfer = "a1"), transaction("n6", "a1", "local-uncategorized"),
             // Income with no category is Unassigned's: it needs none.
             JSONObject().put("id", "n7").put("accountId", "a1").put("splits", JSONArray(listOf(JSONObject().put("amount", 5000).put("categoryId", JSONObject.NULL)))))))
-        // New, in a budget account, not a transfer, and with no category or only a placeholder for one. A rule may have categorized the rest.
-        val imported = AssistantStart.uncategorized(before, after)
-        assertEquals(AssistantStart.Imported(7, listOf("n1", "n3", "n6"), listOf("Checking", "Savings")), imported)
-        assertEquals(AssistantStart.Imported(), AssistantStart.uncategorized(after, after))
+        // The new ones in the engine's set (needsCategory read on after), with the budget accounts they spend. A rule may have categorized the rest.
+        val needs = Uncategorized.Counts.of(JSONObject("""{"count":4,"transactions":[
+            {"transactionId":"n6","budgetAccountIds":["a1"]},{"transactionId":"n3","budgetAccountIds":["a2"]},
+            {"transactionId":"n1","budgetAccountIds":["a1"]},{"transactionId":"old","budgetAccountIds":["a1"]}]}"""))
+        val imported = AssistantStart.uncategorized(before, after, needs)
+        assertEquals(AssistantStart.Imported(7, listOf("n6", "n3", "n1"), listOf("Checking", "Savings")), imported)
+        assertEquals(AssistantStart.Imported(), AssistantStart.uncategorized(after, after, needs))
+        // Unread, none is offered; the import is still counted.
+        assertEquals(AssistantStart.Imported(7), AssistantStart.uncategorized(before, after, null))
         assertEquals("Categorize the 3 new transactions in Checking and Savings.", AssistantStart.categorize(imported))
         assertEquals("Categorize the new transaction in Checking.", AssistantStart.categorize(AssistantStart.Imported(1, listOf("n1"), listOf("Checking"))))
         assertEquals("Categorize these 200 of the 230 new transactions in A, B and C.", AssistantStart.categorize(AssistantStart.Imported(230, (1..230).map { "t$it" }, listOf("A", "B", "C"))))

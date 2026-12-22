@@ -17,9 +17,11 @@ import java.util.Locale
 private val numberPresets = listOf("." to ",", "," to ".", "," to " ", "." to "'", "." to "")
 private fun numberExample(currency: String, decimal: String, group: String) =
     Money.unsigned(if (Money.usesWholeUnits(currency)) 123_400L else 123_456L, currency, decimal, group)
-/** The date formats, each shown by an example date; month names follow the interface's language. */
-internal fun dateFormatChoices() = listOf("iso" to "2026-10-15", "dmy" to "15/10/2026", "mdy" to "10/15/2026",
-    "dmmmy" to java.time.LocalDate.of(2026, 10, 15).format(Money.pattern("d MMM yyyy")))
+/**
+ * The date formats, each shown by an example date. A named month is English in every language, as
+ * the budget writes it (Money.date) on this phone, the iPhone and the desktop.
+ */
+internal fun dateFormatChoices() = listOf("iso" to "2026-10-15", "dmy" to "15/10/2026", "mdy" to "10/15/2026", "dmmmy" to "15 Oct 2026")
 
 private fun symbolOf(code: String) = runCatching { Currency.getInstance(code).getSymbol(Locale.ENGLISH) }.getOrDefault(code)
 /** Where a currency's symbol goes unless the budget says otherwise: before a sign ($1.00), after a code (1.00 SAR). */
@@ -59,10 +61,9 @@ internal fun BudgetSettingsDialog(budget: JSONObject, vm: BudgetViewModel, close
     FormDialog(stringResource(R.string.budget_settings), close, enabled = !state.busy && name.isNotBlank(), onConfirm = {
         if (identity != state.budgetIdentity) vm.notifyError(Words[R.string.budget_settings_changed])
         else withCurrentBudget(opened, vm) {
-            vm.editBudget {
-                it.put("name", name.trim()).put("currency", currency).put("numberFormat", JSONObject().put("decimal", decimal).put("group", group).put("symbol", symbol))
-                    .put("dateFormat", dateFormat)
-            }
+            // The engine's `setBudgetSettings` checks each and merges the number format, keeping what this app doesn't show.
+            vm.runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "setBudgetSettings").put("name", name).put("currency", currency)
+                .put("numberFormat", JSONObject().put("decimal", decimal).put("group", group).put("symbol", symbol)).put("dateFormat", dateFormat)))
             toast(Words[R.string.budget_settings_saved], true)
             close()
         }
@@ -94,8 +95,8 @@ internal fun FlagNamesDialog(budget: JSONObject, vm: BudgetViewModel, close: () 
     FormDialog(stringResource(R.string.settings_flag_names), close, enabled = !state.busy, onConfirm = {
         if (identity != state.budgetIdentity) vm.notifyError(Words[R.string.editor_budget_switched])
         else withCurrentBudget(opened, vm) {
-            val saved = JSONObject().apply { names.forEach { (color, value) -> value.trim().takeIf(String::isNotEmpty)?.let { put(color, it) } } }
-            vm.editBudget { if (saved.length() == 0) it.remove("flagNames") else it.put("flagNames", saved) }
+            // Each colour's name as typed: the engine trims it, an empty one takes the name away, and colours this app doesn't know stay.
+            vm.runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "setBudgetSettings").put("flagNames", JSONObject(names))))
             close()
         }
     }) {

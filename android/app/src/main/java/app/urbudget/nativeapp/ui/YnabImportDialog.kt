@@ -13,8 +13,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import app.urbudget.nativeapp.AmountPrivacy
 import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.Money
+import app.urbudget.nativeapp.NativeServices
 import app.urbudget.nativeapp.R
 import app.urbudget.nativeapp.ScopedResult
 import app.urbudget.nativeapp.Words
@@ -38,6 +40,8 @@ internal fun YnabImportDialog(budget: JSONObject, vm: BudgetViewModel, close: ()
     var mode by remember { mutableStateOf("api") }
     var result by remember { mutableStateOf<JSONObject?>(null) }
     val choices = remember { mutableStateMapOf<String, String>() }
+    // Hidden amounts (AmountPrivacy): the competing values, written with their figures, show with this review's eye.
+    val reveal = rememberAmountReveal()
     var error by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(false) }
     var filePreview by remember { mutableStateOf<ScopedResult<JSONObject>?>(null) }
@@ -111,6 +115,7 @@ internal fun YnabImportDialog(budget: JSONObject, vm: BudgetViewModel, close: ()
             if (plans.isNotEmpty()) {
                 Choice(stringResource(R.string.ynab_plan), plan, planChoices, { plan = it })
                 Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(replace, { replace = it }); Text(stringResource(R.string.ynab_replace)) }
+                if (replace) Text(stringResource(R.string.ynab_replace_subcategories), style = MaterialTheme.typography.bodySmall)
                 Text(stringResource(R.string.ynab_backup_note), style = MaterialTheme.typography.bodySmall)
                 Button({ call("sync_ynab", authentication().put("planId", plan).put("replace", replace).put("rememberToken", rememberToken).put("tokenLabel", plans.firstOrNull { it.text("id") == plan }?.text("name"))) }, enabled = !loading && plan.isNotBlank()) { Text(stringResource(if (replace) R.string.ynab_import_replace else R.string.ynab_import_changes)) }
             }
@@ -124,12 +129,21 @@ internal fun YnabImportDialog(budget: JSONObject, vm: BudgetViewModel, close: ()
             }
             if (reviewId.isNotBlank() && conflicts.isNotEmpty()) {
                 item { Text(stringResource(R.string.ynab_choose_each), style = MaterialTheme.typography.titleMedium) }
+                if (AmountPrivacy.hidden) item {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.privacy_compare_hidden), Modifier.weight(1f), color = ur.muted)
+                        AmountRevealButton(reveal)
+                    }
+                }
                 items(conflicts) { conflict ->
                     val deleted = stringResource(R.string.conflict_deleted)
                     OutlinedCard { Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(conflict.text("about").ifBlank { conflict.text("path") }); Text(conflict.text("field"), style = MaterialTheme.typography.labelMedium)
-                        Text(stringResource(R.string.ynab_local_value, conflict.text("localText").ifBlank { conflict.opt("local")?.toString() ?: deleted }))
-                        Text(stringResource(R.string.ynab_remote_value, conflict.text("remoteText").ifBlank { conflict.opt("remote")?.toString() ?: deleted }))
+                        val masked = AmountPrivacy.hidden && !reveal.revealed
+                        val local = stringResource(R.string.ynab_local_value, if (masked) AmountPrivacy.MASK else conflict.text("localText").ifBlank { conflict.opt("local")?.toString() ?: deleted })
+                        val remote = stringResource(R.string.ynab_remote_value, if (masked) AmountPrivacy.MASK else conflict.text("remoteText").ifBlank { conflict.opt("remote")?.toString() ?: deleted })
+                        Text(local, Modifier.spokenAmounts(local))
+                        Text(remote, Modifier.spokenAmounts(remote))
                         Choice(stringResource(R.string.conflict_keep), choices[conflict.text("path")] ?: "", listOf("" to stringResource(R.string.ynab_choose_version), "local" to stringResource(R.string.ynab_local), "remote" to "YNAB"), { choices[conflict.text("path")] = it })
                     } }
                 }
@@ -153,11 +167,13 @@ internal fun YnabImportDialog(budget: JSONObject, vm: BudgetViewModel, close: ()
                 items(fileDifferences) { DifferenceRow(it, candidate.text("currency")) }
                 item { Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Text(stringResource(R.string.ynab_replace_note))
+                    Text(stringResource(R.string.ynab_replace_subcategories), style = MaterialTheme.typography.bodySmall)
                     Button({
                         loading = true; error = null
                         fileRequests.track(scope.launch {
                             try {
-                                val encoded = withContext(Dispatchers.Default) { candidate.toString() }
+                                // With the formats it takes from the budget it replaces.
+                                val encoded = withContext(Dispatchers.Default) { withOpenFormats(candidate, budget).toString() }
                                 require(currentFileContext === fileContext && vm.state.value.budget === budget) { Words[R.string.ynab_budget_changed] }
                                 vm.importBudget(encoded); close()
                             } catch (cancel: CancellationException) { throw cancel } catch (failure: Exception) { error = failure.message; loading = false }
@@ -169,11 +185,29 @@ internal fun YnabImportDialog(budget: JSONObject, vm: BudgetViewModel, close: ()
     }
 }
 
+/**
+ * [candidate], a budget made from YNAB's files, with what it takes from [open], the budget it
+ * replaces: its number and date formats, by the engine's rule (`import_formats`, the desktop's).
+ */
+internal fun withOpenFormats(candidate: JSONObject, open: JSONObject, ask: (JSONObject) -> JSONObject = { NativeServices.call("import_formats", it) as JSONObject }): JSONObject {
+    val like = JSONObject()
+    for (key in listOf("currency", "numberFormat", "dateFormat")) like.put(key, open.opt(key) ?: JSONObject.NULL)
+    val formats = ask(JSONObject().put("currency", candidate.optString("currency")).put("like", like))
+    val copy = JSONObject(candidate.toString())
+    for (key in listOf("numberFormat", "dateFormat")) if (!formats.isNull(key)) copy.put(key, formats.get(key))
+    return copy
+}
+
 @Composable
 private fun DifferenceRow(difference: JSONObject, currency: String) {
     OutlinedCard { Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(listOf(difference.text("month"), difference.text("category"), difference.text("account"), difference.text("field")).filter { it.isNotBlank() }.joinToString(" · ") { Money.own(it) })
-        if (difference.has("expected") && difference.has("actual")) Text(stringResource(R.string.ynab_difference_values, money(difference.optLong("expected"), currency), money(difference.optLong("actual"), currency)))
-        else Text(remember(difference) { difference.toString(2) })
+        // Any other difference as the engine wrote it, figures and all: kept off the screen whole while amounts are hidden.
+        if (difference.has("expected") && difference.has("actual")) {
+            val values = stringResource(R.string.ynab_difference_values, money(difference.optLong("expected"), currency), money(difference.optLong("actual"), currency))
+            Text(values, Modifier.spokenAmounts(values))
+        } else MaskedBlock(rememberAmountReveal(), stringResource(R.string.privacy_amount_hidden), stringResource(R.string.privacy_show_amounts)) {
+            Text(remember(difference) { difference.toString(2) })
+        }
     } }
 }

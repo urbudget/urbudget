@@ -257,15 +257,16 @@ internal enum class SyncLine {
     On,
     /** Changes made here haven't gone up yet. */
     Waiting,
-    /** A budget changed in two places and waits for a choice. */
-    Review,
     /** A budget needs something else: a kept copy to recover, one that failed. */
     Attention,
     /** This version of the app is too old to sync a budget. */
     Update,
     NeedsPlan,
     Offline,
-    /** The last sync stopped with an error, which the engine words itself. */
+    /**
+     * The last sync stopped, or needs something no budget below shows (a pass for an account still
+     * on protocol 1 says to move to the new sync), in the engine's words.
+     */
     Failed,
 }
 
@@ -275,7 +276,6 @@ internal fun syncLine(status: JSONObject?): SyncLine {
     val states = budgetStates(status)
     val state = report?.optString("state").orEmpty()
     return when {
-        "conflict" in states || "deletion_conflict" in states -> SyncLine.Review
         "update_app" in states -> SyncLine.Update
         state == "subscription_required" || "subscription_required" in states -> SyncLine.NeedsPlan
         "recovery" in states || "error" in states -> SyncLine.Attention
@@ -294,19 +294,14 @@ internal fun lastSyncedAt(status: JSONObject?): Instant? {
 
 /** What a listed budget needs from the person. */
 internal enum class BudgetNeed {
-    /** Changed in two places: the differences are reviewed here. */
-    Review,
     /** A copy this device kept when the account's budgets were replaced: recovered from the budget library. */
     KeptCopy,
     /** Kept only on this device, with a button that adds it to sync. */
     DeviceOnly,
     Failed,
-    /** In the account and not on this device (the older sync): downloaded from here. */
-    Download,
-    /** Deleted here and changed elsewhere: looked over in the budget library. */
-    ReviewDeletion,
     Update,
     NeedsPlan,
+    Notice,
 }
 
 internal class BudgetRow(val entry: JSONObject, val need: BudgetNeed)
@@ -316,26 +311,26 @@ internal class SyncBudgets(val rows: List<BudgetRow>, val syncing: Int)
 
 /**
  * Sorts the last sync's budgets (`sync.last.budgets`) into those listed and those only counted.
- * One that is neither, such as a budget in the Trash, is left to the budget library.
+ * One that is neither, such as a budget in the Trash or one in the account that isn't on this
+ * device yet (`cloud_only`, opened from there), is left to the budget library.
  */
 internal fun syncBudgets(status: JSONObject?): SyncBudgets {
     val sync = status?.optJSONObject("sync")
     val entries = sync?.optJSONObject("last")?.optJSONArray("budgets")
-    val newSync = sync?.optInt("protocol", 1) == 2
     val rows = mutableListOf<BudgetRow>()
     var syncing = 0
     for (i in 0 until (entries?.length() ?: 0)) {
         val entry = entries?.optJSONObject(i) ?: continue
         val need = when (entry.optString("state")) {
-            "conflict" -> BudgetNeed.Review
             "recovery" -> BudgetNeed.KeptCopy
             "local_only" -> BudgetNeed.DeviceOnly
             "error" -> BudgetNeed.Failed
-            "cloud_only" -> if (newSync) null else BudgetNeed.Download
-            "deletion_conflict" -> BudgetNeed.ReviewDeletion
             "update_app" -> BudgetNeed.Update
             "subscription_required" -> BudgetNeed.NeedsPlan
-            "synced", "uploaded", "downloaded", "merged", "waiting", "queued" -> { syncing++; null }
+            "synced", "uploaded", "downloaded", "merged", "waiting", "queued" -> {
+                syncing++
+                if ((entry.optJSONArray("notes")?.length() ?: 0) > 0) BudgetNeed.Notice else null
+            }
             else -> null
         }
         if (need != null) rows += BudgetRow(entry, need)
@@ -346,12 +341,10 @@ internal fun syncBudgets(status: JSONObject?): SyncBudgets {
 /** The one plain sentence under a listed budget's name when the engine has none of its own. */
 @StringRes
 internal fun budgetNeedSentence(need: BudgetNeed): Int = when (need) {
-    BudgetNeed.Review -> R.string.cloud_budget_review
+    BudgetNeed.Notice -> R.string.cloud_budget_notice
     BudgetNeed.KeptCopy -> R.string.cloud_budget_kept
     BudgetNeed.DeviceOnly -> R.string.cloud_budget_device_only
     BudgetNeed.Failed -> R.string.cloud_budget_failed
-    BudgetNeed.Download -> R.string.cloud_budget_download
-    BudgetNeed.ReviewDeletion -> R.string.library_deletion_conflict
     BudgetNeed.Update -> R.string.cloud_budget_update
     BudgetNeed.NeedsPlan -> R.string.cloud_subscription_needed
 }
@@ -359,11 +352,12 @@ internal fun budgetNeedSentence(need: BudgetNeed): Int = when (need) {
 /**
  * What a listed budget's row says. The engine's own sentence is used where it says what went wrong
  * or what to choose; a kept copy and a budget waiting for a plan or an update are worded here, as
- * the engine's words for those say how sync works.
+ * the engine's words for those say how sync works. A failure sync kept as it was refused says it
+ * without its code ([EngineCodes]).
  */
 internal fun budgetSentence(row: BudgetRow): String {
-    val own = if (row.entry.isNull("message")) "" else row.entry.optString("message").trim()
-    val worded = row.need in setOf(BudgetNeed.Review, BudgetNeed.Failed, BudgetNeed.DeviceOnly, BudgetNeed.ReviewDeletion)
+    val own = if (row.entry.isNull("message")) "" else EngineCodes.readable(row.entry.optString("message").trim())
+    val worded = row.need in setOf(BudgetNeed.Failed, BudgetNeed.DeviceOnly)
     return if (worded && own.isNotEmpty()) own else Words[budgetNeedSentence(row.need)]
 }
 
@@ -371,11 +365,10 @@ internal fun budgetSentence(row: BudgetRow): String {
 internal fun syncLineText(status: JSONObject?, now: Instant): String = when (syncLine(status)) {
     SyncLine.On -> lastSynced(lastSyncedAt(status), now)?.let { Words[R.string.cloud_line_on_last, it] } ?: Words[R.string.cloud_line_on]
     SyncLine.Waiting -> Words[R.string.cloud_line_waiting]
-    SyncLine.Review -> Words[R.string.cloud_line_review]
     SyncLine.Attention -> Words[R.string.cloud_line_attention]
     SyncLine.Update -> Words[R.string.cloud_line_update]
     SyncLine.NeedsPlan -> Words[R.string.cloud_subscription_needed]
     SyncLine.Offline -> Words[R.string.cloud_line_offline]
-    SyncLine.Failed -> status?.optJSONObject("sync")?.optJSONObject("last")?.takeUnless { it.isNull("message") }?.optString("message")?.trim()?.ifEmpty { null }
-        ?: Words[R.string.cloud_line_failed]
+    SyncLine.Failed -> status?.optJSONObject("sync")?.optJSONObject("last")?.takeUnless { it.isNull("message") }?.optString("message")?.trim()
+        ?.let(EngineCodes::readable)?.ifEmpty { null } ?: Words[R.string.cloud_line_failed]
 }

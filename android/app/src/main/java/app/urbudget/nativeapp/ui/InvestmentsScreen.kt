@@ -33,10 +33,12 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.urbudget.nativeapp.AmountPrivacy
 import app.urbudget.nativeapp.Fresh
 import app.urbudget.nativeapp.BankReviewRow
 import app.urbudget.nativeapp.BankReviewSummary
 import app.urbudget.nativeapp.BudgetViewModel
+import app.urbudget.nativeapp.HoldingsPage
 import app.urbudget.nativeapp.Investments
 import app.urbudget.nativeapp.Money
 import app.urbudget.nativeapp.R
@@ -98,16 +100,17 @@ private fun readStatement(context: Context, uri: Uri): String {
  * Brings the last statement into the budget (fetching a new one first when `fetch`), then reads
  * its accounts against the budget as it then is: which are linked, and their deposits to review.
  */
-private fun bringStatement(vm: BudgetViewModel, jobs: PreviewJobs, fetch: Boolean, links: JSONArray, onError: (String) -> Unit,
+private fun bringStatement(vm: BudgetViewModel, jobs: PreviewJobs, fetch: Boolean, links: JSONArray, onError: (String) -> Unit, onDeclined: () -> Unit = {},
                            done: (status: JSONObject?, review: JSONObject) -> Unit) {
     fun review(status: JSONObject?) { jobs.track(vm.service("ibkr_review_compact", onError = onError) { (it as? JSONObject)?.let { read -> done(status, read) } }) }
-    fun apply(status: JSONObject?) { jobs.track(vm.service("ibkr_apply", JSONObject().put("links", links), onError = onError) { review(status) }) }
+    fun apply(status: JSONObject?) { jobs.track(vm.service("ibkr_apply", JSONObject().put("links", links), onError = onError, onDeclined = onDeclined) { review(status) }) }
     if (fetch) jobs.track(vm.service("ibkr_fetch", onError = onError) { apply(it as? JSONObject) }) else apply(null)
 }
 
 /** What a statement's account is worth, in its own currency; without one, the bare figure. */
 private fun brokerValue(account: JSONObject): String = account.text("currency").let { currency ->
     if (currency.isNotBlank()) money(account.optLong("value"), currency)
+    else if (AmountPrivacy.hidden) AmountPrivacy.MASK
     else Money.ltr(Investments.plain(java.math.BigDecimal.valueOf(account.optLong("value"), 2).toPlainString(), 2))
 }
 
@@ -187,8 +190,9 @@ internal fun IbkrScreen(budget: JSONObject, vm: BudgetViewModel) {
     val names = remember(budget) { budget.rows("accounts").associate { it.text("id") to it.text("name") } }
     val newAccount = stringResource(R.string.ibkr_new_account)
     val dontAdd = stringResource(R.string.ibkr_dont_add)
-    val targets = remember(budget, newAccount, dontAdd) {
-        listOf(Investments.NEW to newAccount) + Investments.targets(budget).map { it.text("id") to it.text("name") } + listOf("" to dontAdd)
+    val accountsView = rememberAccountView(vm, budget)
+    val targets = remember(budget, accountsView, newAccount, dontAdd) {
+        listOf(Investments.NEW to newAccount) + accountsView?.let { Investments.targets(budget, it) }.orEmpty().map { it.text("id") to it.text("name") } + listOf("" to dontAdd)
     }
     // Accounts a broker already fills, shown before this device has a statement of its own.
     val filled = remember(budget) { budget.rows(Investments.KEY).filter { it.text("source") == "ibkr" }.mapNotNull { held -> budget.row("accounts", held.text("accountId"))?.let { it to held } } }
@@ -196,7 +200,7 @@ internal fun IbkrScreen(budget: JSONObject, vm: BudgetViewModel) {
         val links = Investments.links(accounts, into, rates) { UUID.randomUUID().toString() }
         val count = adding.size
         busy = if (fetch) "fetch" else "sync"; error = null
-        bringStatement(vm, requests, fetch, links, fail) { fetched, next ->
+        bringStatement(vm, requests, fetch, links, fail, onDeclined = { busy = "" }) { fetched, next ->
             keep { it.copy(status = fetched ?: it.status, review = next, reviewBudget = vm.state.value.budget) }
             busy = ""; into = emptyMap()
             val failed = next.rows("accounts").firstOrNull { it.text("accountId").isNotEmpty() && it.text("error").isNotEmpty() }
@@ -206,7 +210,7 @@ internal fun IbkrScreen(budget: JSONObject, vm: BudgetViewModel) {
         }
     }
     fun unlink(accountId: String) = withCurrentBudget(budget, vm) {
-        vm.editBudget { Investments.unlink(it, accountId) }
+        vm.unlinkHoldings(accountId)
         vm.afterPending { if (hasStatement) { busy = "status"; readReview() } }
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -573,7 +577,7 @@ internal fun IbkrDepositsReview(review: JSONObject, accountName: String, reviewe
                 try {
                     val choices = withContext(Dispatchers.Default) { bankReviewChoices(sourceRows, selected, false) }
                     require(reviewedBudget === vm.state.value.budget) { Words[R.string.ibkr_budget_changed] }
-                    requests.track(vm.service("ibkr_import", JSONObject().put("account", review.text("accountId")).put("choices", choices), onError = { loading = false; error = it }) {
+                    requests.track(vm.service("ibkr_import", JSONObject().put("account", review.text("accountId")).put("choices", choices), onError = { loading = false; error = it }, onDeclined = { loading = false }) {
                         imported(count)
                     })
                 } catch (cancel: CancellationException) { throw cancel } catch (failure: Exception) { loading = false; error = failure.message }
@@ -633,8 +637,14 @@ internal fun HoldingsCard(account: JSONObject, budget: JSONObject, vm: BudgetVie
     val actions = LocalInvestmentActions.current
     val toast = LocalToast.current
     val currency = budget.text("currency")
-    val gain = rememberPrepared(budget, accountId) { Investments.gain(budget, accountId) }
-    val since = remember(held) { Investments.since(held) }
+    // What it gained beyond the money put in since it was first valued, and that day: the engine's page for the account, the
+    // same read its details page opens on. None until it has been valued on two days.
+    val gained: Pair<Long, String>? = rememberPrepared(budget, accountId) {
+        val page = runCatching { vm.pages.derived("holdings:read", budget to accountId) { vm.await("investmentPage", JSONObject().put("accountId", accountId)).getOrThrow() } }.getOrNull()
+        val gain = page?.let { HoldingsPage.amount(it, "gain") }
+        val since = page?.let { HoldingsPage.period(it, "all") }?.optString("from")?.ifEmpty { null }
+        if (gain != null && since != null) gain to since else null
+    }
     val positions = remember(held) { held.rows("positions") }
     val busy = syncState.busy
     val message = syncState.message
@@ -676,7 +686,7 @@ internal fun HoldingsCard(account: JSONObject, budget: JSONObject, vm: BudgetVie
     // The sync is the register's to finish ([syncState]): nothing in it waits on this card still being on screen.
     fun sync() {
         syncState.busy = true; syncState.message = null
-        bringStatement(vm, syncState.jobs, true, JSONArray(), { syncState.message = it; syncState.busy = false }) { fetched, next ->
+        bringStatement(vm, syncState.jobs, true, JSONArray(), { syncState.message = it; syncState.busy = false }, onDeclined = { syncState.busy = false }) { fetched, next ->
             // What this sync's statement says of the account, not what the card showed when it started.
             val mine = next.rows("accounts").firstOrNull { it.text("accountId") == accountId }
             syncState.answer = HoldingsAnswer(fetched, mine, vm.state.value.budget); syncState.busy = false
@@ -698,8 +708,10 @@ internal fun HoldingsCard(account: JSONObject, budget: JSONObject, vm: BudgetVie
         Column(Modifier.animateContentSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row {
                 Figure(stringResource(R.string.ibkr_value), money(held.optLong("total"), currency), Modifier.weight(1f))
-                if (gain != null && since != null) Figure(stringResource(R.string.ibkr_gain_since, Money.date(since)), Money.signed(gain, currency), Modifier.weight(1f),
-                    color = if (gain > 0) ur.positive else if (gain < 0) ur.negative else ur.text)
+                gained?.let { (gain, since) ->
+                    Figure(stringResource(R.string.ibkr_gain_since, Money.date(since)), Money.signed(gain, currency), Modifier.weight(1f),
+                        color = if (gain > 0) ur.positive else if (gain < 0) ur.negative else ur.text)
+                }
             }
             val stale = Investments.stale(held.text("asOf"))
             // The prices' day, and on a line of its own under it, that they're getting old.

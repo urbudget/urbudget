@@ -105,19 +105,27 @@ class BankStatementViewTest {
         assertEquals("Refund of Amazon EU · €23.99 on 2026-10-07 · Shopping", refundText(one, categories, "EUR"))
         val many = JSONObject("""{"id":"t1","date":"2026-10-07","payee":"Amazon EU","amount":-2399,"purchases":2}""")
         assertEquals("Possible refund · 2 purchases from Amazon EU match", refundText(many, categories, "EUR"))
+        // The subcategory its purchases all have, when it's under the same category.
+        val child = JSONObject("""{"id":"t1","date":"2026-10-07","payee":"Amazon EU","amount":-2399,"categoryId":"shopping","subcategoryId":"sc-books","purchases":2}""")
+        assertEquals("Refund of Amazon EU · €23.99 on 2026-10-07 · Shopping › Books", refundText(child, categories, "EUR", mapOf("sc-books" to ("shopping" to "Books"))))
+        assertEquals("Refund of Amazon EU · €23.99 on 2026-10-07 · Shopping", refundText(child, categories, "EUR", mapOf("sc-books" to ("other" to "Books"))))
     }
 
     @Test fun aWorkbookIsReadAtTheSheetAskedForAndSaysItsSheets() {
         val zip = byteArrayOf(0x50, 0x4B, 0x03, 0x04, 1, 2, 3)
-        var asked: String? = "unset"
-        val read = decodeStatementFile(zip, "Resumen") { _, sheet ->
-            asked = sheet
-            JSONObject().put("text", "Date,Amount\n").put("sheet", "Resumen").put("sheets", JSONArray(listOf("Movimientos", "Resumen")))
+        var asked: JSONObject? = null
+        val read = decodeStatementFile(zip, "Resumen") { params ->
+            asked = params
+            JSONObject().put("text", "Date,Amount\n").put("encoding", "spreadsheet").put("sheet", "Resumen").put("sheets", JSONArray(listOf("Movimientos", "Resumen")))
         }
-        assertEquals("Resumen", asked)
+        // The bytes go whole, as base64: which encoding or workbook they are is the engine's to say.
+        assertEquals("""{"base64":"UEsDBAECAw==","sheet":"Resumen"}""", CanonicalJson.write(asked!!))
         assertEquals(DecodedStatement("Date,Amount\n", "Resumen", listOf("Movimientos", "Resumen")), read)
-        // Plain text has no sheets.
-        assertEquals(DecodedStatement("Date,Amount\n"), decodeStatementFile("Date,Amount\n".toByteArray()) { _, _ -> error("not a workbook") })
+        // Plain text has no sheets, and no sheet is asked for.
+        assertEquals(DecodedStatement("Date,Amount\n"), decodeStatementFile("Date,Amount\n".toByteArray()) { params ->
+            assertFalse(params.has("sheet"))
+            JSONObject().put("text", "Date,Amount\n").put("encoding", "UTF-8")
+        })
     }
 
     @Test fun aReviewRowSaysWhatItMayBeARefundOf() = kotlinx.coroutines.test.runTest {

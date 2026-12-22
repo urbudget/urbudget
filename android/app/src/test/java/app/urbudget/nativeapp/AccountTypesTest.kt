@@ -1,7 +1,6 @@
 package app.urbudget.nativeapp
 
 import kotlinx.coroutines.test.runTest
-import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -9,58 +8,49 @@ import org.junit.Test
 class AccountTypesTest {
     private fun account(json: String) = JSONObject(json)
 
-    @Test fun inferenceFollowsChosenThenImportedThenKindAndBalance() {
-        assertEquals("savings", AccountTypes.infer(account("""{"kind":"cash","accountType":"savings"}""")))
-        // An unknown chosen type falls through to the import and then to the kind.
-        assertEquals("mortgage", AccountTypes.infer(account("""{"kind":"tracking","accountType":"weird","source":{"type":"mortgage"}}""")))
-        assertEquals("otherDebt", AccountTypes.infer(account("""{"kind":"tracking","source":{"type":"otherLiability"}}""")))
-        assertEquals("creditCard", AccountTypes.infer(account("""{"kind":"credit"}""")))
-        assertEquals("checking", AccountTypes.infer(account("""{"kind":"cash","accountType":null}""")))
-        // Untyped tracking accounts read as a debt or an asset by the sign of their balance.
-        assertEquals("otherDebt", AccountTypes.infer(account("""{"kind":"tracking","openingBalance":-5000}""")))
-        assertEquals("otherAsset", AccountTypes.infer(account("""{"kind":"tracking","openingBalance":-5000}"""), 100))
-        assertEquals("otherAsset", AccountTypes.infer(account("""{"kind":"tracking","openingBalance":0}""")))
-        // A non-string imported type is ignored.
-        assertEquals("otherDebt", AccountTypes.infer(account("""{"kind":"tracking","source":{"type":7}}"""), -1))
+    /** The engine's `accountView` as it answers (accounts.rs `View`): what the app reads of it. */
+    @Test fun theViewReadsTheEnginesAnswer() {
+        val view = AccountView.of(JSONObject("""{
+          "accounts":[
+            {"id":"visa","accountType":"creditCard","kind":"credit","section":"credit","archived":false,"onBudget":true,"inNetWorth":true,"paymentSource":false,
+             "cardDestination":true,"purchaseEligible":true,"loanCapable":false,"balance":-20000,"editingType":"creditCard","hasTerms":false},
+            {"id":"tracked","accountType":"creditCard","kind":"tracking","section":"tracking","archived":false,"onBudget":false,"inNetWorth":true,"paymentSource":false,
+             "cardDestination":false,"purchaseEligible":false,"loanCapable":false,"balance":-40000,"editingType":"otherDebt","hasTerms":false},
+            {"id":"home","accountType":"mortgage","kind":"tracking","section":"tracking","archived":false,"onBudget":false,"inNetWorth":true,"paymentSource":false,
+             "cardDestination":false,"purchaseEligible":false,"loanCapable":true,"balance":-15000000,"editingType":"mortgage","hasTerms":true}],
+          "sections":[{"section":"credit","total":-20000,"accountIds":["visa"]},{"section":"tracking","total":-15040000,"accountIds":["tracked","home"]}],
+          "includedTotal":-15060000,"purchaseDefault":null,"types":${engineTypes}}"""))
+        assertEquals(listOf("credit" to listOf("visa"), "tracking" to listOf("tracked", "home")), view.sections)
+        assertNull("No budget account to start a purchase in", view.purchaseDefault)
+        // A tracked card imported as a credit card reads as one, and opens its form as a tracking type.
+        assertEquals("creditCard", view["tracked"]!!.type)
+        assertEquals("otherDebt", view["tracked"]!!.editingType)
+        assertTrue(view["home"]!!.hasTerms && view["home"]!!.loanCapable)
+        assertTrue(view["visa"]!!.cardDestination && view["visa"]!!.purchaseEligible)
+        assertNull(view["gone"])
     }
 
-    @Test fun editingNeverMovesAnAccountToAnotherKind() {
-        // A tracked card imported as a credit card stays a tracking account when edited.
-        val trackedCard = account("""{"kind":"tracking","openingBalance":-2000,"source":{"type":"creditCard"}}""")
-        assertEquals("otherDebt", AccountTypes.forEditing(trackedCard, -2000))
-        assertEquals("tracking", AccountTypes.kindFor(AccountTypes.forEditing(trackedCard, -2000)))
-        // An imported debt keeps its loan type rather than becoming an asset.
-        assertEquals("autoLoan", AccountTypes.forEditing(account("""{"kind":"tracking","source":{"type":"autoLoan"}}"""), 500))
-        assertEquals("lineOfCredit", AccountTypes.forEditing(account("""{"kind":"credit","accountType":"lineOfCredit"}"""), 0))
+    @Test fun theTypesAreTheEngines() {
+        val view = testAccountView()
+        assertEquals(17, view.types.size)
+        assertEquals("tracking", view.kindOf("otherDebt"))
+        assertEquals("credit", view.kindOf("lineOfCredit"))
+        assertNull(view.kindOf("weird"))
+        assertTrue(view.loanType("mortgage"))
+        assertTrue(view.loanType("otherDebt"))
+        assertFalse("Credit cards are liabilities in the budget, not loans", view.loanType("creditCard"))
+        assertTrue(view.liability("creditCard"))
+        assertFalse(view.loanType("vehicle"))
+        // A type the engine doesn't know is made Other debt or Other asset by the balance it starts with.
+        assertEquals("savings", view.creatable("savings", 100))
+        assertEquals("otherDebt", view.creatable("weird", -1))
+        assertEquals("otherAsset", view.creatable("weird", 0))
     }
 
-    @Test fun loanTypesNetWorthAndBudgetMembership() {
-        assertTrue(AccountTypes.isLoanType("mortgage"))
-        assertTrue(AccountTypes.isLoanType("otherDebt"))
-        assertFalse("Credit cards are liabilities in the budget, not loans", AccountTypes.isLoanType("creditCard"))
-        assertFalse(AccountTypes.isLoanType("vehicle"))
+    @Test fun netWorthMembership() {
         assertTrue(AccountTypes.inNetWorth(account("""{"kind":"tracking"}""")))
         assertTrue(AccountTypes.inNetWorth(account("""{"kind":"tracking","netWorth":null}""")))
         assertFalse(AccountTypes.inNetWorth(account("""{"kind":"tracking","netWorth":false}""")))
-        assertTrue(AccountTypes.onBudget(account("""{"kind":"cash"}""")))
-        assertFalse(AccountTypes.onBudget(account("""{"kind":"cash","onBudget":false}""")))
-        assertFalse(AccountTypes.onBudget(account("""{"kind":"tracking"}""")))
-        val asset = account("""{"id":"car","kind":"tracking","accountType":"vehicle"}""")
-        assertFalse(AccountTypes.hasLoan(asset, 0, emptySet()))
-        assertTrue("Saved loan details always count", AccountTypes.hasLoan(asset, 0, setOf("car")))
-        assertTrue(AccountTypes.hasLoan(account("""{"id":"x","kind":"tracking"}"""), -100, emptySet()))
-        assertFalse(AccountTypes.hasLoan(account("""{"id":"x","kind":"credit"}"""), -100, emptySet()))
-    }
-
-    @Test fun movingAnAccountKeepsEveryOtherInPlace() {
-        val accounts = JSONArray("""[{"id":"a"},{"id":"b"},{"id":"c"},{"id":"d"}]""")
-        fun ids(array: JSONArray) = (0 until array.length()).map { array.getJSONObject(it).getString("id") }
-        assertEquals(listOf("a", "c", "b", "d"), ids(AccountTypes.moveAccount(accounts, "b", "c", after = true)))
-        assertEquals(listOf("a", "c", "b", "d"), ids(AccountTypes.moveAccount(accounts, "c", "b", after = false)))
-        // Neighbours in a section can be apart in the whole list.
-        assertEquals(listOf("b", "c", "d", "a"), ids(AccountTypes.moveAccount(accounts, "a", "d", after = true)))
-        assertEquals(listOf("a", "b", "c", "d"), ids(AccountTypes.moveAccount(accounts, "a", "missing", after = true)))
-        assertEquals(4, accounts.length())
     }
 
     @Test fun badgesCountApprovalsAndSpendingThatNeedsACategory() = runTest {
@@ -78,27 +68,12 @@ class AccountTypesTest {
             {"id":"8","date":"2026-10-06","accountId":"cash","amount":-40,"payee":"Reconciliation adjustment","splits":[{"categoryId":null,"amount":-40}]},
             {"id":"9","date":"2026-10-06","accountId":"cash","amount":-30,"splits":[{"categoryId":null,"unassigned":true,"amount":-30}]}
           ]}""")
-        val badges = accountBadges(budget, "2026-10-21")
+        // What needs a category is the engine's set (needsCategory), read for the budget: never counted here.
+        val needs = Uncategorized.Counts(3, 1000, mapOf("cash" to 2, "card" to 1), listOf("1", "3", "6"), "2026-10-21")
+        val badges = accountBadges(budget, needs)
         assertEquals(mapOf("cash" to 1, "card" to 1), badges.approvals)
-        // 1: no category; 3: the import placeholder; 6: a tracking account's money taken from cash.
-        // 2 is categorized, 4 is income, 5 is in the future, 7 moves money within the budget, 8 and 9 are left unassigned.
         assertEquals(mapOf("cash" to 2, "card" to 1), badges.uncategorized)
-    }
-
-    /** The store writes `unassigned` from `source` on every read, so a copy without `source` answers the same. */
-    @Test fun badgesOfALightCopyAreThoseOfTheWholeOne() = runTest {
-        fun budget(inflow: String, spent: String) = JSONObject("""{
-          "accounts":[{"id":"cash","kind":"cash"}],
-          "categories":[{"id":"food","name":"Food"}],
-          "transactions":[
-            {"id":"1","date":"2026-10-01","accountId":"cash","amount":-500,$inflow,
-            {"id":"2","date":"2026-10-02","accountId":"cash","amount":-300,$spent
-          ]}""")
-        val whole = budget(""""source":{"category_name":"Inflow: Ready to Assign"},"splits":[{"categoryId":null,"amount":-500}]}""",
-            """"source":{"category_name":"Food"},"splits":[{"categoryId":null,"amount":-300}]}""")
-        val light = budget(""""hasImportSource":true,"splits":[{"categoryId":null,"unassigned":true,"amount":-500}]}""",
-            """"hasImportSource":true,"splits":[{"categoryId":null,"unassigned":false,"amount":-300}]}""")
-        assertEquals(mapOf("cash" to 1), accountBadges(whole, "2026-10-21").uncategorized)
-        assertEquals(accountBadges(whole, "2026-10-21"), accountBadges(light, "2026-10-21"))
+        // Without the engine's answer, no marks: never a count of its own.
+        assertEquals(emptyMap<String, Int>(), accountBadges(budget, null).uncategorized)
     }
 }

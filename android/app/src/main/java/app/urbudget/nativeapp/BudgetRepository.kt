@@ -1,13 +1,10 @@
 package app.urbudget.nativeapp
 
-import android.content.Context
-import android.util.AtomicFile
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
-import java.io.FileNotFoundException
+import java.time.LocalDate
 import java.time.YearMonth
 
 /** What's stored now, as `load` needs it. */
@@ -15,70 +12,98 @@ sealed interface StoredBudget {
     /** The same revision the storage last gave or wrote. */
     data object Unchanged : StoredBudget
     class Parsed(val budget: JSONObject) : StoredBudget
-    /** Text, kept exact; null when there's no budget. */
-    class Text(val json: String?) : StoredBudget
+    /** No budget is open. */
+    data object Empty : StoredBudget
 }
 
-class BudgetEdit(val patch: JSONObject, val summary: JSONObject?)
+/** What an edit saved ([patch], the month's [summary]), or, with nothing saved, the [review] it needs the person's approval for first. */
+class BudgetEdit(val patch: JSONObject, val summary: JSONObject?, val review: JSONObject? = null, val budget: JSONObject? = null) {
+    fun applyTo(base: JSONObject): JSONObject = budget ?: applyBudgetPatch(base, patch)
 
+    companion object {
+        /** Decode before adopting the token. Null requires a fresh read of the saved budget. */
+        fun decode(reply: JSONObject, expected: String): BudgetEdit? {
+            reply.optJSONObject("review")?.let { return BudgetEdit(JSONObject(), null, it) }
+            val token = (reply.opt("token") as? String)?.takeIf { it.isNotEmpty() } ?: return null
+            val patch = reply.optJSONObject("patch")
+            val snapshot = reply.optJSONObject("budget")
+            val summary = reply.optJSONObject("summary")
+            if (reply.has("editResult")) {
+                val result = reply.optJSONObject("editResult") ?: return null
+                if (result.opt("version") != 1) return null
+                when (result.opt("kind")) {
+                    "snapshot" -> if (snapshot == null || result.has("baseToken")) return null
+                    "patch", "unchanged" -> {
+                        if (reply.has("budget") || patch == null || expected.isEmpty() || result.opt("baseToken") != expected) return null
+                        if (result.opt("kind") == "unchanged" && (token != expected || patch.length() != 0)) return null
+                    }
+                    else -> return null
+                }
+            }
+            if (snapshot != null) {
+                if (reply.has("patch") && patch?.length() != 0) return null
+                return BudgetEdit(JSONObject(), summary, budget = snapshot)
+            }
+            return BudgetEdit(patch ?: return null, summary)
+        }
+    }
+}
+
+/** The store: edits run on the engine's own copy (`edit_budget`), so the app keeps no whole budgets. */
 interface BudgetStorage {
     fun read(): String?
-    /** Must either durably replace the entire value or leave the previous value readable. */
-    fun write(json: String)
-    fun retainRecovery(json: String) {}
-    fun readRecovery(): String? = null
-    fun hasRecovery(): Boolean = false
-    fun create(json: String) { write(json) }
+    /**
+     * [json] in place of the open budget, if that's still at [expectedToken] (`restore_budget`): one
+     * change Undo takes back, made after the store's verified backup of what it replaces. Returns
+     * what's stored now, as `open` would.
+     */
+    fun restore(json: String, expectedToken: String): StoredBudget = error("Not an engine-edit storage")
+    fun create(json: String): Unit = error("Not an engine-edit storage")
     fun createLocal(json: String) { create(json) }
     val identity: String? get() = null
     val revision: String? get() = null
-    val managesHistory: Boolean get() = false
+    /** Undo and Redo are the store's own. */
     val canUndo: Boolean get() = false
     val canRedo: Boolean get() = false
-    /** Edits run on the engine's own copy (`edit_budget`), so this storage needs no whole budgets. */
-    val editsInStore: Boolean get() = false
-    fun open(): StoredBudget = StoredBudget.Text(read())
+    fun open(): StoredBudget
     /** Forget the revision, so the next `open` reads the budget. */
     fun invalidate() {}
-    /** The whole stored budget as compact text, on a worker: exports and recovery copies. Null when none is open. */
+    /** The whole stored budget as compact text, on a worker: exports. Null when none is open. */
     fun complete(): String? = read()
+    /**
+     * `asOfMonth` is the as-of month, or a day (`yyyy-MM-dd`) whose month it is: the reply's totals
+     * are then seen on that day, so day rules such as a loan minimum past due are right at once
+     * (brief 01 wave 3). The same for Undo and Redo.
+     */
     fun edit(steps: JSONArray, month: String, asOfMonth: String): BudgetEdit = error("Not an engine-edit storage")
     fun undoEdit(month: String, asOfMonth: String): BudgetEdit = error("Not an engine-edit storage")
     fun redoEdit(month: String, asOfMonth: String): BudgetEdit = error("Not an engine-edit storage")
     /** A read or a dry run on the store's copy. With `revision`, throws `StaleBudget` if that's no longer what's stored. */
     fun query(method: String, params: JSONObject, revision: String?): Any? = error("Not an engine-edit storage")
-}
-
-class AtomicBudgetStorage(context: Context, directory: File = context.filesDir) : BudgetStorage {
-    private val file = AtomicFile(File(directory, "budget.json"))
-    private val recovery = AtomicFile(File(directory, "budget-before-replacement.json"))
-    override fun read(): String? = try {
-        file.openRead().bufferedReader(Charsets.UTF_8).use { it.readText() }
-    } catch (error: FileNotFoundException) {
-        if (file.baseFile.exists()) throw error else null
+    /**
+     * Brief 01: an edit, Undo or Redo again with the key of the review the person approved
+     * ([BudgetRepository.ReviewNeeded]); without one, as ever. One that needs approval saves nothing
+     * and comes back as its review ([BudgetEdit.review]).
+     */
+    fun edit(steps: JSONArray, month: String, asOfMonth: String, approval: String?): BudgetEdit =
+        if (approval == null) edit(steps, month, asOfMonth) else error("Not an engine-edit storage")
+    fun historyEdit(redo: Boolean, month: String, asOfMonth: String, approval: String?): BudgetEdit = when {
+        approval != null -> error("Not an engine-edit storage")
+        redo -> redoEdit(month, asOfMonth)
+        else -> undoEdit(month, asOfMonth)
     }
-
-    override fun write(json: String) {
-        writeAtomic(file, json)
-    }
-
-    override fun retainRecovery(json: String) { writeAtomic(recovery, json) }
-    override fun readRecovery(): String? = if (hasRecovery()) recovery.openRead().bufferedReader(Charsets.UTF_8).use { it.readText() } else null
-    override fun hasRecovery(): Boolean = recovery.baseFile.exists()
-
-    private fun writeAtomic(target: AtomicFile, json: String) {
-        val stream = target.startWrite()
-        try {
-            stream.write(json.toByteArray(Charsets.UTF_8))
-            stream.fd.sync()
-        } catch (error: Exception) {
-            target.failWrite(stream)
-            throw error
-        }
-        // AtomicFile owns the final rename. Do not perform fallible work after that commit:
-        // a post-commit read error must never report that the old file is still current.
-        target.finishWrite(stream)
-    }
+    /**
+     * The change the recovery file keeps (an edit that couldn't be saved) saved as one edit, as [edit]
+     * saves steps (`restore_recovery`); without a file, nothing changes.
+     */
+    fun restoreRecovery(month: String, asOfMonth: String, approval: String?): BudgetEdit = error("Not an engine-edit storage")
+    /**
+     * A service that waits in the runtime's command queue: a bank's or a brokerage's import saves into
+     * the open budget and replies as an edit does. The repository adopts the token after decoding.
+     */
+    fun service(method: String, params: JSONObject): Answer = error("Not an engine-edit storage")
+    /** An edit's reply from a call made elsewhere, on the revision this storage has: its token is the store's now. */
+    fun adopt(reply: JSONObject) {}
 }
 
 data class BudgetSnapshot(
@@ -87,14 +112,13 @@ data class BudgetSnapshot(
     val reports: JSONObject?,
     val month: String,
     val undoAvailable: Boolean,
-    val recoveryAvailable: Boolean = false,
     val redoAvailable: Boolean = false,
     val identity: String? = null,
     val revision: String? = null,
 )
 
-/** Refused by the store, with what it holds now already loaded. Publish it, then show `message`. Nothing was saved. */
-internal class BudgetConflict(val snapshot: BudgetSnapshot, message: String) : IllegalStateException(message)
+/** Refused by the store, with what it holds now already loaded. Publish it, then show `message`. Nothing was saved. [code]: the refusal's own, if it had one. */
+internal class BudgetConflict(val snapshot: BudgetSnapshot, message: String, val code: String? = null) : IllegalStateException(message)
 
 /** Saved, but it can't be shown as it should. `snapshot` is the best view of it, if there is one. Never a failed edit. */
 internal class SavedNotShown(val snapshot: BudgetSnapshot?, message: String) : RuntimeException(message)
@@ -102,10 +126,10 @@ internal class SavedNotShown(val snapshot: BudgetSnapshot?, message: String) : R
 /** The store has moved past the revision this asked about, or closed the budget. Nothing changed. */
 internal class StaleBudget(message: String) : IllegalArgumentException(message)
 
-private fun Throwable.isConflict() = this is IllegalStateException && message?.startsWith("CONFLICT:") == true
+/** The store moved on since the edit was planned: nothing was written. */
+private fun Throwable.isConflict() = this is ServiceError && code == EngineCodes.CONFLICT
 
 internal fun commandStep(method: String, params: JSONObject) = JSONObject().put("method", method).put("params", params)
-internal fun patchStep(patch: JSONObject) = JSONObject().put("patch", patch)
 
 /**
  * Serial transactional boundary around the shared engine. JSON is the portable desktop format:
@@ -116,37 +140,33 @@ class BudgetRepository(
     private val storage: BudgetStorage,
     private val engine: BudgetEngine = BudgetEngine { NativeBridge.invoke(it) },
     initialMonth: String = YearMonth.now().toString(),
+    /** Whether the engine answers a method from its parameters alone: the runtime's method table. */
+    private val budgetless: (String) -> Boolean = NativeServices::independent,
 ) {
     private val mutex = Mutex()
-    /** Exact text: for storages without `editsInStore`, and for any storage, bytes that won't open. */
-    @Volatile private var current: String? = null
     /**
-     * The working copy, published as it stands and never changed afterwards. In the store's case it's
-     * light, with no `source` or `sourceExport`, so it must never go back as a whole budget.
+     * The working copy, published as it stands and never changed afterwards. It's the store's light
+     * copy, with no `source` or `sourceExport`, so it must never go back as a whole budget.
      */
     @Volatile private var root: JSONObject? = null
     private var month: String = initialMonth
-    private val history = ArrayDeque<String>()
-    private val future = ArrayDeque<String>()
-    @Volatile private var exportedIdentity: String? = null
-    @Volatile private var recoveryReady: Boolean = false
     /**
-     * `root`'s exact text, or null. Never the text of an older budget: `persist` trusts it. `persist`
-     * and `snapshot` set it, and every other line that moves `root` clears it.
+     * Brief 01: the edit, Undo or Redo waiting on its review: what it was planned on, its steps (null
+     * for history, and for the recovery file's change) and as-of month; or a service's import, with
+     * its [service] call.
      */
-    private var cachedJson: String? = null
+    private class Held(val base: JSONObject, val plan: JSONArray?, val asOf: String, val redo: Boolean, val recovery: Boolean = false,
+                       val service: Pair<String, JSONObject>? = null)
+    private var held: Held? = null
     private var cachedIdentity: String? = null
     private var cachedSummary: JSONObject? = null
     private var cachedMonth: String? = null
-    private var cachedAsOfMonth: String? = null
+    /** The day [cachedSummary] was seen on. */
+    private var cachedAsOf: String? = null
 
-    fun hasExport(): Boolean = root != null || current != null
+    fun hasExport(): Boolean = root != null
     /** The whole budget as text. Blocks on the engine: never on the main thread. */
-    fun exportBudget(): String? = current ?: root?.let { storage.complete() }
-    fun hasRecovery(): Boolean = recoveryReady
-    fun replacementGuard(shown: JSONObject?, identity: String?): BudgetReplacementGuard = BudgetReplacementGuard(
-        shown ?: root, if (shown == null && root == null) current else null,
-        if (shown != null) identity else exportedIdentity)
+    fun exportBudget(): String? = root?.let { storage.complete() }
 
     suspend fun load(): BudgetSnapshot = mutex.withLock { reload() }
 
@@ -158,33 +178,33 @@ class BudgetRepository(
         return reloadOnce()
     }
 
-    /** What's stored now. The same revision keeps the same object: editors compare by identity. */
+    /** What's stored now. */
     private fun reloadOnce(): BudgetSnapshot {
-        recoveryReady = storage.hasRecovery()
         val first = storage.open()
-        val stored = if (first === StoredBudget.Unchanged && root == null) { storage.invalidate(); storage.open() } else first
-        return when (stored) {
-            StoredBudget.Unchanged -> { exportedIdentity = storage.identity; summarised(root, month) }
-            is StoredBudget.Parsed -> {
-                current = null; exportedIdentity = storage.identity
-                // A token can move with no change at all (a second connection, v2.rs:651).
-                val kept = root?.takeIf { cachedIdentity == storage.identity && sameBudget(it, stored.budget) }
-                if (kept == null) { root = stored.budget; cachedJson = null; cachedSummary = null; cachedMonth = null }
-                cachedIdentity = storage.identity
-                summarised(root, month)
-            }
-            is StoredBudget.Text -> {
-                // Keep the raw bytes for a recovery export even if the engine can't open this file.
-                current = stored.json; exportedIdentity = storage.identity
-                snapshot(stored.json, month)
-            }
+        return opened(if (first === StoredBudget.Unchanged && root == null) { storage.invalidate(); storage.open() } else first)
+    }
+
+    /** [stored] as the working copy. The same budget keeps the same object: editors compare by identity. */
+    private fun opened(stored: StoredBudget): BudgetSnapshot = when (stored) {
+        StoredBudget.Unchanged -> summarised(root, month)
+        is StoredBudget.Parsed -> {
+            // A token can move with no change at all (a second connection, v2.rs:651).
+            val kept = root?.takeIf { cachedIdentity == storage.identity && sameBudget(it, stored.budget) }
+            if (kept == null) { root = stored.budget; cachedSummary = null; cachedMonth = null }
+            cachedIdentity = storage.identity
+            summarised(root, month)
         }
+        StoredBudget.Empty -> { root = null; cachedSummary = null; cachedMonth = null; summarised(null, month) }
+    }
+
+    /** The month's totals read again, as the engine words them now that its language changed. */
+    suspend fun reword(): BudgetSnapshot = mutex.withLock {
+        cachedSummary = null
+        settled(root, month)
     }
 
     suspend fun selectMonth(value: String): BudgetSnapshot = mutex.withLock {
         require(YearMonth.parse(value).toString() == value) { Words[R.string.model_choose_valid_month] }
-        // Text: bytes that won't open, or a storage that keeps budgets as text.
-        if (current != null) { val result = snapshot(current, value); month = value; return@withLock result }
         val previous = month
         month = value // settled's reload reads it.
         try { settled(root, value) } catch (failed: Exception) { month = previous; throw failed }
@@ -196,209 +216,151 @@ class BudgetRepository(
         if (!sample && template != null) params.put("template", template)
         // The sample dates none of its purchases after today.
         if (sample) params.put("today", java.time.LocalDate.now().toString())
-        val value = call(if (sample) "sampleBudget" else "defaultBudget", null, params) as? JSONObject
+        val value = call(if (sample) "sampleBudget" else "defaultBudget", params) as? JSONObject
             ?: error(Words[R.string.model_invalid_budget])
         // Marked as the desktop marks its sample, so Budget offers the way back out of it.
         if (sample) value.put("sample", JSONObject())
         // Dates and numbers as the device writes them, as the desktop and iPhone start a budget.
         DeviceFormats.applyTo(value, DeviceFormats.deviceLocale())
-        persist(value, retainPrevious = true, createNew = true, localOnly = localOnly)
+        persistNew(value, localOnly)
     }
 
     /**
      * The practice budget (guide/practice.rs): the sample under the name Practice, for today, in
      * [currency], marked so the app knows it. A new one is kept on this device only, as the sample is,
-     * so it's never synced; [replace] starts the open one over in place instead, keeping its place in
-     * the library, with no copy of the practice kept for recovery.
+     * so it's never synced; [restart] starts [shown], the open one, over in place instead ([replace]),
+     * keeping its place in the library.
      */
-    suspend fun practice(currency: String, replace: Boolean, guard: BudgetReplacementGuard? = null): BudgetSnapshot = mutex.withLock {
+    suspend fun practice(currency: String, restart: Boolean, shown: JSONObject? = null): BudgetSnapshot = mutex.withLock {
         val today = java.time.LocalDate.now()
         val params = JSONObject().put("month", YearMonth.from(today).toString()).put("today", today.toString()).put("currency", currency.uppercase())
-        val value = call("practiceBudget", null, params) as? JSONObject ?: error(Words[R.string.model_invalid_budget])
+        val value = call("practiceBudget", params) as? JSONObject ?: error(Words[R.string.model_invalid_budget])
         value.put("practice", JSONObject())
         DeviceFormats.applyTo(value, DeviceFormats.deviceLocale())
-        if (replace) {
-            guard?.verify(root, current, storage.identity)
-            replacing(guard) { persist(value) }
-        } else persist(value, retainPrevious = true, createNew = true, localOnly = true)
+        if (restart) replace(value, shown) else persistNew(value, localOnly = true)
     }
 
-    suspend fun importBudget(json: String, guard: BudgetReplacementGuard? = null): BudgetSnapshot = mutex.withLock {
-        guard?.verify(root, current, storage.identity)
+    /** A JSON backup in place of [shown], the open budget as the person saw it ([replace]). With none open, it's a new budget. */
+    suspend fun importBudget(json: String, shown: JSONObject?): BudgetSnapshot = mutex.withLock {
         require(json.toByteArray(Charsets.UTF_8).size <= MAX_IMPORT_BYTES) { Words[R.string.model_backup_too_large] }
         val parsed = JSONObject(json.removePrefix("\uFEFF"))
         // Desktop JSON backups are bare budgets; also accept the documented versioned export envelope.
         val value = if (parsed.has("schemaVersion")) parsed else parsed.optJSONObject("budget")
             ?: throw IllegalArgumentException(Words[R.string.model_not_a_backup])
-        replacing(guard) { persist(value, retainPrevious = true) }
-    }
-
-    suspend fun edit(guard: BudgetEditGuard? = null, transform: (JSONObject) -> Unit): BudgetSnapshot = mutex.withLock {
-        traced("repo.edit") {
-            if (storage.editsInStore) return@traced submit(guard) { base -> edited(base, transform)?.let { JSONArray().put(patchStep(it)) } }
-            val budget = budget()
-            guard?.verify(budget, storage.identity)
-            transform(budget)
-            persist(budget)
-        }
+        if (shown == null && root == null) persistNew(value) else replace(value, shown)
     }
 
     suspend fun command(method: String, params: JSONObject, guard: BudgetEditGuard? = null): BudgetSnapshot = mutex.withLock {
-        traced("repo.command") {
-            if (storage.editsInStore) return@traced submit(guard) { JSONArray().put(commandStep(method, params)) }
-            val currentBudget = budget()
-            guard?.verify(currentBudget, storage.identity)
-            val value = call(method, currentBudget, params) as? JSONObject
-                ?: throw IllegalArgumentException(Words[R.string.model_no_editable_budget])
-            val changed = value.optJSONObject("budget") ?: value
-            require(changed.has("schemaVersion")) { Words[R.string.model_no_editable_budget] }
-            persist(changed)
+        traced("repo.command") { submit(guard) { JSONArray().put(commandStep(method, params)) } }
+    }
+
+    /** Commands each on the last one's result, saved as one change (one undo). None sends nothing. */
+    suspend fun commands(guard: BudgetEditGuard?, commands: List<Pair<String, JSONObject>>): BudgetSnapshot = mutex.withLock {
+        traced("repo.commands") {
+            submit(guard) { JSONArray().apply { commands.forEach { (method, params) -> put(commandStep(method, params)) } }.takeIf { it.length() > 0 } }
         }
     }
 
-    /** An edit, then commands each on the last one's result, saved as one change (one undo). */
-    suspend fun editThenCommands(guard: BudgetEditGuard?, transform: (JSONObject) -> Unit, commands: List<Pair<String, JSONObject>>): BudgetSnapshot = mutex.withLock {
-        traced("repo.editThenCommands") {
-            if (storage.editsInStore) return@traced submit(guard) { base ->
-                val steps = JSONArray()
-                edited(base, transform)?.let { steps.put(patchStep(it)) }
-                commands.forEach { (method, params) -> steps.put(commandStep(method, params)) }
-                steps.takeIf { it.length() > 0 }
+    // A question for the store, at `revision` when given. It holds no persistence mutex, so a
+    // report request never delays a later edit.
+    fun querySnapshot(method: String, params: JSONObject, revision: String? = null): Any? =
+        if (budgetless(method)) call(method, params) else storage.query(method, params, revision)
+
+    /** Undo and Redo are the store's (50 steps). */
+    suspend fun undo(): BudgetSnapshot = mutex.withLock { traced("repo.undo") { historyStep(redo = false) } }
+
+    suspend fun redo(): BudgetSnapshot = mutex.withLock { traced("repo.redo") { historyStep(redo = true) } }
+
+    /**
+     * Saves the change the recovery file keeps (an edit that couldn't be saved) as one edit Undo takes
+     * back, and the file goes (`restore_recovery`); one that touches reconciled entries is reviewed
+     * first, as any edit is. One kept on an older revision is refused with the store's message, and
+     * stays to be exported.
+     */
+    suspend fun restoreRecovery(): BudgetSnapshot = mutex.withLock {
+        traced("repo.restoreRecovery") {
+            held = null
+            val base = root ?: error(Words[R.string.model_no_budget])
+            val asOf = LocalDate.now().toString()
+            val first = try { storage.restoreRecovery(month, asOf, null) } catch (refused: IllegalStateException) {
+                if (!refused.isConflict()) throw refused
+                null
             }
-            var changed = budget()
-            guard?.verify(changed, storage.identity)
-            transform(changed)
-            for ((method, params) in commands) {
-                val value = call(method, changed, params) as? JSONObject
-                    ?: throw IllegalArgumentException(Words[R.string.model_no_editable_budget])
-                changed = value.optJSONObject("budget") ?: value
-                require(changed.has("schemaVersion")) { Words[R.string.model_no_editable_budget] }
+            first?.review?.let { throw hold(Held(base, null, asOf, redo = false, recovery = true), it) }
+            if (first != null) return@traced applied(base, first, asOf)
+            // Sync committed first: once more over what's stored now, as an edit goes again.
+            val fresh = reload()
+            val next = fresh.budget ?: error(Words[R.string.model_no_budget])
+            val second = try { storage.restoreRecovery(month, asOf, null) } catch (refused: IllegalStateException) {
+                throw if (refused.isConflict()) BudgetConflict(fresh, refused.message!!, EngineCodes.CONFLICT) else refused
             }
-            persist(changed)
+            second.review?.let { throw hold(Held(next, null, asOf, redo = false, recovery = true), it) }
+            applied(next, second, asOf) // Outside the try: from here it's saved, not a conflict.
         }
     }
 
-    suspend fun verify(guard: BudgetEditGuard) = mutex.withLock {
-        guard.verify(if (storage.editsInStore) root ?: error(Words[R.string.model_no_budget]) else budget(), storage.identity)
-    }
-
-    // Published snapshots are read-only. Queries can calculate against the captured snapshot
-    // without holding the persistence mutex or delaying a later edit behind a report request.
-    fun querySnapshot(method: String, params: JSONObject, budget: JSONObject?, revision: String? = null): Any? = when {
-        method in BUDGET_FREE -> call(method, null, params)
-        storage.editsInStore -> storage.query(method, params, revision)
-        else -> call(method, budget, params)
-    }
-
-    suspend fun undo(): BudgetSnapshot = mutex.withLock {
-        traced("repo.undo") {
-            if (storage.editsInStore) return@traced historyStep(storage::undoEdit)
-            val previous = history.lastOrNull() ?: return@traced snapshot(current, month)
-            val prepared = snapshot(previous, month)
-            storage.write(previous)
-            current?.let(future::addLast)
-            history.removeLast()
-            current = previous
-            prepared.copy(undoAvailable = history.isNotEmpty(), redoAvailable = future.isNotEmpty())
-        }
-    }
-
-    suspend fun redo(): BudgetSnapshot = mutex.withLock {
-        traced("repo.redo") {
-            if (storage.editsInStore) return@traced historyStep(storage::redoEdit)
-            val next = future.lastOrNull() ?: return@traced snapshot(current, month)
-            val prepared = snapshot(next, month)
-            storage.write(next)
-            current?.let(history::addLast)
-            future.removeLast(); current = next
-            prepared.copy(undoAvailable = history.isNotEmpty(), redoAvailable = future.isNotEmpty())
-        }
-    }
-
-    suspend fun restoreRecovery(guard: BudgetReplacementGuard? = null): BudgetSnapshot = mutex.withLock {
-        guard?.verify(root, current, storage.identity)
-        val value = JSONObject(storage.readRecovery() ?: error(Words[R.string.model_no_recovery]))
-        replacing(guard) { persist(value) }
-    }
-
-    /** `transform`'s change to a shallow copy of `base`, or null if it made none. */
-    private fun edited(base: JSONObject, transform: (JSONObject) -> Unit): JSONObject? {
-        val copy = base.shallowCopy()
-        transform(copy)
-        return budgetPatch(base, copy).takeIf { it.length() > 0 }
-    }
-
-    /** A private copy for a storage that keeps text, so a transform there may change it freely. */
-    private fun budget(): JSONObject = current?.let(::JSONObject) ?: error(Words[R.string.model_no_budget])
-
-    private fun persist(value: JSONObject, retainPrevious: Boolean = false, createNew: Boolean = false, localOnly: Boolean = false): BudgetSnapshot = traced("repo.persist") {
-        val json = value.toString()
-        // An unchanged budget keeps its object: editors compare budgets by identity.
-        val same = root != null && cachedJson == json && cachedIdentity == storage.identity
-        val budget = if (same) root!! else value
-        val asOf = YearMonth.now().toString()
-        // Stateless: `value` isn't in the store yet, and it must validate before anything is written.
-        val summary = cachedSummary?.takeIf { same && cachedMonth == month && cachedAsOfMonth == asOf }
-            ?: call("calculate", budget, JSONObject().put("month", month).put("asOfMonth", asOf)) as JSONObject
-        // Null with no budget open. A real failure stops here: the copy would be lost.
-        if (retainPrevious) exportBudget()?.let(storage::retainRecovery)
-        recoveryReady = storage.hasRecovery()
-        if (createNew && localOnly) storage.createLocal(json) else if (createNew) storage.create(json) else storage.write(json)
-        if (storage.editsInStore) {
-            cachedJson = null // The text is the whole budget; what's kept from here is the light one.
-            storage.invalidate()
-            // The write is durable, so this can't read as a failed one: `retry()` would write it again.
-            return@traced shownAfterSave(null) { reload() }
-        }
-        // All of this after the write, so a failed write changes nothing.
-        root = budget; cachedJson = json; cachedIdentity = storage.identity
-        cachedSummary = summary; cachedMonth = month; cachedAsOfMonth = asOf
-        if (!storage.managesHistory) current?.takeIf { it != json }?.let {
-            history.addLast(it)
-            while (history.size > 20) history.removeFirst()
-        }
-        current = json
-        exportedIdentity = storage.identity
-        future.clear()
-        published(budget, summary, month)
-    }
-
-    private fun snapshot(json: String?, month: String): BudgetSnapshot = traced("repo.snapshot") {
-        if (json == null) {
-            cachedJson = null; root = null; cachedSummary = null; cachedMonth = null
-            return@traced summarised(null, month)
-        }
-        val reuse = root != null && cachedJson == json && cachedIdentity == storage.identity
-        val budget = if (reuse) root!! else JSONObject(json)
-        if (!reuse) { cachedSummary = null; cachedMonth = null }
-        val result = summarised(budget, month, stored = false) // Throws for a budget the engine refuses.
-        root = budget; cachedJson = json; cachedIdentity = storage.identity
-        result
+    /** [value] as a new budget, opened: synced, or kept on this device only. The store checks it before anything is written. */
+    private fun persistNew(value: JSONObject, localOnly: Boolean = false): BudgetSnapshot = traced("repo.persist") {
+        if (localOnly) storage.createLocal(value.toString()) else storage.create(value.toString())
+        storage.invalidate()
+        // The write is durable, so this can't read as a failed one: `retry()` would write it again.
+        shownAfterSave(null) { reload() }
     }
 
     /**
-     * Totals for `budget`. `stored`: it's what the store holds, so they're asked of the store, at the
-     * revision they'll be published with, and `StaleBudget` means it has moved on.
+     * [value] in place of [shown], the open budget the person chose to replace ([BudgetStorage.restore]):
+     * one change Undo takes back. Refused by another writer, it goes once more if what's stored is
+     * still [shown] (a token can move with no change); if it isn't, nothing is written and what's
+     * stored is shown. With nothing shown (the open budget couldn't be read), it replaces what's open.
+     * The store checks [value] before anything is written (`restore_budget`).
      */
-    private fun summarised(budget: JSONObject?, month: String, stored: Boolean = storage.editsInStore): BudgetSnapshot {
-        if (budget == null) return BudgetSnapshot(null, null, null, month, history.isNotEmpty(), storage.hasRecovery(), identity = storage.identity, revision = storage.revision)
-        val asOf = YearMonth.now().toString()
-        if (cachedSummary == null || cachedMonth != month || cachedAsOfMonth != asOf) {
-            val params = JSONObject().put("month", month).put("asOfMonth", asOf)
+    private fun replace(value: JSONObject, shown: JSONObject?): BudgetSnapshot = traced("repo.replace") {
+        val json = value.toString()
+        fun attempt(): StoredBudget {
+            // A reload keeps the same object while the budget is unchanged (`opened`): another object isn't what was chosen.
+            if (shown != null && root !== shown) throw BudgetConflict(reload(), Words[R.string.guard_replacement_changed])
+            return storage.restore(json, storage.revision.orEmpty())
+        }
+        val restored = try { attempt() } catch (refused: IllegalStateException) {
+            if (!refused.isConflict()) throw refused
+            val fresh = reload()
+            try { attempt() } catch (again: IllegalStateException) { throw if (again.isConflict()) BudgetConflict(fresh, again.message!!, EngineCodes.CONFLICT) else again }
+        }
+        // Saved: nothing from here may read as a failed replacement.
+        shownAfterSave(null) { try { opened(restored) } catch (moved: StaleBudget) { reload() } }
+    }
+
+    /**
+     * Totals for `budget`, what the store holds: they're asked of the store, at the revision they'll
+     * be published with, and `StaleBudget` means it has moved on.
+     */
+    private fun summarised(budget: JSONObject?, month: String): BudgetSnapshot {
+        if (budget == null) return BudgetSnapshot(null, null, null, month, storage.canUndo, identity = storage.identity, revision = storage.revision)
+        val today = LocalDate.now().toString()
+        val asOf = today
+        if (cachedSummary == null || cachedMonth != month || cachedAsOf != asOf) {
+            val params = calculateParams(month, today)
             // calculate validates through the shared engine before producing any totals.
-            cachedSummary = (if (stored) storage.query("calculate", params, storage.revision) else call("calculate", budget, params)) as JSONObject
-            cachedMonth = month; cachedAsOfMonth = asOf
+            cachedSummary = storage.query("calculate", params, storage.revision) as JSONObject
+            cachedMonth = month; cachedAsOf = asOf
         }
         return published(budget, cachedSummary, month)
     }
+
+    /**
+     * The month's totals seen on `today`: the day lets day rules apply, such as a loan minimum
+     * past due (funding.rs). Totals after an edit come from the store seen on the edit's day too,
+     * so they're kept for that day only.
+     */
+    private fun calculateParams(month: String, today: String) =
+        JSONObject().put("month", month).put("asOfMonth", today.take(7)).put("asOfDate", today)
 
     /** Totals for what's shown. If the store has moved on, load it, so rows and totals move together. */
     private fun settled(budget: JSONObject?, month: String) = try { summarised(budget, month) } catch (moved: StaleBudget) { reload() }
 
     // Reports are computed when their screen requests its actual range and filters.
-    private fun published(budget: JSONObject, summary: JSONObject?, month: String) = BudgetSnapshot(budget, summary, null, month,
-        if (storage.managesHistory) storage.canUndo else history.isNotEmpty(), storage.hasRecovery(),
-        if (storage.managesHistory) storage.canRedo else future.isNotEmpty(), storage.identity, storage.revision)
+    private fun published(budget: JSONObject, summary: JSONObject?, month: String) =
+        BudgetSnapshot(budget, summary, null, month, storage.canUndo, storage.canRedo, storage.identity, storage.revision)
 
     /**
      * One edit, run in the store. `steps` builds it from a budget, or gives null for no change: a
@@ -406,14 +368,16 @@ class BudgetRepository(
      * resent.
      */
     private fun submit(guard: BudgetEditGuard?, steps: (JSONObject) -> JSONArray?): BudgetSnapshot {
+        held = null
         val base = root ?: error(Words[R.string.model_no_budget])
         guard?.verify(base, storage.identity)
         val plan = steps(base) ?: return settled(base, month)
-        val asOf = YearMonth.now().toString()
+        val asOf = LocalDate.now().toString() // The day: its month binds a review.
         val first = try { storage.edit(plan, month, asOf) } catch (refused: IllegalStateException) {
             if (!refused.isConflict()) throw refused
             null
         }
+        first?.review?.let { throw hold(Held(base, plan, asOf, false), it) }
         if (first != null) return applied(base, first, asOf)
         // Something else wrote and nothing of this edit was saved. Once more on what's stored now.
         val fresh = reload()
@@ -421,9 +385,13 @@ class BudgetRepository(
             val next = fresh.budget ?: error(Words[R.string.model_no_budget])
             guard?.verify(next, storage.identity)
             val again = steps(next) ?: return fresh
-            next to storage.edit(again, month, asOf)
+            val edit = storage.edit(again, month, asOf)
+            edit.review?.let { throw hold(Held(next, again, asOf, false), it) }
+            next to edit
+        } catch (needed: ReviewNeeded) {
+            throw needed
         } catch (failed: Exception) {
-            throw BudgetConflict(fresh, failed.message ?: Words[R.string.model_action_not_saved])
+            throw BudgetConflict(fresh, failed.message ?: Words[R.string.model_action_not_saved], (failed as? ServiceError)?.code)
         }
         return applied(next, second, asOf) // Outside the try: from here it's saved, not a conflict.
     }
@@ -434,14 +402,14 @@ class BudgetRepository(
      * Never call this inside a try that turns failures into something else.
      */
     private fun applied(base: JSONObject, edit: BudgetEdit, asOf: String): BudgetSnapshot {
-        val next = try { applyBudgetPatch(base, edit.patch) } catch (broken: Exception) {
+        val next = try { edit.applyTo(base) } catch (broken: Exception) {
             storage.invalidate()
             return shownAfterSave(null) { reload() }
         }
-        if (next !== base) { root = next; cachedJson = null }
+        if (next !== base) root = next
         cachedIdentity = storage.identity
-        val keep = next === base && cachedSummary != null && cachedMonth == month && cachedAsOfMonth == asOf
-        if (!keep) { cachedSummary = edit.summary; cachedMonth = month.takeIf { edit.summary != null }; cachedAsOfMonth = asOf }
+        val keep = next === base && cachedSummary != null && cachedMonth == month && cachedAsOf == asOf
+        if (!keep) { cachedSummary = edit.summary; cachedMonth = month.takeIf { edit.summary != null }; cachedAsOf = asOf }
         return shownAfterSave(next) { settled(next, month) }
     }
 
@@ -450,36 +418,132 @@ class BudgetRepository(
         throw SavedNotShown(budget?.let { published(it, null, month) }, failed.message ?: Words[R.string.model_engine_failed])
     }
 
-    /**
-     * A whole budget replaces what's stored, whatever that is. After a refusal it goes again once, if
-     * the guard still holds on what's stored now. `persist` changes nothing before its write but the
-     * recovery copy, which should be of what's being replaced.
-     */
-    private fun replacing(guard: BudgetReplacementGuard?, write: () -> BudgetSnapshot): BudgetSnapshot {
-        try { return write() } catch (refused: IllegalStateException) { if (!refused.isConflict()) throw refused }
-        val fresh = reload()
-        try {
-            guard?.verify(root, current, storage.identity)
-            return write()
-        } catch (saved: SavedNotShown) {
-            throw saved // `persist` says so once the file is in.
-        } catch (failed: Exception) {
-            throw BudgetConflict(fresh, failed.message ?: Words[R.string.model_action_not_saved])
-        }
-    }
-
-    private fun historyStep(run: (String, String) -> BudgetEdit): BudgetSnapshot {
+    private fun historyStep(redo: Boolean): BudgetSnapshot {
+        held = null
         val base = root ?: error(Words[R.string.model_no_budget])
-        val asOf = YearMonth.now().toString()
-        val edit = try { run(month, asOf) } catch (refused: IllegalStateException) {
-            if (refused.isConflict()) throw BudgetConflict(reload(), refused.message!!) else throw refused
+        val asOf = LocalDate.now().toString()
+        val edit = try { storage.historyEdit(redo, month, asOf, null) } catch (refused: IllegalStateException) {
+            if (refused.isConflict()) throw BudgetConflict(reload(), refused.message!!, EngineCodes.CONFLICT) else throw refused
         }
+        // A protected change (F05): its review first, with nothing moved.
+        edit.review?.let { throw hold(Held(base, null, asOf, redo), it) }
         return applied(base, edit, asOf)
     }
 
-    private fun call(method: String, budget: JSONObject?, params: JSONObject = JSONObject()): Any? = traced("repo.call:$method") {
+    /**
+     * An edit's [reply] from a call made outside this queue (an assistant's card): taken as an edit's
+     * is when it was made on [base] and that's the revision here, else what's stored is read.
+     */
+    suspend fun adopt(reply: JSONObject, base: String?): BudgetSnapshot = mutex.withLock {
+        traced("repo.adopt") {
+            val shown = root
+            val edit = base?.let { BudgetEdit.decode(reply, it) }
+            if (shown == null || base != storage.revision || edit == null || edit.review != null) {
+                storage.invalidate()
+                return@traced reload()
+            }
+            storage.adopt(reply)
+            applied(shown, edit, LocalDate.now().toString())
+        }
+    }
+
+    /** A service's reply ([value]), and the budget to show after it, if it changed: [replaced] when other content is in its place. */
+    class Serviced(val value: Any?, val snapshot: BudgetSnapshot?, val replaced: Boolean = false)
+
+    /**
+     * A service that waits in the runtime's command queue (A1). One that saves into the open budget (a
+     * bank's or a brokerage's import, its holdings) replies as an edit does: what it changed, taken
+     * here as an edit's is with no reload, or the review it needs first ([ReviewNeeded], made with
+     * [approve]). One that puts other content in the open budget's place says so (`replaced`), and
+     * what's stored is read. [params] goes with the month and day for the reply's totals.
+     */
+    suspend fun service(method: String, params: JSONObject): Serviced = mutex.withLock {
+        traced("repo.service") {
+            held = null
+            val asOf = LocalDate.now().toString()
+            val request = JSONObject(params.toString())
+            if (!request.has("month")) request.put("month", month)
+            if (!request.has("asOfMonth")) request.put("asOfMonth", asOf.take(7)).put("asOfDate", asOf)
+            if (!request.has("light")) request.put("light", true)
+            serviced(root, method, request, asOf)
+        }
+    }
+
+    private fun serviced(base: JSONObject?, method: String, request: JSONObject, asOf: String): Serviced {
+        // The patch is of the revision the call was sent at: what's here, when that's what it named.
+        val expected = storage.revision?.takeIf { base != null && request.optString("expectedToken") == it }
+        val answer = try { storage.service(method, request) } catch (refused: IllegalStateException) {
+            held = null
+            if (refused.isConflict()) throw BudgetConflict(reload(), refused.message!!, EngineCodes.CONFLICT) else throw refused
+        }
+        val reply = answer.value as? JSONObject
+        reply?.optJSONObject("review")?.let { review ->
+            if (base == null) throw IllegalStateException(Words[R.string.model_no_budget])
+            throw hold(Held(base, null, asOf, false, service = method to JSONObject(request.toString()).apply { remove("approval") }), review)
+        }
+        held = null
+        val edit = if (expected != null && reply != null) BudgetEdit.decode(reply, expected) else null
+        return when {
+            answer.budget?.replaced == true -> { storage.invalidate(); Serviced(answer.value, shownAfterSave(null) { reload() }, replaced = true) }
+            !answer.changed -> Serviced(answer.value, null)
+            edit != null -> {
+                storage.adopt(reply!!)
+                Serviced(answer.value, applied(base!!, edit, asOf))
+            }
+            else -> { storage.invalidate(); Serviced(answer.value, shownAfterSave(null) { reload() }) }
+        }
+    }
+
+    /**
+     * Brief 01: refused until the person approves it. [review] is what they see (EditReview.kt);
+     * nothing was saved, and the repository keeps the edit to make with the review's key
+     * ([approve]) or let go ([release]).
+     */
+    class ReviewNeeded(val review: JSONObject) : RuntimeException(review.optString("summary"))
+
+    /** Keeps the edit the store answered with its [review] (worked out on the same revision, so its key is the edit's). */
+    private fun hold(edit: Held, review: JSONObject): ReviewNeeded {
+        held = edit
+        return ReviewNeeded(review)
+    }
+
+    /**
+     * Makes the held edit with the key of the review the person approved. A review gone stale is
+     * read and asked again ([ReviewNeeded]); a budget changed underneath is a conflict, as for any edit.
+     */
+    suspend fun approve(key: String): BudgetSnapshot = mutex.withLock {
+        traced("repo.approve") {
+            val edit = held ?: return@traced root?.let { settled(it, month) } ?: reload()
+            edit.service?.let { (method, params) ->
+                return@traced serviced(edit.base, method, JSONObject(params.toString()).put("approval", JSONObject().put("previewKey", key)), edit.asOf).snapshot
+                    ?: settled(edit.base, month)
+            }
+            val reply = try {
+                when {
+                    edit.recovery -> storage.restoreRecovery(month, edit.asOf, key)
+                    edit.plan == null -> storage.historyEdit(edit.redo, month, edit.asOf, key)
+                    else -> storage.edit(edit.plan, month, edit.asOf, key)
+                }
+            } catch (refused: IllegalStateException) {
+                held = null
+                if (refused.isConflict()) throw BudgetConflict(reload(), refused.message!!, EngineCodes.CONFLICT) else throw refused
+            }
+            // A review gone stale, or another review's key: the review as it is now, asked again.
+            reply.review?.let { throw hold(edit, it) }
+            held = null
+            applied(edit.base, reply, edit.asOf)
+        }
+    }
+
+    /** Lets the held edit go: nothing was saved. The budget as the repository has it now. */
+    suspend fun release(): BudgetSnapshot = mutex.withLock {
+        held = null
+        root?.let { settled(it, month) } ?: reload()
+    }
+
+    /** An engine call that needs no budget (`engine_calls::BUDGETLESS`): budgets are the store's, read with `query`. */
+    private fun call(method: String, params: JSONObject = JSONObject()): Any? = traced("repo.call:$method") {
         val request = JSONObject().put("version", 1).put("method", method).put("params", params)
-        if (budget != null) request.put("budget", budget)
         val response = JSONObject(engine.invoke(request.toString()))
         if (!response.optBoolean("ok")) throw IllegalArgumentException(if (response.has("error")) response.optString("error") else Words[R.string.model_engine_failed])
         response.opt("value").takeUnless { it == JSONObject.NULL }
@@ -487,33 +551,10 @@ class BudgetRepository(
 
     companion object {
         const val MAX_IMPORT_BYTES = 32 * 1024 * 1024
-        /** Methods the engine answers from `params` alone. */
-        private val BUDGET_FREE = setOf("loanProjection", "loanPaymentByDate", "importYnabFiles")
     }
 }
 
 internal fun JSONObject.records(key: String): List<JSONObject> {
     val array = optJSONArray(key) ?: return emptyList()
     return (0 until array.length()).mapNotNull(array::optJSONObject)
-}
-
-/** Takes the record [id] out of [collection], as deleting it on its screen does. */
-internal fun JSONObject.removeRecord(collection: String, id: String) {
-    require(collection in setOf("accounts", "categories", "transactions", "schedules", "loans", "payeeRules", "payees")) { "Unsupported record collection." }
-    val identity = if (collection == "loans") "accountId" else "id"
-    put(collection, JSONArray(records(collection).filter { it.optString(identity) != id }))
-}
-
-/** Merge edited fields into a record; never discard source metadata unknown to Android. */
-internal fun JSONObject.upsertRecord(collection: String, patch: JSONObject) {
-    require(collection in setOf("accounts", "categories", "transactions", "schedules", "loans", "payeeRules", "payees")) { "Unsupported record collection." }
-    val rows = records(collection).toMutableList()
-    val identity = if (collection == "loans") "accountId" else "id"
-    val id = patch.optString(identity)
-    require(id.isNotBlank()) { "Every record needs an ID." }
-    val index = rows.indexOfFirst { it.optString(identity) == id }
-    val merged = if (index >= 0) JSONObject(rows[index].toString()) else JSONObject()
-    patch.keys().forEach { key -> merged.put(key, patch.get(key)) }
-    if (index >= 0) rows[index] = merged else rows.add(merged)
-    put(collection, JSONArray(rows))
 }

@@ -20,48 +20,11 @@ class UncategorizedTest {
         JSONObject().put("id", "t").put("date", date).put("accountId", account).put("amount", amount).put("payee", "Shop")
             .put("transferAccountId", transfer ?: JSONObject.NULL)
             .put("splits", JSONArray().put(JSONObject().put("amount", amount).put("categoryId", category ?: JSONObject.NULL).apply { if (unassigned != null) put("unassigned", unassigned) }))
-    private val test = Uncategorized(budget, "2026-10-21")
+    private val test = Uncategorized(budget)
 
-    @Test fun spendingWithNoCategoryNeedsOne() {
-        assertTrue(test.needs(tx("checking", -500, null)))
-        assertTrue(test.needs(tx("card", -500, "ynab-uncat")))
-        assertFalse(test.needs(tx("checking", -500, "food")))
-    }
-
-    @Test fun incomeTransfersTrackingAndFutureDoNot() {
-        assertFalse(test.needs(tx("checking", 500, null)))
-        assertFalse(test.needs(tx("checking", -500, null, unassigned = true)))
-        assertFalse(test.needs(tx("checking", -500, null, transfer = "card")))
-        assertFalse(test.needs(tx("loan", -500, null)))
-        assertFalse(test.needs(tx("checking", -500, null, date = "2026-11-01")))
-    }
-
-    /** The store writes `unassigned` from `source` on every read, so a copy without `source` answers the same. */
-    @Test fun aLightCopyAnswersAsTheWholeOneDoes() {
-        fun imported(category: String) = JSONObject().put("category_name", category)
-        assertFalse(test.needs(tx("checking", -500, null).put("source", imported("Inflow: Ready to Assign"))))
-        assertFalse(test.needs(tx("checking", -500, null, unassigned = true).put("hasImportSource", true)))
-        assertTrue(test.needs(tx("checking", -500, null).put("source", imported("Groceries"))))
-        assertTrue(test.needs(tx("checking", -500, null, unassigned = false).put("hasImportSource", true)))
-    }
-
-    /**
-     * Money out moved to Unassigned once cleared the category and wrote no `unassigned`, so it read
-     * as needing a category. The engine now writes the mark with the choice (ledger::set_category);
-     * rows saved before then still read as needing one, here as in the engine.
-     */
-    @Test fun anInflowRowMovedToUnassignedInBulkNeedsACategoryUntilItsLoaded() {
-        val whole = tx("checking", -500, null).put("source", JSONObject().put("category_name", "Inflow: Ready to Assign"))
-        assertFalse(test.needs(whole))
-        assertTrue(test.needs(tx("checking", -500, null).put("hasImportSource", true)))
-        assertFalse(test.needs(tx("checking", -500, null, unassigned = true).put("hasImportSource", true)))
-    }
-
-    @Test fun transfersToTrackingNeedACategoryOnTheBudgetSide() {
-        assertTrue(test.needs(tx("checking", -500, null, transfer = "loan")))
-        // Seen from the tracking side, money arriving there left the budget.
-        assertTrue(test.needs(tx("loan", 500, null, transfer = "checking")))
-    }
+    // Which lines need a category is the engine's rule (ledger::needs_category), tested in Rust
+    // (ledger.rs needs_category_follows_the_budget_side_and_unassigned_on_purpose, attention/tests.rs
+    // against shared/fixtures/needs-category.json). The app reads the engine's set ([Uncategorized.Counts]).
 
     /** Unassigned is decided by the money, as ledger::classify does: what comes in with no category is income. */
     @Test fun incomeWithNoCategoryIsUnassignedMarkedOrNot() {
@@ -82,11 +45,42 @@ class UncategorizedTest {
 
     private fun lineUnassigned(t: JSONObject) = test.unassigned(t, t.getJSONArray("splits").getJSONObject(0))
 
-    @Test fun countsByBudgetAccount() {
-        val b = JSONObject(budget.toString()).put("transactions", JSONArray().put(tx("checking", -500, null)).put(tx("loan", 300, null, transfer = "card")).put(tx("checking", -100, "food")))
-        val counts = test.counts(b)
-        assertEquals(2, counts.total)
-        assertEquals(800L, counts.amount)
-        assertEquals(mapOf("checking" to 1, "card" to 1), counts.byAccount)
+    /**
+     * The engine's one set (shared/fixtures/needs-category.json, attention.rs), read as the app reads
+     * it: counts, which transactions, which of their lines, and the budget accounts they spend. The
+     * first seven cases are the search review's measured ones (S04).
+     */
+    @Test fun theEnginesSetIsReadWithItsLines() {
+        val fixture = JSONObject(java.io.File("../../shared/fixtures/needs-category.json").readText())
+        val day = fixture.getString("asOfDate")
+        val cases = fixture.getJSONArray("cases")
+        val counts = ArrayList<Int>()
+        for (i in 0 until cases.length()) {
+            val case = cases.getJSONObject(i)
+            val name = case.getString("name")
+            val answer = case.getJSONObject("read")
+            val read = Uncategorized.Counts.of(answer)
+            counts += read.total
+            assertEquals(name, day, read.day)
+            val entries = answer.getJSONArray("transactions")
+            assertEquals(name, (0 until entries.length()).map { entries.getJSONObject(it).getString("transactionId") }, read.ids)
+            for (e in (0 until entries.length()).map { entries.getJSONObject(it) }) {
+                val id = e.getString("transactionId")
+                val lines = e.getJSONArray("lines").let { l -> (0 until l.length()).mapTo(HashSet()) { l.getJSONObject(it).getInt("ordinal") } }
+                assertEquals(name, lines, read.lines[id])
+                val accounts = e.getJSONArray("budgetAccountIds").let { a -> (0 until a.length()).map { a.getString(it) } }
+                assertEquals(name, accounts, read.accounts[id])
+            }
+            assertEquals(name, read.total, read.ids.size)
+        }
+        assertEquals(listOf(0, 0, 1, 1, 0, 1, 0), counts.take(7))
+        val several = Uncategorized.Counts.of(cases.getJSONObject(9).getJSONObject("read"))
+        assertEquals(mapOf("checking" to 1, "card" to 1), several.byAccount)
+        assertEquals(900L, several.amount)
+    }
+
+    @Test fun aCountOpensExactlyWhatItCounts() {
+        assertEquals(app.urbudget.nativeapp.ui.RegisterTarget(category = "__none", through = "2026-12-17"),
+            app.urbudget.nativeapp.ui.RegisterTarget.needsCategory("2026-12-17"))
     }
 }

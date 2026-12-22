@@ -10,11 +10,9 @@ import java.io.IOException
 
 /** `command`, undo and every way a store edit can end, with the engine and the store scripted. */
 class BudgetRepositoryStoreEditTest {
-    /** The store's side of `editsInStore`: one budget, one token, and refusals on request. */
+    /** The store: one budget, one token, and refusals on request. */
     private class FakeEditStorage(var stored: JSONObject?, val answer: (String, JSONObject) -> Any?) : BudgetStorage {
         override var identity: String? = "budget-1"
-        override val managesHistory = true
-        override var editsInStore = true
         override var canUndo = false
         override var canRedo = false
         /** What it last read or wrote, as the real one's is: another writer doesn't move it. */
@@ -23,17 +21,16 @@ class BudgetRepositoryStoreEditTest {
         private var known = 1
         private var seen: Int? = null
         private var budgets = 1
-        var recovery: String? = null
+        /** The change the recovery file keeps, as the patch `restore_recovery` saves. */
+        var recovery: JSONObject? = null
 
         var refuseEdits = 0
         var refuseWrites = 0
         var failEdit: String? = null
         var failOpens = 0
-        /** Opens that fail from the next write on, so the load that follows a durable write fails and any before it don't. */
-        var failOpensAfterWrite = 0
-        var failComplete = false
-        var completeIsNull = false
-        var rawBytes: String? = null
+        /** Reads (an open or a question) that fail from the next write on, so the read that follows a durable write fails and any before it don't. */
+        var failReadsAfterWrite = 0
+        private var failReads = 0
         /** Replies with this and not what the edit did, as a patch the app can't apply. */
         var replyPatch: JSONObject? = null
         var replySummary: JSONObject? = JSONObject().put("from", "edit")
@@ -45,6 +42,8 @@ class BudgetRepositoryStoreEditTest {
         var racingQuery: (() -> Unit)? = null
 
         val edits = mutableListOf<JSONArray>()
+        /** The month each edit was asked to total. */
+        val editMonths = mutableListOf<String>()
         /** Method, params and revision of each question, refused or not. */
         val queries = mutableListOf<Triple<String, JSONObject, String?>>()
         var undos = 0
@@ -52,39 +51,47 @@ class BudgetRepositoryStoreEditTest {
         var writes = 0
         var completes = 0
 
-        private fun conflict(): Nothing = throw IllegalStateException("CONFLICT: The budget changed. Reload it before saving your edit.")
+        private fun conflict(): Nothing = throw ServiceError("CONFLICT", "The budget changed. Reload it before saving your edit.")
         private fun commit(budget: JSONObject) { stored = budget; token++; seen = token; known = token }
         /** What was written is what's stored now, whatever could be read before. */
-        private fun written(budget: JSONObject) { writes++; commit(budget); rawBytes = null; failOpens += failOpensAfterWrite; failOpensAfterWrite = 0 }
+        private fun written(budget: JSONObject) { writes++; commit(budget); failReads += failReadsAfterWrite; failReadsAfterWrite = 0 }
+        private fun reading() { if (failReads > 0) { failReads--; throw IOException("Can't read") } }
 
         override fun read() = stored?.toString()
         override fun open(): StoredBudget {
             opens++
             if (failOpens > 0) { failOpens--; throw IOException("Can't read") }
+            reading()
             known = token
-            rawBytes?.let { seen = token; return StoredBudget.Text(it) }
             if (seen == token) return StoredBudget.Unchanged
             seen = token
-            return stored?.let { StoredBudget.Parsed(JSONObject(it.toString())) } ?: StoredBudget.Text(null)
+            return stored?.let { StoredBudget.Parsed(JSONObject(it.toString())) } ?: StoredBudget.Empty
         }
         override fun invalidate() { seen = null }
         override fun complete(): String? {
             completes++
-            if (failComplete) throw IOException("Can't read the store")
-            return if (completeIsNull) null else stored?.toString()
+            return stored?.toString()
         }
-        override fun write(json: String) {
+        override fun restore(json: String, expectedToken: String): StoredBudget {
             if (refuseWrites > 0) { refuseWrites--; conflict() }
-            if (seen != token) conflict()
+            if (expectedToken != "token-$token") conflict()
             written(JSONObject(json))
+            canUndo = true
+            return StoredBudget.Parsed(JSONObject(json))
         }
         override fun create(json: String) { identity = "budget-${++budgets}"; written(JSONObject(json)) }
-        override fun retainRecovery(json: String) { recovery = json }
-        override fun readRecovery() = recovery
-        override fun hasRecovery() = recovery != null
+        override fun restoreRecovery(month: String, asOfMonth: String, approval: String?): BudgetEdit {
+            if (refuseEdits > 0) { refuseEdits--; conflict() }
+            if (seen != token) conflict()
+            val patch = recovery ?: JSONObject()
+            recovery = null
+            if (patch.length() > 0) { commit(applyBudgetPatch(stored!!, patch)); canUndo = true }
+            return BudgetEdit(patch, replySummary)
+        }
 
         override fun edit(steps: JSONArray, month: String, asOfMonth: String): BudgetEdit {
             edits += steps
+            editMonths += month
             racing?.invoke()
             racing = null
             if (refuseEdits > 0) { refuseEdits--; conflict() }
@@ -93,11 +100,11 @@ class BudgetRepositoryStoreEditTest {
             var budget = stored!!
             var changed = JSONObject()
             for (i in 0 until steps.length()) {
-                steps.getJSONObject(i).optJSONObject("patch")?.let { changed = it; budget = applyBudgetPatch(budget, it) }
                 val step = steps.getJSONObject(i).optJSONObject("params") ?: continue
                 changed = JSONObject()
                 if (step.has("name")) changed.put("name", step.getString("name"))
                 if (step.has("row")) changed.put("transactions", JSONObject().put("delete", JSONArray()).put("upsert", JSONArray().put(step.getJSONObject("row"))))
+                if (step.has("delete")) changed.put("transactions", JSONObject().put("delete", JSONArray().put(step.getString("delete"))).put("upsert", JSONArray()))
                 budget = applyBudgetPatch(budget, changed)
             }
             if (changed.length() > 0) { commit(budget); canUndo = true }
@@ -114,6 +121,7 @@ class BudgetRepositoryStoreEditTest {
 
         override fun query(method: String, params: JSONObject, revision: String?): Any? {
             queries += Triple(method, params, revision)
+            reading()
             racingQuery?.invoke()
             if (revision != null && revision != "token-$token") throw StaleBudget("Moved on")
             return answer(method, params)
@@ -161,7 +169,8 @@ class BudgetRepositoryStoreEditTest {
             if (method == "calculate" && failCalculate) throw IllegalStateException("Totals failed")
             JSONObject().put("from", "calculate")
         }
-        return storage to BudgetRepository(storage, engine, "2026-10")
+        // The engine's calls that need no budget, as the runtime's method table lists them.
+        return storage to BudgetRepository(storage, engine, "2026-10") { it in setOf("loanProjection", "loanPaymentByDate", "importYnabFiles") }
     }
 
     @Test fun thePatchReachesThePublishedRootAndTheTokenMoves() = runTest {
@@ -217,6 +226,14 @@ class BudgetRepositoryStoreEditTest {
         assertTrue(methods.isEmpty())
     }
 
+    @Test fun anEditTotalsTheSelectedMonth() = runTest {
+        val (storage, repository) = opened()
+        repository.load()
+        repository.selectMonth("2026-11")
+        assertEquals("2026-11", repository.command("rename", rename).month)
+        assertEquals(listOf("2026-11"), storage.editMonths)
+    }
+
     @Test fun aFailedEditPublishesNothingAndKeepsTheRoot() = runTest {
         val (storage, repository) = opened()
         val first = repository.load()
@@ -253,7 +270,8 @@ class BudgetRepositoryStoreEditTest {
         try { repository.command("rename", rename); fail("Expected a conflict") } catch (conflict: BudgetConflict) {
             assertEquals("From sync", conflict.snapshot.budget!!.records("transactions")[0].getString("memo"))
             assertEquals("Original", conflict.snapshot.name())
-            assertTrue(conflict.message!!.startsWith("CONFLICT:"))
+            assertEquals("The budget changed. Reload it before saving your edit.", conflict.message)
+            assertEquals(EngineCodes.CONFLICT, conflict.code)
             assertEquals(storage.revision, conflict.snapshot.revision)
         }
         assertEquals(2, storage.edits.size)
@@ -394,31 +412,18 @@ class BudgetRepositoryStoreEditTest {
         assertEquals(1, storage.completes)
     }
 
-    @Test fun bytesThatWontOpenSurviveAFailedOpen() = runTest {
-        val (storage, repository) = opened()
-        storage.rawBytes = "{bad json"
-        try { repository.load(); fail("Expected a failed load") } catch (_: Exception) {}
-        assertTrue(repository.hasExport())
-        assertEquals("{bad json", repository.exportBudget())
-        assertEquals(0, storage.completes)
-        repository.importBudget(BUDGET, repository.replacementGuard(null, null))
-        assertEquals("{bad json", storage.recovery)
-        assertEquals("Original", JSONObject(storage.stored.toString()).getString("name"))
-    }
-
     @Test fun textNeverOutlivesItsRootAfterAnImport() = runTest {
         val (storage, repository) = opened()
-        repository.load()
         val x = budget(row("x1")).toString()
-        val imported = repository.importBudget(x)
+        val imported = repository.importBudget(x, repository.load().budget)
         val edited = repository.command("add", addRow("x2"))
         assertEquals(listOf("x1", "x2"), edited.ids())
         methods.clear()
-        val again = repository.importBudget(x)
+        val again = repository.importBudget(x, edited.budget)
         assertEquals(listOf("x1"), again.ids())
         assertNotSame(edited.budget, again.budget)
-        // One checks what's about to be written, one is the totals of what's stored after it.
-        assertEquals("The edit's totals don't stand for this budget", listOf("calculate", "calculate"), methods)
+        // The totals of what's stored after it: the store checks what it writes itself.
+        assertEquals("The edit's totals don't stand for this budget", listOf("calculate"), methods)
         assertEquals(listOf("x1"), storage.stored!!.records("transactions").map { it.getString("id") })
         assertEquals(listOf("x1", "x3"), repository.command("add", addRow("x3")).ids())
         assertEquals(listOf("x1"), imported.ids())
@@ -439,51 +444,62 @@ class BudgetRepositoryStoreEditTest {
 
     @Test fun textNeverOutlivesItsRootAfterAReload() = runTest {
         val (storage, repository) = opened()
-        repository.load()
         val j = budget(row("j1")).toString()
-        repository.importBudget(j)
+        repository.importBudget(j, repository.load().budget)
         storage.external(budget(row("k1")))
-        assertEquals(listOf("k1"), repository.load().ids())
+        val synced = repository.load()
+        assertEquals(listOf("k1"), synced.ids())
         methods.clear()
-        val again = repository.importBudget(j)
+        val again = repository.importBudget(j, synced.budget)
         assertEquals(listOf("j1"), again.ids())
         assertEquals(listOf("j1"), storage.stored!!.records("transactions").map { it.getString("id") })
-        assertEquals(listOf("calculate", "calculate"), methods)
+        assertEquals(listOf("calculate"), methods)
     }
 
-    @Test fun anEditBlockThatTakesBackACommandReachesRootAndStore() = runTest {
+    @Test fun aCommandThatTakesBackAnotherReachesRootAndStore() = runTest {
         val (storage, repository) = opened()
         repository.load()
-        val text = repository.edit { it.put("name", "Whole") }
+        val text = repository.command("rename", JSONObject().put("name", "Whole"))
         val added = repository.command("add", addRow("t2"))
         assertEquals(listOf("t1", "t2"), added.ids())
-        val removed = repository.edit { budget ->
-            budget.put("transactions", JSONArray(budget.records("transactions").filter { it.getString("id") != "t2" }))
-        }
+        val removed = repository.command("remove", JSONObject().put("delete", "t2"))
         assertEquals(listOf("t1"), removed.ids())
         assertEquals(listOf("t1"), storage.stored!!.records("transactions").map { it.getString("id") })
         assertEquals(text.budget!!.toString(), removed.budget!!.toString())
     }
 
-    @Test fun aNoOpEditBlockStraightAfterACommandKeepsTheRoot() = runTest {
+    @Test fun noCommandsStraightAfterACommandKeepTheRoot() = runTest {
         val (storage, repository) = opened()
         repository.load()
         val edited = repository.command("rename", rename)
         val writes = storage.writes
         methods.clear()
-        val same = repository.edit { }
+        val same = repository.commands(null, emptyList())
         assertSame(edited.budget, same.budget)
         assertSame(edited.summary, same.summary)
         assertTrue(methods.isEmpty())
         assertEquals(writes, storage.writes)
     }
 
+    @Test fun anImportIsOneChangeUndoTakesBackShownFromTheStoresReply() = runTest {
+        val (storage, repository) = opened()
+        val first = repository.load()
+        assertFalse(first.undoAvailable)
+        val opens = storage.opens
+        val imported = repository.importBudget(budget(row("x1")).toString(), first.budget)
+        assertEquals(listOf("x1"), imported.ids())
+        assertTrue(imported.undoAvailable)
+        assertEquals(first.identity, imported.identity)
+        assertEquals(storage.revision, imported.revision)
+        assertEquals("The reply's budget, not another read", opens, storage.opens)
+        assertEquals(1, storage.writes)
+    }
+
     @Test fun anImportRefusedOnceIsWrittenAgainOnWhatsStored() = runTest {
         val (storage, repository) = opened()
         val first = repository.load()
-        val guard = repository.replacementGuard(first.budget, first.identity)
         storage.touched()
-        val imported = repository.importBudget(budget(row("x1")).toString(), guard)
+        val imported = repository.importBudget(budget(row("x1")).toString(), first.budget)
         assertEquals(listOf("x1"), imported.ids())
         assertEquals(1, storage.writes)
     }
@@ -491,61 +507,62 @@ class BudgetRepositoryStoreEditTest {
     @Test fun anImportRefusedTwiceShowsWhatsStored() = runTest {
         val (storage, repository) = opened()
         val first = repository.load()
-        val guard = repository.replacementGuard(first.budget, first.identity)
         storage.refuseWrites = 2
-        try { repository.importBudget(budget(row("x1")).toString(), guard); fail("Expected a conflict") } catch (conflict: BudgetConflict) {
+        try { repository.importBudget(budget(row("x1")).toString(), first.budget); fail("Expected a conflict") } catch (conflict: BudgetConflict) {
             assertEquals(listOf("t1"), conflict.snapshot.ids())
         }
         assertEquals(0, storage.writes)
         assertEquals(listOf("t1"), storage.stored!!.records("transactions").map { it.getString("id") })
     }
 
-    @Test fun anImportWhoseGuardNoLongerHoldsWritesNothing() = runTest {
+    @Test fun anImportOverABudgetThatChangedSinceItWasShownWritesNothing() = runTest {
         val (storage, repository) = opened()
         val first = repository.load()
-        val guard = repository.replacementGuard(first.budget, first.identity)
         storage.external(budget(row("t1", "Changed by sync")))
-        try { repository.importBudget(budget(row("x1")).toString(), guard); fail("Expected a conflict") } catch (conflict: BudgetConflict) {
+        try { repository.importBudget(budget(row("x1")).toString(), first.budget); fail("Expected a conflict") } catch (conflict: BudgetConflict) {
             assertEquals(Words[R.string.guard_replacement_changed], conflict.message)
             assertEquals("Changed by sync", conflict.snapshot.budget!!.records("transactions")[0].getString("memo"))
         }
         assertEquals(0, storage.writes)
     }
 
-    @Test fun aRestoreRefusedOnceIsWrittenAgain() = runTest {
-        val (storage, repository) = opened()
-        val first = repository.load()
-        storage.recovery = budget(row("r1")).toString()
-        val guard = repository.replacementGuard(first.budget, first.identity)
-        storage.touched()
-        assertEquals(listOf("r1"), repository.restoreRecovery(guard).ids())
-        assertEquals(1, storage.writes)
-    }
+    /** `restore_recovery`: the recovery file's change saved as one edit Undo takes back. */
+    private val recovered = JSONObject().put("transactions", JSONObject().put("delete", JSONArray()).put("upsert", JSONArray().put(row("r1"))))
 
-    @Test fun aRestoreRefusedTwiceOrWithAStaleGuardWritesNothing() = runTest {
+    @Test fun theRecoveryFilesChangeIsOneEditOnTheRoot() = runTest {
         val (storage, repository) = opened()
         val first = repository.load()
-        storage.recovery = budget(row("r1")).toString()
-        val guard = repository.replacementGuard(first.budget, first.identity)
-        storage.refuseWrites = 2
-        try { repository.restoreRecovery(guard); fail("Expected a conflict") } catch (conflict: BudgetConflict) { assertEquals(listOf("t1"), conflict.snapshot.ids()) }
-        storage.external(budget(row("t1", "Changed by sync")))
-        try { repository.restoreRecovery(guard); fail("Expected a conflict") } catch (conflict: BudgetConflict) {
-            assertEquals(Words[R.string.guard_replacement_changed], conflict.message)
-        }
+        storage.recovery = recovered
+        val restored = repository.restoreRecovery()
+        assertEquals(listOf("t1", "r1"), restored.ids())
+        assertEquals(listOf("t1"), first.ids())
+        assertTrue(restored.undoAvailable)
+        assertEquals(storage.revision, restored.revision)
+        assertEquals("The edit's own totals", "edit", restored.summary!!.getString("from"))
+        assertNull("The file goes", storage.recovery)
         assertEquals(0, storage.writes)
     }
 
-    @Test fun anEditBlockRefusedTwiceShowsTheFreshBudget() = runTest {
+    @Test fun aRecoveryRefusedOnceGoesAgainOnWhatsStored() = runTest {
         val (storage, repository) = opened()
         repository.load()
+        storage.recovery = recovered
         storage.external(budget(row("t1", "From sync")))
+        val restored = repository.restoreRecovery()
+        assertEquals(listOf("t1", "r1"), restored.ids())
+        assertEquals("From sync", restored.memo())
+    }
+
+    @Test fun aRecoveryRefusedTwiceShowsWhatsStoredAndKeepsTheFile() = runTest {
+        val (storage, repository) = opened()
+        repository.load()
+        storage.recovery = recovered
         storage.refuseEdits = 2
-        try { repository.edit { it.put("name", "Stale") }; fail("Expected a conflict") } catch (conflict: BudgetConflict) {
-            assertEquals("From sync", conflict.snapshot.budget!!.records("transactions")[0].getString("memo"))
-            assertEquals("Original", conflict.snapshot.name())
+        try { repository.restoreRecovery(); fail("Expected a conflict") } catch (conflict: BudgetConflict) {
+            assertEquals(listOf("t1"), conflict.snapshot.ids())
+            assertEquals("The budget changed. Reload it before saving your edit.", EngineCodes.readable(conflict.message!!))
         }
-        assertEquals(0, storage.writes)
+        assertNotNull(storage.recovery)
     }
 
     @Test fun anUndoRefusedWithAConflictShowsTheFreshBudget() = runTest {
@@ -557,26 +574,6 @@ class BudgetRepositoryStoreEditTest {
             assertEquals("From sync", conflict.snapshot.budget!!.records("transactions")[0].getString("memo"))
         }
         assertEquals(1, storage.undos)
-    }
-
-    @Test fun aClosedStoreLeavesNothingToKeepAndCreateGoesAhead() = runTest {
-        val (storage, repository) = opened()
-        repository.load()
-        storage.completeIsNull = true
-        val created = repository.create("Next", "EUR", false)
-        assertEquals("Next", created.name())
-        assertNull(storage.recovery)
-        assertEquals(1, storage.writes)
-    }
-
-    @Test fun aCopyThatFailsStopsTheReplacement() = runTest {
-        val (storage, repository) = opened()
-        val first = repository.load()
-        storage.failComplete = true
-        try { repository.create("Next", "EUR", false); fail("Expected the read to fail") } catch (_: IOException) {}
-        assertEquals(0, storage.writes)
-        assertEquals("budget-1", storage.identity)
-        assertSame(first.budget, repository.load().budget)
     }
 
     @Test fun switchingBudgetsLeavesNoRootBehind() = runTest {
@@ -603,10 +600,10 @@ class BudgetRepositoryStoreEditTest {
         assertEquals(listOf("calculate"), methods)
     }
 
-    /** Whatever `replace` does, the write landed and the load after it failed, so it's saved and not shown. */
+    /** Whatever `replace` does, the write landed and the read after it failed, so it's saved and not shown. */
     private fun savedNotShown(storage: FakeEditStorage, replace: suspend () -> BudgetSnapshot) = runTest {
         val writes = storage.writes
-        storage.failOpensAfterWrite = 1
+        storage.failReadsAfterWrite = 1
         try { replace(); fail("Expected SavedNotShown") } catch (saved: SavedNotShown) { assertNull(saved.snapshot) }
         assertEquals("Written once", writes + 1, storage.writes)
     }
@@ -621,131 +618,51 @@ class BudgetRepositoryStoreEditTest {
         assertEquals("budget-2", storage.identity)
     }
 
-    @Test fun aLoadThatFailsAfterAnImportIsSaved() = runTest {
+    @Test fun aReadThatFailsAfterAnImportIsSaved() = runTest {
         val (storage, repository) = opened()
-        repository.load()
-        savedNotShown(storage) { repository.importBudget(budget(row("x1")).toString()) }
+        val shown = repository.load().budget
+        savedNotShown(storage) { repository.importBudget(budget(row("x1")).toString(), shown) }
         assertEquals(listOf("x1"), repository.load().ids())
     }
 
-    @Test fun aLoadThatFailsAfterARestoreIsSaved() = runTest {
+    @Test fun aRetriedImportWhoseReadFailsIsStillSavedNotAConflict() = runTest {
         val (storage, repository) = opened()
-        repository.load()
-        storage.recovery = budget(row("r1")).toString()
-        savedNotShown(storage) { repository.restoreRecovery() }
-        assertEquals(listOf("r1"), repository.load().ids())
-    }
-
-    @Test fun aRetriedImportWhoseLoadFailsIsStillSavedNotAConflict() = runTest {
-        val (storage, repository) = opened()
-        repository.load()
+        val shown = repository.load().budget
         storage.refuseWrites = 1
-        savedNotShown(storage) { repository.importBudget(budget(row("x1")).toString()) }
+        savedNotShown(storage) { repository.importBudget(budget(row("x1")).toString(), shown) }
         assertEquals(listOf("x1"), repository.load().ids())
     }
 
-    @Test fun selectingAMonthWithTheSwitchOffKeepsWhatALoadPublished() = runTest {
-        val (storage, repository) = opened()
-        storage.editsInStore = false
-        val first = repository.load()
-        val next = repository.selectMonth("2026-11")
-        assertSame(first.budget, next.budget)
-        assertEquals("2026-11", next.month)
-    }
-
-    @Test fun nothingIsHeldAsTextWhileABudgetIsOpen() = runTest {
-        val (_, repository) = opened()
-        fun current() = BudgetRepository::class.java.getDeclaredField("current").apply { isAccessible = true }.get(repository)
-        repository.load()
-        assertNull(current())
-        repository.command("rename", rename)
-        assertNull(current())
-        repository.edit { it.put("name", "Whole") }
-        assertNull(current())
-        repository.importBudget(budget(row("x1")).toString())
-        assertNull(current())
-        repository.undo()
-        assertNull(current())
-    }
-
-    @Test fun aNoOpTransformMakesNoStorageCall() = runTest {
+    @Test fun noCommandsMakeNoStorageCall() = runTest {
         val (storage, repository) = opened()
         val first = repository.load()
         val opens = storage.opens
         methods.clear()
-        val same = repository.edit { }
-        // A rebuilt array with the same rows is no change either.
-        val rebuilt = repository.edit { it.put("transactions", JSONArray(it.records("transactions"))) }
+        val same = repository.commands(null, emptyList())
         assertSame(first.budget, same.budget)
-        assertSame(first.budget, rebuilt.budget)
-        assertSame(first.summary, rebuilt.summary)
-        assertEquals(first.revision, rebuilt.revision)
+        assertSame(first.summary, same.summary)
+        assertEquals(first.revision, same.revision)
         assertEquals(0, storage.edits.size)
         assertEquals(opens, storage.opens)
         assertEquals(0, storage.writes)
         assertTrue(methods.isEmpty())
     }
 
-    @Test fun anEditBlockGoesToTheStoreAsAPatchOfWhatChanged() = runTest {
-        val (storage, repository) = opened(budget(row("t1"), row("t2")))
-        val first = repository.load()
-        val edited = repository.edit { it.upsertRecord("transactions", row("t2", "Edited")) }
-        assertEquals(0, storage.writes)
-        val patch = storage.edits.single().getJSONObject(0).getJSONObject("patch")
-        val upsert = patch.getJSONObject("transactions").getJSONArray("upsert")
-        assertEquals(1, upsert.length())
-        assertEquals("t2", upsert.getJSONObject(0).getString("id"))
-        assertSame("A row the edit left alone stays the same object", first.budget!!.records("transactions")[0], edited.budget!!.records("transactions")[0])
-        assertEquals("Edited", edited.budget!!.records("transactions")[1].getString("memo"))
-        assertEquals("", first.budget!!.records("transactions")[1].getString("memo"))
-    }
-
-    @Test fun aRefusedEditBlockIsRebuiltFromWhatsStored() = runTest {
-        fun schedules(vararg ids: String) = JSONArray(ids.map { JSONObject().put("id", it) })
-        fun JSONObject.scheduleIds() = records("schedules").map { it.getString("id") }
-        val (storage, repository) = opened(budget(row("t1")).put("schedules", schedules("mine")))
-        repository.load()
-        storage.external(budget(row("t1")).put("schedules", schedules("mine", "from sync")))
-        val edited = repository.edit { it.upsertRecord("schedules", JSONObject().put("id", "added")) }
-        assertEquals(listOf("mine", "from sync", "added"), edited.budget!!.scheduleIds())
-        assertEquals(listOf("mine", "from sync", "added"), storage.stored!!.scheduleIds())
-        assertEquals(2, storage.edits.size)
-        val sent = storage.edits.map { it.getJSONObject(0).getJSONObject("patch").getJSONObject("extras").getJSONObject("set").records("schedules").size }
-        assertEquals("Never the first patch again: it would drop sync's schedule", listOf(2, 3), sent)
-    }
-
-    @Test fun aTransformThatFailsOnTheFreshBudgetIsAConflict() = runTest {
-        val (storage, repository) = opened(budget(row("t1")))
-        repository.load()
-        storage.external(budget(row("t1", "From sync")))
-        var runs = 0
-        try {
-            repository.edit { if (++runs == 2) error("Not on this budget") else it.put("name", "Stale") }
-            fail("Expected a conflict")
-        } catch (conflict: BudgetConflict) {
-            assertEquals("Not on this budget", conflict.message)
-            assertEquals("From sync", conflict.snapshot.memo())
-        }
-        assertEquals(1, storage.edits.size)
-    }
-
-    @Test fun anEditAndCommandsAreOneEditOfSteps() = runTest {
+    @Test fun commandsAreOneEditOfSteps() = runTest {
         val (storage, repository) = opened()
         val first = repository.load()
-        val saved = repository.editThenCommands(null, { it.put("name", "Edited") }, listOf("add" to addRow("t2")))
+        val saved = repository.commands(null, listOf("rename" to JSONObject().put("name", "Edited"), "add" to addRow("t2")))
         val steps = storage.edits.single()
         assertEquals(2, steps.length())
-        assertEquals("Edited", steps.getJSONObject(0).getJSONObject("patch").getString("name"))
+        assertEquals("rename", steps.getJSONObject(0).getString("method"))
+        assertEquals("Edited", steps.getJSONObject(0).getJSONObject("params").getString("name"))
         assertEquals("add", steps.getJSONObject(1).getString("method"))
         assertEquals(0, storage.writes)
         assertNotSame(first.budget, saved.budget)
-        // Nothing for the transform to say: only the commands go.
-        repository.editThenCommands(null, { }, listOf("add" to addRow("t3")))
-        assertEquals(1, storage.edits.last().length())
-        assertEquals("add", storage.edits.last().getJSONObject(0).getString("method"))
+        assertEquals(listOf("t1", "t2"), saved.ids())
         // Nothing at all: nothing goes.
-        val same = repository.editThenCommands(null, { }, emptyList())
-        assertEquals(2, storage.edits.size)
+        val same = repository.commands(null, emptyList())
+        assertEquals(1, storage.edits.size)
         assertEquals(storage.revision, same.revision)
     }
 
@@ -754,7 +671,7 @@ class BudgetRepositoryStoreEditTest {
         val first = repository.load()
         methods.clear()
         val params = JSONObject().put("fromMonth", "2026-01")
-        assertEquals("calculate", (repository.querySnapshot("reports", params, first.budget, first.revision) as JSONObject).getString("from"))
+        assertEquals("calculate", (repository.querySnapshot("reports", params, first.revision) as JSONObject).getString("from"))
         val (method, sent, revision) = storage.queries.last()
         assertEquals("reports", method)
         assertSame(params, sent)
@@ -766,7 +683,7 @@ class BudgetRepositoryStoreEditTest {
         val (storage, repository) = opened()
         val first = repository.load()
         val before = storage.queries.size
-        for (method in listOf("loanProjection", "loanPaymentByDate", "importYnabFiles")) repository.querySnapshot(method, JSONObject(), first.budget, first.revision)
+        for (method in listOf("loanProjection", "loanPaymentByDate", "importYnabFiles")) repository.querySnapshot(method, JSONObject(), first.revision)
         assertEquals(before, storage.queries.size)
         assertEquals(listOf("loanProjection", "loanPaymentByDate", "importYnabFiles"), methods.takeLast(3))
     }
@@ -775,27 +692,8 @@ class BudgetRepositoryStoreEditTest {
         val (storage, repository) = opened()
         val first = repository.load()
         storage.external(budget(row("t1", "From sync")))
-        try { repository.querySnapshot("reports", JSONObject(), first.budget, first.revision); fail("Expected StaleBudget") } catch (_: StaleBudget) {}
-        assertNotNull(repository.querySnapshot("bankApplyFixes", JSONObject(), first.budget, null))
-    }
-
-    @Test fun bytesTheEngineRefusesAreNeverAskedOfTheStore() = runTest {
-        val (storage, repository) = opened()
-        val bytes = JSONObject().put("schemaVersion", 2).put("name", "Won't open").toString()
-        storage.rawBytes = bytes
-        failCalculate = true
-        try { repository.load(); fail("Expected the engine's refusal") } catch (refused: IllegalArgumentException) {
-            assertEquals("Totals failed", refused.message)
-        }
-        assertTrue(storage.queries.isEmpty())
-        assertEquals("`snapshot`'s check of what isn't in the store", listOf("calculate"), budgets)
-        assertNull(BudgetRepository::class.java.getDeclaredField("root").apply { isAccessible = true }.get(repository))
-        assertTrue(repository.hasExport())
-        assertEquals(bytes, repository.exportBudget())
-        assertEquals(0, storage.completes)
-        // A month changes nothing about that.
-        try { repository.selectMonth("2026-11"); fail("Expected the engine's refusal") } catch (_: IllegalArgumentException) {}
-        assertTrue(storage.queries.isEmpty())
+        try { repository.querySnapshot("reports", JSONObject(), first.revision); fail("Expected StaleBudget") } catch (_: StaleBudget) {}
+        assertNotNull(repository.querySnapshot("bankApplyFixes", JSONObject(), null))
     }
 
     @Test fun aMonthChosenAfterTheStoreMovedPublishesThatRevision() = runTest {
@@ -870,21 +768,21 @@ class BudgetRepositoryStoreEditTest {
         assertEquals(1, storage.undos)
     }
 
-    @Test fun noBudgetCrossesExceptOneNotYetStored() = runTest {
+    @Test fun noBudgetCrosses() = runTest {
         val (storage, repository) = opened()
-        val first = repository.load()
+        repository.load()
         repository.command("rename", rename)
-        repository.edit { it.put("name", "A block") }
-        repository.editThenCommands(null, { it.put("name", "Both") }, listOf("add" to addRow("t2")))
+        repository.commands(null, listOf("rename" to JSONObject().put("name", "Both"), "add" to addRow("t2")))
         repository.selectMonth("2026-11")
-        repository.querySnapshot("reports", JSONObject(), first.budget, null)
+        repository.querySnapshot("reports", JSONObject(), null)
         storage.undoPatch = JSONObject().put("name", "Undone")
         storage.undoSummary = null
         repository.undo()
-        repository.load()
+        val shown = repository.load().budget
         assertEquals(emptyList<String>(), budgets)
-        repository.importBudget(budget(row("x1")).toString())
-        assertEquals("`persist`'s check, before anything is written", listOf("calculate"), budgets)
+        repository.importBudget(budget(row("x1")).toString(), shown)
+        // The store checks an import before writing it (`restore_budget`): nothing sends the budget to be checked first.
+        assertEquals(emptyList<String>(), budgets)
     }
 
     /** Applying this throws, as a patch nothing in it can be read from would. */

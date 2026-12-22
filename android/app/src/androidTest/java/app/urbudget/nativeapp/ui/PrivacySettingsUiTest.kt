@@ -4,6 +4,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.isToggleable
+import androidx.compose.ui.test.hasParent
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -39,7 +42,9 @@ class PrivacySettingsUiTest {
         store.usageCounts = true
         var policy = 0
         compose.setContent { MaterialTheme { PrivacyCard(UiPreferences(store)) { policy++ } } }
-        val switch = compose.onNode(isToggleable())
+        compose.onNodeWithText(context.getString(R.string.settings_hide_amounts)).assertExists()
+        val usage = context.getString(R.string.settings_usage_counts)
+        val switch = compose.onNode(isToggleable() and hasParent(hasAnyDescendant(hasText(usage))), useUnmergedTree = true)
         switch.assertIsOn()
 
         compose.onNodeWithText(context.getString(R.string.settings_usage_counts)).performClick()

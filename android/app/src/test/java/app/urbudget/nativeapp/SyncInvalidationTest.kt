@@ -5,15 +5,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SyncInvalidationTest {
-    @Test fun lockedV2StillReconcilesWhileLegacyNeedsItsKey() {
+    @Test fun aSignedInAccountSyncsLockedOrOnProtocol1() {
         val status = JSONObject("""{"email":"qa@example.test","sync":{"protocol":2,"unlocked":false}}""")
-        assertTrue(syncCanReconcile(status))
+        assertTrue("a locked account still reconciles the catalog", syncCanReconcile(status))
         status.getJSONObject("sync").put("protocol", 1)
-        assertFalse(syncCanReconcile(status))
-        status.getJSONObject("sync").put("unlocked", true)
-        assertTrue(syncCanReconcile(status))
+        assertTrue("a pass on protocol 1 says to move, or syncs once moved elsewhere", syncCanReconcile(status))
         status.put("email", JSONObject.NULL)
         assertFalse(syncCanReconcile(status))
+        assertFalse(syncCanReconcile(JSONObject("""{"email":"qa@example.test"}""")))
     }
     @Test fun onlyEnabledSignedInV2SchedulesPersistentWork() {
         val status = JSONObject("""{"email":"qa@example.test","sync":{"protocol":2,"enabled":true,"unlocked":false}}""")

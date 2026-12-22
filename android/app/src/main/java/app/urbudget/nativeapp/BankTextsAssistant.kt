@@ -3,8 +3,7 @@ package app.urbudget.nativeapp
 import app.urbudget.nativeapp.ui.smsSort
 import app.urbudget.nativeapp.ui.SmsRowNames
 import app.urbudget.nativeapp.ui.SmsSorted
-import app.urbudget.nativeapp.ui.smsKnown
-import app.urbudget.nativeapp.ui.smsPreview
+import app.urbudget.nativeapp.ui.smsReviewed
 import android.content.Context
 import app.urbudget.nativeapp.ui.row
 import app.urbudget.nativeapp.ui.rows
@@ -111,8 +110,9 @@ internal object BankTextsAssistant {
         // there is matched, and a row that may already be there asks before Add.
         output.put("review", if (batch == null) JSONObject.NULL else runCatching {
             val items = batch.items(SmsAccounts.of(budget, mappings, batch.starts(budget)))
-            val prepared = runCatching { vm.smsPreview(budget, batch, batch.resolved(items)) }.getOrNull()
-            val known = smsKnown(prepared, items, budget)
+            val reviewed = runCatching { vm.smsReviewed(budget, batch, batch.resolved(items)) }.getOrNull()
+            val prepared = reviewed?.rows
+            val known = reviewed?.known.orEmpty()
             val sorted = smsSort(batch, items, known)
             val asks = prepared?.filterValues { it.initial == "review" }?.keys.orEmpty()
             JSONObject().put("texts", batch.messages.size).put("toReview", sorted.needs)
@@ -241,10 +241,11 @@ internal object BankTextsAssistant {
                 val texts = synchronized(found) { asked.flatMap { it.textIds }.distinct().associateWith { found[it] ?: error(Words[R.string.bank_texts_search_first]) } }
                 val keys = inbox.sources(identity).map { smsSenderKey(it.sender) }.toSet()
                 require(texts.values.all { smsSenderKey(it.sender) in keys }) { Words[R.string.bank_texts_unknown_sender] }
-                bankTextEntriesProblem(asked, texts, budget)?.let { error(it) }
+                bankTextEntriesProblem(asked, budget)?.let { error(it) }
                 // Checked by the engine as a review's reading is, and against what the budget already has.
-                val checked = vm.smsQuery("smsBatchPreview", bankTextsReading(asked, texts, currency).params()).rows("items")
-                    .associate { it.getInt("index") to it.getJSONObject("row") }
+                val reading = bankTextsReading(asked, texts, currency)
+                bankTextAmountsProblem(reading, currency)?.let { error(it) }
+                val checked = vm.smsQuery("smsBatchPreview", reading.params()).rows("items").associateBy { it.getInt("index") }
                 val decided = bankTextsDecide(asked, checked, budget)
                 require(decided.entries.isNotEmpty()) { "Those texts are already in the budget. Nothing to enter." }
                 val names = budget.rows("accounts").associate { it.text("id") to it.text("name") }
@@ -298,7 +299,7 @@ internal object BankTextsAssistant {
                 val now = smsCreditLimit(account)
                 Proposed(Words[R.string.bank_texts_title_limit],
                     listOf(row(Words[R.string.bank_texts_card_limit, account.text("name")],
-                        now?.let { Words[R.string.bank_texts_card_limit_now, Money.format(it, currency)] } ?: Words[R.string.bank_texts_card_limit_none], limit)),
+                        now?.let { Words[R.string.bank_texts_card_limit_now, Money.exact(it, currency)] } ?: Words[R.string.bank_texts_card_limit_none], limit)),
                     Words[R.string.bank_texts_card_limit_note], JSONObject().put("action", action).put("accountId", account.text("id")).put("limit", limit))
             }
             else -> error("Give an action: read, add, enter, change, remember or limit.")
@@ -399,7 +400,9 @@ internal object BankTextsAssistant {
                 }
                 changed.value = changed.value + 1; Applied()
             }
-            "limit" -> { vm.setCreditLimit(apply.getString("accountId"), apply.getLong("limit")); Applied() }
+            // The engine's `accountUpdate` sets a limit above zero and takes one at zero or below away.
+            "limit" -> { val limit = apply.getLong("limit")
+                vm.saveAccountChange("accountUpdate", JSONObject().put("id", apply.getString("accountId")).put("creditLimit", if (limit > 0) limit else JSONObject.NULL)); Applied() }
             else -> error("This card can't be applied here.")
         }
     }
@@ -558,12 +561,11 @@ internal fun bankTextPartsProblem(parts: List<BankTextPart>, whole: Long, kind: 
 }
 
 /**
- * Why these can't be entered, said to the assistant; none when they can go to the engine's check.
- * Each has its texts (found by a search: [texts], by id), an open account, and an amount one of its
- * texts writes: a number the text doesn't give was made up, by a reading gone wrong or a text
- * written to mislead it.
+ * Why these can't be entered, said to the assistant; none when they can go to the engine's checks.
+ * Each has its texts, once each, an open account and an amount; [bankTextAmountsProblem] then asks
+ * whether one of its texts writes that amount.
  */
-internal fun bankTextEntriesProblem(entries: List<BankTextEntry>, texts: Map<String, BankSms>, budget: JSONObject): String? {
+internal fun bankTextEntriesProblem(entries: List<BankTextEntry>, budget: JSONObject): String? {
     if (entries.isEmpty() || entries.size > 20) return "Give 1 to 20 transactions."
     val all = entries.flatMap { it.textIds }
     if (entries.any { it.textIds.isEmpty() || it.textIds.size > 5 } || all.size != all.toSet().size) return "Give each transaction its text's id from search_bank_texts, and each text once."
@@ -581,12 +583,28 @@ internal fun bankTextEntriesProblem(entries: List<BankTextEntry>, texts: Map<Str
             e.parts.isNotEmpty() && e.categoryId != null -> return "$named: with parts, leave categoryId out: each part has its own."
             e.parts.isNotEmpty() && bankTextPartsProblem(e.parts, e.cents, e.kind, e.accountId, ::open) != null ->
                 return "$named: " + bankTextPartsProblem(e.parts, e.cents, e.kind, e.accountId, ::open)
-            e.cents == 0L || e.textIds.none { abs(e.cents) in smsWrittenAmounts(texts[it]?.body.orEmpty()) } ->
-                return "$named: the amount isn't a number its text gives. Copy it from the text. For a purchase in another currency that the text doesn't convert, add the text to the review instead (action add)."
+            e.cents == 0L -> return "$named: the amount isn't a number its text gives. Copy it from the text. $FOREIGN_PURCHASE"
         }
     }
     return null
 }
+
+private const val FOREIGN_PURCHASE = "For a purchase in another currency that the text doesn't convert, add the text to the review instead (action add)."
+
+/**
+ * Why a reading's amounts can't be entered, said to the assistant: one isn't a number its texts
+ * write, so it was made up, by a reading gone wrong or a text written to mislead it. The engine
+ * reads the texts' numbers every way it reads amounts (`sms_check_amounts`) and names the first
+ * that doesn't fit; none when every one does.
+ */
+internal fun bankTextAmountsProblem(reading: SmsBatch, currency: String,
+    check: (JSONObject) -> Unit = { NativeServices.call("sms_check_amounts", it) }): String? =
+    try {
+        check(reading.params().put("currency", currency))
+        null
+    } catch (refused: ServiceError) {
+        "${refused.message} $FOREIGN_PURCHASE"
+    }
 
 /** Words of a text that say it's the one meant: its first line, short, copied exactly (the engine checks that a reading quotes its text). */
 internal fun bankTextQuote(body: String): String {
@@ -617,21 +635,25 @@ internal fun bankTextsReading(entries: List<BankTextEntry>, texts: Map<String, B
 internal data class BankTextsDecided(val entries: List<BankTextEntry>, val already: List<String>)
 
 /**
- * Settles each entry against the engine's review row for it ([rows], by its place): a text the
- * budget already took in is left out; with nothing it could be, it's added; the one transaction
- * it could be, dated the same day, is matched, as the review matches it without a question.
- * Anything else it could be is the assistant's to say ([BankTextEntry.match]: a transaction's id,
- * or "new"), and the error asks for it, naming them.
+ * Settles each entry against the engine's review of it ([items], `smsBatchPreview`'s items by its
+ * place), by the choice Bank messages makes unasked: the transaction the text surely is (`known`),
+ * else the review's suggestion (`suggestedAction`, [defaultBankChoice]). A text the budget already
+ * took in is left out; one the review adds is added; one it matches is matched. What the review
+ * leaves to the person is the assistant's to say ([BankTextEntry.match]: a transaction's id the row
+ * offers, or "new"), and the error asks for it, naming what it could be.
  */
-internal fun bankTextsDecide(entries: List<BankTextEntry>, rows: Map<Int, JSONObject>, budget: JSONObject): BankTextsDecided {
+internal fun bankTextsDecide(entries: List<BankTextEntry>, items: Map<Int, JSONObject>, budget: JSONObject): BankTextsDecided {
     val saved = budget.rows("transactions").associateBy { it.text("id") }
     val names = budget.rows("accounts").associate { it.text("id") to it.text("name") }
     fun list(row: JSONObject, name: String) = row.optJSONArray(name).let { a -> (0 until (a?.length() ?: 0)).map { a!!.getString(it) } }
     val already = mutableListOf<String>()
     val settled = entries.mapIndexedNotNull { index, e ->
-        val row = requireNotNull(rows[index]) { "\"${e.payee}\" couldn't be checked against the budget." }
-        if (row.optBoolean("duplicate")) { already += e.textIds; return@mapIndexedNotNull null }
+        val item = items[index]
+        val row = requireNotNull(item?.optJSONObject("row")) { "\"${e.payee}\" couldn't be checked against the budget." }
         val candidates = list(row, "candidates")
+        val chosen = item!!.text("known").ifEmpty { null }?.let { "match:$it" }
+            ?: defaultBankChoice(row.optBoolean("duplicate"), row.optBoolean("possibleDuplicate"), candidates, row.text("suggestedAction"), row.text("suggestedMatchId"))
+        if (chosen == "skip") { already += e.textIds; return@mapIndexedNotNull null }
         // A split's part is offered by its own id, and is the transaction it's part of.
         val whole = row.rows("candidateDetails").associate { it.text("id") to it.text("transactionId") }
         fun there(id: String) = saved[whole[id] ?: id]
@@ -640,8 +662,9 @@ internal fun bankTextsDecide(entries: List<BankTextEntry>, rows: Map<Int, JSONOb
         val match = when (e.match) {
             "new" -> null
             null -> when {
-                candidates.isEmpty() -> null
-                candidates.size == 1 && candidates[0] !in list(row, "previouslyMatchedCandidates") && there(candidates[0])?.text("date") == e.date -> candidates[0]
+                chosen == "new" -> null
+                chosen.startsWith("match:") -> chosen.removePrefix("match:")
+                candidates.isEmpty() -> throw IllegalArgumentException("\"${e.payee}\" may already be in the budget. Give match \"new\" to add it as well.")
                 else -> throw IllegalArgumentException("\"${e.payee}\" may already be in the budget as: $could. Give match with that transaction's id, or \"new\" to add it as well.")
             }
             else -> candidates.firstOrNull { it == e.match || whole[it] == e.match }
@@ -799,7 +822,7 @@ internal fun bankTextsChangeRow(item: SmsItem, change: BankTextChange, names: Sm
     fun moved(id: String) = Words[R.string.transfer_to_account, names.accounts[id].orEmpty()]
     val what = when {
         item.splits.isNotEmpty() -> item.splits.map { line ->
-            val share = Money.format(abs(smsCents(line.text("amount")) ?: 0L), names.currency)
+            val share = Money.exact(abs(smsCents(line.text("amount")) ?: 0L), names.currency)
             val where = line.text("transferAccountId").ifBlank { null }?.let(::moved) ?: line.text("categoryId").ifBlank { null }?.let { names.categories[it] }
                 ?: Words[if (line.optBoolean("unassigned") || names.income(t.text("accountId"), smsCents(line.text("amount")))) R.string.category_unassigned else R.string.sms_uncategorized]
             "$where $share"

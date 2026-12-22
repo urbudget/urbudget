@@ -57,7 +57,11 @@ fun BudgetViewModel.asked(method: String, params: JSONObject = JSONObject(), any
     return reply!!
 }
 
-/** A method on a whole budget, the way the app called it before `edit_budget`. */
+/**
+ * A read of a whole budget the test sends (totals, a report). `invoke` refuses a change: that is an
+ * edit's step, and what each step makes is checked against the engine's command in Rust
+ * (`crates/urbudget-services/tests/edit_budget.rs`, `every_command`).
+ */
 fun stateless(method: String, budget: JSONObject?, params: JSONObject = JSONObject()): JSONObject {
     val request = JSONObject().put("version", 1).put("method", method).put("params", params)
     if (budget != null) request.put("budget", budget)
@@ -65,9 +69,6 @@ fun stateless(method: String, budget: JSONObject?, params: JSONObject = JSONObje
     assertTrue(response.optString("error"), response.getBoolean("ok"))
     return response.getJSONObject("value")
 }
-
-/** The budget a changing method's reply holds. */
-fun changedBudget(reply: JSONObject): JSONObject = reply.optJSONObject("budget") ?: reply
 
 object Canon {
     /** Assignments as the store lists them. Nothing else may differ in order. */
@@ -107,14 +108,6 @@ object Canon {
         val copy = full.shallowCopy()
         copy.remove("sourceExport")
         return copy.put("transactions", JSONArray(full.rows("transactions").map(::windowRow)))
-    }
-
-    /** A row of the app's copy as the store takes it: `source` back from `whole`, the hint gone. Only for comparing with a stateless call. */
-    fun restored(record: JSONObject, whole: JSONObject): JSONObject {
-        val row = JSONObject(record.toString())
-        row.remove("hasImportSource")
-        whole.rows("transactions").firstOrNull { it.text("id") == row.text("id") }?.opt("source")?.let { row.put("source", it) }
-        return row
     }
 
     /** Sorted keys, so two copies of a budget read the same whatever built them. */
@@ -160,11 +153,7 @@ class EditSession(services: Boolean = true) {
         // Before anything else: on a phone, this app's files are someone's real budget.
         requireEmulator()
         Words.source = ResourceWords(context.resources)
-        if (services) {
-            NativeServices.initialize(context)
-            // A copy left by an earlier run would be offered as this one's.
-            File(context.filesDir, "budget-before-replacement.json").delete()
-        }
+        if (services) NativeServices.initialize(context)
     }
 
     /** Made through the service, so the app's first copy is what the store really holds. */
@@ -243,11 +232,12 @@ class EditDriver(private val vm: BudgetViewModel, val strict: Boolean, private v
     private fun status() = NativeServices.call("native_budget_status") as JSONObject
     private fun budget() = vm.state.value.budget!!
 
-    /** `method` through `vm.runCommand`, checked against the same method on the whole budget. */
-    fun command(name: String, method: String, params: JSONObject, changes: Boolean = true) {
-        val expected = changedBudget(stateless(method, storedBudget(), params))
-        step(name, expected, changes) { vm.runCommand(method, params) }
-    }
+    /**
+     * `method` through `vm.runCommand`, with the app's side checked. What the step itself makes is the
+     * engine's, checked against its command in Rust (`edit_budget.rs`, `every_command`).
+     */
+    fun command(name: String, method: String, params: JSONObject, changes: Boolean = true) =
+        step(name, null, changes) { vm.runCommand(method, params) }
 
     fun workflow(name: String, action: JSONObject, changes: Boolean = true) = command(name, "workflow", JSONObject().put("action", action), changes)
 
@@ -260,6 +250,19 @@ class EditDriver(private val vm: BudgetViewModel, val strict: Boolean, private v
         run()
         vm.settle()
         check(name, before, expected, if (changes) Change.Edit else Change.Nothing)
+    }
+
+    /**
+     * As [step], for work that may find nothing to do (an auto-assign mode on these figures): whether
+     * the token moved says which, and so which checks hold. Returns whether it changed the budget.
+     */
+    fun maybe(name: String, run: () -> Unit): Boolean {
+        val before = mark()
+        run()
+        vm.settle()
+        val changed = status().getString("token") != before.token
+        check(name, before, null, if (changed) Change.Edit else Change.Nothing)
+        return changed
     }
 
     fun mark(): Mark {
@@ -330,7 +333,6 @@ class EditDriver(private val vm: BudgetViewModel, val strict: Boolean, private v
         val answer = NativeServices.call("saved_budget") as JSONObject
         val stored = answer.getJSONObject("budget")
         assertSameJson("$name: draft and rows", Canon.storeOrder(draft), Canon.storeOrder(stored))
-        assertFalse("$name: unsaved draft", answer.getBoolean("unsavedDraft"))
         val month = state.month
         val totals = stateless("calculate", stored, JSONObject().put("month", month).put("asOfMonth", YearMonth.now().toString()))
         assertSameJson("$name: totals", totals, state.summary)
@@ -357,7 +359,7 @@ class EditDriver(private val vm: BudgetViewModel, val strict: Boolean, private v
 }
 
 /**
- * A storage with `editsInStore`, for what can't be arranged through the real one. It holds a budget,
+ * A scripted store, for what can't be arranged through the real one. It holds a budget,
  * counts calls, and any of `edit`, `undoEdit`, `redoEdit`, `open`, `complete` and `query:<method>` can
  * be told to refuse or fail a given number of times. Needs no `NativeServices`.
  */
@@ -372,8 +374,6 @@ class ScriptedEditStorage(var stored: JSONObject) : BudgetStorage {
     override var identity: String? = "scripted"
     /** What it last read or wrote, as the real one's is: another writer doesn't move it. */
     override val revision get() = "scripted:$known"
-    override val managesHistory = true
-    override val editsInStore = true
     override var canUndo = false
     override var canRedo = false
 
@@ -398,7 +398,7 @@ class ScriptedEditStorage(var stored: JSONObject) : BudgetStorage {
     @Synchronized private fun called(method: String) {
         counts[method] = count(method) + 1
         when (faults[method]?.removeFirstOrNull()) {
-            Fault.Conflict -> throw IllegalStateException("CONFLICT: The budget changed. Reload it before saving your edit.")
+            Fault.Conflict -> throw ServiceError(EngineCodes.CONFLICT, "The budget changed. Reload it before saving your edit.")
             Fault.Stale -> throw StaleBudget(Words[R.string.model_changed_preview])
             Fault.Failure -> throw IOException("Scripted failure of $method")
             null -> {}
@@ -407,7 +407,6 @@ class ScriptedEditStorage(var stored: JSONObject) : BudgetStorage {
     private fun commit(patch: JSONObject) { if (patch.length() > 0) { stored = applyBudgetPatch(stored, patch); token++; seen = token; known = token } }
 
     override fun read() = stored.toString()
-    override fun write(json: String) { stored = JSONObject(json); token++; seen = token; known = token }
     override fun open(): StoredBudget {
         called("open")
         known = token
@@ -420,7 +419,7 @@ class ScriptedEditStorage(var stored: JSONObject) : BudgetStorage {
     override fun edit(steps: JSONArray, month: String, asOfMonth: String): BudgetEdit {
         gate?.await()
         called("edit")
-        if (seen != token) throw IllegalStateException("CONFLICT: The budget changed. Reload it before saving your edit.")
+        if (seen != token) throw ServiceError(EngineCodes.CONFLICT, "The budget changed. Reload it before saving your edit.")
         val patch = editPatch(steps)
         commit(patch)
         canUndo = true
@@ -463,12 +462,15 @@ object Edits {
 fun storedBudget(): JSONObject = (NativeServices.call("saved_budget") as JSONObject).getJSONObject("budget")
 fun storedRow(id: String): JSONObject? = storedBudget().rows("transactions").firstOrNull { it.text("id") == id }
 
-/** `save_budget` from outside the app's copy, with `change` applied to what's stored. The app isn't told. */
+/**
+ * A whole budget written from outside the app's copy (`restore_budget`, as a restore or another
+ * device would), with `change` applied to what's stored. The app isn't told.
+ */
 fun saveFromElsewhere(change: (JSONObject) -> Unit) {
     val answer = NativeServices.call("saved_budget") as JSONObject
     val budget = answer.getJSONObject("budget")
     change(budget)
-    NativeServices.call("save_budget", JSONObject().put("budget", budget).put("expectedToken", answer.getString("token")).put("ackOnly", true))
+    NativeServices.call("restore_budget", JSONObject().put("budget", budget).put("expectedToken", answer.getString("token")).put("light", true))
 }
 
 private val secondConnections = HashMap<String, SQLiteDatabase>()

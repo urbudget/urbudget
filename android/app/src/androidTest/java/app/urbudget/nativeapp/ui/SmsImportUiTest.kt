@@ -980,7 +980,7 @@ class SmsImportUiTest {
         runBlocking { BankTextsAssistant.apply(context, vm, limit.getJSONObject("apply")) }
         compose.waitUntil(10_000) { vm.state.value.budget!!.row("accounts", "card")?.optLong("creditLimit") == 250_050L }
         // And taken away again.
-        instrumentation.runOnMainSync { vm.setCreditLimit("card", null) }
+        instrumentation.runOnMainSync { vm.saveAccountChange("accountUpdate", JSONObject().put("id", "card").put("creditLimit", JSONObject.NULL)) }
         compose.waitUntil(10_000) { vm.state.value.budget!!.row("accounts", "card")?.has("creditLimit") == false }
         // Texts a search didn't find can't be added.
         assertTrue(ask(JSONObject().put("action", "add").put("textIds", JSONArray().put("sms:nope"))).has("error"))
@@ -1024,7 +1024,7 @@ class SmsImportUiTest {
         val sms = BankSms(smsId("SyntheticBank", 1000, body), "SyntheticBank", 1000, body)
         val batch = SmsBatch(listOf(sms), syntheticSmsAnalysis(sms))
         var thread: Thread? = null
-        compose.setContent { LaunchedEffect(Unit) { vm.smsPreview(vm.state.value.budget!!, batch, batch.analysis); thread = Thread.currentThread() } }
+        compose.setContent { LaunchedEffect(Unit) { vm.smsReviewed(vm.state.value.budget!!, batch, batch.analysis); thread = Thread.currentThread() } }
         compose.waitUntil(10_000) { thread != null }
         assertSame(Looper.getMainLooper().thread, thread)
     }

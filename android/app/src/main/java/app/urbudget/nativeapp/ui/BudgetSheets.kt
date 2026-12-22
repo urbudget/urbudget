@@ -21,15 +21,27 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.urbudget.nativeapp.AmountPrivacy
 import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.CategoryStatuses
+import app.urbudget.nativeapp.EffectiveTargets
 import app.urbudget.nativeapp.Money
+import app.urbudget.nativeapp.fillPhrase
+import app.urbudget.nativeapp.parsePhrase
+import app.urbudget.nativeapp.MonthLimits
 import app.urbudget.nativeapp.R
+import app.urbudget.nativeapp.SubcategoryChoice
+import app.urbudget.nativeapp.TargetChange
+import app.urbudget.nativeapp.TargetChanges
+import app.urbudget.nativeapp.activitySpending
+import app.urbudget.nativeapp.activitySpendingRequest
 import app.urbudget.nativeapp.Words
 import app.urbudget.nativeapp.isPracticeBudget
 import app.urbudget.nativeapp.FormTours
@@ -51,56 +63,81 @@ private fun shortDay(iso: String?) = iso?.take(10)?.let { runCatching { Money.lt
 internal data class MoveLine(val key: String, val at: String?, val what: String, val detail: String?, val amount: Long)
 
 /**
- * A category's moves in a month, oldest first, each named by where the money came from or went.
- * When they don't add up to the month's Assigned, a first line makes up the difference.
+ * A category's moves in a month as the engine lists them (search/moves.rs `categoryMoves`: every
+ * change a move made to the category, oldest first), each named by where the money came from or
+ * went. When they don't add up to the month's Assigned, a first line makes up the difference.
  */
-internal fun categoryMoves(budget: JSONObject, categoryId: String, month: String, assigned: Long): List<MoveLine> {
+internal fun categoryMoves(budget: JSONObject, read: JSONObject): List<MoveLine> {
     val names = budget.rows("categories").associate { it.text("id") to it.text("name") }
-    val lines = ArrayList<MoveLine>()
-    budget.rows("moneyMoves").forEachIndexed { i, m ->
-        if (m.text("month") != month) return@forEachIndexed
-        val changes = m.rows("changes")
-        val amount = changes.firstOrNull { it.text("categoryId") == categoryId }?.optLong("amount") ?: 0
-        if (amount == 0L) return@forEachIndexed
-        val other = changes.firstOrNull { it.text("categoryId") != categoryId }
+    val lines = read.rows("moves").map { m ->
+        val amount = m.optLong("amount")
         val what = when (m.text("kind")) {
             "quickAssign" -> m.text("detail").ifBlank { null }?.let { Words[R.string.move_quick_assign_named, it] } ?: Words[R.string.quick_assign]
             "merge" -> Words[R.string.move_merged_from, m.text("detail").ifBlank { Words[R.string.move_deleted_category] }]
-            "move" -> if (other != null) { val name = names[other.text("categoryId")] ?: Words[R.string.move_deleted_category]; Words[if (amount > 0) R.string.move_moved_from else R.string.move_moved_to, name] }
-                else Words[if (amount > 0) R.string.move_assigned else R.string.move_returned]
+            "move" -> m.text("otherCategoryId").ifBlank { null }?.let { other ->
+                Words[if (amount > 0) R.string.move_moved_from else R.string.move_moved_to, names[other] ?: Words[R.string.move_deleted_category]]
+            } ?: Words[if (amount > 0) R.string.move_assigned else R.string.move_returned]
             "assign" -> Words[if (amount > 0) R.string.move_assigned else R.string.move_returned]
-            else -> m.text("description")
+            // Any other kind's description has its figures in its words: while amounts are hidden it's named alone.
+            else -> m.text("description").let { if (AmountPrivacy.hidden && it.isNotBlank()) Words[R.string.privacy_change_hidden] else it }
         }
-        lines.add(MoveLine("$i", m.text("at"), what, null, amount))
+        MoveLine("${m.optInt("index")}", m.text("at"), what, null, amount)
     }
-    val recorded = lines.sumOf { it.amount }
-    if (lines.isNotEmpty() && recorded != assigned) lines.add(0, MoveLine("earlier", null, Words[R.string.move_earlier], Words[R.string.move_not_itemised], assigned - recorded))
-    return lines
+    if (read.isNull("earlier")) return lines
+    return listOf(MoveLine("earlier", null, Words[R.string.move_earlier], Words[R.string.move_not_itemised], read.optLong("earlier"))) + lines
 }
 
-/** A target's kind, as the desktop's inspector names it. */
-private fun targetLabel(category: JSONObject): String {
-    val goal = category.optJSONObject("goal") ?: return Words[R.string.target_kind_set_aside]
-    return when (goal.text("goal_type")) {
-        "NEED" -> Words[if (goal.optBoolean("goal_needs_whole_amount", true)) R.string.target_kind_set_aside else R.string.target_kind_refill]
-        "TB", "TBD" -> Words[R.string.target_kind_balance]
-        "DEBT" -> Words[R.string.target_kind_debt]
-        "MF" -> Words[R.string.target_kind_monthly_funding]
-        else -> Words[R.string.target_kind_set_aside]
+/** A category's moves in [month], read from the engine for its sheet and its history page. */
+@Composable
+private fun rememberCategoryMoves(vm: BudgetViewModel, budget: JSONObject, id: String, month: String): List<MoveLine> {
+    val read = rememberPage(vm, "category:moves", id to month, budget) {
+        vm.await("categoryMoves", JSONObject().put("categoryId", id).put("month", month)).getOrThrow()
+    }.value
+    val language = languageKey()
+    return remember(read, budget, language, AmountPrivacy.hidden) { read?.let { categoryMoves(budget, it) }.orEmpty() }
+}
+
+/** A target's kind and how often in the engine's words (`targetFields` words, "Set aside every 2 weeks"), a due date as the budget writes dates. */
+internal fun targetWords(words: JSONObject?): String? = parsePhrase(words)?.let { phrase ->
+    fillPhrase(phrase.text, emptyList(), emptyList(), phrase.dates.map(Money::date)).joinToString("") { it.text }
+}
+
+/** Under the category sheet's Target row: the version in effect in [month], in the engine's words. */
+@Composable
+private fun rememberTargetWords(vm: BudgetViewModel, budget: JSONObject, id: String, month: String): String? {
+    val read = rememberPage(vm, "category:targetWords", listOf(id, month, languageKey()), budget) {
+        vm.await("targetFields", JSONObject().put("categoryId", id).put("month", month).put("from", month).put("newChange", true)).getOrThrow()
+    }.value
+    return remember(read) { read?.let { targetWords(it.optJSONObject("words")) } }
+}
+
+/**
+ * A sheet's change, sent and waited for, as the desktop and the iPhone wait for one (C-14): [send] is
+ * given the callback to pass as the change's own onSuccess. Saved, [done] runs: its message then
+ * belongs to this change (its Undo is this change's), and the sheet closes after it. Refused or
+ * declined, [failed] hears why, so the sheet stays open on what was typed and says so under its fields.
+ * Saved but not shown yet (SavedNotShown) is saved: [done] runs then too, once the queue gets there.
+ * The sheet says why itself, so while it's [shown] the app-wide error doesn't say it too (showingOwnFailure).
+ */
+internal fun BudgetViewModel.awaitChange(send: (onSaved: () -> Unit) -> Unit, failed: (String) -> Unit, shown: () -> Boolean, done: () -> Unit) {
+    val failures = operationFailureEpoch
+    var finished = false
+    showingOwnFailure(shown) { send { finished = true; done() } }
+    afterPending {
+        if (operationFailureEpoch != failures) failed(operationFailureMessage ?: Words[R.string.model_action_not_saved])
+        else if (!finished) { finished = true; done() }
     }
 }
 
-private fun cadenceLabel(goal: JSONObject?): String? {
-    if (goal == null || goal.text("goal_type") != "NEED") return goal?.takeIf { it.text("goal_type") == "TBD" }?.let { Words[R.string.cadence_by_date, Money.date(it.text("goal_target_date"))] }
-    val every = goal.optInt("goal_cadence_frequency", 1)
-    return when (val cadence = goal.optInt("goal_cadence", 1)) {
-        0 -> Words[R.string.cadence_once_by, Money.date(goal.text("goal_target_date"))]
-        1 -> if (every > 1) Words.count(R.plurals.cadence_every_months, every.toLong()) else Words[R.string.cadence_each_month]
-        2 -> if (every > 1) Words.count(R.plurals.cadence_every_weeks, every.toLong()) else Words[R.string.cadence_each_week]
-        13 -> if (every > 1) Words.count(R.plurals.cadence_every_years, every.toLong()) else Words[R.string.cadence_each_year]
-        14 -> Words[R.string.cadence_every_two_years]
-        else -> Words.count(R.plurals.cadence_every_months, (cadence - 1).toLong())
-    }
+/**
+ * Whether the sheet that asked is still on screen: false once it has left the composition. A change it
+ * sent that fails after it has gone is then said by the app-wide error, as no sheet is there to say it.
+ */
+@Composable
+internal fun rememberShown(): () -> Boolean {
+    val shown = remember { java.util.concurrent.atomic.AtomicBoolean(true) }
+    DisposableEffect(shown) { onDispose { shown.set(false) } }
+    return remember(shown) { { shown.get() } }
 }
 
 /**
@@ -115,17 +152,31 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
     val currency = budget.text("currency")
     val id = category.text("id")
     val toast = LocalToast.current
-    val state = remember(category, total, month) { CategoryStatuses.of(category, total, month) }
-    val language = languageKey()
-    val words = remember(category, total, state, language) { CategoryStatuses.targetWords(category, total, state, budget.text("dateFormat") == "mdy") }
+    val state = remember(total) { CategoryStatuses.of(total) }
+    // The month's version of the target (Request 59): a change's, when its row says one is in effect.
+    val shownTarget = remember(category, total) { TargetChanges.inMonth(category, total) }
+    // The row's target in the engine's words, every kind of it (the budget row leaves out some).
+    val line = remember(total) { CategoryStatuses.line(total) }
     // Where it starts is taken again each time it's asked for ([ask] counts them): docked beside the budget
     // it stays open, and a tap on its row's Assigned, or a tip's button, asks for the one already there.
     var page by remember(ask) { mutableStateOf(startPage) }
     var editingAssigned by remember(ask) { mutableStateOf(startAssigning) }
+    // Hidden amounts: Assigned came up on the keypad to be changed (its row, or its figure on the budget
+    // row, was tapped), so the figure it opened with shows, as the setting says an amount you can edit does.
+    val assignedReveal = rememberAmountReveal()
+    LaunchedEffect(editingAssigned, ask) { if (editingAssigned) assignedReveal.reveal() else assignedReveal.hide() }
+    // A linked loan target is its loan's plan: with one loan, Edit plan opens that plan, as the loan's own
+    // Edit plan row does; with several, the target page lists them.
+    val loanActions = LocalLoanActions.current
+    val editPlan: () -> Unit = run {
+        val loans = EffectiveTargets.loanIds(category).mapNotNull { budget.row("accounts", it) }
+        val open = loanActions?.let { it.setup ?: it.plan }
+        val single = loans.singleOrNull()
+        if (open != null && single != null && EffectiveTargets.linked(category, total)) ({ close(); open(single) }) else ({ page = "target" })
+    }
     var noting by remember { mutableStateOf(false) }
     // Move to group: the groups to pick from, then a new group's name when that's the pick.
     var regrouping by remember { mutableStateOf(false) }
-    var namingGroup by remember { mutableStateOf(false) }
     val assigned = total?.optLong("assigned") ?: 0
     val available = total?.optLong("available") ?: 0
     val prefs = LocalPreferences.current
@@ -134,20 +185,30 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
     // for a month is never assigned to another.
     val pad = rememberPad(assigned, id, month, ask)
     var error by remember(month, ask) { mutableStateOf<String?>(null) }
+    // An assignment on its way: the keypad stays open on it until it's saved, or says why it wasn't.
+    var saving by remember(month, ask) { mutableStateOf(false) }
+    // While it's open, a refused assignment is said under the keypad alone, not by the app-wide error too.
+    val shown = rememberShown()
     if (editingAssigned) retainEditorDraft(vm, "assignment", budget, JSONObject().put("categoryId", id).put("month", month).put("expression", pad.text))
     val paymentAccount = category.text("paymentAccountId")
     val payment = paymentAccount.isNotBlank()
-    val moves = remember(budget, id, month, assigned, language) { categoryMoves(budget, id, month, assigned) }
+    val moves = rememberCategoryMoves(vm, budget, id, month)
     // What the per-category Quick assign options would set Assigned to, worked out while the keypad is open.
     val suggestions = remember(id, month) { mutableStateMapOf<String, Long>() }
     val jobs = rememberPreviewJobs(id, month, editingAssigned)
     LaunchedEffect(editingAssigned, budget, month) {
         if (!editingAssigned) return@LaunchedEffect
-        listOf("assignedLastMonth", "spentLastMonth", "averageAssigned", "averageSpent").forEach { mode ->
-            jobs.track(vm.query("workflow", quickAssignParams(budget, month, mode, listOf(id), limit = false).put("previewMonth", month), onError = {}) { result ->
-                result.optJSONObject("summary")?.rows("categories")?.firstOrNull { it.text("id") == id }?.optLong("assigned")?.let { suggestions[mode] = it }
-            })
-        }
+        // Every option's effect on this category alone (quick_assign.rs `autoAssignOptions`): what it adds to its Assigned.
+        jobs.track(vm.query("autoAssignOptions", quickAssignRead(quickAssignParams(budget, month, "", listOf(id), limit = false)), onError = {}) { options ->
+            listOf("assignedLastMonth", "spentLastMonth", "averageAssigned", "averageSpent").forEach { mode ->
+                options.optJSONObject(mode)?.let { suggestions[mode] = assigned + it.optLong("net") }
+            }
+        })
+        // Underfunded kept to the money there is, beside Needed, which isn't (F08).
+        jobs.track(vm.query("underfundedPreview", underfundedPreviewParams(month, listOf(id), limit = true), onError = {}) { result ->
+            suggestions["onlyAvailable"] = result.optLong("assigned")
+            suggestions["onlyAvailableNeed"] = result.optLong("neededBefore")
+        })
     }
     // How its Available adds up (guide/explain.rs), with the budget's own figures.
     val explanation = rememberExplanation(vm, budget, summary, month, JSONObject().put("kind", "category").put("id", id))
@@ -168,7 +229,7 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
                 // A shopping run on this category (widgets/WidgetWork.kt): what's left, in a notification, while you shop.
                 val context = androidx.compose.ui.platform.LocalContext.current
                 val startRun = {
-                    app.urbudget.nativeapp.widgets.ShoppingRun.start(context, id)
+                    app.urbudget.nativeapp.widgets.ShoppingRun.start(context, id, app.urbudget.nativeapp.GuideMemory.budgetKey(vm.state.value.budgetIdentity))
                     toast(Words[R.string.widget_shopping_started, category.text("name")], false)
                     close()
                 }
@@ -181,32 +242,31 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
                             askToNotify.launch(android.Manifest.permission.POST_NOTIFICATIONS)
                         else startRun()
                     }
-                    else if (action == "hide" || action == "show") withCurrentBudget(budget, vm) {
-                        vm.upsert("categories", category.copyJson().put("hidden", action == "hide"))
-                        toast(Words[if (action == "hide") R.string.category_hid else R.string.category_shown_again, category.text("name")], true)
-                        close()
-                    } else if (action == "move") regrouping = true
+                    else if (action == "hide" || action == "show") setCategoryHidden(category, action == "hide", budget, vm, toast, close)
+                    else if (action == "move") regrouping = true
                     else page = action
                 })
                 IconButton(close) { Icon(Icons.Outlined.Close, stringResource(R.string.common_close), tint = ur.muted) }
             }
             val colors = statusColors(state.status)
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(money(available, currency), color = if (state.status == "zero") ur.text else colors.ink, fontSize = 36.sp, fontWeight = FontWeight.ExtraBold, style = Tabular)
+                val shownAvailable = money(available, currency)
+                Text(shownAvailable, Modifier.spokenAmounts(shownAvailable), color = if (state.status == "zero") ur.text else colors.ink, fontSize = 36.sp, fontWeight = FontWeight.ExtraBold, style = Tabular)
                 Text(when {
                     state.status == "negative" -> stringResource(R.string.category_overspent)
                     state.status == "credit" -> stringResource(R.string.category_overspent_card)
                     payment -> stringResource(R.string.card_set_aside)
                     else -> stringResource(R.string.budget_available)
                 }, color = ur.muted, style = MaterialTheme.typography.bodyMedium)
-                if (words != null) Text(words.text(money(words.amount ?: 0, currency)),
-                    Modifier.padding(top = 6.dp), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium,
-                    color = when { state.status == "underfunded" -> ur.warning; state.eventually > 0 -> ur.muted; else -> ur.positive })
+                if (line != null) line.text({ money(it, currency) }, budget.text("dateFormat") == "mdy").let { said -> Text(said,
+                    Modifier.padding(top = 6.dp).spokenAmounts(said), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium,
+                    color = when (line.kind) { "needed" -> ur.warning; "eventually", "moreThanNeeded" -> ur.muted; else -> ur.positive }) }
                 if (state.progress != null) {
                     Text(stringResource(R.string.target_progress_percent, state.progress.toString()), Modifier.padding(top = 8.dp),
                         color = ur.muted, style = MaterialTheme.typography.bodySmall)
                     if (state.progress < 100) total?.optJSONObject("targetPeriod")?.let { period ->
-                        Text(stringResource(R.string.widget_of, money(period.optLong("funded"), currency), money(period.optLong("total"), currency)),
+                        val funded = stringResource(R.string.widget_of, money(period.optLong("funded"), currency), money(period.optLong("total"), currency))
+                        Text(funded, Modifier.spokenAmounts(funded),
                             color = ur.text, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
                     }
                     TargetBar(state.progress, state.status, Modifier.padding(top = 6.dp).fillMaxWidth(.7f), state.eventually > 0 && state.needed == 0L)
@@ -217,11 +277,15 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
             ListCard(Modifier.padding(horizontal = Gutter)) {
                 ListRow(stringResource(R.string.category_carried), value = money(total?.optLong("carried") ?: 0, currency), divider = true)
                 Column(Modifier.fillMaxWidth().background(if (editingAssigned) ur.accentSoft else Color.Transparent)) {
-                    ListRow(stringResource(R.string.category_assigned_in, shortMonthLabel(month)), onClick = { editingAssigned = true; pad.set(assigned) }, chevron = false,
+                    ListRow(stringResource(R.string.category_assigned_in, shortMonthLabel(month)), onClick = { editingAssigned = true; pad.set(assigned); assignedReveal.reveal() }, chevron = false,
                         trailing = {
-                            if (editingAssigned) Text(if (pad.isSum) Money.ltr(pad.display()) else money(pad.cents ?: 0, currency), color = ur.accent, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, style = Tabular)
+                            // While amounts are hidden the figure it opened with shows once it's up to change
+                            // (assignedReveal, as PadAmount's once tapped), until they're hidden again; what's typed shows.
+                            if (editingAssigned) (if (pad.isSum) Money.ltr(pad.display()) else if (pad.fresh && !assignedReveal.revealed) money(pad.cents ?: 0, currency) else Money.exact(pad.cents ?: 0, currency)).let { typed ->
+                                Text(typed, Modifier.spokenAmounts(typed), color = ur.accent, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, style = Tabular) }
                             else Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(money(assigned, currency), style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold, color = ur.accent)
+                                val shownAssigned = money(assigned, currency)
+                                Text(shownAssigned, Modifier.spokenAmounts(shownAssigned), style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold, color = ur.accent)
                                 Icon(Icons.Outlined.Edit, null, Modifier.padding(start = 6.dp).size(16.dp), tint = ur.accent)
                             }
                         }, divider = true)
@@ -230,10 +294,17 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
                 val (from, through) = monthBounds(month)
                 ListRow(stringResource(R.string.budget_activity), value = money(total?.optLong("activity") ?: 0, currency),
                     onClick = { transactions(if (payment) RegisterTarget(account = paymentAccount, from = from, through = through) else RegisterTarget(category = id, from = from, through = through)) },
-                    divider = (total?.optLong("upcoming") ?: 0) > 0 || category.optLong("target") > 0)
-                if ((total?.optLong("upcoming") ?: 0) > 0) ListRow(stringResource(R.string.category_upcoming), subtitle = stringResource(R.string.category_upcoming_detail), value = money(total!!.optLong("upcoming"), currency), divider = category.optLong("target") > 0)
-                if (category.optLong("target") > 0) ListRow(stringResource(R.string.target_label), subtitle = listOfNotNull(targetLabel(category), cadenceLabel(category.optJSONObject("goal"))).joinToString(" "),
-                    value = money(category.optLong("target"), currency), onClick = { page = "target" })
+                    divider = (total?.optLong("upcoming") ?: 0) > 0 || total?.optBoolean("hasTarget") == true)
+                if ((total?.optLong("upcoming") ?: 0) > 0) ListRow(stringResource(R.string.category_upcoming), subtitle = stringResource(R.string.category_upcoming_detail), value = money(total!!.optLong("upcoming"), currency), divider = total.optBoolean("hasTarget"))
+                val linked = EffectiveTargets.of(total)
+                if (linked != null) LinkedTargetRows(linked, currency, editPlan)
+                else if (shownTarget.optLong("target") > 0) ListRow(stringResource(R.string.target_label), subtitle = rememberTargetWords(vm, budget, id, month),
+                    value = money(shownTarget.optLong("target"), currency), onClick = { page = "target" })
+            }
+            // Request 35: this month's Spending by subcategory, beside Activity (which stays as the budget counts it).
+            if (!editingAssigned && !payment) ActivityByChild(vm, budget, total, id, month, currency) { choice ->
+                val (from, through) = monthBounds(month)
+                transactions(RegisterTarget(category = id, from = from, through = through, subcategory = choice))
             }
             error?.let { Box(Modifier.padding(horizontal = Gutter, vertical = 8.dp)) { FormError(it) } }
             // Covering and the target are the sheet's own buttons just under it, so the sum offers only Assign,
@@ -243,11 +314,17 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
             }, learnMore = { guide?.openLearn(it) }, modifier = Modifier.padding(horizontal = Gutter).padding(top = 12.dp))
             if (!editingAssigned) {
                 // A loan's payment category: the loans it pays, and paying them (LoanHeader.kt).
-                CategoryLoans(category, budget, summary, vm, close)
-                if (payment) PrimaryButton(stringResource(R.string.card_make_payment), { payCard(paymentAccount) }, Modifier.fillMaxWidth().padding(horizontal = Gutter).padding(top = 14.dp), icon = Icons.Outlined.CreditCard)
+                CategoryLoans(category, budget, summary, month, vm, close)
+                // Only an open card in the budget takes a payment (the engine's accountView `cardDestination`).
+                if (payment && rememberAccountView(vm, budget)?.get(paymentAccount)?.cardDestination == true)
+                    PrimaryButton(stringResource(R.string.card_make_payment), { payCard(paymentAccount) }, Modifier.fillMaxWidth().padding(horizontal = Gutter).padding(top = 14.dp), icon = Icons.Outlined.CreditCard)
                 Row(Modifier.fillMaxWidth().padding(horizontal = Gutter, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     SecondaryButton(stringResource(R.string.move_money), { move(if (available < 0) "from" else "to") }, Modifier.weight(1f), icon = Icons.Outlined.SwapHoriz)
-                    SecondaryButton(if (category.optLong("target") > 0 || category.optJSONObject("goal") != null) stringResource(R.string.target_edit) else stringResource(R.string.target_create), { page = "target" },
+                    SecondaryButton(when {
+                        EffectiveTargets.linked(category, total) -> stringResource(R.string.target_edit_plan)
+                        shownTarget.optLong("target") > 0 || shownTarget.optJSONObject("goal") != null -> stringResource(R.string.target_edit)
+                        else -> stringResource(R.string.target_create)
+                    }, editPlan,
                         Modifier.weight(1f), icon = Icons.Outlined.TrackChanges)
                 }
                 ListCard(Modifier.padding(horizontal = Gutter)) {
@@ -255,6 +332,7 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
                         icon = Icons.AutoMirrored.Outlined.Notes, iconTint = ur.text2, iconFill = ur.zeroSoft,
                         titleColor = if (category.text("note").isBlank()) ur.accent else ur.text, onClick = { noting = true })
                 }
+                SubcategoriesRow(category, budget, Modifier.padding(horizontal = Gutter).padding(top = 12.dp)) { page = "subcategories" }
                 if (moves.isNotEmpty()) {
                     Text(stringResource(R.string.category_moves_this_month), Modifier.padding(start = Gutter + 4.dp, top = 16.dp, bottom = 6.dp), style = MaterialTheme.typography.titleSmall, color = ur.text)
                     ListCard(Modifier.padding(horizontal = Gutter)) {
@@ -269,7 +347,11 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
             } else {
                 Row(Modifier.fillMaxWidth().horizontalScrollRow().padding(horizontal = Gutter, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    if (state.needed > 0 && !payment) FilterPill(stringResource(R.string.assign_needed, Money.signed(state.needed, currency)), false, { pad.set(assigned + state.needed) })
+                    assignNeeded(state, total, payment)?.let { needed -> FilterPill(stringResource(R.string.assign_needed, Money.signed(needed, currency)), false, { pad.set(assigned + needed) }) }
+                    // Less than it needs is all Unassigned can spare: that, as a choice of its own.
+                    val onlyAvailable = suggestions["onlyAvailable"] ?: 0
+                    if (state.needed > 0 && !payment && onlyAvailable > 0 && onlyAvailable < (suggestions["onlyAvailableNeed"] ?: 0))
+                        FilterPill(stringResource(R.string.assign_only_available, Money.signed(onlyAvailable, currency)), false, { pad.set(assigned + onlyAvailable) })
                     if (available < 0) FilterPill(stringResource(R.string.assign_cover, Money.signed(-available, currency)), false, { pad.set(assigned - available) })
                     listOf("assignedLastMonth" to R.string.range_last_month, "spentLastMonth" to R.string.assign_spent_last_month, "averageAssigned" to R.string.assign_average_assigned,
                         "averageSpent" to R.string.assign_average_spent).forEach { (mode, label) ->
@@ -280,41 +362,79 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
             }
         }
         if (editingAssigned) AmountKeypad(pad, onDone = {
+            if (saving) return@AmountKeypad
             val cents = pad.cents
             if (cents == null) { error = Words[R.string.sum_finish_before_saving]; return@AmountKeypad }
-            // The sheet stays open on the new figures, as the desktop's inspector does.
+            // The sheet stays open on the new figures, as the desktop's inspector does; the keypad closes once they're saved.
             withCurrentBudget(budget, vm) {
-                vm.runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "assignAmount").put("month", month).put("categoryId", id).put("amount", cents)))
                 // Covering an overspending here (its Cover suggestion, or any raise of a red category) is the
                 // first month's "The plan bent" too, as covering it from the move sheet is. Not in practice.
-                if (available < 0 && cents > assigned && !isPracticeBudget(budget)) prefs.journey(GuideMemory.budgetKey(vm.state.value.budgetIdentity)).tick("moved")
-                editingAssigned = false
+                val covers = available < 0 && cents > assigned && !isPracticeBudget(budget)
+                saving = true
                 error = null
+                vm.awaitChange({ saved -> vm.runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "assignAmount").put("month", month).put("categoryId", id).put("amount", cents)), onSuccess = saved) },
+                    failed = { saving = false; error = it }, shown = shown) {
+                    saving = false
+                    if (covers) prefs.journey(GuideMemory.budgetKey(vm.state.value.budgetIdentity)).tick("moved")
+                    editingAssigned = false
+                    error = null
+                }
             }
         }, doneLabel = stringResource(R.string.assign_action))
     }
     // Its note floats over the budget, even while the category is docked beside it.
     if (noting) CompositionLocalProvider(LocalSheetPane provides false) { NoteDialog(category, budget, vm) { noting = false } }
-    if (regrouping || namingGroup) CompositionLocalProvider(LocalSheetPane provides false) {
-        val name = category.text("name")
-        val group = category.text("group")
-        val counts = remember(budget) { budget.rows("categories").filter { !it.optBoolean("hidden") }.groupingBy { it.text("group", "Everyday") }.eachCount() }
-        val names = remember(budget) { groupNames(budget) }
-        val moveTo = { target: String ->
-            regrouping = false; namingGroup = false
-            if (target != group) withCurrentBudget(budget, vm) {
-                // At the end of the group it joins; the whole arrangement is a step away for anything finer.
-                vm.runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "organizeCategory").put("id", id).put("group", target).put("beforeId", JSONObject.NULL)))
-                toast(Words[R.string.moved_to_group, name, target], true)
-                // As Hide does: the list shows where it went, with Undo in reach.
-                close()
-            }
-        }
-        if (regrouping) MoveToGroupSheet(stringResource(R.string.move_to_group_named, name), names.map { it to (counts[it] ?: 0) }, group, moveTo,
-            newGroup = { namingGroup = true }, arrange = arrange?.let { open -> { regrouping = false; open() } }, close = { regrouping = false })
-        if (namingGroup) GroupNameDialog(names, close = { namingGroup = false }, done = moveTo)
+    // As Hide does, a move closes the sheet: the list shows where it went, with Undo in reach.
+    if (regrouping) CompositionLocalProvider(LocalSheetPane provides false) {
+        MoveCategoryToGroup(category, budget, vm, arrange, close = { regrouping = false }, moved = close)
     }
 }
+
+/**
+ * Hides a category or shows it again, saying so with Undo in reach, then [done]: from its sheet's
+ * menu and its row's long press (Request 71).
+ */
+internal fun setCategoryHidden(category: JSONObject, hidden: Boolean, budget: JSONObject, vm: BudgetViewModel, toast: (String, Boolean) -> Unit, done: () -> Unit = {}) =
+    withCurrentBudget(budget, vm) {
+        vm.saveCategory(category.text("id"), hidden = hidden)
+        toast(Words[if (hidden) R.string.category_hid else R.string.category_shown_again, category.text("name")], true)
+        done()
+    }
+
+/**
+ * Move to group for one category: the groups to pick from, then a new group's name when that's the
+ * pick. It goes to the end of the group it joins; [arrange] opens the whole arrangement for anything
+ * finer. From its sheet's menu and its row's long press (Request 71); [moved] runs once it has moved.
+ */
+@Composable
+internal fun MoveCategoryToGroup(category: JSONObject, budget: JSONObject, vm: BudgetViewModel, arrange: (() -> Unit)?, close: () -> Unit, moved: () -> Unit = {}) {
+    val toast = LocalToast.current
+    val id = category.text("id")
+    val name = category.text("name")
+    val group = category.text("group")
+    var naming by remember { mutableStateOf(false) }
+    val counts = remember(budget) { budget.rows("categories").filter { !it.optBoolean("hidden") }.groupingBy { it.text("group", "Everyday") }.eachCount() }
+    val names = remember(budget) { groupNames(budget) }
+    val moveTo = { target: String ->
+        close()
+        if (target != group) withCurrentBudget(budget, vm) {
+            vm.runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "organizeCategory").put("id", id).put("group", target).put("beforeId", JSONObject.NULL)))
+            toast(Words[R.string.moved_to_group, name, target], true)
+            moved()
+        }
+    }
+    MoveToGroupSheet(stringResource(R.string.move_to_group_named, name), names.map { it to (counts[it] ?: 0) }, group, moveTo,
+        newGroup = { naming = true }, arrange = arrange?.let { open -> { close(); open() } }, close = close)
+    if (naming) GroupNameDialog(names, close = { naming = false }, done = moveTo)
+}
+
+/**
+ * What the Assign keypad's Needed chip offers: the Needed the category's Budget row shows ([CategoryStatus.needed]),
+ * or null for no chip. A card payment category offers it once the engine says the card needs money, its
+ * month row's own `needed` (engine.rs: the card's debt beyond what's set aside, and its scheduled payments).
+ */
+internal fun assignNeeded(state: app.urbudget.nativeapp.CategoryStatus, total: JSONObject?, payment: Boolean): Long? =
+    state.needed.takeIf { it > 0 && (!payment || (total?.optLong("needed") ?: 0L) > 0) }
 
 /** A row that scrolls sideways when its chips don't fit. */
 @Composable
@@ -334,15 +454,18 @@ private fun CategoryMenu(payment: Boolean, hidden: Boolean, assistant: Boolean, 
             val items = buildList {
                 if (!payment) add(Triple("details", R.string.category_details, Icons.Outlined.Edit))
                 if (!payment && !hidden) add(Triple("shopping", R.string.widget_shopping_start, Icons.Outlined.ShoppingCart))
-                add(Triple("move", R.string.move_to_group, Icons.AutoMirrored.Outlined.DriveFileMove))
+                // A card payment category stays with its card: not moved to another group or hidden, as on
+                // iPhone and its long press (one hidden already can still be shown).
+                if (!payment) add(Triple("move", R.string.move_to_group, Icons.AutoMirrored.Outlined.DriveFileMove))
                 if (!payment) add(Triple("renameGroup", R.string.group_rename_or_merge, Icons.Outlined.DriveFileRenameOutline))
                 add(Triple("history", R.string.category_moves_menu, Icons.Outlined.History))
-                add(if (hidden) Triple("show", R.string.category_show, Icons.Outlined.Visibility) else Triple("hide", R.string.category_hide, Icons.Outlined.VisibilityOff))
+                if (hidden) add(Triple("show", R.string.category_show, Icons.Outlined.Visibility))
+                else if (!payment) add(Triple("hide", R.string.category_hide, Icons.Outlined.VisibilityOff))
                 if (assistant) add(Triple("ask", R.string.assistant_ask_assistant, Icons.AutoMirrored.Outlined.Chat))
             }
             items.forEach { (id, label, icon) -> UrMenuItem(text = { Text(stringResource(label)) }, leadingIcon = { Icon(icon, null) }, onClick = { open(id); expanded = false }) }
             if (!payment) {
-                HorizontalDivider(color = ur.border)
+                MenuDivider()
                 UrMenuItem(text = { Text(stringResource(R.string.category_delete), color = ur.negative) }, leadingIcon = { Icon(Icons.Outlined.DeleteOutline, null, tint = ur.negative) },
                     onClick = { open("delete"); expanded = false })
             }
@@ -353,7 +476,7 @@ private fun CategoryMenu(payment: Boolean, hidden: Boolean, assistant: Boolean, 
 @Composable
 private fun NoteDialog(category: JSONObject, budget: JSONObject, vm: BudgetViewModel, close: () -> Unit) {
     var note by remember { mutableStateOf(category.text("note")) }
-    FormDialog(stringResource(R.string.note_label), close, onConfirm = { withCurrentBudget(budget, vm) { vm.upsert("categories", category.copyJson().put("note", note)) }; close() }) {
+    FormDialog(stringResource(R.string.note_label), close, onConfirm = { withCurrentBudget(budget, vm) { vm.saveCategory(category.text("id"), note = note) }; close() }) {
         Field(note, { note = it }, category.text("name"), lines = 6)
     }
 }
@@ -370,55 +493,48 @@ private val targetBehaviours = listOf(
 @Composable
 private fun CategoryEditor(section: String, category: JSONObject, budget: JSONObject, total: JSONObject?, month: String, vm: BudgetViewModel,
                            back: () -> Unit, close: () -> Unit) {
-    if (section == "target") { TargetEditor(category, budget, month, vm, back, close); return }
+    if (section == "target" && EffectiveTargets.linked(category, total)) { LinkedTargetPage(category, budget, back, close); return }
+    if (section == "target") { TargetEditor(category, budget, total, month, vm, back, close); return }
+    // Deleting reads the engine's replacement preview and can keep it as a subcategory (CategoryReplacement.kt, brief 03b).
+    if (section == "delete") { DeleteCategorySheet(category, budget, vm, back, close); return }
+    if (section == "subcategories") { SubcategoriesEditor(category, budget, vm, back, close); return }
     val openedBudget = remember { budget }
     val toast = LocalToast.current
     val currency = budget.text("currency")
-    val categories = remember(budget, category) { budget.rows("categories").filter { it.text("id") != category.text("id") } }
-    val unassignedName = stringResource(R.string.category_unassigned)
-    val replacements = remember(categories, unassignedName) { listOf(Unassigned to unassignedName) + categories.filter { it.text("paymentAccountId").isBlank() }.map { it.text("id") to it.text("name") } }
     val groups = remember(budget) { groupNames(budget) }
     var note by remember { mutableStateOf(category.text("note")) }
     var name by remember { mutableStateOf(category.text("name")) }
     var group by remember { mutableStateOf(category.text("group")) }
     var hidden by remember { mutableStateOf(category.optBoolean("hidden")) }
     var renameGroup by remember { mutableStateOf(category.text("group")) }
-    var replacement by remember { mutableStateOf(Unassigned) }
-    var deleteConfirmed by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    // Whether anything refers to the category: an unused one is deleted without choosing where its history goes.
-    val used = remember(budget, category) {
-        val id = category.text("id")
-        budget.rows("assignments").any { it.text("categoryId") == id && it.optLong("amount") != 0L } ||
-            budget.rows("transactions").any { t -> t.rows("splits").any { it.text("categoryId") == id } }
-    }
-    val moves = remember(budget, category, month, total, languageKey()) { categoryMoves(budget, category.text("id"), month, total?.optLong("assigned") ?: 0) }
+    val moves = rememberCategoryMoves(vm, budget, category.text("id"), month)
     if (section != "history") retainEditorDraft(vm, "category:$section", openedBudget,
         JSONObject().put("categoryId", category.text("id")).put("name", name).put("note", note).put("group", group)
-            .put("hidden", hidden).put("renameGroup", renameGroup).put("replacement", replacement))
+            .put("hidden", hidden).put("renameGroup", renameGroup))
+    val shown = rememberShown()
     val save: (() -> Unit)? = if (section == "history") null else ({
         runCatching {
             requireCurrentBudget(openedBudget, vm)
             when (section) {
+                // The engine's `renameGroup` refuses a blank name and the hidden categories' heading: said under the field.
                 "renameGroup" -> {
-                    require(renameGroup.isNotBlank()) { Words[R.string.group_name_required] }
-                    require(renameGroup.trim() == category.text("group") || !reservedGroupName(renameGroup)) { Words[R.string.group_name_reserved, renameGroup.trim()] }
-                    vm.runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "renameGroup").put("from", category.text("group")).put("to", renameGroup.trim())))
-                    if (renameGroup.trim() in groups && renameGroup.trim() != category.text("group")) toast(Words[R.string.group_merged, category.text("group"), renameGroup.trim()], true)
+                    val from = category.text("group")
+                    val to = renameGroup.trim()
+                    vm.awaitChange({ saved -> vm.runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "renameGroup").put("from", from).put("to", to)), onSuccess = saved) },
+                        failed = { error = it }, shown = shown) {
+                        if (to in groups && to != from) toast(Words[R.string.group_merged, from, to], true)
+                        close()
+                    }
                 }
-                "delete" -> {
-                    require(!used || deleteConfirmed) { Words[R.string.category_delete_confirm_required] }
-                    vm.runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "deleteCategory").put("id", category.text("id")).put("replacement", if (used) replacement else Unassigned)))
-                    toast(Words[R.string.deleted_named, category.text("name")], true)
-                }
-                "details" -> { require(name.isNotBlank() && group.isNotBlank()) { Words[R.string.category_name_group_required] }; vm.upsert("categories", category.copyJson().put("name", name.trim()).put("group", group.trim()).put("note", note).put("hidden", hidden)) }
+                "details" -> { require(name.isNotBlank() && group.isNotBlank()) { Words[R.string.category_name_group_required] }; vm.saveCategory(category.text("id"), name, group, note, hidden); close() }
             }
-        }.onSuccess { close() }.onFailure { error = it.message }
+        }.onFailure { error = it.message }
     })
     val title = when (section) { "details" -> stringResource(R.string.category_details)
-        "renameGroup" -> stringResource(R.string.group_rename); "history" -> stringResource(R.string.category_money_moves); else -> stringResource(R.string.category_delete) }
+        "renameGroup" -> stringResource(R.string.group_rename); else -> stringResource(R.string.category_money_moves) }
     UrSheet(close) {
-        SheetHeader(title, close, if (section == "delete") stringResource(R.string.common_delete) else stringResource(R.string.common_save), save, enabled = section != "delete" || !used || deleteConfirmed, onBack = back)
+        SheetHeader(title, close, stringResource(R.string.common_save), save, onBack = back)
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = screenHeight() * .8f),
             contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (section == "history") {
@@ -442,13 +558,6 @@ private fun CategoryEditor(section: String, category: JSONObject, budget: JSONOb
                             ListCard { SwitchRow(stringResource(R.string.category_hidden), hidden, { hidden = it }, subtitle = stringResource(R.string.category_hidden_detail)) }
                         }
                         "renameGroup" -> { Field(renameGroup, { renameGroup = it }, stringResource(R.string.group_name)); Text(stringResource(R.string.group_rename_help), color = ur.muted, style = MaterialTheme.typography.bodySmall) }
-                        "delete" -> if (!used) {
-                            Text(stringResource(R.string.category_delete_unused), color = ur.text2, style = MaterialTheme.typography.bodyMedium)
-                        } else {
-                            Choice(stringResource(R.string.category_delete_move_history), replacement, replacements, { replacement = it })
-                            Text(stringResource(R.string.category_delete_help), color = ur.text2, style = MaterialTheme.typography.bodyMedium)
-                            CheckRow(stringResource(R.string.category_delete_confirm), deleteConfirmed, { deleteConfirmed = it })
-                        }
                     }
                     FormError(error)
                 }
@@ -467,86 +576,240 @@ internal fun targetEvery(interval: String): Int = interval.toIntOrNull() ?: 1
  */
 internal fun targetDueByDate(cadence: String, interval: String): Boolean = cadence != "1" || targetEvery(interval) > 1
 
+/** Which version of a category's target the editor has open (Request 59). */
+internal sealed interface TargetVersion {
+    /** The category's own target: from its start until its first change. */
+    data object Base : TargetVersion
+    /** The change from [from], a month. */
+    data class Change(val from: String) : TargetVersion
+    /** A new change from a later month. */
+    data object New : TargetVersion
+}
+
 /**
- * Creating or changing a target, as the desktop's editor does: the four behaviours, the amount on
- * the keypad, how often it repeats and from when, and snoozing for this month. Its tour (the amount,
- * the kinds, how often, when it's due) is its ?'s, and starts by itself once on the practice budget.
+ * Creating or changing a target, as the desktop's editor does. Opened on [month] it edits the version
+ * in effect then (Request 59): the category's own target, or the change its month row says is in
+ * effect, named "From January 2027". From there a change ahead opens to be edited, and "Change from a
+ * later month…" plans a new one.
  */
 @Composable
-private fun TargetEditor(category: JSONObject, budget: JSONObject, month: String, vm: BudgetViewModel, back: () -> Unit, close: () -> Unit) {
-    val openedBudget = remember { budget }
+private fun TargetEditor(category: JSONObject, budget: JSONObject, total: JSONObject?, month: String, vm: BudgetViewModel, back: () -> Unit, close: () -> Unit) {
+    // The month's row says which version is in effect, and lists them all (none until the figures come).
+    val inEffect = remember(total) { TargetChanges.inRow(total) }
+    val home = inEffect?.let { TargetVersion.Change(it.from) } ?: TargetVersion.Base
+    var open by remember(home) { mutableStateOf<TargetVersion>(home) }
+    // Each version is a form of its own: going to another one starts its fields afresh.
+    key(open) {
+        val versions = remember(total) { TargetChanges.of(total) }
+        val version = open
+        // The fields as the engine reads them from the version's stored target (target_changes/form.rs
+        // `targetFields`): the category's own, a change's, or for a new change the one in effect then, less its
+        // snooze. Read afresh for each opening (its own scope), so one from before a save never fills the form.
+        val opening = remember { java.util.UUID.randomUUID().toString() }
+        val fields = rememberPage(vm, "target:fields", opening) {
+            suspend fun read(from: String?) = vm.await("targetFields", JSONObject().put("categoryId", category.text("id")).put("month", month).put("from", from)
+                .put("newChange", version == TargetVersion.New)).getOrThrow()
+            when (version) {
+                TargetVersion.Base -> read(null)
+                is TargetVersion.Change -> read(version.from)
+                // A new change's month: by default the first free one after the month shown, this one and the target's start.
+                TargetVersion.New -> read(read(null).optString("defaultFrom"))
+            }
+        }
+        val goBack = if (open == home) back else ({ open = home })
+        val opened = fields.value
+        if (opened == null) UrSheet(close) {
+            SheetHeader(stringResource(if (version == TargetVersion.New) R.string.target_change_later_title else R.string.target_edit), close, null, null, onBack = goBack)
+            fields.error?.let { PageError(it, fields.retry, Modifier.padding(Gutter)) } ?: DelayedSpinner(Modifier.fillMaxWidth().height(200.dp))
+        } else TargetForm(category, budget, month, vm, version, opened, (version as? TargetVersion.Change)?.from ?: opened.optString("defaultFrom").takeIf { version == TargetVersion.New },
+            versions, home = open == home, back = goBack, close = close, openVersion = { open = it })
+    }
+}
+
+/**
+ * One version of a target, as the desktop's editor edits it: the four behaviours, the amount on the
+ * keypad, how often it repeats and from when, and snoozing for this month. Its tour (the amount, the
+ * kinds, how often, when it's due) is its ?'s, and starts by itself once on the practice budget.
+ * The version in effect in the month shown ([home]) also lists the changes ahead; a change's month is
+ * its start, so it has no Starts field, and only the category's own target says how the Forecast counts it.
+ */
+@Composable
+private fun TargetForm(category: JSONObject, budget: JSONObject, month: String, vm: BudgetViewModel, version: TargetVersion, opened: JSONObject, openedFrom: String?,
+                       changes: List<TargetChange>, home: Boolean, back: () -> Unit, close: () -> Unit, openVersion: (TargetVersion) -> Unit) {
+    // A change ahead removed from this form is its own edit: the budget it checks against moves on with it.
+    var openedBudget by remember { mutableStateOf(budget) }
     val formTour = rememberFormTour(FormTours.TARGET, practice = isPracticeBudget(budget))
     val toast = LocalToast.current
     val currency = budget.text("currency")
-    val existing = category.optJSONObject("goal")
-    val existingType = existing?.text("goal_type")
-    var behaviour by remember { mutableStateOf(when { existing == null -> "set"; existingType == "NEED" -> if (existing.optBoolean("goal_needs_whole_amount", true)) "set" else "refill"; else -> existingType ?: "set" }) }
-    val pad = rememberPad(category.optLong("target").takeIf { it > 0 }, category.text("id"))
-    var keypad by remember { mutableStateOf(category.optLong("target") <= 0) }
-    var due by remember { mutableStateOf(existing?.text("goal_target_date")?.ifBlank { null } ?: "$month-28") }
-    var cadence by remember { mutableStateOf((existing?.optInt("goal_cadence", 1) ?: 1).toString()) }
-    var interval by remember { mutableStateOf((existing?.optInt("goal_cadence_frequency", 1) ?: 1).toString()) }
-    // A weekly target's day of the week. Another kind's day (a monthly one's day of the month) isn't one: a weekly one then starts on Sunday.
-    var weekday by remember { mutableStateOf((existing?.takeIf { it.optInt("goal_cadence", 1) == 2 }?.optInt("goal_day", 0) ?: 0).coerceIn(0, 6).toString()) }
-    // A plain monthly target's day of the month: "0" for none, when it's due on the last day.
-    var monthDay by remember { mutableStateOf(existing?.takeIf { it.optInt("goal_cadence", 1) == 1 && !it.isNull("goal_day") }?.optInt("goal_day", 0)?.coerceIn(0, 31)?.toString() ?: "0") }
-    var start by remember { mutableStateOf(existing?.text("goal_creation_month")?.take(7)?.ifBlank { null } ?: month) }
-    // Whether it's snoozed for the month shown, which can change beside a docked sheet: read again for each, so saving in a month never clears a snooze the switch didn't show.
-    var snoozed by remember(month) { mutableStateOf(existing?.text("goal_snoozed_at")?.startsWith(month) ?: false) }
+    val id = category.text("id")
+    // The fields and amount as the engine opened them ([opened], `targetFields`).
+    val f = remember { opened.optJSONObject("fields") ?: JSONObject() }
+    val amountOpened = remember { opened.optLong("amount") }
+    val openedBehaviour = f.text("behaviour").ifBlank { "set" }
+    // Whether there's a target to edit or remove: the category's own, a change, but not yet a new change.
+    val saved = version is TargetVersion.Change || (version == TargetVersion.Base && (category.optJSONObject("goal") != null || category.optLong("target") > 0))
+    var behaviour by remember { mutableStateOf(openedBehaviour) }
+    val pad = rememberPad(amountOpened.takeIf { it > 0 }, id)
+    var keypad by remember { mutableStateOf(amountOpened <= 0) }
+    var from by remember { mutableStateOf(openedFrom.orEmpty()) }
+    var due by remember { mutableStateOf(f.text("due")) }
+    var cadence by remember { mutableStateOf(f.optInt("cadence", 1).toString()) }
+    var interval by remember { mutableStateOf(if (f.isNull("interval")) "1" else f.optInt("interval", 1).toString()) }
+    var weekday by remember { mutableStateOf(f.optInt("weekday").toString()) }
+    var monthDay by remember { mutableStateOf(f.optInt("monthDay").toString()) }
+    var start by remember { mutableStateOf(f.text("start").ifBlank { month }) }
+    // Whether it's snoozed for the month shown, as the engine opened it (`targetFields` snoozed). Beside a docked
+    // sheet the month can change: it's read again for that month, and until it's read (null) a save leaves the
+    // snooze as it is, so saving in a month never clears a snooze the switch didn't show.
+    val openedMonth = remember { month }
+    var snoozed by remember(month) { mutableStateOf(if (month == openedMonth) opened.optBoolean("snoozed") else null) }
+    if (month != openedMonth) LaunchedEffect(month) {
+        vm.await("targetFields", JSONObject().put("categoryId", id).put("month", month).put("from", openedFrom)
+            .put("newChange", version == TargetVersion.New)).getOrNull()?.let { snoozed = it.optBoolean("snoozed") }
+    }
     var error by remember { mutableStateOf<String?>(null) }
+    // A save or removal on its way: Save waits, and the form stays until it's saved (C-14).
+    var saving by remember { mutableStateOf(false) }
+    val shown = rememberShown()
+    var confirmRemove by remember { mutableStateOf(false) }
+    // How the Forecast counts the target (F11): "automatic", "everyday" or "setAside".
+    val savedTreatment = category.text("forecastTreatment")
+    var treatment by remember { mutableStateOf(savedTreatment.takeIf { it == "everyday" || it == "setAside" } ?: "automatic") }
+    // The amount its effects are worked out for: the keypad's, once it closes, not at each key.
+    var forecastAmount by remember { mutableStateOf(amountOpened) }
     val need = behaviour == "set" || behaviour == "refill"
+    // A target due once can't be due before the month it starts (its Starts, or a change's From): the date picker begins there.
+    val earliestDue = earliestTargetDue(if (version == TargetVersion.Base) start else from, targetDueOnce(behaviour, cadence))
     val payment = category.text("paymentAccountId").isNotBlank()
+    // Snoozing is for the month shown (this one), so only the version in effect then has it; the switch once there's a target.
+    val snoozeMonth = home && month == YearMonth.now().toString() && !payment
+    val snoozable = snoozeMonth && saved
     val options = targetBehaviours + listOfNotNull(
-        if (existingType == "MF") Triple("MF", R.string.target_kind_monthly_funding, R.string.target_behaviour_monthly_funding_hint) else null,
-        if (existingType == "DEBT") Triple("DEBT", R.string.target_behaviour_debt, R.string.target_behaviour_debt_hint) else null,
+        if (openedBehaviour == "MF") Triple("MF", R.string.target_kind_monthly_funding, R.string.target_behaviour_monthly_funding_hint) else null,
+        if (openedBehaviour == "DEBT") Triple("DEBT", R.string.target_behaviour_debt, R.string.target_behaviour_debt_hint) else null,
     )
-    retainEditorDraft(vm, "target", openedBudget, JSONObject().put("categoryId", category.text("id")).put("behaviour", behaviour)
+    retainEditorDraft(vm, "target", openedBudget, JSONObject().put("categoryId", id).put("behaviour", behaviour)
         .put("amountExpression", pad.text).put("due", due).put("cadence", cadence).put("interval", interval).put("weekday", weekday)
-        .put("monthDay", monthDay).put("start", start).put("snoozed", snoozed))
-    val save = {
+        .put("monthDay", monthDay).put("start", start).put("snoozed", snoozed)
+        .apply { if (version != TargetVersion.Base) put("from", from) })
+    // The fields as the form opened: the engine rewrites only the timing that changed from them.
+    val openedFields = remember { TargetFields(behaviour, cadence, interval, weekday, monthDay, due, start) }
+    /** The form as it would be saved for [amount]: the engine builds the goal from it (target_changes/form.rs). */
+    fun formFor(amount: Long): JSONObject = targetForm(TargetFields(behaviour, cadence, interval, weekday, monthDay, due, start), openedFields,
+        amount, month, from.takeIf { version != TargetVersion.Base }, version == TargetVersion.New, snoozed.takeIf { snoozeMonth })
+    // The engine's word on the treatment, for the category's own target alone: a change doesn't say how the Forecast counts it.
+    val forecast = if (version == TargetVersion.Base) {
+        // One the engine can't save yet (no amount, a date it refuses) previews the saved target.
+        val draft = remember(forecastAmount, behaviour, due, cadence, interval, weekday, monthDay, start, snoozed, month) { formFor(forecastAmount).toString() }
+        rememberPage(vm, "target:forecastTreatment", id to draft, budget) {
+            vm.await("forecastTreatment", forecastTreatmentParams(id, LocalDate.now().toString(), JSONObject(draft))).getOrThrow()
+        }.value
+    } else null
+    // A new change's month, refused here when it isn't after the month shown or already has a change, in the
+    // engine's words (`targetFields` fromRefusal), read again when the month or the changes move under it.
+    // One the engine refuses at save (this month or earlier, the target's start or earlier) is refused in its words then.
+    var fromRefused by remember { mutableStateOf(opened.optJSONObject("fromRefusal")) }
+    val openedChoice = remember { Triple(openedFrom, month, changes) }
+    if (version == TargetVersion.New) LaunchedEffect(from, month, changes) {
+        if (Triple(from, month, changes) == openedChoice) return@LaunchedEffect
+        vm.await("targetFields", JSONObject().put("categoryId", id).put("month", month).put("from", from).put("newChange", true))
+            .getOrNull()?.let { fromRefused = it.optJSONObject("fromRefusal") }
+    }
+    val refusal = if (version == TargetVersion.New) parsePhrase(fromRefused)?.let { p -> fillPhrase(p.text, emptyList(), p.months.map(::monthLabel)).joinToString("") { it.text } } else null
+    // The months a new change's From and the target's own Starts can take, as the engine has them.
+    val limits = remember {
+        val from = opened.optJSONObject("fromLimits")
+        val taken = from?.optJSONArray("taken")
+        MonthLimits(earliest = from?.optString("earliest")?.let(MonthLimits::parse), taken = (0 until (taken?.length() ?: 0)).map { taken!!.optString(it) }.toSet())
+    }
+    val startLimits = remember { MonthLimits(latest = opened.optJSONObject("startLimits")?.optString("latest")?.let(MonthLimits::parse)) }
+    // Each change ahead in words, by its month.
+    val aheadWords = remember {
+        val ahead = opened.optJSONArray("ahead")
+        (0 until (ahead?.length() ?: 0)).mapNotNull { ahead!!.optJSONObject(it) }.associate { it.optString("from") to targetWords(it.optJSONObject("words")) }
+    }
+    /** Sends a save or removal and waits for it (awaitChange): [done] once it's saved, why not under the fields when it isn't. */
+    fun send(change: (onSaved: () -> Unit) -> Unit, done: () -> Unit) {
+        saving = true
+        error = null
+        vm.awaitChange(change, failed = { saving = false; error = it }, shown = shown) { saving = false; done() }
+    }
+    // A change's own page opened from the list ahead goes back to it once saved or removed, as the
+    // iPhone's does; the month's own version closes the category (§6).
+    val leave = { if (home) close() else back() }
+    val save: () -> Unit = save@{
+        if (saving) return@save
         runCatching {
             requireCurrentBudget(openedBudget, vm)
             val amount = pad.cents ?: error(Words[R.string.transaction_finish_sum])
-            require(amount > 0) { Words[R.string.target_amount_required] }
-            val type = if (need) "NEED" else behaviour
-            val sameGoal = existingType == type
-            val goal = (if (sameGoal) existing!!.copyJson() else JSONObject().put("goal_creation_month", "${YearMonth.now()}-01")).put("goal_type", type)
-            goal.put("goal_target", Math.multiplyExact(amount, 10L))
-            if (type != "TB") goal.put("goal_creation_month", "${YearMonth.parse(start)}-01")
-            if (month == YearMonth.now().toString() && !payment) goal.put("goal_snoozed_at", if (snoozed) "$month-01" else JSONObject.NULL)
-            if (type == "NEED") {
-                val every = targetEvery(interval)
-                require(every in 1..100) { Words[R.string.target_interval_range] }
-                goal.put("goal_cadence", cadence.toInt()).put("goal_cadence_frequency", every).put("goal_needs_whole_amount", behaviour == "set")
-                if (cadence == "2") { goal.put("goal_day", weekday.toInt()); goal.remove("goal_target_date"); goal.remove("goal_target_month") }
-                else if (targetDueByDate(cadence, interval)) { LocalDate.parse(due); goal.put("goal_target_date", due); goal.remove("goal_target_month"); goal.remove("goal_day") }
-                else {
-                    goal.remove("goal_target_date"); goal.remove("goal_target_month")
-                    if (monthDay == "0") goal.remove("goal_day") else goal.put("goal_day", monthDay.toInt())
+            require(amount > 0) { Words[if (version == TargetVersion.Base) R.string.target_amount_required else R.string.target_change_amount_required] }
+            refusal?.let { throw IllegalArgumentException(it) }
+            val form = formFor(amount)
+            when (version) {
+                TargetVersion.Base -> {
+                    val store = { saved: () -> Unit -> vm.saveTargetForm(id, form, onSuccess = saved) }
+                    val said = Words[R.string.target_set_toast, category.text("name"), money(amount, currency)]
+                    val done = { toast(said, true); close() }
+                    // What the treatment becomes is worked out for the target as saved: a choice it can't keep
+                    // goes with the old one. Without a choice, saved or made, it's the plain save.
+                    if (treatment != "automatic" || savedTreatment.isNotEmpty()) {
+                        saving = true
+                        error = null
+                        vm.query("forecastTreatment", forecastTreatmentParams(id, LocalDate.now().toString(), form), onError = { saving = false; error = it }) { read ->
+                            val change = forecastTreatmentToSave(read, treatment)
+                            send({ saved -> vm.saveTargetForm(id, form, change, onSuccess = saved) }, done)
+                        }
+                    } else send(store, done)
                 }
-            } else if (type == "TBD") { LocalDate.parse(due); goal.put("goal_target_date", due) }
-            vm.upsert("categories", category.copyJson().put("target", amount).put("goal", goal))
-            toast(Words[R.string.target_set_toast, category.text("name"), money(amount, currency)], true)
-        }.onSuccess { close() }.onFailure { error = it.message }
+                // A change, new or not: the engine keeps the list in order and sets its start month.
+                is TargetVersion.Change, TargetVersion.New -> {
+                    val said = Words[R.string.target_change_set_toast, category.text("name"), money(amount, currency), monthLabel(from)]
+                    send({ saved -> vm.saveTargetForm(id, form, onSuccess = saved) }) { toast(said, true); leave() }
+                }
+            }
+        }.onFailure { error = it.message }
+    }
+    val removeChange: (String, Boolean) -> Unit = { at, closing ->
+        if (!saving) withCurrentBudget(openedBudget, vm) {
+            val said = Words[R.string.target_change_removed_toast, category.text("name"), monthLabel(at)]
+            send({ saved -> vm.removeTargetChange(id, at, onSuccess = saved) }) {
+                toast(said, true)
+                if (closing) leave() else vm.state.value.budget?.let { openedBudget = it }
+            }
+        }
+    }
+    val removeTarget = {
+        if (!saving) withCurrentBudget(openedBudget, vm) {
+            val said = Words[R.string.target_removed_toast, category.text("name")]
+            send({ saved -> vm.saveTarget(id, null, onSuccess = saved) }) { toast(said, true); close() }
+        }
     }
     UrSheet(close, holdsTour = true) {
         // All of it in one scrolling column, so every field its tour points at is laid out, shown or scrolled away.
         val scroll = rememberScrollState()
         FormTourFrame(formTour, Modifier.fillMaxWidth(), scroll) {
             Column {
-                SheetHeader(if (existing != null || category.optLong("target") > 0) stringResource(R.string.target_edit) else stringResource(R.string.target_create), close, stringResource(R.string.common_save), { save() }, onBack = back,
-                    help = formTour)
+                SheetHeader(when {
+                    version == TargetVersion.New -> stringResource(R.string.target_change_later_title)
+                    saved -> stringResource(R.string.target_edit)
+                    else -> stringResource(R.string.target_create)
+                }, close, stringResource(R.string.common_save), { save() }, enabled = !saving, onBack = back, help = formTour)
                 Column(Modifier.fillMaxWidth().weight(1f, fill = false).tourTarget(FormTours.VIEW).verticalScroll(scroll).padding(start = 18.dp, end = 18.dp, bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    // Which version this is: a change says the month it applies from; a new one asks for it.
+                    if (version is TargetVersion.Change) TargetChangeFrom(version.from)
+                    if (version == TargetVersion.New) TargetChangeMonth(from, refusal, limits) {
+                        due = changeDueFrom(due, from, it, targetDueOnce(behaviour, cadence)); from = it; error = null
+                    }
                     Column(Modifier.fillMaxWidth().tourTarget(formTarget(FormTours.TARGET, "amount")).clip(RoundedCornerShape(18.dp)).background(if (keypad) ur.accentSoft else ur.surface2).clickable { keypad = true; pad.fresh = true }.padding(vertical = 14.dp),
                         horizontalAlignment = Alignment.CenterHorizontally) {
                         PadAmount(pad, currency, color = if (keypad) ur.accent else ur.text)
                         Text(if (behaviour == "TB" || behaviour == "TBD") stringResource(R.string.target_balance_to_reach) else stringResource(R.string.target_amount_each_period), color = ur.muted, style = MaterialTheme.typography.bodySmall)
                     }
                     ListCard(Modifier.tourTarget(formTarget(FormTours.TARGET, "behavior"))) {
-                        options.forEachIndexed { index, (id, label, hint) ->
-                            Row(Modifier.fillMaxWidth().clickable(role = Role.RadioButton) { behaviour = id }.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                RadioButton(behaviour == id, { behaviour = id }, colors = RadioButtonDefaults.colors(selectedColor = ur.accent))
+                        options.forEachIndexed { index, (option, label, hint) ->
+                            Row(Modifier.fillMaxWidth().clickable(role = Role.RadioButton) { behaviour = option }.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                RadioButton(behaviour == option, { behaviour = option }, colors = RadioButtonDefaults.colors(selectedColor = ur.accent))
                                 Column(Modifier.weight(1f).padding(start = 4.dp)) {
                                     Text(stringResource(label), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = ur.text)
                                     Text(stringResource(hint), style = MaterialTheme.typography.bodySmall, color = ur.muted)
@@ -572,7 +835,7 @@ private fun TargetEditor(category: JSONObject, budget: JSONObject, month: String
                                 Choice(stringResource(R.string.target_day_of_week), weekday, remember(language) { (0..6).map { i -> i.toString() to Money.weekday(java.time.DayOfWeek.of(if (i == 0) 7 else i)) } }, { weekday = it })
                             }
                             else if (targetDueByDate(cadence, interval)) Box(Modifier.tourTarget(formTarget(FormTours.TARGET, "due"))) {
-                                DateField(due, { due = it }, if (cadence == "0") stringResource(R.string.target_needed_by) else stringResource(R.string.target_first_due))
+                                DateField(due, { due = it }, if (cadence == "0") stringResource(R.string.target_needed_by) else stringResource(R.string.target_first_due), earliest = earliestDue)
                             }
                             // A monthly one is due on a day of every month, the last unless one is chosen.
                             else Column(Modifier.tourTarget(formTarget(FormTours.TARGET, "due")), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -582,34 +845,79 @@ private fun TargetEditor(category: JSONObject, budget: JSONObject, month: String
                                     color = ur.muted, style = MaterialTheme.typography.bodySmall)
                             }
                         }
-                        if (behaviour == "TBD") Box(Modifier.tourTarget(formTarget(FormTours.TARGET, "due"))) { DateField(due, { due = it }, stringResource(R.string.target_reach_by)) }
-                        if (behaviour != "TB") MonthField(start, { start = it }, stringResource(R.string.target_starts))
-                        if (month == YearMonth.now().toString() && !payment && (existing != null || category.optLong("target") > 0)) ListCard { SwitchRow(stringResource(R.string.target_snooze), snoozed, { snoozed = it }, subtitle = stringResource(R.string.target_snooze_detail)) }
+                        if (behaviour == "TBD") Box(Modifier.tourTarget(formTarget(FormTours.TARGET, "due"))) { DateField(due, { due = it }, stringResource(R.string.target_reach_by), earliest = earliestDue) }
+                        // The target's own start stays before its first change: moved onto or past one, that change would stop counting without a word.
+                        // A target due once moves its date along when it would be due before it starts (Request 65).
+                        if (behaviour != "TB" && version == TargetVersion.Base) MonthField(start, { start = it; due = targetDueFrom(due, it, targetDueOnce(behaviour, cadence)) },
+                            stringResource(R.string.target_starts), startLimits)
+                        if (snoozable) ListCard { SwitchRow(stringResource(R.string.target_snooze), snoozed == true, { snoozed = it }, subtitle = stringResource(R.string.target_snooze_detail)) }
+                        forecast?.let { read -> ForecastTreatmentField(read, treatment, currency) { treatment = it } }
+                        // The month's own version lists what changes after it, and plans another (not for a target of no ordinary kind).
+                        if (home && saved && TargetChanges.ordinary(category)) TargetChangesAhead(changes.filter { it.from > month }, aheadWords, currency,
+                            open = { openVersion(TargetVersion.Change(it)) }, remove = { removeChange(it, false) }, add = { openVersion(TargetVersion.New) })
+                        if (version == TargetVersion.New) rememberTargetChangesHelp()?.let { TargetChangesHelp(it) }
                         FormError(error)
-                        if (existing != null || category.optLong("target") > 0) TextButton({
-                            withCurrentBudget(openedBudget, vm) { vm.saveTarget(category.text("id"), null); toast(Words[R.string.target_removed_toast, category.text("name")], true); close() }
-                        }) { Text(stringResource(R.string.target_remove), color = ur.negative) }
+                        if (version is TargetVersion.Change) TextButton({ removeChange(version.from, true) }) { Text(stringResource(R.string.target_change_remove), color = ur.negative) }
+                        else if (saved) TextButton({ if (changes.isNotEmpty()) confirmRemove = true else removeTarget() }) { Text(stringResource(R.string.target_remove), color = ur.negative) }
                     }
                 }
-                if (keypad) AmountKeypad(pad, { keypad = false })
+                if (keypad) AmountKeypad(pad, { keypad = false; pad.cents?.let { forecastAmount = it } })
             }
         }
     }
+    // Removing the whole target takes its changes ahead with it: how many is said first.
+    if (confirmRemove) RemoveTargetDialog(category.text("name"), changes.size, remove = { confirmRemove = false; removeTarget() }) { confirmRemove = false }
 }
 
-/** A month field: the month, tapping opens the month sheet. */
+/**
+ * How the Forecast counts the target: the choice where the engine offers one, with what Automatic
+ * does and why; a saved choice that can't count now, with a reset; one the target can't keep, said
+ * (desktop TargetEditor.tsx).
+ */
 @Composable
-internal fun MonthField(month: String, onChange: (String) -> Unit, label: String) {
+private fun ForecastTreatmentField(read: JSONObject, treatment: String, currency: String, choose: (String) -> Unit) {
+    val saved = read.optString("saved")
+    val stale = read.optBoolean("stale")
+    if (read.optBoolean("offer")) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Choice(stringResource(R.string.forecast_treatment), treatment, listOf(
+            "automatic" to stringResource(R.string.forecast_treatment_automatic, forecastTreatmentName(read.optString("automatic"))),
+            "everyday" to stringResource(R.string.forecast_treatment_everyday),
+            "setAside" to stringResource(R.string.forecast_treatment_set_aside),
+        ), choose)
+        val help = forecastTreatmentHelp(read, treatment, currency)
+        Text(help, Modifier.padding(start = 4.dp).spokenAmounts(help), color = ur.muted, style = MaterialTheme.typography.bodySmall)
+    } else if (saved.isNotEmpty() && (stale || read.optString("suppressed").isNotEmpty())) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        ListCard {
+            ListRow(stringResource(R.string.forecast_treatment),
+                value = if (!stale && treatment == "automatic") stringResource(R.string.forecast_treatment_automatic_plain) else forecastTreatmentName(saved))
+        }
+        val said = when {
+            stale -> stringResource(R.string.forecast_treatment_removed)
+            treatment == "automatic" -> stringResource(R.string.forecast_treatment_resets)
+            else -> forecastTreatmentHelp(read, treatment, currency)
+        }
+        Text(said, Modifier.padding(start = 4.dp).spokenAmounts(said), color = ur.muted, style = MaterialTheme.typography.bodySmall)
+        if (!stale && treatment != "automatic") TextButton({ choose("automatic") }) { Text(stringResource(R.string.forecast_treatment_reset), color = ur.accent) }
+    }
+}
+
+/**
+ * A month field: the month as the budget's date format writes its dates ("2027-01", "01/2027" or
+ * "Jan 2027", [Money.month], Request 65), read out by its whole name. A tap opens the month sheet on
+ * it, which offers only the months [limits] lets the form save.
+ */
+@Composable
+internal fun MonthField(month: String, onChange: (String) -> Unit, label: String, limits: MonthLimits = MonthLimits()) {
     var picking by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(fieldFill()).clickable { picking = true }
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(fieldFill()).clickable(onClickLabel = stringResource(R.string.month_choose)) { picking = true }
         .padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(label, style = MaterialTheme.typography.bodySmall, color = ur.muted)
-            Text(monthLabel(month), style = MaterialTheme.typography.bodyLarge, color = ur.text)
+            Text(Money.month(month), Modifier.semantics { contentDescription = monthLabel(month) }, style = MaterialTheme.typography.bodyLarge, color = ur.text)
         }
         Icon(Icons.Outlined.CalendarMonth, null, tint = ur.muted)
     }
-    if (picking) MonthPickerSheet(month, { onChange(it); picking = false }) { picking = false }
+    if (picking) MonthPickerSheet(month, { onChange(it); picking = false }, limits) { picking = false }
 }
 
 /**
@@ -667,6 +975,9 @@ internal fun MoveMoneySheet(request: MoveRequest, budget: JSONObject, summary: J
     var keypad by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    // A move on its way: the sheet stays until it's saved, and says why when it isn't (C-14).
+    var saving by remember { mutableStateOf(false) }
+    val shown = rememberShown()
     retainEditorDraft(vm, "moveMoney", openedBudget, JSONObject().put("from", from).put("to", to).put("month", month).put("expression", pad.text))
     val title = when {
         request.category == Unassigned && start >= 0 -> stringResource(R.string.unassigned_assign)
@@ -697,29 +1008,39 @@ internal fun MoveMoneySheet(request: MoveRequest, budget: JSONObject, summary: J
                 MoveEnd(stringResource(R.string.move_to_label), to, ::name, ::available, currency) { picking = "to" }
             }
             FormError(error)
-            if (!keypad) PrimaryButton(if (from == Unassigned) stringResource(R.string.assign_action) else stringResource(R.string.move_action), {
+            if (!keypad) PrimaryButton(if (from == Unassigned) stringResource(R.string.assign_action) else stringResource(R.string.move_action), move@{
+                if (saving) return@move
                 runCatching {
                     requireCurrentBudget(openedBudget, vm)
                     require(from.isNotBlank() && to.isNotBlank()) { Words[R.string.move_choose_both] }
                     require(from != to) { Words[R.string.move_choose_different] }
                     val amount = pad.cents ?: error(Words[R.string.transaction_finish_sum])
                     require(amount > 0) { Words[R.string.move_amount_required] }
-                    vm.runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "moveMoney").put("month", month).put("from", from).put("to", to).put("amount", amount)))
-                    toast(Words[R.string.move_toast, money(amount, currency), name(from), name(to)], true)
+                    val said = Words[R.string.move_toast, money(amount, currency), name(from), name(to)]
                     // The first month's "The plan bent": an overspent category covered (from Unassigned too, whichever
                     // sheet it was opened from), or money moved between two categories. Not in practice.
                     val covers = to != Unassigned && available(to) < 0
-                    if ((covers || from != Unassigned && to != Unassigned) && !isPracticeBudget(openedBudget))
-                        prefs.journey(GuideMemory.budgetKey(vm.state.value.budgetIdentity)).tick("moved")
-                }.onSuccess { close() }.onFailure { error = it.message }
-            }, Modifier.fillMaxWidth(), icon = Icons.Outlined.SwapHoriz)
+                    val bent = (covers || from != Unassigned && to != Unassigned) && !isPracticeBudget(openedBudget)
+                    saving = true
+                    error = null
+                    // Said, and closed, once it's moved: refused (more than the source has, a stale sheet), it stays open with why.
+                    vm.awaitChange({ saved -> vm.runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "moveMoney").put("month", month).put("from", from).put("to", to).put("amount", amount)), onSuccess = saved) },
+                        failed = { saving = false; error = it }, shown = shown) {
+                        toast(said, true)
+                        if (bent) prefs.journey(GuideMemory.budgetKey(vm.state.value.budgetIdentity)).tick("moved")
+                        close()
+                    }
+                }.onFailure { error = it.message }
+            }, Modifier.fillMaxWidth(), enabled = !saving, icon = Icons.Outlined.SwapHoriz)
         }
         if (keypad) AmountKeypad(pad, { keypad = false })
     }
     picking?.let { end ->
-        // Unassigned is offered at one end only: from Unassigned, the money goes to a category.
+        // Unassigned is offered at one end only: from Unassigned, the money goes to a category. A card's
+        // payment category is one too, as the engine moves money to and from it (workflows.rs) and its own
+        // sheet already offers Move money (H-12).
         CategoryPickerSheet(budget, summary, month, if (end == "from") from else to, if (end == "from") stringResource(R.string.move_from_title) else stringResource(R.string.move_to_title),
-            includeUnassigned = (if (end == "from") to else from) != Unassigned, includePayment = false, onPick = { if (end == "from") from = it else to = it; picking = null }) { picking = null }
+            includeUnassigned = (if (end == "from") to else from) != Unassigned, includePayment = true, onPick = { if (end == "from") from = it else to = it; picking = null }) { picking = null }
     }
 }
 
@@ -756,7 +1077,10 @@ private data class PickerGroup(val name: String, val hidden: Boolean, val entrie
 @Composable
 internal fun CategoryPickerSheet(budget: JSONObject, summary: JSONObject?, month: String, selected: String, title: String,
                                  includeUnassigned: Boolean = false, includeUncategorized: Boolean = false, includePayment: Boolean = true,
-                                 top: (@Composable () -> Unit)? = null, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+                                 top: (@Composable () -> Unit)? = null, onPick: (String) -> Unit,
+                                 /** A spending line's subcategories, offered under each category (SubcategoryViews.kt). */
+                                 children: ChildOffer? = null, onDismiss: () -> Unit) {
+    if (children != null) return CategoryAndChildrenSheet(budget, summary, month, selected, title, includeUnassigned, includeUncategorized, includePayment, top, onPick, children, onDismiss)
     val currency = budget.text("currency")
     var search by remember { mutableStateOf("") }
     val entries by produceState(emptyList<PickerGroup>(), budget, summary, month, includePayment) {
@@ -765,7 +1089,7 @@ internal fun CategoryPickerSheet(budget: JSONObject, summary: JSONObject?, month
             orderedGroups(budget) { includePayment || it.text("paymentAccountId").isBlank() }.map { group ->
                 PickerGroup(group.name, group.hidden, group.categories.map { c ->
                     val id = c.text("id")
-                    PickerEntry(id, c.text("name"), group.name, totals[id]?.optLong("available"), CategoryStatuses.of(c, totals[id], month).status, "${c.text("name")} ${group.name}".lowercase())
+                    PickerEntry(id, c.text("name"), group.name, totals[id]?.optLong("available"), CategoryStatuses.of(totals[id]).status, "${c.text("name")} ${group.name}".lowercase())
                 })
             }
         }
@@ -826,10 +1150,12 @@ private val resets = setOf("resetAvailable", "resetAssigned")
 
 /** The engine request for a Quick assign option over the given (default: every visible) categories. */
 internal fun quickAssignParams(budget: JSONObject, month: String, mode: String, categories: List<String>? = null, limit: Boolean = true): JSONObject {
-    val reference = YearMonth.now().toString()
+    // The day too: a preview kept past midnight is refused at apply, since a loan minimum can fall due overnight (funding.rs).
+    val today = java.time.LocalDate.now().toString()
+    val reference = today.take(7)
     val ids = categories ?: budget.rows("categories").filterNot { it.optBoolean("hidden") }.map { it.text("id") }
     return JSONObject().put("action", JSONObject().put("type", "autoAssign").put("month", month).put("mode", mode).put("categories", JSONArray(ids))
-        .put("limitToAvailable", limit).put("expectedAsOfMonth", reference)).put("asOfMonth", reference)
+        .put("limitToAvailable", limit).put("expectedAsOfMonth", reference).put("expectedAsOfDate", today)).put("asOfMonth", reference)
 }
 
 /** What an option does, in words, for this month (desktop QuickAssign.tsx explain): this month's name, then last month's. */
@@ -851,96 +1177,97 @@ private fun explain(mode: String, month: String): String {
 }
 
 /**
- * Unassigned's sheet: the month in figures, how far this month's targets are funded, targets against
- * expected income, ways to give the money jobs (Quick assign with what each option would do, or one
- * category), and the month's recent changes.
+ * The engine's read of [params]' option in figures (quick_assign.rs `autoAssignPreview`; without a
+ * mode, `autoAssignOptions` of every option), as of the same day the action confirms.
+ */
+internal fun quickAssignRead(params: JSONObject): JSONObject {
+    val action = params.getJSONObject("action")
+    return JSONObject().put("month", action.getString("month")).put("mode", action.optString("mode").ifEmpty { null })
+        .put("categories", action.getJSONArray("categories")).put("limitToAvailable", action.getBoolean("limitToAvailable"))
+        .put("asOfMonth", params.getString("asOfMonth")).put("asOfDate", action.getString("expectedAsOfDate"))
+}
+
+/**
+ * Unassigned's sheet (Request 68, as desktop's This month): Unassigned and the way to assign it, then
+ * what most people come for, how much of the month's targets is funded, what's still needed with one
+ * button to fund it, and what's held beyond the targets, beside the month's targets and expected
+ * income. The other Quick assign options and how Available adds up fold away, remembered open on this
+ * device for those who use them; then the month's recent changes.
  */
 @Composable
-internal fun UnassignedSheet(budget: JSONObject, summary: JSONObject, month: String, vm: BudgetViewModel, close: () -> Unit, assignTo: () -> Unit, editIncome: () -> Unit) {
+internal fun UnassignedSheet(budget: JSONObject, summary: JSONObject, month: String, vm: BudgetViewModel, close: () -> Unit, assignTo: () -> Unit, editIncome: () -> Unit,
+                             showView: (String) -> Unit) {
     val currency = budget.text("currency")
+    val prefs = LocalPreferences.current
     var strategy by remember { mutableStateOf<String?>(null) }
+    // The Targets card's buttons open their option's preview under the button's own name.
+    var strategyTitle by remember { mutableStateOf<Int?>(null) }
     var allChanges by remember { mutableStateOf(false) }
     val rta = summary.optLong("readyToAssign")
-    // What each option would change in total, worked out while the sheet is open.
-    val outcomes = remember(budget, month) { mutableStateMapOf<String, Long>() }
-    val jobs = rememberPreviewJobs(budget, month)
-    LaunchedEffect(budget, summary, month) {
-        val before = summary.optLong("assigned")
-        quickAssignModes.forEach { mode ->
-            jobs.track(vm.query("workflow", quickAssignParams(budget, month, mode.id).put("previewMonth", month), onError = {}) { result ->
-                result.optJSONObject("summary")?.let { outcomes[mode.id] = it.optLong("assigned") - before }
-            })
-        }
+    // What each option would change in total, worked out while the sheet is open; one that couldn't be
+    // is marked, and its preview says why when it's opened.
+    // Every option's effect (quick_assign.rs `autoAssignOptions`), kept, so opening the sheet again shows them at once.
+    val options = rememberPage(vm, "quickAssign:options", month, budget, summary) {
+        vm.await("autoAssignOptions", quickAssignRead(quickAssignParams(budget, month, ""))).getOrThrow()
     }
-    val figures = remember(budget, summary, month) {
-        val totals = summary.rows("categories").associateBy { it.text("id") }
-        val visible = budget.rows("categories").filterNot { it.optBoolean("hidden") }
-        val needed = visible.sumOf { c -> CategoryStatuses.of(c, totals[c.text("id")], month).needed }
-        val targets = visible.sumOf { c -> totals[c.text("id")]?.optLong("monthTarget") ?: 0 }
-        val carried = visible.sumOf { c -> totals[c.text("id")]?.optLong("carried") ?: 0 }
-        Triple(needed, targets, carried)
-    }
-    val (needed, targets, carried) = figures
-    val income = if (budget.isNull("expectedIncome") || !budget.has("expectedIncome")) null else budget.optLong("expectedIncome")
+    fun effect(mode: String) = quickEffect(options.value, mode, options.error != null)
+    val funding = remember(summary) { monthFunding(summary) }
     val changes = remember(budget, month) { budget.rows("moneyMoves").filter { it.text("month") == month }.reversed() }
     // How Unassigned adds up (guide/explain.rs), with the budget's own figures.
     val explanation = rememberExplanation(vm, budget, summary, month, JSONObject().put("kind", "unassigned"))
     val guide = LocalGuide.current
-    strategy?.let { mode -> QuickAssignDialog(budget, summary, month, vm, mode) { strategy = null; close() }; return }
+    strategy?.let { mode -> QuickAssignDialog(budget, summary, month, vm, mode, strategyTitle) { strategy = null; close() }; return }
     UrSheet(close) {
         SheetHeader(monthLabel(month), close, null, null)
         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = Gutter).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(money(rta, currency), fontSize = 36.sp, fontWeight = FontWeight.ExtraBold, style = Tabular,
+                val shownRta = money(rta, currency)
+                Text(shownRta, Modifier.spokenAmounts(shownRta), fontSize = 36.sp, fontWeight = FontWeight.ExtraBold, style = Tabular,
                     color = when { rta > 0 -> ur.positive; rta < 0 -> ur.negative; else -> ur.text })
                 Text(when { rta > 0 -> stringResource(R.string.unassigned_ready); rta < 0 -> stringResource(R.string.unassigned_over_assigned); else -> stringResource(R.string.unassigned_all_assigned) }, color = ur.muted)
             }
-            if (needed > 0) Notice(stringResource(R.string.unassigned_still_needed, money(needed, currency)), tone = "attention", icon = Icons.Outlined.TrackChanges)
-            // Only when there are targets to have funded: a new budget with none isn't "complete" with all of it unassigned.
-            else if (targets > 0) Notice(stringResource(R.string.unassigned_funding_complete), tone = "positive", icon = Icons.Outlined.CheckCircle)
             PrimaryButton(if (rta < 0) stringResource(R.string.unassigned_take_back) else stringResource(R.string.unassigned_assign_to_category), assignTo, Modifier.fillMaxWidth(), icon = Icons.Outlined.SwapHoriz)
-            // Its action is the button just above, so the sum doesn't offer it twice.
-            AddsUpCard(explanation?.copy(action = null), currency, month, act = {}, learnMore = { guide?.openLearn(it) })
-            ListCard {
-                ListRow(stringResource(R.string.unassigned_carried), value = money(carried, currency), divider = true)
-                ListRow(stringResource(R.string.unassigned_income), value = money(summary.optLong("income"), currency), divider = true)
-                ListRow(stringResource(R.string.budget_assigned), value = money(summary.optLong("assigned"), currency), divider = true)
-                // The month's activity and available include spending that still needs a category.
-                ListRow(stringResource(R.string.budget_activity), value = money(summary.optLong("activity") + summary.optLong("uncategorized"), currency), divider = true)
-                val available = summary.optLong("available") + summary.optLong("uncategorized")
-                ListRow(stringResource(R.string.budget_available), value = money(available, currency), valueColor = if (available < 0) ur.negative else ur.text)
-            }
-            SectionTitle(stringResource(R.string.unassigned_targets_income))
-            ListCard {
-                ListRow(stringResource(R.string.unassigned_month_targets, shortMonthLabel(month)), value = money(targets, currency), divider = true)
-                ListRow(stringResource(R.string.expected_income), value = income?.let { money(it, currency) } ?: stringResource(R.string.common_add), valueColor = if (income == null) ur.accent else ur.text, onClick = editIncome,
-                    subtitle = when {
-                        income == null -> stringResource(R.string.expected_income_compare)
-                        targets > income -> stringResource(R.string.expected_income_short, money(targets - income, currency))
-                        else -> stringResource(R.string.expected_income_left, money(income - targets, currency))
-                    })
-            }
-            SectionTitle(stringResource(R.string.quick_assign))
-            quickAssignModes.groupBy { it.group }.forEach { (group, modes) ->
-                Text(stringResource(group).uppercase(), Modifier.padding(start = 4.dp), style = MaterialTheme.typography.labelSmall, color = ur.muted, letterSpacing = headerTracking)
-                ListCard {
-                    modes.forEachIndexed { index, mode ->
-                        val outcome = outcomes[mode.id]
-                        val changes0 = outcome != null && outcome != 0L
-                        ListRow(stringResource(mode.label), subtitle = stringResource(mode.hint), onClick = if (outcome == null || changes0) ({ strategy = mode.id }) else null, chevron = false,
-                            titleColor = if (outcome == 0L) ur.muted else ur.text,
-                            value = when { outcome == null -> "…"; outcome == 0L -> stringResource(R.string.quick_no_change); else -> Money.signed(outcome, currency) },
-                            valueColor = when { outcome == null || outcome == 0L -> ur.muted; outcome > 0 -> ur.positive; else -> ur.negative },
-                            divider = index < modes.lastIndex)
+            SectionTitle(stringResource(R.string.funding_targets), action = if (funding.targets > 0) ({
+                Text(stringResource(R.string.funding_met, Money.count(funding.met.toLong()), Money.count(funding.targets.toLong())), style = MaterialTheme.typography.bodyMedium.merge(Tabular), color = ur.text2)
+            }) else null)
+            MonthTargetsCard(funding, currency, month, effect("underfunded"), effect("reduceOverfunding"),
+                fundTargets = { strategyTitle = R.string.quick_group_fund; strategy = "underfunded" },
+                returnExtra = { strategyTitle = R.string.funding_return; strategy = "reduceOverfunding" }, showView = { view -> close(); showView(view) }, editIncome = editIncome)
+            // Underfunded and Reduce overfunding are the Targets card's buttons (Fund targets, Return to
+            // Unassigned); the other options are here for those who want them.
+            SheetFold(stringResource(R.string.more_ways_to_assign), prefs.monthMoreWays, { prefs.setMonthMoreWays(!prefs.monthMoreWays) }) {
+                Text(stringResource(R.string.quick_changes_first), Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodySmall, color = ur.muted)
+                quickAssignModes.filter { it.id != "underfunded" && it.id != "reduceOverfunding" }.groupBy { it.group }.forEach { (group, modes) ->
+                    Text(stringResource(group).uppercase(), Modifier.padding(start = 4.dp, top = 4.dp), style = MaterialTheme.typography.labelSmall, color = ur.muted, letterSpacing = headerTracking)
+                    ListCard {
+                        modes.forEachIndexed { index, mode -> QuickOptionRow(mode, effect(mode.id), currency, divider = index < modes.lastIndex) { strategyTitle = null; strategy = mode.id } }
                     }
                 }
             }
+            // The month's activity and available include spending that still needs a category.
+            val available = summary.optLong("availableWithUncategorized")
+            SheetFold(stringResource(R.string.how_available_adds_up), prefs.monthSums, { prefs.setMonthSums(!prefs.monthSums) },
+                aside = money(available, currency), asideColor = if (available < 0) ur.negative else ur.text) {
+                ListCard {
+                    ListRow(stringResource(R.string.unassigned_carried), value = money(summary.optLong("carried"), currency), divider = true)
+                    ListRow(stringResource(R.string.unassigned_income), value = money(summary.optLong("income"), currency), divider = true)
+                    ListRow(stringResource(R.string.budget_assigned), value = money(summary.optLong("assigned"), currency), divider = true)
+                    ListRow(stringResource(R.string.budget_activity), value = money(summary.optLong("activityWithUncategorized"), currency), divider = true)
+                    ListRow(stringResource(R.string.budget_available), value = money(available, currency), valueColor = if (available < 0) ur.negative else ur.text, total = true)
+                }
+                // Its action is the Assign button at the top, so the sum doesn't offer it twice.
+                AddsUpCard(explanation?.copy(action = null), currency, month, act = {}, learnMore = { guide?.openLearn(it) })
+            }
             if (changes.isNotEmpty()) {
-                SectionTitle(stringResource(R.string.unassigned_recent_changes))
+                // The large heading, as Targets and the folds above have: a call with one argument
+                // would pick HoldingDetails' smaller, indented SectionTitle.
+                SectionTitle(stringResource(R.string.unassigned_recent_changes), subtitle = null)
                 ListCard {
                     val shownChanges = if (allChanges) changes else changes.take(4)
                     shownChanges.forEachIndexed { index, m ->
-                        ListRow(m.text("description").ifBlank { stringResource(R.string.unassigned_change) }, subtitle = shortDay(m.text("at")), divider = index < shownChanges.lastIndex || changes.size > 4 && !allChanges)
+                        // The description has the change's figures in its words: while amounts are hidden, it's named alone.
+                        ListRow(m.text("description").ifBlank { stringResource(R.string.unassigned_change) }
+                            .let { if (AmountPrivacy.hidden && m.text("description").isNotBlank()) stringResource(R.string.privacy_change_hidden) else it }, subtitle = shortDay(m.text("at")), divider = index < shownChanges.lastIndex || changes.size > 4 && !allChanges)
                     }
                     if (changes.size > 4 && !allChanges) ListRow(stringResource(R.string.show_all_count, "${changes.size}"), titleColor = ur.accent, onClick = { allChanges = true })
                 }
@@ -950,7 +1277,7 @@ internal fun UnassignedSheet(budget: JSONObject, summary: JSONObject, month: Str
 }
 
 /** One category's change in a Quick assign preview. */
-private data class QuickRow(val id: String, val name: String, val before: Long, val after: Long, val availableBefore: Long, val availableAfter: Long, val card: Boolean)
+private data class QuickRow(val id: String, val name: String, val before: Long, val after: Long, val availableAfter: Long)
 
 /**
  * A Quick assign option explained with the budget's own numbers before applying it: what it assigns
@@ -958,41 +1285,56 @@ private data class QuickRow(val id: String, val name: String, val before: Long, 
  * over-assign or leave categories overspent.
  */
 @Composable
-internal fun QuickAssignDialog(budget: JSONObject, summary: JSONObject, month: String, vm: BudgetViewModel, mode: String, close: () -> Unit) {
+internal fun QuickAssignDialog(budget: JSONObject, summary: JSONObject, month: String, vm: BudgetViewModel, mode: String, title: Int? = null, close: () -> Unit) {
     val currency = budget.text("currency")
     val toast = LocalToast.current
     val option = quickAssignModes.first { it.id == mode }
     val params = remember(budget, month, mode) { quickAssignParams(budget, month, mode) }
-    // The preview, and the rows it changes, for this month and option: kept, so opening it again shows
-    // it at once; after an edit the last one stands in (and can't be applied) until it's worked out again.
+    // The preview (quick_assign.rs `autoAssignPreview`), and the rows it changes in the budget's
+    // order, for this month and option: kept, so opening it again shows it at once; after an edit the
+    // last one stands in (and can't be applied) until it's worked out again.
     val quick = rememberPage(vm, "quickAssign", month to mode, budget, summary) {
-        val result = vm.await("workflow", params.copyJson().put("previewMonth", month)).getOrThrow()
-        val before = summary.rows("categories").associateBy { it.text("id") }
-        val after = result.optJSONObject("summary")?.rows("categories")?.associateBy { it.text("id") }.orEmpty()
+        val preview = vm.await("autoAssignPreview", quickAssignRead(params)).getOrThrow()
+        val names = budget.rows("categories").associate { it.text("id") to it.text("name") }
         val ranks = orderedGroups(budget).flatMap { it.categories }.mapIndexed { i, c -> c.text("id") to i }.toMap()
-        result.optJSONObject("summary") to budget.rows("categories").mapNotNull { c ->
-            val id = c.text("id")
-            val b = before[id]?.optLong("assigned") ?: 0
-            val a = after[id]?.optLong("assigned") ?: b
-            if (a == b) null else QuickRow(id, c.text("name"), b, a, before[id]?.optLong("available") ?: 0, after[id]?.optLong("available") ?: 0, c.text("paymentAccountId").isNotBlank())
+        preview to preview.rows("changes").map { c ->
+            QuickRow(c.text("id"), names[c.text("id")].orEmpty(), c.optLong("before"), c.optLong("after"), c.optLong("availableAfter"))
         }.sortedBy { ranks[it.id] ?: Int.MAX_VALUE }
     }
     val failed = quick.error
     val after = quick.value?.first
     val visible = remember(budget) { budget.rows("categories").count { !it.optBoolean("hidden") } }
     val list = quick.value?.second
-    val assigns = list?.filter { it.after > it.before }?.sumOf { it.after - it.before } ?: 0
-    val returns = list?.filter { it.after < it.before }?.sumOf { it.before - it.after } ?: 0
+    val assigns = after?.optLong("assigns") ?: 0
+    val returns = after?.optLong("returns") ?: 0
+    // Hidden amounts: the preview is a review of money, so it has its own eye, as the reconciled
+    // review does; its figures show, exactly, until the sheet closes (A6-F76).
+    val reveal = rememberAmountReveal()
+    val amount: (Long) -> String = if (reveal.revealed) { cents -> Money.exact(cents, currency) } else { cents -> money(cents, currency) }
+    val signed: (Long) -> String = if (reveal.revealed) { cents -> Money.exactSigned(cents, currency) } else { cents -> Money.signed(cents, currency) }
+    // Applying waits for the engine, which can refuse it (a preview kept past midnight, a budget changed meanwhile):
+    // said and closed once it's applied, or the dialog stays with why (C-14).
+    var saving by remember { mutableStateOf(false) }
+    var applyError by remember { mutableStateOf<String?>(null) }
+    val shown = rememberShown()
     val apply = {
-        withCurrentBudget(budget, vm) {
-            vm.runCommand("workflow", params)
-            val change = assigns - returns
-            toast(Words[if (change >= 0) R.string.quick_toast_assigned else R.string.quick_toast_removed, Words[option.label], money(kotlin.math.abs(change), currency)], true)
-            close()
+        if (!saving) withCurrentBudget(budget, vm) {
+            val change = after?.optLong("net") ?: 0
+            val said = Words[if (change >= 0) R.string.quick_toast_assigned else R.string.quick_toast_removed, Words[title ?: option.label], money(kotlin.math.abs(change), currency)]
+            saving = true
+            applyError = null
+            val confirmed = params.copyJson()
+            if (mode == "underfunded" && after != null) confirmed.getJSONObject("action").put("expectedUnassignedAfter", after.getLong("unassignedAfter"))
+                .put("expectedFunding", fundingConfirmation(after))
+                .put("expectedChanges", JSONArray(after.rows("changes").map { c -> JSONObject().put("id", c.text("id")).put("before", c.getLong("before")).put("after", c.getLong("after")) }))
+            vm.awaitChange({ saved -> vm.runCommand("workflow", confirmed, onSuccess = saved) }, failed = { saving = false; applyError = it }, shown = shown) {
+                toast(said, true)
+                close()
+            }
         }
     }
     UrSheet(close) {
-        SheetHeader(stringResource(option.label), close, null, null, cancelFirst = true)
+        SheetHeader(stringResource(title ?: option.label), close, null, null, cancelFirst = true)
         // The rows take what's left once the header and the Apply button have their room, so a long
         // preview scrolls rather than squeezing the button.
         LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = screenHeight() * .78f), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1003,21 +1345,23 @@ internal fun QuickAssignDialog(budget: JSONObject, summary: JSONObject, month: S
             // A slow preview says so in a line that's always there; a first one has its rows' room meanwhile.
             item(key = "progress") { PageProgress(quick) }
             failed?.let { item(key = "error") { PageError(it, quick.retry) } }
+            applyError?.let { item(key = "applyError") { FormError(it) } }
             if (list == null && failed == null) item(key = "loading") { DelayedSpinner(Modifier.fillMaxWidth().height(160.dp)) }
             if (list != null && after != null) {
                 item(key = "figures") {
-                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(ur.surface2).padding(14.dp)) {
-                        Figure(if (returns > assigns) stringResource(R.string.quick_returns) else stringResource(R.string.quick_assigns), money(if (returns > assigns) returns - assigns else assigns - returns, currency), Modifier.weight(1f),
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(ur.surface2).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Figure(if (returns > assigns) stringResource(R.string.quick_returns) else stringResource(R.string.quick_assigns), amount(if (returns > assigns) returns - assigns else assigns - returns), Modifier.weight(1f),
                             color = if (returns > assigns) ur.negative else ur.positive)
-                        Figure(stringResource(R.string.category_unassigned), stringResource(R.string.change_from_to, money(summary.optLong("readyToAssign"), currency), money(after.optLong("readyToAssign"), currency)), Modifier.weight(1.6f),
-                            color = if (after.optLong("readyToAssign") < 0) ur.negative else ur.text)
+                        Figure(stringResource(R.string.category_unassigned), stringResource(R.string.change_from_to, amount(after.optLong("unassignedBefore")), amount(after.optLong("unassignedAfter"))), Modifier.weight(1.6f),
+                            color = if (after.optLong("unassignedAfter") < 0) ur.negative else ur.text)
+                        AmountRevealButton(reveal)
                     }
                     Text(stringResource(R.string.quick_categories_change, "${list.size}", "$visible"), Modifier.padding(top = 6.dp), color = ur.muted, style = MaterialTheme.typography.bodySmall)
                 }
-                if (after.optLong("readyToAssign") < 0) item(key = "over") {
-                    Notice(stringResource(R.string.quick_over_assigns, money(after.optLong("readyToAssign"), currency)), tone = "negative", icon = Icons.Outlined.WarningAmber)
+                if (after.optLong("unassignedAfter") < 0) item(key = "over") {
+                    Notice(stringResource(R.string.quick_over_assigns, amount(after.optLong("unassignedAfter"))), tone = "negative", icon = Icons.Outlined.WarningAmber)
                 }
-                val overspentAfter = after.rows("categories").count { it.optLong("available") < 0 }
+                val overspentAfter = after.optInt("overspentAfter")
                 if (overspentAfter > 0) item(key = "overspent") {
                     Notice(countText(R.plurals.quick_categories_stay_overspent, overspentAfter), tone = "attention", icon = Icons.Outlined.Info)
                 }
@@ -1026,8 +1370,8 @@ internal fun QuickAssignDialog(budget: JSONObject, summary: JSONObject, month: S
                     ListCard {
                         list.forEachIndexed { index, row ->
                             val change = row.after - row.before
-                            ListRow(row.name, subtitle = stringResource(R.string.quick_row_detail, money(row.before, currency), money(row.after, currency), money(row.availableAfter, currency)),
-                                value = Money.signed(change, currency), valueColor = if (change > 0) ur.positive else ur.negative,
+                            ListRow(row.name, subtitle = stringResource(R.string.quick_row_detail, amount(row.before), amount(row.after), amount(row.availableAfter)),
+                                value = signed(change), valueColor = if (change > 0) ur.positive else ur.negative,
                                 divider = index < list.lastIndex)
                         }
                     }
@@ -1036,7 +1380,7 @@ internal fun QuickAssignDialog(budget: JSONObject, summary: JSONObject, month: S
         }
         val count = list?.size ?: 0
         PrimaryButton(if (count == 0) stringResource(R.string.quick_nothing_to_apply) else countText(R.plurals.quick_apply_to, count), apply,
-            Modifier.fillMaxWidth().padding(horizontal = Gutter).padding(bottom = 16.dp), enabled = count > 0 && quick.current, color = if (mode in resets) ur.negative else ur.accent)
+            Modifier.fillMaxWidth().padding(horizontal = Gutter).padding(bottom = 16.dp), enabled = count > 0 && quick.current && !saving, color = if (mode in resets) ur.negative else ur.accent)
     }
 }
 
@@ -1051,7 +1395,7 @@ internal fun NewCategoryDialog(budget: JSONObject, vm: BudgetViewModel, presetGr
     // A group named here is a new one, which can't take the hidden categories' heading for its name.
     val reserved = newGroup && reservedGroupName(group)
     retainEditorDraft(vm, "newCategory", budget, JSONObject().put("name", name).put("group", group))
-    FormDialog(stringResource(R.string.category_new), close, confirm = stringResource(R.string.common_add), onConfirm = { vm.saveCategory(name = name.trim(), group = group.trim()); close() }, enabled = name.isNotBlank() && group.isNotBlank() && !reserved) {
+    FormDialog(stringResource(R.string.category_new), close, confirm = stringResource(R.string.common_add), onConfirm = { vm.saveCategory(name = name, group = group); close() }, enabled = name.isNotBlank() && group.isNotBlank() && !reserved) {
         Field(name, { name = it }, stringResource(R.string.category_name))
         if (!newGroup) Choice(stringResource(R.string.group_label), group, existing.map { it to it } + ("__new" to stringResource(R.string.group_new_ellipsis)), { if (it == "__new") { newGroup = true; group = "" } else group = it })
         else Field(group, { group = it }, stringResource(R.string.group_new_name))
@@ -1059,27 +1403,28 @@ internal fun NewCategoryDialog(budget: JSONObject, vm: BudgetViewModel, presetGr
     }
 }
 
-/** A new, empty group: it waits in the group order with an "Add a category" row. */
+/**
+ * A new, empty group: it waits in the group order with an "Add a category" row. The engine's `addGroup`
+ * refuses a blank name, one another group has and the hidden categories' heading, in its own words,
+ * said under the name while the dialog stays open.
+ */
 @Composable
 internal fun NewGroupDialog(budget: JSONObject, vm: BudgetViewModel, close: () -> Unit) {
-    val existing = remember(budget) { groupNames(budget) }
     var name by remember { mutableStateOf("") }
-    val taken = name.trim() in existing
-    // Nor the hidden categories' heading: a group can't have it for its name.
-    val reserved = reservedGroupName(name)
+    var error by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    val shown = rememberShown()
     retainEditorDraft(vm, "newGroup", budget, JSONObject().put("name", name))
     FormDialog(stringResource(R.string.group_new), close, confirm = stringResource(R.string.common_add), onConfirm = {
         withCurrentBudget(budget, vm) {
-            vm.editBudget { b ->
-                val order = b.optJSONArray("groupOrder") ?: JSONArray(existing)
-                b.put("groupOrder", JSONArray((0 until order.length()).map { order.optString(it) } + name.trim()))
-            }
+            saving = true
+            error = null
+            vm.awaitChange({ saved -> vm.runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "addGroup").put("name", name)), onSuccess = saved) },
+                failed = { saving = false; error = it }, shown = shown) { saving = false; close() }
         }
-        close()
-    }, enabled = name.isNotBlank() && !taken && !reserved) {
-        Field(name, { name = it }, stringResource(R.string.group_name))
-        if (taken) FormError(stringResource(R.string.group_name_taken, name.trim()))
-        else if (reserved) FormError(stringResource(R.string.group_name_reserved, name.trim()))
+    }, enabled = name.isNotBlank() && !saving) {
+        Field(name, { name = it; error = null }, stringResource(R.string.group_name))
+        FormError(error)
     }
 }
 
@@ -1088,19 +1433,27 @@ internal fun RenameGroupDialog(group: String, budget: JSONObject, vm: BudgetView
     val toast = LocalToast.current
     val existing = remember(budget) { groupNames(budget) }
     var name by remember { mutableStateOf(group) }
-    // A group can't be renamed to the hidden categories' heading (one that has it already can keep it).
-    val reserved = name.trim() != group && reservedGroupName(name)
+    var error by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    val shown = rememberShown()
     retainEditorDraft(vm, "renameGroup", budget, JSONObject().put("group", group).put("name", name))
+    // The engine's `renameGroup` refuses the hidden categories' heading (one that has it already can keep it): said under the name.
     FormDialog(stringResource(R.string.group_rename), close, onConfirm = {
         withCurrentBudget(budget, vm) {
-            vm.runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "renameGroup").put("from", group).put("to", name.trim())))
-            if (name.trim() in existing) toast(Words[R.string.group_merged, group, name.trim()], true)
+            val to = name.trim()
+            saving = true
+            error = null
+            vm.awaitChange({ saved -> vm.runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "renameGroup").put("from", group).put("to", to)), onSuccess = saved) },
+                failed = { saving = false; error = it }, shown = shown) {
+                saving = false
+                if (to in existing) toast(Words[R.string.group_merged, group, to], true)
+                close()
+            }
         }
-        close()
-    }, enabled = name.isNotBlank() && name != group && !reserved) {
-        Field(name, { name = it }, stringResource(R.string.group_name))
+    }, enabled = name.isNotBlank() && name != group && !saving) {
+        Field(name, { name = it; error = null }, stringResource(R.string.group_name))
         Text(stringResource(R.string.group_rename_merges), color = ur.muted, style = MaterialTheme.typography.bodySmall)
-        if (reserved) FormError(stringResource(R.string.group_name_reserved, name.trim()))
+        FormError(error)
     }
 }
 
@@ -1109,15 +1462,16 @@ internal fun RenameGroupDialog(group: String, budget: JSONObject, vm: BudgetView
 internal fun DeleteGroupDialog(group: String, budget: JSONObject, vm: BudgetViewModel, close: () -> Unit) {
     val toast = LocalToast.current
     val others = remember(budget) { groupNames(budget).filter { it != group } }
-    val count = remember(budget) { budget.rows("categories").count { !it.optBoolean("hidden") && it.text("group") == group } }
+    // Hidden categories count too: they'd be left in a group that no longer shows.
+    val members = remember(budget) { budget.rows("categories").filter { it.text("group") == group } }
+    val count = members.size
+    val hidden = members.count { it.optBoolean("hidden") }
     var target by remember { mutableStateOf(others.firstOrNull().orEmpty()) }
     retainEditorDraft(vm, "deleteGroup", budget, JSONObject().put("group", group).put("target", target))
     FormDialog(stringResource(R.string.delete_named, group), close, confirm = stringResource(R.string.common_delete), onConfirm = {
         withCurrentBudget(budget, vm) {
-            if (count == 0) vm.editBudget { b ->
-                val order = b.optJSONArray("groupOrder") ?: JSONArray()
-                b.put("groupOrder", JSONArray((0 until order.length()).map { order.optString(it) }.filter { it != group }))
-            } else vm.runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "renameGroup").put("from", group).put("to", target)))
+            // The engine's `deleteGroup` moves its categories, hidden ones too, to the group chosen, then drops it from the order.
+            vm.runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "deleteGroup").put("name", group).put("moveTo", target.takeIf { count > 0 })))
             toast(if (count == 0) Words[R.string.deleted_named, group] else Words[R.string.group_deleted_moved, group, target], true)
         }
         close()
@@ -1126,6 +1480,7 @@ internal fun DeleteGroupDialog(group: String, budget: JSONObject, vm: BudgetView
         else {
             Text(countText(R.plurals.group_move_categories_to, count), color = ur.text2)
             Choice(stringResource(R.string.group_label), target, others.map { it to it }, { target = it })
+            if (hidden > 0) Text(countText(R.plurals.group_delete_hidden, hidden), color = ur.muted, style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -1141,8 +1496,102 @@ internal fun BudgetPlanningDialog(budget: JSONObject, month: String, vm: BudgetV
         runCatching { requireCurrentBudget(openedBudget, vm); val expected = if (income.isBlank()) null else amountValue(income).also { require(it >= 0) { Words[R.string.expected_income_not_negative] } }; vm.runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "setBudgetPlanning").put("month", month).put("note", note).put("expectedIncome", expected ?: JSONObject.NULL))); close() }.onFailure { error = it.message }
     }) {
         Field(note, { note = it }, stringResource(R.string.month_note), lines = 5)
-        Field(income, { income = it }, stringResource(R.string.expected_income_field, budget.text("currency")), true)
+        // A saved expected income is the budget's figure: masked until it's shown, while amounts are hidden.
+        PrivateAmountField(income, { income = it }, stringResource(R.string.expected_income_field, budget.text("currency")), ltr = false)
         Text(stringResource(R.string.expected_income_help), style = MaterialTheme.typography.bodySmall, color = ur.muted)
         FormError(error)
+    }
+}
+
+/**
+ * A linked loan goal's target in the category sheet (funding.rs EffectiveTarget): the plan's
+ * amount and, under it, its parts (paid, minimum, extras), which add up to it; then earlier
+ * months' unpaid installments, asked for on top (A6-F74); and what a later month's money holds
+ * for an earlier due date. CategoryRow.tsx / BudgetInspector.tsx on desktop.
+ */
+@Composable
+private fun LinkedTargetRows(e: JSONObject, currency: String, open: () -> Unit) {
+    fun long(key: String) = if (e.isNull(key)) 0L else e.optLong(key)
+    when (e.optString("review")) {
+        "membership" -> { ListRow(stringResource(R.string.target_loan_plan), subtitle = stringResource(R.string.target_loan_membership), onClick = open); return }
+        // No member's plan can be read or laid out (funding.rs Review::Unavailable): the engine asks for nothing,
+        // which isn't a plan of nothing. Said, with the planner a tap away, rather than a plan of 0 (H-11).
+        "unavailable" -> { ListRow(stringResource(R.string.target_loan_plan), subtitle = stringResource(R.string.payoff_unavailable_needs_repair), onClick = open); return }
+    }
+    val parts = EffectiveTargets.planParts(e).map { (key, amount) ->
+        amount to when (key) {
+            "paid" -> R.string.target_loan_paid
+            "required" -> R.string.target_loan_minimum
+            "scheduledExtra" -> R.string.target_loan_scheduled_extra
+            else -> if (e.optBoolean("snoozed")) R.string.target_loan_extra_snoozed else R.string.target_loan_extra
+        }
+    }
+    val earlier = EffectiveTargets.earlier(e)
+    val held = long("heldForEarlier").takeIf { it > 0 && e.optString("heldUntil").isNotEmpty() }
+    ListRow(stringResource(R.string.target_loan_plan), subtitle = held?.let {
+        stringResource(R.string.target_loan_held, money(it, currency), Money.date(e.optString("heldUntil")), money(maxOf(0L, long("free")), currency))
+    }, value = money(long("amount"), currency), onClick = open, divider = parts.isNotEmpty() || earlier > 0)
+    parts.forEachIndexed { i, (amount, label) ->
+        ListRow(stringResource(label), value = money(amount, currency), divider = i < parts.lastIndex || earlier > 0)
+    }
+    if (earlier > 0) ListRow(stringResource(R.string.target_loan_unpaid_earlier), subtitle = stringResource(R.string.target_loan_unpaid_earlier_detail),
+        value = money(earlier, currency), titleColor = ur.warning)
+    if (e.optBoolean("overdue") && long("unmetRequired") > 0)
+        Text(stringResource(R.string.target_loan_past_due), Modifier.padding(horizontal = 16.dp, vertical = 10.dp), color = ur.warning, style = MaterialTheme.typography.bodySmall)
+    // A loan of several whose plan couldn't be read or laid out is left out of these figures (`incomplete`): said (H-11).
+    if (e.optBoolean("incomplete"))
+        Text(stringResource(R.string.payoff_unavailable_incomplete), Modifier.padding(horizontal = 16.dp, vertical = 10.dp), color = ur.warning, style = MaterialTheme.typography.bodySmall)
+}
+
+/** A linked loan goal's "target" page: its target is the plan, edited in the payoff planner. */
+@Composable
+private fun LinkedTargetPage(category: JSONObject, budget: JSONObject, back: () -> Unit, close: () -> Unit) {
+    val actions = LocalLoanActions.current
+    val loans = remember(budget, category) { EffectiveTargets.loanIds(category).mapNotNull { budget.row("accounts", it) } }
+    UrSheet(close) {
+        SheetHeader(stringResource(R.string.target_edit_plan), close, null, null, onBack = back)
+        Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(stringResource(R.string.target_loan_plan_detail), color = ur.muted, style = MaterialTheme.typography.bodyMedium)
+            // Each loan's plan, as its Edit plan row opens it.
+            val edit = actions?.let { it.setup ?: it.plan }
+            if (edit != null && loans.isNotEmpty()) ListCard {
+                loans.forEachIndexed { i, account ->
+                    ListRow(account.text("name"), icon = Icons.Outlined.EventRepeat, onClick = { close(); edit(account) }, divider = i < loans.lastIndex)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * This month's Spending by subcategory in a category's sheet (Request 35, plan section 4.2), from the
+ * engine's breakdown for the budget month across every account, with no report's exclusions. Activity
+ * above stays as the budget counts it; Spending is narrower, and what it leaves out is said. A row
+ * opens the register on that child's lines (the category's own for No subcategory) for the month, the
+ * total on all of them: the register keeps the choice. Nothing per child but its spending.
+ */
+@Composable
+private fun ActivityByChild(vm: BudgetViewModel, budget: JSONObject, total: JSONObject?, id: String, month: String, currency: String,
+                            open: (String) -> Unit) {
+    if (!SubcategoryChoice.has(budget, id)) return
+    val page = rememberPage(vm, "category:spending", listOf(id, month, languageKey()), budget, total) {
+        activitySpending(vm.await("subcategoryBreakdown", activitySpendingRequest(id, month)).getOrThrow())
+    }
+    val spending = page.value
+    Column(Modifier.padding(horizontal = Gutter).padding(top = 12.dp)) {
+        Text(stringResource(R.string.activity_spending_by_subcategory), Modifier.padding(start = 4.dp, bottom = 6.dp), style = MaterialTheme.typography.titleSmall, color = ur.text)
+        when {
+            spending == null -> page.error?.let { PageError(it, page.retry) } ?: DelayedSpinner(Modifier.fillMaxWidth().height(48.dp))
+            else -> ListCard(Modifier.heldBack(page)) {
+                ListRow(stringResource(R.string.report_spending), value = money(spending.total, currency), onClick = { open(SubcategoryChoice.ALL) }, divider = spending.rows.isNotEmpty(), total = true)
+                spending.rows.forEachIndexed { i, row ->
+                    ListRow(row.name, subtitle = if (row.archived) stringResource(R.string.subcategory_archived) else null, value = money(row.amount, currency),
+                        onClick = { open(row.choice) }, divider = i < spending.rows.lastIndex)
+                }
+            }
+        }
+        if (spending != null && page.current && spending.excluded != 0L)
+            stringResource(R.string.activity_spending_excluded, money(spending.excluded, currency)).let { excluded -> Text(excluded, Modifier.padding(start = 4.dp, top = 6.dp).spokenAmounts(excluded),
+                style = MaterialTheme.typography.bodySmall, color = ur.muted) }
     }
 }

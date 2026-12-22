@@ -26,10 +26,13 @@ class SyncV2RuntimeTest {
         val origin = args.getString("syncQaOrigin")
         assumeTrue("Opt-in local Worker test", origin in setOf("http://10.0.2.2:8788", "http://127.0.0.1:8788"))
         val context = instrumentation.targetContext
-        require(context.packageName.endsWith(".nativeapp") && BuildConfig.DEBUG)
+        require(BuildConfig.DEBUG && context.packageName in setOf("app.urbudget.nativeapp", "app.urbudget.syncqa"))
         Os.setenv("URBUDGET_API", origin!!, true)
         NativeServices.initialize(context)
         assertEquals(origin, (NativeServices.call("cloud_status") as JSONObject).getString("site"))
+        /** The open budget renamed, as Settings › Budget saves it: one edit. Its reply has the new token. */
+        fun rename(name: String, token: String) = NativeServices.call("edit_budget", JSONObject().put("expectedToken", token).put("steps", JSONArray()
+            .put(JSONObject().put("method", "workflow").put("params", JSONObject().put("action", JSONObject().put("type", "setBudgetSettings").put("name", name)))))) as JSONObject
         val email = "sync-v2-android-20261028@example.test"
         val login = NativeServices.call("account_start", JSONObject().put("email", email)) as JSONObject
         val code = login.getString("devCode")
@@ -60,8 +63,7 @@ class SyncV2RuntimeTest {
         val smsTransactionId = imported.getJSONArray("transactions").let { it.getJSONObject(it.length() - 1).getString("id") }
         assertEquals(fixture.getJSONArray("transactions").length() + 1, imported.getJSONArray("transactions").length())
         snapshot = NativeServices.call("load_budget") as JSONObject
-        val lockedDraft = snapshot.getJSONObject("budget").put("name", "Locked pending edit ${UUID.randomUUID()}")
-        NativeServices.call("save_budget", JSONObject().put("budget", lockedDraft).put("expectedToken", snapshot.getString("token")))
+        rename("Locked pending edit ${UUID.randomUUID()}", snapshot.getString("token"))
         val lockedDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(45)
         var lockedReport = NativeServices.syncStatus.value?.optJSONObject("sync")?.optJSONObject("last")
         fun lockedAttemptCompleted() = lockedReport?.let { it.optString("state") == "locked" && it.has("changedBudgets") && it.optString("at") != first.optString("at") } == true
@@ -74,13 +76,13 @@ class SyncV2RuntimeTest {
         val lockedEntries = (NativeServices.call("library_snapshot") as JSONObject).getJSONArray("entries")
         assertTrue("Locked worker must not upload pending financial edits", (0 until lockedEntries.length()).map(lockedEntries::getJSONObject).first { it.getString("id") == id }.optBoolean("pending"))
         NativeServices.call("sync_setup", JSONObject().put("passphrase", "synthetic sync v2 qa only"))
-        NativeServices.call("sync_now")
+        val unlocked = NativeServices.call("sync_now") as JSONObject
+        assertEquals("First unlocked delivery failed: $unlocked", "ok", unlocked.getString("state"))
 
         ActivityScenario.launch(MainActivity::class.java).use { activity ->
             instrumentation.waitForIdleSync()
             snapshot = NativeServices.call("load_budget") as JSONObject
-            val changed = snapshot.getJSONObject("budget").put("name", "Android background save ${UUID.randomUUID()}")
-            snapshot = NativeServices.call("save_budget", JSONObject().put("budget", changed).put("expectedToken", snapshot.getString("token"))) as JSONObject
+            snapshot = rename("Android background save ${UUID.randomUUID()}", snapshot.getString("token"))
             activity.moveToState(Lifecycle.State.CREATED)
             // The save/onStop hooks must enqueue this unique request themselves.
             val manager = WorkManager.getInstance(context)
@@ -98,7 +100,10 @@ class SyncV2RuntimeTest {
                 pending = (0 until entries.length()).map(entries::getJSONObject).first { it.getString("id") == id }.optBoolean("pending")
                 if (pending) Thread.sleep(200)
             }
-            assertFalse("Saved work must leave the durable outgoing queue", pending)
+            if (pending) {
+                val last = (NativeServices.call("cloud_status") as JSONObject).optJSONObject("sync")?.optJSONObject("last")
+                throw AssertionError("Outgoing queue did not drain. First delivery $unlocked, latest $last")
+            }
             activity.moveToState(Lifecycle.State.RESUMED)
         }
         val status = NativeServices.call("cloud_status") as JSONObject
@@ -113,9 +118,8 @@ class SyncV2RuntimeTest {
         NativeServices.call("library_trash", JSONObject().put("id", id))
         assertTrue((NativeServices.call("load_budget") as JSONObject).isNull("budget"))
         assertNull(SqliteBudgetStorage(context).read())
-        assertThrows(Exception::class.java) {
-            NativeServices.call("save_budget", JSONObject().put("budget", fixture).put("expectedToken", snapshot.getString("token")))
-        }
+        // With no budget open, an edit is refused.
+        assertThrows(Exception::class.java) { rename("Nowhere", snapshot.getString("token")) }
         NativeServices.call("sync_now")
         NativeServices.call("library_restore", JSONObject().put("id", id))
         NativeServices.call("sync_now")

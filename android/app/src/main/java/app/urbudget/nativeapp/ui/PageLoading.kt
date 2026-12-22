@@ -44,8 +44,10 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import app.urbudget.nativeapp.AmountPrivacy
 import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.BuildConfig
+import app.urbudget.nativeapp.EngineCodes
 import app.urbudget.nativeapp.R
 import app.urbudget.nativeapp.Words
 import androidx.compose.foundation.layout.Arrangement
@@ -139,13 +141,20 @@ internal fun <T> rememberPage(vm: BudgetViewModel, name: String, scope: Any?, va
  * forgets every page's content when either changes, and this keeps a page that stays open across that
  * (Account & sync, the library) from showing what it has on screen for the budget as it was.
  */
-private data class BudgetScope(val budget: String?, val replaced: Int, val scope: Any?)
+private data class BudgetScope(val budget: String?, val replaced: Int, val scope: Any?, val hidden: Boolean = AmountPrivacy.hidden)
 
+/**
+ * With hidden amounts (AmountPrivacy) in it too: content worked out with the other setting is never
+ * shown, not even held while this one's is worked out. Read while composing, a page follows it.
+ */
 internal fun BudgetViewModel.pageScope(scope: Any?): Any = BudgetScope(state.value.budgetIdentity, replacements, scope)
 
 /** Works [name]'s content for [scope] out ahead (PageWarmer), in the scope and keys a page of this budget would ask for it. */
 internal fun BudgetViewModel.warm(name: String, scope: Any?, keys: List<Any?>, lane: String = name, scopes: Int = 4, load: suspend () -> Any?) =
-    warmer.warm(name, pageScope(scope), keys.map(::pageKey), lane, scopes, load)
+    pageScope(scope).let { scoped ->
+        // Worked out with the setting it's kept under, or not kept (AmountPrivacy).
+        warmer.warm(name, scoped, keys.map(::pageKey), lane, scopes) { load().also { check((scoped as BudgetScope).hidden == AmountPrivacy.hidden) } }
+    }
 
 @Composable
 private fun <T> rememberScoped(vm: BudgetViewModel, name: String, scope: Any, wanted: List<Any?>, scopes: Int,
@@ -154,7 +163,7 @@ private fun <T> rememberScoped(vm: BudgetViewModel, name: String, scope: Any, wa
     val slot = remember(name) {
         // A step never leaves one budget's content on screen for another's, nor content from before the budget was replaced whole.
         PageSlot(vm.pages, name, scopes, steps?.let { same -> { from, to ->
-            from is BudgetScope && to is BudgetScope && from.budget == to.budget && from.replaced == to.replaced && same(from.scope, to.scope) } })
+            from is BudgetScope && to is BudgetScope && from.budget == to.budget && from.replaced == to.replaced && from.hidden == to.hidden && same(from.scope, to.scope) } })
     }
     // The slot is plain Kotlin (PageSlot, tested on its own); this count draws the page again when it changes.
     var changes by remember(name) { mutableIntStateOf(0) }
@@ -178,7 +187,8 @@ private fun <T> rememberScoped(vm: BudgetViewModel, name: String, scope: Any, wa
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (failed: Exception) {
-            slot.failed(scope, wanted, failed.message ?: Words[R.string.common_try_again])
+            // What the page says, wherever it shows it (PageError, a line of its own): never a refusal's engine code.
+            slot.failed(scope, wanted, failed.message?.let(EngineCodes::readable) ?: Words[R.string.common_try_again])
         } finally {
             vm.warmer.front(false)
             changes++

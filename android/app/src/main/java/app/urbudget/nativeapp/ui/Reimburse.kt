@@ -6,7 +6,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -39,20 +38,22 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.urbudget.nativeapp.AccountTypes
 import app.urbudget.nativeapp.BudgetViewModel
+import app.urbudget.nativeapp.EngineCodes
 import app.urbudget.nativeapp.Money
 import app.urbudget.nativeapp.PayeeInfo
 import app.urbudget.nativeapp.R
 import app.urbudget.nativeapp.Reimbursements
+import app.urbudget.nativeapp.RegisterIndex
 import app.urbudget.nativeapp.Uncategorized
 import app.urbudget.nativeapp.Words
-import app.urbudget.nativeapp.payeeIndex
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import app.urbudget.nativeapp.payees
+import app.urbudget.nativeapp.payeesRead
+import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
 import java.util.UUID
@@ -60,21 +61,36 @@ import java.util.UUID
 /** Money coming back for something paid. */
 internal val ReimburseIcon: ImageVector get() = Icons.Outlined.CurrencyExchange
 
-/** What has come back for each expense in [budget], worked out once for the snapshot, whichever asks first. */
-internal fun reimbursementsOf(vm: BudgetViewModel, budget: JSONObject): Reimbursements =
-    vm.pages.derived("reimbursements", budget) { Reimbursements.of(budget) }
+/**
+ * The register's money-back marks for [budget] (the engine's `reimbursements`), read once for the
+ * snapshot. A read that fails marks nothing, and is tried again the next time.
+ */
+internal suspend fun reimbursementsOf(vm: BudgetViewModel, budget: JSONObject): Reimbursements {
+    (vm.pages["reimbursements", budget]?.value as? Reimbursements)?.let { return it }
+    val read = vm.await("reimbursements", JSONObject()).getOrNull() ?: return Reimbursements.None
+    return vm.pages.derived("reimbursements", budget) { Reimbursements.of(budget, read) }
+}
 
 /**
- * [reimbursementsOf] for a screen: at once when the register has worked it out for this snapshot,
- * otherwise on a worker (null until then, and the last snapshot's while the next is worked out).
+ * The register's Needs-a-category marks for [budget]: the engine's set with no day limit, read once
+ * for the snapshot. A read that fails marks nothing, and is tried again the next time.
+ */
+internal suspend fun needsCategoryLinesOf(vm: BudgetViewModel, budget: JSONObject): Uncategorized.Counts? {
+    (vm.pages["needsCategoryLines", budget]?.value as? Uncategorized.Counts)?.let { return it }
+    val read = vm.await("needsCategory", JSONObject().put("asOfDate", RegisterIndex.NEEDS_ALL_DAYS)).getOrNull() ?: return null
+    return vm.pages.derived("needsCategoryLines", budget) { Uncategorized.Counts.of(read) }
+}
+
+/**
+ * The engine's money-back figures for the transaction [id] in [budget], for its form: its own when
+ * it can be paid back, though nothing has come back yet, and what it pays back. Null until read, and
+ * the last snapshot's while the next is read.
  */
 @Composable
-internal fun rememberReimbursements(vm: BudgetViewModel, budget: JSONObject): Reimbursements? {
-    fun kept() = vm.pages["reimbursements", budget]?.value as? Reimbursements
-    return produceState(remember { kept() }, budget) {
-        value = kept() ?: withContext(Dispatchers.Default) { reimbursementsOf(vm, budget) }
+internal fun rememberReimbursements(vm: BudgetViewModel, budget: JSONObject, id: String): Reimbursements? =
+    rememberPage(vm, "reimbursements:of", id, budget) {
+        Reimbursements.of(budget, vm.await("reimbursements", JSONObject().put("ids", JSONArray().put(id))).getOrThrow())
     }.value
-}
 
 /**
  * Recording money that came back for an expense (reimburse.rs): all that's left of it or a part, as
@@ -90,7 +106,9 @@ internal fun ReimburseSheet(expenseId: String, budget: JSONObject, summary: JSON
     val today = remember { LocalDate.now().toString() }
     val expense = remember(budget, expenseId) { Reimbursements.find(budget, expenseId) }
     val accountNames = remember(budget) { budget.rows("accounts").associate { it.text("id") to it.text("name") } }
-    val openBudgetAccount = { account: JSONObject -> !account.optBoolean("archived") && AccountTypes.onBudget(account) }
+    // Where a new deposit can go: the open budget accounts (the engine's purchaseEligible).
+    val accountsView = rememberAccountView(vm, budget)
+    val openBudgetAccount = { account: JSONObject -> accountsView?.get(account.text("id"))?.purchaseEligible == true }
     val depositId = remember { UUID.randomUUID().toString() }
     val startCleared = LocalPreferences.current.newCleared
     var details by remember { mutableStateOf<JSONObject?>(null) }
@@ -109,9 +127,14 @@ internal fun ReimburseSheet(expenseId: String, budget: JSONObject, summary: JSON
     var dating by remember { mutableStateOf(false) }
     var pickingPayee by remember { mutableStateOf(false) }
     // The budget's payees, most used first, for From.
-    val payees by produceState(emptyList<PayeeInfo>(), budget) { value = withContext(Dispatchers.Default) { payeeIndex(budget) } }
+    val payees by produceState(emptyList<PayeeInfo>(), budget) { value = runCatching { payees(vm.read("payees", payeesRead()), budget).list }.getOrDefault(emptyList()) }
     var saving by remember { mutableStateOf(false) }
+    // While it's open, why a command wasn't saved is said over the form alone, not by the app-wide error too.
+    val onScreen = rememberShown()
     var confirming by remember(budget) { mutableStateOf<JSONObject?>(null) }
+    // Money back that fits the deposit only with less detail: the engine's preview of it, shown for
+    // the person to confirm (reimburse.rs, brief 03b). Any change to what's recorded asks again.
+    var reduced by remember { mutableStateOf<JSONObject?>(null) }
     // Read when it opens, and again whenever the budget changes (one unlinked here, a sync), the last
     // reading staying in view meanwhile. A reading a newer budget overtook is read again, not said.
     DisposableEffect(budget, expenseId) {
@@ -120,8 +143,8 @@ internal fun ReimburseSheet(expenseId: String, budget: JSONObject, summary: JSON
         }) { reply ->
             val candidates = reply.rows("candidates")
             if (details == null) {
-                // The purchase account if still open. A matching deposit is only a suggestion.
-                account = reply.text("accountId").takeIf { id -> budget.rows("accounts").any { it.text("id") == id && openBudgetAccount(it) } }.orEmpty()
+                // The purchase account, offered while it takes deposits (checked where it's shown and saved). A matching deposit is only a suggestion.
+                account = reply.text("accountId")
                 candidate = candidates.firstOrNull()?.takeIf { it.optBoolean("exact") }?.text("transactionId")
             } else if (candidates.none { it.text("transactionId") == candidate })
                 candidate = candidates.firstOrNull()?.takeIf { it.optBoolean("exact") }?.text("transactionId")
@@ -130,6 +153,8 @@ internal fun ReimburseSheet(expenseId: String, budget: JSONObject, summary: JSON
         onDispose { job.cancel() }
     }
     val read = details
+    // The account a new deposit goes into, while it takes deposits.
+    val depositAccount = budget.row("accounts", account)?.takeIf(openBudgetAccount)
     val remaining = read?.optLong("remaining") ?: 0L
     val candidates = remember(read) { read?.rows("candidates").orEmpty() }
     val using = if (source == "existing" && candidates.isNotEmpty()) "existing" else "new"
@@ -140,7 +165,7 @@ internal fun ReimburseSheet(expenseId: String, budget: JSONObject, summary: JSON
     val valid = read != null && remaining > 0 && typed in 1..remaining && (howMuch == "full" || pad.cents != null) && when (using) {
         "existing" -> chosen != null
         // Money that came back has come: a day ahead would make it a scheduled transaction.
-        else -> budget.row("accounts", account)?.let(openBudgetAccount) == true && runCatching { LocalDate.parse(date) }.isSuccess && date <= today
+        else -> depositAccount != null && runCatching { LocalDate.parse(date) }.isSuccess && date <= today
     }
     retainEditorDraft(vm, "reimburse", openedBudget, JSONObject().put("expenseId", expenseId).put("depositId", depositId).put("howMuch", howMuch).put("expression", pad.text)
         .put("source", using).put("account", account).put("date", date).put("from", from).put("memo", memo).put("candidate", candidate ?: ""))
@@ -149,9 +174,10 @@ internal fun ReimburseSheet(expenseId: String, budget: JSONObject, summary: JSON
     fun command(method: String, params: JSONObject, done: () -> Unit) {
         error = null
         val failures = vm.operationFailureEpoch
-        vm.runCommand(method, params, onSuccess = done)
-        vm.afterPending { if (vm.operationFailureEpoch != failures) { saving = false; error = vm.state.value.error ?: Words[R.string.model_action_not_saved] } }
+        vm.showingOwnFailure(onScreen) { vm.runCommand(method, params, onSuccess = done) }
+        vm.afterPending { if (vm.operationFailureEpoch != failures) { saving = false; error = vm.operationFailureMessage ?: Words[R.string.model_action_not_saved] } }
     }
+    LaunchedEffect(using, candidate, account, date, amount) { reduced = null }
     val record = record@{
         if (!valid || saving) return@record
         val params = JSONObject().put("expenseId", expenseId).put("amount", amount)
@@ -159,10 +185,25 @@ internal fun ReimburseSheet(expenseId: String, budget: JSONObject, summary: JSON
         else params.put("deposit", JSONObject().put("id", depositId).put("accountId", account).put("date", date).put("payee", from.trim()).put("memo", memo.trim())
             // As a new transaction starts in the form: cleared as Settings says.
             .put("status", if (startCleared) "cleared" else "uncleared"))
+        val asking = JSONObject(params.toString())
+        reduced?.text("previewKey")?.ifBlank { null }?.let { params.put("confirmedPreviewKey", it) }
         val payee = expense?.text("payee").orEmpty()
         val said = if (payee.isBlank()) Words[R.string.reimburse_recorded, money(amount, currency)] else Words[R.string.reimburse_recorded_for, money(amount, currency), payee]
         saving = true
-        command("reimburse", params) { close(); toast(said, true) }
+        error = null
+        val failures = vm.operationFailureEpoch
+        // Every refusal is answered here: said over the form, or read afresh and asked again.
+        vm.showingOwnFailure(onScreen) { vm.runCommand("reimburse", params, onSuccess = { close(); toast(said, true) }) }
+        vm.afterPending {
+            if (vm.operationFailureEpoch == failures) return@afterPending
+            saving = false
+            val code = vm.operationFailureCode
+            if (code == null) { error = vm.operationFailureMessage ?: Words[R.string.model_action_not_saved]; return@afterPending }
+            // Nothing was written: read afresh what would be, and ask again. Never sent again by itself.
+            reduced = null
+            if (code == EngineCodes.STALE) error = Words[R.string.reimburse_stale]
+            vm.query("reimbursementPreview", asking, onError = { error = it }) { fresh -> if (fresh.optBoolean("reducedDetail")) reduced = fresh }
+        }
     }
     fun reverse(line: JSONObject, delete: Boolean) {
         if (saving) return
@@ -180,7 +221,8 @@ internal fun ReimburseSheet(expenseId: String, budget: JSONObject, summary: JSON
     UrSheet(close) {
         // Paid back in full there's nothing to record: Done closes it.
         if (read != null && remaining == 0L) SheetHeader(stringResource(R.string.reimburse_action), close, null, null)
-        else SheetHeader(stringResource(R.string.reimburse_action), close, stringResource(R.string.reimburse_record), { record() }, enabled = valid && !saving)
+        else SheetHeader(stringResource(R.string.reimburse_action), close,
+            stringResource(if (reduced == null) R.string.reimburse_record else R.string.reimburse_confirm_record), { record() }, enabled = valid && !saving)
         Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = Gutter).padding(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (expense != null) ExpenseCard(expense, budget, accountNames, currency)
@@ -198,8 +240,8 @@ internal fun ReimburseSheet(expenseId: String, budget: JSONObject, summary: JSON
                             Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(ur.text.copy(alpha = .08f))) {
                                 Box(Modifier.fillMaxHeight().fillMaxWidth(reach).clip(RoundedCornerShape(2.dp)).background(ur.positive))
                             }
-                            Text(stringResource(R.string.reimburse_progress, money(read.optLong("reimbursed"), currency), money(spent, currency)),
-                                style = MaterialTheme.typography.bodyMedium, color = ur.text)
+                            val progress = stringResource(R.string.reimburse_progress, money(read.optLong("reimbursed"), currency), money(spent, currency))
+                            Text(progress, Modifier.spokenAmounts(progress), style = MaterialTheme.typography.bodyMedium, color = ur.text)
                         }
                         Hairline()
                         back.forEachIndexed { index, line ->
@@ -207,7 +249,8 @@ internal fun ReimburseSheet(expenseId: String, budget: JSONObject, summary: JSON
                             ListRow(line.text("payee").ifBlank { name }, Modifier.testTag("reimbursement:${line.text("transactionId")}"),
                                 subtitle = Money.joined(listOf(Money.date(line.text("date")), name).filter { it.isNotBlank() }),
                                 value = Money.signed(line.optLong("amount"), currency), valueColor = ur.positive, chevron = false, divider = index < back.lastIndex,
-                                trailing = {
+                                // At the largest text the amount and its action go under the payee and date, which stay whole.
+                                stackable = true, trailing = {
                                     val action = line.text("reversal")
                                     if (action == "delete" || action == "choose") {
                                         SmallAction(stringResource(if (action == "delete") R.string.common_delete else R.string.common_undo),
@@ -219,19 +262,6 @@ internal fun ReimburseSheet(expenseId: String, budget: JSONObject, summary: JSON
                 }
                 if (remaining == 0L) Notice(stringResource(R.string.reimburse_in_full), tone = "positive", icon = Icons.Outlined.CheckCircle)
                 else {
-                    if (candidates.isNotEmpty()) {
-                        SheetSection(stringResource(R.string.reimburse_money_in))
-                        Segmented(listOf("new" to stringResource(R.string.reimburse_new_deposit), "existing" to stringResource(R.string.reimburse_already_recorded)),
-                            using, { source = it; keypad = false })
-                    }
-                    if (using == "new") {
-                        val chosenAccount = budget.row("accounts", account)?.takeIf(openBudgetAccount)
-                        ListCard(Modifier.border(1.dp, ur.accent.copy(alpha = .45f), RoundedCornerShape(18.dp)), fill = ur.accentSoft) {
-                            FormRow(chosenAccount?.let(::accountIcon) ?: Icons.Outlined.AccountBalance, stringResource(R.string.bank_into_account),
-                                chosenAccount?.text("name"), stringResource(R.string.account_choose), Modifier.testTag("reimburse-account"),
-                                attention = chosenAccount == null) { keypad = false; picking = true }
-                        }
-                    }
                     SheetSection(stringResource(R.string.reimburse_how_much))
                     Segmented(listOf("full" to stringResource(R.string.reimburse_full), "partial" to stringResource(R.string.reimburse_partial)), howMuch, {
                         howMuch = it; keypad = it == "partial"; pad.fresh = true
@@ -239,7 +269,7 @@ internal fun ReimburseSheet(expenseId: String, budget: JSONObject, summary: JSON
                     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(if (keypad) ur.accentSoft else ur.surface2)
                         .then(if (howMuch == "partial") Modifier.clickable(onClickLabel = stringResource(R.string.amount_edit)) { keypad = true; pad.fresh = true } else Modifier)
                         .padding(vertical = 14.dp).testTag("reimburse-amount"), horizontalAlignment = Alignment.CenterHorizontally) {
-                        if (howMuch == "full") Text(Money.signed(remaining, currency), color = ur.positive, fontSize = 40.sp, fontWeight = FontWeight.ExtraBold, style = Tabular, maxLines = 1)
+                        if (howMuch == "full") Money.signed(remaining, currency).let { Text(it, Modifier.spokenAmounts(it), color = ur.positive, fontSize = 40.sp, fontWeight = FontWeight.ExtraBold, style = Tabular, maxLines = 1) }
                         else {
                             PadAmount(pad, currency, color = ur.positive, sign = "+")
                             Text(if (keypad) stringResource(R.string.amount_type) else stringResource(R.string.amount_tap_to_change), color = ur.muted, style = MaterialTheme.typography.bodySmall)
@@ -247,10 +277,17 @@ internal fun ReimburseSheet(expenseId: String, budget: JSONObject, summary: JSON
                     }
                     if (howMuch == "partial") when {
                         pad.cents == null -> Unit
-                        typed > remaining -> Text(stringResource(R.string.reimburse_too_much, money(remaining, currency)), Modifier.padding(horizontal = 4.dp),
-                            color = ur.negative, style = MaterialTheme.typography.bodySmall)
-                        typed in 1 until remaining -> Text(stringResource(R.string.reimburse_left_after, money(remaining - typed, currency)), Modifier.padding(horizontal = 4.dp),
-                            color = ur.muted, style = MaterialTheme.typography.bodySmall)
+                        typed > remaining -> stringResource(R.string.reimburse_too_much, money(remaining, currency)).let {
+                            Text(it, Modifier.padding(horizontal = 4.dp).spokenAmounts(it), color = ur.negative, style = MaterialTheme.typography.bodySmall)
+                        }
+                        typed in 1 until remaining -> stringResource(R.string.reimburse_left_after, money(remaining - typed, currency)).let {
+                            Text(it, Modifier.padding(horizontal = 4.dp).spokenAmounts(it), color = ur.muted, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    if (candidates.isNotEmpty()) {
+                        SheetSection(stringResource(R.string.reimburse_money_in))
+                        Segmented(listOf("new" to stringResource(R.string.reimburse_new_deposit), "existing" to stringResource(R.string.reimburse_already_recorded)),
+                            using, { source = it; keypad = false })
                     }
                     if (using == "new") {
                         // Money in recorded already that's exactly what's left: offered, rather than a second deposit for it.
@@ -261,7 +298,11 @@ internal fun ReimburseSheet(expenseId: String, budget: JSONObject, summary: JSON
                                 else stringResource(R.string.reimburse_match_hint, figure, match.text("payee"), day), tone = "info",
                                 action = stringResource(R.string.reimburse_use_it), onAction = { source = "existing"; candidate = match.text("transactionId"); keypad = false })
                         }
+                        // The account it goes into is a row like the others, as on the transaction form and Pay card.
                         ListCard {
+                            FormRow(depositAccount?.let(::accountIcon) ?: Icons.Outlined.AccountBalance, stringResource(R.string.bank_into_account),
+                                depositAccount?.text("name"), stringResource(R.string.account_choose), Modifier.testTag("reimburse-account"),
+                                divider = true, attention = depositAccount == null) { keypad = false; picking = true }
                             FormRow(Icons.Outlined.CalendarToday, stringResource(R.string.common_date),
                                 if (date == today) stringResource(R.string.date_today_suffix, Money.date(date)) else Money.date(date), "", divider = true) { keypad = false; dating = true }
                             // Who paid it back is a payee, picked or added as on the transaction form.
@@ -282,6 +323,7 @@ internal fun ReimburseSheet(expenseId: String, budget: JSONObject, summary: JSON
                             Notice(stringResource(R.string.reimburse_deposit_covers, money(chosen.optLong("free"), currency)), tone = "info")
                     }
                     Text(helpLine(expense, budget), Modifier.padding(horizontal = 4.dp), color = ur.muted, style = MaterialTheme.typography.bodySmall)
+                    reduced?.let { preview -> ReducedDetail(preview, budget, currency) }
                 }
                 FormError(error)
             }
@@ -293,8 +335,8 @@ internal fun ReimburseSheet(expenseId: String, budget: JSONObject, summary: JSON
     confirming?.let { line ->
         AlertDialog(onDismissRequest = { confirming = null }, containerColor = ur.surface,
             title = { Text(stringResource(R.string.transaction_delete_title)) },
-            text = { Text(Money.joined(listOf(line.text("payee"), accountNames[line.text("accountId")].orEmpty(),
-                Money.date(line.text("date")), Money.signed(line.optLong("amount"), currency)).filter { it.isNotBlank() })) },
+            text = { Money.joined(listOf(line.text("payee"), accountNames[line.text("accountId")].orEmpty(),
+                Money.date(line.text("date")), Money.signed(line.optLong("amount"), currency)).filter { it.isNotBlank() }).let { Text(it, Modifier.spokenAmounts(it)) } },
             confirmButton = { TextButton({ reverse(line, true) }, Modifier.testTag("reimburse-delete")) {
                 Text(stringResource(R.string.transaction_delete), color = ur.negative)
             } },
@@ -307,7 +349,30 @@ internal fun ReimburseSheet(expenseId: String, budget: JSONObject, summary: JSON
     }
     if (dating) DatePickerSheet(date, { date = it; dating = false }, latest = today) { dating = false }
     if (pickingPayee) PayeePickerSheet(budget, payees, account, from, "", onPayee = { from = it; pickingPayee = false }, onTransfer = {}, offersTransfers = false) { pickingPayee = false }
-    if (picking) AccountPickerSheet(budget, summary, account, { account = it; picking = false }, offered = openBudgetAccount) { picking = false }
+    if (picking) AccountPickerSheet(budget, summary, depositAccount?.text("id").orEmpty(), { account = it; picking = false }, offered = openBudgetAccount) { picking = false }
+}
+
+/**
+ * Why the detail is reduced: a deposit takes at most [Reimbursements.MAX_LINES] lines, as iPhone and
+ * the desktop say. Not the preview's `lineCount`, which is the lines the deposit has after this.
+ */
+internal fun reducedDetailNotice(): String =
+    Words[R.string.reimburse_reduced_detail, "%,d".format(java.util.Locale.ROOT, Reimbursements.MAX_LINES)]
+
+/** The shares the engine would write with less detail, one line per category, for the person to confirm. */
+@Composable
+private fun ReducedDetail(preview: JSONObject, budget: JSONObject, currency: String) {
+    val names = remember(budget) { budget.rows("categories").associate { it.text("id") to it.text("name") } }
+    val shares = preview.rows("allocations")
+    Column(Modifier.testTag("reimburse-reduced"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Notice(reducedDetailNotice(), tone = "attention")
+        ListCard {
+            shares.forEachIndexed { index, share ->
+                ListRow(names[share.text("categoryId")] ?: stringResource(R.string.category_unassigned), value = money(share.optLong("amount"), currency),
+                    chevron = false, divider = index < shares.lastIndex)
+            }
+        }
+    }
 }
 
 /** A heading over a part of the sheet. */
@@ -324,29 +389,47 @@ private fun ExpenseCard(expense: JSONObject, budget: JSONObject, accountNames: M
     val uncategorized = stringResource(R.string.category_uncategorized)
     val split = stringResource(R.string.category_split)
     val category = remember(budget, expense, unassigned) {
-        val line = lines.singleOrNull()
+        // A split whose lines all share one category (two of its subcategories, say) is named by it, as
+        // on the iPhone and the desktop; "Split" is for lines in different categories.
+        val line = lines.singleOrNull() ?: lines.firstOrNull()?.takeIf { first ->
+            first.text("categoryId").isNotBlank() && lines.all { it.text("categoryId") == first.text("categoryId") }
+        }
         when {
-            lines.size > 1 -> split
+            lines.size > 1 && line == null -> split
             line == null -> null
             line.text("categoryId").isNotBlank() -> budget.row("categories", line.text("categoryId"))?.text("name") ?: Words[R.string.category_fallback]
             Uncategorized(budget).unassigned(expense, line) -> unassigned
             else -> uncategorized
         }
     }
+    // The payee and its date and account keep every word beside the amount, or the amount goes under
+    // them (at 2.0 text the detail read "12/14/2026 · Rewar…" beside -$96.00).
+    val measurer = rememberTextMeasurer()
+    val payeeStyle = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold)
+    val detailStyle = MaterialTheme.typography.bodySmall
+    val payee = Money.own(expense.text("payee").ifBlank { stringResource(R.string.payee_none) })
+    val detail = Money.joined(listOf(Money.date(expense.text("date")), accountNames[expense.text("accountId")].orEmpty()).filter { it.isNotBlank() })
+    val amount = Money.signed(expense.optLong("amount"), currency)
     ListCard(Modifier.testTag("reimburse-expense")) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text(Money.own(expense.text("payee").ifBlank { stringResource(R.string.payee_none) }), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold,
-                    color = ur.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(Money.joined(listOf(Money.date(expense.text("date")), accountNames[expense.text("accountId")].orEmpty()).filter { it.isNotBlank() }),
-                    style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        BesideOrUnder(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), fits = { room ->
+            measurer.keepsWords(payee, payeeStyle, room, ExpensePayeeLines) && measurer.keepsWords(detail, detailStyle, room, ExpenseDetailLines)
+        }, start = {
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(payee, style = payeeStyle, color = ur.text, maxLines = ExpensePayeeLines, overflow = TextOverflow.Ellipsis)
+                // Under the amount's line it has the card's width, and wraps between words if it must.
+                Text(detail, style = detailStyle, color = ur.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 category?.let { TagChip(it) }
             }
-            Text(Money.signed(expense.optLong("amount"), currency), Modifier.padding(start = 10.dp), style = MaterialTheme.typography.bodyLarge.merge(Tabular),
+        }) {
+            Text(amount, Modifier.spokenAmounts(amount), style = MaterialTheme.typography.bodyLarge.merge(Tabular),
                 fontWeight = FontWeight.SemiBold, color = ur.text, maxLines = 1)
         }
     }
 }
+
+/** The lines the expense's payee may take beside its amount, and its date and account: past them, the amount goes under. */
+internal const val ExpensePayeeLines = 2
+internal const val ExpenseDetailLines = 1
 
 /** Where the money back goes: the expense's one category, or the categories it was spent from. */
 @Composable
@@ -372,12 +455,13 @@ private fun CandidateRow(deposit: JSONObject, selected: Boolean, accountNames: M
             Column(Modifier.weight(1f).padding(start = 4.dp)) {
                 Text(Money.own(deposit.text("payee").ifBlank { stringResource(R.string.payee_none) }), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium,
                     color = ur.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(Money.joined(listOfNotNull(Money.date(deposit.text("date")), accountNames[deposit.text("accountId")]?.takeIf { it.isNotBlank() },
-                    if (free != whole) stringResource(R.string.reimburse_free_left, money(free, currency)) else null)),
-                    style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                val detail = Money.joined(listOfNotNull(Money.date(deposit.text("date")), accountNames[deposit.text("accountId")]?.takeIf { it.isNotBlank() },
+                    if (free != whole) stringResource(R.string.reimburse_free_left, money(free, currency)) else null))
+                Text(detail, Modifier.spokenAmounts(detail), style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             if (deposit.optBoolean("exact")) TagChip(stringResource(R.string.reimburse_match), Modifier.padding(start = 8.dp), fill = ur.positiveSoft, color = ur.positive)
-            Text(Money.signed(whole, currency), Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold,
+            val amount = Money.signed(whole, currency)
+            Text(amount, Modifier.padding(start = 8.dp).spokenAmounts(amount), style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold,
                 color = ur.positive, maxLines = 1)
         }
         if (divider) Hairline(start = 52.dp)

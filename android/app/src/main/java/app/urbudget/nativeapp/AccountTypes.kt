@@ -1,5 +1,6 @@
 package app.urbudget.nativeapp
 
+import app.urbudget.nativeapp.ui.await
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import org.json.JSONArray
@@ -7,137 +8,87 @@ import org.json.JSONObject
 
 private fun JSONObject.str(key: String) = if (isNull(key)) "" else optString(key)
 
-/**
- * Account types as the desktop reads them (desktop/src/accounts.ts): the type chosen, else the
- * type a YNAB import gave the account, else a guess from its kind, tracking accounts by the sign
- * of their balance. The type sets the kind; a kind is never changed by reading a type.
- */
+/** What an account's own record says, where nothing else needs working out. */
 internal object AccountTypes {
-    private val known = setOf("checking", "savings", "cash", "investment", "retirement", "property", "vehicle", "receivable", "otherAsset",
-        "creditCard", "lineOfCredit", "mortgage", "autoLoan", "studentLoan", "personalLoan", "medicalDebt", "otherDebt")
-    private val liabilities = setOf("creditCard", "lineOfCredit", "mortgage", "autoLoan", "studentLoan", "personalLoan", "medicalDebt", "otherDebt")
-
-    fun kindFor(type: String) = when (type) {
-        "checking", "savings", "cash" -> "cash"
-        "creditCard", "lineOfCredit" -> "credit"
-        else -> "tracking"
-    }
-
-    fun isLiability(type: String) = type in liabilities
-
-    /** Debts tracked outside the budget (mortgages, loans): the types with loan details and a payoff planner. */
-    fun isLoanType(type: String) = isLiability(type) && kindFor(type) == "tracking"
-
-    /** The account's type, as accounts.ts's accountType reads it. */
-    fun infer(account: JSONObject, balance: Long = account.optLong("openingBalance")): String {
-        val chosen = account.str("accountType")
-        if (chosen in known) return chosen
-        val imported = account.optJSONObject("source")?.opt("type") as? String ?: ""
-        if (imported == "otherLiability") return "otherDebt"
-        if (imported in known) return imported
-        return when (account.str("kind")) {
-            "credit" -> "creditCard"
-            "cash" -> "checking"
-            else -> if (balance < 0) "otherDebt" else "otherAsset"
-        }
-    }
-
-    /**
-     * The type an account form starts with. An imported description can differ from the stored
-     * accounting kind (a tracked card); editing the account must not move its history into or out
-     * of the budget, so a type of another kind falls back to the guess from the kind alone.
-     */
-    fun forEditing(account: JSONObject, balance: Long): String {
-        val selected = infer(account, balance)
-        if (kindFor(selected) == account.str("kind")) return selected
-        return infer(JSONObject().put("kind", account.str("kind")).put("openingBalance", account.optLong("openingBalance")), balance)
-    }
-
     /** Tracking accounts can opt out of net worth; nothing else does. */
     fun inNetWorth(account: JSONObject) = account.opt("netWorth") != false
+}
 
-    /** Whether the account's money is in the budget. */
-    fun onBudget(account: JSONObject) = account.str("kind") != "tracking" && account.opt("onBudget") != false
+/** One of the 17 account types (accounts.rs `TYPES`): the kind it makes an account, whether it's money owed, and whether it can have loan details. */
+internal data class AccountType(val type: String, val kind: String, val liability: Boolean, val loan: Boolean)
 
-    /** A tracking debt, or any account with loan details saved (Planning.tsx's hasLoan). */
-    fun hasLoan(account: JSONObject, balance: Long, loanAccounts: Set<String>) =
-        account.str("id") in loanAccounts || account.str("kind") == "tracking" && isLoanType(infer(account, balance))
+/** One account as the engine reads it for every app (accounts.rs `AccountView`). */
+internal data class AccountFacts(
+    val id: String, val type: String, val kind: String, val section: String, val archived: Boolean,
+    val onBudget: Boolean, val inNetWorth: Boolean, val paymentSource: Boolean, val cardDestination: Boolean,
+    val purchaseEligible: Boolean, val loanCapable: Boolean, val balance: Long,
+    /** The type its form opens on: its type, unless that's of another kind (a tracked card imported as a credit card). */
+    val editingType: String, val hasTerms: Boolean,
+    /** Its group in the reports' accounts filter: "budget", "tracking" or "closed" (`onBudget: false` honoured). */
+    val reportGroup: String = "",
+)
+
+/**
+ * The accounts as the engine reads them for every app (`accountView`, accounts.rs): each one's type,
+ * section and what it's for, the sections in order with their accounts, where a purchase starts, and
+ * the 17 types. Read once per budget snapshot (ui/AccountsReports.kt's rememberAccountView).
+ */
+internal class AccountView(val accounts: List<AccountFacts>, val sections: List<Pair<String, List<String>>>, val purchaseDefault: String?, val types: List<AccountType>) {
+    private val byId = accounts.associateBy { it.id }
+    private val byType = types.associateBy { it.type }
+
+    operator fun get(id: String): AccountFacts? = byId[id]
+    fun type(type: String): AccountType? = byType[type]
+    fun kindOf(type: String): String? = byType[type]?.kind
+    fun liability(type: String) = byType[type]?.liability == true
+    fun loanType(type: String) = byType[type]?.loan == true
 
     /**
-     * The accounts with `id` moved next to `neighbour` (after it when `after`), as the desktop's
-     * Move up and Move down keep the order: in the accounts list itself.
+     * [type] as one of the 17 the engine's `accountCreate` takes: one it doesn't know is Other debt
+     * when the account starts owing, else Other asset.
      */
-    fun moveAccount(accounts: List<JSONObject>, id: String, neighbour: String, after: Boolean): List<JSONObject> {
-        val moving = accounts.firstOrNull { it.str("id") == id } ?: return accounts
-        val rest = accounts.filter { it !== moving }.toMutableList()
-        val at = rest.indexOfFirst { it.str("id") == neighbour }
-        if (at < 0 || id == neighbour) return accounts
-        rest.add(at + if (after) 1 else 0, moving)
-        return rest
-    }
+    fun creatable(type: String, balance: Long) = if (type in byType) type else if (balance < 0) "otherDebt" else "otherAsset"
 
-    fun moveAccount(accounts: JSONArray, id: String, neighbour: String, after: Boolean): JSONArray =
-        JSONArray(moveAccount((0 until accounts.length()).mapNotNull(accounts::optJSONObject), id, neighbour, after))
+    companion object {
+        fun of(json: JSONObject): AccountView {
+            fun JSONObject.list(key: String) = optJSONArray(key)?.let { a -> (0 until a.length()).mapNotNull(a::optJSONObject) }.orEmpty()
+            fun JSONArray?.strings() = this?.let { a -> (0 until a.length()).map(a::optString) }.orEmpty()
+            val accounts = json.list("accounts").map {
+                AccountFacts(it.str("id"), it.str("accountType"), it.str("kind"), it.str("section"), it.optBoolean("archived"),
+                    it.optBoolean("onBudget"), it.optBoolean("inNetWorth"), it.optBoolean("paymentSource"), it.optBoolean("cardDestination"),
+                    it.optBoolean("purchaseEligible"), it.optBoolean("loanCapable"), it.optLong("balance"), it.str("editingType"), it.optBoolean("hasTerms"), it.str("reportGroup"))
+            }
+            val sections = json.list("sections").map { it.str("section") to it.optJSONArray("accountIds").strings() }
+            val types = json.list("types").map { AccountType(it.str("type"), it.str("kind"), it.optBoolean("liability"), it.optBoolean("loan")) }
+            return AccountView(accounts, sections, json.str("purchaseDefault").ifEmpty { null }, types)
+        }
+    }
 }
+
+/**
+ * The engine's account facts for the published budget (`accountView`). [purchase] is what an ordinary
+ * purchase's account starts from (`existing`, `draft`, `scope`, `previous` account ids), for
+ * [AccountView.purchaseDefault].
+ */
+internal suspend fun BudgetViewModel.accountView(purchase: JSONObject? = null): AccountView =
+    AccountView.of(await("accountView", JSONObject().apply { if (purchase != null) put("purchase", purchase) }).getOrThrow())
 
 /** What an account row marks: transactions waiting for approval, and spending that needs a category. */
 internal data class AccountBadges(val approvals: Map<String, Int>, val uncategorized: Map<String, Int>)
 
 /**
- * Per-account marks, as the desktop's phone accounts list counts them: imported transactions not
- * yet approved, and (uncategorized.ts) money leaving the budget, dated today or earlier, with no
- * category, counted once for each budget account whose money it spends.
+ * Per-account marks: imported transactions not yet approved, and the engine's Needs-a-category set
+ * by the budget account whose money it spends ([needs], `needsCategory`), counted once for each.
  */
-internal suspend fun accountBadges(budget: JSONObject, today: String): AccountBadges {
+internal suspend fun accountBadges(budget: JSONObject, needs: Uncategorized.Counts?): AccountBadges {
     val context = currentCoroutineContext()
     context.ensureActive()
-    val accounts = budget.records("accounts")
-    val onBudget = accounts.associate { it.str("id") to AccountTypes.onBudget(it) }
-    val tracking = accounts.filter { !AccountTypes.onBudget(it) }.map { it.str("id") }.toSet()
-    val empty = budget.records("categories").filter { it.str("name") == "Uncategorized" || it.str("name") == "Uncategorized Transactions" }
-        .map { it.str("id") }.toHashSet().apply { add("local-uncategorized") }
     val approvals = HashMap<String, Int>()
-    val uncategorized = HashMap<String, Int>()
     val transactions = budget.optJSONArray("transactions") ?: JSONArray()
     for (i in 0 until transactions.length()) {
         if (i % 256 == 0) context.ensureActive()
         val t = transactions.optJSONObject(i) ?: continue
-        val account = t.str("accountId")
-        if (t.opt("approved") == false) approvals[account] = (approvals[account] ?: 0) + 1
-        if (t.str("date") > today) continue
-        val splits = t.optJSONArray("splits") ?: continue
-        val affected = HashSet<String>(2)
-        for (j in 0 until splits.length()) {
-            val s = splits.optJSONObject(j) ?: continue
-            if (!needsCategory(t, s, splits.length(), onBudget, empty)) continue
-            val owner = if (account in tracking) s.str("transferAccountId").ifBlank { t.str("transferAccountId") } else account
-            if (owner.isNotBlank()) affected.add(owner)
-        }
-        for (owner in affected) uncategorized[owner] = (uncategorized[owner] ?: 0) + 1
+        if (t.opt("approved") == false) approvals[t.str("accountId")] = (approvals[t.str("accountId")] ?: 0) + 1
     }
-    return AccountBadges(approvals, uncategorized)
-}
-
-/** One line of a transaction spends money out of the budget with no category (uncategorizedTest). */
-private fun needsCategory(t: JSONObject, s: JSONObject, lines: Int, onBudget: Map<String, Boolean>, empty: Set<String>): Boolean {
-    val self = onBudget[t.str("accountId")] ?: false
-    val peer = s.str("transferAccountId").ifBlank { t.str("transferAccountId") }
-    val amount = s.optLong("amount")
-    // The line's amount seen from the budget: categories only ever apply on the budget side.
-    val budgetAmount = if (peer.isBlank()) { if (self) amount else 0 } else {
-        val other = onBudget[peer] ?: false
-        if (self == other) 0 else if (self) amount else -amount
-    }
-    if (budgetAmount >= 0) return false
-    val category = s.str("categoryId")
-    return if (category.isBlank()) !leftUnassigned(t, s, lines) else category in empty
-}
-
-/** Money deliberately left in Unassigned (accounting.ts's leftUnassigned). */
-private fun leftUnassigned(t: JSONObject, s: JSONObject, lines: Int): Boolean {
-    val flag = s.opt("unassigned")
-    if (flag is Boolean) return flag
-    val source = s.optJSONObject("source") ?: if (lines == 1) t.optJSONObject("source") else null
-    val name = source?.str("category_name")
-    return name == "Inflow: Ready to Assign" || name == "Inflow: To be Budgeted" || t.str("payee") == "Reconciliation adjustment"
+    return AccountBadges(approvals, needs?.byAccount.orEmpty())
 }

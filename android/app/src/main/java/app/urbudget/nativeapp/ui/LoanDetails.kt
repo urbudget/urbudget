@@ -16,6 +16,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.urbudget.nativeapp.Money
+import app.urbudget.nativeapp.MonthLimits
 import app.urbudget.nativeapp.R
 import app.urbudget.nativeapp.Words
 import app.urbudget.nativeapp.parseRateChange
@@ -25,8 +26,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.time.YearMonth
 
-/** A dated rate change as typed; `source` keeps any fields Android doesn't edit. */
-internal data class RateRow(val month: String, val rate: String, val source: JSONObject? = null)
+/** A dated rate change as typed. */
+internal data class RateRow(val month: String, val rate: String)
 
 /** A debt's loan details as typed in the account form (LoanDetails.tsx's LoanDraft). */
 internal data class LoanDraft(val rate: String = "", val payment: String = "", val fees: String = "", val category: String = "", val rates: List<RateRow> = emptyList())
@@ -36,13 +37,28 @@ internal fun loanDraft(saved: JSONObject?): LoanDraft = if (saved == null) LoanD
     payment = saved.optLong("monthlyPayment").takeIf { it > 0 }?.let(::amountText).orEmpty(),
     fees = saved.optLong("monthlyFees").takeIf { it > 0 }?.let(::amountText).orEmpty(),
     category = saved.text("categoryId"),
-    rates = saved.rows("rateHistory").map { RateRow(it.text("month"), rateText(it.optLong("annualRateMilliPercent"), Money.decimalMark()), it) })
+    rates = saved.rows("rateHistory").map { RateRow(it.text("month"), rateText(it.optLong("annualRateMilliPercent"), Money.decimalMark())) })
 
 /**
- * The typed details as loan terms to save, or null for none: a blank payment, with nothing else
- * filled in, clears them (LoanDetails.tsx's loanTermsOf). Throws a sentence when something doesn't read.
+ * The month a new rate change starts on: this month, or the first after it that no other change has,
+ * as there's one rate per month (Request 65: with this month and the next both taken, it used to add a
+ * second change for next month, which Save then refused).
  */
-internal fun loanTermsOf(accountId: String, draft: LoanDraft, saved: JSONObject?): JSONObject? {
+internal fun nextRateMonth(rates: List<RateRow>, now: YearMonth = YearMonth.now()): String {
+    val taken = rates.map { it.month }.toSet()
+    return generateSequence(now) { it.plusMonths(1) }.first { it.toString() !in taken }.toString()
+}
+
+/** What a rate change's month field offers: any month but the ones the loan's other changes have (one rate per month). */
+internal fun rateMonthLimits(rates: List<RateRow>, index: Int): MonthLimits =
+    MonthLimits(taken = rates.filterIndexed { i, _ -> i != index }.map { it.month }.toSet())
+
+/**
+ * The typed details as the terms `loanSavePlan` saves (loan_writes.rs `TermsEdit`), or null for none:
+ * a blank payment, with nothing else filled in, clears them (LoanDetails.tsx's loanTermsOf). Throws a
+ * sentence when something doesn't read.
+ */
+internal fun loanTermsOf(draft: LoanDraft): JSONObject? {
     val payment = if (draft.payment.isBlank()) 0L else amountValue(draft.payment)
     val fees = if (draft.fees.isBlank()) 0L else amountValue(draft.fees)
     val rate = if (draft.rate.isBlank()) 0L else runCatching { amountValue(draft.rate.trim().removeSuffix("%").trim()) }
@@ -56,10 +72,10 @@ internal fun loanTermsOf(accountId: String, draft: LoanDraft, saved: JSONObject?
     require(rate in 0..100_000) { Words[R.string.loan_rate_range] }
     val history = draft.rates.map { row ->
         val month = runCatching { YearMonth.parse(row.month).toString() }.getOrElse { throw IllegalArgumentException(Words[R.string.loan_rate_month_required]) }
-        (row.source?.copyJson() ?: JSONObject()).put("month", month).put("annualRateMilliPercent", parseRateChange(row.rate, Money.decimalMark()))
+        JSONObject().put("month", month).put("annualRateMilliPercent", parseRateChange(row.rate, Money.decimalMark()))
     }.sortedBy { it.text("month") }
     require(history.map { it.text("month") }.distinct().size == history.size) { Words[R.string.loan_one_rate_per_month] }
-    return (saved?.copyJson() ?: JSONObject()).put("accountId", accountId).put("categoryId", draft.category)
+    return JSONObject().put("categoryId", draft.category)
         .put("annualRateBasisPoints", rate).put("monthlyPayment", payment).put("monthlyFees", fees).put("rateHistory", JSONArray(history))
 }
 
@@ -85,8 +101,9 @@ internal fun LoanDetailsFields(budget: JSONObject, summary: JSONObject?, type: S
         if (imported) Text(stringResource(R.string.loan_imported), style = MaterialTheme.typography.bodySmall, color = ur.muted)
         else if (onUseImported != null) Notice(stringResource(R.string.loan_importable), tone = "info", action = stringResource(R.string.loan_use_imported), onAction = onUseImported)
         Field(value.rate, { onChange(value.copy(rate = it)) }, stringResource(R.string.loan_rate_field), true, modifier = Modifier.focusRequester(rateFocus))
-        Field(value.payment, { onChange(value.copy(payment = it)) }, stringResource(R.string.loan_payment_field, currency), true)
-        Field(value.fees, { onChange(value.copy(fees = it)) }, stringResource(if (mortgage) R.string.loan_escrow_field else R.string.loan_fees_field, currency), true)
+        // The saved payment and fees are figures of the budget's: masked until shown (Hide amounts). The rate stays.
+        PrivateAmountField(value.payment, { onChange(value.copy(payment = it)) }, stringResource(R.string.loan_payment_field, currency), ltr = false)
+        PrivateAmountField(value.fees, { onChange(value.copy(fees = it)) }, stringResource(if (mortgage) R.string.loan_escrow_field else R.string.loan_fees_field, currency), ltr = false)
         PickerField(stringResource(R.string.loan_payment_category), categoryNames[value.category], stringResource(R.string.loan_payment_category_hint), { picking = true },
             onClear = if (value.category.isNotBlank()) ({ onChange(value.copy(category = "")) }) else null)
         // Dated rates for a variable-rate loan, folded away until wanted, as the desktop folds them.
@@ -100,7 +117,8 @@ internal fun LoanDetailsFields(budget: JSONObject, summary: JSONObject?, type: S
             value.rates.forEachIndexed { index, row ->
                 ListCard {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        MonthField(row.month, { month -> onChange(value.copy(rates = value.rates.mapIndexed { i, r -> if (i == index) r.copy(month = month) else r })) }, stringResource(R.string.date_from))
+                        MonthField(row.month, { month -> onChange(value.copy(rates = value.rates.mapIndexed { i, r -> if (i == index) r.copy(month = month) else r })) }, stringResource(R.string.date_from),
+                            rateMonthLimits(value.rates, index))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.weight(1f)) {
                                 Field(row.rate, { rate -> onChange(value.copy(rates = value.rates.mapIndexed { i, r -> if (i == index) r.copy(rate = rate) else r })) }, stringResource(R.string.loan_new_rate_field), true)
@@ -112,10 +130,7 @@ internal fun LoanDetailsFields(budget: JSONObject, summary: JSONObject?, type: S
                     }
                 }
             }
-            TextButton({
-                val month = YearMonth.now().toString()
-                onChange(value.copy(rates = value.rates + RateRow(if (value.rates.any { it.month == month }) YearMonth.now().plusMonths(1).toString() else month, value.rate)))
-            }) { Icon(Icons.Outlined.Add, null, tint = ur.accent); Spacer(Modifier.width(6.dp)); Text(stringResource(R.string.loan_add_rate_change), color = ur.accent, fontWeight = FontWeight.SemiBold) }
+            TextButton({ onChange(value.copy(rates = value.rates + RateRow(nextRateMonth(value.rates), value.rate))) }) { Icon(Icons.Outlined.Add, null, tint = ur.accent); Spacer(Modifier.width(6.dp)); Text(stringResource(R.string.loan_add_rate_change), color = ur.accent, fontWeight = FontWeight.SemiBold) }
         }
         Text(stringResource(if (mortgage) R.string.loan_details_help_escrow else R.string.loan_details_help_fees), style = MaterialTheme.typography.bodySmall, color = ur.muted)
     }

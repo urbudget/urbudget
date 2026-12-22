@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  The app's words, in English (the source). values-ar/strings.xml has the Arabic, following
-  docs/LOCALIZATION.md: its style, glossary and what is never translated.
+  The app's words, in English. Written from shared/strings, the one catalog of every app's words, by
+  node scripts/strings.mjs write: change the words there, not here (docs/LOCALIZATION.md says how).
+  Only the translatable="false" strings and language_code are this file's own.
   Arguments are always text (%1$s), never %d: counts and amounts arrive already written with
   Western digits, so Arabic shows the same digits as the budget. In <plurals>, %1$s is the count.
 -->
@@ -107,10 +108,8 @@
     <string name="backup_save_failed">Could not save this backup.</string>
     <string name="backup_exported">Backup exported</string>
     <string name="import_replace_title">Replace the open budget?</string>
-    <string name="import_replace_message">Import replaces the budget on this device. Export your current budget first if you want a separate copy. Unknown desktop fields are preserved in JSON backups.</string>
+    <string name="import_replace_message">Import replaces the budget on this device. A copy of it is kept with its backups in the budget library, and you can undo the import.</string>
     <string name="import_backup_action">Import backup</string>
-    <string name="restore_previous_title">Restore the previous budget?</string>
-    <string name="restore_previous_message">Restore the budget saved before your last import or replacement. Export the current budget first to keep a separate copy.</string>
     <string name="create_replace_title">Replace existing data?</string>
     <string name="create_replace_message">Existing budget data is still stored on this device. Export it for recovery before creating a new budget.</string>
     <string name="create_budget_action">Create budget</string>
@@ -136,7 +135,6 @@
     <string name="welcome_sign_in">Sign in and sync</string>
     <string name="welcome_sign_in_detail">Bring down a budget you sync</string>
     <string name="welcome_export_recovery">Export existing data for recovery</string>
-    <string name="welcome_restore_previous">Restore previous budget</string>
 
     <!-- More: scheduled, settings -->
     <string name="repeat_never">Once</string>
@@ -165,7 +163,11 @@
     <string name="schedule_enter_all_due">Enter all due</string>
     <string name="schedules_empty_title">Nothing scheduled</string>
     <string name="schedules_empty_detail">Add a transaction with a later date, or choose how often it repeats, and it waits here.</string>
-    <string name="schedules_active_paused">%1$s · %2$s paused</string>
+    <!-- The Scheduled figure on More: how many schedules are active (%2$s) and how many of them are paused (%1$s, the count). Replaces schedules_active_paused. -->
+    <plurals name="schedules_active_paused_count">
+        <item quantity="one">%2$s · %1$s paused</item>
+        <item quantity="other">%2$s · %1$s paused</item>
+    </plurals>
     <string name="schedules_due_soon">Due in 30 days</string>
     <string name="schedules_going_out">Going out</string>
     <string name="schedules_coming_in">Coming in</string>
@@ -213,7 +215,6 @@
     <string name="settings_export_backup_detail">A portable JSON file with every desktop field</string>
     <string name="settings_import_backup">Import full backup</string>
     <string name="settings_import_backup_detail">A UrBudget JSON budget from desktop or Android</string>
-    <string name="settings_restore_previous_detail">The budget saved before your last import</string>
     <string name="settings_imports">Imports</string>
     <string name="settings_privacy">Privacy &amp; your data</string>
     <string name="settings_privacy_detail">What stays on this phone and what sync, bank links and the assistant share</string>
@@ -253,7 +254,11 @@
     <string name="guide_tours">Tours</string>
     <string name="guide_tours_detail">A few stops on each page, showing where things are.</string>
     <!-- Practice's card on Learn's page: "3 of 10 tasks done", and its button once some are. -->
-    <string name="guide_tasks_done">%1$s of %2$s tasks done</string>
+    <!-- Practice's card on Learn's page: tasks done (%2$s) of all its tasks (%1$s, the count): "3 of 10 tasks done". Replaces guide_tasks_done. -->
+    <plurals name="guide_tasks_done_count">
+        <item quantity="one">%2$s of %1$s task done</item>
+        <item quantity="other">%2$s of %1$s tasks done</item>
+    </plurals>
     <string name="guide_practice_continue">Continue</string>
     <string name="guide_practice">Practice</string>
     <string name="guide_practice_budget">Practice budget</string>
@@ -284,7 +289,6 @@
     <string name="guide_checkin">Weekly check-in</string>
     <string name="guide_checkin_detail">Five steps, about ten minutes.</string>
     <string name="guide_reminder">Weekly check-in reminder</string>
-    <string name="guide_reminder_detail">Sundays at 6 pm, on this phone.</string>
     <!-- The reminder's notification. -->
     <string name="guide_reminder_text">A few minutes with your budget: add what you spent and assign new money.</string>
     <string name="guide_reminder_blocked">Notifications are off for UrBudget, so the reminder can\'t show. Turn them on in Android\'s settings.</string>
@@ -397,6 +401,9 @@
     </plurals>
     <string name="scheduled_band">Scheduled · %1$s</string>
     <string name="scheduled_band_30_days">30 days: %1$s</string>
+    <!-- While amounts are hidden, the band's money coming in and going out over the next 30 days: %1$s is the hidden amount, "•••". -->
+    <string name="scheduled_band_in">%1$s in</string>
+    <string name="scheduled_band_out">%1$s out</string>
     <string name="show_fewer">Show fewer</string>
     <plurals name="show_more">
         <item quantity="one">Show %1$s more</item>
@@ -428,6 +435,8 @@
     <string name="transaction_delete">Delete transaction</string>
     <string name="transaction_delete_title">Delete transaction?</string>
     <string name="transaction_delete_message">Both sides of a transfer will be removed. You can undo the change.</string>
+    <!-- Under "Delete transaction?" for a transaction that isn't a transfer (and has no transfer line), in place of transaction_delete_message. -->
+    <string name="transaction_delete_message_plain">You can undo the change.</string>
     <string name="transaction_schedule_action">Schedule</string>
     <string name="transaction_choose_account">Choose an account.</string>
     <string name="transaction_finish_sum">Finish the sum first.</string>
@@ -487,17 +496,8 @@
     <string name="bulk_delete_confirm">Delete the selected transactions and both transfer sides</string>
 
     <!-- Budget: categories, groups, targets -->
-    <string name="target_amount_words">%1$s %2$s</string>
-    <string name="target_needed_this_month">needed this month</string>
-    <string name="target_more_needed_this_month">more needed this month</string>
-    <string name="target_needed_by_day">needed by the %1$s</string>
-    <string name="target_more_needed_by_day">more needed by the %1$s</string>
-    <string name="target_needed_by_date">needed by %1$s</string>
-    <string name="target_more_needed_by_date">more needed by %1$s</string>
-    <string name="target_needed_eventually">needed eventually</string>
-    <string name="target_more_needed_eventually">more needed eventually</string>
+    <!-- After an amount, for a loan's linked target whose earliest unpaid installment's date has gone by; %1$s is that date ("November 28th"). -->
     <string name="target_funded">Funded</string>
-    <string name="target_fully_spent">Fully spent</string>
     <string name="ordinal_ends_1">%1$sst</string>
     <string name="ordinal_ends_2">%1$snd</string>
     <string name="ordinal_ends_3">%1$srd</string>
@@ -507,6 +507,7 @@
     <string name="category_overspent_card">Overspent on a card</string>
     <string name="category_overspent">Overspent</string>
     <string name="category_snoozed">Snoozed</string>
+    <!-- Under a budget row's category name, muted: the money the category holds beyond what its target needs, which Reduce overfunding would return (%1$s is the amount). -->
     <string name="view_all">All</string>
     <string name="view_underfunded">Underfunded</string>
     <string name="view_overfunded">Overfunded</string>
@@ -617,29 +618,7 @@
     <string name="move_from_title">Move from</string>
     <string name="move_to_title">Move to</string>
     <string name="cover_overspending">Fix overspending</string>
-    <string name="target_kind_set_aside">Set aside</string>
-    <string name="target_kind_refill">Refill up to</string>
-    <string name="target_kind_balance">Balance target</string>
-    <string name="target_kind_debt">Loan payment target</string>
     <string name="target_kind_monthly_funding">Monthly funding</string>
-    <string name="cadence_by_date">by %1$s</string>
-    <string name="cadence_once_by">once, by %1$s</string>
-    <string name="cadence_each_month">each month</string>
-    <string name="cadence_each_week">each week</string>
-    <string name="cadence_each_year">each year</string>
-    <string name="cadence_every_two_years">every two years</string>
-    <plurals name="cadence_every_months">
-        <item quantity="one">every %1$s months</item>
-        <item quantity="other">every %1$s months</item>
-    </plurals>
-    <plurals name="cadence_every_weeks">
-        <item quantity="one">every %1$s weeks</item>
-        <item quantity="other">every %1$s weeks</item>
-    </plurals>
-    <plurals name="cadence_every_years">
-        <item quantity="one">every %1$s years</item>
-        <item quantity="other">every %1$s years</item>
-    </plurals>
     <string name="cadence_option_once">Once by a date</string>
     <string name="cadence_option_every_two_years">Every two years</string>
     <plurals name="cadence_option_every_months">
@@ -662,7 +641,6 @@
     <string name="category_hide">Hide category</string>
     <string name="category_delete">Delete category</string>
     <string name="category_name_group_required">Enter a name and group.</string>
-    <string name="category_delete_confirm_required">Confirm the category deletion.</string>
     <string name="category_no_moves">No money moved for this category this month.</string>
     <string name="category_moves_add_up">Moves add up to what\'s assigned in %1$s.</string>
     <string name="category_hidden">Hidden</string>
@@ -695,7 +673,6 @@
     <string name="target_behaviour_debt">Monthly debt payment</string>
     <string name="target_behaviour_debt_hint">An imported target for a loan payment.</string>
     <string name="target_amount_required">Enter a target amount, or remove the target.</string>
-    <string name="target_interval_range">Choose an interval from 1 to 100.</string>
     <string name="target_set_toast">Set the %1$s target to %2$s.</string>
     <string name="target_removed_toast">Removed the %1$s target.</string>
     <string name="target_balance_to_reach">Balance to reach</string>
@@ -727,7 +704,6 @@
     <string name="assign_action">Assign</string>
     <string name="sum_finish_before_saving">Finish the sum before saving.</string>
     <string name="group_rename_or_merge">Rename or merge group</string>
-    <string name="group_name_required">Enter a group name.</string>
     <string name="group_merged">Merged %1$s into %2$s.</string>
     <string name="group_label">Group</string>
     <string name="group_name">Group name</string>
@@ -749,16 +725,45 @@
     <string name="name_label">Name</string>
     <string name="unassigned_available_to_assign">Available to assign</string>
     <string name="unassigned_ready">Unassigned: ready for a job</string>
-    <string name="unassigned_still_needed">%1$s still needed this month</string>
     <string name="unassigned_funding_complete">Every target has what it needs this month</string>
     <string name="unassigned_take_back">Take money back</string>
     <string name="unassigned_assign_to_category">Assign to a category</string>
     <string name="unassigned_carried">Carried over</string>
     <string name="unassigned_income">Income this month</string>
-    <string name="unassigned_targets_income">Targets &amp; income</string>
     <string name="unassigned_month_targets">%1$s targets</string>
     <string name="unassigned_recent_changes">Recent changes</string>
     <string name="unassigned_change">Change</string>
+    <!-- Request 68: Unassigned's sheet leads with how much of the month's targets is funded (desktop's wording). -->
+    <string name="funding_targets">Targets</string>
+    <!-- How many of the month's targets (%2$s) are fully funded (%1$s). -->
+    <string name="funding_met">%1$s of %2$s funded</string>
+    <string name="funding_bar">Targets funded</string>
+    <string name="funding_percent">%1$s%% funded</string>
+    <!-- Under the amount the month's targets still need, in large type. -->
+    <string name="funding_still_needed">still needed this month</string>
+    <string name="funding_covers">Unassigned covers %1$s of it.</string>
+    <string name="funding_nothing_left">Unassigned has nothing left to fund them. Move money from a category that has more than it needs.</string>
+    <!-- %1$s is the number of categories, %2$s the amount they're overspent by. -->
+    <plurals name="funding_overspent">
+        <item quantity="one">Includes %2$s overspent in %1$s category.</item>
+        <item quantity="other">Includes %2$s overspent in %1$s categories.</item>
+    </plurals>
+    <string name="funding_no_targets">No targets yet. Give a category a target, and this shows how much of the month\'s targets is funded.</string>
+    <!-- %1$s is the number of categories, %2$s what they hold beyond their targets (shown in bold). -->
+    <plurals name="funding_extra">
+        <item quantity="one">%1$s category has %2$s more than needed.</item>
+        <item quantity="other">%1$s categories have %2$s more than needed.</item>
+    </plurals>
+    <string name="funding_return">Return to Unassigned</string>
+    <!-- What a screen reader says for the Targets card's two "Show" links: the one after the overspent line, and the one after the "more than needed" line. -->
+    <string name="funding_show_overspent">Show overspent categories</string>
+    <string name="funding_show_extra">Show categories with more than needed</string>
+    <string name="more_ways_to_assign">More ways to assign</string>
+    <string name="quick_changes_first">Each option shows its changes before anything is assigned.</string>
+    <!-- What a Quick assign option would do: the amount (in bold) it assigns, or gives back. -->
+    <string name="quick_to_categories">%1$s to categories</string>
+    <string name="quick_back_to_unassigned">%1$s back to Unassigned</string>
+    <string name="how_available_adds_up">How Available adds up</string>
     <string name="expected_income">Expected income</string>
     <string name="expected_income_compare">Compare your targets with what you expect to earn</string>
     <string name="expected_income_short">Targets are %1$s more than expected income</string>
@@ -852,7 +857,6 @@
     <string name="account_loan_details">Loan details &amp; payoff</string>
     <string name="account_reopen">Reopen account</string>
     <string name="account_close">Close account</string>
-    <string name="account_exists">This account already exists.</string>
     <string name="account_name_required">Enter an account name.</string>
     <string name="account_name">Account name</string>
     <string name="account_type">Account type</string>
@@ -1294,7 +1298,6 @@
     <string name="loan_clear_payoff_date">Clear the payoff date</string>
     <string name="loan_amounts_format">Enter amounts like 50 or 25.50.</string>
     <string name="loan_no_payment_repays">No monthly payment repays the loan by then.</string>
-    <string name="loan_pay_by_needed">To pay it off by %1$s, pay %2$s a month: %3$s more than now, tried below as the extra.</string>
     <string name="loan_already_pays_by">Your current payment already pays it off by %1$s.</string>
     <string name="loan_current_plan">Current plan</string>
     <string name="loan_with_changes">With changes</string>
@@ -1321,7 +1324,6 @@
     <string name="loan_details_help_fees">The payment includes the fees. The month\'s interest and fees are added to the loan with its first payment each month. Leave the payment blank for no loan details.</string>
     <string name="loan_rate_changes_count">Rate changes (%1$s)</string>
     <string name="loan_planner_title">Payoff planner · %1$s</string>
-    <string name="loan_planner_note">Only a sandbox: nothing here changes your budget or the loan\'s details. Interest compounds monthly and each charge is rounded to the cent, so a lender\'s own figures may differ a little.</string>
     <string name="loan_chart_label">Balance owed after each payment</string>
     <string name="loan_pays">Pays %1$s</string>
     <string name="loan_still_owed">Still owed</string>
@@ -1341,6 +1343,8 @@
     <string name="loan_pay_title">Pay %1$s</string>
     <string name="loan_pay_amount">Pay %1$s</string>
     <string name="loan_owed_on_loan">Owed on the loan</string>
+    <!-- Under a loan's "Owed": %1$s of it is estimated interest and fees not saved in its register yet (A6-F8). -->
+    <string name="loan_owed_includes">Includes %1$s of estimated interest and fees.</string>
     <string name="loan_monthly_payment">Monthly payment</string>
     <string name="loan_needs_cash_account">Add a cash account in your budget to pay the loan from.</string>
     <!-- A span of time: the years (%1$s) and the months (%2$s). -->
@@ -1459,7 +1463,6 @@
     <string name="library_kept_copy">Kept copy. Press and hold to recover it.</string>
     <string name="library_open_chip">Open</string>
     <string name="common_open">Open</string>
-    <string name="library_delete_local">Delete local budget</string>
     <string name="library_new_budget">New budget</string>
     <string name="library_help">Tap the open budget for its name, currency and formats. Press and hold another to delete it.</string>
     <string name="library_start_new">Start a new plan</string>
@@ -1484,8 +1487,19 @@
     <string name="library_settings_hint">Preferences, the theme and flag names are in Settings &amp; data.</string>
     <string name="library_delete_title">Delete %1$s?</string>
     <string name="library_restore_title">Restore this backup?</string>
-    <string name="library_delete_message">The local budget and its files will be deleted from this device. Export a backup first if you want to keep them. Cloud copies are managed separately under Account &amp; sync.</string>
     <string name="library_restore_message">This replaces the open budget with %1$s. The current budget is backed up before replacement. A newer change will stop this restore for review.</string>
+    <string name="library_unsaved_title">Unsaved changes</string>
+    <string name="library_unsaved_message">Some changes weren\'t saved. Restore them to continue where you left off, or keep the saved budget.</string>
+    <string name="library_unsaved_changed_message">Some changes weren\'t saved, and the budget has changed since. Export them to compare, or keep the saved budget.</string>
+    <string name="library_unsaved_restore">Restore changes</string>
+    <string name="library_unsaved_export">Export them</string>
+    <string name="library_unsaved_keep">Keep saved budget</string>
+    <string name="library_unsaved_discard_title">Keep the saved budget?</string>
+    <string name="library_unsaved_discard">Discard unsaved changes</string>
+    <string name="library_unsaved_discard_message">The changes that weren\'t saved are deleted. Export them first if you want to keep a copy.</string>
+    <string name="library_unsaved_restored">Unsaved changes restored</string>
+    <string name="library_unsaved_discarded">Unsaved changes discarded</string>
+    <string name="library_unsaved_exported">Unsaved changes exported</string>
 
     <!-- Account and sync -->
     <string name="common_try_again">Try again.</string>
@@ -1525,10 +1539,7 @@
     <string name="cloud_set_up_or_unlock">Set up or unlock sync</string>
     <string name="sync_state_conflict">Needs review</string>
     <string name="sync_state_waiting">Waiting</string>
-    <string name="cloud_download_open">Download and open</string>
     <string name="cloud_start_syncing">Start syncing</string>
-    <string name="cloud_review_differences">Review differences</string>
-    <string name="cloud_remove_copy">Remove cloud copy</string>
     <string name="cloud_delete_account">Delete account and cloud data</string>
     <string name="cloud_privacy">Privacy &amp; your choices</string>
     <!-- Account & sync, top to bottom (docs/plans/2026-11-24-sync-device-approval.md, section 14). -->
@@ -1541,7 +1552,6 @@
     <!-- %1$s is when: "Last synced 2 minutes ago". -->
     <string name="cloud_line_on_last">Sync is on. %1$s.</string>
     <string name="cloud_line_waiting">Sync is on. Changes are waiting to sync.</string>
-    <string name="cloud_line_review">A budget changed on two devices. Review the differences below.</string>
     <string name="cloud_line_attention">A budget needs you. See Budgets below.</string>
     <string name="cloud_line_update">Update UrBudget to keep syncing.</string>
     <string name="cloud_line_offline">Can’t reach UrBudget right now. Sync will try again.</string>
@@ -1570,11 +1580,10 @@
         <item quantity="one">%1$s budget is syncing</item>
         <item quantity="other">%1$s budgets are syncing</item>
     </plurals>
-    <string name="cloud_budget_review">It changed on two devices. Choose what to keep.</string>
+    <string name="cloud_budget_notice">Review the changes to this budget.</string>
     <string name="cloud_budget_kept">A copy kept on this phone. Recover it from the Budget library if you need what’s in it.</string>
     <string name="cloud_budget_device_only">Kept only on this phone.</string>
     <string name="cloud_budget_failed">It couldn’t sync.</string>
-    <string name="cloud_budget_download">In your account, but not on this phone.</string>
     <string name="cloud_budget_update">Update UrBudget to sync this budget.</string>
     <string name="cloud_open_library">Open Budget library</string>
     <!-- Sync with nothing to type: the first device makes the key with a recovery code, and a device is added with a one-time code (docs/plans/2026-11-24-sync-device-approval.md) -->
@@ -1633,20 +1642,8 @@
     <string name="cloud_delete_confirm">Delete account</string>
     <string name="cloud_delete_message">This deletes your account and cloud budgets and stops subscription renewals. Budgets on your devices stay. Purchase records may be retained as described in the privacy policy.</string>
     <string name="cloud_delete_type">Type %1$s to confirm</string>
-    <string name="cloud_remove_title">Remove cloud copy?</string>
-    <string name="cloud_remove_message">This stops syncing %1$s and deletes its cloud copy. Local copies remain on your devices.</string>
-    <string name="conflict_title">Resolve %1$s</string>
-    <string name="conflict_apply">Apply choices</string>
-    <string name="conflict_help">Review both versions. Nothing changes until you apply your choices.</string>
-    <string name="conflict_keep_whole">Keep this complete budget</string>
-    <string name="conflict_local_replaces">This device replaces the cloud copy</string>
-    <string name="conflict_cloud_replaces">Cloud copy replaces this device</string>
-    <string name="conflict_this_device_value">This device: %1$s</string>
-    <string name="conflict_cloud_value">Cloud: %1$s</string>
     <string name="conflict_deleted">Deleted</string>
     <string name="conflict_keep">Keep</string>
-    <string name="conflict_this_device">This device</string>
-    <string name="conflict_cloud">Cloud</string>
 
     <!-- Google Play billing -->
     <string name="billing_no_purchase">Google Play returned no purchase. Try restoring purchases.</string>
@@ -1673,7 +1670,11 @@
     <string name="bank_get_token">Get a token</string>
     <string name="bank_connected">Connected</string>
     <!-- Requests used today (%1$s) out of the daily limit (%2$s). -->
-    <string name="bank_requests_used">%1$s of %2$s requests used today</string>
+    <!-- Requests used today (%2$s) out of the daily limit (%1$s, the count). Replaces bank_requests_used. -->
+    <plurals name="bank_requests_used_count">
+        <item quantity="one">%2$s of %1$s request used today</item>
+        <item quantity="other">%2$s of %1$s requests used today</item>
+    </plurals>
     <string name="bank_download_activity">Download activity</string>
     <string name="bank_link_first">Link a budget account first</string>
     <string name="bank_download_detail">From every linked account, then review one account at a time</string>
@@ -1687,7 +1688,11 @@
     <string name="bank_not_linked">Not linked</string>
     <string name="bank_downloaded_activity">Downloaded activity</string>
     <!-- Through a date (%1$s); requests used today (%2$s) out of the daily limit (%3$s). -->
-    <string name="bank_downloaded_detail">Through %1$s · %2$s of %3$s requests today</string>
+    <!-- Through a date (%2$s); requests used today (%3$s) out of the daily limit (%1$s, the count). Replaces bank_downloaded_detail. -->
+    <plurals name="bank_downloaded_detail_count">
+        <item quantity="one">Through %2$s · %3$s of %1$s request today</item>
+        <item quantity="other">Through %2$s · %3$s of %1$s requests today</item>
+    </plurals>
     <string name="bank_reviewed">Reviewed</string>
     <string name="bank_up_to_date">Up to date</string>
     <plurals name="bank_skipped_new">
@@ -1948,6 +1953,8 @@
     <string name="ynab_plan">Plan</string>
     <string name="ynab_replace">Replace budget instead of merging changes</string>
     <string name="ynab_backup_note">Imports keep a local backup. Repeated imports request only changes; competing edits wait for your choice.</string>
+    <!-- Under a choice that replaces this budget with YNAB's version (the account's replace box, and a YNAB export's preview): the budget's subcategories are lost, because YNAB has none; the budget before stays in the backup. -->
+    <string name="ynab_replace_subcategories">Subcategories aren\'t kept: YNAB has none.</string>
     <string name="ynab_import_replace">Import and replace</string>
     <string name="ynab_import_changes">Import changes</string>
     <string name="ynab_review_differences">Review differences from YNAB</string>
@@ -1981,7 +1988,6 @@
     <!-- Saving and loading budgets -->
     <string name="guard_budget_switched">The open budget changed. Reopen this editor in the intended budget.</string>
     <string name="guard_values_changed">The values you edited changed before this action could be saved. Reopen the editor and review the latest values.</string>
-    <string name="guard_replacement_switched">The open budget changed. Review the replacement in the intended budget.</string>
     <string name="guard_replacement_changed">The budget changed before it could be replaced. Review the latest budget and try again.</string>
     <string name="model_action_not_saved">The action could not be saved. Please retry.</string>
     <string name="model_changed_while_downloading">The budget changed while downloading. Refresh the bank review before importing.</string>
@@ -1989,13 +1995,10 @@
     <string name="model_service_failed">The service could not complete this request.</string>
     <string name="model_changed_preview">The budget changed. Refresh this preview to use the latest values.</string>
     <string name="model_engine_failed">The shared engine could not complete this action.</string>
-    <string name="model_category_not_found">Category not found.</string>
     <string name="model_choose_valid_month">Choose a valid month.</string>
     <string name="model_invalid_budget">The engine returned an invalid budget.</string>
     <string name="model_backup_too_large">Choose a JSON backup smaller than 32 MiB.</string>
     <string name="model_not_a_backup">This file is not a portable UrBudget JSON backup.</string>
-    <string name="model_no_editable_budget">This command did not return an editable budget.</string>
-    <string name="model_no_recovery">There is no previous budget to restore.</string>
     <string name="model_no_budget">Create or import a budget first.</string>
 
     <!-- Assistant -->
@@ -2169,7 +2172,6 @@
     <!-- A chart's spoken description: the series it shows, by month. -->
     <string name="chart_by_month">%1$s by month</string>
     <string name="library_trash">Trash</string>
-    <string name="library_remote">Available to download</string>
     <string name="library_remove_download">Remove download</string>
     <string name="library_recover_copy">Recover as a new budget</string>
     <string name="library_add_account">Add to account sync</string>
@@ -2209,20 +2211,8 @@
     <string name="cloud_move_warning">After the move, every device that syncs with this account needs desktop 1.0.11 or later, Android 1.0.1 or later, or iPhone 1.0.1 or later. Older versions are told to update UrBudget before they sync again; the budgets on them stay.</string>
     <string name="cloud_move_done">This account now uses the new sync.</string>
     <string name="library_available_online">Available online</string>
-    <string name="library_review_newer">Review newer version</string>
-    <string name="library_deletion_conflict">Newer changes need review before deletion</string>
-    <string name="conflict_month_total">Month total: %1$s → %2$s</string>
-    <string name="conflict_ready_change">Ready to Assign change: %1$s</string>
-    <string name="conflict_moves">Moves: %1$s</string>
-    <string name="conflict_amount_change">Change: %1$s</string>
-    <string name="conflict_whole_budget">Whole budget version</string>
-    <string name="conflict_whole_budget_help">This choice replaces all budget changes with the selected version.</string>
-    <string name="conflict_budget_counts">Accounts: %1$s; Categories: %2$s; Transactions: %3$s</string>
     <string name="editor_checkpoint_failed">Could not preserve unfinished edits</string>
     <string name="editor_budget_missing">The budget for this editor is no longer in the library.</string>
-    <string name="conflict_transfer_account">Transfer: %1$s</string>
-    <string name="conflict_transfer_status">Transfer status: %1$s</string>
-    <string name="conflict_ready_to_assign">Ready to Assign</string>
     <string name="sms_title">Bank messages</string>
     <string name="sms_detail">Turn bank texts into transactions</string>
     <string name="sms_intro_title">Turn bank texts into transactions</string>
@@ -3155,7 +3145,6 @@
     <string name="report_since_prices">Since prices from %1$s</string>
     <string name="report_sheet_start_unknown">Start and change not shown by type, because what was held then isn\'t kept: %1$s.</string>
     <string name="report_sheet_unsplit">Not broken down, because what was held then isn\'t kept: %1$s.</string>
-    <string name="report_investments_changed">Investments changed by %1$s: %2$s put in, %3$s from markets.</string>
     <string name="report_realised">Realised %1$s</string>
     <string name="reports_by_holding">By holding</string>
     <!-- Reports as six reports with views inside them: each report's question, the views' short names, and the forecast's card. -->
@@ -3327,7 +3316,6 @@
     <string name="widget_spent_of">Spent %1$s of %2$s</string>
     <string name="widget_even_pace">Dashed: an even pace</string>
     <string name="widget_all_clear">All clear</string>
-    <string name="widget_all_clear_detail">Nothing overspent, and every bill due this week has its money set aside.</string>
     <string name="widget_read_receipt">Read a receipt</string>
     <string name="widget_this_week">This week</string>
     <string name="widget_from_assistant">From your assistant</string>
@@ -3577,4 +3565,1017 @@
     <string name="report_costs_only">Trade costs only</string>
     <string name="report_share_of_group">%1$s of %2$s</string>
     <string name="section_balance_only">Balance only</string>
+    <!-- Brief 09 -->
+    <!-- Under the weekly check-in reminder's switch in Learn: the day (%1$s, "Sunday") and time (%2$s, "18:00" or "6:00 PM") it comes. -->
+    <string name="guide_reminder_when">Weekly on %1$s at %2$s, on this phone.</string>
+    <!-- Under it, once it's on: the next reminder's day and time ("Sun 20 Dec, 18:00"). -->
+    <string name="guide_reminder_next">Next reminder: %1$s</string>
+    <!-- The rows under the reminder's switch that choose its day of the week and its time of day. -->
+    <string name="guide_reminder_day">Day</string>
+    <string name="guide_reminder_time">Time</string>
+    <!-- Settings › Widgets, under the "Bills that are short" switch: how many days ahead (3, 7 or 14) a short bill shows as a nudge. -->
+    <plurals name="widget_set_bills_detail">
+        <item quantity="one">A scheduled bill due in the next %1$s day whose category doesn\'t have enough yet</item>
+        <item quantity="other">A scheduled bill due in the next %1$s days whose category doesn\'t have enough yet</item>
+    </plurals>
+    <!-- The row that picks that number of days; its value is widget_days ("7 days"). -->
+    <string name="widget_set_bill_days">Due within</string>
+    <!-- A bill on a widget whose due date has passed, with that date ("Overdue · 18 Dec"). -->
+    <string name="widget_overdue_on">Overdue · %1$s</string>
+    <!-- A nudge for a bill that's late and short of its money: who it pays and the day it was due ("Internet was due Fri 18 Dec"). -->
+    <string name="widget_nudge_bill_late">%1$s was due %2$s</string>
+    <!-- Coming up's heading, after "Next 14 days": how many more bills there are than it has room for, all in Scheduled. -->
+    <plurals name="widget_more_bills">
+        <item quantity="one">%1$s more</item>
+        <item quantity="other">%1$s more</item>
+    </plurals>
+    <!-- A nudge after the three bills a widget names: how many more short bills there are, and within how many days (the setting). -->
+    <plurals name="widget_nudge_more_bills">
+        <item quantity="one">%1$s more bill short</item>
+        <item quantity="other">%1$s more bills short</item>
+    </plurals>
+    <plurals name="widget_more_bills_detail">
+        <item quantity="one">Due in the next %1$s day.</item>
+        <item quantity="other">Due in the next %1$s days.</item>
+    </plurals>
+    <!-- That nudge's button: opens Scheduled. -->
+    <string name="widget_see_bills">See bills</string>
+    <!-- Needs you with nothing to show, for the warning window chosen in Settings › Widgets. -->
+    <plurals name="widget_all_clear_window">
+        <item quantity="one">Nothing overspent, and bills due in the next %1$s day have what they need.</item>
+        <item quantity="other">Nothing overspent, and bills due in the next %1$s days have what they need.</item>
+    </plurals>
+    <!-- The same, with the "Bills that are short" nudges switched off in Settings › Widgets, so nothing was checked about bills. -->
+    <string name="widget_all_clear_overspent">Nothing overspent.</string>
+    <!-- The same, with the "Overspending" nudges switched off, so nothing was checked about overspending: the bills in the warning window chosen. -->
+    <plurals name="widget_all_clear_bills">
+        <item quantity="one">Bills due in the next %1$s day have what they need.</item>
+        <item quantity="other">Bills due in the next %1$s days have what they need.</item>
+    </plurals>
+    <!-- Brief 02 -->
+    <!-- A new card's or loan's balance: what's typed is owed (stored below zero). -->
+    <string name="account_balance_owed">Money owed</string>
+    <!-- A new card's balance: what's typed is a credit on the card (stored above zero). -->
+    <string name="account_balance_positive">Positive balance</string>
+    <!-- Under a new debt's balance: the signed balance it will start at, e.g. "Starts at -300.00 SAR". -->
+    <string name="account_balance_starts">Starts at %1$s</string>
+    <!-- Paying a card when no open cash account in the budget can pay it. -->
+    <string name="card_payment_no_source">Add a cash account in your budget to pay the card from.</string>
+    <!-- Brief 07 -->
+    <!-- A target editor's field: how the Forecast counts the target's money (as everyday spending or as money set aside). -->
+    <string name="forecast_treatment">Forecast treatment</string>
+    <!-- A Forecast treatment choice: the app decides; %1$s is what it decides, "Everyday spending" or "Money set aside". -->
+    <string name="forecast_treatment_automatic">Automatic: %1$s</string>
+    <string name="forecast_treatment_automatic_plain">Automatic</string>
+    <!-- A Forecast treatment: the target's money counts as spending in the Forecast. -->
+    <string name="forecast_treatment_everyday">Everyday spending</string>
+    <!-- A Forecast treatment: the target's money counts as saved, not spent, in the Forecast. -->
+    <string name="forecast_treatment_set_aside">Money set aside</string>
+    <string name="forecast_treatment_why_savings">Automatic counts it as money set aside, because its group is named for saving.</string>
+    <string name="forecast_treatment_why_spending">Automatic counts it as everyday spending, because its group isn\'t named for saving.</string>
+    <string name="forecast_treatment_why_need">Automatic counts it as everyday spending.</string>
+    <string name="forecast_treatment_history">Your last three months of spending set the Forecast now, so this choice doesn\'t change it.</string>
+    <!-- %1$s: the monthly everyday spending the person typed on the Forecast page. -->
+    <string name="forecast_treatment_typed">You typed everyday spending of %1$s a month on the Forecast, which it uses instead.</string>
+    <!-- %1$s: the Forecast's suggested monthly everyday spending with the chosen treatment. -->
+    <string name="forecast_treatment_suggested">Suggested everyday spending becomes %1$s a month.</string>
+    <!-- %1$s: the saved treatment, "Everyday spending" or "Money set aside". -->
+    <string name="forecast_treatment_dormant_schedule">Kept as %1$s, but not used now: a repeating schedule in this category already counts in the Forecast.</string>
+    <string name="forecast_treatment_dormant_hidden">Kept as %1$s, but not used now: the Forecast leaves out hidden categories.</string>
+    <string name="forecast_treatment_dormant_loan">Kept as %1$s, but not used now: a loan\'s payoff plan pays from this category and already counts in the Forecast.</string>
+    <string name="forecast_treatment_reset">Reset to Automatic</string>
+    <string name="forecast_treatment_resets">Saving resets it to Automatic.</string>
+    <string name="forecast_treatment_removed">Saving removes the Forecast treatment: the Forecast counts this target on its own dates, or not at all.</string>
+    <!-- A chip on a category's Assigned keypad: assign what the category needs, but only as much as Unassigned can spare; %1$s is "+200.00". -->
+    <string name="assign_only_available">Only available money %1$s</string>
+    <!-- Brief 07 wave 2: a category whose target is its loans' payment plans (linked loan goal). -->
+    <!-- A button and sheet title: change the loan payment plan that sets this category's target. -->
+    <string name="target_edit_plan">Edit plan</string>
+    <!-- The category sheet's target row for a linked loan goal. -->
+    <string name="target_loan_plan">Loan plan</string>
+    <string name="target_loan_plan_detail">This category\'s target comes from its loan payment plan. Change the plan to change what it asks for.</string>
+    <!-- %1$s: a loan account's name. -->
+    <string name="target_loan_unpaid_earlier">Unpaid from earlier months</string>
+    <!-- Under "Unpaid from earlier months": it isn't part of the plan's amount above (A6-F74). -->
+    <string name="target_loan_unpaid_earlier_detail">On top of this month\'s plan</string>
+    <!-- The part of this month's plan already paid. -->
+    <string name="target_loan_paid">Paid this month</string>
+    <string name="target_loan_minimum">Minimum payment</string>
+    <string name="target_loan_scheduled_extra">Scheduled extra</string>
+    <string name="target_loan_extra">Extra payment</string>
+    <string name="target_loan_extra_snoozed">Extra payment (snoozed)</string>
+    <!-- A later month's money: %1$s is held for an earlier due date %2$s, and %3$s is free. -->
+    <string name="target_loan_held">%1$s held for %2$s · %3$s free</string>
+    <string name="target_loan_past_due">A minimum payment is past due.</string>
+    <string name="target_loan_membership">The loans funded from this category don\'t match its target. Open the planner to review them.</string>
+    <!-- Forecast (B02): unentered payments already due. -->
+    <string name="forecast_due_now">Due now</string>
+    <string name="forecast_due_now_detail">Not entered yet</string>
+    <!-- A row's original due date; %1$s is the date. -->
+    <string name="forecast_due_on">due %1$s</string>
+    <!-- Several missed occurrences; %1$s is how many, %2$s the earliest due date. -->
+    <plurals name="forecast_due_since">
+        <item quantity="one">%1$s due since %2$s</item>
+        <item quantity="other">%1$s due since %2$s</item>
+    </plurals>
+    <!-- %1$s: the first future day the payment is counted on. -->
+    <string name="forecast_counted_on">Counted on %1$s</string>
+    <string name="forecast_not_counted_income">Not counted until it\'s entered</string>
+    <string name="forecast_not_counted_today">Not counted: the forecast ends today</string>
+    <!-- A Forecast row: what a loan's plan still asks beyond its entered and scheduled payments; %1$s is the loan. -->
+    <string name="report_planned_loan_suffix">%1$s · planned loan payment</string>
+    <string name="forecast_loan_incomplete">A planned loan couldn\'t be projected, so its payments are missing here.</string>
+    <!-- Brief 08 -->
+    <string name="views_title">Views</string>
+    <string name="views_saved">Saved views</string>
+    <string name="views_none">No saved views yet. Save the filters you use often to open them again in one tap.</string>
+    <string name="views_save">Save view</string>
+    <string name="views_save_title">Save view</string>
+    <string name="views_name">View name</string>
+    <string name="views_update">Update “%1$s”</string>
+    <string name="views_rename">Rename “%1$s”</string>
+    <string name="views_rename_title">Rename view</string>
+    <string name="views_rename_confirm">Rename</string>
+    <string name="views_delete">Delete “%1$s”</string>
+    <string name="views_delete_title">Delete the view “%1$s”?</string>
+    <string name="views_delete_message">Only the view goes. The budget and its transactions stay as they are.</string>
+    <string name="views_repair_title">Repair “%1$s”</string>
+    <string name="views_repair_message">Opening it without them would list more transactions than the view did.</string>
+    <string name="views_problem_account">An account it uses was deleted or merged.</string>
+    <string name="views_problem_category">A category it uses was deleted or merged.</string>
+    <string name="views_problem_subcategory">A subcategory it uses is gone.</string>
+    <string name="views_problem_unreadable">It has a filter this version of UrBudget can\'t use.</string>
+    <string name="views_repair_open">Remove them and open</string>
+    <string name="views_repair_delete">Delete view</string>
+    <!-- Brief 10 -->
+    <!-- Settings › Privacy & data: hides every amount in the app on this device (••• in their place). -->
+    <string name="settings_hide_amounts">Hide amounts in the app</string>
+    <string name="settings_hide_amounts_help">Shows ••• in place of amounts on this device, for sharing your screen or using the app in public. An amount you can edit shows once you tap it, and a review before a change, such as Quick assign\'s, has an eye that shows its amounts until it closes. Text you type yourself, such as memos, names and messages to the assistant, can still show amounts, and exports and shared files keep the real figures. The widgets have their own setting.</string>
+    <!-- The More actions menu and the eye beside hidden amounts. -->
+    <string name="privacy_hide_amounts">Hide amounts</string>
+    <string name="privacy_show_amounts">Show amounts</string>
+    <!-- Request 64: the message after amounts are hidden (from the page menu or Settings), with Show amounts (privacy_show_amounts) beside it to show them again. -->
+    <string name="privacy_amounts_hidden_toast">Amounts are hidden on this device.</string>
+    <!-- What TalkBack reads in place of a hidden amount (•••). -->
+    <string name="privacy_amount_hidden">Amount hidden</string>
+    <string name="privacy_chart_hidden">Chart hidden while amounts are hidden</string>
+    <string name="privacy_reply_hidden">Reply hidden while amounts are hidden</string>
+    <string name="privacy_show_reply">Show reply</string>
+    <string name="privacy_steps_hidden">Steps hidden while amounts are hidden</string>
+    <string name="privacy_show_steps">Show steps</string>
+    <string name="privacy_card_hidden">Card hidden while amounts are hidden</string>
+    <string name="privacy_show_card">Show card</string>
+    <string name="privacy_change_hidden">Change hidden while amounts are hidden</string>
+    <string name="privacy_reason_hidden">Reason hidden while amounts are hidden</string>
+    <!-- Over a sync or YNAB conflict review while amounts are hidden; its eye shows the versions' values. -->
+    <string name="privacy_compare_hidden">Amounts are hidden. Show them to compare the versions.</string>
+    <!-- Asked before real figures leave the app while amounts are hidden. -->
+    <string name="privacy_copy_title">Copy real amounts?</string>
+    <string name="privacy_copy_message">Amounts are hidden in the app, but what you copy has the real figures.</string>
+    <string name="privacy_copy">Copy</string>
+    <string name="privacy_share_title">Share real amounts?</string>
+    <string name="privacy_share_message">Amounts are hidden in the app, but what you share has the real figures.</string>
+    <string name="privacy_share">Share</string>
+    <string name="privacy_export_title">Export real amounts?</string>
+    <string name="privacy_export_message">Amounts are hidden in the app, but the file you export has the real figures.</string>
+    <string name="privacy_export">Export</string>
+    <!-- Brief 01 -->
+    <string name="reports_subcategories">Subcategories</string>
+    <string name="reports_subcategory_all">All transactions</string>
+    <string name="reports_no_subcategory">No subcategory</string>
+    <string name="reports_subcategory_archived">Archived</string>
+    <string name="reports_subcategories_failed">Couldn\'t work out the subcategories.</string>
+    <!-- Brief 01 -->
+    <!-- Brief 01: the review of a change that needs approval (protected reconciled entries). -->
+    <string name="review_not_saved">Not saved. Your change is still here to try again.</string>
+    <string name="review_title_reconciled">Change reconciled entries?</string>
+    <string name="review_reconciled_intro">This changes reconciled entries in an account that asks before they change.</string>
+    <!-- The two sides of a changed transfer. -->
+    <string name="review_side_outgoing">Outgoing side</string>
+    <string name="review_side_incoming">Incoming side</string>
+    <string name="review_no_payee">No payee</string>
+    <!-- %1$s: a changed entry's date, amount and status, e.g. "3 Dec 2026 · -90.00 SAR · Reconciled". -->
+    <string name="review_before">Before: %1$s</string>
+    <string name="review_after">After: %1$s</string>
+    <string name="review_deleted">Deleted</string>
+    <string name="review_none">None</string>
+    <!-- %1$s and %2$s: an account's balance before and after the change. -->
+    <string name="review_balance">Balance: %1$s to %2$s</string>
+    <string name="review_cleared">Cleared balance: %1$s to %2$s</string>
+    <string name="review_save">Save the change</string>
+    <!-- What closing, reopening or retyping an account touches beyond it, said before it's saved. -->
+    <string name="review_impact_schedules">Scheduled transactions that use this account stay as they are.</string>
+    <!-- %1$s: the schedules' payees, listed as the language lists names, e.g. "Rent, Gym, and Salary". -->
+    <string name="review_impact_schedules_named">Scheduled transactions that use this account stay as they are: %1$s.</string>
+    <string name="review_impact_loan_terms">Its loan details are kept.</string>
+    <string name="review_impact_loan_off">Loan details won\'t be offered for this account type.</string>
+    <string name="review_impact_loan_on">Loan details will be offered for this account type.</string>
+    <!-- %1$s: the payment category's new name. -->
+    <string name="review_impact_payment_renamed">Its payment category is renamed %1$s.</string>
+    <string name="review_impact_payment_added">A payment category is added for it.</string>
+    <!-- %1$s: how many payoff plans have this account as their loan or as the account their payments come from. -->
+    <plurals name="review_impact_loans">
+        <item quantity="one">%1$s payoff plan uses this account.</item>
+        <item quantity="other">%1$s payoff plans use this account.</item>
+    </plurals>
+    <!-- %1$s: the account's name. -->
+    <string name="account_close_title">Close %1$s?</string>
+    <string name="account_reopen_title">Reopen %1$s?</string>
+    <string name="account_retype_title">Change the type of %1$s?</string>
+    <!-- F05: the account setting that has changes to its reconciled entries reviewed first. Same words as the sync conflict viewer's. -->
+    <string name="account_protect_reconciled">Ask before reconciled entries change</string>
+    <string name="account_protect_reconciled_help">Changing, deleting or undoing a reconciled entry in this account first shows what changes, with the balance and cleared balance before and after.</string>
+    <!-- Older apps keep the setting but don't ask before reconciled entries change. -->
+    <string name="account_protect_reconciled_older">Older UrBudget apps don\'t ask first.</string>
+    <!-- A budget in the library made by a newer UrBudget. -->
+    <string name="library_update_required">Update UrBudget on this device to open this budget. Your other budgets stay available.</string>
+    <!-- Brief 03b -->
+    <!-- A payee's default and an import rule: the subcategory filled in with the category. -->
+    <string name="payee_default_subcategory">Default subcategory</string>
+    <string name="rule_subcategory">Subcategory</string>
+    <string name="subcategory_none">No subcategory</string>
+    <string name="subcategory_gone">Deleted subcategory</string>
+    <string name="subcategory_name">Subcategory name</string>
+    <!-- %1$s: the subcategory, %2$s: its category. -->
+    <string name="subcategory_needs_updating">Needs updating: %1$s can\'t be chosen any more, so %2$s alone is filled in.</string>
+    <!-- %1$s: the category. -->
+    <string name="subcategory_needs_updating_gone">Needs updating: its subcategory no longer exists, so %1$s alone is filled in.</string>
+    <!-- Money back that fits the deposit only with less detail; %1$s: the deposit's line limit, 100. -->
+    <string name="reimburse_reduced_detail">This deposit can only take %1$s lines, so each category\'s share goes on one line without its subcategories.</string>
+    <string name="reimburse_confirm_record">Confirm and record</string>
+    <string name="reimburse_stale">The expense or the deposit changed since you checked. Check what will be recorded and confirm again.</string>
+    <!-- Deleting a category. %1$s: what uses it, "3 transactions, 1 rule". -->
+    <string name="category_delete_has">It has %1$s.</string>
+    <plurals name="category_usage_schedules">
+        <item quantity="one">%1$s schedule</item>
+        <item quantity="other">%1$s schedules</item>
+    </plurals>
+    <plurals name="category_usage_payees">
+        <item quantity="one">%1$s payee default</item>
+        <item quantity="other">%1$s payee defaults</item>
+    </plurals>
+    <plurals name="category_usage_rules">
+        <item quantity="one">%1$s rule</item>
+        <item quantity="other">%1$s rules</item>
+    </plurals>
+    <plurals name="category_usage_loans">
+        <item quantity="one">%1$s loan</item>
+        <item quantity="other">%1$s loans</item>
+    </plurals>
+    <string name="category_usage_assigned">its assigned money</string>
+    <!-- %1$s: the category being deleted, %2$s: the one its history moves to. -->
+    <string name="category_delete_keep">Keep %1$s as a subcategory of %2$s</string>
+    <!-- %1$s: the destination category, %2$s: its subcategory of the same name. -->
+    <string name="category_delete_keep_reuse">Uses %1$s\'s subcategory %2$s.</string>
+    <string name="category_delete_keep_restore">Restores %1$s\'s archived subcategory %2$s.</string>
+    <plurals name="category_delete_keep_lines">
+        <item quantity="one">%1$s line gets the subcategory.</item>
+        <item quantity="other">%1$s lines get the subcategory.</item>
+    </plurals>
+    <!-- %1$s: lines labeled, %2$s: lines that can't have one, %3$s: the destination category. -->
+    <plurals name="category_delete_keep_lines_plain">
+        <item quantity="one">%1$s line gets the subcategory; %2$s can\'t have one and stay %3$s\'s own.</item>
+        <item quantity="other">%1$s lines get the subcategory; %2$s can\'t have one and stay %3$s\'s own.</item>
+    </plurals>
+    <string name="category_delete_loan_plan">Loan payoff plan</string>
+    <!-- %1$s: the destination category. -->
+    <string name="category_delete_loan_move">Fund it from %1$s</string>
+    <string name="category_delete_loan_unlink">Stop funding it from a category</string>
+    <string name="category_delete_loan_relink">Replace %1$s\'s own target with the loan\'s</string>
+    <string name="category_delete_loan_shared">Fund this loan from %1$s along with the loans it funds already</string>
+    <!-- %1$s: a month, "October 2026". -->
+    <string name="category_delete_figures">Before and after, %1$s</string>
+    <string name="category_delete_overspending">Overspending</string>
+    <string name="category_delete_reserved">Set aside for card payments</string>
+    <string name="category_delete_stale">The category or its history changed since you checked. Check the figures again and confirm.</string>
+    <!-- %1$s: the deleted category, %2$s: where its history went. -->
+    <string name="category_deleted_moved">Deleted %1$s. Its history moved to %2$s.</string>
+    <string name="category_kept_as_subcategory">Deleted %1$s. It\'s a subcategory of %2$s now.</string>
+    <!-- Brief 03a -->
+    <!-- A line's category with its subcategory: "Food & Drinks › Coffee". Each name arrives already isolated for right-to-left text. -->
+    <string name="subcategory_path">%1$s › %2$s</string>
+    <!-- Two subcategories of one category with the same name (added offline on two devices): its place among them, "Coffee (2)". -->
+    <string name="subcategory_numbered">%1$s (%2$s)</string>
+    <string name="subcategory_label">Subcategory</string>
+    <!-- Under a category field: the line's saved subcategory no longer holds here (removed, another category's, or the line can't have one). -->
+    <string name="subcategory_unavailable">Subcategory unavailable</string>
+    <string name="subcategory_clear">Clear</string>
+    <string name="subcategory_archived">Archived</string>
+    <!-- The button beside a category in the category list that lists its subcategories under it. -->
+    <string name="subcategory_show">Show subcategories of %1$s</string>
+    <string name="subcategory_hide">Hide subcategories of %1$s</string>
+    <plurals name="subcategory_count">
+        <item quantity="one">%1$s subcategory</item>
+        <item quantity="other">%1$s subcategories</item>
+    </plurals>
+    <!-- A subcategory found by search, with its category's Available: the money is the category's. -->
+    <string name="subcategory_available_in">Available in %1$s</string>
+    <!-- A category's subcategories, in its sheet. -->
+    <string name="subcategories_title">Subcategories</string>
+    <string name="subcategories_explain">Every subcategory spends from %1$s: its money, target and Available stay the category’s.</string>
+    <string name="subcategory_new">New subcategory</string>
+    <string name="subcategory_rename_title">Rename subcategory</string>
+    <string name="subcategory_rename">Rename %1$s</string>
+    <string name="subcategory_archive">Archive %1$s</string>
+    <string name="subcategory_restore">Restore %1$s</string>
+    <plurals name="subcategories_archived">
+        <item quantity="one">%1$s archived</item>
+        <item quantity="other">%1$s archived</item>
+    </plurals>
+    <string name="subcategory_added">Added %1$s to %2$s.</string>
+    <string name="subcategory_renamed">Renamed to %1$s.</string>
+    <string name="subcategory_archived_done">Archived %1$s.</string>
+    <string name="subcategory_restored_done">Restored %1$s.</string>
+    <!-- Brief 04 -->
+    <!-- Under a bank row's chooser when the review won't match it for the person: why it waits. -->
+    <string name="bank_wait_other_payee">Same amount, another payee: choose the matching transaction, or add it as new</string>
+    <string name="bank_wait_days_apart">Same amount, days apart: choose the matching transaction, or add it as new</string>
+    <string name="bank_wait_several">Several transactions could be this one: choose one, or add it as new</string>
+    <string name="bank_wait_shared">Another row may be the same transaction: choose for each</string>
+    <string name="bank_wait_matched_before">Already matched to another bank row: choose it again, or add it as new</string>
+    <string name="bank_wait_near_amount">The amounts differ a little: choose the matching transaction, or add it as new</string>
+    <string name="bank_wait_structural">Matching would make the transaction a transfer: choose, or add it as new</string>
+    <!-- Under a bank row the review matched for the person: what backs the match. -->
+    <string name="bank_suggested_same_payee">Suggested: same payee</string>
+    <string name="bank_suggested_rule">Suggested: your payee rule</string>
+    <string name="bank_suggested_scheduled">Suggested: scheduled transaction</string>
+    <string name="bank_suggested_transfer">Suggested: same transfer</string>
+    <!-- A chip on a bank text's row: the subcategory beside its category comes from one of the person's payee rules. -->
+    <string name="sms_label_from_rule">From rule</string>
+    <!-- A button chip on a bank text's row, beside its "Category › Subcategory" chip: tapped, the text is added under its category alone, without the subcategory shown. Worded as an action, since "No subcategory" beside a subcategory read as a contradiction. -->
+    <string name="sms_label_none">Clear subcategory</string>
+    <!-- Spoken for the Change chip on a bank text's row: it opens the row's editor to choose its subcategory. -->
+    <string name="sms_label_change_spoken">Change subcategory</string>
+    <!-- Under a lender's row on a planned loan's account in an import review: imported, it's that installment's statement. %1$s is a date, %2$s an amount. -->
+    <string name="bank_statement_charge">The lender\'s charge for the installment due %1$s</string>
+    <string name="bank_statement_charge_replaces">The lender\'s charge for the installment due %1$s · replaces the estimate of %2$s</string>
+    <!-- An import row's action: add the row as a saved schedule's occurrence that isn't entered yet. %1$s is the schedule's payee, %2$s its due date. -->
+    <string name="bank_option_schedule">Add as the scheduled %1$s due %2$s</string>
+    <!-- The same, for a schedule with no payee. %1$s is its due date. -->
+    <string name="bank_option_schedule_plain">Add as the scheduled transaction due %1$s</string>
+    <!-- Brief 03 wave 3 -->
+    <!-- A category's sheet on the budget: the heading over this month's spending by subcategory, beside its Activity. -->
+    <string name="activity_spending_by_subcategory">Spending by subcategory</string>
+    <!-- Under that spending, when the month's Activity also has money moved to or from investments, which spending leaves out. %1$s is the amount. -->
+    <string name="activity_spending_excluded">Activity also counts %1$s moved to or from investments, which Spending leaves out.</string>
+    <!-- Request 35, subcategories as rows under their category on the budget. -->
+    <!-- The last row under a category's subcategories, and the item of the category row's long-press menu: opens a name field to add one. -->
+    <string name="subcategory_add">Add subcategory</string>
+    <!-- Spoken for that row. %1$s is the category. -->
+    <string name="subcategory_add_to">Add a subcategory to %1$s</string>
+    <!-- A subcategory row's figure, where its category's figures sit: what it spent this month (negative when refunds were more). %1$s is the amount. -->
+    <string name="subcategory_row_spent">Spent %1$s</string>
+    <!-- Spoken for a subcategory row, after its name: "spent $95.00 in December 2026". %1$s is the amount, %2$s the month. -->
+    <string name="subcategory_row_spent_in">spent %1$s in %2$s</string>
+    <!-- Spoken last for a subcategory row: "subcategory of Groceries". %1$s is the category. -->
+    <string name="subcategory_of">subcategory of %1$s</string>
+    <!-- Request 59: a category's target changing from a later month, in the target editor. A "change" is a new version of the target that applies from a month on; months before it keep the target they had. -->
+    <!-- Over the target editor's fields when what it edits is a change, and the title of each line under "Changes ahead": the month the change applies from. %1$s is the month and year ("January 2027"). -->
+    <string name="target_change_from">From %1$s</string>
+    <!-- The label of the month field on a new change: the month the new target applies from. One word, like a form field's name. -->
+    <string name="target_change_from_label">From</string>
+    <!-- The heading over the list of the target's changes after the month shown. -->
+    <string name="target_changes_ahead">Changes ahead</string>
+    <!-- A row under the target's fields that opens a form to plan a new target from a later month. The ellipsis says it opens a form. -->
+    <string name="target_change_later">Change from a later month…</string>
+    <!-- The title of that form, in the sheet's header (short: it shares the header with Back and Save). -->
+    <string name="target_change_later_title">Change from a later month</string>
+    <!-- A red button at the end of a change's form: removes only this change; the target before it and other changes stay. -->
+    <string name="target_change_remove">Remove this change</string>
+    <!-- Spoken only (TalkBack), for the remove button on a line under "Changes ahead". %1$s is the month and year the change applies from. -->
+    <string name="target_change_remove_named">Remove the change from %1$s</string>
+    <!-- A message after saving a change, with Undo. %1$s is the category's name, %2$s the amount, %3$s the month and year it applies from. -->
+    <string name="target_change_set_toast">The %1$s target changes to %2$s from %3$s.</string>
+    <!-- A message after removing a change, with Undo. %1$s is the category's name, %2$s the month and year the change applied from. -->
+    <string name="target_change_removed_toast">The %1$s target no longer changes from %2$s.</string>
+    <!-- Under the From field when the month picked is too early: a change starts after the month the editor was opened on. %1$s is that month, with its year. -->
+    <!-- Under the From field when another change already starts in the month picked. %1$s is that month and year. -->
+    <!-- Why a change's form can't be saved yet: its amount is empty or zero. -->
+    <string name="target_change_amount_required">Enter a target amount above zero.</string>
+    <!-- Why a target due once (a balance by a date, or once by a date) can't be saved: its date is in a month before the one it starts in. The engine says the same of a change. -->
+    <!-- The title of the confirmation before removing a whole target that has changes planned for later months. %1$s is the category's name. -->
+    <string name="target_remove_title">Remove the target for %1$s?</string>
+    <!-- The confirmation's text: how many changes planned for later months are removed with the target. %1$s is the count. -->
+    <plurals name="target_remove_changes">
+        <item quantity="one">Its %1$s change ahead is removed too.</item>
+        <item quantity="other">Its %1$s changes ahead are removed too.</item>
+    </plurals>
+    <!-- Brief 06: the payoff experience (Request 36). Every figure is the engine's quote for today. -->
+    <!-- Why a loan has no payoff estimate. -->
+    <string name="payoff_unavailable_no_loan">Add the loan\'s details to see when it\'s paid off.</string>
+    <string name="payoff_unavailable_no_plan">This loan has no payoff plan.</string>
+    <string name="payoff_unavailable_needs_repair">This loan\'s details need repair before anything is worked out from them.</string>
+    <string name="payoff_unavailable_newer_version">This loan was set up in a newer version of UrBudget. Update the app to see its plan.</string>
+    <string name="payoff_unavailable_invalid_date">Check the loan\'s dates: one of them isn\'t valid.</string>
+    <string name="payoff_unavailable_not_amortizing">This payment doesn\'t cover the interest, so the loan is never paid off.</string>
+    <string name="payoff_unavailable_infeasible">No payment pays it off by that date.</string>
+    <string name="payoff_unavailable_paid_off">Paid off.</string>
+    <string name="payoff_unavailable_incomplete">Some of this loan\'s history couldn\'t be read, so these figures may be off.</string>
+    <!-- Something on a loan that needs a look. %1$s is a date; in the first, %2$s is an amount of money. -->
+    <string name="payoff_repair_missing_charge">The %1$s payment came without its interest and fees: about %2$s.</string>
+    <string name="payoff_repair_charge_overlap">The %1$s installment has its charges recorded more than once.</string>
+    <string name="payoff_repair_unneeded_charge">An estimated charge for %1$s isn\'t needed any more.</string>
+    <string name="payoff_repair_competing_coverage">More than one payment covers the transfer due %1$s.</string>
+    <string name="payoff_review_next_installment">A payment may be for the next installment, due %1$s. It counts as extra principal until you choose.</string>
+    <string name="payoff_review_open_occurrence">The transfer due %1$s hasn\'t been recorded yet.</string>
+    <string name="payoff_review_unknown_charge">A charge on this loan doesn\'t say which month it\'s for.</string>
+    <string name="payoff_review_late_extra">A scheduled transfer for the installment due %1$s came after it, with more than it needed.</string>
+    <!-- A heading over what needs a look on a loan, and the buttons that fix each. -->
+    <string name="payoff_needs_a_look">Needs a look</string>
+    <string name="payoff_add_estimate">Add estimate</string>
+    <string name="payoff_remove_estimate">Remove estimate</string>
+    <!-- %1$s is the next installment's due date. -->
+    <string name="payoff_keep_next">Count it toward the installment due %1$s</string>
+    <string name="payoff_count_principal">Count as extra principal</string>
+    <string name="payoff_added_estimate">Added the estimated charges.</string>
+    <string name="payoff_removed_estimate">Removed the estimate.</string>
+    <!-- %1$s is the next installment's due date. -->
+    <string name="payoff_kept_next">Counted it toward the installment due %1$s.</string>
+    <string name="payoff_counted_principal">Counted it as extra principal.</string>
+    <!-- The next installment of a loan's plan. %1$s is an amount of money, %2$s a date; in the first two, %1$s is the date. -->
+    <string name="payoff_installment_paid">The installment due %1$s is paid.</string>
+    <string name="payoff_installment_waived">The installment due %1$s is waived.</string>
+    <string name="payoff_installment_late">Late: %1$s was due %2$s.</string>
+    <string name="payoff_installment_part">%1$s still to pay by %2$s.</string>
+    <string name="payoff_installment_next">Next: %1$s due %2$s.</string>
+    <!-- What the payment category has set aside for the plan (%1$s) and what it still needs (%2$s). -->
+    <!-- What the payment category has set aside (%1$s) of the month's whole payment to the loan (%2$s, the installment with any extra), and what it still needs (%3$s). -->
+    <string name="payoff_funding_of">%1$s of %2$s set aside · %3$s still needed</string>
+    <!-- One of the next payments and what is set aside for it. %1$s is the due date, %2$s the amount due; in the short one, %2$s is how much is missing and %3$s the amount due. -->
+    <string name="payoff_reservation_funded">%1$s: %2$s set aside</string>
+    <string name="payoff_reservation_short">%1$s: %2$s short of %3$s</string>
+    <string name="payoff_reservation_unknown">%1$s: %2$s, not known yet</string>
+    <string name="payoff_set_aside">Set aside</string>
+    <string name="payoff_set_aside_of">%1$s of %2$s</string>
+    <!-- More was paid than owed. %1$s is an amount of money. -->
+    <string name="payoff_credit">%1$s more was paid than owed: a credit on this loan.</string>
+    <string name="payoff_confirm_paid_off">Confirm paid off</string>
+    <string name="payoff_confirm_title">Is %1$s paid off?</string>
+    <string name="payoff_confirm_detail">Its plan ends and its linked transfer stops. The loan and its history stay.</string>
+    <string name="payoff_confirmed">Confirmed %1$s is paid off.</string>
+    <!-- The payoff planner: the saved plan, the what-if and its actions. In the first, %1$s is an amount of money, %2$s a day of the month (a number) and %3$s a date. -->
+    <string name="payoff_your_plan">Your plan: %1$s a month, due on day %2$s from %3$s.</string>
+    <string name="payoff_no_plan_yet">No payoff plan yet: these figures use the loan\'s details from next month.</string>
+    <string name="payoff_what_if">What if</string>
+    <string name="payoff_pay_by_needed">To pay it off by %1$s, pay %2$s a month: %3$s more than now.</string>
+    <string name="payoff_use_as_plan">Use as my plan</string>
+    <string name="payoff_set_up_like_this">Set up a plan like this</string>
+    <string name="payoff_what_if_note">A what-if: nothing here changes your budget until you save it as your plan. Interest compounds monthly and each charge is rounded to the cent, so a lender\'s own figures may differ a little.</string>
+    <!-- The payoff plan form. -->
+    <string name="payoff_set_up_plan">Set up payoff plan</string>
+    <string name="payoff_save_plan">Save plan</string>
+    <string name="payoff_remove_plan">Remove plan</string>
+    <!-- Asked before a loan's payoff plan is removed. -->
+    <string name="payoff_remove_plan_title">Remove the payoff plan?</string>
+    <string name="payoff_remove_plan_message">Its loan details stay. You can undo this.</string>
+    <string name="payoff_first_due_date">First due date</string>
+    <string name="payoff_suggested_schedule">Suggested from the monthly transfer into this loan. Check it against your statement.</string>
+    <string name="payoff_suggested_last_payment">Suggested from the day of your last payment. Check it against your statement.</string>
+    <string name="payoff_check_first_due">Check the first due date against your statement.</string>
+    <string name="payoff_pay">Pay</string>
+    <!-- %1$s is the loan's required monthly payment. -->
+    <string name="payoff_mode_required">The required payment (%1$s)</string>
+    <string name="payoff_mode_monthly">More each month</string>
+    <string name="payoff_mode_deadline">Enough to pay it off by a date</string>
+    <!-- %1$s is the budget's currency. -->
+    <string name="payoff_each_month">Each month (%1$s)</string>
+    <!-- %1$s is a category's name. -->
+    <string name="payoff_fund_in">Set the money aside in %1$s each month</string>
+    <string name="payoff_fund_in_category">Set the money aside in its payment category each month</string>
+    <!-- A category the plan changes: %1$s is its name, %2$s the loans it then funds, by name. -->
+    <string name="payoff_funding_becomes">%1$s\'s target becomes the plan for: %2$s.</string>
+    <string name="payoff_funding_stops">%1$s stops setting money aside for this loan.</string>
+    <string name="payoff_replaces_target">It replaces its %1$s monthly target.</string>
+    <string name="payoff_replaces_goal">It replaces its current target.</string>
+    <string name="payoff_change_category">Change %1$s</string>
+    <string name="payoff_pay_from">Pay from</string>
+    <string name="payoff_choose_each_time">Choose each time</string>
+    <string name="payoff_monthly_transfer">Monthly transfer</string>
+    <string name="payoff_transfer_none">None: I\'ll record each payment</string>
+    <string name="payoff_transfer_new">Add a monthly transfer</string>
+    <!-- An existing monthly transfer: %1$s is its amount, %2$s its next date. -->
+    <string name="payoff_transfer_existing">The %1$s transfer on %2$s</string>
+    <string name="payoff_first_transfer">First transfer</string>
+    <string name="payoff_late_transfer">The first transfer is after the first due date: that installment would be late.</string>
+    <!-- The plan's preview: %1$s is how many payments, %2$s a month, %3$s the last payment and %4$s the interest. -->
+    <plurals name="payoff_preview">
+        <item quantity="one">Paid off %2$s: %1$s payment, the last %3$s, with %4$s of interest.</item>
+        <item quantity="other">Paid off %2$s: %1$s payments, the last %3$s, with %4$s of interest.</item>
+    </plurals>
+    <string name="payoff_takes_monthly">That takes %1$s a month.</string>
+    <string name="payoff_transfer_on">The linked transfer is on.</string>
+    <string name="payoff_transfer_paused">The linked transfer is paused.</string>
+    <string name="payoff_pause_transfers">Pause transfers</string>
+    <string name="payoff_resume_transfers">Resume transfers</string>
+    <string name="payoff_choose_date_amount">Choose the first due date and the amount.</string>
+    <string name="payoff_review_categories_first">Review the categories this plan changes first.</string>
+    <string name="payoff_choose_transfer_date">Choose the date of the first transfer.</string>
+    <string name="payoff_saved_plan">Saved the payoff plan for %1$s.</string>
+    <string name="payoff_removed_plan">Removed the payoff plan for %1$s. Its loan details stay.</string>
+    <string name="payoff_paused_transfers">Paused the transfers to %1$s.</string>
+    <string name="payoff_resumed_transfers">Resumed the transfers to %1$s.</string>
+    <!-- Comparing debts paid from one monthly amount. -->
+    <string name="payoff_compare_debts">Compare debts</string>
+    <string name="payoff_compare_limit">Each month for all of them (%1$s)</string>
+    <string name="payoff_pay_extra_to">Pay extra to</string>
+    <string name="payoff_highest_rate">Highest rate first</string>
+    <string name="payoff_smallest_balance">Smallest balance first</string>
+    <string name="payoff_compare_short">The minimums together are %1$s a month. Enter at least that.</string>
+    <string name="payoff_compare_never">At this amount a debt never goes down: its interest is more than it\'s paid.</string>
+    <string name="payoff_compare_too_long">Paying these off takes more than 100 years at this amount.</string>
+    <string name="payoff_compare_no_debts">No debts with loan details to compare.</string>
+    <string name="payoff_compare_extra">%1$s a month above the minimums goes to one debt at a time; when one is paid off, its payment moves to the next.</string>
+    <!-- With no amount entered, the debts are compared at their minimums together, %1$s a month; a paid-off debt's payment moves to the next one. -->
+    <string name="payoff_compare_minimums">Compared at the minimums together, %1$s a month. When a debt is paid off, its payment moves to the next; enter more to see what paying extra does.</string>
+    <!-- A debt in the comparison: %1$s owed, %2$s its rate, %3$s its minimum payment. -->
+    <string name="payoff_compare_debt">Owed %1$s · %2$s · minimum %3$s</string>
+    <string name="payoff_compare_interest">%1$s interest</string>
+    <string name="payoff_all_paid_off">All paid off</string>
+    <string name="payoff_time">Time</string>
+    <!-- %1$s lists the debts left out, each with why in brackets. -->
+    <string name="payoff_compare_excluded">Not included: %1$s.</string>
+    <string name="payoff_excluded_no_terms">No loan details yet</string>
+    <string name="payoff_excluded_needs_repair">Its details need repair</string>
+    <string name="payoff_excluded_newer_version">Set up in a newer version</string>
+    <!-- Under Compare debts. Until next month each debt is paid only what is due (an overdue payment is paid now, as its plan has it); the monthly amount entered above starts on the 1st of next month. -->
+    <string name="payoff_compare_note">Only a comparison: it changes no plan. Open a debt\'s plan to pay it that way. Until the 1st of next month, each debt gets only what\'s due, overdue payments included; the monthly amount starts then.</string>
+    <!-- Recording a payment to a loan with a plan. -->
+    <string name="payoff_counts_toward">Counts toward</string>
+    <string name="payoff_next_installment">The next installment due</string>
+    <string name="payoff_extra_principal">Extra principal only</string>
+    <string name="payoff_of_which_costs">Of which interest and fees (%1$s)</string>
+    <string name="payoff_charge_type">Charge type</string>
+    <!-- Where the payment goes: %1$s an amount, %2$s a due date, %3$s the extra. -->
+    <string name="payoff_applied">%1$s for the installment due %2$s</string>
+    <string name="payoff_applied_extra">%1$s for the installment due %2$s, %3$s extra</string>
+    <string name="payoff_applied_principal">%1$s extra principal</string>
+    <!-- A previewed payment's line: %1$s of interest and fees comes with it, saved with it (A6-F8). -->
+    <string name="payoff_charges_added">Interest and fees added: %1$s</string>
+    <string name="payoff_owed_after">Owed after: %1$s</string>
+    <string name="payoff_costs_line">The %1$s of interest and fees is its own line, spending the category; the rest goes to the loan.</string>
+    <string name="payoff_costs_less">Enter interest and fees as less than the payment.</string>
+    <string name="payoff_dated_ahead">A payment dated ahead goes to the next installment. What it counts toward, and its interest and fees, are chosen once it\'s paid.</string>
+    <string name="payoff_category_this_payment">The category is for this payment only; the plan keeps its own.</string>
+    <!-- The review of a planned loan payment's lines. -->
+    <string name="payoff_review_lines">Review payment lines</string>
+    <string name="payoff_review_lines_action">Review payment lines…</string>
+    <!-- %1$s is the payment's amount, %2$s the due date of its installment. -->
+    <string name="payoff_reshape_intro">A %1$s payment for the installment due %2$s. It stays that amount and counts for that installment.</string>
+    <string name="payoff_reshape_lines">Interest and fees in this payment</string>
+    <string name="payoff_other_charges">Other charges</string>
+    <string name="payoff_charge_amount">Charge amount (%1$s)</string>
+    <string name="payoff_payment_category_hint">The payment\'s category</string>
+    <string name="payoff_charge_category">Charge category</string>
+    <string name="payoff_reshape_replaces">Estimated charges these lines replace</string>
+    <!-- %1$s is an amount, %2$s a date. -->
+    <string name="payoff_estimated_on">%1$s estimated on %2$s</string>
+    <!-- %1$s is how many cost lines, %2$s their total. -->
+    <plurals name="payoff_reshape_collapse">
+        <item quantity="one">Its %1$s cost line (%2$s) will become one charge on the loan, kept as the statement\'s record; the payment will become one transfer.</item>
+        <item quantity="other">Its %1$s cost lines (%2$s) become one charge on the loan, kept as the statement\'s record; the payment becomes one transfer.</item>
+    </plurals>
+    <string name="payoff_reshape_owed">Owed now: %1$s; after this change: %2$s.</string>
+    <!-- %1$s is a count. -->
+    <plurals name="payoff_reshape_removed">
+        <item quantity="one">%1$s estimated charge is removed.</item>
+        <item quantity="other">%1$s estimated charges are removed.</item>
+    </plurals>
+    <string name="payoff_reshaped_split">Split the interest and fees out of the payment.</string>
+    <string name="payoff_reshaped_collapse">Combined the payment\'s lines into one transfer.</string>
+    <!-- The questions imports raise on a loan's screens. -->
+    <string name="payoff_split_statement">Split into a statement…</string>
+    <string name="payoff_enter_transfer">Enter the transfer</string>
+    <string name="payoff_entered_transfer">Entered the scheduled transfer.</string>
+    <string name="payoff_skip_transfer">Skip it: a payment stood in for it</string>
+    <!-- %1$s is the transfer's due date. -->
+    <string name="payoff_skipped_transfer">Skipped the scheduled transfer due %1$s.</string>
+    <string name="payoff_split_title">Split the lender\'s charge</string>
+    <!-- %1$s is the charge's amount, %2$s its date. -->
+    <string name="payoff_statement_intro">A %1$s charge on %2$s. Choose the installment it\'s the statement of and what it\'s made of.</string>
+    <string name="payoff_installment">Installment</string>
+    <!-- %1$s is a due date. -->
+    <string name="payoff_due_on">Due %1$s</string>
+    <!-- %1$s is what the typed parts add up to, %2$s the charge. -->
+    <string name="payoff_parts_total">The parts add up to %1$s of the %2$s charge.</string>
+    <!-- %1$s is the installment's due date. -->
+    <string name="payoff_saved_statement">Saved the lender\'s charge as the %1$s statement.</string>
+    <!-- A Balance sheet loan row's actions. -->
+    <string name="payoff_open_register">Open register</string>
+    <!-- Brief 06 wave 2: the answers to what needs a look (loanRepairChoices). One whole sentence
+         for each charge part (interest, fees, escrow, other charges) or the whole installment, so
+         each language can make the part agree with the sentence. -->
+    <!-- A saved waiver. %1$s is the amount waived, %2$s the installment's due date. -->
+    <string name="payoff_waived_line_interest">Waived: %1$s of interest for the installment due %2$s.</string>
+    <string name="payoff_waived_line_fees">Waived: %1$s of fees for the installment due %2$s.</string>
+    <string name="payoff_waived_line_escrow">Waived: %1$s of escrow for the installment due %2$s.</string>
+    <string name="payoff_waived_line_other">Waived: %1$s of other charges for the installment due %2$s.</string>
+    <string name="payoff_waived_line_installment">Waived: %1$s of the installment due %2$s.</string>
+    <string name="payoff_waived_heading">Waived</string>
+    <string name="payoff_restore">Restore</string>
+    <!-- After a waiver is restored. %1$s is the installment's due date. -->
+    <string name="payoff_restored_interest">Restored the interest for %1$s.</string>
+    <string name="payoff_restored_fees">Restored the fees for %1$s.</string>
+    <string name="payoff_restored_escrow">Restored the escrow for %1$s.</string>
+    <string name="payoff_restored_other">Restored the other charges for %1$s.</string>
+    <string name="payoff_restored_installment">Restored the installment due %1$s.</string>
+    <!-- A button that waives one part of a missing charge. %1$s is its estimated amount. -->
+    <string name="payoff_waive_part_interest">Waive the interest (%1$s)</string>
+    <string name="payoff_waive_part_fees">Waive the fees (%1$s)</string>
+    <string name="payoff_waive_part_escrow">Waive the escrow (%1$s)</string>
+    <string name="payoff_waive_part_other">Waive the other charges (%1$s)</string>
+    <!-- After one part of a missing charge is waived. %1$s is the installment's due date. -->
+    <string name="payoff_waived_part_interest">Waived the interest for %1$s.</string>
+    <string name="payoff_waived_part_fees">Waived the fees for %1$s.</string>
+    <string name="payoff_waived_part_escrow">Waived the escrow for %1$s.</string>
+    <string name="payoff_waived_part_other">Waived the other charges for %1$s.</string>
+    <string name="payoff_waive_all">Waive all</string>
+    <!-- %1$s is a due date. -->
+    <string name="payoff_waived_all">Waived the charges for %1$s.</string>
+    <!-- A charge recorded twice for one installment: UrBudget's estimate, or the lender's. %1$s is an amount, %2$s a date. -->
+    <string name="payoff_overlap_estimated_interest">Estimated interest of %1$s on %2$s</string>
+    <string name="payoff_overlap_estimated_fees">Estimated fees of %1$s on %2$s</string>
+    <string name="payoff_overlap_estimated_escrow">Estimated escrow of %1$s on %2$s</string>
+    <string name="payoff_overlap_estimated_other">Estimated other charges of %1$s on %2$s</string>
+    <string name="payoff_overlap_lender_interest">Lender\'s interest of %1$s on %2$s</string>
+    <string name="payoff_overlap_lender_fees">Lender\'s fees of %1$s on %2$s</string>
+    <string name="payoff_overlap_lender_escrow">Lender\'s escrow of %1$s on %2$s</string>
+    <string name="payoff_overlap_lender_other">Lender\'s other charges of %1$s on %2$s</string>
+    <string name="payoff_move_installment">Move to its installment…</string>
+    <!-- Two payments cover one scheduled transfer. %1$s is its amount, %2$s its date. -->
+    <string name="payoff_which_transfer">Which payment is the %1$s transfer due %2$s?</string>
+    <!-- %1$s is an amount, %2$s a date. -->
+    <string name="payoff_amount_on">%1$s on %2$s</string>
+    <string name="payoff_is_transfer">This is the transfer</string>
+    <!-- %1$s is the chosen payment's date. -->
+    <string name="payoff_kept_transfer">The %1$s payment is the scheduled transfer; the other stays a payment.</string>
+    <!-- A late scheduled extra. %1$s is an amount. -->
+    <string name="payoff_keep_late_principal">Keep %1$s as extra principal</string>
+    <string name="payoff_kept_late_principal">Kept the %1$s as extra principal.</string>
+    <!-- %1$s is an amount, %2$s a due date. -->
+    <string name="payoff_counted_late_next">Counted the %1$s toward the installment due %2$s.</string>
+    <!-- Removing a planned loan's estimated charge from the register. -->
+    <string name="payoff_remove_the_estimate">Remove the estimate?</string>
+    <!-- The estimate, by its part. %1$s is its amount, %2$s the installment's due date. -->
+    <string name="payoff_estimate_of_interest">The estimated interest of %1$s for the installment due %2$s.</string>
+    <string name="payoff_estimate_of_fees">The estimated fees of %1$s for the installment due %2$s.</string>
+    <string name="payoff_estimate_of_escrow">The estimated escrow of %1$s for the installment due %2$s.</string>
+    <string name="payoff_estimate_of_other">The estimated other charges of %1$s for the installment due %2$s.</string>
+    <!-- Why removing a paid installment's estimate waives its part. -->
+    <string name="payoff_estimate_required_interest">That installment is paid, so removing its estimate waives the interest: the loan won\'t count it. Undo brings it back.</string>
+    <string name="payoff_estimate_required_fees">That installment is paid, so removing its estimate waives the fees: the loan won\'t count them. Undo brings them back.</string>
+    <string name="payoff_estimate_required_escrow">That installment is paid, so removing its estimate waives the escrow: the loan won\'t count it. Undo brings it back.</string>
+    <string name="payoff_estimate_required_other">That installment is paid, so removing its estimate waives the other charges: the loan won\'t count them. Undo brings them back.</string>
+    <string name="payoff_estimate_covered">Another charge or a waiver already covers it, so it can go as it is.</string>
+    <string name="payoff_waive_remove">Waive and remove</string>
+    <!-- After an estimate is removed and its part waived. %1$s is the installment's due date. -->
+    <string name="payoff_removed_waived_interest">Removed the estimate and waived the interest for %1$s.</string>
+    <string name="payoff_removed_waived_fees">Removed the estimate and waived the fees for %1$s.</string>
+    <string name="payoff_removed_waived_escrow">Removed the estimate and waived the escrow for %1$s.</string>
+    <string name="payoff_removed_waived_other">Removed the estimate and waived the other charges for %1$s.</string>
+    <!-- Recording a payment after the month's installment is paid. %1$s is the next installment's due date. -->
+    <string name="payoff_next_installment_on">The next installment, due %1$s</string>
+    <!-- What tapping a planned loan payment in the Forecast's Coming up does (read as an action: "Double-tap to …"). -->
+    <string name="payoff_open_plan">Open the payoff plan</string>
+    <!-- Review payment lines: another interest or fee line. -->
+    <string name="payoff_add_line">Add a line</string>
+    <string name="payoff_remove_line">Remove line</string>
+    <!-- Search UrBudget (Request 57): the magnifier on every bar, the search screen, its answers and the register's search views. -->
+    <!-- The magnifier's label on every bar, the search field's hint, and the More sheet's header button. -->
+    <string name="search_open">Search UrBudget</string>
+    <string name="search_close">Close search</string>
+    <string name="search_clear">Clear search</string>
+    <!-- Search's scopes, a row of choices under the field. -->
+    <string name="search_scope_all">All</string>
+    <string name="search_scope_transactions">Transactions</string>
+    <string name="search_scope_budget">Budget</string>
+    <string name="search_scope_go_to">Go to</string>
+    <string name="search_scope_learn">Learn</string>
+    <!-- Before anything is typed. -->
+    <string name="search_zero_title">Search payees, transactions, categories, settings and Learn</string>
+    <string name="search_zero_hint">Try “spent on groceries this month” or “dark mode”.</string>
+    <string name="search_best_match">Best match</string>
+    <!-- Result groups' headings. -->
+    <string name="search_group_payees">Payees</string>
+    <string name="search_group_transactions">Transactions</string>
+    <string name="search_group_saved_views">Saved views</string>
+    <string name="search_group_categories">Categories</string>
+    <string name="search_group_accounts">Accounts</string>
+    <string name="search_group_bills">Bills</string>
+    <string name="search_group_loans">Loans</string>
+    <string name="search_group_holdings">Holdings</string>
+    <string name="search_group_attention">Needs attention</string>
+    <string name="search_group_go_to">Go to</string>
+    <string name="search_group_learn">Learn</string>
+    <!-- A group's rows open in place: up to three show first. -->
+    <string name="search_show_more">Show more</string>
+    <string name="search_show_fewer">Show fewer</string>
+    <string name="search_see_all_transactions">See all matching transactions</string>
+    <!-- A row's own control that opens its related links under it. -->
+    <string name="search_related">Related</string>
+    <string name="search_related_hide">Hide related</string>
+    <!-- Related links, by what they open. -->
+    <string name="search_related_spending_this_month">Spending this month</string>
+    <string name="search_related_how_it_adds_up">How it adds up</string>
+    <string name="search_related_activity">Activity</string>
+    <string name="search_related_target">Target</string>
+    <string name="search_related_definition">Definition</string>
+    <string name="search_related_lesson">Lesson</string>
+    <string name="search_related_payee_history">Payee history</string>
+    <string name="search_related_payee_rules">Payee rules</string>
+    <string name="search_related_card_payment">Card payment</string>
+    <string name="search_related_scenario">Try a one-off payment</string>
+    <string name="search_related_record_payment">Record a payment</string>
+    <string name="search_related_set_up_plan">Set up a payoff plan</string>
+    <string name="search_related_schedule">Scheduled transaction</string>
+    <string name="search_related_register">Transactions</string>
+    <string name="search_related_reimbursed_by">Reimbursed by</string>
+    <string name="search_related_reimburses">Reimburses</string>
+    <string name="search_related_explain_category">Explain this category</string>
+    <string name="search_related_moves">Moves this month</string>
+    <string name="search_related_pay_card">Pay the card</string>
+    <!-- What search understood: both ends of the period, as days. -->
+    <string name="search_period">From %1$s to %2$s</string>
+    <!-- Suggestions beside the results; nothing changes until one is chosen. -->
+    <string name="search_did_you_mean">Did you mean “%1$s”?</string>
+    <string name="search_use_period">Use %1$s</string>
+    <string name="search_add_filter">Add filter: %1$s</string>
+    <!-- How the results stand. -->
+    <string name="search_loading">Searching…</string>
+    <string name="search_no_matches">No matches for “%1$s”</string>
+    <string name="search_unavailable">Search isn\'t available right now.</string>
+    <string name="search_budget_loading">Still looking in your budget…</string>
+    <string name="search_budget_partial">Some of your budget couldn\'t be searched, so this list may be incomplete.</string>
+    <string name="search_budget_unavailable">Your budget couldn\'t be searched just now. Settings and Learn are still here.</string>
+    <string name="search_no_longer_there">That\'s no longer there. The results have been refreshed.</string>
+    <!-- A memo matched while amounts are hidden: the memo itself isn't shown. -->
+    <string name="search_matched_memo">Matched memo</string>
+    <string name="search_inactive">Hidden or closed</string>
+    <string name="search_choose_one">Choose one</string>
+    <!-- On a page's own search field, and on Help: search everything, or Learn, with the same words. -->
+    <string name="search_all_of_urbudget">Search all of UrBudget</string>
+    <string name="search_learn">Search Learn</string>
+    <!-- Answers, worded here from the figures search reads. %1$s is the count in plurals. -->
+    <plurals name="search_answer_spent_across">
+        <item quantity="one">%2$s spent across %1$s transaction</item>
+        <item quantity="other">%2$s spent across %1$s transactions</item>
+    </plurals>
+    <string name="search_answer_available_in">%1$s available in %2$s</string>
+    <string name="search_answer_balance_of">%1$s: %2$s</string>
+    <string name="search_answer_payee_default">Today %1$s gets %2$s (its saved default).</string>
+    <string name="search_answer_payee_history">Today %1$s gets %2$s (from its history).</string>
+    <string name="search_answer_payee_none">%1$s has no category it gets yet.</string>
+    <string name="search_answer_payee_saved_in">Its receipts were saved in %1$s.</string>
+    <plurals name="search_answer_refunds">
+        <item quantity="one">%1$s refund</item>
+        <item quantity="other">%1$s refunds</item>
+    </plurals>
+    <plurals name="search_answer_bills_due">
+        <item quantity="one">%1$s bill due %2$s</item>
+        <item quantity="other">%1$s bills due %2$s</item>
+    </plurals>
+    <plurals name="search_answer_short_bills">
+        <item quantity="one">%1$s bill is short</item>
+        <item quantity="other">%1$s bills are short</item>
+    </plurals>
+    <string name="search_answer_no_short_bills">No short bills from %1$s to %2$s</string>
+    <string name="search_answer_linked_entry">%1$s on %2$s: linked entry</string>
+    <string name="search_answer_no_linked_entry">%1$s on %2$s: no linked entry found</string>
+    <plurals name="search_answer_loan_payoff">
+        <item quantity="one">Paid off in %2$s, %1$s payment</item>
+        <item quantity="other">Paid off in %2$s, %1$s payments</item>
+    </plurals>
+    <string name="search_answer_planless_loan">No payoff plan: monthly requirement unavailable</string>
+    <string name="search_answer_loan_owed">%1$s due this month, %2$s overdue, %3$s optional extra</string>
+    <string name="search_answer_holding_value">%1$s: %2$s on %3$s</string>
+    <!-- How a category's available adds up this month: carried in, assigned, activity, available. -->
+    <string name="search_answer_how_it_adds_up">%1$s carried in, %2$s assigned, %3$s activity: %4$s available</string>
+    <!-- A credit card's payment category beside what the card owes. -->
+    <string name="search_answer_card_payment">%1$s set aside for the %2$s owed</string>
+    <string name="search_answer_card_payment_short">%1$s set aside for the %2$s owed: %3$s short</string>
+    <string name="search_answer_short_bills_unknown">Some bills from %1$s to %2$s couldn\'t be checked, so some may be short</string>
+    <!-- A loan's balance before trying an extra payment, and its planned monthly payment when it has a plan. -->
+    <string name="search_answer_extra_payment">%1$s still owed, %2$s a month by its plan</string>
+    <string name="search_answer_extra_payment_planless">%1$s still owed</string>
+    <string name="search_answer_nothing_needs_attention">Nothing needs your attention</string>
+    <!-- One attention group in an answer, with the count the budget's own read (or the client's source) gives; "—" stands for a count not known. -->
+    <plurals name="search_attention_overspent">
+        <item quantity="one">%1$s overspent category</item>
+        <item quantity="other">%1$s overspent categories</item>
+    </plurals>
+    <plurals name="search_attention_underfunded">
+        <item quantity="one">%1$s underfunded category</item>
+        <item quantity="other">%1$s underfunded categories</item>
+    </plurals>
+    <plurals name="search_attention_overdue_bills">
+        <item quantity="one">%1$s overdue bill</item>
+        <item quantity="other">%1$s overdue bills</item>
+    </plurals>
+    <plurals name="search_attention_needs_category">
+        <item quantity="one">%1$s transaction needs a category</item>
+        <item quantity="other">%1$s transactions need a category</item>
+    </plurals>
+    <plurals name="search_attention_unapproved">
+        <item quantity="one">%1$s transaction to approve</item>
+        <item quantity="other">%1$s transactions to approve</item>
+    </plurals>
+    <plurals name="search_attention_flagged">
+        <item quantity="one">%1$s flagged transaction</item>
+        <item quantity="other">%1$s flagged transactions</item>
+    </plurals>
+    <plurals name="search_attention_loan_repairs">
+        <item quantity="one">%1$s loan to repair</item>
+        <item quantity="other">%1$s loans to repair</item>
+    </plurals>
+    <plurals name="search_attention_funding_review">
+        <item quantity="one">%1$s bill to fund</item>
+        <item quantity="other">%1$s bills to fund</item>
+    </plurals>
+    <plurals name="search_attention_incomplete_forecast">
+        <item quantity="one">%1$s forecast gap</item>
+        <item quantity="other">%1$s forecast gaps</item>
+    </plurals>
+    <plurals name="search_attention_sync_review">
+        <item quantity="one">%1$s sync change to review</item>
+        <item quantity="other">%1$s sync changes to review</item>
+    </plurals>
+    <plurals name="search_attention_import_review">
+        <item quantity="one">%1$s import to review</item>
+        <item quantity="other">%1$s imports to review</item>
+    </plurals>
+    <plurals name="search_attention_saved_view_repair">
+        <item quantity="one">%1$s saved view to repair</item>
+        <item quantity="other">%1$s saved views to repair</item>
+    </plurals>
+    <plurals name="search_attention_bank_messages">
+        <item quantity="one">%1$s bank message waiting</item>
+        <item quantity="other">%1$s bank messages waiting</item>
+    </plurals>
+    <string name="search_answer_partial">Some of this couldn\'t be read, so it may be incomplete.</string>
+    <!-- Undo or Redo found by search: asked first, never done from the result. -->
+    <string name="search_confirm_undo">Undo the last change?</string>
+    <string name="search_confirm_redo">Redo the change you undid?</string>
+    <!-- The register opened from search: its states, and why it can't be saved as a view. -->
+    <string name="search_register_not_savable">Search results are a list of transactions, not filters, so they can\'t be saved as a view.</string>
+    <string name="search_register_missing">This transaction isn\'t in this register anymore.</string>
+    <string name="search_register_loading">Finding matches…</string>
+    <string name="search_register_stale">Updating the matches. Amounts that may have changed are hidden until then.</string>
+    <string name="search_register_empty">Nothing matches this search.</string>
+    <plurals name="search_register_more_filters">
+        <item quantity="one">%1$s more filter</item>
+        <item quantity="other">%1$s more filters</item>
+    </plurals>
+    <!-- A Go to result's title: the assign sheet's choice to assign only the money that's available. -->
+    <string name="search_title_only_available">Only use available money</string>
+    <string name="views_problem_newer">A newer version of UrBudget saved this view. Update UrBudget to open it.</string>
+    <plurals name="group_delete_hidden">
+        <item quantity="one">Including %1$s hidden category.</item>
+        <item quantity="other">Including %1$s hidden categories.</item>
+    </plurals>
+    <string name="stocks_and_funds_together_fell_amount">Stocks and funds together fell %1$s</string>
+    <string name="stocks_and_funds_together_rose_amount">Stocks and funds together rose %1$s</string>
+    <string name="a_card_s_payment_category_follows_the_card_so_it">A card\'s payment category follows the card, so it can\'t be planned here.</string>
+    <string name="a_one_off_adds_to_a_target_that_asks_for_an">A one-off adds to a target that asks for an amount each month.</string>
+    <string name="activity_in_later_months">Activity in later months</string>
+    <string name="add_a_one_off">Add a one-off</string>
+    <string name="amount_each_month">%1$s each month</string>
+    <string name="amount_more_a_month_from_from_covers_it">%1$s more a month from %2$s covers it.</string>
+    <string name="amount_more_a_month_from_from_through_month_then">%1$s more a month from %2$s through %3$s, then back.</string>
+    <string name="amount_was_was">%1$s, was %2$s</string>
+    <plurals name="applied_the_plan_s_changes_to_count_categories">
+        <item quantity="one">Applied the plan\'s changes to %1$s category.</item>
+        <item quantity="other">Applied the plan\'s changes to %1$s categories.</item>
+    </plurals>
+    <string name="applied_the_plan_s_changes_to_name">Applied the plan\'s changes to %1$s.</string>
+    <string name="apply_your_changes">Apply your changes?</string>
+    <string name="as_recent_months_went">As recent months went</string>
+    <string name="as_targets_ask">As targets ask</string>
+    <string name="assigned_in_later_months">Assigned in later months</string>
+    <string name="available_at_the_end">Available at the end</string>
+    <string name="available_at_the_end_of_each_month_with_the">Available at the end of each month, with the month\'s target as a line</string>
+    <string name="available_at_the_end_of_month">Available at the end of %1$s</string>
+    <string name="available_each_month">Available each month</string>
+    <string name="balance_amount">Balance %1$s</string>
+    <string name="balance_at_the_end">Balance at the end</string>
+    <string name="balance_at_the_start">Balance at the start</string>
+    <string name="bill">Bill</string>
+    <string name="bill_from_its_target">Bill from its target</string>
+    <string name="bills_and_income_from_your_plan">Bills and income from your plan</string>
+    <string name="budget_calendar">Budget calendar</string>
+    <string name="change_the_target_from_a_month">Change the target from a month</string>
+    <string name="change_with_the_changes">%1$s with the changes</string>
+    <string name="changed_not_applied_yet">Changed, not applied yet</string>
+    <string name="changes_not_applied_yet">Changes not applied yet</string>
+    <plurals name="count_changes_not_applied_yet">
+        <item quantity="one">%1$s change not applied yet</item>
+        <item quantity="other">%1$s changes not applied yet</item>
+    </plurals>
+    <plurals name="count_changes_to_the_plan_aren_t_applied_yet">
+        <item quantity="one">%1$s change to the plan isn\'t applied yet.</item>
+        <item quantity="other">%1$s changes to the plan aren\'t applied yet.</item>
+    </plurals>
+    <string name="cover_it_from_to_month">Cover it, %1$s to %2$s</string>
+    <string name="each_month">Each month</string>
+    <string name="each_square_shows_available_at_the_end_of_the">Each square shows Available at the end of the month.</string>
+    <string name="each_square_shows_only_how_the_month_stands_by">Each square shows only how the month stands, by its colour.</string>
+    <string name="each_square_shows_the_month_s_target">Each square shows the month\'s target.</string>
+    <string name="each_square_shows_the_spending_in_the_month">Each square shows the spending in the month.</string>
+    <string name="each_square_shows_what_s_assigned_in_the_month">Each square shows what\'s assigned in the month.</string>
+    <string name="entered_for_a_later_date">Entered for a later date</string>
+    <string name="everyday_spending_as_recent_months_went">Everyday spending, as recent months went</string>
+    <string name="expected_from_today">Expected from today</string>
+    <string name="expected_income_less_everyday_spending">Expected income less everyday spending</string>
+    <string name="extra_in_that_month">Extra in that month</string>
+    <string name="follows_the_card">Follows the card</string>
+    <string name="from_month">From %1$s</string>
+    <string name="from_month_on">From %1$s on</string>
+    <string name="from_to_through">%1$s to %2$s</string>
+    <string name="from_today_what_s_scheduled_bills_from_targets">From today: what\'s scheduled, bills from targets, paydays and your budget accounts\' balance at the end of each day.</string>
+    <string name="in_amount">In %1$s</string>
+    <string name="in_month_available_would_be_amount_short">In %1$s, Available would be %2$s short.</string>
+    <string name="in_so_far">In so far</string>
+    <string name="income_expected_in_month">Income expected in %1$s</string>
+    <string name="its_kind_of_target_stays_the_same_the_amount">Its kind of target stays the same; the amount changes from that month on.</string>
+    <string name="its_target_covers_everything_expected_through">Its target covers everything expected through %1$s.</string>
+    <string name="its_target_saves_up_by_a_date_so_it_changes_from">Its target saves up by a date, so it changes from a month on: open one month.</string>
+    <string name="keep_planning">Keep planning</string>
+    <string name="keep_this_change">Keep this change</string>
+    <string name="last_3_months_and_the_next_12">Last 3 months and the next 12</string>
+    <string name="later_months_planned_from_the_targets">Later months: planned from the targets</string>
+    <string name="loan_payment_2">Loan payment</string>
+    <string name="lowest_available">Lowest Available</string>
+    <string name="lowest_available_month">Lowest Available: %1$s</string>
+    <string name="month_day_by_day">%1$s day by day</string>
+    <string name="months_you_chose">Months you chose</string>
+    <string name="name_month_state">%1$s, %2$s: %3$s.</string>
+    <string name="name_month_state_target_target_assigned_assigned">%1$s, %2$s: %3$s. Target %4$s, assigned %5$s, spending %6$s, Available %7$s.</string>
+    <string name="name_month_state_target_target_assigned_assigned_2">%1$s, %2$s: %3$s. Target %4$s, assigned %5$s, activity %6$s, Available %7$s.</string>
+    <string name="new_target">New target</string>
+    <string name="next_12_months">Next 12 months</string>
+    <string name="next_category">Next category</string>
+    <string name="no_category_has_a_target_in_this_period">No category has a target in this period.</string>
+    <string name="no_category_is_underfunded_or_overspent_in_this">No category is underfunded or overspent in this period.</string>
+    <string name="no_target">No target</string>
+    <string name="not_applied">Not applied</string>
+    <string name="not_in_the_budget_yet">Not in the budget yet</string>
+    <string name="now_from_low_to_high">Now from %1$s to %2$s</string>
+    <string name="only_month">Only %1$s</string>
+    <string name="open_its_plan">Open its plan</string>
+    <string name="out_amount">Out %1$s</string>
+    <string name="out_so_far">Out so far</string>
+    <plurals name="over_its_target_count_months_running">
+        <item quantity="one">Over its target last month</item>
+        <item quantity="other">Over its target %1$s months running</item>
+    </plurals>
+    <string name="plan_everyday_spending">Plan everyday spending</string>
+    <string name="plan_for_name">Plan for %1$s</string>
+    <string name="plan_later_months_planned">Later months are planned: each target funded, with what\'s scheduled, bills from targets and everyday spending as the Forecast expects them.</string>
+    <string name="plan_several_months">Several months</string>
+    <string name="plan_tap_a_square">Tap a square to see its month and change its target. Tap a month at the top to see it day by day.</string>
+    <string name="plan_tap_income">Tap this month\'s Income to add what you expect to earn each month.</string>
+    <string name="plan_tap_later_month">Tap a later month to change its target.</string>
+    <string name="planned_funded">Planned: funded</string>
+    <string name="planned_runs_short">Planned: runs short</string>
+    <string name="planned_underfunded">Planned: underfunded</string>
+    <string name="previous_category">Previous category</string>
+    <string name="raise_it_from_from_on">Raise it from %1$s on</string>
+    <string name="raise_its_target_before_then_to_cover_it">Raise its target before then to cover it.</string>
+    <string name="raise_the_target_to_amount">Raise the target to %1$s</string>
+    <string name="ready_to_assign_2">Ready to Assign</string>
+    <string name="recent_months">Recent months</string>
+    <string name="remove_this_month_s_change">Remove this month\'s change</string>
+    <string name="rest_of_month">Rest of %1$s</string>
+    <string name="runs_short">Runs short</string>
+    <string name="same_as_month">Same as %1$s</string>
+    <string name="save_up_for_something">Save up for something</string>
+    <string name="show_categories">Show categories</string>
+    <string name="show_in_each_square">Show in each square</string>
+    <string name="show_month_day_by_day">Show %1$s day by day</string>
+    <string name="skip_these_months">Skip these months</string>
+    <string name="skip_this_month">Skip this month</string>
+    <string name="spending_in_later_months">Spending in later months</string>
+    <string name="spread_evenly_over_the_days">spread evenly over the days</string>
+    <string name="spread_over_the_months_until_then_and_back_after">Spread over the months until then, and back after.</string>
+    <string name="take_back_the_last_one">Take back the last one</string>
+    <string name="target_each_month">Target each month</string>
+    <string name="target_now">Target now</string>
+    <string name="that_covers_the_shortfall_in_month">That covers the shortfall in %1$s.</string>
+    <string name="that_month_s_target_goes_up_by_this_much_and">That month\'s target goes up by this much, and back the month after.</string>
+    <string name="the_income_you_expect_each_month_to_compare_with">The income you expect each month, to compare with what your targets ask for.</string>
+    <string name="this_can_t_be_applied_reason">This can\'t be applied: %1$s</string>
+    <string name="this_category_has_no_target_give_it_one_to_plan">This category has no target. Give it one to plan its months.</string>
+    <string name="this_year">This year</string>
+    <string name="usually_spends">Usually spends</string>
+    <string name="was_amount">Was %1$s</string>
+    <string name="what_came_in_and_went_out_each_day">What came in and went out each day.</string>
+    <string name="what_happened_or_is_happening_now_targets_can">What happened, or is happening now. Targets can change from %1$s.</string>
+    <string name="what_it_costs">What it costs</string>
+    <string name="what_it_s_saving_up_for">What it\'s saving up for</string>
+    <string name="which_months">Which months</string>
+    <string name="with_targets">With targets</string>
+    <string name="working_it_out">Working it out…</string>
+    <plurals name="your_budget_accounts_balance_would_be_below_zero">
+        <item quantity="one">Your budget accounts\' balance would be below zero on %1$s day.</item>
+        <item quantity="other">Your budget accounts\' balance would be below zero on %1$s days.</item>
+    </plurals>
+    <string name="your_budget_starts_in_month_so_the_months_before">Your budget starts in %1$s, so the months before it are empty.</string>
 </resources>

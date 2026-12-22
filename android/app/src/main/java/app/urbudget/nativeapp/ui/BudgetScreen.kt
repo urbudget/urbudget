@@ -10,6 +10,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
@@ -50,9 +51,15 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.urbudget.nativeapp.AmountPrivacy
 import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.Money
 import app.urbudget.nativeapp.R
+import app.urbudget.nativeapp.Subcategory
+import app.urbudget.nativeapp.SubcategoryChoice
+import app.urbudget.nativeapp.SubcategoryIndex
+import app.urbudget.nativeapp.activitySpending
+import app.urbudget.nativeapp.activitySpendingRequest
 import app.urbudget.nativeapp.traced
 import app.urbudget.nativeapp.Fresh
 import app.urbudget.nativeapp.Words
@@ -64,7 +71,6 @@ import app.urbudget.nativeapp.TipAction
 import app.urbudget.nativeapp.TourStops
 import app.urbudget.nativeapp.isSampleBudget
 import app.urbudget.nativeapp.isPracticeBudget
-import app.urbudget.nativeapp.movedBetweenCategories
 import app.urbudget.nativeapp.journeyTicks
 import app.urbudget.nativeapp.tipSeen
 import app.urbudget.nativeapp.GuideCard
@@ -76,6 +82,7 @@ import app.urbudget.nativeapp.parseJourney
 import app.urbudget.nativeapp.parseTasks
 import app.urbudget.nativeapp.practiceTask
 import app.urbudget.nativeapp.parseTip
+import app.urbudget.nativeapp.libraryBudgets
 import app.urbudget.nativeapp.sampleExit
 import app.urbudget.nativeapp.tipsShown
 import kotlinx.coroutines.Dispatchers
@@ -114,8 +121,21 @@ internal fun orderedGroups(budget: JSONObject, include: (JSONObject) -> Boolean 
     return if (hidden.isEmpty()) groups else groups + OrderedGroup(HiddenGroup, hidden, hidden = true)
 }
 
-/** Where a budget figure leads in the register: a category or an account, optionally for a month. */
-internal data class RegisterTarget(val category: String = "", val account: String = "", val from: String = "", val through: String = "", val search: String = "")
+/**
+ * Where a budget figure leads in the register: a category or an account, optionally for a month. A report's
+ * category drill adds the subcategory choice it was on ([app.urbudget.nativeapp.SubcategoryChoice]).
+ */
+internal data class RegisterTarget(val category: String = "", val account: String = "", val from: String = "", val through: String = "", val search: String = "",
+                                   val subcategory: String = "") {
+    companion object {
+        /**
+         * Exactly what a Needs-a-category count counts on [day] (the engine's set): the chip, dated
+         * through the day. Searching for it without a date still finds what's dated later.
+         */
+        fun needsCategory(day: String = ""): RegisterTarget =
+            RegisterTarget(category = "__none", through = day.ifBlank { java.time.LocalDate.now().toString() })
+    }
+}
 
 /**
  * The budget on a phone, as YNAB's app lays it out: Unassigned as a solid banner, then each group a
@@ -152,6 +172,9 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
     var renaming by remember { mutableStateOf<String?>(null) }
     var deletingGroup by remember { mutableStateOf<String?>(null) }
     var arranging by remember { mutableStateOf<ArrangeStart?>(null) }
+    // Request 35: adding a subcategory to a category (its id), and renaming one, from the budget's rows.
+    var addingChild by remember { mutableStateOf<String?>(null) }
+    var renamingChild by remember { mutableStateOf<Subcategory?>(null) }
     val toast = LocalToast.current
     // Learning the method (GuideViews.kt): the tip this budget is at, How budgeting works opened from it, and the tour.
     val prefs = LocalPreferences.current
@@ -171,21 +194,46 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
         if (id == openCategory && !assign && start == "main") return
         categoryStart = start; assignOnOpen = assign; openCategory = id; categoryAsk++
     }
+    // Request 71: a category's long press does what its sheet, its row and the arrange screen already
+    // do, as iPhone's menu does: its pages open in its sheet, where Back leads to its details.
+    var regrouping by remember { mutableStateOf<String?>(null) }
+    fun categoryAction(row: CategoryRowModel, action: CategoryAction) {
+        when (action) {
+            CategoryAction.Details -> showCategory(row.id)
+            CategoryAction.Assign -> showCategory(row.id, assign = true)
+            CategoryAction.MoveMoney -> moving = MoveRequest(row.id, if (row.available < 0) "from" else "to")
+            CategoryAction.Target -> showCategory(row.id, start = "target")
+            CategoryAction.NameGroupNote -> showCategory(row.id, start = "details")
+            CategoryAction.MoveToGroup -> regrouping = row.id
+            CategoryAction.AddSubcategory -> addingChild = row.id
+            CategoryAction.Hide, CategoryAction.Show -> budget.row("categories", row.id)?.let { setCategoryHidden(it, action == CategoryAction.Hide, budget, vm, toast) }
+            CategoryAction.Arrange -> arranging = ArrangeStart("categories", "category:${row.id}")
+            CategoryAction.ReorderGroups -> arranging = ArrangeStart("groups", "group:${row.group}")
+            CategoryAction.Delete -> showCategory(row.id, start = "delete")
+        }
+    }
     BackHandler(filter != "all") { filter = "all" }
     // A widget's tap (App.kt): this month's category, Cover or Assign filled in, or the Unassigned sheet.
     var requestDone by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(request?.key, month, summary != null) {
         val asked = request?.takeIf { it.key != requestDone } ?: return@LaunchedEffect
-        val thisMonth = YearMonth.now().toString()
+        val thisMonth = asked.month ?: YearMonth.now().toString()
         if (month != thisMonth) { onMonth(thisMonth); return@LaunchedEffect }
         if (summary == null) return@LaunchedEffect
         requestDone = asked.key
         val known = asked.id?.takeIf { budget.row("categories", it) != null }
         when (asked.kind) {
-            "category" -> if (known != null) showCategory(known) else openCategory = null
+            "category" -> if (known != null) showCategory(known, start = asked.page?.takeIf { it in setOf("target", "subcategories", "history") } ?: "main") else openCategory = null
             "cover" -> known?.let { moving = MoveRequest(it, "from") }
             "assign" -> known?.let { moving = MoveRequest(it, "from", from = Unassigned, amount = asked.amount) }
-            "unassigned" -> assigning = true
+            "unassigned", "quickAssign", "reduceOverfunding", "onlyAvailable" -> assigning = true
+            // Search's results (Request 57): each opens its form or view for review; nothing is done from the result.
+            "moveMoney" -> if (known != null) moving = MoveRequest(known, "from") else assigning = true
+            "newCategory" -> adding = asked.id.orEmpty()
+            "newGroup" -> addingGroup = true
+            "moves", "forecastTreatment" -> planning = true
+            "group" -> { filter = "all"; collapsed = collapsed - asked.id.orEmpty() }
+            "overspent", "underfunded" -> filter = asked.kind
         }
     }
     // The marks are for finding the rows: once a category is opened they've done that.
@@ -200,7 +248,8 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
     // changes in one frame: never a month's name over an empty page, nor over another month's rows.
     // Totals that couldn't be had leave the month's last good model on screen, said to be so.
     val page = rememberPage(vm, BudgetPage, month to languageKey(), *budgetKeys(budget, summary), steps = ::sameLanguage) {
-        traced("ui.budgetModel") { buildBudgetModel(budget, summary ?: error(Words[R.string.budget_unavailable_detail]), month) }
+        val needs = vm.needsCategory()
+        traced("ui.budgetModel") { buildBudgetModel(budget, summary ?: error(Words[R.string.budget_unavailable_detail]), month, needs) }
     }
     // The month the page draws: [month] once its model is ready, the month being left until then.
     // Everything drawn from the model goes by it; what's asked of the engine (sheets, stepping on) goes by [month].
@@ -210,6 +259,28 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
     val visibleGroups = remember(model, filter, showHidden) {
         model?.groups.orEmpty().filter { showHidden || !it.hidden }.map { g -> g to g.rows.filter { it.inView(filter) } }
             .filter { (g, rows) -> rows.isNotEmpty() || filter == "all" && !g.hidden }
+    }
+    // Request 35: subcategories as rows under their category. Whether a category's are open is this
+    // device's (SubcategoryFolds); what each spent is read for the month once per revision, only for
+    // the open categories that have some, and kept with the view model's pages (SubcategoryReads).
+    val index = remember(budget) { SubcategoryIndex.of(budget) }
+    val folds = remember(budget) { prefs.subcategoryFolds(GuideMemory.budgetKey(vm.state.value.budgetIdentity)) }
+    val reads = remember(budget) { vm.pages.derived(SubcategoryReadsPage, vm.state.value.budgetIdentity to vm.replacements) { SubcategoryReads() } }
+    val readIds = remember(budget, folds.closed, showHidden, collapsed) { SubcategoryRows.readIds(budget, index, showHidden, collapsed, folds::isOpen) }
+    LaunchedEffect(budget, summary, month, readIds) {
+        if (summary == null) return@LaunchedEffect
+        readIds.filterNot { reads.isCurrent(it, month, budget) }.forEach { id ->
+            launch {
+                val answer = vm.await("subcategoryBreakdown", activitySpendingRequest(id, month))
+                // Asked of a later revision meanwhile, it's read again for that one.
+                if (vm.state.value.budget !== budget) return@launch
+                reads.put(id, month, budget, answer.fold({ SubcategoryRead.Done(activitySpending(it)) }, { SubcategoryRead.Failed }))
+            }
+        }
+    }
+    // Each group's items as the list draws them: its categories in view, each with its rows while open.
+    val tables = visibleGroups.associate { (group, rows) ->
+        group.key to tableLines(rows) { row -> SubcategoryRows.fold(index, row.id, folds.isOpen(row.id), reads.read(row.id, shownMonth)) }
     }
     val counts = remember(model, showHidden) {
         val rows = model?.groups.orEmpty().filter { showHidden || !it.hidden }.flatMap { it.rows }
@@ -296,15 +367,12 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
     val askJourney = month == current && !practicing && !firstMonth.hidden
     // The engine counts the app's ticks ("accounts", "moved") and the milestones this device keeps done alike,
     // so its summary comes with the five the card shows done, and stays when Unassigned has money again.
+    // "The plan bent" it marks done itself once the budget's money moves include one from a category to
+    // another, whichever way it was moved (the assistant's too).
     val journeyNow = rememberPrepared(budget, askJourney, firstMonth.ticks, firstMonth.milestones, tipLanguage, today) {
         if (!askJourney) null else vm.await("guideJourney", JSONObject().put("today", today).put("ticks", JSONArray(journeyTicks(firstMonth.ticks, firstMonth.milestones)))).getOrNull()?.let(::parseJourney)
     }
     LaunchedEffect(journeyNow) { journeyNow?.milestones?.filter { it.done }?.map { it.id }?.let(firstMonth::keep) }
-    // "The plan bent": money moved between two categories, whichever way it was moved (the move sheet ticks
-    // a cover from Unassigned itself). Read from the budget's own record, so the assistant's moves count too.
-    LaunchedEffect(budget, practicing) {
-        if (!practicing && "moved" !in firstMonth.ticks && movedBetweenCategories(budget.optJSONArray("moneyMoves"))) firstMonth.tick("moved")
-    }
     val journey = journeyNow?.takeIf { askJourney }?.keeping(firstMonth.milestones)
     // Practice (guide/practice.rs): which tasks the practice budget shows done, kept done once they are.
     val practiceWords = if (practicing) rememberLearn()?.firstOrNull()?.tasks.orEmpty() else emptyList()
@@ -374,7 +442,7 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
         buildSet {
             if (shownMonth != current) add("today")
             if (m.futureAssigned != 0L || m.shortfalls.isNotEmpty()) add("future")
-            if (m.needsCategory.total > 0) add("needs")
+            if ((m.needsCategory?.total ?: 0) > 0) add("needs")
             if ((counts["overspent"] ?: 0) > 0 && filter == "all") add("overspent")
             if (m.monthNote != null && filter == "all") add("note")
             if (m.uncategorized < 0 && (filter == "all" || filter == "overspent")) add("uncategorized")
@@ -444,7 +512,7 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
             visibleGroups.forEach { (group, rows) ->
                 add(group.key)
                 if (group.key !in collapsed) {
-                    rows.forEach { add(it.id) }
+                    tables[group.key].orEmpty().forEach { add(it.key) }
                     if (rows.isEmpty() && !group.hidden) add("add:${group.name}")
                 }
             }
@@ -469,7 +537,7 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
         // above it, the note steps aside, unless a later month is short (a warning the tip doesn't give).
         val futureNote = (shown.futureAssigned != 0L || shown.shortfalls.isNotEmpty()) && (shownTip?.id != "ahead" || shown.shortfalls.isNotEmpty())
         val leading = listOf(shownMonth != current, !noAccounts || shown.rta != 0L, futureNote,
-            shown.needsCategory.total > 0, (counts["overspent"] ?: 0) > 0 && filter == "all", shown.monthNote != null && filter == "all", uncategorizedShown, shownTip != null,
+            (shown.needsCategory?.total ?: 0) > 0, (counts["overspent"] ?: 0) > 0 && filter == "all", shown.monthNote != null && filter == "all", uncategorizedShown, shownTip != null,
             shownJourney != null, practicing)
         KeepAtTop(budgetList, leading)
         LazyColumn(Modifier.fillMaxSize().then(if (wide) Modifier.padding(horizontal = 10.dp) else Modifier).testTag("budget-list").tourTarget(TourStops.LIST), state = budgetList, contentPadding = PaddingValues(top = room, bottom = DockRoom)) {
@@ -527,11 +595,11 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
                 Notice(text, pageItem().padding(horizontal = cardInset).padding(bottom = 12.dp).animateContentSize(), tone = if (shown.shortfalls.isNotEmpty()) "negative" else "info",
                     icon = if (shown.shortfalls.isNotEmpty()) Icons.Outlined.WarningAmber else Icons.Outlined.Info)
             }
-            if (shown.needsCategory.total > 0) item(key = "needs", contentType = "notice") {
-                val n = shown.needsCategory.total
-                Notice(countText(R.plurals.needs_category_notice, n, money(shown.needsCategory.amount, currency)),
+            val needs = shown.needsCategory
+            if (needs != null && needs.total > 0) item(key = "needs", contentType = "notice") {
+                Notice(countText(R.plurals.needs_category_notice, needs.total, money(needs.amount, currency)),
                     pageItem().padding(horizontal = cardInset).padding(bottom = 12.dp).animateContentSize(), tone = "attention", action = stringResource(R.string.common_review),
-                    onAction = { onTransactions(RegisterTarget(category = "__none")) })
+                    onAction = { onTransactions(RegisterTarget.needsCategory(needs.day)) })
             }
             val overspent = counts["overspent"] ?: 0
             if (overspent > 0 && filter == "all") item(key = "overspent", contentType = "notice") {
@@ -554,7 +622,11 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
             }
             if (uncategorizedShown) item(key = "uncategorized", contentType = "category") {
                 Box(pageItem().then(edge("uncategorized"))) {
-                    UncategorizedLine(shown.uncategorized, shown.uncategorizedCredit > 0, currency, assignedWidth, availableWidth) { onTransactions(RegisterTarget(category = "__none")) }
+                    // Its own month's spending, as the row counts it and the desktop opens it (H-17).
+                    UncategorizedLine(shown.uncategorized, uncategorizedOnCredit(shown.uncategorized, shown.uncategorizedCredit), currency, assignedWidth, availableWidth) {
+                        val (from, through) = monthBounds(month)
+                        onTransactions(RegisterTarget(category = "__none", from = from, through = through))
+                    }
                 }
             }
             if (filter == "all") budgetEmptyPrompts(noAccounts, visibleGroups.isEmpty(), addAccount) { adding = "" }
@@ -566,7 +638,7 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
                 item(key = group.key, contentType = "group") {
                     val hiddenToast = stringResource(R.string.group_hid_categories, group.name)
                     // The rows act on the figures drawn, so they take no taps while those are being replaced.
-                    Box(pageItem().then(edge(group.key)).heldBack(page)) { GroupBand(if (group.hidden) groupTitle(HiddenGroup) else group.name, open, rows, currency, assignedWidth, availableWidth,
+                    Box(pageItem().then(edge(group.key)).heldBack(page)) { GroupBand(if (group.hidden) groupTitle(HiddenGroup) else group.name, open, rows, group.assigned to group.available, currency, assignedWidth, availableWidth,
                         toggle = { collapsed = if (open) collapsed + group.key else collapsed - group.key },
                         menu = if (group.hidden) null else ({ action ->
                             when (action) {
@@ -574,9 +646,8 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
                                 "rename" -> renaming = group.name
                                 "delete" -> deletingGroup = group.name
                                 "hide" -> {
-                                    val ids = group.rows.map { it.id }.toSet()
                                     withCurrentBudget(budget, vm) {
-                                        vm.upsertMany("categories", budget.rows("categories").filter { it.text("id") in ids }.map { it.copyJson().put("hidden", true) })
+                                        vm.hideCategories(group.rows.map { it.id }.distinct())
                                         toast(hiddenToast, true)
                                     }
                                 }
@@ -585,13 +656,38 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
                         })) }
                 }
                 if (open) {
-                    items(rows, key = { it.id }, contentType = { "category" }) { row ->
-                        Box(pageItem().then(edge(row.id)).heldBack(page)) {
-                            CategoryLine(row, assignedWidth, availableWidth,
-                                open = { showCategory(row.id) },
-                                assign = { showCategory(row.id, assign = true) },
-                                move = { moving = MoveRequest(row.id, if (row.available < 0) "from" else "to") },
-                                last = row === rows.last(), chosen = docked && row.id == openCategory || row.id in marked)
+                    tables[group.key].orEmpty().forEach { line ->
+                        when (line) {
+                            is TableLine.Category -> item(key = line.key, contentType = "category") {
+                                val row = line.row
+                                Box(pageItem().then(edge(row.id)).heldBack(page)) {
+                                    CategoryLine(row, assignedWidth, availableWidth,
+                                        open = { showCategory(row.id) },
+                                        assign = { showCategory(row.id, assign = true) },
+                                        move = { moving = MoveRequest(row.id, if (row.available < 0) "from" else "to") },
+                                        last = line.last, chosen = docked && row.id == openCategory || row.id in marked,
+                                        fold = line.fold, toggleFold = { folds.toggle(row.id) },
+                                        canHaveChildren = index.canHaveChildren(row.id), act = { action -> categoryAction(row, action) })
+                                }
+                            }
+                            is TableLine.Child -> item(key = line.key, contentType = if (line.row.kind == SubcategoryBudgetRow.Kind.Add) "subcategory-add" else "subcategory") {
+                                val child = line.row
+                                Box(pageItem().then(edge(line.key)).heldBack(page)) {
+                                    if (child.kind == SubcategoryBudgetRow.Kind.Add) AddSubcategoryLine(line.parent.name, line.last, line.closes) { addingChild = child.categoryId }
+                                    else {
+                                        val s = child.subcategory
+                                        SubcategoryBudgetLine(child, line.parent.name, shownMonth, currency, line.last,
+                                            // Its transactions for the month, as the category's sheet opens them (No subcategory: the category's own).
+                                            open = {
+                                                val (from, through) = monthBounds(shownMonth)
+                                                onTransactions(RegisterTarget(category = child.categoryId, from = from, through = through, subcategory = child.choice))
+                                            },
+                                            rename = s?.takeIf { !it.archived }?.let { { renamingChild = it } },
+                                            archive = s?.takeIf { !it.archived }?.let { { setSubcategoryArchived(it, true, budget, vm, toast) } },
+                                            restore = s?.takeIf { it.archived }?.let { { setSubcategoryArchived(it, false, budget, vm, toast) } }, closes = line.closes)
+                                    }
+                                }
+                            }
                         }
                     }
                     if (rows.isEmpty() && !group.hidden) item(key = "add:${group.name}", contentType = "add") {
@@ -604,25 +700,37 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
         }
     } } }
     }
-    if (docked) {
-        Spacer(Modifier.width(split!!.gap))
-        Box(Modifier.weight(1f).fillMaxHeight()) {
-            val id = openCategory
-            if (id == null) FoldSideHint()
-            else CompositionLocalProvider(LocalSheetPane provides true) { categorySheet(id) }
-        }
+    if (docked) Spacer(Modifier.width(split!!.gap))
+    // The open category is made at this one place whether it docks in the pane or floats as a sheet, so
+    // unfolding or folding with it open moves it between the two and keeps its page and what's typed
+    // there (a target's Starts month, say) rather than making it again. A sheet takes no room here.
+    Box(if (docked) Modifier.weight(1f).fillMaxHeight() else Modifier) {
+        val id = openCategory
+        if (id == null) { if (docked) FoldSideHint() }
+        else CompositionLocalProvider(LocalSheetPane provides docked) { categorySheet(id) }
     }
     }
-    if (!docked) openCategory?.let { id -> categorySheet(id) }
     // Each request has a sheet of its own: one made while another's is open starts from its own category and amount.
     moving?.let { request -> key(request) { MoveMoneySheet(request, budget, summary, month, vm) { moving = null } } }
     if (practiceTasks) PracticeTasksSheet(practiceWords, tasksDone, task, pick = { picked -> prefs.practiceTask = picked; practiceTasks = false },
         startOver = { practiceTasks = false; startPracticeOver() }) { practiceTasks = false }
     if (assigning && summary != null) UnassignedSheet(budget, summary, month, vm, close = { assigning = false },
         assignTo = { assigning = false; moving = MoveRequest(Unassigned, if (summary.optLong("readyToAssign") < 0) "from" else "to") },
-        editIncome = { assigning = false; planning = true })
+        editIncome = { assigning = false; planning = true },
+        // Its Targets card's Show: the budget's Overspent or Overfunded view (Request 68).
+        showView = { view -> filter = view })
     if (planning) BudgetPlanningDialog(budget, month, vm) { planning = false }
     adding?.let { group -> NewCategoryDialog(budget, vm, group.ifBlank { null }) { adding = null } }
+    addingChild?.let { id ->
+        budget.row("categories", id)?.let { category -> key(id) { AddSubcategoryDialog(category, budget, vm, close = { addingChild = null }, added = { folds.setOpen(id, true) }) } }
+            ?: run { addingChild = null }
+    }
+    renamingChild?.let { s -> key(s.id) { RenameSubcategoryDialog(s, budget, vm) { renamingChild = null } } }
+    regrouping?.let { id ->
+        budget.row("categories", id)?.let { category ->
+            key(id) { MoveCategoryToGroup(category, budget, vm, arrange = { arranging = ArrangeStart("categories", "category:$id") }, close = { regrouping = null }) }
+        } ?: run { regrouping = null }
+    }
     if (addingGroup) NewGroupDialog(budget, vm) { addingGroup = false }
     renaming?.let { group -> RenameGroupDialog(group, budget, vm) { renaming = null } }
     deletingGroup?.let { group -> DeleteGroupDialog(group, budget, vm) { deletingGroup = null } }
@@ -652,6 +760,9 @@ private fun sameLanguage(from: Any?, to: Any?): Boolean = from is Pair<*, *> && 
 /** Where the Budget page keeps its models, one for each month it shows. */
 private const val BudgetPage = "budget"
 
+/** Where the Budget page keeps its reads of spending by subcategory (SubcategoryReads), one store for the budget open. */
+private const val SubcategoryReadsPage = "budget:subcategories"
+
 /**
  * What the Budget page's model is worked out from: the snapshot (the month's totals are worked out with
  * it, so it stands for them too), whether there are totals at all, and the month they're as of. The
@@ -668,13 +779,16 @@ private fun budgetKeys(budget: JSONObject, summary: JSONObject?): Array<Any?> =
 internal fun warmBudgetMonths(vm: BudgetViewModel, budget: JSONObject, summary: JSONObject?, month: String, language: Any?, open: Boolean) {
     val shown = runCatching { YearMonth.parse(month) }.getOrNull() ?: return
     if (!open && summary != null) vm.warm(BudgetPage, month to language, budgetKeys(budget, summary).toList(), lane = "$BudgetPage:this") {
-        traced("ui.budgetModel") { buildBudgetModel(budget, summary, month) }
+        val needs = vm.needsCategory()
+        traced("ui.budgetModel") { buildBudgetModel(budget, summary, month, needs) }
     }
     for ((lane, next) in listOf("before" to shown.minusMonths(1), "after" to shown.plusMonths(1))) {
         val other = next.toString()
         vm.warm(BudgetPage, other to language, budgetKeys(budget, summary).toList(), lane = "$BudgetPage:$lane") {
-            val totals = vm.await("calculate", JSONObject().put("month", other).put("asOfMonth", YearMonth.now().toString())).getOrThrow()
-            traced("ui.budgetModel") { buildBudgetModel(budget, totals, other) }
+            val today = java.time.LocalDate.now().toString()
+            val totals = vm.await("calculate", JSONObject().put("month", other).put("asOfMonth", today.take(7)).put("asOfDate", today)).getOrThrow()
+            val needs = vm.needsCategory(today)
+            traced("ui.budgetModel") { buildBudgetModel(budget, totals, other, needs) }
         }
     }
 }
@@ -683,7 +797,11 @@ internal fun warmBudgetMonths(vm: BudgetViewModel, budget: JSONObject, summary: 
 internal data class MoveRequest(val category: String, val direction: String, val from: String? = null, val amount: Long? = null)
 
 /** Something a widget asked Budget to open (App.kt takes the link): a category, Cover or Assign filled in, or the Unassigned sheet. Each is taken once. */
-internal data class BudgetRequest(val key: Int, val kind: String, val id: String? = null, val amount: Long? = null)
+internal data class BudgetRequest(val key: Int, val kind: String, val id: String? = null, val amount: Long? = null,
+                                   /** The month it's for (search's results); a widget's is this month. */
+                                   val month: String? = null,
+                                   /** Which page of a category's sheet to open on (search: target, subcategories, history). */
+                                   val page: String? = null)
 
 /**
  * The month in the middle of the top bar, with the months either side a tap away. It names [shown], the
@@ -693,38 +811,54 @@ internal data class BudgetRequest(val key: Int, val kind: String, val id: String
 @Composable
 private fun MonthSwitcher(shown: String, month: String, onMonth: (String) -> Unit) {
     val ym = remember(month) { runCatching { YearMonth.parse(month) }.getOrDefault(YearMonth.now()) }
+    // The bar's buttons keep their size at any text size, so the month grows only as far as it has room
+    // between them and its arrows: past that its arrows ran under them (A6-F66).
+    val scale = LocalDensity.current.fontScale
+    val style = MaterialTheme.typography.titleLarge.let { s ->
+        if (scale <= MonthTextScale) s else s.copy(fontSize = s.fontSize * (MonthTextScale / scale), lineHeight = s.lineHeight * (MonthTextScale / scale))
+    }
     Row(Modifier.tourTarget(TourStops.MONTH), verticalAlignment = Alignment.CenterVertically) {
         IconButton({ onMonth(ym.minusMonths(1).toString()) }, Modifier.size(36.dp)) { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, stringResource(R.string.month_previous), tint = ur.muted) }
-        MonthSelector(month, onMonth, shown)
+        MonthSelector(month, onMonth, shown, style)
         IconButton({ onMonth(ym.plusMonths(1).toString()) }, Modifier.size(36.dp)) { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, stringResource(R.string.month_next), tint = ur.muted) }
     }
 }
+
+/** The largest the top bar's month grows with the text size: it fits between the bar's buttons up to here. */
+private const val MonthTextScale = 1.3f
 
 /** Unassigned as a solid banner: green with money to give jobs to, red when more is assigned than there is. */
 @Composable
 private fun UnassignedBanner(amount: Long, month: String, currency: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     // An edit rolls the figure to its new value, up when it's more and down when it's less, as the banner
     // fades to its colour. Another month's figure is the one drawn from the first frame, in the same frame
-    // as its name and its rows: the figure is drawn afresh for each month (figureMoves), so it never rolls
-    // in from the last month's.
+    // as its name and its rows: the figure is drawn afresh for each month, so it never rolls in from the
+    // last month's.
     val fill by animateColorAsState(when { amount > 0 -> ur.positive; amount < 0 -> ur.negative; else -> ur.zeroSoft }, tween(260), label = "unassigned")
     val ink by animateColorAsState(if (amount == 0L) ur.text else if (ur.dark) ur.bg else Color.White, tween(260), label = "unassigned text")
-    Row(modifier.fillMaxWidth().heightIn(min = 68.dp).clip(RoundedCornerShape(18.dp)).background(fill)
+    // The figure is never cut: when "Unassigned ›" leaves it too little room (the largest text), the
+    // name goes under it.
+    BesideOrUnder(modifier.fillMaxWidth().heightIn(min = 68.dp).clip(RoundedCornerShape(18.dp)).background(fill)
         .clickable(role = Role.Button, onClickLabel = stringResource(R.string.unassigned_assign), onClick = onClick).padding(horizontal = 20.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            key(month) { AnimatedContent(amount, transitionSpec = {
-                val up = targetState > initialState
+        startLines = null, start = {
+        Column {
+            // While amounts are hidden the figure stays put: which way it rolls would say what changed.
+            key(month) { AnimatedContent(amount.takeUnless { AmountPrivacy.hidden }, transitionSpec = {
+                val up = (targetState ?: 0L) > (initialState ?: 0L)
                 (slideInVertically(tween(260)) { if (up) it / 3 else -it / 3 } + fadeIn(tween(200, delayMillis = 40))) togetherWith
                     (slideOutVertically(tween(200)) { if (up) -it / 3 else it / 3 } + fadeOut(tween(120))) using SizeTransform(clip = false)
             }, contentAlignment = Alignment.CenterStart, label = "unassigned amount") { shown ->
-                Text(money(shown, currency), color = ink, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, style = Tabular, maxLines = 1)
+                val figure = money(shown ?: amount, currency)
+                Text(figure, Modifier.spokenAmounts(figure), color = ink, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, style = Tabular, maxLines = 1)
             } }
             Text(when { amount > 0 -> stringResource(R.string.unassigned_tap_to_assign); amount < 0 -> stringResource(R.string.unassigned_over_assigned); else -> stringResource(R.string.unassigned_all_assigned) },
                 color = ink.copy(alpha = .85f), style = MaterialTheme.typography.bodySmall)
         }
-        Text(stringResource(R.string.category_unassigned), color = ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = ink)
+    }) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.category_unassigned), color = ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = ink)
+        }
     }
 }
 
@@ -765,7 +899,7 @@ private fun SampleBanner(budget: JSONObject, vm: BudgetViewModel, modifier: Modi
     var name by remember { mutableStateOf(defaultName) }
     var currency by remember { mutableStateOf(budget.text("currency")) }
     var template by rememberSaveable { mutableStateOf(DEFAULT_TEMPLATE) }
-    fun listBudgets() = (NativeServices.call("list_budgets") as JSONArray).let { list -> (0 until list.length()).mapNotNull(list::optJSONObject) }
+    fun listBudgets() = libraryBudgets(NativeServices.call("library_snapshot") as JSONObject)
     LaunchedEffect(Unit) { runCatching { withContext(Dispatchers.IO) { listBudgets() } }.onSuccess { library = it } }
     // Opens the budget to go back to and deletes the sample once it's closed; with none, starts one.
     fun leave(delete: Boolean) {
@@ -777,8 +911,8 @@ private fun SampleBanner(budget: JSONObject, vm: BudgetViewModel, modifier: Modi
                 val sample = list.firstOrNull { it.optBoolean("current") }?.text("id")
                 val target = sampleExit(budget, list)
                 if (sample != null && target != null) {
-                    vm.service("open_budget", JSONObject().put("id", target.text("id")), onError = { working = false; vm.notifyError(it) }) {
-                        if (delete) vm.service("delete_budget", JSONObject().put("id", sample))
+                    vm.service("library_open", JSONObject().put("id", target.text("id")), onError = { working = false; vm.notifyError(it) }) {
+                        if (delete) vm.service("library_trash", JSONObject().put("id", sample))
                     }
                     return@onSuccess
                 }
@@ -806,7 +940,7 @@ private fun SampleBanner(budget: JSONObject, vm: BudgetViewModel, modifier: Modi
     creating?.let { (sample, delete) ->
         val currencies = remember { currencyChoices(budget.text("currency")) }
         FormDialog(stringResource(R.string.welcome_create), { creating = null }, stringResource(R.string.create_budget_action), enabled = name.isNotBlank() && currency.isNotBlank(), onConfirm = {
-            vm.createBudget(name, currency, template = template) { if (delete) vm.service("delete_budget", JSONObject().put("id", sample)) }
+            vm.createBudget(name, currency, template = template) { if (delete) vm.service("library_trash", JSONObject().put("id", sample)) }
             creating = null
         }) {
             Field(name, { name = it }, stringResource(R.string.budget_name))
@@ -880,15 +1014,19 @@ private fun BudgetColumns(modifier: Modifier, assignedWidth: Dp, availableWidth:
     }
 }
 
-/** A group as a band across the screen, with its Assigned and Available totals for the rows shown. */
+/**
+ * A group as a band across the screen, with the group's Assigned and Available [totals], whichever of
+ * its [rows] a view shows. A long press opens its ⋯ menu, as a category's long press opens its own (Request 71).
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun GroupBand(name: String, open: Boolean, rows: List<CategoryRowModel>, currency: String, assignedWidth: Dp, availableWidth: Dp,
+private fun GroupBand(name: String, open: Boolean, rows: List<CategoryRowModel>, totals: Pair<Long, Long>, currency: String, assignedWidth: Dp, availableWidth: Dp,
                       toggle: () -> Unit, menu: ((String) -> Unit)?) {
     var menuOpen by remember { mutableStateOf(false) }
-    val totals = remember(rows) { rows.sumOf { it.assigned } to rows.sumOf { it.available } }
     Column(Modifier.background(ur.surface2)) {
         Hairline()
-        BudgetColumns(Modifier.fillMaxWidth().clickable(onClickLabel = if (open) stringResource(R.string.fold_collapse, name) else stringResource(R.string.fold_expand, name), onClick = toggle)
+        BudgetColumns(Modifier.fillMaxWidth().combinedClickable(onClickLabel = if (open) stringResource(R.string.fold_collapse, name) else stringResource(R.string.fold_expand, name), onClick = toggle,
+            onLongClickLabel = if (menu != null) stringResource(R.string.group_actions_for, name) else null, onLongClick = if (menu != null) ({ menuOpen = true }) else null)
             .heightIn(min = 56.dp).padding(horizontal = Gutter, vertical = 5.dp), assignedWidth, availableWidth) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(if (open) Icons.Outlined.KeyboardArrowDown else Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(22.dp), tint = ur.text2)
@@ -911,33 +1049,61 @@ private fun GroupBand(name: String, open: Boolean, rows: List<CategoryRowModel>,
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text(stringResource(R.string.budget_assigned), fontSize = 12.sp, color = ur.muted, fontWeight = FontWeight.Medium)
-                Text(money(totals.first, currency), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = ur.text, style = Tabular, maxLines = 1)
+                val assigned = money(totals.first, currency)
+                Text(assigned, Modifier.spokenAmounts(assigned), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = ur.text, style = Tabular, maxLines = 1)
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text(stringResource(R.string.budget_available), fontSize = 12.sp, color = ur.muted, fontWeight = FontWeight.Medium)
-                Text(money(totals.second, currency), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = if (totals.second < 0) ur.negative else ur.text, style = Tabular, maxLines = 1)
+                val available = money(totals.second, currency)
+                Text(available, Modifier.spokenAmounts(available), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = if (totals.second < 0) ur.negative else ur.text, style = Tabular, maxLines = 1)
             }
         }
         Hairline()
     }
 }
 
-/** A category: its name over what it needs (only when there's something to do), Assigned, and the pill. */
+/** What a category's long press can do (Request 71), each as the app already does it elsewhere. */
+internal enum class CategoryAction { Details, Assign, MoveMoney, Target, NameGroupNote, MoveToGroup, AddSubcategory, Hide, Show, Arrange, ReorderGroups, Delete }
+
+/**
+ * A category: its name over what it needs (only when there's something to do), Assigned, and the pill.
+ * With subcategories to show (Request 35), a small chevron after its name opens and folds their rows,
+ * and folded, the name says how many ("Dining Out · 2"). The name and its meter keep the edge and
+ * width of the categories beside it (Request 67). A long press opens its actions (Request 71).
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun CategoryLine(row: CategoryRowModel, assignedWidth: Dp, availableWidth: Dp, open: () -> Unit, assign: () -> Unit, move: () -> Unit, last: Boolean,
-                         chosen: Boolean = false) {
-    // Settings can hide what targets still need; overspending always shows.
-    val detail = if (row.needs && !LocalPreferences.current.showNeeded) null else row.detail
+                         chosen: Boolean = false, fold: SubcategoryFold? = null, toggleFold: () -> Unit = {}, canHaveChildren: Boolean = false,
+                         act: (CategoryAction) -> Unit = {}) {
+    // Settings can hide what targets still need; overspending always shows, and so does "more than
+    // needed", which takes the place of what's hidden (Request 69).
+    val needsHidden = row.needs && !LocalPreferences.current.showNeeded
+    val detail = if (needsHidden) row.spare else row.detail
+    val tone = if (needsHidden) Tone.Muted else row.tone
+    var menu by remember { mutableStateOf(false) }
     // The category docked beside the budget is tinted, as the open transaction is beside the register.
     Column(Modifier.chosenWash(chosen, ur.accentSoft, ur.surface)) {
-        BudgetColumns(Modifier.fillMaxWidth().testTag("category:${row.id}").clickable(onClickLabel = stringResource(R.string.common_open_named, row.name), onClick = open)
+        Box {
+        BudgetColumns(Modifier.fillMaxWidth().testTag("category:${row.id}")
+            .combinedClickable(onClickLabel = stringResource(R.string.common_open_named, row.name), onClick = open,
+                onLongClickLabel = stringResource(R.string.common_actions_for, row.name), onLongClick = { menu = true })
             .heightIn(min = 58.dp).padding(horizontal = Gutter, vertical = 9.dp), assignedWidth, availableWidth) {
             // What it needs comes and goes from month to month: the row eases to its new height.
             Column(Modifier.padding(end = 8.dp).animateContentSize(tween(220)), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(Money.own(row.name), fontSize = 16.sp, fontWeight = FontWeight.Medium, color = ur.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                val name = Money.own(row.name)
+                if (fold == null) Text(name, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = ur.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                // The chevron follows the name, so the name starts where its siblings' do (Request 67).
+                else Row(verticalAlignment = Alignment.CenterVertically) {
+                    // The name takes what's left and is cut if it must; folded, its count follows on a line
+                    // of its own that's never cut ("Dining Out · 2").
+                    Text(name, Modifier.weight(1f, fill = false), fontSize = 16.sp, fontWeight = FontWeight.Medium, color = ur.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (!fold.open) Text(" · " + Money.own(Money.count(fold.count.toLong())), fontSize = 16.sp, fontWeight = FontWeight.Medium, color = ur.text, maxLines = 1, softWrap = false)
+                    SubcategoryChevron(fold.open, row.name, fold.count, toggleFold)
+                }
                 if (detail != null) {
-                    Text(detail, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 16.sp,
-                        color = when (row.tone) { Tone.Negative -> ur.negative; Tone.Warning -> ur.warning; Tone.Positive -> ur.positive; Tone.Muted -> ur.muted })
+                    Text(detail, Modifier.spokenAmounts(detail), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 16.sp,
+                        color = when (tone) { Tone.Negative -> ur.negative; Tone.Warning -> ur.warning; Tone.Positive -> ur.positive; Tone.Muted -> ur.muted })
                 }
                 if (row.progress != null && LocalPreferences.current.showTargetBars) {
                     TargetBar(row.progress, row.status, Modifier.fillMaxWidth().padding(top = 3.dp), row.optionalBalance)
@@ -946,13 +1112,53 @@ private fun CategoryLine(row: CategoryRowModel, assignedWidth: Dp, availableWidt
             Row(Modifier.tourTarget(TourStops.assigned(row.id)).clip(RoundedCornerShape(8.dp)).testTag("assign:${row.id}").clickable(role = Role.Button, onClickLabel = stringResource(R.string.category_assign_to, row.name), onClick = assign).padding(vertical = 8.dp),
                 horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                 if (row.moved) Box(Modifier.padding(end = 4.dp).size(6.dp).clip(CircleShape).background(ur.accent))
-                Text(row.assignedText, fontSize = 15.sp, color = if (row.assigned == 0L) ur.muted else ur.text2, style = Tabular, maxLines = 1)
+                Text(row.assignedText, Modifier.spokenAmounts(row.assignedText), fontSize = 15.sp, color = if (row.assigned == 0L) ur.muted else ur.text2, style = Tabular, maxLines = 1)
             }
             Box(contentAlignment = Alignment.CenterEnd) {
                 PillText(row, move, Modifier.tourTarget(TourStops.available(row.id)))
             }
         }
+        CategoryActionsMenu(menu, { menu = false }, row, canHaveChildren, act)
+        }
         if (!last) Hairline(start = Gutter)
+    }
+}
+
+/**
+ * A category's actions on a long press (Request 71), as iPhone's category menu has them: its details,
+ * Assign and Move money, its target and its own settings, then the arrange screen at this category
+ * and at its group, and Delete apart in red. A card payment category has only the first four and
+ * the arrange screen; a hidden one isn't on the arrange screen, so it has no way there.
+ */
+@Composable
+private fun CategoryActionsMenu(open: Boolean, close: () -> Unit, row: CategoryRowModel, canHaveChildren: Boolean, act: (CategoryAction) -> Unit) {
+    UrMenu(open, close) {
+        val items = buildList {
+            add(Triple(CategoryAction.Details, R.string.inspect_details, Icons.Outlined.Info))
+            add(Triple(CategoryAction.Assign, R.string.assign_action, Icons.Outlined.Exposure))
+            add(Triple(CategoryAction.MoveMoney, R.string.move_money, Icons.Outlined.SwapHoriz))
+            add(Triple(CategoryAction.Target, if (row.hasTarget) R.string.target_edit else R.string.target_create, Icons.Outlined.TrackChanges))
+            if (!row.payment) {
+                add(Triple(CategoryAction.NameGroupNote, R.string.category_details, Icons.Outlined.Edit))
+                add(Triple(CategoryAction.MoveToGroup, R.string.move_to_group, Icons.AutoMirrored.Outlined.DriveFileMove))
+                if (canHaveChildren) add(Triple(CategoryAction.AddSubcategory, R.string.subcategory_add, Icons.Outlined.AccountTree))
+                add(if (row.hidden) Triple(CategoryAction.Show, R.string.category_show, Icons.Outlined.Visibility)
+                    else Triple(CategoryAction.Hide, R.string.category_hide, Icons.Outlined.VisibilityOff))
+            }
+        }
+        // The arrange screen at this category and at its group, apart from its own actions, as on iPhone.
+        val arrange = if (row.hidden) emptyList() else listOf(
+            Triple(CategoryAction.Arrange, R.string.arrange_title, Icons.Outlined.Reorder),
+            Triple(CategoryAction.ReorderGroups, R.string.arrange_reorder_groups, Icons.Outlined.SwapVert),
+        )
+        items.forEach { (action, label, icon) -> UrMenuItem(text = { Text(stringResource(label)) }, leadingIcon = { Icon(icon, null) }, onClick = { close(); act(action) }) }
+        if (arrange.isNotEmpty()) MenuDivider()
+        arrange.forEach { (action, label, icon) -> UrMenuItem(text = { Text(stringResource(label)) }, leadingIcon = { Icon(icon, null) }, onClick = { close(); act(action) }) }
+        if (!row.payment) {
+            MenuDivider()
+            UrMenuItem(text = { Text(stringResource(R.string.category_delete), color = ur.negative) }, leadingIcon = { Icon(Icons.Outlined.DeleteOutline, null, tint = ur.negative) },
+                onClick = { close(); act(CategoryAction.Delete) })
+        }
     }
 }
 
@@ -968,7 +1174,7 @@ private fun PillText(row: CategoryRowModel, onClick: () -> Unit, modifier: Modif
         else -> null
     }
     val percent = if (row.progress != null) stringResource(R.string.target_progress_percent, row.progress.toString()) else null
-    val description = listOfNotNull(reason, row.detail, percent).joinToString(", ")
+    val description = spokenAmounts(listOfNotNull(reason, row.detail, percent).joinToString(", "))
     // A pill that turns red or green with the month fades to its colour.
     val fill by animateColorAsState(colors.fill, tween(220), label = "pill")
     val content by animateColorAsState(colors.content, tween(220), label = "pill text")
@@ -982,7 +1188,7 @@ private fun PillText(row: CategoryRowModel, onClick: () -> Unit, modifier: Modif
                 Spacer(Modifier.width(4.dp))
             }
         }
-        Text(row.availableText, color = content, fontSize = 15.sp, fontWeight = FontWeight.Bold, style = Tabular, maxLines = 1)
+        Text(row.availableText, Modifier.spokenAmounts(row.availableText), color = content, fontSize = 15.sp, fontWeight = FontWeight.Bold, style = Tabular, maxLines = 1)
     }
 }
 
@@ -1018,6 +1224,13 @@ private fun AvailabilityMark(indicator: String, progress: Int?, color: Color) {
     Icon(icon, null, Modifier.size(14.dp), tint = color)
 }
 
+/**
+ * Whether the Uncategorized row is amber (card debt) rather than red: only when cards spent all of it
+ * beyond their own cash ([credit] covers the whole of [activity]). Any of it from cash makes it red, as
+ * a category's cash overspending outranks its credit overspending (desktop uncategorizedStatus, H-17).
+ */
+internal fun uncategorizedOnCredit(activity: Long, credit: Long): Boolean = credit > 0 && credit >= -activity
+
 /** YNAB's Uncategorized row: this month's spending with no category. */
 @Composable
 private fun UncategorizedLine(activity: Long, credit: Boolean, currency: String, assignedWidth: Dp, availableWidth: Dp, review: () -> Unit) {
@@ -1029,7 +1242,8 @@ private fun UncategorizedLine(activity: Long, credit: Boolean, currency: String,
                 Text(stringResource(R.string.category_uncategorized), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = ur.text)
                 Text(stringResource(R.string.category_needed), style = MaterialTheme.typography.bodySmall, color = ur.negative, fontWeight = FontWeight.SemiBold)
             }
-            Text(money(0, currency), textAlign = TextAlign.End, color = ur.muted, fontSize = 15.sp, style = Tabular)
+            val zero = money(0, currency)
+            Text(zero, Modifier.spokenAmounts(zero), textAlign = TextAlign.End, color = ur.muted, fontSize = 15.sp, style = Tabular)
             Box(contentAlignment = Alignment.CenterEnd) {
                 AvailablePill(activity, currency, status, onClick = review, label = stringResource(R.string.uncategorized_show))
             }

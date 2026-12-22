@@ -216,7 +216,7 @@ internal data class SmsSetupPlan(val action: String, val name: String = "", val 
  * accounts would count it twice. An account only transfers name that isn't surely the user's
  * ([smsSetupOwned]) isn't tracked: what moved to or from it is spending or income.
  */
-internal fun smsSetupSuggestions(candidates: List<SmsSetupCandidate>, budget: JSONObject, typeName: (String) -> String): Map<String, SmsSetupPlan> {
+internal fun smsSetupSuggestions(candidates: List<SmsSetupCandidate>, budget: JSONObject, view: AccountView, typeName: (String) -> String): Map<String, SmsSetupPlan> {
     val kinds = candidates.associate { it.key to smsSetupKind(it) }
     val open = budget.rows("accounts").filterNot { it.optBoolean("archived") }
     return candidates.associate { c ->
@@ -228,7 +228,7 @@ internal fun smsSetupSuggestions(candidates: List<SmsSetupCandidate>, budget: JS
         val named = smsSenderName(c.sender).takeIf { it.length >= 2 }
         val joins = if (!kind.card || kind.type != "checking") null else when {
             accounts.size == 1 || (accounts.size > 1 && accounts[0].items.size >= 3 * accounts[1].items.size) -> accounts[0].key
-            accounts.isEmpty() -> named?.let { n -> open.filter { a -> AccountTypes.infer(a) == "checking" && a.text("name").uppercase(Locale.ROOT).contains(n) }.singleOrNull()?.text("id") }
+            accounts.isEmpty() -> named?.let { n -> open.filter { a -> view[a.text("id")]?.type == "checking" && a.text("name").uppercase(Locale.ROOT).contains(n) }.singleOrNull()?.text("id") }
             else -> null
         }
         c.key to when {
@@ -301,13 +301,14 @@ internal fun smsOpening(members: List<SmsSetupCandidate>, adds: (SmsItem) -> Boo
 
 /**
  * The balance an account to make starts with: what the user entered, else what its texts say. A
- * card's texts give the credit left, so without its limit a card starts with nothing owed.
+ * card's texts give the credit left, so without its limit a card starts with nothing owed. Which
+ * types are owed is the engine's ([view]'s types).
  */
-internal fun smsSetupBalance(plan: SmsSetupPlan, opening: SmsOpening?): Long =
-    plan.opening ?: if (AccountTypes.isLiability(plan.type) && smsPlanLimit(plan) == null) 0L else opening?.balance ?: 0L
+internal fun smsSetupBalance(plan: SmsSetupPlan, opening: SmsOpening?, view: AccountView): Long =
+    plan.opening ?: if (view.liability(plan.type) && smsPlanLimit(plan, view) == null) 0L else opening?.balance ?: 0L
 
-/** A plan's credit limit, when it makes a credit account: [smsOpening] reads the credit left against it. */
-internal fun smsPlanLimit(plan: SmsSetupPlan): Long? = plan.limit?.takeIf { it > 0 && AccountTypes.kindFor(plan.type) == "credit" }
+/** A plan's credit limit, when it makes a credit account (by the engine's types, [view]): [smsOpening] reads the credit left against it. */
+internal fun smsPlanLimit(plan: SmsSetupPlan, view: AccountView): Long? = plan.limit?.takeIf { it > 0 && view.kindOf(plan.type) == "credit" }
 
 /** The candidates that are part of [key]'s account, itself first. */
 internal fun smsSetupMembers(key: String, candidates: List<SmsSetupCandidate>, plans: Map<String, SmsSetupPlan>): List<SmsSetupCandidate> =
@@ -317,20 +318,21 @@ internal fun smsSetupMembers(key: String, candidates: List<SmsSetupCandidate>, p
 internal data class SmsRemembered(val sender: String, val ref: String, val account: String, val kind: String = "")
 
 /**
- * The setup as changes: the accounts to make (records for the budget), what to remember for each
+ * The setup as changes: the accounts to make (each the engine's `accountCreate`), what to remember for each
  * candidate's sender and digits (an account's id, or [SmsSkipCard]), and for one numbered afresh
  * the formats of its texts, and the transfers to an account the user doesn't track, which are
  * then spending or income. A credit card starts at nothing owed unless the user said otherwise or
  * gave its limit: a card's texts usually give the credit left, which says what's owed only beside it.
  */
 internal data class SmsSetupChanges(val accounts: List<JSONObject>, val remember: List<SmsRemembered>, val spending: List<Int>)
-internal fun smsSetupChanges(candidates: List<SmsSetupCandidate>, plans: Map<String, SmsSetupPlan>, adds: (SmsItem) -> Boolean, newId: () -> String): SmsSetupChanges {
+internal fun smsSetupChanges(candidates: List<SmsSetupCandidate>, plans: Map<String, SmsSetupPlan>, view: AccountView, adds: (SmsItem) -> Boolean, newId: () -> String): SmsSetupChanges {
     val made = candidates.filter { plans[it.key]?.action == SmsSetupPlan.Create }.associate { it.key to newId() }
     val accounts = candidates.mapNotNull { c ->
         val plan = plans.getValue(c.key).takeIf { it.action == SmsSetupPlan.Create } ?: return@mapNotNull null
-        val opening = smsSetupBalance(plan, smsOpening(smsSetupMembers(c.key, candidates, plans), adds, smsPlanLimit(plan)))
-        JSONObject().put("id", made.getValue(c.key)).put("name", plan.name.trim().ifBlank { smsSenderName(c.sender) }).put("kind", AccountTypes.kindFor(plan.type))
-            .put("openingBalance", opening).put("accountType", plan.type).apply { smsPlanLimit(plan)?.let { put("creditLimit", it) } }
+        val opening = smsSetupBalance(plan, smsOpening(smsSetupMembers(c.key, candidates, plans), adds, smsPlanLimit(plan, view)), view)
+        JSONObject().put("id", made.getValue(c.key)).put("name", plan.name.trim().ifBlank { smsSenderName(c.sender) })
+            .put("accountType", view.creatable(plan.type, opening)).put("balance", opening).put("balanceMode", "signed")
+            .apply { smsPlanLimit(plan, view)?.let { put("creditLimit", it) } }
     }
     val remember = candidates.flatMap { c ->
         val plan = plans.getValue(c.key)

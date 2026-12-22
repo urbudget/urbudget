@@ -90,7 +90,9 @@ private fun SmsStartFields(start: SmsStart, handled: Long?, size: String?, chang
                 change(if (mode == "after" && handled != null) SmsStart.after(handled) else start.copy(mode = mode))
             }
         }
-        if (start.mode == "date") DateField(start.day, { change(start.copy(day = it)) }, stringResource(R.string.sms_first_day))
+        // Today at the latest: a day ahead isn't one collecting can start from (SmsStart.valid).
+        if (start.mode == "date") DateField(start.day, { change(start.copy(day = it)) }, stringResource(R.string.sms_first_day),
+            latest = DateLimits.smsFirstDay(java.time.LocalDate.now()).latest?.toString())
         size?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = ur.text2, modifier = Modifier.testTag("sms-start-size")) }
         Text(stringResource(R.string.sms_collect_help), style = MaterialTheme.typography.bodySmall, color = ur.muted)
     }
@@ -793,7 +795,10 @@ private fun SmsMessageRow(message: BankSms, showSender: Boolean, checked: Boolea
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(listOfNotNull(Money.own(message.sender).takeIf { showSender }, Money.date(message.receivedDate), time).joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = 1)
-                Text(message.body, style = SmsBodyStyle, color = ur.text, maxLines = 5, overflow = TextOverflow.Ellipsis)
+                // The bank's words hold its figures: while amounts are hidden (AmountPrivacy) the text stays behind its own eye, whole.
+                MaskedBlock(rememberAmountReveal(), stringResource(R.string.privacy_amount_hidden), stringResource(R.string.privacy_show_amounts)) {
+                    Text(message.body, style = SmsBodyStyle, color = ur.text, maxLines = 5, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
     }

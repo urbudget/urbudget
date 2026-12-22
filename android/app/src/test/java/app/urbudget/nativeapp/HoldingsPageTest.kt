@@ -13,9 +13,8 @@ class HoldingsPageTest {
     private fun page() = JSONObject("""
         {"days":["2025-12-31","2026-09-30","2026-10-30","2026-11-12","2026-11-13"],
          "values":[2000000,2422000,2550000,2690000,2701250],
-         "gains":[0,422000,450000,550000,556250],
-         "periods":[{"period":"1m","first":1,"from":"2026-09-30","to":"2026-11-13","gain":134250,"rate":0.0534},
-                    {"period":"all","first":0,"from":"2025-12-31","to":"2026-11-13","gain":556250,"rate":null}]}""")
+         "periods":[{"period":"1m","first":1,"from":"2026-09-30","to":"2026-11-13","gain":134250,"rate":0.0534,"gains":[0,28000,128000,134250]},
+                    {"period":"all","first":0,"from":"2025-12-31","to":"2026-11-13","gain":556250,"rate":null,"gains":[0,422000,450000,550000,556250]}]}""")
 
     @Test fun sharesAndReturnsAreWrittenAsPercentages() {
         assertEquals(listOf("63%", "<1%", "0%", "100%"), listOf(0.633, 0.004, 0.0, 1.0).map { HoldingsPage.percent(it) })
@@ -29,7 +28,7 @@ class HoldingsPageTest {
         val month = HoldingsPage.series(page, HoldingsPage.period(page, "1m")!!)
         assertEquals(listOf("2026-09-30", "2026-10-30", "2026-11-12", "2026-11-13"), month.days)
         assertEquals(listOf(2422000L, 2550000L, 2690000L, 2701250L), month.values)
-        // As the engine's own test has them: the gain so far on each day, ending at the period's gain.
+        // The engine's gain so far on each day of the period, from nothing on its first and ending at the period's gain.
         assertEquals(listOf(0L, 28000L, 128000L, 134250L), month.gains)
         assertEquals(5, HoldingsPage.series(page, HoldingsPage.period(page, "all")!!).days.size)
         assertNull(HoldingsPage.period(page, "3m"))

@@ -17,14 +17,15 @@ internal fun syncInvalidatesActive(report: JSONObject, library: JSONObject, iden
     }
 }
 
-/** The key gates financial transfer, not v2 catalog/tombstone reconciliation. */
-internal fun syncCanReconcile(status: JSONObject): Boolean {
-    val sync = status.optJSONObject("sync") ?: return false
-    return !status.isNull("email") && status.optString("email").isNotBlank() &&
-        (sync.optInt("protocol", 1) == 2 || sync.optBoolean("unlocked"))
-}
+/**
+ * Whether a sync pass runs: whenever someone is signed in. A locked account still reconciles the
+ * catalog, and one still on protocol 1 syncs nothing and says why, or syncs once another device
+ * moved it to the new sync (sync.rs `held_back`).
+ */
+internal fun syncCanReconcile(status: JSONObject): Boolean =
+    status.optJSONObject("sync") != null && !status.isNull("email") && status.optString("email").isNotBlank()
 
-/** v1 retains its foreground-only cadence; signed-out/private users need no persistent worker. */
+/** Background work is the new sync's: signed-out and private users, and protocol 1, need no persistent worker. */
 internal fun syncBackgroundEligible(status: JSONObject): Boolean = syncCanReconcile(status) &&
     status.optJSONObject("sync")?.let { it.optInt("protocol") == 2 && it.optBoolean("enabled") } == true
 

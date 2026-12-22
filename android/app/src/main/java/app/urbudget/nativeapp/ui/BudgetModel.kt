@@ -1,6 +1,7 @@
 package app.urbudget.nativeapp.ui
 
 import androidx.compose.runtime.Immutable
+import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.CategoryStatuses
 import app.urbudget.nativeapp.R
 import app.urbudget.nativeapp.Words
@@ -25,6 +26,13 @@ internal data class CategoryRowModel(
     val needs: Boolean = false,
     val indicator: String = "none",
     val optionalBalance: Boolean = false,
+    /**
+     * "20.00 more than needed" for a category with a target of its own that holds more than it needs
+     * (Request 69): its detail when nothing else is, and in place of what it needs when Settings hides that.
+     */
+    val spare: String? = null,
+    /** It has a target (a linked loan goal too): its long press offers Edit target, else Create target (Request 71). */
+    val hasTarget: Boolean = false,
 )
 
 /**
@@ -32,7 +40,9 @@ internal data class CategoryRowModel(
  * which is no group of the budget's: a group the person has given the same name is another one.
  */
 @Immutable
-internal data class GroupModel(val name: String, val rows: List<CategoryRowModel>, val hidden: Boolean = false) {
+internal data class GroupModel(val name: String, val rows: List<CategoryRowModel>, val hidden: Boolean = false,
+                               /** The group's month totals as the engine adds them up (domain.rs `GroupSummary`), whichever of its rows a view shows. */
+                               val assigned: Long = 0, val available: Long = 0) {
     /** What the list knows the group by (its band, whether it's folded): never the same for the hidden categories as for a named group. */
     val key: String get() = if (hidden) HiddenGroup else "group:$name"
 }
@@ -43,7 +53,8 @@ internal data class BudgetModel(
     val groups: List<GroupModel>,
     val uncategorized: Long,
     val uncategorizedCredit: Long,
-    val needsCategory: Uncategorized.Counts,
+    /** The engine's Needs-a-category set through today, or null when it couldn't be read. */
+    val needsCategory: Uncategorized.Counts?,
     val shortfalls: List<Pair<String, Long>>,
     val futureAssigned: Long,
     val futureReadyToAssign: Long,
@@ -77,8 +88,18 @@ internal fun spendingGroupNames(budget: JSONObject, keeping: String? = null): Li
     return groupNames(budget).filter { it in ordinary || it !in payment || it == keeping }
 }
 
-/** Builds the list's model off the main thread, once per budget snapshot and month. */
-internal fun buildBudgetModel(budget: JSONObject, summary: JSONObject, month: String): BudgetModel {
+/**
+ * The engine's one Needs-a-category set through [today] (`needsCategory`, attention.rs), or null when
+ * it couldn't be read: what needs a category is never counted any other way.
+ */
+internal suspend fun BudgetViewModel.needsCategory(today: String = java.time.LocalDate.now().toString()): Uncategorized.Counts? =
+    await("needsCategory", JSONObject().put("asOfDate", today)).getOrNull()?.let(Uncategorized.Counts::of)
+
+/**
+ * Builds the list's model off the main thread, once per budget snapshot and month. [needsCategory] is
+ * the engine's set read for the snapshot (`BudgetViewModel.needsCategory`); the list never counts it.
+ */
+internal fun buildBudgetModel(budget: JSONObject, summary: JSONObject, month: String, needsCategory: Uncategorized.Counts? = null): BudgetModel {
     val currency = budget.text("currency")
     val monthFirst = budget.text("dateFormat") == "mdy"
     val totals = HashMap<String, JSONObject>()
@@ -86,26 +107,27 @@ internal fun buildBudgetModel(budget: JSONObject, summary: JSONObject, month: St
     val order = budget.optJSONArray("categoryOrder") ?: JSONArray()
     val ranks = HashMap<String, Int>(order.length())
     for (i in 0 until order.length()) ranks[order.optString(i)] = i
-    // Categories with money moved to or from another one this month get a marker by Assigned.
-    val moved = HashSet<String>()
-    budget.rows("moneyMoves").forEach { m ->
-        if (m.text("month") != month) return@forEach
-        val changes = m.rows("changes")
-        if (m.text("kind") == "merge" || m.text("kind") == "move" && changes.size > 1) changes.forEach { c -> if (c.optLong("amount") != 0L) moved.add(c.text("categoryId")) }
-    }
     val rows = budget.rows("categories").sortedBy { ranks[it.text("id")] ?: Int.MAX_VALUE }.map { category ->
         val id = category.text("id")
         val total = totals[id]
-        val state = CategoryStatuses.of(category, total, month)
+        val state = CategoryStatuses.of(total)
         val available = total?.optLong("available") ?: 0
         val assigned = total?.optLong("assigned") ?: 0
-        val target = category.optLong("target")
-        val words = if (state.status == "underfunded" || state.eventually > 0 || state.indicator == "progress")
-            CategoryStatuses.targetWords(category, total, state, monthFirst) else null
+        // The engine's sentence for the row. A phone row says what a target still needs, an undated
+        // balance's rest, how one in progress stands and what it holds beyond its target, never "Funded"
+        // or "Fully spent", which the category's sheet says.
+        val line = CategoryStatuses.line(total)?.takeIf { it.kind in RowLineKinds && (it.kind != "onTrack" || state.indicator == "progress") }
+        val said = line?.text({ money(it, currency) }, monthFirst)
+        // Request 69: what Reduce overfunding would take, said for a target of the category's own even
+        // while it's snoozed (a card payment without one is counted by the Overfunded view, but has no target to be beyond).
+        val spare = said?.takeIf { line.kind == "moreThanNeeded" }
+        val words = said?.takeIf { line.kind != "moreThanNeeded" }
         val detail = when {
             state.status == "credit" -> Words[R.string.category_overspent_card]
             state.status == "negative" -> Words[R.string.category_overspent]
-            words != null -> words.text(money(words.amount ?: 0, currency))
+            words != null -> words
+            // Information, not a problem: muted.
+            spare != null -> spare
             state.snoozed -> Words[R.string.category_snoozed]
             else -> null
         }
@@ -115,26 +137,32 @@ internal fun buildBudgetModel(budget: JSONObject, summary: JSONObject, month: St
             tone = when (state.status) {
                 "negative", "credit" -> Tone.Negative
                 "underfunded" -> Tone.Warning
-                else -> if (words != null && words.amount == null) Tone.Positive else Tone.Muted
+                else -> if (line?.kind == "onTrack") Tone.Positive else Tone.Muted
             },
             snoozed = state.snoozed, progress = state.progress, status = state.status, indicator = state.indicator,
             optionalBalance = state.eventually > 0,
             assigned = assigned, assignedText = money(assigned, currency), available = available, availableText = money(available, currency),
-            underfunded = state.status == "underfunded", overfunded = target > 0 && available > target, moved = id in moved,
-            // Only what a target asks for hides with Settings' "Show what's needed": "Snoozed" is a state, and stays.
+            underfunded = state.status == "underfunded", overfunded = (total?.optLong("removableSurplus") ?: 0L) > 0, moved = total?.optBoolean("moved") == true,
+            // Only what a target asks for hides with Settings' "Show what's needed": "Snoozed" is a state, and stays,
+            // as "more than needed" does (Request 69).
             needs = state.status != "credit" && state.status != "negative" && words != null,
+            spare = spare, hasTarget = total?.optBoolean("hasTarget") == true,
         )
     }
     val byGroup = rows.filterNot { it.hidden }.groupBy { it.group }
-    val groups = groupNames(budget).map { GroupModel(it, byGroup[it].orEmpty()) } +
-        rows.filter { it.hidden }.takeIf { it.isNotEmpty() }.let { hidden -> if (hidden == null) emptyList() else listOf(GroupModel(HiddenGroup, hidden, hidden = true)) }
-    val groupTotals = groups.flatMap { g -> listOf(money(g.rows.sumOf { it.assigned }, currency) to money(g.rows.sumOf { it.available }, currency)) }
+    // The engine's totals: each group's over its categories that aren't hidden, and one entry for the hidden ones.
+    val groupSums = summary.rows("groups").associateBy { it.optBoolean("hidden") to (if (it.optBoolean("hidden")) "" else it.text("name")) }
+    fun group(name: String, rows: List<CategoryRowModel>, hidden: Boolean) = (groupSums[hidden to (if (hidden) "" else name)] ?: JSONObject())
+        .let { GroupModel(name, rows, hidden, it.optLong("assigned"), it.optLong("available")) }
+    val groups = groupNames(budget).map { group(it, byGroup[it].orEmpty(), hidden = false) } +
+        rows.filter { it.hidden }.takeIf { it.isNotEmpty() }.let { hidden -> if (hidden == null) emptyList() else listOf(group(HiddenGroup, hidden, hidden = true)) }
+    val groupTotals = groups.map { g -> money(g.assigned, currency) to money(g.available, currency) }
     fun widest(values: List<String>) = values.sortedByDescending { it.length }.take(2)
     val note = budget.rows("ynabMonths").firstOrNull { it.text("month").startsWith(month) }?.text("note")?.takeIf { it.isNotBlank() }
     return BudgetModel(
         rta = summary.optLong("readyToAssign"), groups = groups,
         uncategorized = summary.optLong("uncategorized"), uncategorizedCredit = summary.optLong("uncategorizedCredit"),
-        needsCategory = Uncategorized(budget).counts(budget),
+        needsCategory = needsCategory,
         shortfalls = summary.rows("futureShortfalls").map { it.text("month") to it.optLong("amount") },
         futureAssigned = summary.optLong("futureAssigned"), futureReadyToAssign = summary.optLong("futureReadyToAssign"),
         monthNote = note,
@@ -142,6 +170,9 @@ internal fun buildBudgetModel(budget: JSONObject, summary: JSONObject, month: St
         widestAvailable = widest(rows.map { it.availableText } + groupTotals.map { it.second } + money(summary.optLong("uncategorized"), currency)),
     )
 }
+
+/** The engine's row sentences a phone's budget row says ([CategoryStatuses.line]). */
+private val RowLineKinds = setOf("needed", "eventually", "onTrack", "moreThanNeeded")
 
 /** The views a phone's filter button offers, with what each counts. */
 internal val BudgetViews = listOf("all" to R.string.view_all, "underfunded" to R.string.view_underfunded, "overfunded" to R.string.view_overfunded,

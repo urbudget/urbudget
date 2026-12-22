@@ -4,7 +4,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.urbudget.nativeapp.ui.row
 import app.urbudget.nativeapp.ui.rows
 import app.urbudget.nativeapp.ui.text
-import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
@@ -13,9 +12,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.time.LocalDate
 import java.time.YearMonth
-import java.util.Random
 
-/** Undo and redo through `patchOnly`: the app's copy has to follow the store at every step. */
+/** Undo and redo, each the store's patch (`undo_budget`, `redo_budget`): the app's copy has to follow the store at every step. */
 @RunWith(AndroidJUnit4::class)
 class EngineEditUndoTest {
     private lateinit var session: EditSession
@@ -50,10 +48,7 @@ class EngineEditUndoTest {
         when (n % 6) {
             0 -> d.workflow("memo $n", Edits.bulk(row, "memo", "Memo $n").getJSONObject("action"))
             1 -> d.workflow("assign $n", Edits.assign(month, "c-home-${n % 6}", 1_000L + n).getJSONObject("action"))
-            2 -> Edits.transaction("t-mixed-$n", today).let { record ->
-                val expected = changedBudget(stateless("saveTransaction", storedBudget(), JSONObject().put("transaction", JSONObject(record.toString())).put("through", today)))
-                d.step("new $n", expected) { vm.saveTransaction(record) }
-            }
+            2 -> Edits.transaction("t-mixed-$n", today).let { record -> d.step("new $n", null) { vm.saveTransaction(record) } }
             // Not a flag it has: that's no change, and on a small budget it can happen.
             3 -> d.workflow("flag $n", Edits.bulk(row, "flag", if (vm.state.value.budget!!.row("transactions", rows[n])!!.text("flag") == "blue") "red" else "blue").getJSONObject("action"))
             4 -> d.workflow("delete $n", Edits.bulk(row, "delete").getJSONObject("action"))
@@ -111,14 +106,14 @@ class EngineEditUndoTest {
         d.end()
     }
 
-    @Test fun oneUndoEachAcrossEditBlocksCommandsAndARepeatingTransaction() = oneUndoEach(strict = false)
+    @Test fun oneUndoEachAcrossCategoryEditsCommandsAndARepeatingTransaction() = oneUndoEach(strict = false)
     @Test fun oneUndoEachStrict() = oneUndoEach(strict = true)
 
     private fun oneUndoEach(strict: Boolean) {
         val (vm, d) = opened(strict = strict)
         val start = stored()
         val rows = plainRows(vm)
-        d.step("edit block", null) { vm.upsert("categories", JSONObject().put("id", "c-home-1").put("name", "Renamed by an edit block")) }
+        d.step("category edit", null) { vm.saveCategory("c-home-1", name = "Renamed by a category edit") }
         val afterBlock = stored()
         d.workflow("command", Edits.bulk(listOf(rows[0]), "memo", "Command").getJSONObject("action"))
         val afterCommand = stored()
@@ -228,76 +223,6 @@ class EngineEditUndoTest {
         history(vm, d, "redo the import") { vm.redo() }
         assertEquals(8, export().getJSONObject("data").getInt("server_knowledge"))
         assertSame(shown, vm.state.value.budget)
-        d.end()
-    }
-
-    /**
-     * What the old path's differential test did on random edits, now that path is gone: an edit is
-     * checked against the stateless call on the budget before it, which is what that path ran, and
-     * an undo or a redo against the digest it goes back to, which is what it kept.
-     */
-    @Test fun threeHundredRandomEditsFollowTheStatelessPath() = randomEdits(strict = false)
-    @Test fun threeHundredRandomEditsStrict() = randomEdits(strict = true)
-
-    private fun randomEdits(strict: Boolean) {
-        val (vm, d) = opened(SyntheticBudget.build(transactions = sized(800), seed = 41).put("name", "Random"), strict)
-        val random = Random(41)
-        val categories = listOf("c-bills-0", "c-home-1", "c-health-2", "c-fun-3", "c-transport-4", "c-giving-5")
-        val past = ArrayDeque<String>()
-        val undone = ArrayDeque<String>()
-        var current = stored()
-        fun edit(name: String, method: String, params: JSONObject, whole: JSONObject, run: () -> Unit) {
-            val expected = changedBudget(stateless(method, whole, params))
-            // A flag a row already has, say: no change, so no undo either.
-            val changes = Canon.digest(Canon.forStateless(expected)) != Canon.digest(Canon.forStateless(whole))
-            d.step(name, expected, changes, run)
-            if (!changes) return
-            past.addLast(current)
-            if (past.size > 50) past.removeFirst()
-            undone.clear()
-            current = d.digests.last().second
-        }
-        repeat(300) { n ->
-            val rows = vm.state.value.budget!!.rows("transactions").filter(Edits::plain)
-            fun row() = rows[random.nextInt(rows.size)]
-            fun category() = categories[random.nextInt(categories.size)]
-            fun amount() = 1_000L + random.nextInt(50_000)
-            fun workflow(action: JSONObject) {
-                val params = JSONObject().put("action", action.getJSONObject("action"))
-                edit("edit $n", "workflow", params, storedBudget()) { vm.runCommand("workflow", params) }
-            }
-            fun save(record: JSONObject) {
-                val whole = storedBudget()
-                val params = JSONObject().put("transaction", Canon.restored(record, whole)).put("through", today)
-                edit("save $n", "saveTransaction", params, whole) { vm.saveTransaction(record) }
-            }
-            fun bulk(operation: String, value: Any? = null) = workflow(Edits.bulk(listOf(row().text("id")), operation, value))
-            when (random.nextInt(14)) {
-                0 -> bulk("memo", "Memo $n مذكرة")
-                1 -> bulk("status", "uncleared")
-                2 -> bulk("flag", "green")
-                3 -> bulk("category", category())
-                4 -> bulk("delete")
-                5 -> bulk("duplicate")
-                6 -> workflow(Edits.assign(month, category(), amount()))
-                7 -> workflow(Edits.assign(YearMonth.now().plusMonths(1).toString(), category(), amount()))
-                8 -> save(Edits.transaction("t-new-$n", today, amount = -(100L + random.nextInt(9_000))))
-                9 -> save(JSONObject(row().toString()).put("payee", "Paid $n"))
-                10 -> save(Edits.transaction("t-transfer-$n", today, amount = -2_000).put("splits", JSONArray()).put("transferAccountId", "savings").put("transferStatus", "cleared"))
-                11, 12 -> {
-                    val digest = history(vm, d, "undo $n") { vm.undo() }
-                    assertEquals("undo $n", past.lastOrNull() ?: current, digest)
-                    if (past.isNotEmpty()) { past.removeLast(); undone.addLast(current); current = digest }
-                }
-                else -> {
-                    val digest = history(vm, d, "redo $n") { vm.redo() }
-                    assertEquals("redo $n", undone.lastOrNull() ?: current, digest)
-                    if (undone.isNotEmpty()) { undone.removeLast(); past.addLast(current); current = digest }
-                }
-            }
-            assertEquals("undo $n", past.isNotEmpty(), vm.state.value.undoAvailable)
-            assertEquals("redo $n", undone.isNotEmpty(), vm.state.value.redoAvailable)
-        }
         d.end()
     }
 }

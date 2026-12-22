@@ -3,6 +3,9 @@ package app.urbudget.nativeapp
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.DayOfWeek
+import java.time.Duration
+import java.time.LocalDate
+import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.temporal.TemporalAdjusters
 
@@ -33,6 +36,13 @@ internal object GuideMemory {
     const val TICKS = "guide.ticks"
     const val JOURNEY_HIDDEN = "guide.journeyHidden"
     const val REMINDER = "guide.reminder"
+    /** The reminder's day (ISO: Monday 1 to Sunday 7), hour and minute on this phone; the one a job
+     *  waits for (epoch milliseconds), and the last one shown, so a reminder is shown once. */
+    const val REMINDER_WEEKDAY = "guide.reminder.weekday"
+    const val REMINDER_HOUR = "guide.reminder.hour"
+    const val REMINDER_MINUTE = "guide.reminder.minute"
+    const val REMINDER_PLANNED = "guide.reminder.planned"
+    const val REMINDER_SHOWN = "guide.reminder.shown"
     /** The forms (FormTours) whose tour has started by itself on this device: each does once. */
     const val FORMS = "guide.forms"
     /** How budgeting works, the minute lesson: done once its last card (its question) has shown, from anywhere. */
@@ -102,15 +112,16 @@ internal fun tipsShown(month: String, thisMonth: String, on: Boolean): Boolean =
 /** A piece of a sentence once its markers are filled: its text, and whether it's an amount (drawn bold). */
 internal data class PhrasePart(val text: String, val amount: Boolean)
 
-private val marker = Regex("""\{(amount[23]?|month2?)\}""")
+private val marker = Regex("""\{(amount[23]?|month2?|date2?)\}""")
 
 /**
  * A sentence of the engine's with its markers filled in (guide::Phrase): `{amount}`, `{amount2}` and
- * `{amount3}` with [amounts] in the app's money format, `{month}` and `{month2}` with [months]' names.
- * Amounts come out as parts of their own, for the app to draw in bold. A marker with nothing to fill
- * it is left as it is, rather than a blank in the sentence.
+ * `{amount3}` with [amounts] in the app's money format, `{month}` and `{month2}` with [months]' names,
+ * `{date}` and `{date2}` with [dates] as the app writes them. Amounts come out as parts of their own,
+ * for the app to draw in bold. A marker with nothing to fill it is left as it is, rather than a blank
+ * in the sentence.
  */
-internal fun fillPhrase(text: String, amounts: List<String>, months: List<String>): List<PhrasePart> {
+internal fun fillPhrase(text: String, amounts: List<String>, months: List<String>, dates: List<String> = emptyList()): List<PhrasePart> {
     val parts = ArrayList<PhrasePart>()
     var at = 0
     fun plain(until: Int) {
@@ -123,7 +134,7 @@ internal fun fillPhrase(text: String, amounts: List<String>, months: List<String
         val name = match.groupValues[1]
         val index = name.last().digitToIntOrNull()?.minus(1) ?: 0
         val amount = name.startsWith("amount")
-        val fill = (if (amount) amounts else months).getOrNull(index) ?: return@forEach
+        val fill = (if (amount) amounts else if (name.startsWith("month")) months else dates).getOrNull(index) ?: return@forEach
         plain(match.range.first)
         parts += PhrasePart(fill, amount)
         at = match.range.last + 1
@@ -132,15 +143,8 @@ internal fun fillPhrase(text: String, amounts: List<String>, months: List<String
     return parts
 }
 
-/**
- * A tip's sentence with the engine's markers filled in: `{amount}` with the amount in the app's money
- * format, `{month}` with the month's name. A marker with nothing to fill it is left as it is.
- */
-internal fun fillTip(text: String, amount: String?, month: String?): String =
-    fillPhrase(text, listOfNotNull(amount), listOfNotNull(month)).joinToString("") { it.text }
-
-/** A sentence from the engine with the amounts (cents) and months ("2026-10") its markers stand for. */
-internal data class Phrase(val text: String, val amounts: List<Long> = emptyList(), val months: List<String> = emptyList())
+/** A sentence from the engine with the amounts (cents), months ("2026-10") and days ("2026-10-31") its markers stand for. */
+internal data class Phrase(val text: String, val amounts: List<Long> = emptyList(), val months: List<String> = emptyList(), val dates: List<String> = emptyList())
 
 /**
  * What a button of the guide does, and its words. The engine's kinds: "lesson" (the minute lesson),
@@ -167,7 +171,7 @@ private fun tipAction(value: JSONObject?): TipAction? {
 /** A sentence and its fillings, as the engine sends a Phrase. */
 internal fun parsePhrase(value: JSONObject?): Phrase? {
     val text = value?.textOrNull("text") ?: return null
-    return Phrase(text, value.optJSONArray("amounts").longs(), value.optJSONArray("months").texts())
+    return Phrase(text, value.optJSONArray("amounts").longs(), value.optJSONArray("months").texts(), value.optJSONArray("dates").texts())
 }
 
 /** The engine's tip, or none: a reply without one (null, or `{"items": null}` as a query wraps it) is none. */
@@ -230,7 +234,7 @@ internal data class PageTour(val page: String, val title: String, val stops: Lis
  * tasks and the forms' tours (a [PageTour] each, its page the form: FormTours' names).
  */
 internal data class Learn(val tracks: List<LearnTrack>, val glossary: List<Term>, val tours: List<PageTour>, val tasks: List<TaskWords>,
-                          val forms: List<PageTour> = emptyList()) {
+                          val forms: List<PageTour> = emptyList(), val pageHelp: Map<String, PageLists> = emptyMap()) {
     val lessons: List<LearnLesson> get() = tracks.flatMap { it.lessons }
     fun lesson(id: String?): LearnLesson? = id?.let { wanted -> lessons.firstOrNull { it.id == wanted } }
     fun tour(page: String): PageTour? = tours.firstOrNull { it.page == page }
@@ -260,9 +264,14 @@ internal fun parseLearn(value: JSONObject?): Learn? {
         })
     }
     val tasks = json.optJSONArray("tasks").objects().map { TaskWords(it.textOrNull("id") ?: "", it.textOrNull("title") ?: "", it.textOrNull("hint") ?: "", it.textOrNull("done") ?: "") }
+    // Each page's help lists, the engine's for every app (`pageHelp`).
+    val pageHelp = json.optJSONArray("pageHelp").objects().associate { it.optString("page") to PageLists(it.optJSONArray("lessons").texts(), it.optJSONArray("terms").texts()) }
     // An engine from before the forms' tours has none: the forms then have no ? and no tour.
-    return Learn(tracks, glossary, tours("tours", ::pageTarget), tasks, tours("forms", ::formTarget))
+    return Learn(tracks, glossary, tours("tours", ::pageTarget), tasks, tours("forms", ::formTarget), pageHelp)
 }
+
+/** A page's help lists, as the engine sends them: its lessons' ids and its words' (the glossary's). */
+internal data class PageLists(val lessons: List<String>, val terms: List<String>)
 
 /** A line of "How it adds up": its label and the amount, signed as it counts. */
 internal data class ExplainLine(val label: String, val amount: Long)
@@ -288,17 +297,6 @@ internal data class Journey(val milestones: List<Milestone>, val summary: Phrase
 
     /** With [kept] done as well: a milestone stays done once it has been, whatever the budget says now. */
     fun keeping(kept: Set<String>): Journey = copy(milestones = milestones.map { if (!it.done && it.id in kept) it.copy(done = true) else it })
-}
-
-/**
- * Whether the budget's record of money moves (its `moneyMoves`, as the engine keeps them) has money
- * moved from one category straight to another: a "move" that took from one and gave to another. The
- * first month's "The plan bent" counts it however it was done: the move sheet, a tip's or the check-in's
- * Cover it, or the assistant's proposal.
- */
-internal fun movedBetweenCategories(moves: JSONArray?): Boolean = moves.objects().any { move ->
-    val amounts = move.optJSONArray("changes").objects().map { it.optLong("amount") }
-    move.optString("kind") == "move" && amounts.any { it > 0 } && amounts.any { it < 0 }
 }
 
 /**
@@ -351,13 +349,78 @@ internal fun nextTask(order: List<String>, done: Set<String>, current: String?):
 }
 
 /**
- * When the weekly check-in's reminder next comes: Sunday at 18:00 on this phone's clock, the first one
- * after [now]. On the clock, not after a fixed number of hours, so a change of the clocks keeps it at six.
+ * When the weekly check-in's reminder comes, kept on this phone (never synced): a day of the week and a
+ * time on its clock. Sunday at 18:00 until one is chosen.
  */
-internal fun nextReminder(now: ZonedDateTime): ZonedDateTime {
-    val sunday = now.with(TemporalAdjusters.nextOrSame(DayOfWeek.SUNDAY)).withHour(18).withMinute(0).withSecond(0).withNano(0)
-    return if (sunday.isAfter(now)) sunday else sunday.plusWeeks(1)
+internal data class ReminderTime(val day: DayOfWeek = DayOfWeek.SUNDAY, val hour: Int = 18, val minute: Int = 0) {
+    companion object {
+        val STANDARD = ReminderTime()
+
+        /** From what's kept: an ISO weekday (Monday 1 to Sunday 7), an hour and a minute; any part missing or out of range is the default's. */
+        fun of(weekday: Int?, hour: Int?, minute: Int?) = ReminderTime(
+            weekday?.takeIf { it in 1..7 }?.let(DayOfWeek::of) ?: STANDARD.day,
+            hour?.takeIf { it in 0..23 } ?: STANDARD.hour,
+            minute?.takeIf { it in 0..59 } ?: STANDARD.minute,
+        )
+    }
 }
+
+/** How late a missed reminder may still come (the phone was off, or asleep, at the time): later the same evening, not the next day. */
+internal val REMINDER_GRACE: Duration = Duration.ofHours(6)
+
+/**
+ * The reminder on [date] at [at]'s time on [zone]'s clock. A time the clocks skip that day is the first
+ * time after the gap (02:30 when they go from 02:00 to 03:00 is 03:00); one they repeat is the first of
+ * the two, so it comes once.
+ */
+internal fun reminderOn(date: LocalDate, at: ReminderTime, zone: ZoneId): ZonedDateTime {
+    val local = date.atTime(at.hour, at.minute)
+    val rules = zone.rules
+    return if (rules.getValidOffsets(local).isEmpty()) ZonedDateTime.ofInstant(rules.getTransition(local).instant, zone)
+    else ZonedDateTime.ofLocal(local, zone, rules.getValidOffsets(local).first())
+}
+
+/**
+ * When the weekly check-in's reminder next comes: [at] (Sunday at 18:00 unless another was chosen) on this
+ * phone's clock, the first one after [now]. On the clock, not after a fixed number of hours, so a change of
+ * the clocks or of time zone keeps it at the time chosen.
+ */
+internal fun nextReminder(now: ZonedDateTime, at: ReminderTime = ReminderTime.STANDARD): ZonedDateTime {
+    var date = now.toLocalDate().with(TemporalAdjusters.nextOrSame(at.day))
+    while (true) {
+        val next = reminderOn(date, at, now.zone)
+        if (next.isAfter(now)) return next
+        date = date.plusWeeks(1)
+    }
+}
+
+/** The last reminder due at or before [now]. */
+internal fun lastReminder(now: ZonedDateTime, at: ReminderTime): ZonedDateTime {
+    var date = now.toLocalDate().with(TemporalAdjusters.previousOrSame(at.day))
+    while (true) {
+        val last = reminderOn(date, at, now.zone)
+        if (!last.isAfter(now)) return last
+        date = date.minusWeeks(1)
+    }
+}
+
+/** Scheduling and delivery use the same inclusive grace period for an unseen reminder. */
+private fun pendingReminder(now: ZonedDateTime, at: ReminderTime, shown: Long): ZonedDateTime? {
+    val last = lastReminder(now, at)
+    return last.takeIf { it.toInstant().toEpochMilli() > shown && Duration.between(it, now) <= REMINDER_GRACE }
+}
+
+/** Wait for a missed reminder while it is still due, otherwise for the next one. */
+internal fun reminderTarget(now: ZonedDateTime, at: ReminderTime, shown: Long): ZonedDateTime =
+    pendingReminder(now, at, shown) ?: nextReminder(now, at)
+
+/**
+ * Whether a job asked for the reminder at [expected] (epoch milliseconds) shows it at [now]: only when that
+ * is the last one due on the clock and time chosen now (a job from before a change of either is obsolete),
+ * it hasn't been shown ([shown]) and it isn't long past.
+ */
+internal fun reminderDue(now: ZonedDateTime, at: ReminderTime, expected: Long, shown: Long): Boolean =
+    pendingReminder(now, at, shown)?.toInstant()?.toEpochMilli() == expected
 
 /**
  * The transaction form's line under the category: money coming in with a category of its own is a
@@ -374,8 +437,8 @@ internal fun leavesBudget(direction: String, accountTracking: Boolean, transferT
     accountTracking != transferTracking && (if (accountTracking) direction == "in" else direction == "out")
 
 /**
- * What each page's help offers besides its tour (the engine words the lessons and the glossary; the
- * app knows which belong with which of its pages): the lessons whose tour is that page come first.
+ * What each page's help offers besides its tour: the lessons and words the engine lists for it
+ * (`guideLearn`'s `pageHelp`, one list for every app), the lessons whose tour is that page first.
  */
 internal object PageHelp {
     const val BUDGET = "budget"
@@ -383,26 +446,13 @@ internal object PageHelp {
     const val ACCOUNTS = "accounts"
     const val REPORTS = "reports"
 
-    private val lessons = mapOf(
-        BUDGET to listOf("minute", "numbers", "unassigned", "overspend", "bills", "targets"),
-        TRANSACTIONS to listOf("adding", "importing", "income", "future", "repeating"),
-        ACCOUNTS to listOf("accounts", "tracking", "starting", "reconcile", "cardDebt", "loans"),
-        REPORTS to listOf("reports", "ahead"),
-    )
-    private val words = mapOf(
-        BUDGET to listOf("unassigned", "assigned", "activity", "available", "carried", "overspent", "overspentCard", "payment", "target", "needed", "underfunded", "quickAssign", "hidden"),
-        TRANSACTIONS to listOf("transfer", "income", "refund", "payee", "memo", "split", "cleared", "needsCategory", "scheduled"),
-        ACCOUNTS to listOf("budgetAccount", "trackingAccount", "cleared", "reconciled", "adjustment", "transfer"),
-        REPORTS to listOf("cashAge", "activity", "budgetAccount", "trackingAccount"),
-    )
-
     fun lessons(page: String, learn: Learn): List<LearnLesson> {
         val all = learn.lessons
         val own = all.filter { it.tour == page }
-        return (own + lessons[page].orEmpty().mapNotNull { id -> all.firstOrNull { it.id == id } }).distinctBy { it.id }
+        return (own + learn.pageHelp[page]?.lessons.orEmpty().mapNotNull { id -> all.firstOrNull { it.id == id } }).distinctBy { it.id }
     }
 
-    fun words(page: String, learn: Learn): List<Term> = words[page].orEmpty().mapNotNull { id -> learn.glossary.firstOrNull { it.id == id } }
+    fun words(page: String, learn: Learn): List<Term> = learn.pageHelp[page]?.terms.orEmpty().mapNotNull { id -> learn.glossary.firstOrNull { it.id == id } }
 }
 
 /** A rectangle on the screen, in pixels from its top left (never mirrored for right to left). */
