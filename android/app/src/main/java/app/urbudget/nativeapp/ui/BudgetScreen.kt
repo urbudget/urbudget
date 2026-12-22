@@ -60,7 +60,6 @@ import app.urbudget.nativeapp.Subcategory
 import app.urbudget.nativeapp.SubcategoryChoice
 import app.urbudget.nativeapp.SubcategoryIndex
 import app.urbudget.nativeapp.activitySpending
-import app.urbudget.nativeapp.activitySpendingRequest
 import app.urbudget.nativeapp.traced
 import app.urbudget.nativeapp.Fresh
 import app.urbudget.nativeapp.Words
@@ -270,22 +269,18 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
             .filter { (g, rows) -> rows.isNotEmpty() || filter == "all" && !g.hidden }
     }
     // Request 35: subcategories as rows under their category. Whether a category's are open is this
-    // device's (SubcategoryFolds); what each spent is read for the month once per revision, only for
-    // the open categories that have some, and kept with the view model's pages (SubcategoryReads).
+    // device's (SubcategoryFolds); what they spent is read for the month once per revision, every
+    // category's together, only while an open category has some, and kept with the view model's pages
+    // (SubcategoryReads).
     val index = remember(budget) { SubcategoryIndex.of(budget) }
     val folds = remember(budget) { prefs.subcategoryFolds(GuideMemory.budgetKey(vm.state.value.budgetIdentity)) }
     val reads = remember(budget) { vm.pages.derived(SubcategoryReadsPage, vm.state.value.budgetIdentity to vm.replacements) { SubcategoryReads() } }
-    val readIds = remember(budget, folds.closed, showHidden, collapsed) { SubcategoryRows.readIds(budget, index, showHidden, collapsed, folds::isOpen) }
-    LaunchedEffect(budget, summary, month, readIds) {
-        if (summary == null) return@LaunchedEffect
-        readIds.filterNot { reads.isCurrent(it, month, budget) }.forEach { id ->
-            launch {
-                val answer = vm.await("subcategoryBreakdown", activitySpendingRequest(id, month))
-                // Asked of a later revision meanwhile, it's read again for that one.
-                if (vm.state.value.budget !== budget) return@launch
-                reads.put(id, month, budget, answer.fold({ SubcategoryRead.Done(activitySpending(it)) }, { SubcategoryRead.Failed }))
-            }
-        }
+    val readWanted = remember(budget, folds.closed, showHidden, collapsed) { SubcategoryRows.wanted(budget, index, showHidden, collapsed, folds::isOpen) }
+    LaunchedEffect(budget, summary, month, readWanted) {
+        if (summary == null || !readWanted || reads.isCurrent(month, budget)) return@LaunchedEffect
+        val answer = vm.await("subcategoryActivity", JSONObject().put("month", month))
+        // Asked of a later revision meanwhile, it's read again for that one.
+        if (vm.state.value.budget === budget) reads.put(month, budget, answer.fold(::activitySpending) { null })
     }
     // Each group's items as the list draws them: its categories in view, each with its rows while open.
     val tables = visibleGroups.associate { (group, rows) ->

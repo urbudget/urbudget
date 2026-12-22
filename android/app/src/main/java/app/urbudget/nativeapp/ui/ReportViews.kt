@@ -189,6 +189,8 @@ internal class ReportActions(
     val setFlat: (Boolean) -> Unit = {},
     /** Brief 06: opens an account's register (a Balance sheet loan row's "Open register"). */
     val openRegister: ((String) -> Unit)? = null,
+    /** Opens a category on its subcategories, on the Category view; null goes back to the list it's in. */
+    val setCategory: (String?) -> Unit = {},
 )
 
 /**
@@ -239,6 +241,7 @@ internal class ChartPick {
 internal fun ChartPick.keepTo(view: ReportView) {
     val months = when (view) {
         is OverTimeView -> view.chart.keys
+        is CategoryView -> view.months?.chart?.keys.orEmpty()
         is IncomeExpenseView -> view.chart.keys
         is IncomeView -> view.monthly?.keys.orEmpty()
         is CashFlowView -> view.chart.keys
@@ -689,9 +692,21 @@ private fun LazyListScope.categoryBody(v: CategoryView, a: ReportActions, pick: 
     val open: (String) -> Unit = { key ->
         if (key != "__other") {
             pick.key = null
-            // A group opens its categories; a category, its transactions.
-            if (v.group != null || v.flat) a.drill(DrillTarget(v.rows.firstOrNull { it.key == key }?.label ?: key, "category", key)) else a.setGroup(key)
+            // A group opens its categories; a category its subcategories, or its transactions with none; a subcategory its transactions.
+            when {
+                v.category != null -> a.drill(DrillTarget(v.centerLabel, "category", v.category, choice = key))
+                key in v.deeper -> a.setCategory(key)
+                v.group != null || v.flat -> a.drill(DrillTarget(v.rows.firstOrNull { it.key == key }?.label ?: key, "category", key))
+                else -> a.setGroup(key)
+            }
         }
+    }
+    val opens: @Composable (String?) -> String = { key ->
+        stringResource(when {
+            v.category == null && (if (key != null) key in v.deeper else v.deeper.isNotEmpty()) -> R.string.chart_see_subcategories
+            v.category != null || v.group != null || v.flat -> R.string.chart_see_transactions
+            else -> R.string.chart_see_categories
+        })
     }
     // A row in the "Other" slice is picked with it.
     val otherKeys = v.rows.filter { it.color == ReportColors.OTHER }.map { it.key }.toSet()
@@ -699,13 +714,11 @@ private fun LazyListScope.categoryBody(v: CategoryView, a: ReportActions, pick: 
     val chosen = pick.key?.takeIf { k -> v.rows.any { it.key == k } || v.slices.any { it.key == k } }
     fun pickedRow(key: String): Boolean? = chosen?.let { it == key || (it == "__other" && key in otherKeys) }
     card("categories:list", v.rows, { it.key }, "bar", fold = folds.of("categories:list"), head = {
-        if (v.group != null) Row(verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button) { a.setGroup(null) }.padding(end = 6.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, null, Modifier.size(20.dp), tint = ur.accent)
-                Text(stringResource(R.string.reports_all_groups), color = ur.accent, style = MaterialTheme.typography.titleMedium)
-            }
-            Text("/ ${v.centerLabel}", color = ur.text, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        } else {
+        if (v.category != null) {
+            // Back to the list it was opened from: its group's, or every category's.
+            OpenPath(v.groupLabel ?: stringResource(R.string.category_all), v.centerLabel) { a.setCategory(null) }
+        } else if (v.group != null) OpenPath(stringResource(R.string.reports_all_groups), v.centerLabel) { a.setGroup(null) }
+        else {
             PanelTitle(stringResource(if (v.flat) R.string.reports_spending_by_category else R.string.reports_spending_by_group))
             // The groups, or every category on the one ring.
             Segmented(listOf("group" to stringResource(R.string.group_label), "category" to stringResource(R.string.category_label)), if (v.flat) "category" else "group",
@@ -714,10 +727,15 @@ private fun LazyListScope.categoryBody(v: CategoryView, a: ReportActions, pick: 
         // The ring opens its slices even while a reload holds its taps back ([opens]), so a link under
         // it at large text keeps its line.
         if (v.rows.isNotEmpty()) Donut(v.slices, v.centerValue, v.centerLabel, chosen, { pick.key = it }, if (LocalStale.current) null else open, Modifier.align(Alignment.CenterHorizontally),
-            openLabel = stringResource(if (v.group != null || v.flat) R.string.chart_see_transactions else R.string.chart_see_categories), opens = true)
+            openLabel = opens(chosen), opens = true)
         else EmptyText(stringResource(R.string.reports_no_spending))
-    }, foot = { HelpText(v.help) }) { row, divider ->
-        BarRowView(row, 0, live { if (pickedRow(row.key) == true) open(row.key) else pick.key = row.key }, pickedRow(row.key))
+    }, foot = {
+        // An open category's transactions, whichever subcategory they're under.
+        if (v.category != null) SecondaryButton(stringResource(R.string.chart_see_transactions), live { a.drill(DrillTarget(v.centerLabel, "category", v.category)) } ?: {},
+            Modifier.fillMaxWidth().padding(bottom = 4.dp), icon = Icons.AutoMirrored.Outlined.ReceiptLong)
+        HelpText(v.help)
+    }) { row, divider ->
+        BarRowView(row, 0, live { if (pickedRow(row.key) == true) open(row.key) else pick.key = row.key }, pickedRow(row.key), opens(row.key))
         if (divider) Hairline(start = 16.dp)
     }
     v.changes?.let { c ->
@@ -728,6 +746,27 @@ private fun LazyListScope.categoryBody(v: CategoryView, a: ReportActions, pick: 
             DivergingRowView(row)
             if (divider) Hairline(start = 16.dp)
         }
+    }
+    // An open category's months, stacked by subcategory; a pinned one lists its own, each opening its transactions that month.
+    v.months?.let { m ->
+        val month = pick.month?.takeIf { !m.picked[it].isNullOrEmpty() }
+        card("categories:months", month?.let(m.picked::get).orEmpty(), { it.key }, "figure", head = {
+            PanelTitle(stringResource(R.string.report_chart_spending_by_month))
+            ColumnChart(m.chart, m.legend, pin = pick)
+            PointStepper(m.chart.keys, m.chart.titles, pick)
+        }) { row, divider -> FigureRowView(row, row.drill?.let { t -> { a.drill(t) } }, divider) }
+    }
+}
+
+/** Where an open group or category is: the list it was opened from, a tap back to it, then its own name. */
+@Composable
+private fun OpenPath(back: String, name: String, onBack: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f, fill = false).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = onBack).padding(end = 6.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, null, Modifier.size(20.dp), tint = ur.accent)
+            Text(Money.own(back), color = ur.accent, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Text("/ ${Money.own(name)}", Modifier.weight(1f, fill = false), color = ur.text, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

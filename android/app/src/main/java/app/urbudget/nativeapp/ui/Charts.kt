@@ -175,6 +175,8 @@ private val DarkSeries = listOf(Color(0xFF3987E5), Color(0xFFD95926), Color(0xFF
 internal class ReportPalette(val colors: UrColors) {
     val series = if (colors.dark) DarkSeries else LightSeries
     val other = if (colors.dark) Color(0xFF5D636C) else Color(0xFFA3A8B0)
+    /** Spending with no subcategory: a grey clear of Other's on either background. */
+    val plain = if (colors.dark) Color(0xFF8E949E) else Color(0xFF7C828C)
     /**
      * Heat levels 0 (nothing spent) to 5: the reference blue ramp's steps 250-650 on light (more is
      * darker) and 600-200 on dark (more is brighter). Checked with the dataviz palette validator
@@ -204,6 +206,7 @@ internal class ReportPalette(val colors: UrColors) {
         code == ReportColors.NEGATIVE -> colors.negative
         code == ReportColors.PLANNED_POSITIVE -> lerp(colors.surface, colors.positive, .45f)
         code == ReportColors.PLANNED_NEGATIVE -> lerp(colors.surface, colors.negative, .45f)
+        code == ReportColors.PLAIN -> plain
         else -> other
     }
 }
@@ -1302,10 +1305,11 @@ private fun linkFitsHole(label: String, size: Dp, density: Density, measurer: Te
 
 /**
  * A ranked bar under its name, amount and share. While a slice or row is picked ([picked] is
- * false for the others), the others fade and the picked one is marked.
+ * false for the others), the others fade and the picked one is marked, its next tap opening it
+ * ([openLabel] says what).
  */
 @Composable
-internal fun BarRowView(row: BarRowModel, defaultColor: Int, onClick: (() -> Unit)?, picked: Boolean? = null) {
+internal fun BarRowView(row: BarRowModel, defaultColor: Int, onClick: (() -> Unit)?, picked: Boolean? = null, openLabel: String = stringResource(R.string.chart_see_transactions)) {
     val palette = reportPalette()
     // New figures grow or shrink the bar from where it was.
     val fraction by animateFloatAsState(row.fraction.coerceIn(0f, 1f), tween(480, easing = FastOutSlowInEasing), label = "bar")
@@ -1329,7 +1333,7 @@ internal fun BarRowView(row: BarRowModel, defaultColor: Int, onClick: (() -> Uni
                 Text(row.valueText, Modifier.spokenAmounts(row.valueText), color = ur.text.copy(alpha = fade), style = MaterialTheme.typography.bodyMedium.merge(Tabular), fontWeight = FontWeight.SemiBold, maxLines = 1)
                 // Apart from the amount however wide the share grows.
                 row.detail?.let { Text(it, Modifier.padding(start = 8.dp).widthIn(min = 44.dp).spokenAmounts(it), color = ur.muted.copy(alpha = fade), style = MaterialTheme.typography.bodySmall.merge(Tabular), textAlign = TextAlign.End, maxLines = 1) }
-                if (picked == true && onClick != null) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, stringResource(R.string.chart_see_transactions), Modifier.padding(start = 2.dp).size(18.dp), tint = ur.accent)
+                if (picked == true && onClick != null) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, openLabel, Modifier.padding(start = 2.dp).size(18.dp), tint = ur.accent)
             }
         }
         row.note?.let { Text(it, Modifier.padding(start = if (row.color != null) 18.dp else 0.dp).spokenAmounts(it), color = ur.muted.copy(alpha = fade), style = MaterialTheme.typography.bodySmall.merge(Tabular), maxLines = 1) }
@@ -1388,10 +1392,14 @@ internal fun DivergingRowView(row: DivRowModel) {
     val palette = reportPalette()
     val color = palette.color(row.color)
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(Money.own(row.label), Modifier.weight(1f), color = ur.text, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(row.valueText, Modifier.padding(start = 8.dp).spokenAmounts(row.valueText), color = ur.text, style = MaterialTheme.typography.bodyMedium.merge(Tabular), fontWeight = FontWeight.SemiBold, maxLines = 1)
-            Text(row.detail, Modifier.padding(start = 8.dp).spokenAmounts(row.detail), color = ur.muted, style = MaterialTheme.typography.bodySmall.merge(Tabular), maxLines = 1)
+        // The name beside its figures while it fits; at the largest text they go under it, whole, as a ranked bar's do.
+        BesideOrUnder(gap = 8.dp, startLines = 1, underAtEnd = true, start = {
+            Text(Money.own(row.label), color = ur.text, style = MaterialTheme.typography.bodyMedium)
+        }) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), itemVerticalAlignment = Alignment.CenterVertically) {
+                Text(row.valueText, Modifier.spokenAmounts(row.valueText), color = ur.text, style = MaterialTheme.typography.bodyMedium.merge(Tabular), fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(row.detail, Modifier.spokenAmounts(row.detail), color = ur.muted, style = MaterialTheme.typography.bodySmall.merge(Tabular), maxLines = 1)
+            }
         }
         // A number line: less to the left and more to the right in either language, as the charts draw.
         // Hidden amounts (AmountPrivacy): the bars' lengths compare the changes, so they're left out.

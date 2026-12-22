@@ -289,6 +289,57 @@ class ReportMathTest {
         assertNull(changesView(data(listOf(month("2026-10"))), ctx, null, "2026-10"))
     }
 
+    /** The shared `subcategories` figures of a category's page, as the iPhone's test has them. */
+    @Test fun aCategoryOpensOnItsSubcategories() {
+        val ctx = parseReportBudget(budget(listOf(Triple("c1", "Groceries", "Food"), Triple("c2", "Takeaway", "Food"))), today)
+        val subcategories = parseFigures(JSONObject().put("subcategories", JSONObject().put("c1", JSONObject("""
+            {"rows":[{"subcategoryId":"s-fresh","name":"Fresh food","slot":1,"amount":500,"months":[200,300],"average":250,"change":{"change":100,"average":200}},
+              {"subcategoryId":"s-old","name":"Baby","archived":true,"slot":0,"amount":200,"months":[200,0],"average":100,"change":{"change":-200,"average":200}},
+              {"subcategoryId":"s-many","name":"Snacks","ordinal":2,"slot":null,"amount":100,"months":[0,100],"average":50},
+              {"subcategoryId":"s-back","name":"Household","slot":2,"amount":-50,"months":[0,-50],"average":-25},
+              {"subcategoryId":null,"slot":null,"amount":50,"months":[0,50],"average":25}],
+             "averagePerDay":13,"other":{"keys":["s-many"],"amount":100,"months":[0,100],"average":50}}""")))).subcategories
+        val months = listOf(month("2026-09", spending = 400, categories = mapOf("c1" to 400L), groups = mapOf("Food" to 400L)),
+            month("2026-10", spending = 1_400, categories = mapOf("c1" to 400L, "c2" to 1_000L), groups = mapOf("Food" to 1_400L)))
+        val figures = ReportFigures(groups = mapOf("Food" to 1_800L), averages = ReportAverages(categories = mapOf("c1" to 400L, "c2" to 500L)),
+            changes = MonthChanges("2026-10", 1, emptyMap(), emptyMap()), subcategories = subcategories)
+        val report = data(months, figures = figures, folds = groupFold(months, listOf("Food")))
+        // The group's list says which of its categories go deeper, and how they do.
+        val food = categoryView(report, ctx, "Food", today)
+        assertEquals(setOf("c1"), food.deeper)
+        assertEquals(listOf(null, "4 subcategories"), food.rows.map { it.note })
+        assertTrue(food.help.startsWith("Select a category to see its subcategories, or its transactions when it has none."))
+        assertEquals(listOf("Food", "Food · 4 subcategories"), flatCategoryView(report, ctx, today).rows.map { it.note })
+
+        val scope = ReportScope("2026-09", "2026-10", emptySet(), false, today, 1)
+        val view = reportView("categories", report, ctx, scope, ReportOptions(group = "Food", category = "c1")) as CategoryView
+        assertEquals("c1" to "Food", view.category to view.groupLabel)
+        assertEquals(listOf("Spent in Groceries", "Monthly average", "Biggest subcategory", "Subcategories with spending"), view.tiles.map { it.label })
+        assertEquals(listOf("8.00", "4.00", "Fresh food", "3"), view.tiles.map { it.value })
+        assertEquals("44.4% of all spending", view.tiles[0].note)
+        // The list ranks them, No subcategory last; the ring keeps their own order, a refund's net left out.
+        assertEquals(listOf("Fresh food", "Baby", "Snacks (2)", "Household", "No subcategory"), view.rows.map { it.label })
+        assertEquals(listOf(null, "Archived", null, null, null), view.rows.map { it.note })
+        assertEquals(listOf(1, 0, ReportColors.OTHER, 2, ReportColors.PLAIN), view.rows.map { it.color })
+        assertEquals(listOf("Baby", "Fresh food", "Other", "No subcategory"), view.slices.map { it.label })
+        assertEquals(listOf("Baby", "Fresh food"), view.changes?.rows?.map { it.label })
+        // The months stack them in the ring's order; a pinned one lists its own, each opening that month's lines.
+        val chart = view.months!!
+        assertEquals(listOf("Baby", "Fresh food", "Household", "Other", "No subcategory"), chart.chart.series.map { it.label })
+        val october = chart.picked.getValue("2026-10")
+        assertEquals(listOf("Fresh food", "Snacks (2)", "No subcategory", "Household"), october.map { it.title })
+        assertNull("No shares beside a refund", october[0].subtitle)
+        assertEquals(listOf<String?>("50.0%", "50.0%"), chart.picked.getValue("2026-09").map { it.subtitle })
+        assertEquals(DrillTarget("Groceries", "category", "c1", "2026-10-01", "2026-10-31", "s-fresh"), october[0].drill)
+        assertEquals(SubcategoryChoice.PLAIN, october[2].drill?.choice)
+        // One month has an average a day, and no months to stack.
+        val one = subcategoryView(data(listOf(months[1]), figures = figures), ctx, "c1", null, today)
+        assertEquals("0.13", one.tiles[1].value)
+        assertNull(one.months)
+        // The strip is the category's own spending.
+        assertEquals(listOf(400L, 400L), stripModel(months, ctx, "2026-10", "2026-10", "2026-11", "Food", "c1").values)
+    }
+
     @Test fun groupsPastTheSeventhShareTheOtherColour() {
         val categories = (1..8).map { Triple("c$it", "Cat $it", "G$it") }
         val ctx = parseReportBudget(budget(categories), today)
@@ -905,12 +956,13 @@ class ReportMathTest {
             {"subcategoryId":"sc-old","name":"Old label","archived":true,"amount":0,"transactionCount":1,"lineCount":2},
             {"subcategoryId":"sc-coffee","name":"Coffee","ordinal":2,"amount":-500,"transactionCount":1,"lineCount":1},
             {"subcategoryId":null,"amount":1000,"transactionCount":1,"lineCount":1}]}""")
-        val rows = subcategoryRows(answer, ctx)
+        val breakdown = categoryBreakdown(answer.put("total", 4500), ctx)
+        val rows = breakdown.rows
+        assertEquals("45.00", breakdown.total)
         assertEquals(listOf("sc-groceries", "sc-old", "sc-coffee", null), rows.map { it.id })
         assertEquals(listOf("Groceries", "Old label", "Coffee (2)", "No subcategory"), rows.map { it.name })
         assertEquals(listOf(false, true, false, false), rows.map { it.archived })
         assertEquals(listOf("40.00", "0.00", "-5.00", "10.00"), rows.map { it.amount })
-        assertEquals(listOf(false, false, true, false), rows.map { it.negative })
         // The request is the report's own scope; a choice adds its selector.
         val request = subcategoryRequest("2026-10", "2026-10", listOf("card"), emptyList(), "food", "sc-coffee")
         assertEquals(listOf("2026-10", "2026-10", "[\"card\"]", "[]", "food", "id", "sc-coffee"), listOf(request.getString("from"), request.getString("to"),

@@ -41,7 +41,6 @@ import app.urbudget.nativeapp.SubcategoryChoice
 import app.urbudget.nativeapp.TargetChange
 import app.urbudget.nativeapp.TargetChanges
 import app.urbudget.nativeapp.activitySpending
-import app.urbudget.nativeapp.activitySpendingRequest
 import app.urbudget.nativeapp.Words
 import app.urbudget.nativeapp.isPracticeBudget
 import app.urbudget.nativeapp.FormTours
@@ -1566,7 +1565,7 @@ private fun LinkedTargetPage(category: JSONObject, budget: JSONObject, back: () 
 
 /**
  * This month's Spending by subcategory in a category's sheet (Request 35, plan section 4.2), from the
- * engine's breakdown for the budget month across every account, with no report's exclusions. Activity
+ * engine's rows for the budget month across every account, with no report's exclusions. Activity
  * above stays as the budget counts it; Spending is narrower, and what it leaves out is said. A row
  * opens the register on that child's lines (the category's own for No subcategory) for the month, the
  * total on all of them: the register keeps the choice. Nothing per child but its spending.
@@ -1576,7 +1575,7 @@ private fun ActivityByChild(vm: BudgetViewModel, budget: JSONObject, total: JSON
                             open: (String) -> Unit) {
     if (!SubcategoryChoice.has(budget, id)) return
     val page = rememberPage(vm, "category:spending", listOf(id, month, languageKey()), budget, total) {
-        activitySpending(vm.await("subcategoryBreakdown", activitySpendingRequest(id, month)).getOrThrow())
+        activitySpending(vm.await("subcategoryActivity", JSONObject().put("month", month)).getOrThrow())[id] ?: error(Words[R.string.reports_subcategories_failed])
     }
     val spending = page.value
     Column(Modifier.padding(horizontal = Gutter).padding(top = 12.dp)) {

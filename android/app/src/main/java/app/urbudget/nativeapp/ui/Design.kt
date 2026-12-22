@@ -801,14 +801,17 @@ internal fun SmallAction(text: String, onClick: () -> Unit, primary: Boolean = f
     }
 }
 
-/** A filter chip that shows whether it's on. */
+/** A filter chip that shows whether it's on; [figure] is what it comes to, after its name. */
 @Composable
-internal fun FilterPill(text: String, active: Boolean, onClick: () -> Unit, icon: ImageVector? = null) {
-    Row(Modifier.heightIn(min = 34.dp).clip(RoundedCornerShape(17.dp)).background(if (active) ur.accentSoft else ur.surface)
+internal fun FilterPill(text: String, active: Boolean, onClick: () -> Unit, icon: ImageVector? = null, figure: String? = null, enabled: Boolean = true,
+                        modifier: Modifier = Modifier) {
+    Row(modifier.heightIn(min = 34.dp).clip(RoundedCornerShape(17.dp)).background(if (active) ur.accentSoft else ur.surface)
         .border(1.dp, if (active) ur.accent.copy(alpha = .35f) else ur.border, RoundedCornerShape(17.dp))
-        .clickable(onClick = onClick).padding(horizontal = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+        .clickable(enabled, onClick = onClick).padding(horizontal = 13.dp), verticalAlignment = Alignment.CenterVertically) {
         if (icon != null) { Icon(icon, null, Modifier.size(16.dp), tint = if (active) ur.accent else ur.text2); Spacer(Modifier.width(5.dp)) }
         Text(text, Modifier.spokenAmounts(text), color = if (active) ur.accent else ur.text2, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        if (figure != null) Text(figure, Modifier.padding(start = 7.dp).spokenAmounts(figure), color = if (active) ur.accent else ur.muted,
+            style = Tabular, fontSize = 14.sp, maxLines = 1)
     }
 }
 

@@ -241,19 +241,13 @@ class SubcategoryJoinTest {
     // ---------- Item 3: Activity by child ----------
 
     @Test fun activityBySubcategoryIsTheMonthsSpendingWithWhatItLeavesOut() {
-        val request = activitySpendingRequest("food", "2026-10")
-        assertEquals("2026-10", request.getString("from"))
-        assertEquals("2026-10", request.getString("to"))
-        assertEquals(0, request.getJSONArray("accountIds").length())
-        assertEquals(0, request.getJSONArray("categoryIds").length())
-        assertEquals("food", request.getString("parentCategoryId"))
-        assertFalse(request.has("subcategory"))
         // Activity as the budget counts it also has 20.00 moved to an investment account: the engine says so.
-        val answer = JSONObject("""{"total":51500,"activity":-53500,"excluded":-2000,"own":47000,"rows":[
+        val answer = JSONObject("""{"month":"2026-10","categories":{"food":{"total":51500,"activity":-53500,"excluded":-2000,"own":47000,"rows":[
             {"subcategoryId":"sc-coffee","name":"Coffee","amount":6500,"transactionCount":1,"lineCount":1},
             {"subcategoryId":"sc-old","name":"Old label","archived":true,"amount":0,"transactionCount":1,"lineCount":2},
-            {"subcategoryId":null,"amount":45000,"transactionCount":1,"lineCount":1}]}""")
-        val spending = activitySpending(answer)
+            {"subcategoryId":null,"amount":45000,"transactionCount":1,"lineCount":1}]}}}""")
+        assertEquals(setOf("food"), activitySpending(answer).keys)
+        val spending = activitySpending(answer).getValue("food")
         assertEquals(listOf(51500L, -2000L, 47000L), listOf(spending.total, spending.excluded, spending.own))
         assertEquals(listOf("sc-coffee", "sc-old", SubcategoryChoice.PLAIN), spending.rows.map { it.choice })
         assertEquals(listOf("Coffee", "Old label", "No subcategory"), spending.rows.map { it.name })

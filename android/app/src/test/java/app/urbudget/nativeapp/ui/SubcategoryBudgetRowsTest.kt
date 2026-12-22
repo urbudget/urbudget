@@ -30,7 +30,7 @@ class SubcategoryBudgetRowsTest {
     private fun budget() = JSONObject(fixture.getJSONObject("budget").toString())
     private val index get() = SubcategoryIndex(budget())
 
-    /** A `subcategoryBreakdown` answer: each row a child's id (null for none), its archived flag and what it spent. */
+    /** A category of a `subcategoryActivity` answer: each row a child's id (null for none), its archived flag and what it spent. */
     private fun answer(vararg rows: Triple<String?, Boolean, Long>): JSONObject = JSONObject()
         .put("total", rows.sumOf { it.third })
         .put("rows", JSONArray().apply {
@@ -41,8 +41,9 @@ class SubcategoryBudgetRowsTest {
         })
     private val names = mapOf("sc-groceries" to "Groceries", "sc-coffee" to "Coffee", "sc-old" to "Old label", "sc-lunch" to "Lunch")
     /** The answer as the engine sends it for the month's [activity]: what Spending leaves out, and the category's own row. */
-    private fun done(activity: Long, vararg rows: Triple<String?, Boolean, Long>) = SubcategoryRead.Done(activitySpending(answer(*rows)
-        .put("activity", activity).put("excluded", activity + rows.sumOf { it.third }).put("own", -activity - rows.filter { it.first != null }.sumOf { it.third })))
+    private fun done(activity: Long, vararg rows: Triple<String?, Boolean, Long>) = SubcategoryRead.Done(activitySpending(JSONObject().put("categories",
+        JSONObject().put("food", answer(*rows).put("activity", activity).put("excluded", activity + rows.sumOf { it.third })
+            .put("own", -activity - rows.filter { it.first != null }.sumOf { it.third })))).getValue("food"))
     private fun SubcategoryFold.shown() = rows.map { it.kind to it.name }
 
     // ---------- Order, archived rows with spending, No subcategory ----------
@@ -145,16 +146,17 @@ class SubcategoryBudgetRowsTest {
     @Test fun readsAreForOpenCategoriesThatHaveSubcategoriesAndHiddenOnesOnlyWhileShown() {
         val b = budget()
         val open = mutableSetOf("food", "dining")
-        assertEquals(listOf("food", "dining"), SubcategoryRows.readIds(b, SubcategoryIndex(b), showHidden = false) { it in open })
+        assertTrue(SubcategoryRows.wanted(b, SubcategoryIndex(b), showHidden = false) { it in open })
         open -= "dining"
-        assertEquals(listOf("food"), SubcategoryRows.readIds(b, SubcategoryIndex(b), showHidden = false) { it in open })
-        // A folded group's categories show no rows, so none is read.
-        assertEquals(emptyList<String>(), SubcategoryRows.readIds(b, SubcategoryIndex(b), showHidden = false, folded = listOf("group:Everyday")) { it in open })
+        assertTrue(SubcategoryRows.wanted(b, SubcategoryIndex(b), showHidden = false) { it in open })
+        assertFalse(SubcategoryRows.wanted(b, SubcategoryIndex(b), showHidden = false) { false })
+        // A folded group's categories show no rows, so they ask for nothing.
+        assertFalse(SubcategoryRows.wanted(b, SubcategoryIndex(b), showHidden = false, folded = listOf("group:Everyday")) { it in open })
         b.getJSONArray("categories").getJSONObject(0).put("hidden", true)
-        assertEquals(emptyList<String>(), SubcategoryRows.readIds(b, SubcategoryIndex(b), showHidden = false) { it in open })
-        assertEquals(listOf("food"), SubcategoryRows.readIds(b, SubcategoryIndex(b), showHidden = true) { it in open })
+        assertFalse(SubcategoryRows.wanted(b, SubcategoryIndex(b), showHidden = false) { it in open })
+        assertTrue(SubcategoryRows.wanted(b, SubcategoryIndex(b), showHidden = true) { it in open })
         // Hidden categories start folded, as on the desktop.
-        assertEquals(emptyList<String>(), SubcategoryRows.readIds(b, SubcategoryIndex(b), showHidden = true, folded = listOf(HiddenGroup)) { it in open })
+        assertFalse(SubcategoryRows.wanted(b, SubcategoryIndex(b), showHidden = true, folded = listOf(HiddenGroup)) { it in open })
     }
 
     // ---------- Filters follow the parent ----------
@@ -259,24 +261,24 @@ class SubcategoryBudgetRowsTest {
         assertEquals(emptySet<String>(), SubcategoryFolds.parse(""))
     }
 
-    // ---------- One read per category, month and revision ----------
+    // ---------- One read per month and revision ----------
 
     @Test fun aMonthIsReadOncePerRevisionAndItsLastAnswerStandsInMeanwhile() {
         val reads = SubcategoryReads()
         val first = Any()
         val second = Any()
         assertEquals(SubcategoryRead.Pending, reads.read("food", "2026-10"))
-        assertFalse(reads.isCurrent("food", "2026-10", first))
+        assertFalse(reads.isCurrent("2026-10", first))
         val answer = done(-4_000, Triple("sc-coffee", false, 4_000))
-        reads.put("food", "2026-10", first, answer)
-        assertTrue(reads.isCurrent("food", "2026-10", first))
+        reads.put("2026-10", first, mapOf("food" to answer.spending))
+        assertTrue(reads.isCurrent("2026-10", first))
         // A later revision reads again; until it has, the month's last answer stands in.
-        assertFalse(reads.isCurrent("food", "2026-10", second))
+        assertFalse(reads.isCurrent("2026-10", second))
         assertEquals(answer, reads.read("food", "2026-10"))
-        // Another month's never does, nor another category's.
+        // Another month's never does, and a category the answer has nothing for is still being read (its first subcategory was just added).
         assertEquals(SubcategoryRead.Pending, reads.read("food", "2026-11"))
         assertEquals(SubcategoryRead.Pending, reads.read("dining", "2026-10"))
-        reads.put("food", "2026-10", second, SubcategoryRead.Failed)
+        reads.put("2026-10", second, null)
         assertEquals(SubcategoryRead.Failed, reads.read("food", "2026-10"))
     }
 
