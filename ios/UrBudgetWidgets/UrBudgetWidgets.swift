@@ -173,7 +173,7 @@ struct SpendingWidget: Widget {
 struct ComingUpWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "ComingUp", provider: BudgetProvider(kind: "ComingUp")) { ComingUpView(context: $0.context) }
-            .configurationDisplayName(name("Coming up"))
+            .configurationDisplayName(name("Coming Up"))
             .description(name("Bills due in the next two weeks, and whether their money is there. Small, it's the next bill alone."))
             .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular])
     }
@@ -281,7 +281,7 @@ struct PaydayWidget: Widget {
 struct NoSpendWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "NoSpend", provider: BudgetProvider()) { NoSpendWidgetView(context: $0.context) }
-            .configurationDisplayName(name("No-spend days"))
+            .configurationDisplayName(name("No-Spend Days"))
             .description(name("The days this month you spent nothing, and your run of them."))
             .supportedFamilies([.systemSmall, .systemMedium])
     }

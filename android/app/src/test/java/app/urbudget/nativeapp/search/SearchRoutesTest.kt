@@ -179,7 +179,7 @@ class SearchRoutesTest {
         assertTrue("Go to destinations", listed.size > 80)
         val byTitle = listed.groupBy(::title).filterValues { it.size > 1 }
         assertEquals("Go to rows that read alike", emptyMap<String, List<String>>(), byTitle)
-        assertEquals("Spending › Over time", title("report.spending.trends"))
+        assertEquals("Spending › Over Time", title("report.spending.trends"))
     }
 
     @Test fun learnItemsArePreviewsByKind() {

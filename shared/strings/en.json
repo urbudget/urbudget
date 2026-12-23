@@ -4058,7 +4058,7 @@
   "reports_schedule_more": {"en":"Schedule your income and bills to make this forecast more exact.","android":"reports_schedule_more"},
   "reports_section_property": {"en":"Property","ios":"reports.section.property"},
   "reports_select_group": {"en":"Select a group to see its categories","desktop":"Select a group to see its categories","android":"reports_select_group"},
-  "reports_share": {"en":"Share","desktop":"Share","android":"holdings_share_label","ios":"reports.share"},
+  "reports_share": {"en":"Share","desktop":"Share","android":"holdings_share_label"},
   "reports_sources": {"en":"Sources","desktop":"Sources","android":"reports_sources","ios":"Sources"},
   "reports_spending_by_category": {"en":"Spending by Category","desktop":"Spending by Category","android":"reports_spending_by_category","ios":"Spending by Category"},
   "reports_spending_by_day": {"en":"Spending by Day","desktop":"Spending by Day","android":"reports_spending_by_day","ios":"Spending by Day"},
