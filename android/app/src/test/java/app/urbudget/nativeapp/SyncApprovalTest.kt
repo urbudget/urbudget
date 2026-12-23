@@ -272,6 +272,8 @@ class SyncApprovalTest {
         assertEquals("Sync is on. Last synced 2 minutes ago.", syncLineText(synced("""{"at":"2026-11-24T11:58:00+00:00","state":"ok","budgets":[${budget("synced")}]}"""), now))
         assertEquals("nothing has synced yet", "Sync is on.", syncLineText(status("""{"unlocked":true,"last":null}"""), now))
         assertEquals("Sync is on. Changes are waiting to sync.", syncLineText(synced("""{"at":"2026-11-24T11:58:00+00:00","state":"waiting","budgets":[${budget("queued")}]}"""), now))
+        val why = "Your changes are saved on this device. They sync once UrBudget is updated on your other devices."
+        assertEquals("the engine says what it waits for", why, syncLineText(synced("""{"state":"waiting","message":"$why","budgets":[${budget("queued")}]}"""), now))
         fun line(report: String) = syncLine(synced(report))
         assertEquals(SyncLine.Attention, line("""{"state":"attention","budgets":[${budget("error")},${budget("synced")}]}"""))
         assertEquals(SyncLine.Update, line("""{"state":"ok","budgets":[${budget("update_app")}]}"""))

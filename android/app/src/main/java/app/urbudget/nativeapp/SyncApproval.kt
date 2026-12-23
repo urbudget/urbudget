@@ -390,11 +390,15 @@ internal fun budgetSentence(row: BudgetRow): String {
 /** The status line where sync is on: "Sync is on. Last synced 2 minutes ago.", or what needs the person, in plain words. */
 internal fun syncLineText(status: JSONObject?, now: Instant): String = when (syncLine(status)) {
     SyncLine.On -> lastSynced(lastSyncedAt(status), now)?.let { Words[R.string.cloud_line_on_last, it] } ?: Words[R.string.cloud_line_on]
-    SyncLine.Waiting -> Words[R.string.cloud_line_waiting]
+    SyncLine.Waiting -> engineSentence(status) ?: Words[R.string.cloud_line_waiting]
     SyncLine.Attention -> Words[R.string.cloud_line_attention]
     SyncLine.Update -> Words[R.string.cloud_line_update]
     SyncLine.NeedsPlan -> Words[R.string.cloud_subscription_needed]
     SyncLine.Offline -> Words[R.string.cloud_line_offline]
-    SyncLine.Failed -> status?.optJSONObject("sync")?.optJSONObject("last")?.takeUnless { it.isNull("message") }?.optString("message")?.trim()
-        ?.let(EngineCodes::readable)?.ifEmpty { null } ?: Words[R.string.cloud_line_failed]
+    SyncLine.Failed -> engineSentence(status) ?: Words[R.string.cloud_line_failed]
 }
+
+/** The engine's own words about the last sync, when it has any. */
+private fun engineSentence(status: JSONObject?): String? =
+    status?.optJSONObject("sync")?.optJSONObject("last")?.takeUnless { it.isNull("message") }?.optString("message")?.trim()
+        ?.let(EngineCodes::readable)?.ifEmpty { null }

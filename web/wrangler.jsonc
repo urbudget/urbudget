@@ -3,8 +3,10 @@
   // Deployment steps are in README.md.
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "urbudget",
-  "durable_objects": { "bindings": [{ "name": "SYNC_LIVE", "class_name": "SyncLive" }] },
-  "migrations": [{ "tag": "sync-live-v1", "new_sqlite_classes": ["SyncLive"] }],
+  // Live updates (SYNC_LIVE_ENABLED) also need this pair, in a deploy of its own once the December
+  // 2026 server has proved itself: Cloudflare refuses to roll back past the deploy that adds it.
+  //   "durable_objects": { "bindings": [{ "name": "SYNC_LIVE", "class_name": "SyncLive" }] },
+  //   "migrations": [{ "tag": "sync-live-v1", "new_sqlite_classes": ["SyncLive"] }],
   "main": "src/index.ts",
   "compatibility_date": "2026-09-15",
   "assets": {
@@ -52,9 +54,10 @@
     // Sync v2 (SYNC_V2.md): a v2 app that sets or enters an account's sync passphrase moves the
     // account to v2. "0" (or removing it) stops further moves; accounts already on v2 stay there.
     // SYNC_V2_PUBLICATION_PAUSED: "1" pauses new uploads and key changes during an incident.
-    // SYNC_EFFECTS_ENABLED: "1" lets an updated app move each budget to the new format when it
-    // first saves to it. Released apps keep syncing every budget that hasn't moved.
-    "SYNC_LIVE_ENABLED": "0", "SYNC_FAST_SAVES": "0", "SYNC_V2_ENABLED": "1", "SYNC_EFFECTS_ENABLED": "1"
+    // SYNC_EFFECTS_ENABLED: which budgets move to the new format when an updated app first saves to
+    // them; released apps can't open one that has. "updated": those of an account whose devices in
+    // use all have an updated app. "1": any. "0": no more. Released apps sync every other budget.
+    "SYNC_LIVE_ENABLED": "0", "SYNC_FAST_SAVES": "0", "SYNC_V2_ENABLED": "1", "SYNC_EFFECTS_ENABLED": "updated"
   }
   // Secrets (npx wrangler secret put NAME, or wrangler secret bulk):
   //   POLAR_ACCESS_TOKEN      Polar organization access token

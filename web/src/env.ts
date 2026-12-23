@@ -41,6 +41,8 @@ export interface Env {
   /** Stop ordinary shared financial writes without stopping reads, rotation or private sync. */
   SYNC_SHARED_WRITES_PAUSED?: string;
   SYNC_ADMISSIONS_ENABLED?: string;
+  /** Which budgets may move to the new format: "1" any, "updated" those of an account whose devices
+   *  all have an app that opens it, and "0" none. What has moved keeps syncing. */
   SYNC_EFFECTS_ENABLED?: string;
   SYNC_LIVE_PERCENT?: string;
   SYNC_LIVE_SHADOW?: string;

@@ -109,6 +109,7 @@ pub(super) const MESSAGES: &[(&str, &str)] = &[
     ("This budget was changed or reset in your account. This device's copy is kept: recover it from the budget library if it has anything you need.", "此预算在您的账号中已更改或重置。此设备的副本已保留：如其中有您需要的内容，请从预算库恢复。"),
     ("Sync couldn't finish. Your changes are saved on this device. Try again in a moment.", "无法完成同步。更改已保存在此设备上。请稍后重试。"),
     ("Your changes are saved on this device. Renew Sync to upload them.", "更改已保存在此设备上。请续订同步以上传更改。"),
+    ("Your changes are saved on this device. They sync once UrBudget is updated on your other devices.", "更改已保存在此设备上。在你的其他设备上更新 UrBudget 后，更改便会同步。"),
     ("Sync is still checking an earlier upload. Your changes are saved on this device.", "同步仍在确认之前的上传。更改已保存在此设备上。"),
     ("Removed from this account. What was saved on this device is kept.", "已从此账号移除。之前保存在此设备上的内容仍会保留。"),
     ("This budget's file is missing from this device. Download its copy from your account.", "此设备上找不到此预算的文件。请从您的账号下载副本。"),

@@ -372,6 +372,10 @@ fn describe(cloud: &Cloud, catalog: &budgets::Budgets, status: &mut super::sync:
         .any(|r| r.state == "queued" || r.state == "waiting")
     {
         last.state = "waiting";
+        if state["bootstrap"]["waitsForUpdates"] == true {
+            // An older app on another device couldn't open this account's budgets once they moved.
+            last.message = Some(t!("Your changes are saved on this device. They sync once UrBudget is updated on your other devices."));
+        }
     } else if !status.unlocked {
         last.state = if cloud.token().is_none() {
             "signed_out"
@@ -2602,6 +2606,12 @@ async fn send_saved(
     {
         outcome.state = "queued";
         super::live::signal(transport.auth.cloud);
+        return Ok(());
+    }
+    // A device with an older app joined the account since this pass asked what it may upload. The
+    // next pass is told so, and keeps the changes here until that device is updated.
+    if receipt["code"] == "activation_disabled" && !intent.manifest["resource"].is_object() {
+        outcome.state = "queued";
         return Ok(());
     }
     accepted(&receipt)?;

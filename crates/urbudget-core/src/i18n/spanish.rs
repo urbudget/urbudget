@@ -109,6 +109,7 @@ pub(super) const MESSAGES: &[(&str, &str)] = &[
     ("This budget was changed or reset in your account. This device's copy is kept: recover it from the budget library if it has anything you need.", "Este presupuesto cambió o se restableció en tu cuenta. La copia de este dispositivo se conserva: recupérala desde la biblioteca de presupuestos si tiene algo que necesites."),
     ("Sync couldn't finish. Your changes are saved on this device. Try again in a moment.", "No se pudo completar la sincronización. Tus cambios están guardados en este dispositivo. Inténtalo de nuevo en un momento."),
     ("Your changes are saved on this device. Renew Sync to upload them.", "Tus cambios están guardados en este dispositivo. Renueva la sincronización para subirlos."),
+    ("Your changes are saved on this device. They sync once UrBudget is updated on your other devices.", "Tus cambios están guardados en este dispositivo. Se sincronizarán cuando actualices UrBudget en tus otros dispositivos."),
     ("Sync is still checking an earlier upload. Your changes are saved on this device.", "La sincronización todavía está comprobando una subida anterior. Tus cambios están guardados en este dispositivo."),
     ("Removed from this account. What was saved on this device is kept.", "Se quitó de esta cuenta. Lo que estaba guardado en este dispositivo se conserva."),
     ("This budget's file is missing from this device. Download its copy from your account.", "Falta el archivo de este presupuesto en este dispositivo. Descarga su copia desde tu cuenta."),

@@ -127,6 +127,7 @@ pub(super) const MESSAGES: &[(&str, &str)] = &[
     ("This budget was changed or reset in your account. This device's copy is kept: recover it from the budget library if it has anything you need.", "تغيّرت هذه الميزانية أو أُعيد تعيينها في حسابك. نسخة هذا الجهاز محفوظة: استعدها من مكتبة الميزانيات إن كان فيها ما تحتاج إليه."),
     ("Sync couldn't finish. Your changes are saved on this device. Try again in a moment.", "تعذّر إكمال المزامنة. تغييراتك محفوظة على هذا الجهاز. حاول مرة أخرى بعد قليل."),
     ("Your changes are saved on this device. Renew Sync to upload them.", "تغييراتك محفوظة على هذا الجهاز. جدّد اشتراك المزامنة لرفعها."),
+    ("Your changes are saved on this device. They sync once UrBudget is updated on your other devices.", "تغييراتك محفوظة على هذا الجهاز. ستتم مزامنتها بعد تحديث UrBudget على أجهزتك الأخرى."),
     ("Sync is still checking an earlier upload. Your changes are saved on this device.", "لا تزال المزامنة تتحقق من عملية رفع سابقة. تغييراتك محفوظة على هذا الجهاز."),
     ("Removed from this account. What was saved on this device is kept.", "أُزيلت من هذا الحساب. ما كان محفوظًا على هذا الجهاز باقٍ."),
     ("This budget's file is missing from this device. Download its copy from your account.", "ملف هذه الميزانية غير موجود على هذا الجهاز. نزّل نسختها من حسابك."),

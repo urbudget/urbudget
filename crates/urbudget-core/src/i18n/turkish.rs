@@ -109,6 +109,7 @@ pub(super) const MESSAGES: &[(&str, &str)] = &[
     ("This budget was changed or reset in your account. This device's copy is kept: recover it from the budget library if it has anything you need.", "Bu bütçe hesabınızda değiştirildi veya sıfırlandı. Bu cihazdaki kopya saklandı: içinde ihtiyacınız olan bir şey varsa bütçe kitaplığından kurtarın."),
     ("Sync couldn't finish. Your changes are saved on this device. Try again in a moment.", "Eşitleme tamamlanamadı. Değişiklikleriniz bu cihazda kayıtlı. Birazdan yeniden deneyin."),
     ("Your changes are saved on this device. Renew Sync to upload them.", "Değişiklikleriniz bu cihazda kayıtlı. Yüklemek için eşitleme aboneliğini yenileyin."),
+    ("Your changes are saved on this device. They sync once UrBudget is updated on your other devices.", "Değişiklikleriniz bu cihazda kayıtlı. Diğer cihazlarınızda UrBudget güncellendiğinde eşitlenecek."),
     ("Sync is still checking an earlier upload. Your changes are saved on this device.", "Eşitleme hâlâ önceki bir yüklemeyi denetliyor. Değişiklikleriniz bu cihazda kayıtlı."),
     ("Removed from this account. What was saved on this device is kept.", "Bu hesaptan kaldırıldı. Bu cihazda kayıtlı olanlar saklandı."),
     ("This budget's file is missing from this device. Download its copy from your account.", "Bu bütçenin dosyası bu cihazda yok. Kopyasını hesabınızdan indirin."),

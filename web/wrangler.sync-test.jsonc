@@ -33,7 +33,7 @@
     "POLAR_PRODUCT_SYNC": "none",
     "SYNC_V2_ENABLED": "1",
     "SYNC_ACTIONS_ENABLED": "1",
-    "SYNC_EFFECTS_ENABLED": "1",
+    "SYNC_EFFECTS_ENABLED": "updated",
     "SYNC_LIVE_ENABLED": "1",
     "SYNC_FAST_SAVES": "1",
     "SYNC_SHARING_ENABLED": "1",

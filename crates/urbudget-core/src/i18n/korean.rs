@@ -109,6 +109,7 @@ pub(super) const MESSAGES: &[(&str, &str)] = &[
     ("This budget was changed or reset in your account. This device's copy is kept: recover it from the budget library if it has anything you need.", "이 예산이 계정에서 변경되거나 재설정되었어요. 이 기기의 사본은 보관되어 있으니 필요한 내용이 있으면 예산 보관함에서 복구하세요."),
     ("Sync couldn't finish. Your changes are saved on this device. Try again in a moment.", "동기화를 완료하지 못했어요. 변경 사항은 이 기기에 저장되어 있어요. 잠시 후 다시 시도하세요."),
     ("Your changes are saved on this device. Renew Sync to upload them.", "변경 사항은 이 기기에 저장되어 있어요. 업로드하려면 동기화를 갱신하세요."),
+    ("Your changes are saved on this device. They sync once UrBudget is updated on your other devices.", "변경 사항은 이 기기에 저장되어 있어요. 다른 기기에서 UrBudget을 업데이트하면 동기화돼요."),
     ("Sync is still checking an earlier upload. Your changes are saved on this device.", "이전 업로드를 아직 확인하고 있어요. 변경 사항은 이 기기에 저장되어 있어요."),
     ("Removed from this account. What was saved on this device is kept.", "이 계정에서 제거되었어요. 이 기기에 저장되어 있던 내용은 유지돼요."),
     ("This budget's file is missing from this device. Download its copy from your account.", "이 예산의 파일이 이 기기에 없어요. 계정에서 사본을 다운로드하세요."),

@@ -98,6 +98,22 @@ export function checkSequence(row: Installation | null, sequence: string, digest
   return null;
 }
 
+const newFormat = `json_extract(h.payload,'$.context.writer') IN ('effects-1','effects-base-1')`;
+/** This account's budgets wait to move: a device in use, one seen since $recent, still has an app from
+ *  before the new format. One in a drawer doesn't hold the others back, nor does an app that was
+ *  installed again: the same device began anew after its old identity was last seen. Once a budget has
+ *  moved nothing waits again: an old app is told to update when it's next opened. */
+const waiting = `(EXISTS(SELECT 1 FROM sync_installations_v2 i WHERE i.user_id=$user AND i.status='active' AND i.cut_off=0
+ AND i.updated=0 AND COALESCE(i.last_seen_at,i.created_at)>$recent
+ AND NOT EXISTS(SELECT 1 FROM sync_installations_v2 n WHERE n.user_id=i.user_id AND n.device=i.device AND n.created_at>COALESCE(i.last_seen_at,i.created_at)))
+ AND NOT EXISTS(SELECT 1 FROM sync_heads_v2 h WHERE h.user_id=$user AND ${newFormat}))`;
+const recently = () => new Date(Date.now() - 14 * 86_400_000).toISOString();
+/** Whether a budget of this account may move to the new format, and if not, whether it waits for a device. */
+export async function effects(env: Env, user: string) {
+  const waits = env.SYNC_EFFECTS_ENABLED === "updated"
+    && !!(await statement(env.DB, `SELECT 1 WHERE ${waiting}`, { user, recent: recently() }).first());
+  return { enabled: env.SYNC_EFFECTS_ENABLED === "1" || env.SYNC_EFFECTS_ENABLED === "updated" && !waits, waits };
+}
 export const entitlement = `EXISTS(SELECT 1 FROM subscriptions WHERE user_id=$user AND status IN (${SYNC_STATUSES.map(s => `'${s}'`).join(",")})
  AND ((id NOT LIKE 'google:%' AND id NOT LIKE 'apple:%') OR current_period_end > $at))`;
 const claimed = `EXISTS(SELECT 1 FROM sync_staging_v2 s WHERE s.user_id=$user AND s.installation_id=$id AND s.sequence=$seq AND s.digest=$digest AND s.claim=$claim)`;
@@ -111,7 +127,7 @@ function parameters(env: Env, user: string, id: string, seq: string, digest: str
     version: m.expectedVersion ?? "0", nextIncarnation: m.newIncarnation ?? m.incarnation ?? "", kind: m.kind,
     bytes: m.payload?.length ?? 0, payload: m.payload ? canonical(m.payload) : null, sha: m.payload?.sha256 ?? null,
     expectedProtocol: m.expectedProtocol ?? 2, salt: m.key?.salt ?? null, check: m.key?.check ?? null, secret: m.key?.secret ?? null,
-    sourceSha: m.source?.sha256 ?? null, effectsEnabled: env.SYNC_EFFECTS_ENABLED === "1" ? 1 : 0, actionsEnabled: env.SYNC_ACTIONS_ENABLED === "1" ? 1 : 0, enabled: env.SYNC_V2_ENABLED === "1" ? 1 : 0,
+    sourceSha: m.source?.sha256 ?? null, effects: env.SYNC_EFFECTS_ENABLED ?? "0", recent: recently(), actionsEnabled: env.SYNC_ACTIONS_ENABLED === "1" ? 1 : 0, enabled: env.SYNC_V2_ENABLED === "1" ? 1 : 0,
     maxBudgets: MAX_BUDGETS, maxBytes: MAX_TOTAL_BYTES, maxStaging: MAX_STAGING_BYTES, maxCounter: MAX_COUNTER.toString(),
     retained: new Date(Date.now() + RETENTION_MS).toISOString(), nextEpoch: randomId("epoch"),
   };
@@ -169,12 +185,11 @@ function decision(m: Manifest, commit: boolean) {
       // updated device converts it, and `promoted` refuses that app's writes from then on.
       // Check at prepare AND in the committing transaction. A conversion is
       // always a full checkpoint. Disabling enrollment never downgrades a head.
-      const promoted = `EXISTS(SELECT 1 FROM sync_heads_v2 h WHERE h.user_id=$user AND h.budget_id=$budget
-          AND json_extract(h.payload,'$.context.writer') IN ('effects-1','effects-base-1'))`;
+      const promoted = `EXISTS(SELECT 1 FROM sync_heads_v2 h WHERE h.user_id=$user AND h.budget_id=$budget AND ${newFormat})`;
       if (isEffects(writer)) {
         if (writer === "effects-1" || !m.payload)
           checks += ` WHEN NOT ${promoted} THEN 'upgrade_required'`;
-        else checks += ` WHEN $effectsEnabled=0 AND NOT ${promoted} THEN 'activation_disabled'`;
+        else checks += ` WHEN NOT ($effects='1' OR ($effects='updated' AND NOT ${waiting})) AND NOT ${promoted} THEN 'activation_disabled'`;
       } else {
         checks += ` WHEN ${promoted} THEN 'upgrade_required'`;
       }

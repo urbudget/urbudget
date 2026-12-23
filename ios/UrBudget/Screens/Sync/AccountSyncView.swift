@@ -436,7 +436,8 @@ struct AccountSyncView: View {
         case .failed(let message):
             return message.isEmpty ? String(localized: "The last sync didn't finish. Try Sync now.") : message
         case .waiting:
-            return String(localized: "Sync is on. Changes are waiting to sync.")
+            let why = sync.lastReport?.text("message") ?? ""
+            return why.isEmpty ? String(localized: "Sync is on. Changes are waiting to sync.") : why
         case .on(nil):
             return String(localized: "Sync is on.")
         case .on(let last?):
