@@ -441,7 +441,11 @@ it("migrates a populated 0026 database including proof positions and retained tr
       db.exec(readFileSync(new URL(f, dir), "utf8"));
     db.exec(`PRAGMA foreign_keys=ON;
       INSERT INTO users(id,email,created_at) VALUES('a','a@example.test','2026');
-      INSERT INTO sync_accounts_v2(user_id,key_generation,protocol,catalog_epoch,updated_at) VALUES('a','4',2,'e','2026');`);
+      INSERT INTO sync_accounts_v2(user_id,key_generation,protocol,catalog_epoch,updated_at) VALUES('a','4',2,'e','2026');
+      INSERT INTO sync_installations_v2(user_id,installation_id,status,last_sequence,last_digest,receipt,created_at)
+      VALUES('a','d','active','9','digest','{"op":"op8"}','2026'),('a','r','retired','2','old',NULL,'2026');`);
+    const devices = () => db.prepare("SELECT * FROM sync_installations_v2 ORDER BY installation_id").all();
+    const installed = devices();
     for (let i = 0; i < 9; i++) {
       const id = "budget" + i;
       db.prepare(
@@ -477,6 +481,12 @@ it("migrates a populated 0026 database including proof positions and retained tr
     const addressed = invitations();
     expect(addressed).toHaveLength(1);
     db.exec(readFileSync(new URL("0029_invitation_lookup.sql", dir), "utf8"));
+    expect(invitations()).toEqual(addressed);
+    // Follow the rest of the release chain on the populated database. An existing
+    // installation keeps its cursor and receipt but must still confirm the new writer.
+    for (const f of readdirSync(dir).sort().filter((f) => f.endsWith(".sql") && f >= "0030"))
+      db.exec(readFileSync(new URL(f, dir), "utf8"));
+    expect(devices()).toMatchObject(installed.map((device) => ({ ...device, updated: 0 })));
     expect(invitations()).toEqual(addressed);
     expect(rows()).toMatchObject(before);
     expect(
