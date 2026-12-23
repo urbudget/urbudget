@@ -265,7 +265,7 @@ async fn membership(transport: &Transport<'_>, b: &Value, body: &Value) -> Resul
 /// Something someone does to a shared budget, by the names the apps send. None of the apps ever
 /// has a key: `invite` answers with what to pass on, `code` with the same again while it lasts,
 /// and `accept` takes it. `{action, uid, grant?, role?}`, or `{action: "accept", invitation}`.
-pub(in super::super) async fn command(cloud: &Cloud, library: &Library, c: &Value) -> Result<Value> {
+pub(in super::super) async fn command(cloud: &Cloud, db: &Database, library: &Library, c: &Value) -> Result<Value> {
     let action = string(c, "action")?;
     panel::check_account(cloud, c)?;
     if matches!(action.as_str(), "accept" | "preview" | "decline") {
@@ -297,7 +297,12 @@ pub(in super::super) async fn command(cloud: &Cloud, library: &Library, c: &Valu
     }
     if action == "restore" {
         if mine["role"] != "owner" { return Err(panel::changed()); }
-        return restore::ask(cloud, library, &account, &uid);
+        let head = head_for(library, &account, &string(mine, "budgetId")?)?.ok_or_else(panel::changed)?;
+        if head.budget_uid.as_deref() != Some(&uid) || head.version != c["version"]
+            || restore::copy(db, library, &account, &head)?.is_none() {
+            return Err(panel::changed());
+        }
+        return restore::ask(cloud, library, &account, &uid, &head.version, &c["newer"]);
     }
     let mut grant = match c["grant"].as_str() { Some(grant) => grant.to_owned(), None => string(mine, "grantId")? };
     let mut answer = json!({});
@@ -323,7 +328,7 @@ pub(in super::super) async fn command(cloud: &Cloud, library: &Library, c: &Valu
         let person = c["email"].as_str().unwrap_or_default().trim();
         let pass_on = |record: &Record, grant: &str| -> Result<Value> {
             // Accepted, withdrawn or run out meanwhile.
-            let offer = record.offers.get(grant).filter(|o| o.expires > chrono::Utc::now().to_rfc3339()).ok_or_else(panel::changed)?;
+            let offer = record.offers.get(grant).filter(|o| chrono::DateTime::parse_from_rfc3339(&o.expires).is_ok_and(|t| t > chrono::Utc::now())).ok_or_else(panel::changed)?;
             let owner = record.owners.last().ok_or(BAD_KEY)?.contact.clone();
             Invitation { uid: uid.clone(), grant: grant.into(), owner, secret: offer.secret.clone() }.pass_on(person, &offer.expires)
         };
@@ -342,8 +347,12 @@ pub(in super::super) async fn command(cloud: &Cloud, library: &Library, c: &Valu
             let mut record = current.filter(|r| r.owner && r.share == owner.share).ok_or(BAD_KEY)?;
             match action.as_str() {
                 "invite" => {
-                    // Check the expiry on both sides and discard expired invitations.
-                    record.offers.retain(|_, offer| offer.expires > now.to_rfc3339());
+                    // Someone who joined in time may still be waiting for an
+                    // owner to inspect the response. Retain their challenge.
+                    record.offers.retain(|id, offer| {
+                        chrono::DateTime::parse_from_rfc3339(&offer.expires).is_ok_and(|t| t > now)
+                            || mine["people"].as_array().into_iter().flatten().any(|p| p["grant"] == *id)
+                    });
                     let expires = (now + chrono::Duration::days(7)).to_rfc3339();
                     record.offers.insert(grant.clone(), Offer { secret: secret.clone(), expires });
                 }
@@ -421,7 +430,10 @@ async fn answer_invitation(cloud: &Cloud, library: &Library, c: &Value, action: 
             |_| Ok((Record { remote: format!("grant_{grant}"), grant: grant.clone(), share: grant.clone(), owners: vec![owner.clone()], ..Record::default() }, ()))).await?;
         let me = Person { account_id: account, contact: Keys::open(&key, &b)?.contact() };
         let proof = trust::proof(&invitation.secret, uid, grant, &me)?;
-        match membership(&transport, &b, &json!({"uid":uid,"action":"accept","grant":grant,"roster":claimed["roster"],"proof":proof})).await {
+        let at = chrono::Utc::now().to_rfc3339();
+        let dated = trust::dated_proof(&invitation.secret, uid, grant, &me, &at)?;
+        match membership(&transport, &b, &json!({"uid":uid,"action":"accept","grant":grant,
+            "roster":claimed["roster"],"proof":proof,"answeredAt":at,"datedProof":dated})).await {
             Ok(_) => {
                 super::super::super::live::signal(cloud);
                 return Ok(json!({"uid":uid,"role":claimed["role"]}));

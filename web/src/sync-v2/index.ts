@@ -15,6 +15,7 @@ export const syncV2 = new Hono<AppEnv>();
 syncV2.use("*", requireUser);
 const capable = (c: Context<AppEnv>) => c.req.header("X-Sync-Resources")==="1" ? 1 : 0;
 const user = (c: Context<AppEnv>) => c.get("user").id;
+const deferDelivery = (c: Context<AppEnv>) => (job: Promise<void>) => c.executionCtx.waitUntil(job);
 const reader = (c:Context<AppEnv>) => ({user:user(c),session:c.get("session").id,id:c.req.header("X-Sync-Installation")??"",at:now(),capable:capable(c)});
 // Manifests and catalog ID lists are small. Apply the bound to bytes actually
 // read, including chunked bodies, before JSON parsing or canonical recursion.
@@ -345,6 +346,12 @@ syncV2.get("/budgets/:id/edits/:edit", async c => {
   return c.json(receipt);
 });
 
+function contentIdentity(raw: string) {
+  const value = JSON.parse(raw);
+  if (value.access) delete value.access.personal;
+  return JSON.stringify(value);
+}
+
 syncV2.get("/budgets/:id/content", async c => {
   const a = await scope(c);
   const expected = counter(c.req.query("version"), "version"), incarnation = c.req.query("incarnation");
@@ -373,7 +380,12 @@ syncV2.get("/budgets/:id/content", async c => {
   const object = await c.env.SYNC.get(key);
   await scope(c);
   const latest = await read();
-  if (!latest || latest.head !== row!.head) throw new ApiError(409, "version_changed", "The head changed while reading its payload.");
+  // Personal cells have an independent cursor. A note advancing it cannot
+  // invalidate these bytes. Re-check every other content and access field.
+  if (!latest || latest.object_key !== row!.object_key || latest.newer !== row!.newer ||
+      (latest.head !== row!.head && contentIdentity(latest.head) !== contentIdentity(row!.head))) {
+    throw new ApiError(409, "version_changed", "The head changed while reading its payload.");
+  }
   if (!object) {
     throw new ApiError(503, "storage_unavailable", "A referenced encrypted payload is temporarily unavailable; the budget has not been deleted.");
   }
@@ -430,8 +442,7 @@ syncV2.post("/mutations/:sequence/commit", async c => {
   const pending = await staged(c.env.DB, user(c), id);
   if (pending?.sequence === seq && pending.digest === hash && hasBlob((JSON.parse(pending.manifest) as Manifest).kind))
     await refreshGooglePurchases(c.env, user(c));
-  const defer = enabled(c.env, user(c)) ? (job: Promise<void>) => c.executionCtx.waitUntil(job) : undefined;
-  return c.json(await finish(c.env, user(c), id, seq, hash, "commit", defer, c.get("session").id));
+  return c.json(await finish(c.env, user(c), id, seq, hash, "commit", deferDelivery(c), c.get("session").id));
 });
 syncV2.post("/mutations/:sequence/cancel", async c => {
   const id = installationId(c), seq = counter(c.req.param("sequence"), "sequence"), body = await jsonBody(c.req.raw), hash = digest(body.digest);
@@ -472,7 +483,7 @@ syncV2.post("/sharing/keys",async c=>{
 
 syncV2.post("/sharing/membership",async c=>{
   await rateLimit(c.env.DB,`sync-v2:membership:${user(c)}`,240,3600);
-  return c.json(await membership(c.env,await caller(c),await jsonBody(c.req.raw)));
+  return c.json(await membership(c.env,await caller(c),await jsonBody(c.req.raw),deferDelivery(c)));
 });
 syncV2.get("/sharing/resources",async c=>{
   const p={...await caller(c),promoting:sponsoring(c.env,user(c))?1:0};
@@ -513,6 +524,8 @@ syncV2.get("/sharing/:uid/roster",async c=>{
   const rows=await statement(c.env.DB,`SELECT r.user_id AS accountId,r.grant_id AS grantId,r.role,
       CASE WHEN r.status='accepted' AND $admissions=0 THEN 'waiting' ELSE r.status END AS status,
       r.rotating,r.sealed IS NOT NULL AS keyed,r.key_id AS keyId,r.public_key AS publicKey,r.roster,(SELECT proof FROM sync_members m WHERE m.grant_id=r.grant_id) AS proof,
+      (SELECT answered_at FROM sync_members m WHERE m.grant_id=r.grant_id) AS answeredAt,
+      (SELECT dated_proof FROM sync_members m WHERE m.grant_id=r.grant_id) AS datedProof,
       CASE WHEN i.consent=1 THEN i.successor END AS successor
       FROM sync_access r JOIN sync_budget_identities i USING(budget_uid)
       WHERE r.budget_uid=$uid AND r.owner_id=$user AND ${unlocked} ORDER BY r.grant_id`,p).all();
@@ -545,7 +558,7 @@ syncV2.post("/sharing/claim",async c=>{
 });
 syncV2.post("/sharing/personal",async c=>{
   await rateLimit(c.env.DB,`sync-v2:personal:${user(c)}`,1200,3600);
-  return c.json(await writeCells(c.env,await caller(c),await jsonBody(c.req.raw,MAX_CELLS_BODY+64*1024)));
+  return c.json(await writeCells(c.env,await caller(c),await jsonBody(c.req.raw,MAX_CELLS_BODY+64*1024),deferDelivery(c)));
 });
 syncV2.get("/sharing/personal/:uid",async c=>c.json(await readCells(c.env,await caller(c),c.req.param("uid"),
   Number(counter(c.req.query("after")??"0","after")),c.req.query("from")??"",c.req.query("cell")??"")));

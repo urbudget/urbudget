@@ -32,6 +32,11 @@ The [service scenarios](../../../web/scripts/sync-v2-history.mjs) use generated 
 * The ordinary clients passed 133 structural, action, ordered, execution, decision and atomic checks and eight tagged-client cases. Worker tests passed 89 sharing cases across the delivery modes, 26 baseline and preflight cases, both 50 MiB boundary uploads and the local migration rehearsal. The two 50,000-row mixed workloads passed.
 * The first Linux run exposed a missing distinction between a registered service device and a core fixture. The corrected gate passed the full rerun. A concurrent example build also replaced the executable during three action checks. All 29 passed with the ordinary executable restored and separate build directories.
 
+## Integrated review
+
+The [post-implementation review](stage-6.8-review.md) records the rollout integration,
+changes to the ordinary sync path and tests repeated on the combined code.
+
 ## Release decision
 
 Keep existing files on the ordinary writer. Before rollout, measure the new path without the complete reference in a controlled build, prove bounded warm work and compare fallbacks on real workloads. Test stale permission changes, late receipts, locked-device recovery and suspension across more devices. Conversion needs its own coordinated library lock, recoverable backup, restore rehearsal, explicit shared-file and downgrade policies, and native Windows and physical-device qualification. Program exits exercise transaction recovery. Power loss and full-disk failure remain separate tests.

@@ -2,7 +2,7 @@ import { statement, headJson, entitlement } from "./repository";
 import type { Manifest } from "./protocol";
 import type { Env } from "../env";
 import { now, randomId, ApiError, normalizeEmail } from "../util";
-import { dispatch, included } from "./live";
+import { type Defer, dispatch, included } from "./live";
 import { validId } from "./protocol";
 // Enrol by sponsoring account independently of the recipient's live cohort. A change of
 // percentage cannot take an existing grant away, or strand an already issued invitation.
@@ -43,7 +43,8 @@ export const needsUpdate = "r.key_epoch>0 AND $capable=0";
 const introductions = `(SELECT json_group_array(json_object('epoch',epoch,'ownerKey',owner_key,'sealed',sealed)) FROM
  (SELECT * FROM sync_introductions n WHERE n.budget_uid=r.budget_uid AND n.grant_id=r.grant_id ORDER BY n.epoch))`;
 export const personalStamp = (user = "r.user_id", uid = "r.budget_uid") =>
-  `(SELECT COALESCE(MAX(version),0) FROM sync_personal WHERE user_id=${user} AND budget_uid=${uid})`;
+  `MAX((SELECT COALESCE(MAX(version),0) FROM sync_personal WHERE user_id=${user} AND budget_uid=${uid}),
+       COALESCE((SELECT version FROM sync_personal_floor WHERE user_id=${user} AND budget_uid=${uid}),0))`;
 export function visibleHead() {
   return `CASE WHEN r.key_epoch=0 OR $capable=0 THEN ${headJson()} ELSE json_set(${headJson()},
     '$.budgetId',r.alias,'$.keyGeneration',r.generation,'$.device','',
@@ -337,7 +338,7 @@ export async function decline(env: Env, user: string, grant: unknown) {
 
 // These are authenticated internal commands. No invitation secrets, key
 // bundles or account IDs are copied into catalog events or socket hints.
-export async function membership(env: Env, caller: Caller, b: Record<string, unknown>) {
+export async function membership(env: Env, caller: Caller, b: Record<string, unknown>, defer?: Defer) {
   const { uid, action, grant, role, roster, proof } = b;
   if (!validId(uid) || !validId(action) || !Number.isSafeInteger(roster) || !validId(grant))
     throw new ApiError(400, "invalid_scope", "Invalid membership request.");
@@ -350,6 +351,9 @@ export async function membership(env: Env, caller: Caller, b: Record<string, unk
     roster: Number(roster),
     claim: randomId("change"),
     role: role === "viewer" ? "viewer" : role === "editor" ? "editor" : "",
+    answered: typeof b.answeredAt === "string" && b.answeredAt.length <= 40 &&
+      Math.abs(Date.parse(b.answeredAt) - Date.now()) <= 300000 ? b.answeredAt : "",
+    dated: typeof b.datedProof === "string" && /^[A-Za-z0-9_-]{43}$/.test(b.datedProof) ? b.datedProof : "",
     proof: typeof proof === "string" && /^[A-Za-z0-9_-]{43}$/.test(proof) ? proof : "",
     email: action === "invite" ? normalizeEmail(b.email) : "",
     expiry: new Date(Date.now() + 7 * 86400000).toISOString(),
@@ -400,8 +404,8 @@ export async function membership(env: Env, caller: Caller, b: Record<string, unk
       changes = [
         statement(
           db,
-          `INSERT INTO sync_members(budget_uid,user_id,grant_id,role,proof,status)
-          SELECT budget_uid,$user,grant_id,role,$proof,'accepted' FROM sync_invitations WHERE grant_id=$grant AND ${guard}`,
+          `INSERT INTO sync_members(budget_uid,user_id,grant_id,role,proof,status,answered_at,dated_proof)
+          SELECT budget_uid,$user,grant_id,role,$proof,'accepted',NULLIF($answered,''),NULLIF($dated,'') FROM sync_invitations WHERE grant_id=$grant AND ${guard}`,
           p,
         ),
         statement(db, `DELETE FROM sync_invitations WHERE grant_id=$grant AND ${guard}`, p),
@@ -453,6 +457,6 @@ export async function membership(env: Env, caller: Caller, b: Record<string, unk
     ...fanout(db, p),
   ]);
   if (!results[0].results.length) throw new ApiError(409, "access_changed", "Refresh membership.");
-  await dispatch(env, results, caller.user);
+  await dispatch(env, results, caller.user, defer);
   return { roster: p.roster + 1, grant };
 }

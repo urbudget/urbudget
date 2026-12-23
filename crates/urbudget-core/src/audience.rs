@@ -39,7 +39,7 @@ pub fn audience(name: &str) -> Option<Audience> {
         | "categoryId" | "month" | "nextDate" | "anchorDate" | "frequency" | "paused" | "transaction"
         // The budget.
         | "schedules" | "moneyMoves" | "payees" | "payeeRules" | "categoryGroups" | "groupOrder"
-        | "categoryOrder" | "ynabMonths" | "expectedIncome" | "expectedIncomeChanges" | "targetChanges"
+        | "categoryOrder" | "ynabMonths" | "expectedIncome" | "expectedIncomeChanges" | "targetChanges" | crate::snooze::KEY
         | "payday" | "flagNames" | "numberFormat" | "dateFormat" | "currencyFormat" | "forecastEveryday"
         | "confirmReconciledChanges" | "calculationAsOfMonth" | "calculationAsOfDate" | "freshStartHistory"
         | "loans" | "loanPeriods" | "payoffPlan" | "periodAdjustments" | "investments"
@@ -309,6 +309,33 @@ impl View {
             }
         }
         out
+    }
+
+    /// Personal provenance wins over names learned anywhere in a shared
+    /// snapshot, including names remembered by an earlier build. Use the
+    /// same scope for exclusion as for learning, across all record types.
+    pub fn protect(&mut self, personal: &Personal) {
+        if self.learned.is_empty() { return; }
+        fn exclude(names: &mut BTreeSet<String>, value: &Value) {
+            match value {
+                Value::Object(fields) => for (name, child) in fields {
+                    names.remove(name);
+                    exclude(names, child);
+                },
+                Value::Array(rows) => for row in rows { exclude(names, row); },
+                _ => {}
+            }
+        }
+        for (entry, value) in personal {
+            if let Some(name) = entry.strip_prefix("b/") { self.learned.remove(name); }
+            exclude(&mut self.learned, value);
+            if self.learned.is_empty() { break; }
+        }
+    }
+
+    pub fn learn_shared(&mut self, received: &Budget, personal: &Personal) {
+        self.learn(received);
+        self.protect(personal);
     }
 
     /// Unknown names in a budget the others sent: a newer app's fields, to pass on.

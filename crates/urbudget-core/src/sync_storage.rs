@@ -388,6 +388,32 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_personal_record_cannot_advance_the_download() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("budget.sqlite3");
+        let mut store = Store::open_budget(&path, "local-a").unwrap();
+        let prior = bound(&mut store);
+        let mut next = prior.clone();
+        next.base.name = "Incoming".into();
+        next.remote_version = "2".into();
+        let status = store.status().unwrap();
+        let mut own = OwnRecord::default();
+        own.view.learned.insert("newField".into());
+        store.connection.execute_batch("CREATE TRIGGER reject_personal BEFORE INSERT ON own_record
+            BEGIN SELECT RAISE(ABORT,'personal write failed'); END;").unwrap();
+        let err = store.install_download(&next, &status.token, true, false, Some(&own)).unwrap_err();
+        assert!(err.contains("personal write failed"), "{err}");
+        drop(store);
+        let mut store = Store::open_budget(&path, "local-a").unwrap();
+        assert_eq!(store.sync_binding().unwrap(), Some(prior));
+        assert_eq!(store.status().unwrap().token, status.token);
+        assert!(store.own_record().unwrap().view.learned.is_empty());
+        store.connection.execute_batch("DROP TRIGGER reject_personal").unwrap();
+        store.install_download(&next, &status.token, true, false, Some(&own)).unwrap();
+        assert_eq!(store.own_record().unwrap().view, own.view);
+    }
+
+    #[test]
     fn unknown_upload_survives_restart_and_acknowledges_only_captured_content() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("budget.sqlite3");
@@ -812,6 +838,21 @@ mod tests {
         library.set_account_state("account-a", &state).unwrap();
         // The next request is the one the server refuses as behind its sequence.
         let second = prepare(&mut s, "Edit made after the restore");
+        let other_id = library.create().unwrap();
+        let mut other = Store::open_budget(&library.database(&other_id).unwrap(), &other_id).unwrap();
+        bound(&mut other);
+        let mut candidate = other.saved().unwrap().0;
+        candidate.name = "Separate unsent budget".into();
+        let edit = save(&mut other, &candidate);
+        let orphan = UploadIntent {
+            operation_id: "waiting".into(), candidate, local_revision: edit.revision,
+            manifest: json!({"kind":"update","accountId":"account-a","installationId":before["installationId"]}),
+            ..second.clone()
+        };
+        other.prepare_upload(&orphan, &edit.token).unwrap();
+        let original = other.ordered_publication().unwrap();
+        library.recover_unslotted("account-a", &mut other).unwrap();
+        assert!(other.pending_request().unwrap().is_some());
         let stale = library
             .prepare_delivery("account-a", &second.operation_id, Some(&id), &second.manifest, &second.payload, &second.metadata, &second.digest)
             .unwrap();
@@ -823,6 +864,11 @@ mod tests {
         assert_ne!(after["installationId"], before["installationId"]);
         assert_eq!(after["nextSequence"], "1");
         assert_eq!(after["replacedInstallation"], before["installationId"]);
+        for _ in 0..2 { library.recover_unslotted("account-a", &mut other).unwrap(); }
+        assert!(other.pending_request().unwrap().is_none());
+        assert_eq!(other.ordered_publication().unwrap(), original);
+        assert!(other.sync_dirty().unwrap());
+        assert_eq!(other.saved().unwrap().0.name, "Separate unsent budget");
         assert!(after.get("registered").is_none(), "the new identity must register");
         assert!(library.pending_delivery("account-a").unwrap().is_none());
         // The budget's last synced base is untouched and its changes still wait to upload.
@@ -1490,7 +1536,6 @@ pub struct PublicationHint {
 #[derive(Debug, PartialEq, Eq)]
 pub enum SyncProbe {
     Prepared,
-    #[cfg(feature = "history-qa")]
     Terminal,
     Changed,
     /// With the position it is at ([`position`]).
@@ -1635,6 +1680,11 @@ impl Store {
                 }
             } else {
                 crate::store::check_versions(tx)?;
+            }
+            if !confirmed::active(tx)? && tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sync_upload_v2 WHERE state='terminal')", [], |r| r.get::<_,bool>(0)
+            ).map_err(|e| e.to_string())? {
+                return Ok(SyncProbe::Terminal);
             }
             let (prepared, changed, revision): (bool, bool, i64) = tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM sync_upload_v2 WHERE state='prepared'),
@@ -1889,9 +1939,14 @@ impl Store {
     }
 
     pub fn own_record(&self) -> Result<OwnRecord> {
-        Self::read_own_record(&self.connection)
+        let mut own = Self::stored_own_record(&self.connection)?;
+        own.view.protect(&own.known);
+        Ok(own)
     }
-    pub(crate) fn read_own_record(db: &Connection) -> Result<OwnRecord> {
+
+    // Journal proofs fingerprint the exact persisted evidence. An older
+    // view that needs narrowing cannot be silently treated as unchanged.
+    fn stored_own_record(db: &Connection) -> Result<OwnRecord> {
         #[cfg(feature = "test-support")]
         let _profile = crate::test_support::sync_metrics::span("personal_read");
         let row: Option<(i64, String, Vec<u8>)> = db.query_row("SELECT stamp,learned,known FROM own_record", [],
@@ -1905,10 +1960,13 @@ impl Store {
             known: serde_json::from_slice(&known).map_err(|e| e.to_string())?,
         })
     }
-    /// Written after the budget it belongs with. Stopped in between, this copy is still behind by
-    /// its [`position`], and the next pass fetches the record and does both again.
+    /// A personal-only acknowledgement has no financial page to install.
     pub fn set_own_record(&self, own: &OwnRecord) -> Result<()> {
-        self.connection.execute("INSERT OR REPLACE INTO own_record VALUES(1,?1,?2,?3)", params![
+        Self::write_own_record(&self.connection, own)
+    }
+
+    pub(crate) fn write_own_record(db: &Connection, own: &OwnRecord) -> Result<()> {
+        db.execute("INSERT OR REPLACE INTO own_record VALUES(1,?1,?2,?3)", params![
             i64::try_from(own.stamp).map_err(|e| e.to_string())?,
             serde_json::to_string(&own.view.learned).map_err(|e| e.to_string())?,
             serde_json::to_vec(&own.known).map_err(|e| e.to_string())?]).map_err(|e| e.to_string())?;
@@ -2191,6 +2249,36 @@ impl Store {
             params![operation_id, raw_receipt],
         )
         .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())
+    }
+
+    /// Called with the catalog write lock and no outstanding delivery.
+    /// Only an explicitly replaced installation makes a prepared request
+    /// obsolete. Ordinary unslotted preparations must resume verbatim.
+    pub(crate) fn retire_unreserved(&mut self, account: &str, previous: Option<&str>) -> Result<()> {
+        let tx = self.connection.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
+        let history = confirmed::active(&tx)?;
+        if history {
+            #[cfg(not(feature = "history-qa"))]
+            return Ok(());
+            #[cfg(feature = "history-qa")]
+            if !history_qa::enabled(&tx)? { return Ok(()); }
+        } else {
+            crate::store::check_versions(&tx)?;
+            tx.execute("DELETE FROM sync_upload_v2 WHERE state='terminal'", []).map_err(|e| e.to_string())?;
+        }
+        if let Some(old) = previous {
+            if let Some(request) = journal::request(&tx, None)? {
+                if request.identity.account_id == account && request.manifest["accountId"] == account
+                    && request.manifest["installationId"] == old {
+                    tx.execute("DELETE FROM sync_execution WHERE operation_id=?1", [&request.operation_id])
+                        .map_err(|e| e.to_string())?;
+                    tx.execute("DELETE FROM sync_upload_v2 WHERE state='prepared' AND operation_id=?1",
+                        [&request.operation_id]).map_err(|e| e.to_string())?;
+                    tx.execute("UPDATE sync_local_state SET dirty=1 WHERE id=1", []).map_err(|e| e.to_string())?;
+                }
+            }
+        }
         tx.commit().map_err(|e| e.to_string())
     }
 

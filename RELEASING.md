@@ -72,7 +72,7 @@ budget that has moved. One server serves both. The server goes first, the apps a
 turns a switch on the day: an account moves once all its devices have the new app
 ([SYNC_V2.md](web/SYNC_V2.md#deployment-boundary)).
 
-1. **Server.** Run **Deploy site** on `main`. It applies migrations 0022 to 0030 and then deploys.
+1. **Server.** Run **Deploy site** on `main`. It applies migrations 0022 to 0031 and then deploys.
    If it stops halfway, the server that's live goes on working on the new database. The site's
    pages go live with it, so a few help sentences describe the new apps before they're out.
    Released apps should notice nothing. Check that before going on: sign in, edit and sync with one.
@@ -94,16 +94,20 @@ turns a switch on the day: an account moves once all its devices have the new ap
 
 **If something is wrong**
 
-- With the new sync: deploy with `SYNC_EFFECTS_ENABLED` set to `0`. No more accounts move, and those
-  that have go on syncing.
-- With the server itself: `npx wrangler rollback` from `web/`. The previous server works on the new
-  database. Accounts that have moved keep their changes on each device and say to update until a
-  fixed server is up, so prefer the first. Never restore the database to an earlier time.
-- With an app that isn't out yet: don't release it. All three stores hold it.
+- Set `SYNC_EFFECTS_ENABLED` to `0` to stop further format changes. Accounts that have
+  moved keep syncing. Hold any unreleased apps in their stores.
+- Before any budget has been shared, a rollback to an older server is an option only if it
+  supports the migrated database and the platform permits rollback. Budgets that have moved
+  may have to keep new edits on each device until a compatible server is back.
+- Once sharing has begun, keep a resource-aware server that understands migration 0031.
+  Close admissions and set the sponsoring percentage to zero. Pause ordinary shared writes
+  if needed. Preserve access checks, withdrawals, pending receipts and key maintenance.
+  Follow the [sharing controls](web/SYNC_V2.md#local-sharing-and-upgrades) and roll forward
+  with a compatible fix. Never restore an earlier database to undo a deployment.
 
-**Later, each on its own:** shared budgets (`SYNC_SHARING_ENABLED`, `SYNC_ADMISSIONS_ENABLED`), and
-live updates, which need the Durable Object in `web/wrangler.jsonc`. Cloudflare doesn't roll back
-past the deploy that adds one, so that one goes out alone.
+Schedule shared budgets and live updates separately. The Durable Object needed for live
+updates has its own deployment and rollback boundary. Local history trials do not enable
+file conversion or authorize a release.
 
 ## One-time setup for the phone apps
 

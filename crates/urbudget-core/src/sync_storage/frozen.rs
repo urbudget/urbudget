@@ -136,6 +136,18 @@ pub(crate) fn receive(tx: &Transaction<'_>, account: &str, slot: &DeliverySlot) 
     )
 }
 
+struct Inline<'a>(&'a mut Vec<u8>, usize);
+impl Write for Inline<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if buf.len() > self.1 - self.0.len() {
+            return Err(io::ErrorKind::WriteZero.into());
+        }
+        self.0.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> io::Result<()> { Ok(()) }
+}
+
 struct Size(usize);
 impl Write for Size {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
@@ -222,12 +234,23 @@ fn persist(
     payload: usize,
     value: &impl Serialize,
 ) -> Result<()> {
-    if payload < 1024 * 1024 {
-        let text = serde_json::to_string(value).map_err(err)?;
-        #[cfg(feature = "test-support")]
-        crate::test_support::sync_metrics::count("record_write_bytes", text.len());
-        tx.execute(sql, params![key, text]).map_err(err)?;
-        return Ok(());
+    // The candidate can be much larger than its compressed ciphertext.
+    // Bound the small-record buffer by the serialized size, too.
+    const INLINE: usize = 1024 * 1024;
+    if payload < INLINE {
+        let mut bytes = Vec::new();
+        let mut bounded = Inline(&mut bytes, INLINE);
+        match serde_json::to_writer(&mut bounded, value) {
+            Ok(()) => {
+                let text = String::from_utf8(bytes).map_err(err)?;
+                #[cfg(feature = "test-support")]
+                crate::test_support::sync_metrics::count("record_write_bytes", text.len());
+                tx.execute(sql, params![key, text]).map_err(err)?;
+                return Ok(());
+            }
+            Err(e) if e.io_error_kind() == Some(io::ErrorKind::WriteZero) => {}
+            Err(e) => return Err(err(e)),
+        }
     }
     upgrade_empty(tx, table)?;
     // Incremental I/O works on unindexed TEXT too. Reserve a valid JSON
@@ -238,23 +261,12 @@ fn persist(
     serde_json::to_writer(&mut size, value).map_err(err)?;
     #[cfg(feature = "test-support")]
     crate::test_support::sync_metrics::count("record_write_bytes", size.0);
-    // Bind separately so that the temporary padding is gone before
-    // SQLite builds its record. RETURNING on an UPDATE also retains the old
-    // record, so look up the row by its unique key under the same lock.
-    {
-        let mut st = tx.prepare(sql).map_err(err)?;
-        st.raw_bind_parameter(1, key).map_err(err)?;
-        let mut padding = String::new();
-        padding.try_reserve_exact(size.0).map_err(err)?;
-        padding.push_str("null");
-        padding.extend(std::iter::repeat_n(
-            ' ',
-            size.0.checked_sub(4).ok_or("Invalid sync record length.")?,
-        ));
-        st.raw_bind_parameter(2, padding).map_err(err)?;
-        if st.raw_execute().map_err(err)? != 1 {
-            return Err("Missing durable sync record.".into());
-        }
+    // Generate the exact-sized valid placeholder in SQLite. A host TEXT
+    // binding would simultaneously allocate a second full record in Rust.
+    // Only the three private statements above reach this function.
+    let reserve = sql.replace("?2", "printf('%-*s',?2,'null')");
+    if size.0 < 4 || tx.execute(&reserve, params![key, i64::try_from(size.0).map_err(err)?]).map_err(err)? != 1 {
+        return Err("Missing durable sync record.".into());
     }
     let lookup = match table {
         "sync_upload_v2" => "SELECT rowid FROM sync_upload_v2 WHERE operation_id=?1",

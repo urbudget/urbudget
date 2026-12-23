@@ -60,6 +60,9 @@ INSERT INTO subscriptions(id,user_id,customer_id,status,updated_at,event_at) VAL
       ...(repairMode ? {SYNC_FAST_SAVES:0, ...(repairMode === "shadow" ? {SYNC_LIVE_SHADOW:1} : {SYNC_LIVE_ENABLED:0})}
         : slow ? {SYNC_FAST_SAVES:0} : {}),
       ...(sharing ? {SYNC_SHARING_ENABLED:1, SYNC_ADMISSIONS_ENABLED:1, SYNC_SHARING_PERCENT:100} : {}),
+      // Run already-promoted compatibility cases separately from the default
+      // updated-installations rollout and its waiting-device tests.
+      ...(process.env.SYNC_QA_PROMOTED === "1" ? {SYNC_EFFECTS_ENABLED:1} : {}),
       ...(historical ? {SYNC_EFFECTS_ENABLED:0} : {}),
       ...(compat ? {SYNC_ACTIONS_ENABLED:0} : {}),
       ...overrides,
@@ -86,6 +89,13 @@ INSERT INTO subscriptions(id,user_id,customer_id,status,updated_at,event_at) VAL
     restart: async vars => {
       await stopOwnedWorker(child, port);
       await launch(vars);
+    },
+    // Advance only the offline legacy devices beyond the 14-day rollout window.
+    // Keep installation IDs, enrollment, receipts and actual capabilities intact.
+    async ageOldInstallations(user) {
+      if (!user.startsWith(accountId + "_") || !/^[a-zA-Z0-9_-]+$/.test(user)) throw new Error("Expected a local fixture account");
+      const then = new Date(Date.now() - 15 * 86400000).toISOString();
+      await this.execute(`UPDATE sync_installations_v2 SET last_seen_at='${then}' WHERE user_id='${user}' AND updated=0`);
     },
     // The Worker writes to the same file, so one of them may have to wait for the other.
     execute: async sql => {

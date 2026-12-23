@@ -1259,6 +1259,24 @@ mod tests {
         assert_eq!(usage_file(folder.path())["day"], "");
     }
 
+    #[test]
+    fn a_delayed_close_cannot_displace_a_new_selection() {
+        let folder = tempfile::tempdir().unwrap();
+        let runtime = Runtime::new(folder.path()).unwrap();
+        let create = || runtime.call("create_budget", json!({"budget": urbudget_core::test_support::sample()})).unwrap();
+        let (first, second) = (create(), create());
+        runtime.call("library_open", json!({"id": first})).unwrap();
+        runtime.call("library_open", json!({"id": second})).unwrap();
+        let mut catalog = runtime.library.lock();
+        assert!(!runtime.db.close_if_open(&mut catalog, first.as_str().unwrap()).unwrap());
+        assert!(runtime.db.close_matching(&mut catalog, |_| Err("write failed".into())).is_err());
+        assert_eq!(runtime.db.store().unwrap().id(), second.as_str().unwrap());
+        assert_eq!(catalog.current(), second.as_str().unwrap());
+        assert!(runtime.db.close_if_open(&mut catalog, second.as_str().unwrap()).unwrap());
+        assert!(!runtime.db.is_open());
+        assert_eq!(catalog.current(), "");
+    }
+
     /// A budget opened again (A, then B, then A) still has its Undo, as every host reports it
     /// (`library_api::dispatch`), and the Undo works.
     #[test]

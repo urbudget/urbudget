@@ -2,7 +2,7 @@
 
 Architecture review and implementation plan · 22 December 2026 · UrBudget working tree based on `fd2641fd`, including the uncommitted Stage 1 changes
 
-[Stage 6.8](stage-6.8.md) exercises authenticated incremental uploads, recovery and older clients using fresh disposable downloads in an isolated QA build. Existing files and ordinary app publication stay unchanged.
+[Stage 6.8](stage-6.8.md) exercises authenticated incremental uploads, recovery and older clients using fresh disposable downloads in an isolated QA build. Existing files and ordinary app publication stay unchanged. The [follow-up review](stage-6.8-review.md) covers the integrated rollout, recovery, platform results and remaining limits.
 
 **Current local implementation.** [Stages 6.7A and 6.7B](stage-6.7ab.md) remove a redundant binding read, reuse valid totals after memo receipt and compare a limited private publisher in tests. The [plan](stage-6.7.md) and [original measurements](stage-6.7-review.md) describe the remaining work. The [local qualification pass](stage-6.7-qualification.md) reduced sharing allocations and tested reversible migration on disposable files. [Stage 6.7C](stage-6.7c.md) adds a verified reader, warm register lookup and recovery checks. App conversion remains disabled. [Stage 6.7D](stage-6.7d.md) connects the second upload journal to the library in disposable tests, with lost replies, process exits and comparisons against earlier apps. [Stage 6.7E](stage-6.7e.md) qualifies private payee and clearing edits and shared memos in the trial. The ordinary apps still use full publication.
 

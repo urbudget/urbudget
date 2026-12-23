@@ -443,6 +443,7 @@ async function runAll() {
     const remote = await share(b,ds,budget("Evidence upgrade",{transactions:[tx("X",{payee:"Shop"})]}));
     await steps(b,[saveRow(tx("offline"))]);
     const prior = (await load(b)).budget;
+    await local.ageOldInstallations(b.accountId);
     await steps(a,[match("checking",await preview(a,"checking","-10.00","guard"),"X")]);
     await settle([a,c]);
     assert.deepEqual(await format(c),{storage:5,schema:4});
@@ -583,6 +584,7 @@ async function runAll() {
       await change(n, "clear", "amount");
       await change(o, "amount", "clear");
       const prior = (await load(o)).budget;
+      if (first === n) await local.ageOldInstallations(o.accountId);
       await wake(first);
       if (first === n) {
         const report = await wake(o);
@@ -592,6 +594,7 @@ async function runAll() {
         await wake(c);
         assert.equal(find((await load(c)).budget,"added-older"), undefined);
       } else {
+        await local.ageOldInstallations(o.accountId);
         await wake(n);
       }
       await o.restart(current);

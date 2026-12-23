@@ -298,6 +298,20 @@ impl Cache {
 #[cfg(any(test, feature = "history-qa"))]
 pub(crate) mod memo;
 
+// A reviewed command may allocate fresh identities. Keep exactly its changes
+// until the next attempt, without retaining a second copy of the ledger.
+// commit_prepared still enforces the preview key, date, token and write fence.
+struct ReviewedCommand {
+    token: String,
+    steps: Vec<Step>,
+    linked: bool,
+    key: String,
+    patch: Patch,
+    inverse: Patch,
+    action: Option<crate::ordered_edits::Action>,
+    schema: u32,
+}
+
 pub struct Store {
     #[cfg(any(test, feature = "history-qa"))]
     pub(crate) memo: Option<Box<memo::Window>>,
@@ -312,6 +326,7 @@ pub struct Store {
     backup_preferences: PathBuf,
     /// The approval of the edits committed inside `approved`: the key of the review the person saw.
     request: Option<(String,String)>,
+    reviewed_command: Option<Box<ReviewedCommand>>,
     approval: Option<Approval>,
     /// The as-of day the review of an edit binds, while `edit_steps` runs.
     review_day: Option<String>,
@@ -768,6 +783,7 @@ enum Record<'a> {
         actions: bool,
         delivered: &'a [String],
         withdrawn: Option<&'a str>,
+        own: Option<&'a crate::sync_storage::OwnRecord>,
         dirty: bool,
         notices: &'a [String],
     },
@@ -898,7 +914,7 @@ fn write_locked(
             }
             write_sync_base(&tx, revision, base)?;
         }
-        Record::V2 { binding, intent, notices, dirty, adopting, actions, delivered, withdrawn } => {
+        Record::V2 { binding, intent, notices, dirty, adopting, actions, delivered, withdrawn, own } => {
             if adopting {
                 tx.execute_batch("DELETE FROM sync_history_roots; DELETE FROM sync_reversals; DELETE FROM sync_local_lineage; DELETE FROM local_requests;").map_err(error)?;
             }
@@ -927,6 +943,9 @@ fn write_locked(
             }
             if !dirty || adopting { crate::ordered_edits::retire(&tx, status.revision)?; }
             write_binding(&tx, &status, binding, intent, dirty)?;
+            if let Some(own) = own {
+                Store::write_own_record(&tx, own)?;
+            }
             crate::sync_storage::confirmed::clear_gap(&tx)?;
             crate::sync_storage::write_notices(&tx, binding, notices)?;
         }
@@ -1158,6 +1177,7 @@ impl Store {
             cache: None,
             backup_preferences: path.with_file_name("backup-settings.json"),
             request: None,
+            reviewed_command: None,
             approval: None,
             review_day: None,
             update_hold: None,
@@ -1668,13 +1688,22 @@ impl Store {
                 "CONFLICT: The budget changed. Reload it before saving your edit."
             ));
         }
-        let save = crate::commands::execute_save(&cache.persisted, steps, false)?;
-        crate::edit_review::review(
-            &Self::basis(cache),
-            &save.patch,
-            save.budget.schema_version,
-            as_of,
-        )
+        let linked = crate::ordered_edits::enrolled(&self.connection)?;
+        let save = crate::commands::execute_save(&cache.persisted, steps.clone(), linked)?;
+        let review = crate::edit_review::review(
+            &Self::basis(cache), &save.patch, save.budget.schema_version, as_of,
+        )?;
+        self.reviewed_command = (!review.approvals.is_empty()).then(|| Box::new(ReviewedCommand {
+            token: expected_token.to_owned(),
+            steps,
+            linked,
+            key: review.preview_key.clone(),
+            patch: save.patch,
+            inverse: save.inverse,
+            action: save.action,
+            schema: save.budget.schema_version,
+        }));
+        Ok(review)
     }
 
     /// The review of `patch` over the saved budget, as `edit_patch` would commit it.
@@ -1889,8 +1918,14 @@ impl Store {
         day: Option<&str>,
     ) -> Result<(Edit, Summary)> {
         self.prepare_edit(expected)?;
-        let result = if let Some((index, field, changed, summary)) =
-            self.posting_change(expected, &steps, month, as_of, day)?
+        let reviewed = self.reviewed_command.take().filter(|r| {
+            r.token == expected && self.approval.as_ref().is_some_and(|a| a.preview_key == r.key)
+        });
+        let shortcut = match reviewed {
+            Some(_) => None,
+            None => self.posting_change(expected, &steps, month, as_of, day)?,
+        };
+        let result = if let Some((index, field, changed, summary)) = shortcut
         {
             let one = |row: &Transaction| Patch {
                 transactions: Some(Collection {
@@ -1921,11 +1956,24 @@ impl Store {
         } else {
             self.restore_steps(&mut steps)?;
             let before = &self.cache.as_ref().expect("cache loaded").persisted;
-            let result = crate::commands::execute_save(
-                before,
-                steps,
-                crate::ordered_edits::enrolled(&self.connection)?,
-            )?;
+            let linked = crate::ordered_edits::enrolled(&self.connection)?;
+            let result = if let Some(reviewed) = reviewed {
+                if reviewed.linked != linked || reviewed.steps != steps {
+                    self.reviewed_command = Some(reviewed);
+                    return Err(crate::edit_review::stale_preview());
+                }
+                let mut budget = before.clone();
+                reviewed.patch.clone().apply(&mut budget);
+                budget.schema_version = reviewed.schema;
+                crate::commands::Save {
+                    budget,
+                    patch: reviewed.patch,
+                    inverse: reviewed.inverse,
+                    action: reviewed.action,
+                }
+            } else {
+                crate::commands::execute_save(before, steps, linked)?
+            };
             let summary = edit_totals(&result.budget, month, as_of, day)?;
             let prepared = PreparedEdit {
                 inverse: Some(result.inverse),
@@ -2474,13 +2522,13 @@ impl Store {
         binding: &crate::sync_storage::Binding,
         intent: Option<&crate::sync_storage::UploadIntent>,
     ) -> Result<Status> {
-        self.save_sync_v2_inner(std::borrow::Cow::Borrowed(budget), expected_token, binding, intent, ReceiveMode::Download, &[], false, &[], None)
+        self.save_sync_v2_inner(std::borrow::Cow::Borrowed(budget), expected_token, binding, intent, ReceiveMode::Download, &[], false, &[], None, None)
     }
 
     pub fn save_merge_with_notices(&mut self, budget: &Budget, expected_token: &str,
         binding: &crate::sync_storage::Binding, intent: Option<&crate::sync_storage::UploadIntent>,
         notices: &[String]) -> Result<Status> {
-        self.save_sync_v2_inner(std::borrow::Cow::Borrowed(budget), expected_token, binding, intent, ReceiveMode::Merge, notices, false, &[], None)
+        self.save_sync_v2_inner(std::borrow::Cow::Borrowed(budget), expected_token, binding, intent, ReceiveMode::Merge, notices, false, &[], None, None)
     }
 
     /// A clean old incarnation may follow an explicit remote restore automatically. Unknown
@@ -2491,7 +2539,7 @@ impl Store {
         expected_token: &str,
         binding: &crate::sync_storage::Binding,
     ) -> Result<Status> {
-        self.save_sync_v2_inner(std::borrow::Cow::Borrowed(budget), expected_token, binding, None, ReceiveMode::Adopt, &[], false, &[], None)
+        self.save_sync_v2_inner(std::borrow::Cow::Borrowed(budget), expected_token, binding, None, ReceiveMode::Adopt, &[], false, &[], None, None)
     }
 
     /// Install the writer fence, cursor, projection and queue in one transaction.
@@ -2509,17 +2557,33 @@ impl Store {
         } else {
             ReceiveMode::Merge
         };
-        self.save_sync_v2_inner(std::borrow::Cow::Borrowed(budget), token, binding, None, mode, notices, true, &[], None)
+        self.save_sync_v2_inner(std::borrow::Cow::Borrowed(budget), token, binding, None, mode, notices, true, &[], None, None)
     }
 
     pub fn receive_verified(&mut self, budget: &Budget, token: &str,
         binding: &crate::sync_storage::Binding, notices: &[String], stream: bool, delivered: &[String]) -> Result<Status> {
-        self.save_sync_v2_inner(std::borrow::Cow::Borrowed(budget), token, binding, None, ReceiveMode::Merge, notices, stream, delivered, None)
+        self.save_sync_v2_inner(std::borrow::Cow::Borrowed(budget), token, binding, None, ReceiveMode::Merge, notices, stream, delivered, None, None)
+    }
+
+    /// The personal cursor and learned field names describe this exact
+    /// projection. Persist them even when only the learned names changed.
+    pub fn install_download(
+        &mut self,
+        binding: &crate::sync_storage::Binding,
+        token: &str,
+        stream: bool,
+        adopting: bool,
+        own: Option<&crate::sync_storage::OwnRecord>,
+    ) -> Result<Status> {
+        let mode = if adopting { ReceiveMode::Adopt } else if stream { ReceiveMode::Merge } else { ReceiveMode::Download };
+        self.save_sync_v2_inner(std::borrow::Cow::Borrowed(&binding.base), token, binding, None,
+            mode, &[], stream, &[], None, own)
     }
 
     pub fn receive_after_lookup(&mut self, budget: Budget, token: &str,
-        binding: &crate::sync_storage::Binding, notices: &[String], stream: bool, retired: &[String], withdrawn: Option<&str>) -> Result<Status> {
-        self.save_sync_v2_inner(std::borrow::Cow::Owned(budget), token, binding, None, ReceiveMode::Merge, notices, stream, retired, withdrawn)
+        binding: &crate::sync_storage::Binding, notices: &[String], stream: bool, retired: &[String], withdrawn: Option<&str>,
+        own: Option<&crate::sync_storage::OwnRecord>) -> Result<Status> {
+        self.save_sync_v2_inner(std::borrow::Cow::Owned(budget), token, binding, None, ReceiveMode::Merge, notices, stream, retired, withdrawn, own)
     }
 
     fn save_sync_v2_inner(
@@ -2533,6 +2597,7 @@ impl Store {
         actions: bool,
         delivered: &[String],
         withdrawn: Option<&str>,
+        own: Option<&crate::sync_storage::OwnRecord>,
     ) -> Result<Status> {
         let adopting = matches!(mode, ReceiveMode::Adopt);
         if !adopting {
@@ -2576,7 +2641,7 @@ impl Store {
         // Persist the parent and the pending changes atomically. Until a request
         // can actually be sent, this is the same restart queue as any local save.
         let dirty = intent.is_some() || budget != binding.base || (actions && !adopting && self.has_undelivered(delivered)?);
-        self.save_received(budget, expected_token, Record::V2 { binding, intent, adopting, dirty, notices, actions, delivered, withdrawn })
+        self.save_received(budget, expected_token, Record::V2 { binding, intent, adopting, dirty, notices, actions, delivered, withdrawn, own })
     }
 
     /// Received content, without heavy extras (the saved ones stay): kept at the file's floor,

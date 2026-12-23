@@ -129,7 +129,6 @@ pub struct Mutation<'a> {
     pub sequence: &'a str,
     pub digest: &'a str,
     pub manifest: &'a Value,
-    pub payload: &'a [u8],
     pub operation_id: &'a str,
 }
 
@@ -246,7 +245,7 @@ impl<A: Authentication> Client<A> {
             return Err("The sync payload exceeds the download limit.".into());
         }
         let mut response = response;
-        let mut bytes = Vec::with_capacity(descriptor.length as usize);
+        let mut bytes = Vec::with_capacity(descriptor.length.min(1024 * 1024) as usize);
         while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
             append_chunk(&mut bytes, descriptor.length as usize, &chunk)?;
         }
@@ -302,7 +301,7 @@ impl<A: Authentication> Client<A> {
             other => other,
         }
     }
-    pub async fn finish(&self, slot: &Mutation<'_>, prepared: &Value) -> Result<Value> {
+    pub async fn finish(&self, slot: &Mutation<'_>, prepared: &Value, payload: Vec<u8>) -> Result<Value> {
         Ok(if prepared["state"] == "terminal" {
             prepared["receipt"].clone()
         } else {
@@ -314,7 +313,7 @@ impl<A: Authentication> Client<A> {
                     .request(Method::PUT, &format!("/mutations/{}/blob", slot.sequence))?
                     .header("X-Sync-Digest", slot.digest)
                     .header("Content-Type", "application/octet-stream")
-                    .body(slot.payload.to_vec());
+                    .body(payload);
                 self.response(request).await?;
             }
             let terminal = self
@@ -380,7 +379,6 @@ mod tests {
             digest: "d",
             operation_id: "op",
             manifest: &manifest,
-            payload: b"opaque",
         };
         let value = json!({"accountId":"a","sequence":"3","digest":"d","operationId":"op","kind":"update","outcome":"accepted"});
         frozen.verify("a", &value).unwrap();

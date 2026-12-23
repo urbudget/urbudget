@@ -49,10 +49,20 @@ pub(super) struct Record {
 
 /// Shows that whoever answers an invitation holds it, and that the key is theirs.
 pub(super) fn proof(secret: &str, uid: &str, grant: &str, who: &Person) -> Result<String> {
+    invitation_mac(secret, json!(["urbudget/invitation/1", uid, grant, who]))
+}
+
+/// Bind the time of use to the same recipient and one-time offer. The
+/// server still atomically checks the expiry when accepting a membership.
+pub(super) fn dated_proof(secret: &str, uid: &str, grant: &str, who: &Person, at: &str) -> Result<String> {
+    invitation_mac(secret, json!(["urbudget/invitation/answer/1", uid, grant, who, at]))
+}
+
+fn invitation_mac(secret: &str, body: Value) -> Result<String> {
     use hmac::{Hmac, Mac};
     let secret = BASE64.decode(secret).map_err(|_| BAD_KEY)?;
     let mut mac = Hmac::<Sha256>::new_from_slice(&secret).map_err(|_| BAD_KEY)?;
-    mac.update(canonical(&json!(["urbudget/invitation/1", uid, grant, who])).as_bytes());
+    mac.update(canonical(&body).as_bytes());
     Ok(BASE64.encode(mac.finalize().into_bytes()))
 }
 
@@ -93,9 +103,23 @@ impl Record {
             if next.members.get(&grant) == Some(&who) {
                 continue;
             }
-            let invited = next.offers.get(&grant).filter(|offer|
-                chrono::DateTime::parse_from_rfc3339(&offer.expires).is_ok_and(|t| t > chrono::Utc::now()) && row["status"] == "accepted" && !next.members.contains_key(&grant));
-            if match invited { Some(offer) => row["proof"] == proof(&offer.secret, uid, &grant, &who)?, None => false } {
+            let invited = next.offers.get(&grant).filter(|_| row["status"] == "accepted" && !next.members.contains_key(&grant));
+            let valid = if let Some(offer) = invited {
+                let expires = chrono::DateTime::parse_from_rfc3339(&offer.expires).map_err(|_| BAD_KEY)?;
+                let timely = if expires > chrono::Utc::now() {
+                    true
+                } else if let Some(at) = row["answeredAt"].as_str() {
+                    chrono::DateTime::parse_from_rfc3339(at).is_ok_and(|time|
+                        time < expires && time >= expires - chrono::Duration::days(7))
+                        && row["datedProof"] == dated_proof(&offer.secret, uid, &grant, &who, at)?
+                } else {
+                    false
+                };
+                timely && row["proof"] == proof(&offer.secret, uid, &grant, &who)?
+            } else {
+                false
+            };
+            if valid {
                 next.offers.remove(&grant);
                 next.members.insert(grant, who);
             } else {
@@ -125,6 +149,12 @@ pub(super) struct Seen {
 }
 impl Seen {
     fn admit(&mut self, share: &str, version: u64) -> bool {
+        // The personal clock belongs to the account and budget. A handover
+        // or a new grant cannot erase the floor established by a later cell.
+        if share.is_empty() || version == 0 || (self.now != share
+            && self.versions.values().any(|seen| *seen >= version)) {
+            return false;
+        }
         match self.versions.get(share) {
             Some(seen) if share != self.now || version < *seen => false,
             _ => {
@@ -301,6 +331,13 @@ mod tests {
         assert!(next.admit("uid", "own", 1, &[mine.clone(), mine.clone()]).is_err());
         let mut expired = record.clone();
         expired.offers.get_mut("g").unwrap().expires = "2001-01-01T00:00:00Z".into();
+        let mut timely = row("g", "accepted", &guest, &good);
+        let when = "2000-12-30T12:00:00Z";
+        timely["answeredAt"] = json!(when);
+        timely["datedProof"] = json!(dated_proof(&secret, "uid", "g", &guest, when).unwrap());
+        assert!(expired.admit("uid", "own", 1, &[mine.clone(), timely.clone()]).unwrap().1.is_empty());
+        timely["answeredAt"] = json!("2000-12-31T12:00:00Z");
+        assert_eq!(expired.admit("uid", "own", 1, &[mine.clone(), timely]).unwrap().1, ["g"]);
         assert_eq!(expired.admit("uid", "own", 1, &[mine.clone(), row("g", "accepted", &guest, &good)]).unwrap().1, ["g"]);
         // The server put its own key, account or grant in the member's place.
         for forged in [row("g", "accepted", &other, &good), row("x", "accepted", &guest, &good), row("g", "active", &guest, &good),
@@ -323,10 +360,16 @@ mod tests {
         let mut seen = Seen::default();
         assert!(seen.admit("first", 1) && seen.admit("first", 4) && seen.admit("first", 4));
         assert!(!seen.admit("first", 3));
-        // Shared again after sharing ended: versions start over under a new name.
-        assert!(seen.admit("second", 1));
-        assert!(!seen.admit("first", 5));
-        assert!(seen.admit("second", 2));
+        assert!(!seen.admit("unknown", 3));
+        assert!(!seen.admit("unknown", 4));
+        assert!(seen.admit("second", 5));
+        assert!(!seen.admit("first", 6));
+        assert!(seen.admit("second", 6));
+        let mut fresh = Seen::default();
+        assert!(fresh.admit("new owner", 2));
+        fresh.epoch = 5;
+        assert!(!fresh.admit("former grant", 1));
+        assert_eq!(fresh.epoch, 5);
     }
 
     #[test]
@@ -345,6 +388,7 @@ mod tests {
         assert!(!seen.allows(9, &[first.clone(), Owner { from: 5, contact: first.contact.clone() }]));
         // The next record of the same share changes none of that; sharing again starts over.
         assert!(seen.admit("share", 2) && !seen.allows(4, &path));
-        assert!(seen.admit("again", 1) && seen.allows(1, &[first]));
+        assert!(!seen.admit("again", 1));
+        assert!(seen.admit("again", 3) && seen.allows(1, &[first]));
     }
 }

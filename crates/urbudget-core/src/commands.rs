@@ -17,7 +17,7 @@ pub struct Outcome {
 
 /// A step of an edit: a plain patch, or a command. Never both: a step's fields decide which it is,
 /// and an unknown field would otherwise drop the other half without a word.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum Step {
     Patch {

@@ -6,7 +6,6 @@ import { resolve, sep } from "node:path";
 
 export function historyChecks(kit, api) {
   const program = process.env.SYNC_QA_HISTORY;
-  if (!program) return;
   const { open, wake, size } = kit;
   const {
     check,
@@ -31,6 +30,96 @@ export function historyChecks(kit, api) {
       ...month,
       steps: [{ method: "saveTransaction", params: { transaction: fields, removeFields: [] } }],
     });
+  if (process.env.SYNC_QA_RECOVERY === "1") {
+    const ownerPlan = account("hold_owner", true),
+      memberPlan = account("hold_guest");
+    api.fixture("projection recovery expired sponsorship and renewal", async () => {
+      const a = await join(ownerPlan, "plan-owner"),
+        b = await join(memberPlan, "plan-member");
+      const uid = await share(a, 500);
+      await invite(a, uid, b, "editor");
+      await settled(a, b);
+      const plan = async (status) =>
+        kit.local.execute(
+          "UPDATE subscriptions SET status='" + status + "' WHERE user_id='" + ownerPlan.id + "'",
+        );
+      await plan("canceled");
+      const before = uploads(a).length;
+      await save(a, { id: "existing-1", memo: "waiting on the plan" });
+      await save(b, { id: "existing-2", memo: "waiting for renewal" });
+      for (const device of [a, b]) {
+        const report = await wake(device);
+        assert.ok(
+          report.budgets.some((r) => r.state === "subscription_required"),
+          JSON.stringify(report),
+        );
+      }
+      assert.equal(uploads(a).length, before);
+      await plan("active");
+      await settled(a, b);
+      for (const d of [a, b]) {
+        assert.equal((await row(d, "existing-1")).memo, "waiting on the plan");
+        assert.equal((await row(d, "existing-2")).memo, "waiting for renewal");
+      }
+    });
+    for (const incoming of [false, true]) {
+      const label = incoming ? "receive" : "publish";
+      const user = account("mismatch_" + label, true);
+      check("projection recovery " + label, async () => {
+        const d = await join(user, "source-" + label);
+        const id = await d.call("create_budget", { budget: starting(500) });
+        await d.call("library_open", { id });
+        await settled(d);
+        const peer = await join(user, "peer-" + label);
+        const remote = (await only1(d)).remoteId;
+        await open(peer, remote);
+        await settled(peer, d);
+        await save(d, { id: "existing-3", memo: "queued edit" });
+        const { databasePath } = await d.call("database_status");
+        assert.ok(databasePath.startsWith(d.folder + sep));
+        await d.halt();
+        // Model a previous writer whose saved row and authored edit disagree.
+        const file = new DatabaseSync(databasePath);
+        try {
+          file.function("urbudget_storage_protocol", () => 14);
+          const change = file.prepare(
+            "UPDATE transactions SET data=json_set(data,'$.memo','unrecorded value') WHERE id='existing-2'",
+          );
+          assert.equal(change.run().changes, 1);
+        } finally {
+          file.close();
+        }
+        if (incoming) {
+          await save(peer, { id: "existing-1", memo: "remote value" });
+          await settled(peer);
+        }
+        d.start();
+        await d.call("sync_unlock", { secret });
+        await d.call("library_open", { id });
+        const n = uploads(d).length;
+        const result = await wake(d);
+        await settled(d);
+        await d.restart();
+        await d.call("sync_unlock", { secret });
+        await settled(d);
+        const rows = (await kit.snapshot(d)).entries;
+        const copy = rows.find((e) => e.id === id && e.lifecycle === "recovery");
+        assert.ok(copy, JSON.stringify({ result, rows }));
+        assert.equal(uploads(d).length, n);
+        const view = await d.call("library_recover", { id });
+        const own = view.library.entries.find((e) => e.id === view.recoveredId);
+        assert.ok(own);
+        await d.call("library_open", { id: own.id });
+        assert.equal((await row(d, "existing-2")).memo, "unrecorded value");
+        assert.equal((await row(d, "existing-3")).memo, "queued edit");
+        await open(d, remote);
+        await settled(d, peer);
+        assert.notEqual((await row(peer, "existing-2")).memo, "unrecorded value");
+        if (incoming) assert.equal((await row(d, "existing-1")).memo, "remote value");
+      });
+    }
+  }
+  if (!program) return;
   const state = async (d) => {
     const { databasePath } = await d.call("database_status");
     assert.ok(databasePath.startsWith(d.folder + sep));
@@ -181,6 +270,11 @@ export function historyChecks(kit, api) {
         await interrupt(d, phase);
         await d.call("sync_unlock", { secret });
         await d.call("library_open", { id: d.budget });
+        const resumed = await wake(d);
+        assert.ok(
+          !resumed.budgets.some((r) => ["error", "recovery"].includes(r.state)),
+          JSON.stringify([phase, resumed]),
+        );
         await settled(d, peer);
         const s = await state(d);
         assert.deepEqual(

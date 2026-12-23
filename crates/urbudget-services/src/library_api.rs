@@ -373,9 +373,7 @@ pub async fn lifecycle(
             if !entry.missing {
                 with_store(db, library, id, |s| s.set_sync_blocked(true))?;
             }
-            if db.store().is_ok_and(|s| s.id() == id) {
-                db.replace(None);
-            }
+            db.close_if_open(&mut library.lock(), id)?;
         }
         "restore" => {
             if let Some(account) = entry.account_id.as_deref() {
@@ -391,21 +389,15 @@ pub async fn lifecycle(
             }
         }
         "evict" => {
-            if db.store().is_ok_and(|s| s.id() == id) {
-                with_store(db, library, id, |s| {
-                    if s.sync_dirty()?
-                        || s.read_recovery()?.is_some()
-                        || !s.editor_checkpoints()?.is_empty()
-                    {
-                        Err(t!("Sync this budget and finish what you're editing in it before removing its download."))
-                    } else {
-                        Ok(())
-                    }
-                })?;
-                library.lock().clear_current()?;
-                db.replace(None);
-            }
-            library.lock().evict(id)?;
+            let mut catalog = library.lock();
+            db.close_matching(&mut catalog, |s| {
+                if s.id() != id { return Ok(false) }
+                if s.sync_dirty()? || s.read_recovery()?.is_some() || !s.editor_checkpoints()?.is_empty() {
+                    return Err(t!("Sync this budget and finish what you're editing in it before removing its download."));
+                }
+                Ok(true)
+            })?;
+            catalog.evict(id)?;
         }
         "recover" => {
             let (mut budget, mut checkpoints, recovery) = with_store(db, library, id, |s| {
@@ -438,10 +430,9 @@ pub async fn lifecycle(
         }
         "purge" => {
             // For good: the budget's folder goes with its database, backups and chats.
-            if db.store().is_ok_and(|s| s.id() == id) {
-                db.replace(None);
-            }
-            library.lock().purge_local(id)?;
+            let mut catalog = library.lock();
+            db.close_if_open(&mut catalog, id)?;
+            catalog.purge_local(id)?;
         }
         _ => return Err("Unknown budget lifecycle action.".into()),
     }
@@ -463,10 +454,8 @@ pub fn empty_trash(db: &Database, library: &Library) -> Result<Value, String> {
     let mut deleted = 0;
     let mut failed = Vec::new();
     for id in &trashed {
-        if db.store().is_ok_and(|s| s.id() == id) {
-            db.replace(None);
-        }
-        match library.lock().purge_local(id) {
+        let mut catalog = library.lock();
+        match db.close_if_open(&mut catalog, id).and_then(|_| catalog.purge_local(id)) {
             Ok(()) => deleted += 1,
             Err(error) => failed.push(json!({"id":id,"error":error})),
         }

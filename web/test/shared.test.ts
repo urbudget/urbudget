@@ -2,6 +2,7 @@ import { it, expect, afterEach, beforeEach } from "vitest";
 import { app } from "../src/index";
 import { testEnv, type TestEnv } from "./fakes";
 import { sha256 } from "../src/util";
+import { maintainSyncV2 } from "../src/sync-v2/objects";
 import { committed } from "../src/sync-v2/live";
 import { parseManifest } from "../src/sync-v2/protocol";
 
@@ -149,6 +150,29 @@ it("tells a device a reset cut off what became of its budgets, and hands it no s
   // One that was signed out isn't told that anything is gone.
   await env.DB.prepare("UPDATE sync_installations_v2 SET status='retired' WHERE user_id='guest'").run();
   await guest("/budgets/status", { ids }, 409);
+});
+it("isolates a failed retention purge and releases shared receipts only when the purge commits", async () => {
+  const { uid } = await household();
+  expect((await (await publish("guest", 1, uid, 3))()).code).toBe("accepted");
+  const state = (who: string) => env.DB.prepare("SELECT state FROM sync_heads_v2 WHERE user_id=?1").bind(who).first("state");
+  const counts = () => Promise.all(["sync_action_receipts", "sync_edit_receipts"].map(table =>
+    env.DB.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE budget_uid=?1`).bind(uid).first<number>("n")));
+  const before = await counts();
+  expect(before.every(n => n && n > 0)).toBe(true);
+  env.DB.sqlite.exec(`
+    UPDATE sync_budget_identities SET claim='test-trash' WHERE key_epoch>0;
+    UPDATE sync_heads_v2 SET applied_by='test-trash',state='trashed',deleted_at='2000-01-01',retained_until='2000-02-01';
+    CREATE TRIGGER simulate_failure BEFORE UPDATE OF state ON sync_heads_v2
+    WHEN OLD.user_id='owner' AND NEW.state='purged' BEGIN SELECT RAISE(ABORT,'interrupted purge'); END;
+  `);
+  await maintainSyncV2(env);
+  expect(await state("owner")).toBe("trashed");
+  expect(await counts()).toEqual(before);
+  expect(await state("guest")).toBe("purged");
+  env.DB.sqlite.exec("DROP TRIGGER simulate_failure");
+  await maintainSyncV2(env);
+  expect(await state("owner")).toBe("purged");
+  expect(await counts()).toEqual([0, 0]);
 });
 it("settles a lost acknowledgment after removal without returning content", async () => {
   const { uid, grant } = await household();
@@ -410,6 +434,16 @@ it("migrates a populated 0026 database including proof positions and retained tr
     db.close();
   }
 });
+it("keeps the same content readable when a personal note changes during the fetch", async () => {
+  const { uid, grant } = await household();
+  const get = env.SYNC.get.bind(env.SYNC);
+  env.SYNC.get = async (...args: Parameters<typeof get>) => {
+    const result = await get(...args);
+    await guest("/sharing/personal", { uid, after: 0, cells: { p0: "a".repeat(80) } });
+    return result;
+  };
+  expect(await guest("/budgets/grant_" + grant + "/content?version=3&incarnation=inc")).toBe("ciphertext");
+});
 it("rechecks access after the asynchronous object fetch", async () => {
   const { uid, grant } = await household();
   const get = env.SYNC.get.bind(env.SYNC);
@@ -516,6 +550,19 @@ it("an invitation is good for one account, for a week", async () => {
 });
 const me = async (user: string) =>
   (await (await app.request("/api/v1/me", { headers: { Authorization: "Bearer " + user } }, env)).json() as any).sync;
+it("limits unjoined devices to trust and retires abandoned cells without resetting their version", async () => {
+  const { uid } = (await owner("/sharing/resources")).resources[0];
+  await (await publish("owner", 1, uid, 1, true))();
+  await owner("/sharing/membership", { uid, roster: 2, grant: "invite1", action: "invite", role: "viewer", email: "guest@example.test" });
+  await guest("/sharing/claim", { grant: "invite1" });
+  const put = (cells: Record<string,string>, status = 200) => guest("/sharing/personal", { uid, after: 0, cells }, status);
+  await put({ p0: "a".repeat(80) }, 409);
+  await put({ trust: "a".repeat(16385) }, 409);
+  expect(await put({ trust: "a".repeat(80) })).toEqual({ stamp: 1 });
+  await env.DB.prepare("DELETE FROM sync_invitations WHERE grant_id='invite1'").run();
+  expect((await shares(uid)).sync_personal).toBe(0);
+  expect(await env.DB.prepare("SELECT version FROM sync_personal_floor WHERE budget_uid=?1 AND user_id='guest'").bind(uid).first("version")).toBe(1);
+});
 it("says whether an account can sync in one place", async () => {
   expect(await me("owner")).toMatchObject({ active: true, available: true, sharing: 0 });
   expect(await me("guest")).toMatchObject({ active: false, available: false });

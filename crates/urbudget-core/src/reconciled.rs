@@ -582,6 +582,44 @@ mod saving {
     }
 
     #[test]
+    fn approved_edits_reuse_the_reviewed_split_identities() {
+        for linked in [false, true] {
+            for (split, transfer) in [(false, false), (true, false), (true, true)] {
+                let dir = tempfile::tempdir().unwrap();
+                let (mut store, token) = opened(dir.path());
+                if linked {
+                    use crate::sync_storage::{Binding, RemoteIdentity};
+                    let base = store.saved_light().unwrap().0.clone();
+                    store.bind_sync(&Binding {
+                        identity: RemoteIdentity { account_id:"a".into(), key_generation:"1".into(),
+                            catalog_epoch:"epoch".into(), budget_id:"b".into(), incarnation:"one".into() },
+                        acknowledged_local_revision:store.status().unwrap().revision,
+                        remote_version:"1".into(), writers:Default::default(), base,
+                    }).unwrap();
+                }
+                let mut row = groceries(-11_200);
+                if split {
+                    let mut second = row.splits[0].clone();
+                    second.amount = -1_200;
+                    row.splits[0].amount = -10_000;
+                    if transfer {
+                        second.category_id = None;
+                        second.extra = serde_json::Map::from_iter([
+                            ("transferAccountId".into(), json!("card")),
+                            ("transferStatus".into(), json!("cleared")),
+                        ]).into();
+                    }
+                    row.splits.push(second);
+                }
+                let steps = save(row);
+                let review = store.preview_steps(&token, steps.clone(), None).unwrap();
+                store.approved(key(review), |s| s.edit_steps(&token, steps, "2026-11", None, None)).unwrap();
+                assert_eq!(amount(&mut store), Some(-11_200));
+            }
+        }
+    }
+
+    #[test]
     fn an_edit_asks_once_reviewed_and_never_for_another_change() {
         let dir = tempfile::tempdir().unwrap();
         let (mut store, token) = opened(dir.path());

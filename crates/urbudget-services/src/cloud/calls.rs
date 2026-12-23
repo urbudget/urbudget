@@ -74,8 +74,8 @@ async fn call(cloud: &Cloud, db: &Database, library: &Library, method: &str, p: 
         "account_sign_out" => value(super::account_sign_out(cloud).await?),
         "account_open" => done(super::account_open(cloud, text("next")?).await),
         "account_delete" => value(super::account_delete(cloud, text("confirm")?,optional(p,"closeOwned")?).await?),
-        "sync_household" => v2::household(cloud,library,p).await,
-        "sync_resources"|"sync_membership"=>v2::resources(cloud,library,(method=="sync_membership").then_some(p)).await,
+        "sync_household" => v2::household(cloud,db,library,p).await,
+        "sync_resources"|"sync_membership"=>v2::resources(cloud,db,library,(method=="sync_membership").then_some(p)).await,
         "sync_now" => {
             let open_clean = optional::<bool>(p, "openClean")?.unwrap_or(true);
             value(sync::sync_pass(cloud, db, library, open_clean, p["automatic"] == true).await?)

@@ -222,7 +222,7 @@ export async function sharingChecks(kit) {
   }
 
   historyChecks(kit, {
-    check, account, join, share, invite, settled, starting, only1, row, budget, mine, bulk, month, uploads, secret, member, holding,
+    check, fixture, account, join, share, invite, settled, starting, only1, row, budget, mine, bulk, month, uploads, secret, member, holding,
   });
 
   qualificationChecks(kit, {
@@ -771,6 +771,15 @@ export async function sharingChecks(kit) {
       if (tag === "page") { await out(); await settled(a); assert.equal((await resource(a, uid)).rotating ?? 1, 1); }
       const back = (await shown()).actions.find(x => x.request.action === "restore");
       assert.ok(back.confirm && back.detail);
+      // Another device of the same owner has the same grant and no usable parent.
+      const fresh = await join(olga, tag + "-owner-no-copy");
+      await settled(fresh);
+      const freshRow = (await fresh.call("sync_household", { forEmail: olga.email })).rows[0];
+      assert.ok(!freshRow.actions.some(x => x.request.action === "restore"));
+      const ask = (d, fields) => d.call("sync_membership", { ...back.request, forEmail: olga.email, ...fields });
+      await assert.rejects(ask(fresh, {}), /Refresh and try again/);
+      await assert.rejects(ask(a, { version: "0" }), /Refresh and try again/);
+      await assert.rejects(ask(a, { newer: !back.request.newer }), /Refresh and try again/);
       await a.call("sync_membership", { ...back.request, forEmail: olga.email });
       await settled(a, c, a);
       assert.equal((await resource(a, uid)).epoch, epoch + 1, "the budget didn't get a new key");
@@ -1168,7 +1177,7 @@ export async function sharingChecks(kit) {
 
   if (tagged) {
     const o = account("tag_owner", true);
-    check("tagged client creates both files before upgrade", async () => {
+    fixture("tagged client creates both files before upgrade", async () => {
       const was = await join(o,"tagged-first",{program:tagged});
       const ids={};
       for(const name of ["private", "changing"]) {
@@ -1184,6 +1193,7 @@ export async function sharingChecks(kit) {
       assert.ok(ids.changing);
       was.fault.offline=true;
       await clear(was,"existing-1");
+      await local.ageOldInstallations(o.id);
       await clear(a,"existing-2");
       await settled(a);
       const {uid}= (await a.call("sync_resources")).resources.find(r=>r.budgetId===ids.changing);
@@ -1216,7 +1226,7 @@ export async function sharingChecks(kit) {
   if (released) {
     const [o, e] = [account("old_app_owner", true), account("old_app_editor", true)];
     check("an app from before shared budgets keeps syncing the others, and loses nothing", async () => {
-      const a = await join(o, "current-owner"), was = await join(o, "released-owner", { program: released });
+      const a = await join(o, "current-owner");
       const ids = {};
       for (const name of ["private", "shared"]) {
         const id = await a.call("create_budget", { budget: { ...starting(), name } });
@@ -1224,6 +1234,8 @@ export async function sharingChecks(kit) {
         await settled(a);
         ids[name] = (await snapshot(a)).entries.find(x => x.id === id).remoteId;
       }
+      // A pre-sharing effects reader returns after this account has moved.
+      const was = await join(o, "released-owner", { program: released });
       a.budget = (await snapshot(a)).entries.find(x => x.remoteId === ids.shared).id;
       await settled(was, a);
       await open(was, ids.shared);
@@ -1232,10 +1244,14 @@ export async function sharingChecks(kit) {
       const { uid } = (await a.call("sync_resources")).resources.find(r => r.budgetId === ids.shared);
       await member(a, uid, "promote", { budgetId: ids.shared });
       await settled(a);
+      const theirs = await join(e, "current-editor");
+      const own = await theirs.call("create_budget", { budget: { ...starting(), name: "their own" } });
+      await settled(theirs);
+      const address = (await snapshot(theirs)).entries.find(x => x.id === own).remoteId;
+      assert.ok(address);
       const guest = await join(e, "released-editor", { program: released });
-      const own = await guest.call("create_budget", { budget: { ...starting(), name: "their own" } });
-      await guest.call("library_open", { id: own });
       await settled(guest);
+      await open(guest, address);
       was.fault.offline = false;
       const report = await wake(was);
       assert.notEqual(report.state, "error", JSON.stringify(report));
@@ -1257,7 +1273,6 @@ export async function sharingChecks(kit) {
       assert.equal((await row(a, "existing-1")).status, "cleared");
       // Someone on an old app is invited: theirs goes on too.
       const { invitation } = await member(a, uid, "invite", { role: "editor", email: e.email });
-      const theirs = await join(e, "current-editor");
       await theirs.call("sync_membership", { action: "accept", invitation });
       await settled(a, theirs, guest);
       await clear(guest, "existing-4");

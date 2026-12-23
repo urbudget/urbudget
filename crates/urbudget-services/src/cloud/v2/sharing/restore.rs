@@ -48,7 +48,7 @@ pub(in super::super) fn note(cloud: &Cloud, library: &Library, account: &str, he
     let mut all = all(library, account)?;
     let before = all.get(uid).cloned().unwrap_or_default();
     if error.is_none() { all.remove(uid); } else {
-        all.insert(uid.clone(), Stuck { version: head.version.clone(), newer, asked: before.asked });
+        all.insert(uid.clone(), Stuck { version: head.version.clone(), newer, asked: before.asked && before.version == head.version && before.newer == newer });
     }
     if all.get(uid).unwrap_or(&Stuck::default()) == &before { return Ok(()); }
     keep(library, account, &all)?;
@@ -60,9 +60,9 @@ pub(in super::super) fn note(cloud: &Cloud, library: &Library, account: &str, he
 }
 
 /// The owner's choice, for the next pass.
-pub(super) fn ask(cloud: &Cloud, library: &Library, account: &str, uid: &str) -> Result<Value> {
+pub(super) fn ask(cloud: &Cloud, library: &Library, account: &str, uid: &str, version: &str, newer: &Value) -> Result<Value> {
     let mut all = all(library, account)?;
-    all.get_mut(uid).ok_or_else(panel::changed)?.asked = true;
+    all.get_mut(uid).filter(|s| s.version == version && newer == s.newer).ok_or_else(panel::changed)?.asked = true;
     keep(library, account, &all)?;
     super::super::super::live::signal(cloud);
     Ok(json!({}))

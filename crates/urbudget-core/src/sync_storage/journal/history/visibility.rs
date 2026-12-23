@@ -125,7 +125,7 @@ pub(crate) mod trial {
             if !matches!(role.as_str(), "owner" | "editor") || !has_personal(c)? {
                 return Ok(None);
             }
-            let own = Store::read_own_record(c)?;
+            let own = Store::stored_own_record(c)?;
             let _time = span("posting_personal_baseline");
             // A stamp cannot prove that a local private edit was sent.
             // Require exact coverage, including learned fields and orphans.
@@ -136,7 +136,7 @@ pub(crate) mod trial {
             }
             let visible = own.view.shared(b);
             let mut learned = own.view.clone();
-            learned.learn(&visible);
+            learned.learn_shared(&visible, &own.known);
             if learned != own.view || audience::join(visible.into_owned(), &own.known) != *b {
                 return Ok(None);
             }
@@ -168,7 +168,7 @@ pub(crate) mod trial {
         };
         a.check(c, head)?;
         require(has_personal(c)?)?;
-        let own = Store::read_own_record(c)?;
+        let own = Store::stored_own_record(c)?;
         let (visible, public_writers) = publication.wire();
         require(
             own.view.shared(publication.budget()).as_ref() == visible
@@ -214,7 +214,7 @@ pub(crate) mod trial {
                 a.check(c, &journal.parent)?;
                 require(scope.permission == a.observed && has_personal(c)?)?;
                 if !warm {
-                    require(fingerprint(&Store::read_own_record(c)?)? == scope.personal)?;
+                    require(fingerprint(&Store::stored_own_record(c)?)? == scope.personal)?;
                 }
                 Ok(())
             }

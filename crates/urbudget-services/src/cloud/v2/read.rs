@@ -42,18 +42,8 @@ fn effects_page(
     cursor: u64,
 ) -> Result<Value> {
     let mut envelope = open_page(key, account, head, bytes)?;
-    let parent = cursor
-        .checked_sub(1)
-        .ok_or("Invalid effect version")?
-        .to_string();
-    if envelope["format"] != 10
-        || !head
-            .payload
-            .as_ref()
-            .is_some_and(|p| p.context["parentVersion"] == parent)
-    {
-        return Err("Invalid effect page or parent.".into());
-    }
+    check_effect_format(envelope["format"].as_u64())?;
+    check_parent(&head.payload.as_ref().ok_or("Missing effect page.")?.context, cursor)?;
     Ok(envelope["saves"].take())
 }
 
@@ -307,7 +297,7 @@ impl Transport<'_> {
             let uid = head.budget_uid.as_deref().ok_or("Missing resource UID")?;
             own = sharing::personal::pull(self, bootstrap, key, uid, own).await?;
         }
-        own.view.learn(&budget);
+        own.view.learn_shared(&budget, &own.known);
         // Nobody else can put something in a field that is this person's alone.
         let shared = match own.view.shared(&budget) {
             std::borrow::Cow::Borrowed(_) => budget,

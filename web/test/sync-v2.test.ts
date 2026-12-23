@@ -479,13 +479,12 @@ describe("sync v2 account controls and retention", () => {
     expect(await waits()).toBe(false);
     await env.DB.prepare("UPDATE sync_installations_v2 SET cut_off=0 WHERE installation_id='device_b'").run();
     expect(await waits()).toBe(true);
-    // The app was installed again on the same device, which began anew after this was last seen.
+    // A second Pixel can have the same display name. It cannot retire the first.
     await env.DB.prepare("UPDATE sync_installations_v2 SET device='Pixel' WHERE installation_id='device_b'").run();
     await seen(daysAgo(2), daysAgo(90));
     await post("/installations", { installationId: "device_again", device: "Pixel" }, "device_again");
     await env.DB.prepare("UPDATE sync_installations_v2 SET updated=1 WHERE installation_id='device_again'").run();
-    expect(await waits()).toBe(false);
-    // Seen since, it's another device with the same name.
+    expect(await waits()).toBe(true);
     await seen(new Date(Date.now() + 1000).toISOString(), daysAgo(90)); expect(await waits()).toBe(true);
     expect((await call("/installations/device_b", { method: "DELETE", headers: auth })).status).toBe(200);
     expect(await waits()).toBe(false);
@@ -1280,6 +1279,22 @@ describe("live recipient feeds", () => {
     expect(JSON.parse(String(request.body))).toEqual({epoch:(await boot()).catalogEpoch,through:"2"});
   });
 
+  it("defers delivery to a live recipient when the writer is outside the cohort", async () => {
+    const {dispatch, enabled} = await import("../src/sync-v2/live");
+    const {deliver, idFromName} = enable();
+    env.SYNC_LIVE_PERCENT = "50";
+    const users = Array.from({length:100}, (_, i) => "recipient-" + i);
+    const sender = users.find(u => !enabled(env, u))!;
+    const recipient = users.find(u => enabled(env, u))!;
+    const rows = [sender, recipient].map(live_recipient => ({live_recipient, live_epoch:"e", live_sequence:"1"}));
+    const jobs: Promise<void>[] = [];
+    await dispatch(env, [{results:rows} as D1Result], sender, job => jobs.push(job));
+    expect(jobs).toHaveLength(1);
+    await Promise.all(jobs);
+    expect(deliver).toHaveBeenCalledTimes(1);
+    expect(idFromName).toHaveBeenCalledWith(recipient);
+  });
+
   it("revalidates hibernated attachments on every delivery, even after logout or removal", async () => {
     await setup();
     const {SyncLive} = await import("../src/sync-v2/live");
@@ -1287,11 +1302,15 @@ describe("live recipient feeds", () => {
     enable();
     const valid = {session:await sha256("v2-test-session"),recipient:accountId,installation:installationId,
       expires:Date.now()+15000,epoch:bootstrap.catalogEpoch,generation:bootstrap.keyGeneration};
-    const sockets = [valid,{...valid,recipient:"different"},{...valid,expires:0},{...valid,generation:"old"},{...valid,installation:"gone"}]
+    const sockets = [valid,{...valid,recipient:"different"},{...valid,expires:0},{...valid,generation:"old"},{...valid,installation:"gone"},
+      ...Array.from({length:27}, () => ({ ...valid, session:"invalid" }))]
       .map(lease=>({deserializeAttachment:()=>lease,send:vi.fn(),close:vi.fn()}));
     const room = new SyncLive({getWebSockets:()=>sockets} as unknown as DurableObjectState,env);
     const publish = () => room.fetch(new Request("https://live/notify",{method:"POST",body:JSON.stringify({epoch:valid.epoch,through:"8"})}));
+    const dbReads = vi.spyOn(env.DB,"prepare");
     await publish();
+    expect(dbReads).toHaveBeenCalledTimes(1);
+    dbReads.mockRestore();
     expect(sockets[0].send).toHaveBeenCalledWith(JSON.stringify({v:1,type:"changed",epoch:valid.epoch,through:"8"}));
     for (const s of sockets.slice(1)) {
       expect(s.send).not.toHaveBeenCalled();

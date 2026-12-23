@@ -99,13 +99,11 @@ export function checkSequence(row: Installation | null, sequence: string, digest
 }
 
 const newFormat = `json_extract(h.payload,'$.context.writer') IN ('effects-1','effects-base-1')`;
-/** This account's budgets wait to move: a device in use, one seen since $recent, still has an app from
- *  before the new format. One in a drawer doesn't hold the others back, nor does an app that was
- *  installed again: the same device began anew after its old identity was last seen. Once a budget has
- *  moved nothing waits again: an old app is told to update when it's next opened. */
+/** Only the installation identity proves an update. Device names are display
+ * labels. Reinstalls age out or can be removed like any other installation. */
 const waiting = `(EXISTS(SELECT 1 FROM sync_installations_v2 i WHERE i.user_id=$user AND i.status='active' AND i.cut_off=0
  AND i.updated=0 AND COALESCE(i.last_seen_at,i.created_at)>$recent
- AND NOT EXISTS(SELECT 1 FROM sync_installations_v2 n WHERE n.user_id=i.user_id AND n.device=i.device AND n.created_at>COALESCE(i.last_seen_at,i.created_at)))
+)
  AND NOT EXISTS(SELECT 1 FROM sync_heads_v2 h WHERE h.user_id=$user AND ${newFormat}))`;
 const recently = () => new Date(Date.now() - 14 * 86_400_000).toISOString();
 /** Whether a budget of this account may move to the new format, and if not, whether it waits for a device. */
@@ -424,13 +422,7 @@ export async function finish(env: Env, user: string, id: string, seq: string, di
     UNION SELECT object_key FROM sync_staging_v2 WHERE user_id=$user AND object_key IS NOT NULL
     AND ($kind='keyReset' OR installation_id=$id)`, p));
   const results = await env.DB.batch(commands);
-  {
-    const delivery = dispatch(env, results, user);
-    if (defer) {
-      // A host without an execution context must still return the committed receipt.
-      try { defer(delivery); } catch { await delivery; }
-    } else await delivery;
-  }
+  await dispatch(env, results, user, defer);
   await reclaimObjects(env, results[0].results.map(row => (row as { object_key: string }).object_key));
   return mutationState(env, user, id, seq, digest);
 }

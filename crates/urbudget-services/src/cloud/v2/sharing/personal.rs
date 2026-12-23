@@ -43,9 +43,13 @@ pub(in super::super) async fn pull(transport: &Transport<'_>, b: &Value, key: &c
                 continue 'again;
             }
             stamp = Some(now);
-            for row in page["cells"].as_array().ok_or("Invalid personal record.")? {
+            let rows = page["cells"].as_array().ok_or("Invalid personal record.")?;
+            if rows.is_empty() && page["more"] == true { return Err("Invalid personal record.".into()); }
+            for row in rows {
                 let (name, version) = (string(row, "cell")?, row["version"].as_u64().unwrap_or_default());
-                if version <= own.stamp || version > now || name <= from {
+                let valid = name == "trust" || name.strip_prefix('p').and_then(|s| s.parse::<u64>().ok())
+                    .is_some_and(|n| n < urbudget_core::audience::CELLS && name == format!("p{n}"));
+                if !valid || version <= own.stamp || version > now || name <= from {
                     return Err("Invalid personal record.".into());
                 }
                 if name != "trust" {
@@ -64,6 +68,7 @@ pub(in super::super) async fn pull(transport: &Transport<'_>, b: &Value, key: &c
             own.known.retain(|entry, _| !cells.contains_key(&cell(entry)));
             own.known.extend(cells.into_values().flatten());
         }
+        own.view.protect(&own.known);
         own.stamp = stamp.unwrap_or_default();
         return Ok(own);
     }

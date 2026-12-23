@@ -3012,10 +3012,13 @@ impl Budgets {
     }
 
     fn list_rows(&self, inspect: bool, id: Option<&str>) -> Result<Vec<Listing>> {
-        let mut sql = String::from("SELECT id,folder,last_opened,account_id,remote_id,incarnation,lifecycle,availability,name,currency,status,
+        // Decode each legacy delivery record at most once per catalog read,
+        // independent of how many budgets that account has.
+        let mut sql = String::from("WITH inflight AS MATERIALIZED (
+            SELECT account_id, json_extract(data,'$.localBudgetId') AS budget FROM delivery_slot
+        ) SELECT id,folder,last_opened,account_id,remote_id,incarnation,lifecycle,availability,name,currency,status,
             EXISTS(SELECT 1 FROM lifecycle_jobs WHERE local_budget_id=local_budgets.id AND state='pending')
-            OR EXISTS(SELECT 1 FROM delivery_slot d WHERE d.account_id=local_budgets.account_id
-                AND json_extract(d.data,'$.localBudgetId')=local_budgets.id),
+            OR EXISTS(SELECT 1 FROM inflight d WHERE d.account_id=local_budgets.account_id AND d.budget=local_budgets.id),
             (SELECT json_extract(c.data,'$.metadata.budgetUid') FROM account_catalog c
              WHERE c.account_id=local_budgets.account_id AND c.remote_id=local_budgets.remote_id),
             (SELECT json_extract(c.data,'$.metadata.access') FROM account_catalog c
@@ -3359,6 +3362,22 @@ impl Budgets {
         }
         Ok(())
     }
+    /// An older catalog backup can leave more than one prepared budget.
+    /// Pin the installation and absence of a slot through budget cleanup.
+    /// A crash can repeat this step without touching authored financial rows.
+    pub fn recover_unslotted(&mut self, account: &str, store: &mut crate::store::Store) -> Result<()> {
+        let tx = self.connection.transaction_with_behavior(TransactionBehavior::Immediate).map_err(error)?;
+        let replaced: Option<(String, Option<String>)> = tx.query_row(
+            "SELECT installation_id,json_extract(data,'$.replacedInstallation') FROM account_sync
+             WHERE account_id=?1 AND NOT EXISTS(SELECT 1 FROM delivery_slot WHERE account_id=?1)",
+            [account], |r| Ok((r.get(0)?, r.get(1)?))
+        ).optional().map_err(error)?;
+        if let Some((current, previous)) = replaced {
+            store.retire_unreserved(account, previous.as_deref().filter(|old| !old.is_empty() && *old != current))?;
+        }
+        tx.commit().map_err(error)
+    }
+
     pub fn pending_delivery(&self, account: &str) -> Result<Option<DeliverySlot>> {
         crate::sync_storage::frozen::slot(&self.connection, account)
     }

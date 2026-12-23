@@ -5,6 +5,30 @@ use serde_json::json;
 fn ledger() -> Budget {
     Budget { transactions: vec![crate::test_support::purchase()], ..crate::test_support::sample() }
 }
+#[test]
+fn personal_fields_cannot_be_promoted_by_an_unrelated_shared_record() {
+    let mut budget = ledger();
+    budget.extra.insert("futureBudget".into(), json!("my data"));
+    budget.transactions[0].extra.insert("futurePrivate".into(), json!("my note"));
+    budget.categories[0].extra.insert(crate::snooze::KEY.into(), json!({"2027-01":true}));
+    let mut view = View::default();
+    let own = view.personal(&budget);
+    let mut wire = view.shared(&budget).into_owned();
+    assert_eq!(wire.categories[0].extra[crate::snooze::KEY]["2027-01"], true);
+    for name in ["futurePrivate", "futureBudget", "futureShared"] {
+        wire.accounts[0].extra.insert(name.into(), json!(1));
+    }
+    view.learn(&wire);
+    view.learn_shared(&wire, &own);
+    let local = join(view.shared(&wire).into_owned(), &own);
+    assert_eq!(local.transactions[0].extra["futurePrivate"], "my note");
+    assert_eq!(local.extra["futureBudget"], "my data");
+    let sent = view.shared(&local);
+    assert!(sent.transactions[0].extra.get("futurePrivate").is_none());
+    assert!(sent.extra.get("futureBudget").is_none());
+    assert_eq!(sent.accounts[0].extra["futureShared"], 1);
+}
+
 fn full() -> Budget {
     let mut b = ledger();
     b.extra.insert("assistantNotes".into(), json!(["Never touch the holiday money"]));
@@ -150,7 +174,7 @@ fn every_field_the_engine_names_has_an_audience() {
     assert!(unknown.is_empty(), "Say in `audience` who these fields are for: {unknown:?}");
     // The ones named through a constant.
     use crate::*;
-    for name in [ahead::INCOME_CHANGES, reconciled::SETTING, split_identity::LEG, target_changes::KEY, subcategories::KEY,
+    for name in [ahead::INCOME_CHANGES, reconciled::SETTING, split_identity::LEG, target_changes::KEY, snooze::KEY, subcategories::KEY,
         subcategories::REFERENCE, forecast_treatment::KEY, investments::KEY, reimburse::LINK, reimburse::NEW_DEPOSIT,
         posting_facts::KEY, posting_facts::WAITING, posting_facts::SOURCE_GENERATION, posting_facts::DESTINATION_GENERATION,
         payee_rules::KEEP_CATEGORY, loan_records::keys::LOANS, loan_records::keys::PAYOFF_PLAN, loan_records::keys::PERIOD_ADJUSTMENTS,

@@ -194,7 +194,10 @@ fn stuck(row: &mut Row, r: &Value, title: &str, stuck: &restore::Stuck) {
         Some(person) => t!("The last change, by {person}, can't be opened. Nothing new reaches anyone until you put back this device's copy.", person = person),
         None => t!("The last change can't be opened. Nothing new reaches anyone until you put back this device's copy."),
     });
-    row.can(Act::on(r, t!("Put back this device's copy"), "restore", &r["grantId"]).asking(
+    let mut restore = Act::on(r, t!("Put back this device's copy"), "restore", &r["grantId"]);
+    restore.0["request"]["version"] = json!(stuck.version);
+    restore.0["request"]["newer"] = json!(stuck.newer);
+    row.can(restore.asking(
         t!("Put back this device's copy of “{budget}”?", budget = title),
         if stuck.newer {
             t!("The last change may be from a newer UrBudget, so update this device first. If that doesn't help, everyone goes back to what this device last received, and later changes by others may be lost.")
@@ -252,6 +255,7 @@ fn owned(r: &Value, active: bool, paid: bool, admitting: bool, offers: &BTreeMap
 
 pub(in super::super) async fn load(
     cloud: &Cloud,
+    db: &Database,
     library: &Library,
     params: &Value,
 ) -> Result<Value> {
@@ -284,7 +288,6 @@ pub(in super::super) async fn load(
                 && e.remote_id.as_deref() == Some(&remote)
                 && e.budget_uid.as_deref() == Some(&uid)
                 && e.closed.is_none()
-                && !e.update_required
         });
         // Pending and trashed guest grants need a way out even without a readable local name.
         let title = entry.map(|e| e.name.clone()).unwrap_or_else(|| {
@@ -300,11 +303,20 @@ pub(in super::super) async fn load(
             let offers = trust::of(&key, &b, &uid).map(|record| record.offers).unwrap_or_default();
             let mut row = owned(r, active, paid, admitting, &offers)?;
             if let Some(save) = unopened.remove(&uid).filter(|_| active) {
-                stuck(&mut row, r, &title, &save);
+                let usable = match head_for(library, &account, &remote)? {
+                    Some(head) if head.version == save.version && head.budget_uid.as_ref() == Some(&uid) =>
+                        restore::copy(db, library, &account, &head).ok().flatten().is_some(),
+                    _ => false,
+                };
+                if usable || (save.newer && r["savedBy"].is_string()) {
+                    stuck(&mut row, r, &title, &save);
+                } else {
+                    row.note = Some(t!("Use a device that already has a copy of this budget to restore it."));
+                }
             }
             row
         } else {
-            if !active || !admitting || b["sharing"] != true || entry.is_none() {
+            if !active || !admitting || b["sharing"] != true || entry.is_none_or(|e| e.update_required) {
                 continue;
             }
             let Some(head) = head_for(library, &account, &remote)? else {
@@ -366,7 +378,7 @@ mod tests {
         };
         let (note, actions) = shown(json!("g"), false, false);
         assert!(note.contains("sam@example.test") && note.contains("can't be opened"), "{note}");
-        assert_eq!(actions[0]["request"], json!({"action":"restore","uid":"u","budgetId":"b","mine":"own","grant":"own","roster":3}));
+        assert_eq!(actions[0]["request"], json!({"action":"restore","uid":"u","budgetId":"b","mine":"own","grant":"own","roster":3,"version":"4","newer":false}));
         assert_eq!((&actions[0]["confirm"], &actions[0]["destructive"]), (&json!("Put back this device's copy of “Home”?"), &json!(true)));
         // Theirs or one of the owner's own devices may simply be ahead of this one.
         for (by, says) in [("g", "sam@example.test changed this budget with a newer UrBudget"), ("own", "Update UrBudget")] {

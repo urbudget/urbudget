@@ -13,7 +13,7 @@ At release apply migrations [0022](migrations/0022_sync_actions.sql),
 [0023](migrations/0023_sync_edit_receipts.sql), [0024](migrations/0024_sync_effects.sql),
 [0025](migrations/0025_legacy_conversion.sql), [0026](migrations/0026_budget_identity.sql),
 [0027](migrations/0027_shared_resources.sql), [0028](migrations/0028_invitation_recipient.sql),
-[0029](migrations/0029_invitation_lookup.sql) and [0030](migrations/0030_updated_devices.sql)
+[0029](migrations/0029_invitation_lookup.sql), [0030](migrations/0030_updated_devices.sql) and [0031](migrations/0031_sharing_lifetime.sql)
 in order before deploying this Worker. Apply only migrations that are outstanding.
 Migration 0026 assigns one resource ID to every existing head, including retained
 trash. Its insert trigger covers older Workers and legacy imports during rollout.
@@ -23,6 +23,13 @@ Migration 0028 invalidates unaddressed preview invitations. Owners must reissue 
 to the intended email. Active grants survive. A database with an earlier experimental variant
 of 0027 requires its own migration assessment before reuse. Verify on an isolated copy first.
 Migration 0029 indexes the exact recipient and expiry lookup. Addressed invitations survive.
+Migration 0031 removes abandoned invitation cells and obsolete receipts. It retains a
+per-account, per-budget version floor when personal records are removed. The floor holds
+only a number and follows account and budget deletion. Updated guests attach a second
+proof covering when they answered. The Worker checks expiry at acceptance and allows
+five minutes of clock skew for the dated proof. An offline owner can honor a timely,
+verified answer later. Without that proof, the previous expiration rule applies.
+Rehearse the migration on an isolated copy before opening admissions.
 No legacy budget content needs to be decrypted for these schema changes.
 `SYNC_EFFECTS_ENABLED` decides which budgets move to format 10, which released apps can't open.
 A budget moves when an updated app first saves to it, and never moves back.
@@ -35,7 +42,7 @@ A budget moves when an updated app first saves to it, and never moves back.
 
 A device is in use when it was seen in the last 14 days, and updated when it sends
 `X-Sync-Resources: 1` (`updated` in `sync_installations_v2`, migration 0030). An app installed
-again on the same device replaces the identity it had. While an account
+again gets its own identity. An older installation with the same name still counts until removed or inactive. While an account
 waits, its released apps go on syncing among themselves, and an updated app receives their
 changes, keeps its own and says it waits for the other devices. Once one budget has moved the
 account never waits again, so an old app that turns up later is told to update. Nobody has to
@@ -50,6 +57,11 @@ unlock sync and accept again. A claim never supplies a content key.
 
 The [local Stage 6 harness](../docs/plans/2026-12-22-shared-budgets/stage-6.md) enables
 sharing and admissions with a 100% cohort only on its isolated loopback Worker.
+For local upgrade tests the default is `updated`. The tagged-client tests age only
+inactive legacy fixtures past the 14-day window and verify their return. The approval
+suite also covers a recent installation which must still block promotion. Set
+`SYNC_QA_PROMOTED=1` only for a separate rehearsal of unconditional activation on a
+local Worker. Leave it unset when testing the waiting rule.
 Production configuration stays unchanged.
 
 | Control | Effect |

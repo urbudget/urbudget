@@ -394,7 +394,10 @@ try {
     assert.equal(last.state, "waiting", JSON.stringify(last)); assert.match(last.message, /They sync once UrBudget is updated on your other devices/);
     assert.equal(last.budgets.find(b => b.id === id).state, "queued");
     // The other device's app is updated. It syncs, and then this one does: nothing else is needed.
-    older.fault.older = false; await wake(older); await wake(updated); await wake(older);
+    older.fault.older = false;
+    await wake(older);
+    assert.equal(older.fault.bootstrap.waitsForUpdates, false, "the first bootstrap must identify this updated installation");
+    await wake(updated); await wake(older);
     last = (await sync(updated)).last; assert.equal(last.state, "ok", JSON.stringify(last)); assert.equal(last.message ?? null, null);
     assert.deepEqual(await names(older), ["Waits for the other device"]);
     // Once moved, stays moved, whatever turns up later.

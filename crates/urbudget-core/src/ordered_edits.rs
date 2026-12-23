@@ -1370,6 +1370,25 @@ impl Store {
         Ok(known)
     }
 
+    /// Before rebasing on a different parent, verify the entire local
+    /// projection against its original parent. No accepted ids may be removed
+    /// until this succeeds. A legacy file without a queue uses import_pending.
+    pub fn pending_matches_saved(
+        &self,
+        binding: &crate::sync_storage::Binding,
+        saved: &Budget,
+        token: &str,
+    ) -> Result<bool> {
+        if !self.has_pending_edits()? { return Ok(true); }
+        let queue = read(&self.connection)?;
+        let mut writers = binding.writers.confirmed.clone();
+        let replay = actions::run(&binding.base, &queue, &mut writers, None, true, None)?;
+        if self.status()?.token != token || !self.matches_sync_binding(binding)? {
+            return Err("The local sync ancestry changed during download; retry sync.".into());
+        }
+        Ok(replay.budget == *saved)
+    }
+
     pub fn project_pending(
         &mut self,
         token: &str,

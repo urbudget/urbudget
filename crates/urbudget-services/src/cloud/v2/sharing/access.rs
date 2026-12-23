@@ -42,11 +42,7 @@ pub(in super::super) fn settle(db: &Database, library: &Library, account: &str, 
             }
         }
         if out || aside {
-            if db.store().is_ok_and(|s| s.id() == entry.id) {
-                library.lock().clear_current()?;
-                db.replace(None);
-                closed = true;
-            }
+            closed |= db.close_if_open(&mut library.lock(), &entry.id)?;
         }
         if aside && !out { withdrawn.push(remote.clone()); }
     }
