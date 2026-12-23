@@ -42,11 +42,16 @@ object Money {
     private val bidiMarks = Regex("[\u200E\u200F\u2066-\u2069]")
     fun configure(budget: JSONObject) {
         dateFormat = budget.optString("dateFormat", "iso")
+        settings = formatOf(budget)
+    }
+
+    /** Shared with widgets. An explicit empty group disables grouping. */
+    internal fun formatOf(budget: JSONObject, fallbackSymbol: String? = null): Format {
         val saved = budget.optJSONObject("numberFormat")
         val currency = budget.optString("currency", "SAR")
-        settings = Format(saved?.optString("decimal")?.takeIf { it in setOf(".", ",") } ?: ".",
-            saved?.optString("group")?.takeIf { it in setOf(",", ".", " ", "'", "") } ?: ",",
-            saved?.optString("symbol")?.takeIf { it in setOf("before", "after", "none") } ?: defaultSymbol(currency), currency)
+        return Format(saved?.optString("decimal")?.takeIf { it in setOf(".", ",") } ?: ".",
+            (saved?.opt("group") as? String)?.takeIf { it in setOf(",", ".", " ", "'", "") } ?: ",",
+            saved?.optString("symbol")?.takeIf { it in setOf("before", "after", "none") } ?: fallbackSymbol ?: defaultSymbol(currency), currency)
     }
 
     /**

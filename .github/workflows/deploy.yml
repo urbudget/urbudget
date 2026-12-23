@@ -1,7 +1,7 @@
 # Deploys the website and API (web/) to Cloudflare: tests, database migrations, then
 # `wrangler deploy`, then an IndexNow ping for the changed pages.
 # Started by hand (Actions > Deploy site > Run workflow) until the December 2026 release: main holds that
-# release's sync server and migrations 0022-0030, which go live as RELEASING.md describes. After it, put
+# release's sync server and migrations 0022-0033, which go live as RELEASING.md describes. After it, put
 # back the push trigger: push to main, paths "web/**", "!web/*.md", "!web/scripts/**".
 # It runs nothing else; app builds (release.yml) and
 # installer publishing (publish.yml) have their own triggers. Worker secrets stay as they are.

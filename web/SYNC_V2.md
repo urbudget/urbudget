@@ -397,14 +397,14 @@ trace. Check `fetchThrough` for a current gap. The command omits
 financial values, record identifiers, paths, keys, payloads and drafts.
 On device, `sync_edit_log` links original paths to their observed writers
 before and after each acknowledged save. The local trace records the
-accepted paths and skip reason per operation. A partially applied save
-keeps its original input for recovery. When a save or part of it was set
+accepted paths and skip reason per operation. It may contain a copy of the
+original input. All diagnostic entries age out after 256 edits, including
+rejected edits. Pending edits, recovery copies and notices have separate
+lifetimes. When a save or part of it was set
 aside, the device that made it also stores one sentence naming what it
 changed as a notice on the budget (`ordered_edits::acknowledged`), shown until
 the person dismisses it. An Undo of something changed since, and an entry or
-deletion another device already made, store none. Ordinary entries age out after
-256 receipts. Superseded actions retain their original input locally until
-the binding is cleared. Treat this database as sensitive budget data.
+deletion another device already made, store none. Treat this database as sensitive budget data.
 
 | Observation | What it means |
 | --- | --- |
@@ -588,9 +588,8 @@ both enter this same path.
 ## Ordered edit regression tests
 
 Run `node web/scripts/sync-v2-checks.mjs --structural --execution` after
-building the native QA client. Add `--live-off`, `--snapshot-live` or
-`--compat` for each remaining configuration. These switches vary notifications
-and the old actions flag independently. All current clients still write effects.
+building the native QA client. Add `--live-off` to disable notifications and
+fast saves for a repair-only run. The current writer uses effects.
 `PAUSE` exercises disabled effects enrollment. The matrix covers a disconnect
 before commit and a lost successful response.
 
@@ -607,17 +606,24 @@ node web/scripts/sync-v2-checks.mjs --actions
 node web/scripts/sync-v2-checks.mjs --actions --live-off
 node web/scripts/sync-v2-checks.mjs --atomic
 node web/scripts/sync-v2-checks.mjs --atomic --live-off
-node web/scripts/sync-v2-checks.mjs --atomic --compat
 sh docs/plans/2026-12-21-sync-architecture-audit/replay.sh
 node web/scripts/sync-v2-checks.mjs --ordered
 node web/scripts/sync-v2-checks.mjs --ordered --live-off
 node web/scripts/sync-v2-checks.mjs --only PAUSE,WIRE,FACTS-REBASE
 node web/scripts/sync-v2-checks.mjs --only LEGACY-NINE
-# X02 also needs the path to a released QA binary via --old.
-node web/scripts/sync-v2-checks.mjs --only X02
+# Set SYNC_QA_TAGGED to sync_qa built at 6353eee2 and SYNC_QA_RELEASED to
+# sync_qa at 58125b25. The Linux workflow builds both using their lockfiles.
+node web/scripts/sync-v2-checks.mjs --only X02,FIELD-UPGRADE --old "${SYNC_QA_TAGGED:?}"
+URBUDGET_OLD_QA="$SYNC_QA_TAGGED" node web/scripts/sync-v2-approval.mjs
+SYNC_QA_RECOVERY=1 SYNC_QA_CONTINUITY=1 node web/scripts/sync-v2-instances.mjs --sharing --live
 node web/scripts/sync-v2-instances.mjs --live
 node web/scripts/sync-v2-protocol.mjs
 ```
+
+For local preview comparisons, `SYNC_QA_PREVIOUS` must point to a sharing client
+from before the upload journal. The continuity upgrade uses a different client,
+`SYNC_QA_PRE_CONTINUITY`, which already reads journals but predates shared receipt
+validation. Leave both unset to run current-client checks without preview builds.
 
 ## Foreground change notifications
 

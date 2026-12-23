@@ -75,6 +75,13 @@ internal class RegisterIndex private constructor(private val entries: List<Entry
     }
 
     companion object {
+        /** The register and account badges count a transaction once per affected account. */
+        fun accountIds(transaction: JSONObject, splits: List<JSONObject> = transaction.records("splits")): Set<String> = buildSet {
+            add(transaction.indexText("accountId"))
+            transaction.indexText("transferAccountId").takeIf { !transaction.isNull("transferAccountId") && it.isNotBlank() }?.let(::add)
+            splits.forEach { part -> part.indexText("transferAccountId").takeIf { !part.isNull("transferAccountId") && it.isNotBlank() }?.let(::add) }
+        }
+
         /** The day the register reads the Needs-a-category set through: every date, later ones too. */
         const val NEEDS_ALL_DAYS = "9999-12-31"
 
@@ -94,11 +101,7 @@ internal class RegisterIndex private constructor(private val entries: List<Entry
                 if (index % 128 == 0) context.ensureActive()
                 val transaction = transactions?.optJSONObject(index) ?: continue
                 val splits = transaction.records("splits")
-                val accountIds = buildSet {
-                    add(transaction.indexText("accountId"))
-                    transaction.indexText("transferAccountId").takeIf { !transaction.isNull("transferAccountId") && it.isNotBlank() }?.let(::add)
-                    splits.forEach { part -> part.indexText("transferAccountId").takeIf { !part.isNull("transferAccountId") && it.isNotBlank() }?.let(::add) }
-                }
+                val accountIds = accountIds(transaction, splits)
                 val amount = transaction.optLong("amount")
                 val amounts = accountIds.associateWith { registerAmount(transaction, it) }
                 val memo = transaction.indexText("memo")

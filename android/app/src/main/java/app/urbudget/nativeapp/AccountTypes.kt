@@ -88,7 +88,9 @@ internal suspend fun accountBadges(budget: JSONObject, needs: Uncategorized.Coun
     for (i in 0 until transactions.length()) {
         if (i % 256 == 0) context.ensureActive()
         val t = transactions.optJSONObject(i) ?: continue
-        if (t.opt("approved") == false) approvals[t.str("accountId")] = (approvals[t.str("accountId")] ?: 0) + 1
+        if (t.opt("approved") == false) for (id in RegisterIndex.accountIds(t)) {
+            approvals[id] = (approvals[id] ?: 0) + 1
+        }
     }
     return AccountBadges(approvals, needs?.byAccount.orEmpty())
 }

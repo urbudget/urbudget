@@ -524,7 +524,7 @@ fn snapshot_from(b: &Budget, today: &str, options: Options, walk: Walk) -> Resul
         let runs_out = (!payment.contains(c.id.as_str()))
             .then(|| running_out(day, days_in_month, available, spent_month, bought))
             .flatten();
-        let hidden = c.hidden();
+        let hidden = !c.eligible_for_attention();
         // This month's target: the base, or a change from a later month (target_changes.rs).
         let saving = crate::targets::for_month(c, &month).extra.get("goal").and_then(|g| g.get("goal_type"))
             .and_then(Value::as_str).is_some_and(|kind| kind == "TB" || kind == "TBD");
@@ -1656,6 +1656,19 @@ mod tests {
         // Too early in the month to say.
         let early = snapshot(&budget(base()), "2026-12-04").unwrap();
         assert!(early.categories.iter().all(|c| c.runs_out.is_none()));
+    }
+
+    #[test]
+    fn a_placeholder_keeps_its_spending_without_an_overspending_prompt() {
+        let mut value = base();
+        value["categories"].as_array_mut().unwrap().push(json!({
+            "id":"holding","name":"Uncategorized","group":"Other","target":0
+        }));
+        value["transactions"].as_array_mut().unwrap().push(tx("held","2026-12-10","checking","Cafe",-500,Some("holding")));
+        let s = snapshot(&budget(value), "2026-12-17").unwrap();
+        assert_eq!(category(&s, "holding").available, -500);
+        assert!(category(&s, "holding").hidden);
+        assert!(s.nudges.iter().all(|n| n.category_id.as_deref() != Some("holding")));
     }
 
     #[test]

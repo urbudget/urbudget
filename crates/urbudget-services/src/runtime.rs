@@ -340,20 +340,20 @@ mod tests {
     }
 
     #[test]
-    fn a_later_edit_clears_redo_and_a_proposals_undo() {
+    fn a_later_edit_clears_redo_and_its_proposal() {
         let folder = tempfile::tempdir().unwrap();
         let (runtime, _, token) = imported_budget(folder.path());
         let first = runtime.call("edit_budget", rename_edit("First", &json!(token))).unwrap();
         let undone = history_step(&runtime, "undo_budget", &first["token"]);
         assert_eq!(undone["redoAvailable"], true);
-        runtime.history.lock().unwrap().values_mut().for_each(|h| h.proposal = Some(("thread".into(), "proposal".into())));
+        runtime.history.lock().unwrap().values_mut().for_each(|h| h.redo.last_mut().unwrap().proposal = Some(("thread".into(), "proposal".into())));
         // Nothing changes: redo and the proposal's undo both stay.
         let same = runtime.call("edit_budget", rename_edit(undone["budget"]["name"].as_str().unwrap(), &undone["token"])).unwrap();
         assert_eq!(same["redoAvailable"], true);
-        assert!(runtime.history.lock().unwrap().values().all(|h| h.proposal.is_some()));
+        assert!(runtime.history.lock().unwrap().values().all(|h| h.redo.last().unwrap().proposal.is_some()));
         let second = runtime.call("edit_budget", rename_edit("Second", &undone["token"])).unwrap();
         assert_eq!(second["redoAvailable"], false);
-        assert!(runtime.history.lock().unwrap().values().all(|h| h.proposal.is_none()));
+        assert!(runtime.history.lock().unwrap().values().all(|h| h.redo.is_empty() && h.latest_proposal().is_none()));
     }
 
     /// Request 35, the owner's decision of 19 December 2026: a budget the app makes from nothing is
@@ -447,7 +447,7 @@ mod tests {
         let refused = "The budget changed after this proposal. Use the budget's undo history to review later changes.";
         let undo = |token: &Value| runtime.call("assistant_undo_commit", json!({"threadId":"thread","proposalId":"proposal","expectedToken":token})).unwrap_err();
         let first = runtime.call("edit_budget", status_edit("tx", "uncleared", &token)).unwrap();
-        runtime.history.lock().unwrap().values_mut().for_each(|h| h.proposal = Some(("thread".into(), "proposal".into())));
+        runtime.history.lock().unwrap().values_mut().for_each(|h| h.undo.last_mut().unwrap().proposal = Some(("thread".into(), "proposal".into())));
         // The proposal's undo is allowed through to the assistant, which doesn't know this one.
         assert_ne!(undo(&first["token"]), refused);
         // Nothing changed, so its undo stays.
@@ -1953,11 +1953,15 @@ impl Runtime {
     /// with one Undo and an edit's reply, or `{review}` when it needs the person's approval. A
     /// change with nothing in it commits nothing (`Histories::unchanged`).
     fn save_change(&self, p: &Value, token: &str, steps: Value) -> Result<Value, String> {
+        self.save_change_with_card(p, token, steps, None)
+    }
+
+    fn save_change_with_card(&self, p: &Value, token: &str, steps: Value, card: Option<(String, String)>) -> Result<Value, String> {
         let request = crate::edit_history::request(p, token, steps);
         if request["steps"].as_array().is_some_and(|steps| steps.iter().all(|s| s.get("patch").is_some_and(|patch| patch == &json!({})))) {
             return self.history.unchanged(&self.db, &request);
         }
-        self.history.edit(&self.db, &request)
+        self.history.commit_edit(&self.db, &request, false, card)
     }
 
     /// A service's change as a patch step: nothing when the patch is empty.
@@ -2160,7 +2164,7 @@ impl Runtime {
                 drop(store);
                 let thread = text("id")?;
                 let histories = self.history.lock().unwrap_or_else(|e| e.into_inner());
-                if let Some((_, proposal)) = histories.get(&id).filter(|h| h.token == token && !h.undo.is_empty()).and_then(|h| h.proposal.as_ref()).filter(|(of, _)| of == &thread) {
+                if let Some((_, proposal)) = histories.get(&id).filter(|h| h.token == token).and_then(|h| h.latest_proposal()).filter(|(of, _)| of == &thread) {
                     view["undoable"] = json!(proposal);
                 }
                 Ok(view)
@@ -2188,20 +2192,13 @@ impl Runtime {
                     Some(funding) => funding["steps"].clone(),
                     None => json!([{"patch": result["patch"]}]),
                 };
-                let mut reply = self.save_change(&p, &token, steps)?;
+                let card = (text("threadId")?, text("proposalId")?);
+                let mut reply = self.save_change_with_card(&p, &token, steps, Some(card.clone()))?;
                 if reply.get("review").is_some() {
                     reply["proposal"] = result["proposal"].clone();
                     return Ok(reply);
                 }
-                let card = (text("threadId")?, text("proposalId")?);
-                reply["proposal"] = assistant::assistant_mark(&self.db, &self.assistant, card.0.clone(), card.1.clone(), assistant::proposals::Status::Applied, None)?;
-                if reply["token"].as_str() != Some(&token) {
-                    let id = self.db.store()?.id().to_owned();
-                    let saved = reply["token"].as_str().unwrap_or_default();
-                    if let Some(history) = self.history.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&id).filter(|h| h.token == saved) {
-                        history.proposal = Some(card);
-                    }
-                }
+                reply["proposal"] = assistant::assistant_mark(&self.db, &self.assistant, card.0, card.1, assistant::proposals::Status::Applied, None)?;
                 Ok(reply)
             }
             // The budget's Undo of a card's change, while it's still the latest: the Undo's reply,
@@ -2212,7 +2209,7 @@ impl Runtime {
                 let expected = text("expectedToken")?;
                 let id = self.db.store()?.id().to_owned();
                 let permitted = self.history.lock().unwrap_or_else(|e| e.into_inner()).get(&id).is_some_and(|history| {
-                    history.token == expected && !history.undo.is_empty() && history.proposal.as_ref() == Some(&(thread.clone(), proposal.clone()))
+                    history.token == expected && history.latest_proposal() == Some(&(thread.clone(), proposal.clone()))
                 });
                 if !permitted { return Err(t!("The budget changed after this proposal. Use the budget's undo history to review later changes.")); }
                 assistant::verify_undo_proposal(&self.db, &self.assistant, &thread, &proposal)?;

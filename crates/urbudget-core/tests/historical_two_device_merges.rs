@@ -4,31 +4,19 @@
 mod common;
 
 use common::january::*;
+#[path = "common/historical_approval.rs"]
+mod historical_approval;
+
 use serde_json::json;
 use urbudget_core::{
     domain::{self, Budget},
-    engine, quick_assign,
+    engine,
     sync_merge::merge,
     sync_merge::{merge_reviewed, ReviewedChoice},
-    workflows,
 };
 
-fn approve_from_preview(b: &Budget, month: &str, c: &str) -> Budget {
-    let ids = vec![c.to_string()];
-    let q = quick_assign::underfunded_preview(b, month, &ids, true, None).unwrap();
-    assert!(q.future_shortfalls.is_empty());
-    assert!(q.unassigned_after >= 0);
-    let mut action = json!({"type":"autoAssign","mode":"underfunded","month":month,"categories":ids,"limitToAvailable":true,
- "expectedChanges":q.changes,"expectedUnassignedAfter":q.unassigned_after,"expectedAsOfMonth":q.as_of_month,
- "expectedFunding":{"capacity":q.capacity,"futureReadyToAssign":q.future_ready_to_assign,"futureShortfalls":q.future_shortfalls}});
-    if let Some(day) = q.as_of_date {
-        action["expectedAsOfDate"] = json!(day);
-    }
-    let mut v = workflows::apply(b.clone(), &action).unwrap();
-    v.extra
-        .insert("calculationAsOfMonth".into(), json!(q.as_of_month));
-    v
-}
+use historical_approval::underfunded as approve_from_preview;
+
 /// A combined shortfall is kept with a note, as a local edit that overspends is: both devices'
 /// changes survive, field by field.
 fn check_kept(b: &Budget, a: &Budget, z: &Budget) {

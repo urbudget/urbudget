@@ -1,0 +1,68 @@
+# Before testing shared budgets
+
+This checklist follows [Stage 6.9](stage-6.9.md). The [sync protocol](../../../web/SYNC_V2.md)
+describes the current server, file and recovery behavior. Keep file conversion disabled
+and use synthetic accounts on the local Worker. Sharing stays closed outside those fixtures.
+
+## Start with upgrades
+
+| Run | What must survive |
+| --- | --- |
+| Install a tagged app, edit offline, then update in place | The edit, the local budget identity and private history. Check a second budget during the rollout wait. Repeat with the December effects client. |
+| Reinstall one client while another stays signed in | Remove the obsolete installation from the surviving device. The remaining clients must upgrade without waiting 14 days. |
+| Kill the process during save, after server commit and before the receipt is saved | Reopen twice. Check that each accepted edit appears once, queued work remains and the next edit can sync. |
+| Disconnect an editor, edit, then remove access | Exercise locked and unlocked devices. Recover pending work as a device-only copy. Confirm the original stops receiving updates. |
+| Interrupt recovery while copying, then reset sync | A restart must leave either a usable copy or the source available for another attempt. Confirm the copy stays local. |
+| Disable sockets, resume, then restore live delivery | Compare both registers, balances, account badges and outstanding edits. Check a second account and app backgrounding. |
+
+Use a fresh copy of each starting profile. Record the source and destination builds, OS,
+device, test account role and observed totals. Run on Windows, Linux, macOS, iPhone, iPad
+and Android. Include a large ledger, low free storage and an interrupted network.
+For the mobile checks use disposable simulators or emulators before real devices.
+The [Android runner](../../../android/README.md) verifies counts with `--check-counts`.
+The optional `DeliveredSmsUiTest` needs a seeded emulator inbox.
+
+## Regression checks for the December 23 cleanup
+
+* On desktop remove a one-month income change from either month in the pair.
+  Check target changes and same-day transaction ordering with two system languages.
+* Compare an unapproved transfer and a split transfer against both phone registers.
+  Apply two assistant cards with a manual edit between them, then undo and redo all three.
+* Compare widgets, Attention and assistant counts for hidden and Uncategorized categories
+  and a future-dated import. Check opening balances and monthly targets with zero frequency.
+* Check a budget without a grouping preference and one with grouping explicitly disabled.
+  On iPhone, compare KWD brokerage cash with the report and type Arabic and comma-decimal loan rates.
+* Apply Quick Assign after a preview, then repeat after changing the available amount.
+  The stale preview must be refused. New history rows retain the result and operation ID
+  without a copy of the preview. Existing rows keep their original IDs and content.
+
+## Compatibility decisions
+
+Keep the ordered migration chain through 0033 and budget schemas 3 and 4. Rehearse
+both clean installation and incremental migration before release. The tagged snapshot
+client and the December client are different upgrade sources. The
+[workflow](../../../.github/workflows/sync-v2.yml) pins both revisions. See
+[local commands](../../../web/SYNC_V2.md#ordered-edit-regression-tests) for replay.
+
+The SQLite file protocol can still be 5. The ordered journal requires writer 14.
+Opening a database with pending edits and no current journal fence stops without rewriting
+the queue. Keep unsupported experimental files intact. Diagnostic entries are capped at
+256 per budget. The limit does not apply to pending edits or recovery copies.
+
+Keep the desktop backup preference import, protocol 1 migration, the historical merger
+fixtures and the comparison tools during testing. Retire test suites only after matching
+their unique cases to tests of the shipping implementation.
+
+## Local checks on December 23
+
+| Scope | Result |
+| --- | --- |
+| Rust workspace on macOS | 2,310 passed, 10 ignored |
+| Local Worker | Type checking and 561 tests passed |
+| Loopback sync | 40 sharing and recovery scenarios, 2 upgrade checks, 13 approval checks, 21 execution cases, 16 atomic cases, 29 action cases and 14 ordered cases passed |
+| Desktop | Type checking and 37 targeted tests passed. A report test timed out once while other builds ran. The focused run passed with one worker. |
+| Android | 931 unit tests passed. Debug and instrumentation APKs built for arm64. Seven runner tests passed and 121 strict tests were counted. |
+| iPhone simulator | Four focused tests passed for cash, holdings, transfers and loan rates |
+
+These checks used local services and development builds. Hosted workflows, signed upgrades,
+Android instrumentation, physical devices and full cross-platform qualification remain open.

@@ -2,6 +2,8 @@
 
 Architecture review and implementation plan · 22 December 2026 · UrBudget working tree based on `fd2641fd`, including the uncommitted Stage 1 changes
 
+[Testing checklist](testing.md) covers the upgrade and crash scenarios, current local results and outstanding device runs.
+
 [Stage 6.9](stage-6.9.md) covers encrypted checkpoint recovery, device-only copies across reset, the supported formats and the remaining release checks. File conversion stays disabled.
 
 [Current implementation and qualification](installed-sync.md) covers editor recovery, upgrades with queued edits, device removal and background refresh. The format 6 experiment described in the earlier stage notes has been removed. File conversion and public sharing remain disabled.

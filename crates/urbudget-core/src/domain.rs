@@ -937,6 +937,11 @@ impl Category {
     pub fn hidden(&self) -> bool {
         self.extra.get("hidden").and_then(Value::as_bool).unwrap_or(false)
     }
+    /// Rows eligible for overspending and funding reminders. A placeholder
+    /// has a separate needs-category reminder and still counts in balances.
+    pub fn eligible_for_attention(&self) -> bool {
+        !self.hidden() && !self.placeholder()
+    }
     /// A placeholder, not a category: spending in it still needs one (`PLACEHOLDER_ID`, or one of
     /// `PLACEHOLDER_NAMES`).
     pub fn placeholder(&self) -> bool {
@@ -944,6 +949,9 @@ impl Category {
     }
 }
 impl Transaction {
+    pub fn awaiting_approval_by(&self, day: &str) -> bool {
+        self.date.as_str() <= day && self.extra.get("approved") == Some(&Value::Bool(false))
+    }
     /// When the transaction was added (`"createdAt"`, ISO-8601 UTC with milliseconds), which
     /// orders transactions on the same date. Ones from before the app kept it, and YNAB's, have
     /// none.

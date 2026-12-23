@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { requestChanges } from "../src/request-rules.mjs";
 import { app } from "../src/index";
 import { testEnv, type TestEnv } from "./fakes";
 
@@ -165,4 +166,10 @@ describe("requests", () => {
     expect((await send("POST", "", { title: "Anyone" })).status).toBe(403);
     expect(env.DB.sqlite.prepare("SELECT COUNT(*) AS n FROM requests").get()).toEqual({ n: 0 });
   });
+});
+
+it("shares the no-op rule between the admin page and CLI, including shipped versions", () => {
+  const current = { status: "shipped", shippedIn: "2.1" };
+  expect(requestChanges(current, current)).toEqual([]);
+  expect(requestChanges({ ...current, title: "Updated" }, current)).toEqual([["title", "Updated"]]);
 });

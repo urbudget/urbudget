@@ -35,6 +35,7 @@ enum Write {
     },
 }
 type Fields = BTreeMap<String, Write>;
+
 type Records = BTreeMap<String, Fields>;
 
 fn rows(key: &str, list: &[Value]) -> Option<(Vec<String>, Map<String, Value>)> {
@@ -169,36 +170,6 @@ fn apply(row: &mut Map<String, Value>, fields: &Fields) -> Result<()> {
     Ok(())
 }
 
-fn expand<T: Keyed + Serialize + serde::de::DeserializeOwned>(
-    old: &Option<Collection<T>>,
-    new: &mut Option<Collection<T>>,
-    edits: &Records,
-) -> Result<()> {
-    if let (Some(old), Some(new)) = (old, new) {
-        for row in &old.upsert {
-            if let Some(fields) = edits.get(row.key()) {
-                let mut value = serde_json::to_value(row).map_err(error)?;
-                apply(value.as_object_mut().unwrap(), fields)?;
-                new.upsert
-                    .push(serde_json::from_value(value).map_err(error)?);
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Prior values are guards and context for dependent operations. They
-/// never travel with the published instructions.
-#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
-pub(crate) struct Batch {
-    pub(crate) seen: Patch,
-    pub(crate) changes: Patch,
-    accounts: Records,
-    categories: Records,
-    postings: Records,
-    extras: Fields,
-}
-
 fn strip(p: &mut Patch) {
     if let Some(extra) = &mut p.extras {
         for key in HEAVY_EXTRAS {
@@ -208,34 +179,6 @@ fn strip(p: &mut Patch) {
         if extra.set.is_empty() && extra.delete.is_empty() {
             p.extras = None
         }
-    }
-}
-
-impl Batch {
-    // Materialize only the original decisions, for financial constraints
-    // (loan references, linked movements, deletion and historical evidence).
-    pub(crate) fn forward(&self) -> Result<Patch> {
-        let mut patch = self.changes.clone();
-        expand(&self.seen.accounts, &mut patch.accounts, &self.accounts)?;
-        expand(
-            &self.seen.categories,
-            &mut patch.categories,
-            &self.categories,
-        )?;
-        expand(
-            &self.seen.transactions,
-            &mut patch.transactions,
-            &self.postings,
-        )?;
-        if let (Some(old), Some(new)) = (&self.seen.extras, &mut patch.extras) {
-            for key in self.extras.keys() {
-                if let Some(value) = old.set.get(key) {
-                    new.set.insert(key.clone(), value.clone());
-                }
-            }
-            apply(&mut new.set, &self.extras)?;
-        }
-        Ok(patch)
     }
 }
 
@@ -812,45 +755,8 @@ impl Entry {
             Origin::User,
         )
     }
-    fn new(batch: Batch) -> Result<Self> {
-        let action = Action::upgrade(&batch.seen, batch.forward()?)?;
-        Ok(Self {
-            action,
-            outcome: None,
-            inverse: batch.seen,
-            groups: vec![],
-            edits_transactions: false,
-            deleted_transactions: vec![],
-            created_transactions: vec![],
-            history: None,
-        })
-    }
 }
-// v6 had no action ID. Assign once, inside the schema transaction, so
-// preparing a request, a restart and its eventual receipt see the same ID.
-pub(crate) fn migrate_journal(c: &Connection) -> Result<()> {
-    let mut q=c.prepare("SELECT revision,body FROM sync_authored WHERE json_type(CAST(body AS TEXT),'$.seen') IS NOT NULL").map_err(error)?;
-    let rows = q
-        .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Vec<u8>>(1)?)))
-        .map_err(error)?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(error)?;
-    if !rows.is_empty() {
-        crate::sync_storage::ensure_action_writer(c)?;
-    }
-    for (revision, data) in rows {
-        let mut entry = Entry::new(serde_json::from_slice(&data).map_err(error)?)?;
-        entry.deleted_transactions = entry.action.deleted_transactions();
-        entry.created_transactions = entry.action.insertions();
-        entry.edits_transactions = entry.action.edits_transactions();
-        c.execute(
-            "UPDATE sync_authored SET body=?1 WHERE revision=?2",
-            params![serde_json::to_vec(&entry).map_err(error)?, revision],
-        )
-        .map_err(error)?;
-    }
-    Ok(())
-}
+
 fn read_entry(data: &[u8]) -> Result<Entry> {
     let entry: Entry = serde_json::from_slice(data).map_err(error)?;
     if entry.action.version != actions::CURRENT {
@@ -1161,7 +1067,9 @@ pub(crate) fn acknowledged(
                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
                 params![action.action_id,revision,version,ordinal as i64,outcome,details.count as i64,recovery,serde_json::to_vec(&details.trace).map_err(error)?]).map_err(error)?;
         }
-        c.execute("DELETE FROM sync_edit_log WHERE recovery IS NULL AND rowid NOT IN (SELECT rowid FROM sync_edit_log ORDER BY rowid DESC LIMIT 256)",[]).map_err(error)?;
+        // Bound diagnostics, including copies of rejected actions. Notices, undo
+        // history and the unacknowledged journal have their own lifetimes.
+        c.execute("DELETE FROM sync_edit_log WHERE rowid <= (SELECT rowid FROM sync_edit_log ORDER BY rowid DESC LIMIT 1 OFFSET 256)", []).map_err(error)?;
         // Only this device ran these saves from its own journal, and a receipt settles once: the
         // person who made the change is told, one time.
         crate::sync_storage::write_notices(c, binding, &lost)?;

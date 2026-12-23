@@ -724,6 +724,24 @@ fn a_failed_page_cannot_advance_ownership_or_hide_a_replacement_error() {
 }
 
 #[test]
+fn diagnostic_limit_also_covers_rejected_actions() {
+    let (dir, mut s, b) = fixture();
+    commit(&mut s, json!([form(json!({"id":"t","memo":"one"}))]));
+    let (_, mut receipt) = prepare_page(&mut s, &b, false);
+    receipt["outcome"] = json!("accepted");
+    receipt["budget"] = json!({"version":"2"});
+    let db = rusqlite::Connection::open(dir.path().join("budget.db")).unwrap();
+    urbudget_core::test_support::register_current_writer(&db).unwrap();
+    db.execute_batch("WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<300)
+        INSERT INTO sync_edit_log(edit_id,revision,version,ordinal,outcome,path_count,recovery)
+        SELECT 'old-'||i,0,'1',i,'rejected',0,x'00' FROM seq").unwrap();
+    s.acknowledge_upload("page-1", "immutable", Some("2"), &receipt).unwrap();
+    let counts: (i64,i64) = db.query_row("SELECT count(*), count(recovery) FROM sync_edit_log",
+        [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    assert_eq!(counts, (256, 255));
+}
+
+#[test]
 fn delivery_restarts_and_rejects_contradictory_receipts() {
     let (dir, mut s, b) = fixture();
     commit(&mut s, json!([form(json!({"id":"t","memo":"one"}))]));

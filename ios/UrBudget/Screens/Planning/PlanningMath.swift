@@ -61,22 +61,29 @@ enum LoanMath {
         return (milli < 0 ? "-" : "") + String(whole) + (fraction.isEmpty ? "" : decimal + fraction)
     }
 
+    // Both loan fields accept the budget decimal mark, an Arabic decimal
+    // mark and a plain point. Grouping is ambiguous for percentages.
+    private static func rateInput(_ text: String, decimal: String) -> String {
+        var typed = Money.normalizedDigits(text).trimmingCharacters(in: .whitespaces)
+        if typed.hasSuffix("%") || typed.hasSuffix("٪") { typed.removeLast() }
+        return typed.trimmingCharacters(in: .whitespaces)
+            .replacingOccurrences(of: "٫", with: ".")
+            .replacingOccurrences(of: decimal, with: ".")
+    }
+
     /// A typed annual rate ("5.25") in basis points: two decimals at most, from 0 to 1,000%.
-    static func parseRate(_ text: String) throws -> Int64 {
-        var typed = text.trimmingCharacters(in: .whitespaces)
-        if typed.hasSuffix("%") { typed = String(typed.dropLast()).trimmingCharacters(in: .whitespaces) }
+    static func parseRate(_ text: String, decimal: String = Money.decimalMark()) throws -> Int64 {
+        let typed = rateInput(text, decimal: decimal)
         if typed.isEmpty { return 0 }
-        guard let value = try? Money.parse(typed) else { throw AppError(String(localized: "Enter the interest rate as a percentage, like 5.25.")) }
+        guard let value = try? Money.parse(typed, style: Money.Format(decimal: ".", group: "", symbol: "none")) else { throw AppError(String(localized: "Enter the interest rate as a percentage, like 5.25.")) }
         guard (0...100_000).contains(value) else { throw AppError(String(localized: "The interest rate must be from 0 to 1,000%.")) }
         return value
     }
 
     /// A dated rate change as typed ("5.125", or "5,125" with a comma decimal mark) in thousandths of
     /// a percent: up to three decimals, from 0 to 1,000% (Planning.tsx's parseRateChange).
-    static func parseRateChange(_ text: String, decimal: String = ".") throws -> Int64 {
-        var typed = text.trimmingCharacters(in: .whitespaces)
-        if typed.hasSuffix("%") { typed = String(typed.dropLast()).trimmingCharacters(in: .whitespaces) }
-        if decimal == "," { typed = typed.replacingOccurrences(of: ",", with: ".") }
+    static func parseRateChange(_ text: String, decimal: String = Money.decimalMark()) throws -> Int64 {
+        let typed = rateInput(text, decimal: decimal)
         guard typed.range(of: #"^[0-9]+(\.[0-9]{1,3})?$"#, options: .regularExpression) != nil else {
             throw AppError(String(localized: "Enter a rate with up to three decimals."))
         }

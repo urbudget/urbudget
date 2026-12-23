@@ -30,7 +30,7 @@ export function askFields(body: Body): {
   askedAt: string;
 };
 export function newRequest(body: Body): { title: string; kind: Kind; status: Status; details: string; platforms: string };
-export function requestChanges(body: Body): [column: string, value: string][];
+export function requestChanges(body: Body, current: object): [column: string, value: string][];
 export function changeDetail(id: number, changes: [string, string][]): string;
 export function listQuery(query: { view?: string; kind?: string; q?: string }): {
   view: View;

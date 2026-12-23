@@ -1843,6 +1843,7 @@ final class ReportsTests: XCTestCase {
         XCTAssertEqual(HoldingsPage.ownText("61476.00", code: "USD"), "61,476.00 USD")
         // The engine writes each currency's usual decimals, and they are kept as written.
         XCTAssertEqual(HoldingsPage.ownText("-1234567.50", code: "EUR"), "-1,234,567.50 EUR")
+        XCTAssertEqual(Investments.cashLine(["amount": "1.255", "currency": "KWD"]), "1.255 KWD")
         XCTAssertEqual(HoldingsPage.ownText("1.250", code: "KWD"), "1.250 KWD")
         XCTAssertEqual(HoldingsPage.ownText("150000", code: "JPY"), "150,000 JPY")
         // A symbol shows where it adds to the title and is short enough to read, as on the Holdings page.

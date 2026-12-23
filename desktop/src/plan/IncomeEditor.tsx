@@ -19,17 +19,22 @@ export function incomeIn(b: Budget, month: string): number | null {
   return value;
 }
 
-/**
- * The months whose changes go with the one starting in `month`: it, and the change after it when
- * that puts back what was expected before (a change for some months only), so one Remove takes both.
- */
+/** Walk entries in order so selecting either end of a temporary change removes the same pair. */
 export function incomeChangesWith(b: Budget, month: string): string[] {
   const list = sorted(b);
-  const i = list.findIndex((c) => c.from === month);
-  if (i < 0) return [];
-  const next = list[i + 1];
-  const before = incomeIn({ ...b, expectedIncomeChanges: list.slice(0, i) }, shiftMonth(month, -1));
-  return next && before !== null && next.amount === before && next.amount !== list[i].amount ? [month, next.from] : [month];
+  let before = b.expectedIncome ?? null;
+  for (let i = 0; i < list.length; i++) {
+    const current = list[i];
+    const next = list[i + 1];
+    if (next && before !== null && next.amount === before && current.amount !== before) {
+      if (month === current.from || month === next.from) return [current.from, next.from];
+      i++;
+    } else {
+      if (month === current.from) return [current.from];
+      before = current.amount;
+    }
+  }
+  return [];
 }
 
 /** The actions that expect `amount` in `month` only, or from it on; the current month's is the budget's figure. */

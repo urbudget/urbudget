@@ -103,7 +103,7 @@ export function newRequest(body) {
 }
 
 /** The columns a change sets, from any of title, kind, details, platforms, status and shippedIn. */
-export function requestChanges(body) {
+export function requestChanges(body, current) {
   const changes = [];
   const title = text(body, "title", "title", 200);
   if (title !== undefined) {
@@ -121,7 +121,8 @@ export function requestChanges(body) {
   const shippedIn = text(body, "shippedIn", "release", 200);
   if (shippedIn !== undefined) changes.push(["shipped_in", shippedIn]);
   if (!changes.length) throw new RuleError("nothing_to_change", "Nothing to change.");
-  return changes;
+  return changes.filter(([column, value]) =>
+    current[column === "shipped_in" ? "shippedIn" : column] !== value);
 }
 
 /** What the admin log says of a change: which fields, and the status, which says nothing about anyone. */

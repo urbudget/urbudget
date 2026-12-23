@@ -23,8 +23,7 @@ Two kinds of session:
 | `GET /releases/update/:target/:arch/:current` | | The app's updater (tauri-plugin-updater, dynamic format). `target` is `windows`, `darwin` or `linux`, `arch` is `x86_64`, `aarch64`…, `current` is the running version. Linux copies add `?bundle=appimage` or `?bundle=deb` and are offered a package of that kind only. `{ version, notes, pub_date, url, signature }` when a newer signed package exists for that system, 204 otherwise, 400 for a malformed version |
 | `GET /download/windows`, `GET /download/macos`, `GET /download/linux`, `GET /download/linux-deb` (no `/api/v1`), optional `?ref=<tag>` | | 302 to the newest installer, counted per day, version and source (the tag, else the page or site the link was on), or to `/download/?unavailable=<platform>`. Both Linux installers count as `linux` |
 | `GET /download/store` (no `/api/v1`), optional `?ref=<tag>` | | 302 to UrBudget in the Microsoft Store, the main Windows button. Counted like the installers, as a Windows download with the version `Microsoft Store` |
-| `POST /usage` | `{ platform: "windows" \| "macos" \| "linux", channel: "direct" \| "store", version, first?, day?, week?, month?, cohort? }` | 204. The desktop app's anonymous count of copies in use (`src/usage.ts`, migration 0011): at most once a day, what's new since the copy was last counted. `cohort` (the Monday of the week the copy was first opened) only counts with `week`. Only from `User-Agent: UrBudget/…`; 400 `invalid_usage` for anything else malformed, 429 past 20 a day from one address (hashed with the day) |
-| `POST /billing/webhook` | Polar event (Standard Webhooks) | `{ ok: true }`; signature checked. Handles `subscription.*` for the Sync product; anything else (orders included) is acknowledged and ignored |
+| `POST /usage` | `{ platform, channel, version, first?, day?, week?, month?, cohort? }` | 204. Anonymous usage counts. Desktop accepts `direct` or `store`, Android `play` or `preview`, and iOS `appstore` or `testflight`. Only `UrBudget/…` user agents count. The server returns 400 for invalid reports and 429 above the daily per-address limits of 20 for desktop or 200 for phones. See [usage.ts](src/usage.ts) for flags and weekly cohorts. |
 
 ## Accounts (email codes, no passwords)
 
@@ -115,10 +114,16 @@ the site's own origin (403 `bad_origin`). Each change is written to the admin lo
 Older days also count license activations (`activation`) and license checkouts (`checkout` with
 detail `license`) from before UrBudget became free; nothing counts them now.
 
-## Sync (desktop, needs an active subscription; otherwise 402 `subscription_required`)
+## Sync
 
-Budgets are encrypted on the device (XChaCha20-Poly1305, key from the sync passphrase with
-Argon2id). The server stores opaque bytes and a revision counter per budget.
+Current apps use [Sync v2](SYNC_V2.md) under `/api/v2/sync`. That document covers
+device registration, key recovery, encrypted edits, checkpoints and sharing.
+
+### Protocol 1
+
+These routes under `/api/v1` serve older clients and accounts awaiting migration.
+Devices encrypt snapshots before upload. The service stores ciphertext and revision
+metadata. Subscription checks can return 402 `subscription_required`.
 
 | Method & path | Body | Response |
 | --- | --- | --- |

@@ -90,6 +90,10 @@ final class LoanMathTests: XCTestCase {
         for bad in ["1000.001", "abc", "5.1234", "-1", "", "99999999999999999999"] {
             XCTAssertThrowsError(try LoanMath.parseRateChange(bad), bad)
         }
+        XCTAssertEqual(try LoanMath.parseRate("٥٫٢٥٪"), 525)
+        XCTAssertEqual(try LoanMath.parseRate("5,25", decimal: ","), 525)
+        XCTAssertEqual(try LoanMath.parseRateChange("٥٫١٢٥٪"), 5125)
+        XCTAssertEqual(try LoanMath.parseRateChange("٥,١٢٥", decimal: ","), 5125)
         XCTAssertEqual(try LoanMath.parseRate("5.25"), 525)
         XCTAssertEqual(try LoanMath.parseRate("6 %"), 600)
         XCTAssertEqual(try LoanMath.parseRate(""), 0)

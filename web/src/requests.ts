@@ -133,9 +133,7 @@ requests.patch("/:id", async (c) => {
   const current = await find(c.env.DB, id);
   const body = await jsonBody(c.req.raw);
   // The admin page sends every field; only what differs is changed, and logged.
-  const changes = check(() => requestChanges(body)).filter(
-    ([column, value]) => current[column === "shipped_in" ? "shippedIn" : column] !== value,
-  );
+  const changes = check(() => requestChanges(body, current));
   if (!changes.length) return c.json({ request: current });
   const set = changes.map(([column], i) => `${column} = ?${i + 3}`).join(", ");
   await c.env.DB.batch([

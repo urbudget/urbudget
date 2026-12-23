@@ -89,13 +89,14 @@ impl<'a> Goal<'a> {
     pub(crate) fn kind(self) -> &'a str { self.0["goal_type"].as_str().unwrap_or("MF") }
     pub(crate) fn cadence(self) -> u64 { self.0["goal_cadence"].as_u64().unwrap_or(1) }
     pub(crate) fn frequency(self) -> u32 { self.0["goal_cadence_frequency"].as_u64().unwrap_or(1).clamp(1, 100) as u32 }
+    pub(crate) fn monthly(self) -> bool { self.cadence() == 1 && self.frequency() == 1 }
     pub(crate) fn due(self) -> Option<&'a str> {
         self.0["goal_target_date"].as_str().or_else(|| self.0["goal_target_month"].as_str())
     }
     fn created(self) -> Option<NaiveDate> { self.0["goal_creation_month"].as_str().and_then(month_date) }
     /// Snoozed for `month` ("YYYY-MM"): only the snooze's month counts, whatever form it has.
     fn snoozed(self, month: &str) -> bool { self.0["goal_snoozed_at"].as_str().is_some_and(|d| d.starts_with(month)) }
-    fn refill(self) -> bool { self.0["goal_needs_whole_amount"].as_bool() == Some(false) }
+    pub(crate) fn refill(self) -> bool { self.0["goal_needs_whole_amount"].as_bool() == Some(false) }
 }
 
 /// Whether `c`'s target (the month's version) is snoozed for `month`: the one place the engine

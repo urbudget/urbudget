@@ -38,7 +38,7 @@ async function command(args) {
   if (code) throw new Error(`Local Wrangler command failed (${code}): ${output}`);
   return output;
 }
-export async function startLocal({ sharing=false, port = 8788, stamp = Date.now().toString(), repairMode, slow = false, compat = false, historical = false, legacyFixtures = historical } = {}) {
+export async function startLocal({ sharing=false, port = 8788, stamp = Date.now().toString(), repairMode, slow = false, historical = false, legacyFixtures = historical } = {}) {
   const root = resolve(web, ".wrangler", "sync-v2-qa");
   await mkdir(root, { recursive: true });
   const persist = await mkdtemp(resolve(root, "run-"));
@@ -63,7 +63,7 @@ INSERT INTO subscriptions(id,user_id,customer_id,status,updated_at,event_at) VAL
       // Run already-promoted compatibility cases separately from the default
       // updated-installations rollout and its waiting-device tests.
       ...(process.env.SYNC_QA_PROMOTED === "1" ? {SYNC_EFFECTS_ENABLED:1} : {}),
-      ...(historical || compat ? {SYNC_EFFECTS_ENABLED:0} : {}),
+      ...(historical ? {SYNC_EFFECTS_ENABLED:0} : {}),
       ...overrides,
     };
     const flags = Object.entries(vars).flatMap(([name,value]) => ["--var",name+":"+value]);
@@ -74,7 +74,7 @@ INSERT INTO subscriptions(id,user_id,customer_id,status,updated_at,event_at) VAL
       if (child.exitCode !== null) throw new Error(`Local Worker exited: ${output}`);
       try {
         const response = await fetch(`${url}/api/v2/sync/bootstrap`, { headers: { Authorization: `Bearer ${token}` } });
-        if (response.ok && (!compat || (await response.json()).effects === false)) return;
+        if (response.ok) return;
       } catch {}
       await delay(200);
     }

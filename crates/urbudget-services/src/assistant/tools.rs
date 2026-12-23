@@ -949,7 +949,7 @@ pub fn truncate(text: &str, max: usize) -> String {
     s
 }
 pub(super) fn hidden(c: &Category) -> bool {
-    c.extra.get("hidden") == Some(&json!(true))
+    c.hidden()
 }
 /// A month as the panel and cards name it: "October 2026", in the app's language.
 pub(super) fn month_label(month: &str) -> String {
@@ -1115,7 +1115,7 @@ fn get_month(args: &Value, ctx: &Context) -> Result<Outcome, String> {
         }
         if r.needed > 0 {
             row["needed"] = json!(money(r.needed));
-            underfunded += 1;
+            if c.eligible_for_attention() { underfunded += 1; }
         }
         if r.upcoming > 0 {
             row["upcomingScheduled"] = json!(money(r.upcoming));
@@ -1126,7 +1126,7 @@ fn get_month(args: &Value, ctx: &Context) -> Result<Outcome, String> {
         if let Some(card) = c.payment_account() {
             row["paysCreditCard"] = json!(names.account(card));
         }
-        if r.available < 0 {
+        if r.available < 0 && c.eligible_for_attention() {
             overspent.push(json!({ "id": c.id, "name": c.name, "available": money(r.available) }));
         }
         match groups.iter_mut().find(|(g, _)| g == &c.group) {
@@ -1565,7 +1565,7 @@ fn get_holdings(args: &Value, ctx: &Context) -> Result<Outcome, String> {
         .collect();
     let mut output = json!({ "currency": b.currency, "accounts": accounts });
     if accounts.is_empty() {
-        output["note"] = json!("No investment account is filled by a broker. The user can connect Interactive Brokers in the desktop app (get_app_guide, topic investments).");
+        output["note"] = json!("No investment account is filled by a broker. The user can connect Interactive Brokers in UrBudget (get_app_guide, topic investments).");
     }
     read(output, t!("Looked at your holdings"))
 }
@@ -1830,7 +1830,7 @@ fn get_bank_sync(ctx: &Context) -> Result<Outcome, String> {
                 "purchasesArriveAsMoneyIn": link["flipSigns"].as_bool().unwrap_or(false),
                 "balance": balances.map(|s| money(s.balance)),
                 "clearedBalance": balances.map(|s| money(s.cleared)),
-                "waitingForApproval": b.transactions.iter().filter(|t| t.account_id == a.id && t.extra.get("approved") == Some(&json!(false))).count(),
+                "waitingForApproval": b.transactions.iter().filter(|t| t.account_id == a.id && t.awaiting_approval_by(ctx.today)).count(),
             });
             match listed.iter().find(|l| l["id"] == link["id"]) {
                 Some(l) => {

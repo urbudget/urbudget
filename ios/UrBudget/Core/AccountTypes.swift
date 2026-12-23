@@ -190,7 +190,7 @@ struct AccountBadges {
 
     init(budget: JSON, needs: Uncategorized.Counts?) {
         for t in budget.rows("transactions") where t["approved"] == .bool(false) {
-            approvals[t.text("accountId"), default: 0] += 1
+            for id in RegisterIndex.accountIds(t) { approvals[id, default: 0] += 1 }
         }
         uncategorized = needs?.byAccount ?? [:]
     }

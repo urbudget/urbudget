@@ -2,6 +2,7 @@
 //! deliberately never advance a library delivery sequence or claim a cross-file transaction.
 pub(crate) mod frozen;
 pub(crate) mod journal;
+#[cfg(any(test, feature = "test-support"))]
 pub use journal::expand_prepared_upload;
 use std::borrow::Cow;
 pub(crate) mod suffix;
@@ -1291,14 +1292,14 @@ const GUARDED: [&str; 12] = [
     "editor_checkpoints",
 ];
 
-/// Fences writers older than storage protocol 4. Called only inside the transaction that adopts
-/// a budget's schema 3: a schema change reprepares every statement, so even a connection an older
-/// app already holds open is refused at its next write. Never on an ordinary open.
+/// A schema change reprepares statements even on an already-open connection.
+/// Budget schema adoption guards the file. Ordered edits also guard the journal.
 pub(crate) fn install_writer_floor(connection: &Connection, floor: u32) -> Result<()> {
-    // Historical floors retain their exact table set. The journal was
-    // introduced with writer 6 and is protected with the budget itself.
-    let tables = ["sync_authored", "sync_catchup","sync_edit_log"];
-    let protected = if floor >= 9 { &tables[..] } else if floor>=7 {&tables[..2]} else { &[] };
+    let protected: &[&str] = if floor == crate::format::ORDERED_WRITER {
+        &["sync_authored", "sync_catchup", "sync_edit_log"]
+    } else {
+        &[]
+    };
     for table in GUARDED.into_iter().chain(protected.iter().copied()) {
         for action in ["INSERT", "UPDATE", "DELETE"] {
             connection.execute_batch(&format!("CREATE TRIGGER IF NOT EXISTS storage_v{floor}_{table}_{action} BEFORE {action} ON {table} BEGIN SELECT CASE WHEN urbudget_storage_protocol() < {floor} THEN RAISE(ABORT, 'This budget requires a newer UrBudget storage writer.') END; END;"))
@@ -1309,8 +1310,24 @@ pub(crate) fn install_writer_floor(connection: &Connection, floor: u32) -> Resul
 }
 
 pub(crate) fn action_writer_installed(db: &Connection) -> Result<bool> {
-    // The v9 journal already forbids a return to the legacy writer.
-    Ok(has_writer(db, 9)? || has_writer(db, 10)? || has_writer(db, 11)? || has_writer(db, 12)? || has_writer(db, 13)? || has_writer(db, crate::format::ORDERED_WRITER)?)
+    // Keep the downgrade fence on files stamped by preview writers too.
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='trigger'
+         AND name GLOB 'storage_v[0-9]*_metadata_INSERT' AND CAST(substr(name,10) AS INTEGER)>=9)",
+        [], |row| row.get(0),
+    ).map_err(|e| e.to_string())
+}
+
+/// Released snapshots have no authored rows. A current journal and its writer
+/// fence are committed together. Never guess at a preview queue's intent, or
+/// deserialize the entire offline backlog on every open.
+pub(crate) fn check_journal_writer(db: &Connection) -> Result<()> {
+    let pending: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM sync_authored)", [],
+        |row| row.get(0)).map_err(|e| e.to_string())?;
+    if pending && !has_writer(db, crate::format::ORDERED_WRITER)? {
+        return Err("UPDATE_REQUIRED: Unsupported pending edit journal. Keep this budget and its unsent edits.".into());
+    }
+    Ok(())
 }
 
 fn has_writer(db: &Connection, floor:u32) -> Result<bool> {

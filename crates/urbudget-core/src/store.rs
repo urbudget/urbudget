@@ -1079,7 +1079,7 @@ impl Store {
             CREATE TABLE IF NOT EXISTS sync_base (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, data BLOB NOT NULL);
             ").map_err(error)?;
         crate::sync_storage::install_schema(&connection)?;
-        crate::ordered_edits::migrate_journal(&connection)?;
+        crate::sync_storage::check_journal_writer(&connection)?;
         // Again under the write lock: another app may have changed the file since. Dropping the
         // connection on an error rolls the transaction back.
         let (version, _) = check_versions(&connection)?;

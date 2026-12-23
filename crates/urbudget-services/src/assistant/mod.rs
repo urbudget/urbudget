@@ -957,9 +957,11 @@ fn next_steps(db: &Database, assistant: &Assistant, folder: &Path, id: &str, pat
             Some((_, _, counts)) => counts,
             None => {
                 let counts = db.read(patch, |b| {
-                    let overspent = crate::engine::calculate(b, &month)?.categories.iter().filter(|c| c.available < 0).count();
+                    let shown = urbudget_core::attention::category_ids(b);
+                    let overspent = crate::engine::calculate(b, &month)?.categories.iter()
+                        .filter(|c| c.available < 0 && shown.contains(c.id.as_str())).count();
                     let uncategorized = urbudget_core::attention::needs_category(b, &today)?.count;
-                    let unapproved = b.transactions.iter().filter(|t| t.extra.get("approved") == Some(&json!(false))).count();
+                    let unapproved = b.transactions.iter().filter(|t| t.awaiting_approval_by(&today)).count();
                     Ok([overspent, uncategorized, unapproved])
                 })?;
                 *lock(&assistant.counted) = Some((stamp, of.clone(), counts));

@@ -268,7 +268,7 @@ export function setTarget(c: Category, from: string, through: string | null, val
 export type ChangeEntry = { from: string; through: string | null; change: TargetChange; froms: string[] };
 const kindOf = (goal: Record<string, unknown> | null | undefined) => {
   if (!goal) return "";
-  const { goal_creation_month: _start, ...rest } = goal;
+  const { goal_creation_month: _start, goal_target: _amount, ...rest } = goal;
   return JSON.stringify(Object.keys(rest).sort().map((k) => [k, rest[k] ?? null]));
 };
 export function changeEntries(c: Category, current: string): ChangeEntry[] {

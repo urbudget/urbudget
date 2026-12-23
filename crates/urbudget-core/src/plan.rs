@@ -323,14 +323,11 @@ fn spend(copy: &mut Budget, account: &str, n: usize, category: &str, date: &str,
 
 fn accumulates(c: &Category) -> bool {
     if c.payment_account().is_some() || crate::funding::is_linked(c) { return false; }
-    let Some(g) = c.extra.get("goal") else { return true; };
-    match g["goal_type"].as_str().unwrap_or("MF") {
+    let Some(g) = crate::targets::Goal::read(c) else { return true; };
+    match g.kind() {
         "MF" => true,
         // Raising a dated bill can raise the expense too.
-        "NEED" => crate::forecast_treatment::shape(c).is_some()
-            && g["goal_cadence"].as_i64().unwrap_or(1) == 1
-            && g["goal_cadence_frequency"].as_i64().unwrap_or(1) == 1
-            && g["goal_needs_whole_amount"] != false,
+        "NEED" => crate::forecast_treatment::shape(c).is_some() && g.monthly() && !g.refill(),
         _ => false,
     }
 }
@@ -581,6 +578,15 @@ mod tests {
         let extra = goal.map(|g| json!({ "goal": g }).as_object().unwrap().clone()).unwrap_or_default();
         Category { extra, id: id.into(), name: id.into(), group: group.into(), target }
     }
+    #[test]
+    fn a_zero_frequency_uses_the_same_monthly_default_as_targets() {
+        for (frequency, monthly) in [(0, true), (1, true), (2, false)] {
+            let goal = json!({"goal_type":"NEED", "goal_cadence":1, "goal_cadence_frequency":frequency});
+            let food = category("food", "Living", 1000, Some(goal));
+            assert_eq!(accumulates(&food), monthly);
+        }
+    }
+
     /// The sample with an insurance category saving 150 a month, and its 600 bill due on 15 March.
     fn insured() -> Budget {
         let mut b = sample();

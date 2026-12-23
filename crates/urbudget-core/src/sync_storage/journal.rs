@@ -324,6 +324,7 @@ pub(super) fn full(db: &Connection) -> Result<Option<UploadIntent>> {
 /// Offline compatibility conversion for a planned rollback. Do not create
 /// or migrate a database, touch the account sequence, or open the network.
 /// A crash leaves either representation usable by the current reader.
+#[cfg(any(test, feature = "test-support"))]
 pub fn expand_prepared_upload(path: &std::path::Path) -> Result<bool> {
     // The system temporary directory on macOS can be reached via /var.
     // Resolve directories only. SQLite must still refuse a symlink leaf.

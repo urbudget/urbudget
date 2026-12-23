@@ -101,6 +101,16 @@ enum Money {
             : amount > 0 ? AppLanguage.leftToRight("+" + plainExact(amount, currency: currency)) : exact(amount, currency: currency)
     }
 
+    static func normalizedDigits(_ normalized: String) -> String {
+        // Digits from other scripts (Arabic-Indic and others) count as their values.
+        String(normalized.map { character -> Character in
+            if let value = character.wholeNumberValue, character.isNumber, value < 10, !character.isASCII {
+                return Character(String(value))
+            }
+            return character
+        })
+    }
+
     /// Text typed in a field ("1,200.50", "-12", "7") in cents, in the open budget's format or `style`.
     static func parse(_ text: String, style: Format = format) throws -> Int64 {
         var normalized = text.trimmingCharacters(in: .whitespaces)
@@ -110,13 +120,7 @@ enum Money {
             .replacingOccurrences(of: "\u{2060}", with: "")
             .replacingOccurrences(of: "\u{066B}", with: style.decimal)
             .replacingOccurrences(of: "\u{066C}", with: style.group)
-        // Digits from other scripts (Arabic-Indic and others) count as their values.
-        normalized = String(normalized.map { character -> Character in
-            if let value = character.wholeNumberValue, character.isNumber, value < 10, !character.isASCII {
-                return Character(String(value))
-            }
-            return character
-        })
+        normalized = normalizedDigits(normalized)
         let separators = style.group.isEmpty || style.group == style.decimal ? "" : NSRegularExpression.escapedPattern(for: style.group)
         let grouped = separators.isEmpty ? "" : "|[0-9]{1,3}(?:\(separators)[0-9]{3})+"
         let pattern = "^[+-]?(?:[0-9]+\(grouped))(?:\(NSRegularExpression.escapedPattern(for: style.decimal))[0-9]{1,2})?$"

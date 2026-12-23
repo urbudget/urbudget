@@ -1,4 +1,4 @@
-// Synthetic loopback accounts only. Use SYNC_QA_PREVIOUS for a service
+// Synthetic loopback accounts only. Use SYNC_QA_PRE_CONTINUITY for a service
 // from before the catalog started validating shared receipt evidence.
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
@@ -77,13 +77,13 @@ export function continuityChecks(kit, api) {
     const previous = label === "upgrade";
     const laterEdit = label === "unsent";
     const withdrawn = laterEdit || label === "remove" || label === "demote";
-    if (previous && !process.env.SYNC_QA_PREVIOUS) continue;
+    if (previous && !process.env.SYNC_QA_PRE_CONTINUITY) continue;
     const owner = account("proof_owner_" + label, true);
     const editor = account("proof_editor_" + label);
     check("continuity lost receipt " + label, async () => {
       const a = await join(owner, "evidence-owner-" + label);
       const b = await join(editor, "evidence-editor-" + label, {
-        program: previous ? process.env.SYNC_QA_PREVIOUS : binary,
+        program: previous ? process.env.SYNC_QA_PRE_CONTINUITY : binary,
       });
       const uid = await share(a);
       const grant = await invite(a, uid, b, "editor");

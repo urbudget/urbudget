@@ -19,11 +19,10 @@ use std::sync::{LockResult, Mutex, MutexGuard};
 /// Redo. The caller tells its conversation: the history doesn't know the assistant.
 pub type Card = ((String, String), assistant::proposals::Status);
 
+type Proposal = (String, String);
+
 #[derive(Default)]
-/// `proposal` is the assistant's card (conversation, proposal) whose change is the latest in
-/// `undo`; `undone` is the one whose change is the latest in `redo`. The budget's own Undo and
-/// Redo move a card between them, and its conversation is told.
-pub struct History { pub token: String, pub undo: Vec<HistoryEntry>, pub redo: Vec<HistoryEntry>, pub proposal: Option<(String, String)>, pub undone: Option<(String, String)> }
+pub struct History { pub token: String, pub undo: Vec<HistoryEntry>, pub redo: Vec<HistoryEntry> }
 
 /// Revision is the immutable local journal key. Tokens protect the current
 /// view. They change as the stack moves, so they cannot identify its rows.
@@ -31,23 +30,13 @@ pub struct History { pub token: String, pub undo: Vec<HistoryEntry>, pub redo: V
 pub struct HistoryEntry {
     revision: i64,
     inverse: Patch,
+    // Move the card with its own inverse, including across intervening edits.
+    pub(crate) proposal: Option<Proposal>,
 }
 
 impl History {
-    /// After an undo or redo: the assistant's card whose change it was, and where the card now
-    /// stands. Undo of a card's change leaves it undone (and next in line for Redo); Redo puts
-    /// it back as applied. Anything else leaves no card at either end.
-    fn card_moved(&mut self, redo: bool) -> Option<Card> {
-        use assistant::proposals::Status;
-        if redo {
-            let card = self.undone.take();
-            self.proposal = card.clone();
-            card.map(|c| (c, Status::Applied))
-        } else {
-            let card = self.proposal.take();
-            self.undone = card.clone();
-            card.map(|c| (c, Status::Undone))
-        }
+    pub(crate) fn latest_proposal(&self) -> Option<&Proposal> {
+        self.undo.last()?.proposal.as_ref()
     }
 }
 
@@ -133,16 +122,18 @@ impl Histories {
 
     /// Moves the budget's history from `previous` to `saved`, returning what can be undone and redone.
     pub fn record(&self, store: &Store, previous: &str, inverse: Option<Patch>, saved: &Status) -> (bool, bool) {
+        self.record_with_card(store, previous, inverse, saved, None)
+    }
+
+    fn record_with_card(&self, store: &Store, previous: &str, inverse: Option<Patch>, saved: &Status, proposal: Option<Proposal>) -> (bool, bool) {
         let mut histories = self.guard();
         let history = histories.entry(store.id().to_owned()).or_default();
         if history.token != previous { *history = History::default(); }
         if let Some(inverse) = inverse {
             // Keep inverse changes rather than fifty whole ledgers in a phone's memory.
-            history.undo.push(HistoryEntry { revision: saved.revision, inverse });
+            history.undo.push(HistoryEntry { revision: saved.revision, inverse, proposal });
             if history.undo.len() > 50 { history.undo.remove(0); }
             history.redo.clear();
-            history.proposal = None;
-            history.undone = None;
         }
         history.token = saved.token.clone();
         (!history.undo.is_empty(), !history.redo.is_empty())
@@ -170,7 +161,7 @@ impl Histories {
     /// no file, nothing changes. `p` is `edit`'s request without `steps`, and so is the reply: a
     /// change that needs the person's approval replies `{review}`, nothing saved and the file kept.
     pub fn restore_recovery(&self, db: &Database, p: &Value) -> Result<Value, String> {
-        self.commit_edit(db, p, true)
+        self.commit_edit(db, p, true, None)
     }
 
     /// The recovery file's change as an edit's steps: none without a file. Both budgets are light:
@@ -192,7 +183,7 @@ impl Histories {
     /// by hand (a new budget's first setup): it has no Undo, and nothing before it can be undone
     /// across it.
     pub fn edit(&self, db: &Database, p: &Value) -> Result<Value, String> {
-        self.commit_edit(db, p, false)
+        self.commit_edit(db, p, false, None)
     }
 
     /// `edit`'s reply for a change with nothing in it, without committing one (an edit, even an
@@ -257,7 +248,7 @@ impl Histories {
     /// An edit's commit. Refused for an approval it doesn't have (`edit_review`), the reply is the
     /// review of that change, worked out under the same lock, with nothing saved: `{review}`. The
     /// app shows it and sends the edit again with its key as `approval`.
-    fn commit_edit(&self, db: &Database, p: &Value, recovering: bool) -> Result<Value, String> {
+    pub(crate) fn commit_edit(&self, db: &Database, p: &Value, recovering: bool, proposal: Option<Proposal>) -> Result<Value, String> {
         let expected = field::<String>(p, "expectedToken")?;
         // Without one, the reply's `summary` is null (its totals are this month's, unsent).
         let month = optional::<String>(p, "month")?;
@@ -293,7 +284,7 @@ impl Histories {
         let undoable = optional::<bool>(p, "undoable")?.unwrap_or(true);
         // Not undoable: the history starts again after it, as after a save it didn't record.
         let previous = if undoable || !changed { expected.as_str() } else { "" };
-        let (undo, redo) = self.record(&store, previous, (changed && undoable).then_some(edit.inverse), &edit.status);
+        let (undo, redo) = self.record_with_card(&store, previous, (changed && undoable).then_some(edit.inverse), &edit.status, proposal);
         let mut reply = ack(&edit.status, undo, redo);
         reply["patch"] = patch_reply(edit.patch, p)?;
         reply["summary"] = value(summary)?;
@@ -327,11 +318,12 @@ impl Histories {
                     other => other?,
                 };
                 // Popped only after success.
-                let inverse = HistoryEntry { revision: edit.status.revision, inverse: edit.inverse };
+                use assistant::proposals::Status as CardStatus;
+                card = next.proposal.clone().map(|id| (id, if redo { CardStatus::Applied } else { CardStatus::Undone }));
+                let inverse = HistoryEntry { revision: edit.status.revision, inverse: edit.inverse, proposal: next.proposal };
                 if redo { history.redo.pop(); history.undo.push(inverse); }
                 else { history.undo.pop(); history.redo.push(inverse); }
                 history.token = edit.status.token.clone();
-                card = history.card_moved(redo);
                 (edit.patch, edit.status)
             }
             None => (Patch::default(), status),
@@ -563,6 +555,24 @@ mod tests {
         assert_eq!((stacks(&undone), saved_memo(&db)), ((json!(false), json!(true)), "Set up".to_owned()));
     }
 
+    #[test]
+    fn each_card_tracks_its_own_undo_and_redo_through_intervening_edits() {
+        use assistant::proposals::Status;
+        let (_dir, db, mut token) = open_budget();
+        let stack = Histories::default();
+        let card = |id: &str| ("thread".to_owned(), id.to_owned());
+        for (memo, proposal) in [("card one", Some(card("1"))), ("manual", None), ("card two", Some(card("2")))] {
+            let reply = stack.commit_edit(&db, &memo_edit(memo, &token), false, proposal).unwrap();
+            token = reply["token"].as_str().unwrap().into();
+        }
+        for (redo, expected) in [(false, Some("2")), (false, None), (false, Some("1")),
+                                  (true, Some("1")), (true, None), (true, Some("2"))] {
+            let (reply, moved) = stack.undo_redo_patch(&db, redo, &at(&json!(token))).unwrap();
+            assert_eq!(moved, expected.map(|id| (card(id), if redo { Status::Applied } else { Status::Undone })));
+            token = reply["token"].as_str().unwrap().into();
+        }
+    }
+
     /// The phones' Undo of an assistant card's change tells the card's conversation, which reads the
     /// budget's folder: it used to do that while it still held the budget, and waited for itself.
     #[test]
@@ -576,7 +586,7 @@ mod tests {
         let token = runtime.load().unwrap()["token"].as_str().unwrap().to_owned();
         let edited = call("edit_budget", memo_edit("Edited", &token)).unwrap();
         let card = ("thread".to_owned(), "proposal".to_owned());
-        runtime.history.lock().unwrap().values_mut().for_each(|h| h.proposal = Some(card.clone()));
+        runtime.history.lock().unwrap().values_mut().for_each(|h| h.undo.last_mut().unwrap().proposal = Some(card.clone()));
 
         let (sent, received) = std::sync::mpsc::channel();
         let undoing = runtime.clone();
@@ -584,6 +594,6 @@ mod tests {
         std::thread::spawn(move || { let _ = sent.send(undoing.call("undo_budget", p)); });
         let undone = received.recv_timeout(Duration::from_secs(20)).expect("Undo must not wait on the budget it holds").unwrap();
         assert_eq!(stacks(&undone), (json!(false), json!(true)));
-        assert!(runtime.history.lock().unwrap().values().all(|h| h.proposal.is_none() && h.undone.as_ref() == Some(&card)));
+        assert!(runtime.history.lock().unwrap().values().all(|h| h.latest_proposal().is_none() && h.redo.last().unwrap().proposal.as_ref() == Some(&card)));
     }
 }

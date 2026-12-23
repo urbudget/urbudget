@@ -906,6 +906,11 @@ final class NeedsCategorySetTests: XCTestCase {
         let set = Uncategorized.Counts(read: read)
         XCTAssertEqual(set, Uncategorized.Counts(total: 1, amount: 2000, byAccount: ["checking": 1], ids: ["small"], day: "2026-12-17"))
         XCTAssertEqual(RegisterTarget.needsCategory(on: set.day), RegisterTarget(category: NeedsCategory, through: "2026-12-17"))
+        let transfers: JSON = ["transactions": [
+            ["approved": false, "accountId": "a", "transferAccountId": "b"],
+            ["approved": false, "accountId": "a", "splits": [["transferAccountId": "b"], ["transferAccountId": "b"]]]
+        ]]
+        XCTAssertEqual(AccountBadges(budget: transfers, needs: nil).approvals, ["a": 2, "b": 2])
         XCTAssertEqual(AccountBadges(budget: ["transactions": []], needs: set).uncategorized, ["checking": 1])
         XCTAssertEqual(Uncategorized.lines(read), ["small": [0]])
     }

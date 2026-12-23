@@ -669,28 +669,15 @@ fn undo_insert_cannot_erase_a_later_edit_to_a_child() {
 }
 
 #[test]
-fn a_v6_queue_gets_one_stable_edit_id_even_if_reopened_before_delivery() {
+fn a_queued_edit_has_one_stable_id_even_if_reopened_before_delivery() {
     let (dir, mut s, b) = fixture();
     let mut next = b.base.clone();
     next.transactions[0].memo = "legacy".into();
     next.accounts.reverse();
     save(&mut s, &next);
+    let first = s.ordered_publication().unwrap();
     drop(s);
     let path = dir.path().join("budget.db");
-    let db = rusqlite::Connection::open(&path).unwrap();
-    urbudget_core::test_support::register_current_writer(&db).unwrap();
-    let old = json!({
-        "seen":urbudget_core::patch::Patch::diff(&next,&b.base),
-        "changes":urbudget_core::patch::Patch::diff(&b.base,&next),
-        "accounts":{},"categories":{},"postings":{},"extras":{}
-    });
-    db.execute(
-        "UPDATE sync_authored SET body=?1",
-        [serde_json::to_vec(&old).unwrap()],
-    )
-    .unwrap();
-    drop(db);
-    let first = Store::open(&path).unwrap().ordered_publication().unwrap();
     let mut reopened = Store::open(&path).unwrap();
     assert_eq!(reopened.ordered_publication().unwrap(), first);
     assert_eq!(Store::apply_actions(&b.base, first.clone()).unwrap(), next);
@@ -907,4 +894,20 @@ fn an_unfinished_upload_from_the_released_app_does_not_refuse_the_next_save() {
     head.transactions[0].memo = "Elsewhere".into();
     edit.transactions[0].memo = "Elsewhere".into();
     assert_eq!(replay(&mut s, &head), edit);
+}
+
+#[test]
+fn unsupported_pending_journal_is_left_intact() {
+    let (dir, store, _) = fixture();
+    drop(store);
+    let path = dir.path().join("budget.db");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    urbudget_core::test_support::register_current_writer(&db).unwrap();
+    db.execute_batch("DROP TRIGGER IF EXISTS storage_v14_metadata_INSERT;").unwrap();
+    let raw = br#"{"seen":{},"changes":{}}"#;
+    db.execute("INSERT INTO sync_authored(revision,body) VALUES (123,?1)", [raw.as_slice()]).unwrap();
+    let err = Store::open(&path).err().expect("preview journal must be fenced");
+    assert!(err.contains("UPDATE_REQUIRED"), "{err}");
+    let body: Vec<u8> = db.query_row("SELECT body FROM sync_authored WHERE revision=123", [], |r| r.get(0)).unwrap();
+    assert_eq!(body, raw);
 }

@@ -25,6 +25,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 
+pub fn category_ids(b: &Budget) -> HashSet<&str> {
+    b.categories.iter().filter(|c| c.eligible_for_attention()).map(|c| c.id.as_str()).collect()
+}
+
 // ---------------------------------------------------------------------------------------------
 // Needs a category
 
@@ -425,12 +429,12 @@ pub fn attention(
     // Categories: overspent and underfunded in the as-of month.
     match engine::calculate_in(b, &month, &now) {
         Ok(summary) => {
-            let shown = |id: &str| b.categories.iter().find(|c| c.id == id && !c.hidden() && !c.placeholder());
+            let shown = category_ids(b);
             let mut over = Vec::new();
             let mut under = Vec::new();
             let mut partial = false;
             for row in &summary.categories {
-                if shown(&row.id).is_none() {
+                if !shown.contains(row.id.as_str()) {
                     continue;
                 }
                 if row.available < 0 {
@@ -516,7 +520,7 @@ pub fn attention(
         list.sort_by(|a, b| b.date.cmp(&a.date));
         list
     };
-    let unapproved = entered.iter().filter(|t| t.extra.get("approved") == Some(&Value::Bool(false)))
+    let unapproved = entered.iter().filter(|t| t.awaiting_approval_by(&as_of))
         .map(|t| Member::Transaction { transaction_id: t.id.clone(), account_ids: vec![t.account_id.clone()], line_keys: vec![] })
         .collect();
     groups.push(Group::of(Kind::Unapproved, destination::UNAPPROVED, unapproved, Availability::Complete));

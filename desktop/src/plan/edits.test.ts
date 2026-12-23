@@ -25,3 +25,10 @@ it.each(fixture.cases.map((c) => [c.name, c] as const))("%s", (_, c) => {
   expect(changeEntries(after, fixture.current).map((e) => ({ from: e.from, through: e.through, froms: e.froms, amount: e.change.target }))).toEqual(c.result.entries);
   expect(snoozeEntries(after, saved, fixture.current)).toEqual("snoozes" in c.result ? c.result.snoozes : []);
 });
+
+it("pairs a return to the original target despite embedded start and amount metadata", () => {
+  const c = { id: "c", name: "Category", group: "Bills", target: 100, goal: { goal_type: "MF", goal_target: 100 }, targetChanges: [
+    { from: "2027-06", target: 200 }, { from: "2027-07", target: 100, goal: { goal_type: "MF", goal_creation_month: "2027-07-01" } },
+  ] } as Category;
+  expect(changesWith(c, "2027-05", "2027-07")).toEqual(["2027-06", "2027-07"]);
+});

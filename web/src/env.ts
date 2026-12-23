@@ -31,7 +31,7 @@ export interface Env {
   REVIEW_ACCOUNTS?: string;
   /** "1" in local development: sign-in responses include the code, and emails are only logged. */
   DEV_LOGIN_CODES?: string;
-  /** Enables first-time sync v2 setup/migration only. Absent in production until approved. */
+  /** Durable Object binding for live sync notifications. */
   SYNC_LIVE?: DurableObjectNamespace;
   SYNC_LIVE_ENABLED?: string;
   SYNC_SHARING_ENABLED?: string;

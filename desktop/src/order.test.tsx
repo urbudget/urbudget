@@ -91,3 +91,8 @@ it("keeps when a transaction was added when the row editor saves an edit", async
   await waitFor(() => expect(onSave).toHaveBeenCalled());
   expect(onSave.mock.calls[0][0]).toMatchObject({ memo: "Edited", createdAt: "2026-10-15T09:00:00.100Z" });
 });
+
+it("sorts same-day untimed IDs in the engine's order on every locale", () => {
+  const rows = ["a", "Z", "😀", "\ue000"].map((id) => ({ id, date: "2026-12-22" }));
+  expect(rows.sort(byAdded).map((row) => row.id)).toEqual(["Z", "a", "\ue000", "😀"]);
+});

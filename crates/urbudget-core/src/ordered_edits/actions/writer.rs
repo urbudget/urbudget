@@ -5,35 +5,6 @@ use super::*;
 use crate::patch::Extras;
 
 impl Action {
-    // A v6 journal retained only the rows it touched. Compile those rows
-    // once through the same writer. Its explicit order includes untouched IDs.
-    pub(in crate::ordered_edits) fn upgrade(seen: &Patch, forward: Patch) -> Result<Self> {
-        let mut before = Budget::default();
-        seen.clone().apply(&mut before);
-        let mut after = before.clone();
-        forward.clone().apply(&mut after);
-        let mut edit = Self::record(&before, &after)?;
-        fn order<T>(rows: &mut Option<Collection<T>>, source: Option<Collection<T>>) {
-            let order = source.and_then(|s| s.order);
-            if order.is_some() || rows.is_some() {
-                rows.get_or_insert_with(|| Collection {
-                    upsert: vec![],
-                    delete: vec![],
-                    order: None,
-                })
-                .order = order;
-            }
-        }
-        let patch = &mut edit.first.edit()?.patch;
-        order(&mut patch.accounts, forward.accounts);
-        order(&mut patch.categories, forward.categories);
-        order(&mut patch.transactions, forward.transactions);
-        patch.schema_version = forward.schema_version;
-        patch.name = forward.name;
-        patch.currency = forward.currency;
-        Ok(edit)
-    }
-
     pub(super) fn start() -> Self {
         Self {
             version: CURRENT,

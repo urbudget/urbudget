@@ -684,6 +684,12 @@ adb -s emulator-5584 install -r -t app/build/outputs/apk/androidTest/debug/app-d
 python app/src/androidTest/cases/run_edit_checks.py --out $env:TEMP\edit-checks
 ```
 
+Run `python app/src/androidTest/cases/run_edit_checks.py --check-counts` from
+`android/` to check the list against the test sources before using adb. The
+separate `ui.DeliveredSmsUiTest` requires a seeded emulator inbox and
+`-e deliveredSms 1`. It is excluded from the strict run so a missing message
+fixture cannot count as a passing edit test.
+
 `run_edit_checks.py` runs the engine-edit classes and `ui.SmsImportUiTest` (with
 `-e large 1`, 3,000 more rows), each in its own process. Then come 10 cycles of
 `EngineEditDeathCheck`, which force-stops the app while it's editing and checks the
@@ -756,6 +762,13 @@ a sync code as the phone's camera would.
 
 ## Verification and remaining external acceptance
 
+For the current release, use the [local testing checklist](../docs/plans/2026-12-22-shared-budgets/testing.md)
+and the [Android workflow](../.github/workflows/android-native.yml). Record the build,
+device, ABI and results for each candidate.
+
+<details>
+<summary>Historical measurements from October 2026</summary>
+
 Local verification on 2026-10-21 passed:
 
 - 439 shared Rust tests (303 core, 125 services, 9 JNI adapter, 2 cross-platform);
@@ -826,6 +839,8 @@ service/edit-queue contention; they do not establish that every opening frame or
 live provider request is faster. Raw samples are retained locally under
 `reports/advanced-*.txt`.
 
+</details>
+
 Automated checks cover the shared accounting/service suites, HTTP protocol mocks,
 identity changes, encrypted merge/conflict races, native SQLite revision/history
 behavior, secret authentication, attachment failures and assistant proposal
@@ -838,7 +853,3 @@ responses, SimpleFIN/YNAB accounts, and Play test-track subscription purchase/pe
 with authorized test accounts. Passing mocked and local tests establishes code
 behavior, not acceptance by those live services. Test signed upgrades with a
 backed-up real-version sandbox as well.
-
-The repository's ignored desktop performance test has pre-existing stale stored
-hashes: the untouched branch base produces the same actual fingerprints as the
-extracted engine. Those golden expectations are not silently rewritten here.

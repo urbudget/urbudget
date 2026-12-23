@@ -43,6 +43,16 @@ class Uncategorized(budget: JSONObject) {
         return if (self == other) null else if (self) line else -line
     }
 
+    /** The engine validates the opening marker against the entire original posting. */
+    private fun opening(t: JSONObject): Boolean {
+        if (!t.optBoolean("startingBalance") || t.textOrNull("transferAccountId") != null ||
+            t.optString("parentPayee", t.optString("payee")) != "Starting Balance") return false
+        val lines = t.records("splits")
+        return lines.isNotEmpty() && lines.all {
+            it.textOrNull("categoryId") == null && it.textOrNull("transferAccountId") == null && it.opt("unassigned") != false
+        }
+    }
+
     /**
      * Whether a line is Unassigned's, as ledger::classify's income: no category and no transfer of
      * its own, and money into the budget, or money out taken from Unassigned on purpose. Money in
@@ -51,6 +61,7 @@ class Uncategorized(budget: JSONObject) {
      */
     fun unassigned(t: JSONObject, s: JSONObject): Boolean {
         if (s.textOrNull("categoryId") != null || s.textOrNull("transferAccountId") != null) return false
+        if (opening(t)) return false
         val amount = budgetAmount(t, s) ?: return s.optBoolean("unassigned")
         return amount >= 0 || leftUnassigned(t, s, (t.optJSONArray("splits")?.length() ?: 0) == 1)
     }

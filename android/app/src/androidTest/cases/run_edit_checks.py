@@ -17,6 +17,7 @@ import re
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 ADB = os.path.expandvars(r"%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe") if os.name == "nt" else "adb"
 SERIAL = os.environ.get("EDIT_CHECK_SERIAL", "emulator-5584")
@@ -28,13 +29,13 @@ RUNNER = f"{APP}.test/androidx.test.runner.AndroidJUnitRunner"
 # Exact counts. A class that ran fewer tests than this has lost some, and fails.
 CLASSES = {
     "BudgetPatchFixtureTest": 3,
-    "BudgetViewModelFailureTest": 9,
+    "BudgetViewModelFailureTest": 8,
     "EngineEditEquivalenceTest": 4,
-    "EngineEditUndoTest": 16,
-    "EngineEditConflictTest": 24,
+    "EngineEditUndoTest": 14,
+    "EngineEditConflictTest": 23,
     "EngineEditLifecycleTest": 13,
-    "ui.EngineEditUiTest": 33,
-    "ui.SmsImportUiTest": 16,
+    "ui.EngineEditUiTest": 34,
+    "ui.SmsImportUiTest": 22,
 }
 # Run again at a real size, on top of the ordinary run in the full suite.
 EXTRAS = {"ui.SmsImportUiTest": ("-e", "large", "1")}
@@ -69,7 +70,7 @@ def run_class(name, wanted, out):
         f.write(logcat)
     found = re.search(r"^OK \((\d+) tests?\)", text, re.M)
     bad = next((mark for mark in BAD if mark in text), None)
-    if found and int(found.group(1)) == wanted and bad is None:
+    if done.returncode == 0 and found and int(found.group(1)) == wanted and bad is None:
         print(f"PASS {name}: {wanted} tests, {took:.0f}s")
         return True
     counted = found.group(0) if found else "no OK line"
@@ -133,7 +134,17 @@ def main():
     parser.add_argument("--deaths", type=int, default=10)
     parser.add_argument("--no-deaths", action="store_true")
     parser.add_argument("--out", default=None)
+    parser.add_argument("--check-counts", action="store_true", help="verify the source counts without adb")
     args = parser.parse_args()
+    root = Path(__file__).resolve().parents[1] / "java" / Path(*APP.split("."))
+    for name, expected in CLASSES.items():
+        source = root.joinpath(*name.split(".")).with_suffix(".kt")
+        actual = len(re.findall(r"^\s*@Test\b", source.read_text(encoding="utf-8"), re.M))
+        if actual != expected:
+            sys.exit(f"{name} has {actual} tests, expected {expected}. Check CLASSES before running.")
+    if args.check_counts:
+        print(f"Verified {sum(CLASSES.values())} tests in {len(CLASSES)} classes")
+        return
     if SERIAL not in subprocess.run([ADB, "devices"], capture_output=True, text=True).stdout:
         sys.exit(f"{SERIAL} isn't running")
     out = args.out or os.path.join(os.path.dirname(os.path.abspath(__file__)), "edit-checks-" + datetime.datetime.now().strftime("%Y%m%d-%H%M%S"))

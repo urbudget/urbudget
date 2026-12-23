@@ -32,8 +32,9 @@ the version already in the source.
 
 For changes to financial behavior, add a regression that follows the affected user action
 through the engine. Reopen saved data where persistence matters. The
-[stabilization tests](crates/urbudget-core/tests/review/stabilization.rs) include reproducible
-generated budgets and checks across projection, posting and sync. When clients share a
+[history tests](crates/urbudget-services/tests/random_history.rs) and
+[sync upgrade tests](crates/urbudget-services/tests/random_synced.rs) exercise saved edits,
+reopening and replay. When clients share a
 confirmation format, exercise the same data on each client and in the engine, as in
 [the Quick Assign fixture](shared/fixtures/assignment-confirmation.json).
 
@@ -72,7 +73,7 @@ budget that has moved. One server serves both. The server goes first, the apps a
 turns a switch on the day: an account moves once all its devices have the new app
 ([SYNC_V2.md](web/SYNC_V2.md#deployment-boundary)).
 
-1. **Server.** Run **Deploy site** on `main`. It applies migrations 0022 to 0031 and then deploys.
+1. **Server.** Run **Deploy site** on `main`. It applies pending migrations through 0033 and then deploys.
    If it stops halfway, the server that's live goes on working on the new database. The site's
    pages go live with it, so a few help sentences describe the new apps before they're out.
    Released apps should notice nothing. Check that before going on: sign in, edit and sync with one.
@@ -99,7 +100,7 @@ turns a switch on the day: an account moves once all its devices have the new ap
 - Before any budget has been shared, a rollback to an older server is an option only if it
   supports the migrated database and the platform permits rollback. Budgets that have moved
   may have to keep new edits on each device until a compatible server is back.
-- Once sharing has begun, keep a resource-aware server that understands migration 0031.
+- Once sharing has begun, keep a resource-aware server compatible with migrations through 0033.
   Close admissions and set the sponsoring percentage to zero. Pause ordinary shared writes
   if needed. Preserve access checks, withdrawals, pending receipts and key maintenance.
   Follow the [sharing controls](web/SYNC_V2.md#local-sharing-and-upgrades) and roll forward
