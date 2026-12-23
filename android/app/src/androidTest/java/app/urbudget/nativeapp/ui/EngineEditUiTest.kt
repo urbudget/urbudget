@@ -11,6 +11,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.geometry.Offset
@@ -38,6 +39,7 @@ import java.io.File
 import java.time.LocalDate
 import java.time.YearMonth
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.test.StandardTestDispatcher
 
 /**
  * The real app, tapped the way a person taps it, with the kit's checks after each scenario: what the
@@ -45,7 +47,10 @@ import kotlinx.coroutines.sync.Mutex
  */
 @RunWith(AndroidJUnit4::class)
 class EngineEditUiTest {
-    @get:Rule val compose = createEmptyComposeRule()
+    // A service may resume on an IO worker. Queue recomposition for the test
+    // frame clock instead of running layout inline on that worker.
+    @OptIn(ExperimentalTestApi::class)
+    @get:Rule val compose = createEmptyComposeRule(StandardTestDispatcher())
     private lateinit var session: EditSession
     private lateinit var preferences: NativePreferences
     private lateinit var scenario: ActivityScenario<MainActivity>
@@ -94,7 +99,18 @@ class EngineEditUiTest {
         }
     }
 
-    private fun settle() { vm.settle(); compose.waitForIdle() }
+    private fun renderFrame() {
+        compose.mainClock.advanceTimeByFrame()
+        compose.waitForIdle()
+    }
+
+    private fun settle() {
+        // First deliver the UI event, then drain the edits it queued, then
+        // let the screen observe the published revision before the next tap.
+        renderFrame()
+        vm.settle()
+        renderFrame()
+    }
     private fun budget() = vm.state.value.budget!!
     private fun row(id: String) = budget().row("transactions", id)
 
@@ -112,10 +128,27 @@ class EngineEditUiTest {
     private fun press(text: String) {
         val button = hasText(text) and hasClickAction()
         waitFor(button)
-        val node = compose.onAllNodes(button).onLast()
-        // Some of these sit below the fold of a scrolling form, where a tap would miss.
-        runCatching { node.performScrollTo() }
-        node.performClick()
+        compose.onAllNodes(button).onLast().scrollAndTap()
+    }
+
+    // ScrollBy schedules work on the test dispatcher. Give it a frame before
+    // reading the bounds again. performScrollTo can loop on an unchanged frame.
+    private fun SemanticsNodeInteraction.scrollBy(y: Float) {
+        performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, y) }
+        renderFrame()
+    }
+
+    private fun SemanticsNodeInteraction.scrollAndTap() {
+        compose.waitUntil(10_000) {
+            if (isDisplayed()) true else {
+                val list = onAncestors().filter(hasScrollAction()).onFirst()
+                val target = fetchSemanticsNode()
+                val middle = target.positionInRoot.y + target.size.height / 2f
+                list.scrollBy(middle - list.fetchSemanticsNode().boundsInRoot.center.y)
+                false
+            }
+        }
+        performClick()
     }
     private val inPicker = hasAnyAncestor(hasTestTag("category-picker"))
     private fun pick(category: String) {
@@ -130,15 +163,31 @@ class EngineEditUiTest {
         compose.onAllNodes(button).onLast().performClick()
     }
     private fun keys(digits: String) = digits.forEach { press(it.toString()) }
-    private fun tab(index: Int) { compose.onNodeWithTag("tab:$index").performClick(); compose.waitForIdle() }
-
-    /**
-     * Puts a row of the register at the top of the list, clear of the floating dock. The list is built
-     * on a worker, so it can take a moment.
-     */
-    private fun reach(id: String) {
-        compose.waitUntil(20_000) { runCatching { compose.onNodeWithTag("register").performScrollToKey(id); true }.getOrDefault(false) }
+    private fun tab(index: Int) {
+        // The view model may already have a budget while the app still shows its loading screen.
+        waitForTag("tab:$index")
+        compose.onNodeWithTag("tab:$index").performClick()
         compose.waitForIdle()
+    }
+
+    // A list built on a worker can still show the preceding revision. Wait for
+    // its key, then render the scroll before the next hit test.
+    private fun scrollToRow(list: String, key: String) {
+        waitForTag(list)
+        compose.waitUntil(20_000) {
+            try {
+                compose.onNodeWithTag(list).performScrollToKey(key)
+                true
+            } catch (_: IllegalArgumentException) {
+                false
+            }
+        }
+        renderFrame()
+    }
+
+    private fun reach(id: String) {
+        scrollToRow("register", id)
+        waitForTag("tx:$id")
     }
     private fun rowsToTap(n: Int) = budget().rows("transactions").filter(Edits::plain).sortedByDescending { it.text("date") + it.text("createdAt") }.take(n).map { it.text("id") }
 
@@ -170,6 +219,9 @@ class EngineEditUiTest {
         compose.onNodeWithTag("tx-cleared:$id").performClick()
         settle()
         assertEquals("uncleared", row(id)!!.text("status"))
+        // The store has committed. The register still guards the old row until
+        // the new one renders without the cleared checkmark.
+        waitFor(hasTestTag("tx-cleared:$id") and hasClickAction() and !hasContentDescription(words(R.string.status_cleared)))
         compose.onNodeWithTag("tx-cleared:$id").performClick()
         settle()
         assertEquals("cleared", row(id)!!.text("status"))
@@ -181,9 +233,12 @@ class EngineEditUiTest {
         tab(1)
         val ids = rowsToTap(10)
         reach(ids[0])
-        val rows = ids.filter { compose.onAllNodesWithTag("tx-cleared:$it").fetchSemanticsNodes().isNotEmpty() }.take(3)
+        // Inject one burst. Separate performClick calls idle between inputs,
+        // which can place the second tap on a register already being replaced.
+        val rows = ids.filter { compose.onNodeWithTag("tx-cleared:$it").isDisplayed() }.take(3)
         assertEquals("Three rows on screen: $rows", 3, rows.size)
-        rows.forEach { compose.onNodeWithTag("tx-cleared:$it").performClick() }
+        val points = rows.map { compose.onNodeWithTag("tx-cleared:$it").fetchSemanticsNode().boundsInRoot.center }
+        compose.onRoot().performTouchInput { points.forEach { click(it) } }
         settle()
         rows.forEach { assertEquals(it, "uncleared", storedRow(it)!!.text("status")) }
         finish("U2")
@@ -292,7 +347,7 @@ class EngineEditUiTest {
         compose.onNodeWithTag("tx:$id").performClick()
         fun openReimburse() {
             waitForTag("tx-reimburse")
-            compose.onNodeWithTag("tx-reimburse").performScrollTo().performClick()
+            compose.onNodeWithTag("tx-reimburse").scrollAndTap()
         }
         openReimburse()
         waitForTag("reimburse-account")
@@ -369,7 +424,7 @@ class EngineEditUiTest {
         reach(id)
         compose.onNodeWithTag("tx:$id").performClick()
         waitForTag("tx-save")
-        compose.onNode(hasText(words(R.string.transaction_delete)) and hasClickAction()).performScrollTo().performClick()
+        compose.onNode(hasText(words(R.string.transaction_delete)) and hasClickAction()).scrollAndTap()
         press(words(R.string.common_delete))
         settle()
         assertNull(row(id))
@@ -421,7 +476,7 @@ class EngineEditUiTest {
         val option = hasText(words(R.string.quick_assigned_last_month), substring = true) and hasClickAction()
         if (compose.onAllNodes(option).fetchSemanticsNodes().isEmpty()) press(words(R.string.more_ways_to_assign))
         waitFor(option)
-        compose.onAllNodes(option).onFirst().performScrollTo().performClick()
+        compose.onAllNodes(option).onFirst().scrollAndTap()
     }
     private fun applyButton(): SemanticsMatcher {
         val start = context.resources.getQuantityString(R.plurals.quick_apply_to, 2, "2").substringBefore("2")
@@ -496,14 +551,20 @@ class EngineEditUiTest {
     @Test fun u15Schedules() {
         tab(1)
         fun due() = budget().rows("schedules").filter { !it.optBoolean("paused") && it.text("nextDate").isNotBlank() && it.text("nextDate") <= today }.sortedBy { it.text("nextDate") }
-        val first = due()[0]
+        fun firstDue(): JSONObject {
+            val item = due().first()
+            scrollToRow("register", "s:${item.text("id")}")
+            return item
+        }
+        val first = firstDue()
         waitForText(words(R.string.schedule_enter))
         compose.onAllNodes(hasText(words(R.string.schedule_enter)) and hasClickAction()).onFirst().performClick()
         settle()
-        assertNotEquals(first.text("nextDate"), budget().row("schedules", first.text("id"))!!.text("nextDate"))
+        assertNull(vm.state.value.error)
+        assertNotEquals("Entered ${first.text("id")}, now due: ${due().map { it.text("id") }}", first.text("nextDate"), budget().row("schedules", first.text("id"))!!.text("nextDate"))
         finish("U15 enter")
 
-        val skipped = due()[0]
+        val skipped = firstDue()
         val count = budget().getJSONArray("transactions").length()
         compose.onAllNodes(hasText(words(R.string.schedule_skip)) and hasClickAction()).onFirst().performClick()
         settle()
@@ -512,7 +573,7 @@ class EngineEditUiTest {
         finish("U15 skip")
 
         // A due schedule saved with no change enters it, and the dialog closes.
-        val opened = due()[0]
+        val opened = firstDue()
         compose.onAllNodes(hasContentDescription(words(R.string.schedule_actions)) and hasClickAction()).onFirst().performClick()
         press(words(R.string.common_edit))
         waitForTag("tx-save")
@@ -536,7 +597,7 @@ class EngineEditUiTest {
         val before = budget().rows("transactions").map { it.text("id") }.toSet()
         val schedules = budget().rows("schedules").map { it.text("id") }.toSet()
         newTransaction("3100", "Gym membership")
-        compose.onNode(hasText(words(R.string.schedule_repeat), substring = true) and hasClickAction()).performScrollTo().performClick()
+        compose.onNode(hasText(words(R.string.schedule_repeat), substring = true) and hasClickAction()).scrollAndTap()
         press(frequencies().first { it.first == "monthly" }.second)
         compose.waitForIdle()
         compose.onNodeWithTag("tx-save").performClick()
@@ -553,8 +614,7 @@ class EngineEditUiTest {
 
     /** Opens a category's sheet, wherever its row has got to. */
     private fun openCategory(id: String) {
-        waitForTag("budget-list")
-        compose.onNodeWithTag("budget-list").performScrollToKey(id)
+        scrollToRow("budget-list", id)
         waitForTag("category:$id")
         // On its name: the middle of the row can be its Assigned amount, which opens the keypad.
         compose.onNodeWithTag("category:$id").performTouchInput { click(Offset(width * .1f, height / 2f)) }
@@ -598,12 +658,14 @@ class EngineEditUiTest {
         // A monthly target is due on the last day of the month until a day is chosen.
         openCategory(id)
         press(words(R.string.target_edit))
-        compose.onNodeWithText(words(R.string.target_due_last_day)).assertExists()
-        compose.onNodeWithTag("choice-open:${words(R.string.target_due_day)}").performScrollTo().performClick()
+        waitForText(words(R.string.target_due_last_day))
+        compose.onNodeWithTag("choice-open:${words(R.string.target_due_day)}").scrollAndTap()
         // The 31 days and the last are a list to search or scroll, in a sheet (merged into one node when it floats).
         val days = hasTestTag("choice-options:${words(R.string.target_due_day)}")
         compose.waitUntil(20_000) { compose.onAllNodes(days, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNode(days, useUnmergedTree = true).performScrollToNode(hasText(words(R.string.ordinal_other, "15")))
+        // Index zero is "last day", followed by numbered days in order.
+        compose.onNode(days, useUnmergedTree = true).performScrollToIndex(15)
+        renderFrame()
         press(words(R.string.ordinal_other, "15"))
         press(words(R.string.common_save))
         settle()
@@ -678,7 +740,7 @@ class EngineEditUiTest {
         val before = budget().rows("transactions").map { it.text("id") }.toSet()
         val terms = budget().rows("loans").first { it.text("accountId") == "car-loan" }
         tab(2)
-        waitFor(hasScrollToKeyAction())
+        waitForText("Savings")
         compose.onAllNodes(hasScrollToKeyAction()).onFirst().performScrollToKey("account:car-loan")
         waitForText("Car loan")
         compose.onAllNodesWithText("Car loan").onFirst().performTouchInput { longClick() }
@@ -915,7 +977,13 @@ class EngineEditUiTest {
         compose.waitForIdle()
         waitFor(hasScrollToKeyAction())
         val row = words(R.string.settings_export_backup)
-        compose.onAllNodes(hasScrollToKeyAction()).onLast().performScrollToNode(hasText(row))
+        val list = compose.onAllNodes(hasScrollToKeyAction()).onLast()
+        compose.waitUntil(10_000) {
+            if (compose.onAllNodesWithText(row).fetchSemanticsNodes().isNotEmpty()) true else {
+                list.scrollBy(list.fetchSemanticsNode().boundsInRoot.height * .7f)
+                false
+            }
+        }
         return row
     }
 
@@ -950,12 +1018,19 @@ class EngineEditUiTest {
 
     @Test fun u30AnExportOfABudgetSyncHasClosedSaysSo() {
         val file = File(context.cacheDir, "export-${System.nanoTime()}.json").apply { writeText("") }
-        val monitor = picker(file)
+        // Close the store while the picker is open. Closing it before the
+        // tap lets the library refresh remove the export action altogether.
+        val id = (NativeServices.call("library_snapshot") as JSONObject).getString("activeId")
+        val monitor = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
+                if (intent.action != Intent.ACTION_CREATE_DOCUMENT) return null
+                NativeServices.call("library_trash", JSONObject().put("id", id))
+                return Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(Uri.fromFile(file)))
+            }
+        }
+        instrumentation.addMonitor(monitor)
         try {
-            val row = exportRow()
-            // What sync's removal does: the store closes, and the app hears a moment later.
-            NativeServices.call("library_trash", JSONObject().put("id", (NativeServices.call("library_snapshot") as JSONObject).getString("activeId")))
-            press(row)
+            press(exportRow())
             val failed = words(R.string.backup_save_failed)
             waitForText(failed)
             assertEquals("Nothing to write", 0L, file.length())
