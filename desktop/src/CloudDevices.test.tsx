@@ -52,6 +52,7 @@ beforeEach(() => {
   native.invoke.mockImplementation(async (command: string) => {
     if (command === "account_overview") return overview;
     if (command === "sync_key_info") return { exists: false, secret: null, recovery: false, protocol: 2 };
+    if (command === "sync_remove_device") return null;
     if (command === "sync_devices") {
       const answer = lists.length > 1 ? lists.shift()! : lists[0];
       if (answer instanceof Error) throw answer.message;
@@ -96,10 +97,29 @@ it("lists the devices that sync: this computer, when the others last synced, and
   expect(within(third).getByText(/^A device added on .*November/)).toBeTruthy();
   // When it last synced isn't known for a device that joined before the account kept that: nothing is said.
   expect(within(third).queryByText(/synced/)).toBeNull();
-  // The list only shows: nothing on a row removes a device, and the line under it says what does.
-  expect(within(screen.getByRole("list", { name: "Devices" })).queryByRole("button")).toBeNull();
+  expect(within(first).queryByRole("button")).toBeNull();
+  expect(within(second).getByRole("button", { name: "Remove" })).toBeTruthy();
   expect(screen.getByText("To stop a device syncing, sign out on it. To cut off a device you no longer have, reset sync.")).toBeTruthy();
   expect(commands("sync_devices")).toHaveLength(1);
+});
+
+it("confirms the specific old registration and refreshes both devices and sync", async () => {
+  status = syncing();
+  lists = [[mac, phone], [mac]];
+  const model = state();
+  render(view(model));
+  const [, old] = await rows();
+  const ask = () => fireEvent.click(within(old).getByRole("button", { name: "Remove" }));
+  ask();
+  fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+  expect(commands("sync_remove_device")).toHaveLength(0);
+  ask();
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog.textContent).toContain("Pixel 9");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
+  await waitFor(async () => expect(await rows()).toHaveLength(1));
+  expect(commands("sync_remove_device")).toEqual([["sync_remove_device", { id: "phone" }]]);
+  expect(model.syncNow).toHaveBeenCalledOnce();
 });
 
 it("calls this computer just that until it has a name", async () => {

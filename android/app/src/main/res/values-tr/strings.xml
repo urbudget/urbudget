@@ -4280,4 +4280,6 @@
     <string name="assistant_provider_custom">Başka bir yapay zeka hizmeti (OpenAI uyumlu)</string>
     <string name="assistant_service_address">Hizmet adresi</string>
     <string name="connected_to_address">%1$s adresine bağlandı.</string>
+    <string name="cloud_remove_device">Bu cihaz kaldırılsın mı?</string>
+    <string name="cloud_remove_device_detail">Yalnızca eski bir kurulumu kaldırın. Eşitleme, güncellemeyi beklemeden devam eder. Yerel bütçeler ve anahtar cihazda kalır. Güncellenen uygulama yeniden kaydolabilir.</string>
 </resources>

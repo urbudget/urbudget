@@ -2399,13 +2399,13 @@ impl Budgets {
                                 'revision',json_extract(data,'$.localRevision'))
                          FROM sync_upload_v2 WHERE state='prepared'
                            AND json_extract(data,'$.identity.accountId')=?1
-                           AND json_extract(data,'$.localRevision') <= (SELECT revision FROM metadata WHERE id=1)", &account)?;
+                           AND json_extract(data,'$.localRevision') <= (SELECT revision FROM metadata WHERE id=1)
+                           AND NOT EXISTS (SELECT 1 FROM sync_catchup)", &account)?;
                     // A negative acknowledgement means the engine combined
                     // incoming data with unsent edits. That file has no confirmed
                     // local predecessor for this upload, even if the server
                     // accepted it at the next version. Keep the original fence.
-                    let may_publish = crate::sync_storage::confirmed::can_prepare(&file)?;
-                    let publication = publication.filter(|_| may_publish && binding.as_ref().is_none_or(|b|
+                    let publication = publication.filter(|_| binding.as_ref().is_none_or(|b|
                         b.acknowledged_local_revision >= 0 && b.writers.gap.is_none()));
                     (binding, publication)
                 } else {
@@ -2795,6 +2795,18 @@ impl Budgets {
         hold.active()?;
         Ok(hold)
     }
+    /// Only a detached projection with recorded provenance belongs to the
+    /// editor who saved it. Never infer recovery rights from a missing alias.
+    pub fn detached_edit_recovery(&self, id: &str, account: &str) -> Result<bool> {
+        self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM local_budgets b JOIN sync_hints h ON h.local_budget_id=b.id
+             WHERE b.id=?1 AND b.lifecycle='recovery' AND b.account_id IS NULL AND b.remote_id IS NULL
+               AND json_extract(h.data,'$.quarantinedOrigin.accountId')=?2
+               AND json_extract(h.data,'$.quarantineReason.reason')='projection_mismatch')",
+            params![id, account], |row| row.get(0),
+        ).map_err(error)
+    }
+
     pub fn recovery_hint(&self, id: &str) -> Result<Option<Value>> {
         read_json(
             &self.connection,
@@ -3397,39 +3409,6 @@ impl Budgets {
     pub fn pending_delivery(&self, account: &str) -> Result<Option<DeliverySlot>> {
         crate::sync_storage::frozen::slot(&self.connection, account)
     }
-    #[cfg(any(test, feature = "history-qa"))]
-    pub fn reserve_history(
-        &mut self,
-        local: &str,
-        request: &crate::sync_storage::UploadIntent<()>,
-        witness: Option<crate::sync_storage::journal::history::delivery::Witness>,
-    ) -> Result<DeliverySlot> {
-        if request.manifest.get("resource").is_some() && witness.is_none() {
-            return Err("Missing current sharing authorization.".into());
-        }
-        self.prepare_checked(
-            &request.identity.account_id,
-            &request.operation_id,
-            Some(local),
-            &request.manifest,
-            &request.payload,
-            &request.metadata,
-            &request.digest,
-            witness,
-        )
-    }
-
-    #[cfg(any(test, feature = "history-qa"))]
-    pub(crate) fn delivery_done(
-        &self,
-        account: &str,
-        sequence: &str,
-        digest: &str,
-    ) -> Result<bool> {
-        self.connection.query_row("SELECT EXISTS(SELECT 1 FROM delivery_completed WHERE account_id=?1 AND sequence=?2 AND digest=?3)",
-            params![account,sequence,digest],|r|r.get(0)).map_err(error)
-    }
-
     pub fn prepare_delivery(
         &mut self,
         account: &str,
@@ -3440,57 +3419,23 @@ impl Budgets {
         metadata: &str,
         digest: &str,
     ) -> Result<DeliverySlot> {
-        self.prepare_checked(
-            account,
-            op,
-            local,
-            manifest,
-            payload,
-            metadata,
-            digest,
-            #[cfg(any(test, feature = "history-qa"))]
-            None,
-        )
-    }
-
-    fn prepare_checked(
-        &mut self,
-        account: &str,
-        op: &str,
-        local: Option<&str>,
-        manifest: &Value,
-        payload: &[u8],
-        metadata: &str,
-        digest: &str,
-        #[cfg(any(test, feature = "history-qa"))] witness: Option<crate::sync_storage::journal::history::delivery::Witness>,
-    ) -> Result<DeliverySlot> {
         self.ensure_account(account)?;
         let tx = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(error)?;
-        let saved = crate::sync_storage::frozen::slot(&tx, account)?;
-        if let Some(saved) = &saved {
-            if saved.operation_id != op
-                || saved.local_budget_id.as_deref() != local
-                || saved.manifest != *manifest
-                || saved.payload != payload
-                || saved.metadata != metadata
-                || saved.digest != digest
+        if let Some(saved) = crate::sync_storage::frozen::slot(&tx, account)? {
+            return if saved.operation_id == op
+                && saved.local_budget_id.as_deref() == local
+                && saved.manifest == *manifest
+                && saved.payload == payload
+                && saved.metadata == metadata
+                && saved.digest == digest
             {
-                return Err("Resolve the outstanding delivery before allocating another sequence.".into());
-            }
-        }
-        // A trial retry needs the same current authorization as a first
-        // reservation. Ordinary slots can still outlive their budget file.
-        #[cfg(any(test, feature = "history-qa"))]
-        let recheck = witness.is_some();
-        #[cfg(not(any(test, feature = "history-qa")))]
-        let recheck = false;
-        if !recheck {
-            if let Some(slot) = saved {
-                return Ok(slot);
-            }
+                Ok(saved)
+            } else {
+                Err("Resolve the outstanding delivery before allocating another sequence.".into())
+            };
         }
         if let Some(id) = local {
             let folder: String = tx
@@ -3499,25 +3444,10 @@ impl Budgets {
                 })
                 .map_err(error)?;
             let path = folder_path(&self.data_dir, &folder)?.join("budget.sqlite3");
-            let verified = || -> Result<_> {
-                let db = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-                    .map_err(error)?;
-                if crate::sync_storage::confirmed::active(&db)?
-                    && (!cfg!(any(test, feature = "history-qa")) || manifest.get("resource").is_some())
-                {
-                    return Err(crate::format::update_required());
-                }
-                crate::sync_storage::journal::request(&db, Some(op))?.ok_or_else(|| {
-                    "Persist the budget upload intent before allocating account delivery.".into()
-                })
-            };
-            #[cfg(any(test, feature = "history-qa"))]
-            let intent = match witness {
-                Some(proof) => proof.verify(&path, op, digest)?,
-                None => verified()?,
-            };
-            #[cfg(not(any(test, feature = "history-qa")))]
-            let intent = verified()?;
+            let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .map_err(error)?;
+            let intent = crate::sync_storage::journal::request(&db, Some(op))?
+                .ok_or("Persist the budget upload intent before allocating account delivery.")?;
             if intent.identity.account_id != account
                 || intent.manifest != *manifest
                 || intent.payload != payload
@@ -3528,9 +3458,6 @@ impl Budgets {
                     "Account delivery must exactly match its durable budget upload intent.".into(),
                 );
             }
-        }
-        if let Some(slot) = saved {
-            return Ok(slot);
         }
         let (installation, sequence): (String, String) = tx
             .query_row(
@@ -3564,8 +3491,6 @@ impl Budgets {
             receipt: None,
         };
         crate::sync_storage::frozen::prepare(&tx, account, &slot)?;
-        #[cfg(any(test, feature = "history-qa"))]
-        crate::sync_storage::journal::history::delivery::interrupt("reserve");
         tx.commit().map_err(error)?;
         Ok(slot)
     }
@@ -3606,8 +3531,6 @@ impl Budgets {
         slot.state = "received".into();
         slot.receipt = Some(receipt.clone());
         crate::sync_storage::frozen::receive(&tx, account, &slot)?;
-        #[cfg(any(test, feature = "history-qa"))]
-        crate::sync_storage::journal::history::delivery::interrupt("receipt");
         tx.commit().map_err(error)
     }
     /// Gives this library a new installation identity, for when the server has answered that
@@ -3736,8 +3659,6 @@ impl Budgets {
         tx.execute("DELETE FROM delivery_slot WHERE account_id=?1", [account])
             .map_err(error)?;
         bump(&tx)?;
-        #[cfg(any(test, feature = "history-qa"))]
-        crate::sync_storage::journal::history::delivery::interrupt("completed");
         tx.commit().map_err(error)
     }
     /// An intentionally removed download has no financial binding to install.

@@ -1222,6 +1222,8 @@
   "cloud_plan_payment_failed": "Eşitlemenin son ödemesi gerçekleşmedi. Eşitlemeye devam etmek için ödeme yönteminizi güncelleyin.",
   "cloud_plan_renews": "{arg1} tarihinde yenilenir",
   "cloud_privacy": "Gizlilik ve tercihleriniz",
+  "cloud_remove_device": "Bu cihaz kaldırılsın mı?",
+  "cloud_remove_device_detail": "Yalnızca eski bir kurulumu kaldırın. Eşitleme, güncellemeyi beklemeden devam eder. Yerel bütçeler ve anahtar cihazda kalır. Güncellenen uygulama yeniden kaydolabilir.",
   "cloud_reset_copies": "Diğer cihazların her biri bu bütçeleri alır ve kendi kopyasını bütçe kitaplığında saklar. Yeni bütçe olarak kurtar seçeneği yalnızca o cihazda bulunan verileri geri getirir.",
   "cloud_reset_devices": "Diğer cihazların kilidi yeni kurtarma koduyla açılır veya bu cihazdan eklenir.",
   "cloud_reset_instead": "Başka bir cihazınız hâlâ eşitliyorsa bu cihazı oradan ekleyin. Bu şekilde hiçbir şey silinmez.",

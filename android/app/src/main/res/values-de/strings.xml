@@ -4280,4 +4280,6 @@
     <string name="assistant_provider_custom">Anderer KI-Dienst (OpenAI-kompatibel)</string>
     <string name="assistant_service_address">Dienstadresse</string>
     <string name="connected_to_address">Verbunden mit %1$s.</string>
+    <string name="cloud_remove_device">Dieses Gerät entfernen?</string>
+    <string name="cloud_remove_device_detail">Entferne nur eine alte Installation. Dann muss die Synchronisierung nicht auf das Update warten. Lokale Budgets und Schlüssel bleiben auf dem Gerät. Die aktualisierte App kann sich erneut registrieren.</string>
 </resources>

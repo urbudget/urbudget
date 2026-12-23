@@ -23,6 +23,7 @@ export type SyncReport = {
   budgets: BudgetSync[];
   openChanged: boolean;
   accessChanges?: { id:string; accessRevision:string; canRead:boolean; canWrite:boolean; canManage:boolean }[];
+  activeRevision?: string;
   changedBudgets?: { id: string; revision: string }[];
   libraryVersion?: string;
 };
@@ -98,6 +99,7 @@ export const cloud = {
   dismissNotes: (id: string, token: string) => call<void>("sync_dismiss_notes", { id, token }),
   syncLock: () => call<void>("sync_lock"),
   /** The devices that sync with the account, this computer first. */
+  syncRemoveDevice: (id: string) => call<null>("sync_remove_device", { id }),
   syncDevices: () => call<{ devices: SyncDevice[] }>("sync_devices"),
 };
 
@@ -119,9 +121,10 @@ export function syncCanReconcile(status: Pick<CloudStatus, "email" | "sync"> | n
 }
 
 /** Evaluate against the currently displayed identity, which may have switched during sync. */
-export function syncInvalidatesActive(report: Pick<SyncReport, "openChanged" | "changedBudgets" | "accessChanges">, id: string, revision: string, activeId?: string | null) {
+export function syncInvalidatesActive(report: Pick<SyncReport, "openChanged" | "changedBudgets" | "accessChanges" | "activeRevision">, id: string, revision: string, activeId?: string | null) {
   if (activeId !== undefined && (activeId ?? "") !== id) return true;
   if (report.accessChanges?.some(change => change.id === id)) return true;
+  if (report.activeRevision?.startsWith(id + ":") && revision.startsWith(id + ":") && report.activeRevision !== revision) return true;
   return report.changedBudgets !== undefined
     ? report.changedBudgets.some(change => change.id === id && (!change.revision || change.revision !== revision))
     : report.openChanged;
@@ -196,6 +199,7 @@ export function useCloud(open: OpenBudget) {
           const sameBudget = status?.library?.activeId === now.budgetId && !!now.budgetId;
           const revision = sameBudget && !report.accessChanges?.some(change => change.id === now.budgetId)
             ? report.changedBudgets?.find(change => change.id === now.budgetId)?.revision
+              ?? (report.activeRevision?.startsWith(now.budgetId + ":") ? report.activeRevision : undefined)
             : undefined;
           await now.fetchDatabase(revision);
         } else if (changed || waiting) {

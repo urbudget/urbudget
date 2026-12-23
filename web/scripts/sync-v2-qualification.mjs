@@ -1,6 +1,5 @@
 // Optional local checks registered by sync-v2-sharing.mjs. These only run
 // on disposable devices on an isolated Worker with synthetic accounts.
-import { syncState } from "./sync-v2-state.mjs";
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
@@ -10,102 +9,6 @@ export function qualificationChecks({ size, only, transaction, open }, {
   account, check, join, settled, pass, share, invite, starting, mine, row,
   clear, budget, only1, uploads, month, secret,
 }) {
-  if (process.env.SYNC_QA_TRIAL) {
-    const who = account("trial_user", true);
-    check("confirmed history trial blocks an old writer and returns to the old app", async () => {
-      const program = process.env.SYNC_QA_PREVIOUS;
-      assert.ok(program);
-      const d = await join(who, "trial-sender", { program });
-      const marker = randomBytes(16).toString("hex");
-      const id = await d.call("create_budget", { budget: { ...starting(20), name: "Trial " + marker } });
-      await d.call("library_open", { id });
-      await settled(d);
-      await clear(d, "existing-1");
-      await settled(d);
-      const peer = await join(who, "trial-peer");
-      await open(peer, (await only1(d)).remoteId);
-      await settled(d, peer);
-      assert.equal((await only1(d)).pending, false);
-      const { databasePath, token } = await d.call("database_status");
-      assert.ok(databasePath.startsWith(d.folder + sep));
-      const trial = (mode, input) => {
-        const result = execFileSync(process.env.SYNC_QA_TRIAL, ["--ignored", "--exact",
-          "store::confirmed_trial::cases::disposable_service_copy", "--nocapture"], {
-          input, encoding: "utf8", env: { ...process.env, SYNC_QA_TRIAL_MARKER: marker,
-            SYNC_QA_TRIAL_TARGET: databasePath, SYNC_QA_TRIAL_MODE: mode },
-        });
-        assert.match(result, /1 passed/);
-      };
-      const stale = () => d.call("edit_budget", { expectedToken: token, ...month, steps: [
-        { method: "saveTransaction", params: { transaction: { id: "existing-2", memo: "stale" }, removeFields: [] } }
-      ] });
-      // Hold a compiled pre-upgrade read on the original connection.
-      // A writer fence alone cannot prevent this statement reading a stale checkpoint.
-      const { DatabaseSync } = await import("node:sqlite");
-      const reader = new DatabaseSync(databasePath, { readOnly: true });
-      try {
-        const legacy = reader.prepare("SELECT data FROM sync_binding_v2 WHERE id=1");
-        const checkpoint = legacy.get().data;
-        trial("up");
-        const diagnostic = syncState(databasePath);
-        assert.equal(diagnostic.appliedThrough, JSON.parse(checkpoint).remoteVersion);
-        assert.equal(diagnostic.confirmedSteps, 0);
-        assert.ok(!JSON.stringify(diagnostic).includes(marker));
-        assert.throws(() => legacy.get(), /no such table.*sync_binding_v2/);
-        // Older services may issue the binding query before consulting
-        // the storage version. Require that exact failure or the version
-        // fence. A history-aware reader can hit the writer guard first.
-        // In every case require an unchanged file and a cold-open fence.
-        const stamp = () => reader.prepare("PRAGMA data_version").get().data_version;
-        const before = stamp();
-        await assert.rejects(stale(), /UPDATE_REQUIRED|[Uu]pdate UrBudget|no such table: sync_binding_v2$|Incompatible confirmed history write$/);
-        assert.equal(stamp(), before);
-        assert.deepEqual(syncState(databasePath), diagnostic);
-        await d.halt();
-        d.start(program);
-        await d.call("sync_unlock", { secret });
-        await assert.rejects(d.call("library_open", { id }), /UPDATE_REQUIRED|[Uu]pdate UrBudget/);
-        await d.halt();
-        trial("down");
-        assert.deepEqual(JSON.parse(legacy.get().data), JSON.parse(checkpoint));
-      } finally {
-        reader.close();
-      }
-      d.start(program);
-      await d.call("sync_unlock", { secret });
-      await d.call("library_open", { id });
-      const restored = await budget(d);
-      assert.deepEqual(mine(restored), mine(starting()));
-      assert.equal((await row(d, "existing-2")).memo, "existing-2");
-      assert.equal((await row(d, "existing-1")).status, "cleared");
-      await clear(d, "existing-3");
-      await settled(d, peer);
-      assert.equal((await row(peer, "existing-3")).status, "cleared");
-      assert.equal((await only1(d)).pending, false);
-
-      // Replay one actual sealed request and its local Worker receipt in
-      // a separate disposable library before returning the reply. Lose
-      // the reply on the wire so the ordinary service must recover it.
-      let checked = false, failure;
-      d.fault.trialCommit = bytes => {
-        try { trial("delivery", bytes); checked = true; }
-        catch (error) { failure = error; }
-      };
-      const lost = d.fault.dropped;
-      d.fault.dropCommit = true;
-      await d.call("edit_budget", { expectedToken: (await d.call("database_status")).token, ...month, steps: [
-        { method: "saveTransaction", params: { transaction: { id: "existing-2", memo: "trial memo" }, removeFields: [] } }
-      ] });
-      await settled(d, peer);
-      if (failure) throw failure;
-      assert.ok(checked);
-      assert.equal(d.fault.dropped, lost + 1);
-      assert.equal((await row(peer, "existing-2")).memo, "trial memo");
-      assert.equal((await only1(d)).pending, false);
-    });
-  }
-
-  // A fixed mix lets us count which private revisions qualify.
   if (only === "mixed workload") {
     const owner = account("mixed_owner", true), editor = account("mixed_editor");
     const sizeHint = size || 5000;

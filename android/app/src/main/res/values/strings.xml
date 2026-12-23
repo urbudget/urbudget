@@ -4752,4 +4752,6 @@
     <string name="assistant_provider_custom">Another AI service (OpenAI-compatible)</string>
     <string name="assistant_service_address">Service address</string>
     <string name="connected_to_address">Connected to %1$s.</string>
+    <string name="cloud_remove_device">Remove this device?</string>
+    <string name="cloud_remove_device_detail">Only remove an old installation. This lets sync proceed without waiting for it to update. It keeps its local budgets and key. An updated app can register again.</string>
 </resources>

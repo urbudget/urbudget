@@ -1222,6 +1222,8 @@
   "cloud_plan_payment_failed": "Le dernier paiement de synchronisation n'a pas abouti. Mettez à jour votre moyen de paiement pour continuer à synchroniser.",
   "cloud_plan_renews": "Renouvellement le {arg1}",
   "cloud_privacy": "Confidentialité et vos choix",
+  "cloud_remove_device": "Retirer cet appareil ?",
+  "cloud_remove_device_detail": "Retirez uniquement une ancienne installation. La synchronisation pourra continuer sans attendre sa mise à jour. L’appareil conserve ses budgets locaux et sa clé. L’app mise à jour pourra se réinscrire.",
   "cloud_reset_copies": "Chacun reçoit ensuite ces budgets et garde sa propre copie dans la bibliothèque de budgets. Récupérer comme nouveau budget rétablit ce que seul cet appareil possédait.",
   "cloud_reset_devices": "Les autres appareils sont déverrouillés avec le nouveau code de récupération ou ajoutés depuis celui-ci.",
   "cloud_reset_instead": "Si un autre de vos appareils se synchronise encore, ajoutez plutôt celui-ci depuis l'autre. Rien n'est supprimé ainsi.",

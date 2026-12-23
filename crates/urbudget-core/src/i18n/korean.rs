@@ -131,6 +131,7 @@ pub(super) const MESSAGES: &[(&str, &str)] = &[
     ("Everyone goes back to what this device last received. Later changes by others may be lost.", "모두의 예산이 이 기기가 마지막으로 받은 상태로 돌아가요. 그 이후 다른 사람이 변경한 내용은 사라질 수 있어요."),
     ("The last change may be from a newer UrBudget, so update this device first. If that doesn't help, everyone goes back to what this device last received, and later changes by others may be lost.", "마지막 변경 사항이 최신 버전의 UrBudget에서 왔을 수 있으니 먼저 이 기기를 업데이트하세요. 그래도 안 되면 모두의 예산이 이 기기가 마지막으로 받은 상태로 돌아가고, 그 이후 다른 사람이 변경한 내용은 사라질 수 있어요."),
     ("This invitation isn't complete. Ask for it again.", "초대가 완전하지 않아요. 다시 요청하세요."),
+    ("You can't remove this device from here.", "여기서는 이 기기를 삭제할 수 없습니다."),
     ("Unlock sync on this device first.", "먼저 이 기기에서 동기화 잠금을 해제하세요."),
     ("This device can't keep the sync key safely, so sync can't be set up or reset here.", "이 기기에는 동기화 키를 안전하게 보관할 수 없어 여기에서 동기화를 설정하거나 재설정할 수 없어요."),
     ("Restore this budget or recover it as a copy before opening it.", "이 예산을 열기 전에 복원하거나 사본으로 복구하세요."),

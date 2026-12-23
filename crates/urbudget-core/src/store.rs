@@ -253,8 +253,6 @@ enum Candidate {
 }
 
 mod incoming;
-#[cfg(test)]
-mod confirmed_trial;
 mod register;
 pub use register::RegisterParent;
 pub(crate) use incoming::access_stamp;
@@ -294,9 +292,6 @@ impl Cache {
     }
 }
 
-#[cfg(any(test, feature = "history-qa"))]
-pub(crate) mod memo;
-
 // A reviewed command may allocate fresh identities. Keep exactly its changes
 // until the next attempt, without retaining a second copy of the ledger.
 // commit_prepared still enforces the preview key, date, token and write fence.
@@ -312,10 +307,6 @@ struct ReviewedCommand {
 }
 
 pub struct Store {
-    #[cfg(any(test, feature = "history-qa"))]
-    pub(crate) memo: Option<Box<memo::Window>>,
-    #[cfg(any(test, feature = "history-qa"))]
-    pub(crate) file_identity: Option<(u64, u64)>,
     pub(crate) connection: Connection,
     path: PathBuf,
     /// Budget id, part of every save token so a window can never commit into another budget.
@@ -411,7 +402,7 @@ fn has_column(c: &Connection, table: &str, column: &str) -> Result<bool> {
 }
 /// A file's storage protocol (`user_version`) and budget schema, read in the caller's
 /// transaction. A file without `metadata.budget_schema` is at the default schema.
-pub(crate) fn versions(c: &Connection) -> Result<(u32, u32)> {
+fn versions(c: &Connection) -> Result<(u32, u32)> {
     use rusqlite::OptionalExtension;
     let storage: u32 = c.pragma_query_value(None, "user_version", |r| r.get(0)).map_err(error)?;
     let schema = if has_column(c, "metadata", "budget_schema")? {
@@ -428,19 +419,7 @@ pub(crate) fn versions(c: &Connection) -> Result<(u32, u32)> {
 /// Refuses a file this build can't write: storage protocol or budget schema newer than it knows.
 pub(crate) fn check_versions(c: &Connection) -> Result<(u32, u32)> {
     let (storage, schema) = versions(c)?;
-    use crate::sync_storage::confirmed;
-    if storage == confirmed::STORAGE {
-        #[cfg(any(test, feature = "history-qa"))]
-        if matches!(confirmed::writer::authorized(c), Ok(true)) && confirmed::active(c)? {
-            format::check_schema(schema)?;
-            return Ok((storage, schema));
-        }
-        return Err(format::update_required());
-    }
     format::check_storage(storage)?;
-    if confirmed::present(c)? {
-        return Err(format::update_required());
-    }
     format::check_schema(schema)?;
     Ok((storage, schema))
 }
@@ -464,16 +443,6 @@ fn adopt(tx: &Connection, schema: u32) -> Result<()> {
     }
     Ok(())
 }
-/// Validate the confirmed projection without including device-only extras.
-#[cfg(any(test, feature = "history-qa"))]
-pub(crate) fn confirmed_projection(tx: &Connection, schema: u32) -> Result<Budget> {
-    let mut saved = read_rows(tx, schema)?;
-    for key in HEAVY_EXTRAS {
-        saved.extra.remove(*key);
-    }
-    Ok(saved)
-}
-
 /// The records of a budget file as stored, at `schema`, before normalizing or validating.
 fn read_rows(tx: &Connection, schema: u32) -> Result<Budget> {
     let (name, currency) = tx
@@ -802,8 +771,6 @@ pub(crate) fn wake_sync(path: &Path, saved: bool) {
 
 /// The file a write goes to.
 struct Target<'a> {
-    #[cfg(any(test, feature = "history-qa"))]
-    memo: &'a mut Option<Box<memo::Window>>,
     connection: &'a mut Connection,
     path: &'a Path,
     id: &'a str,
@@ -818,7 +785,7 @@ struct Target<'a> {
 /// with nothing in it and no record writes nothing. The status is read inside the lock: read after
 /// the commit, it could acknowledge a competing writer's version.
 fn write_locked(
-    Target { connection, path, id, hold, request, #[cfg(any(test, feature = "history-qa"))] memo }: Target<'_>,
+    Target { connection, path, id, hold, request }: Target<'_>,
     expected: &str,
     cached: Option<&str>,
     conflict: impl Fn() -> String,
@@ -847,12 +814,6 @@ fn write_locked(
     // Only the writer can supply an edit. Enrollment can race preparation
     // through another connection, so recheck it under the revision lock.
     let local = matches!(record, Record::Local(_));
-    #[cfg(any(test, feature = "history-qa"))]
-    let mut warm = match (&record, &rows) {
-        (Record::Local(Some(_)), Rows::Changes { before, .. }) if schema.is_none() =>
-            memo::Window::take(memo, &tx, before, current.revision)?,
-        _ => None,
-    };
     if let Record::Local(edit) = &record {
         if crate::ordered_edits::enrolled(&tx)? != edit.is_some() {
             return Err("CONFLICT: Sync enrollment changed while preparing this edit.".into());
@@ -863,11 +824,7 @@ fn write_locked(
                 Rows::Changes { before, .. } => *before,
                 Rows::Whole(_) => { loaded = read_rows(&tx, file_schema)?; &loaded }
             };
-            #[cfg(any(test, feature = "history-qa"))]
-            let verified = warm.is_some();
-            #[cfg(not(any(test, feature = "history-qa")))]
-            let verified = false;
-            if !verified { crate::sync_storage::confirmed::before_local_edit(&tx)?; }
+            crate::sync_storage::suffix::compact(&tx)?;
             crate::ordered_edits::bootstrap(&tx, current.revision, prior)?;
         }
     }
@@ -900,12 +857,7 @@ fn write_locked(
                 Rows::Changes { after, .. } => after,
                 Rows::Whole(budget) => budget,
             };
-            crate::ordered_edits::commit(&tx, status.revision, *edit, saved,
-                #[cfg(any(test, feature = "history-qa"))] warm.as_ref().map(|w| &w.writers))?;
-            #[cfg(any(test, feature = "history-qa"))]
-            if let (Some(w), Rows::Changes { before, patch, .. }) = (&mut warm, &rows) {
-                if !w.capture(&tx, before, patch, status.revision)? { warm = None; }
-            }
+            crate::ordered_edits::commit(&tx, status.revision, *edit, saved)?;
         },
         Record::Base { revision, base } => {
             if matches!(rows, Rows::Changes {after, ..} if after == base) {
@@ -919,7 +871,9 @@ fn write_locked(
             }
             if actions { crate::sync_storage::ensure_action_writer(&tx)?; }
             if !adopting {
-                let through = crate::sync_storage::confirmed::gap(&tx)?;
+                let through: Option<String> = tx.query_row(
+                    "SELECT MAX(through) FROM sync_catchup", [], |r| r.get(0),
+                ).map_err(error)?;
                 if let Some(required) = through {
                     if crate::sync_storage::decimal(&binding.remote_version)? < crate::sync_storage::decimal(&required)? {
                         return Err("SYNC_GAP: Reload the budget through its accepted version.".into());
@@ -945,13 +899,11 @@ fn write_locked(
             if let Some(own) = own {
                 Store::write_own_record(&tx, own)?;
             }
-            crate::sync_storage::confirmed::clear_gap(&tx)?;
+            tx.execute("DELETE FROM sync_catchup WHERE id=1", []).map_err(error)?;
             crate::sync_storage::write_notices(&tx, binding, notices)?;
         }
     }
     tx.commit().map_err(error)?;
-    #[cfg(any(test, feature = "history-qa"))]
-    { *memo = warm; }
     if local { wake_sync(path, true); }
     Ok(status)
 }
@@ -1004,27 +956,6 @@ fn write_binding(
     intent: Option<&crate::sync_storage::UploadIntent>,
     dirty: bool,
 ) -> Result<()> {
-    #[cfg(any(test, feature = "history-qa"))]
-    if crate::sync_storage::confirmed::active(tx)? {
-        use crate::sync_storage::confirmed;
-        if intent.is_some() { return Err(crate::format::update_required()); }
-        let (_, proof) = confirmed::read(tx)?;
-        let mut next = binding.clone();
-        next.acknowledged_local_revision = if dirty { proof.head.revision } else { status.revision };
-        confirmed::writer::replace(tx, &proof, &next, None, &|_| {})?;
-        tx.execute("UPDATE sync_local_state SET dirty=?1,blocked=0 WHERE id=1", [dirty])
-            .map_err(error)?;
-        return Ok(());
-    }
-    #[cfg(feature = "history-qa")]
-    if crate::sync_storage::confirmed::writer::authorized(tx)? {
-        if dirty || intent.is_some() { return Err(crate::format::update_required()); }
-        let mut initial = binding.clone();
-        initial.acknowledged_local_revision = status.revision;
-        crate::sync_storage::confirmed::writer::first_download(tx, &initial)?;
-        tx.execute("UPDATE sync_local_state SET dirty=0,blocked=0 WHERE id=1", []).map_err(error)?;
-        return Ok(());
-    }
     let revision = if dirty { -1 } else { status.revision };
     crate::sync_storage::write_binding_at(tx, binding, revision)?;
     if let Some(intent) = intent {
@@ -1122,10 +1053,6 @@ impl Store {
         connection
             .busy_timeout(Duration::from_secs(3))
             .map_err(error)?;
-        #[cfg(feature = "history-qa")]
-        if crate::sync_storage::history_qa::reopen(&connection, path)? {
-            return Ok(Self::from_connection(connection, path, id));
-        }
         // Access is decided before anything writes. A file a newer UrBudget made is never
         // migrated and gets no writer from this build: `read_only` is how it's shown.
         check_versions(&connection)?;
@@ -1137,7 +1064,7 @@ impl Store {
             .map_err(error)?;
         // Named columns: a protocol-4 file's metadata has one more.
         connection.execute_batch("BEGIN IMMEDIATE").map_err(error)?;
-        // Another connection could have converted the file since preflight.
+        // An upgraded peer could have changed the format since preflight.
         check_versions(&connection)?;
         connection.execute_batch("
             CREATE TABLE IF NOT EXISTS metadata (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, saved_at TEXT NOT NULL, name TEXT NOT NULL, currency TEXT NOT NULL);
@@ -1165,11 +1092,7 @@ impl Store {
                 .map_err(error)?;
         }
         connection.execute_batch("COMMIT;").map_err(error)?;
-        Ok(Self::from_connection(connection, path, id))
-    }
-
-    fn from_connection(connection: Connection, path: &Path, id: &str) -> Self {
-        Self {
+        Ok(Self {
             connection,
             path: path.to_path_buf(),
             id: id.to_owned(),
@@ -1180,11 +1103,7 @@ impl Store {
             approval: None,
             review_day: None,
             update_hold: None,
-            #[cfg(any(test, feature = "history-qa"))]
-            memo: None,
-            #[cfg(any(test, feature = "history-qa"))]
-            file_identity: memo::file_identity(path),
-        }
+        })
     }
 
     /// Reads a budget file without changing it: no writer, no migration, versions, revision and
@@ -1200,14 +1119,7 @@ impl Store {
         let tx = connection.transaction().map_err(error)?;
         let (storage, schema) = versions(&tx)?;
         let status = Self::status_from(&tx, path, id)?;
-        if with_budget {
-            crate::sync_storage::check_access(&tx, path)?;
-            if crate::sync_storage::confirmed::present(&tx)? {
-                // This is still a read-only preview. Do not display a
-                // partially converted or unverifiable file as a good copy.
-                crate::sync_storage::confirmed::read(&tx)?;
-            }
-        }
+        if with_budget { crate::sync_storage::check_access(&tx, path)?; }
         let budget = if with_budget { read_rows(&tx, schema).ok() } else { None };
         Ok(Access {
             storage,
@@ -1287,7 +1199,7 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn status_from(connection: &Connection, path: &Path, id: &str) -> Result<Status> {
+    fn status_from(connection: &Connection, path: &Path, id: &str) -> Result<Status> {
         let (revision, saved_at): (i64, String) = connection
             .query_row(
                 "SELECT revision,saved_at FROM metadata WHERE id=1",
@@ -1751,13 +1663,7 @@ impl Store {
         // beside the backup (the copy keeps the budget's journal mode).
         let copy = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(|_| failed())?;
         let check: String = copy.query_row("PRAGMA quick_check", [], |r| r.get(0)).map_err(|_| failed())?;
-        let readable = crate::sync_storage::confirmed::snapshot(&copy, |db| {
-            if crate::sync_storage::confirmed::active(db)? {
-                crate::sync_storage::confirmed::read(db)?;
-            }
-            db.query_row("SELECT revision FROM metadata WHERE id=1", [], |r| r.get::<_, i64>(0))
-                .map_err(error)
-        });
+        let readable = copy.query_row("SELECT revision FROM metadata WHERE id=1", [], |r| r.get::<_, i64>(0));
         copy.close().map_err(|_| failed())?;
         if check != "ok" || readable.is_err() {
             return Err(failed());
@@ -1806,7 +1712,7 @@ impl Store {
                     origin,
                 )?,
                 Candidate::Posting { field, index, changed, .. } => Entry::posting(
-                    *field,
+                    *field, linked.then_some(cache.persisted.schema_version),
                     &cache.persisted.transactions[*index],
                     changed,
                     inverse.clone(),
@@ -1827,8 +1733,6 @@ impl Store {
                 id,
                 request: self.request.as_ref(),
                 hold: update_hold,
-                #[cfg(any(test, feature = "history-qa"))]
-                memo: &mut self.memo,
             },
             expected_token,
             Some(&cache.token),
@@ -1985,14 +1889,10 @@ impl Store {
                 authored: result.action,
                 candidate: Candidate::Budget(Box::new(result.budget)),
             };
-            let edit = self.commit_prepared(expected, Origin::User, prepared)?;
-            // A batch can collapse to one apparent scalar write. Only
-            // the single posting editor above can retain a warm window.
-            #[cfg(any(test, feature = "history-qa"))]
-            if edit.status.token != expected {
-                self.memo = None;
-            }
-            (edit, summary)
+            (
+                self.commit_prepared(expected, Origin::User, prepared)?,
+                summary,
+            )
         };
         self.cache.as_mut().unwrap().totals = as_of.map(|reference| EditTotals {
             token: result.0.status.token.clone(),
@@ -2444,8 +2344,6 @@ impl Store {
                 id,
                 request: self.request.as_ref(),
                 hold: update_hold,
-                #[cfg(any(test, feature = "history-qa"))]
-                memo: &mut self.memo,
             },
             expected_token,
             None,
@@ -2669,11 +2567,7 @@ impl Store {
         let eligible = matches!(&record, Record::V2 { actions: true, adopting: false, dirty: false, .. })
             && cache.schema == schema;
         let status = write_locked(
-            Target {
-                connection, path, id, request: None, hold: update_hold,
-                #[cfg(any(test, feature = "history-qa"))]
-                memo: &mut self.memo,
-            },
+            Target { connection, path, id, request:None, hold: update_hold },
             expected_token,
             Some(&cache.token),
             || t!("CONFLICT: The database changed while syncing. Sync tries again shortly."),
@@ -2874,14 +2768,6 @@ impl Store {
         if let Some(path) = newest {
             let matches = || -> Result<bool> {
                 let conn = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(error)?;
-                // Equal financial rows do not identify a confirmed parent.
-                // Take a fresh verified copy across either side of conversion,
-                // or while the confirmed tip can advance without a row change.
-                if crate::sync_storage::confirmed::active(&conn)?
-                    || crate::sync_storage::confirmed::active(&self.connection)?
-                {
-                    return Ok(false);
-                }
                 let rev: i64 = conn.query_row("SELECT revision FROM metadata WHERE id=1", [], |r| r.get(0)).map_err(error)?;
                 if self.status()?.revision != rev { return Ok(false); }
                 let check: String = conn.query_row("PRAGMA quick_check", [], |r| r.get(0)).map_err(error)?;

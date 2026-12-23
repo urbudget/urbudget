@@ -4743,4 +4743,6 @@
     <string name="assistant_provider_custom">Другой ИИ-сервис (совместимый с OpenAI)</string>
     <string name="assistant_service_address">Адрес сервиса</string>
     <string name="connected_to_address">Подключено к %1$s.</string>
+    <string name="cloud_remove_device">Удалить это устройство?</string>
+    <string name="cloud_remove_device_detail">Удаляйте только старую установку приложения. Синхронизация продолжится, не дожидаясь обновления. Локальные бюджеты и ключ останутся на устройстве. После обновления приложение сможет зарегистрироваться снова.</string>
 </resources>

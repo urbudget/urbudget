@@ -1222,6 +1222,8 @@
   "cloud_plan_payment_failed": "Die letzte Zahlung für die Synchronisierung ist fehlgeschlagen. Aktualisiere deine Zahlungsmethode, um weiter zu synchronisieren.",
   "cloud_plan_renews": "Verlängert sich am {arg1}",
   "cloud_privacy": "Datenschutz & deine Optionen",
+  "cloud_remove_device": "Dieses Gerät entfernen?",
+  "cloud_remove_device_detail": "Entferne nur eine alte Installation. Dann muss die Synchronisierung nicht auf das Update warten. Lokale Budgets und Schlüssel bleiben auf dem Gerät. Die aktualisierte App kann sich erneut registrieren.",
   "cloud_reset_copies": "Jedes dieser Geräte erhält dann diese Budgets und behält seine eigene Kopie in der Budget-Bibliothek. „Als neues Budget wiederherstellen“ holt alles zurück, was nur dort war.",
   "cloud_reset_devices": "Andere Geräte werden mit dem neuen Wiederherstellungscode entsperrt oder von diesem Gerät hinzugefügt.",
   "cloud_reset_instead": "Wenn ein anderes deiner Geräte noch synchronisiert, füge dieses stattdessen von dort hinzu. So wird nichts gelöscht.",

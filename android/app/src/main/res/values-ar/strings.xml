@@ -5343,4 +5343,6 @@
     <string name="assistant_provider_custom">خدمة ذكاء اصطناعي أخرى (متوافقة مع OpenAI)</string>
     <string name="assistant_service_address">عنوان الخدمة</string>
     <string name="connected_to_address">متصل بـ \u2068%1$s\u2069.</string>
+    <string name="cloud_remove_device">هل تريد إزالة هذا الجهاز؟</string>
+    <string name="cloud_remove_device_detail">أزل التثبيت القديم فقط لتستمر المزامنة من دون انتظار تحديثه. يحتفظ الجهاز بميزانياته المحلية ومفتاحه. يمكن للتطبيق المحدّث التسجيل مجددًا.</string>
 </resources>

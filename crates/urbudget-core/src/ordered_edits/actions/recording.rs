@@ -3,7 +3,7 @@
 //! fall back to full recording until their complete write set is known.
 use super::*;
 
-pub(super) enum Scope {
+pub(in crate::ordered_edits) enum Scope {
     Ledger,
     Posting(Option<usize>),
 }
@@ -68,7 +68,7 @@ impl Scope {
     pub(super) fn is_local(&self) -> bool {
         matches!(self, Self::Posting(_))
     }
-    pub(super) fn snapshot(&self, b: &Budget) -> Budget {
+    pub(in crate::ordered_edits) fn snapshot(&self, b: &Budget) -> Budget {
         match self {
             Self::Ledger => b.clone(),
             Self::Posting(n) => Budget {

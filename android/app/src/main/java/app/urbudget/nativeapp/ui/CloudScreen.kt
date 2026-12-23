@@ -109,6 +109,7 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
     var scanning by remember { mutableStateOf(false) }
     // What few people need (Sync automatically, a new recovery code, lock, reset, the plan's details) stays folded away until asked for.
     var more by remember { mutableStateOf(false) }
+    var removingDevice by remember(signedIn) { mutableStateOf<SyncDevice?>(null) }
     var devicesRevision by remember { mutableIntStateOf(0) }
     // The moment "Last synced 2 minutes ago" counts from, moved on twice a minute and whenever the status changes.
     var now by remember { mutableStateOf(Instant.now()) }
@@ -385,15 +386,19 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
                     ListCard(pageItem()) { ListRow(stringResource(R.string.cloud_set_up_or_unlock), icon = Icons.Outlined.Key, onClick = { if (!busy) work { keyInfo = NativeServices.read("sync_key_info") as? JSONObject } }) }
                 }
             }
-            // 4. The devices that sync, while sync is on here. The list only shows: a device keeps the key it was given.
-            // The card grows as they're found, rather than the page under it jumping.
+            // 4. Devices registered for sync.
             if (unlocked) {
                 item(key = "devices:title") { Box(pageItem()) { SectionTitle(stringResource(R.string.cloud_devices)) } }
                 item(key = "devices") {
                     ListCard(pageItem().animateContentSize().heldBack(devicesPage)) {
                         devices.forEach { device ->
                             ListRow(deviceTitle(device), subtitle = deviceDetail(device, now), icon = if (device.current) Icons.Outlined.Smartphone else Icons.Outlined.Devices,
-                                iconTint = ur.text2, iconFill = ur.zeroSoft, chevron = false, divider = true)
+                                iconTint = ur.text2, iconFill = ur.zeroSoft, chevron = false, divider = true,
+                                trailing = if (device.current) null else ({
+                                    TextButton({ removingDevice = device }, enabled = !busy) {
+                                        Text(stringResource(R.string.common_remove), color = ur.negative)
+                                    }
+                                }))
                         }
                         ListRow(stringResource(R.string.pair_add_device), icon = Icons.Outlined.Add, onClick = { if (!busy) { error = null; dialog = "addDevice" } })
                     }
@@ -532,6 +537,23 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
         confirmButton = { TextButton({ call("sync_reset", JSONObject().put("closeOwned", owned)) { dialog = ""; vm.service("sync_now") } }, enabled = !busy) { Text(stringResource(R.string.cloud_reset_sync), color = ur.negative) } },
         dismissButton = { TextButton({ dialog = "" }, enabled = !busy) { Text(stringResource(R.string.common_cancel)) } })
     // The code or passphrase the key was made from can't be shown again, so a lost one is replaced. Only a reset retires it.
+    removingDevice?.let { device ->
+        AlertDialog(
+            onDismissRequest = { if (!busy) removingDevice = null },
+            title = { Text(stringResource(R.string.cloud_remove_device)) },
+            text = { Text(deviceTitle(device) + "\n\n" + stringResource(R.string.cloud_remove_device_detail)) },
+            confirmButton = {
+                TextButton({
+                    removingDevice = null
+                    call("sync_remove_device", JSONObject().put("id", device.id)) {
+                        devicesRevision++
+                        vm.service("sync_now")
+                    }
+                }, enabled = !busy) { Text(stringResource(R.string.common_remove), color = ur.negative) }
+            },
+            dismissButton = { TextButton({ removingDevice = null }, enabled = !busy) { Text(stringResource(R.string.common_cancel)) } },
+        )
+    }
     if (dialog == "newCode") AlertDialog(onDismissRequest = { if (!busy) dialog = "" }, title = { Text(stringResource(R.string.cloud_new_code_title)) },
         text = { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(stringResource(R.string.cloud_new_code_message))

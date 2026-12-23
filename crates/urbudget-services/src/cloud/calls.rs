@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 pub const METHODS: &[&str] = &[
     "cloud_status", "account_start", "account_verify", "account_overview", "account_sign_out", "account_open",
     "account_delete", "sync_household", "sync_resources", "sync_membership", "sync_now", "sync_enable", "sync_signal", "sync_wait", "sync_stop_wait", "sync_dismiss_notes",
-    "sync_key_info", "sync_devices", "sync_setup", "sync_unlock", "sync_upgrade", "sync_reset", "sync_recovery_create",
+    "sync_key_info", "sync_devices", "sync_remove_device", "sync_setup", "sync_unlock", "sync_upgrade", "sync_reset", "sync_recovery_create",
     "sync_recovery_unsaved", "sync_recovery_saved", "sync_pair_offer", "sync_pair_state", "sync_pair_cancel",
     "sync_pair_approve", "sync_pair_request", "sync_pair_wait", "sync_download", "sync_lock",
 ];
@@ -96,6 +96,7 @@ async fn call(cloud: &Cloud, db: &Database, library: &Library, method: &str, p: 
         }
         "sync_dismiss_notes" => done(v2::dismiss_notes(cloud, db, library, &text("id")?, &text("token")?)),
         "sync_key_info" => sync::sync_key_info(cloud, library).await,
+        "sync_remove_device" => v2::remove_device(cloud, library, &text("id")?).await,
         "sync_devices" => v2::devices(cloud, library).await,
         // Without a passphrase these make a recovery code here and answer with it as `recoveryCode`.
         "sync_setup" => sync::sync_setup(cloud, db, library, optional(p, "passphrase")?).await,

@@ -2,6 +2,12 @@ import { describe, it, expect, vi } from "vitest";
 vi.mock("./bridge", () => ({desktop:false, api:{}}));
 import { syncInvalidatesActive, syncCanReconcile } from "./cloud";
 describe("sync invalidations", () => {
+  it("catches a background update after an idle sync without invalidating another file", () => {
+    const report = {openChanged:false,changedBudgets:[],activeRevision:"a:2:1"};
+    expect(syncInvalidatesActive(report,"a","a:1:1","a")).toBe(true);
+    expect(syncInvalidatesActive(report,"a","a:2:1","a")).toBe(false);
+    expect(syncInvalidatesActive(report,"b","b:1:1","b")).toBe(false);
+  });
   it("reconciles locked v2 catalogs, and asks for an account still on protocol 1 only where its key is", () => {
     const status = {email:"qa@example.test",sync:{protocol:2,unlocked:false,last:null}};
     expect(syncCanReconcile(status)).toBe(true);

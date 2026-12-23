@@ -38,7 +38,7 @@ impl Narrow for crate::domain::Transaction {
     }
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Group {
     writes: BTreeSet<String>,
@@ -239,6 +239,33 @@ impl Group {
         missing
     }
 
+    pub(super) fn accepted(&self) -> bool { self.reason.is_none() }
+
+    pub(super) fn restore(
+        &self,
+        budget: &mut Budget,
+        scope: &actions::recording::Scope,
+        index: &mut std::collections::HashMap<String, usize>,
+        written: &mut BTreeSet<String>,
+    ) -> Result<()> {
+        // The normal execution loop updates the actual writer map, derives
+        // inverses, and applies today's audience filter to the restored rows.
+        let apply = |b: &mut Budget| self.clone().install(b, &mut Writers::new(), "local", &mut Index::default());
+        if let actions::recording::Scope::Posting(Some(i)) = scope {
+            let mut one = scope.snapshot(budget);
+            apply(&mut one)?;
+            if one.transactions.len() != 1 || one.transactions[0].id != budget.transactions[*i].id {
+                return Err("Recorded edit changed posting identity".into());
+            }
+            budget.transactions[*i] = one.transactions.pop().unwrap();
+        } else {
+            apply(budget)?;
+            index.clear();
+        }
+        written.extend(self.writes.iter().cloned());
+        Ok(())
+    }
+
     fn install(
         self,
         b: &mut Budget,
@@ -346,9 +373,31 @@ impl Store {
         effects: bool,
         view: Option<&View>,
     ) -> Result<Publication<'b>> {
+        Self::resolve_queue(binding, serde_json::from_value(actions).map_err(error)?, effects, view)
+    }
+
+    /// Keep local result records out of the edit IDs, proofs and network.
+    pub fn resolve_pending<'b>(
+        &mut self,
+        status: &crate::store::Status,
+        binding: &'b crate::sync_storage::Binding,
+        effects: bool,
+        view: Option<&View>,
+    ) -> Result<(i64, Value, Publication<'b>)> {
+        let (cut, queue) = self.pending_prefix(status, &binding.base)?;
+        let actions = serde_json::to_value(&queue).map_err(error)?;
+        let published = Self::resolve_queue(binding, queue, effects, view)?;
+        Ok((cut, actions, published))
+    }
+
+    fn resolve_queue<'b>(
+        binding: &'b crate::sync_storage::Binding,
+        queue: Vec<Action>,
+        effects: bool,
+        view: Option<&View>,
+    ) -> Result<Publication<'b>> {
         #[cfg(feature = "test-support")]
         let _profile = crate::test_support::sync_metrics::span("resolve");
-        let queue: Vec<Action> = serde_json::from_value(actions).map_err(error)?;
         // Older pending edits keep their historical ownership semantics.
         // They may not describe every secondary effect. Publish the resulting
         // state as a checkpoint instead of minting a partial delta.

@@ -54,6 +54,7 @@ struct AccountSyncView: View {
     private var devices: [SyncDevice] { listed.value ?? [] }
     /// Counts devices added from here, so the list is asked for again, and the times it was asked
     /// again for a new device's name.
+    @State private var removingDevice: SyncDevice?
     @State private var devicesAdded = 0
     @State private var devicesAsked = 0
     /// An invitation to a shared budget that arrived as a link or was scanned here.
@@ -449,23 +450,29 @@ struct AccountSyncView: View {
 
     // MARK: Devices
 
-    /// The devices that sync, to look at: taking one off this list wouldn't take back the key it
-    /// holds, so the line under it says what does.
     @ViewBuilder private var devicesSection: some View {
         Section {
             ForEach(devices) { device in
-                Label {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(deviceTitle(device))
-                        TimelineView(.periodic(from: .now, by: 30)) { clock in
-                            if let detail = deviceDetail(device, now: clock.date) {
-                                Text(detail).font(.footnote).foregroundStyle(Color.secondary)
+                HStack {
+                    Label {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(deviceTitle(device))
+                            TimelineView(.periodic(from: .now, by: 30)) { clock in
+                                if let detail = deviceDetail(device, now: clock.date) {
+                                    Text(detail).font(.footnote).foregroundStyle(Color.secondary)
+                                }
                             }
                         }
+                    } icon: {
+                        Image(systemName: device.current ? (Self.isPad ? "ipad" : "iphone") : "laptopcomputer.and.iphone")
+                            .foregroundStyle(Color.secondary)
                     }
-                } icon: {
-                    Image(systemName: device.current ? (Self.isPad ? "ipad" : "iphone") : "laptopcomputer.and.iphone")
-                        .foregroundStyle(Color.secondary)
+                    if !device.current {
+                        Spacer()
+                        Button("Remove", role: .destructive) { removingDevice = device }
+                            .buttonStyle(.borderless)
+                            .disabled(looksBusy)
+                    }
                 }
             }
             Button { addingDevice = true } label: { Label("Add a device", systemImage: "plus") }
@@ -474,6 +481,18 @@ struct AccountSyncView: View {
             Text("Devices")
         } footer: {
             Text("To stop a device syncing, sign out on it. To cut off a device you no longer have, reset sync.")
+        }
+        .alert("Remove this device?", isPresented: Binding(get: { removingDevice != nil }, set: { if !$0 { removingDevice = nil } }), presenting: removingDevice) { device in
+            Button("Remove", role: .destructive) {
+                run {
+                    _ = try await store.service("sync_remove_device", ["id": .string(device.id)])
+                    devicesAdded += 1
+                    _ = try await sync.syncNow()
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { device in
+            Text(deviceTitle(device)) + Text(verbatim: "\n\n") + Text("Only remove an old installation. This lets sync proceed without waiting for it to update. It keeps its local budgets and key. An updated app can register again.")
         }
     }
 

@@ -4,60 +4,12 @@
 //! proof. The caller then uses ordinary verified stream replay.
 use super::*;
 use crate::ordered_edits::effects::RegisterPage;
-use crate::sync_storage::{self as sync, confirmed, suffix, OwnRecord, RemoteIdentity};
+use crate::sync_storage::{self as sync, suffix, OwnRecord, RemoteIdentity};
 
 pub(super) struct Base {
     cursor: RegisterParent,
     own: Option<OwnRecord>,
     usage: Usage,
-    window: Option<Box<Window>>,
-}
-
-#[cfg(test)]
-impl Base {
-    pub(super) fn index_bytes(&self) -> usize {
-        self.window
-            .as_ref()
-            .map_or(0, |w| w.offsets.capacity() * std::mem::size_of::<usize>())
-    }
-}
-
-// Sorted offsets borrow the existing verified ledger. They store neither
-// IDs nor a second copy of the transactions. Selection produces the same
-// input order as scanning the ledger, even after insertions.
-pub(super) struct Window {
-    pub(super) proof: confirmed::Proof,
-    offsets: Vec<usize>,
-}
-impl Window {
-    pub(super) fn new(proof: confirmed::Proof, b: &Budget) -> Self {
-        let mut offsets = Vec::with_capacity(b.transactions.len() + confirmed::MAX_STEPS);
-        offsets.extend(0..b.transactions.len());
-        offsets.sort_unstable_by(|a, bpos| b.transactions[*a].id.cmp(&b.transactions[*bpos].id));
-        Self { proof, offsets }
-    }
-    fn find(&self, b: &Budget, id: &str) -> std::result::Result<usize, usize> {
-        self.offsets
-            .binary_search_by(|&i| b.transactions[i].id.as_str().cmp(id))
-    }
-    #[cfg(any(test, feature = "history-qa"))]
-    pub(super) fn index(&self, b: &Budget, id: &str) -> Option<usize> {
-        self.find(b, id).ok().map(|i| self.offsets[i])
-    }
-    fn select(&self, b: &Budget, plan: &RegisterPage) -> Vec<usize> {
-        let mut positions: Vec<_> = plan
-            .ids
-            .iter()
-            .filter_map(|id| self.find(b, id).ok().map(|i| self.offsets[i]))
-            .collect();
-        positions.sort_unstable();
-        positions
-    }
-    fn inserted(&mut self, b: &Budget, id: &str) {
-        if let Err(i) = self.find(b, id) {
-            self.offsets.insert(i, b.transactions.len());
-        }
-    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -125,37 +77,13 @@ impl Store {
                 && p.identity == *identity
                 && p.access == access
                 && base.own.as_ref().map(|o| o.stamp) == personal
-                && match &base.window {
-                    Some(w) => confirmed::snapshot(&self.connection, |db| w.proof.current(db))?,
-                    None => true,
-                }
             {
                 return Ok(Some(p.clone()));
             }
         }
-        // Keep the cheap indexed preflight on installed formats. A cold
-        // confirmed reader verifies the chain once, including the header.
-        if !confirmed::active(&self.connection)? {
-            let Some((who, v, r)) = sync::binding_header(&self.connection)? else {
-                return Ok(None);
-            };
-            if who != *identity
-                || r != status.revision
-                || v == "0"
-                || suffix::distance(&v, target)?.is_none()
-            {
-                return Ok(None);
-            }
-        }
-        let (binding, proof) = sync::read_parent(&self.connection)?;
-        let Some(binding) = binding else {
+        let Some((who, version, ack)) = sync::binding_header(&self.connection)? else {
             return Ok(None);
         };
-        let (who, version, ack) = (
-            binding.identity.clone(),
-            binding.remote_version.clone(),
-            binding.acknowledged_local_revision,
-        );
         if who != *identity
             || suffix::distance(&version, target)?.is_none()
             || ack != status.revision
@@ -167,6 +95,9 @@ impl Store {
         if own.as_ref().map(|o| o.stamp) != personal {
             return Ok(None);
         }
+        let Some(binding) = self.sync_binding()? else {
+            return Ok(None);
+        };
         let b = &cache.persisted;
         if binding.writers.gap.is_some() || binding.base != *b {
             return Ok(None);
@@ -192,9 +123,7 @@ impl Store {
             version,
             access,
         };
-        let window = proof.map(|proof| Box::new(Window::new(proof, b)));
         self.cache.as_mut().unwrap().register = Some(Base {
-            window,
             cursor: cursor.clone(),
             own,
             usage,
@@ -234,18 +163,10 @@ impl Store {
         };
         let mut selected = Vec::new();
         let mut positions = HashMap::new();
-        if let Some(w) = &base.window {
-            for i in w.select(&cache.persisted, &plan) {
-                let row = &cache.persisted.transactions[i];
+        for (i, row) in cache.persisted.transactions.iter().enumerate() {
+            if plan.ids.contains(&row.id) {
                 positions.insert(row.id.clone(), i);
                 selected.push(row.clone());
-            }
-        } else {
-            for (i, row) in cache.persisted.transactions.iter().enumerate() {
-                if plan.ids.contains(&row.id) {
-                    positions.insert(row.id.clone(), i);
-                    selected.push(row.clone());
-                }
             }
         }
         let Some(result) = plan.apply(&cache.persisted, selected, base.usage, base.own.as_ref())?
@@ -260,13 +181,8 @@ impl Store {
         {
             return Ok(false);
         }
-        let legacy = if base.window.is_none() {
-            let Some(body) = suffix::encode(&self.connection, &patch, &result.writers)? else {
-                return Ok(false);
-            };
-            Some(body)
-        } else {
-            None
+        let Some(body) = suffix::encode(&self.connection, &patch, &result.writers)? else {
+            return Ok(false);
         };
         let tx = self
             .connection
@@ -287,45 +203,13 @@ impl Store {
                 )
                 .map_err(error)?
             || parent.access != access_stamp(&tx)?
+            || !sync::binding_header(&tx)?.is_some_and(|(id, v, ack)| {
+                id == parent.identity && v == parent.version && ack == current.revision
+            })
         {
             return Ok(false);
         }
-        if let Some(w) = &base.window {
-            if !w.proof.current(&tx)? {
-                return Ok(false);
-            }
-        } else {
-            if confirmed::active(&tx)?
-                || !sync::binding_header(&tx)?.is_some_and(|(id, v, ack)| {
-                    id == parent.identity && v == parent.version && ack == current.revision
-                })
-            {
-                return Ok(false);
-            }
-            sync::ensure_action_writer(&tx)?;
-        }
-        // Even a future change to check_versions must not silently save
-        // rows without a corresponding confirmed transition.
-        #[cfg(not(any(test, feature = "history-qa")))]
-        if legacy.is_none() {
-            return Err(format::update_required());
-        }
-        #[cfg(any(test, feature = "history-qa"))]
-        let plan = base
-            .window
-            .as_ref()
-            .map(|w| {
-                confirmed::writer::prepare(
-                    &tx,
-                    &w.proof,
-                    confirmed::Source::Receive,
-                    version,
-                    current.revision.checked_add(1).ok_or("Revision overflow")?,
-                    &patch,
-                    &result.writers,
-                )
-            })
-            .transpose()?;
+        sync::ensure_action_writer(&tx)?;
         if patch.is_empty() {
             tx.execute("UPDATE metadata SET revision=revision+1 WHERE id=1", [])
                 .map_err(error)?;
@@ -339,30 +223,15 @@ impl Store {
             )?;
         }
         let status = Self::status_from(&tx, &self.path, &self.id)?;
-        if let Some(body) = legacy {
-            suffix::append(&tx, &parent.version, version, status.revision, &body)?;
-        }
-        #[cfg(any(test, feature = "history-qa"))]
-        let next_proof = if let Some(plan) = plan {
-            Some(plan.commit(&tx, &|_| {})?)
-        } else {
-            None
-        };
+        suffix::append(&tx, &parent.version, version, status.revision, &body)?;
         tx.commit().map_err(error)?;
         // Nothing visible to any window advances before commit.
-        #[cfg(any(test, feature = "history-qa"))]
-        if let (Some(w), Some(proof)) = (&mut base.window, next_proof) {
-            w.proof = proof;
-        }
         if let Some(rows) = &patch.transactions {
             for row in &rows.upsert {
                 cache.hidden.remove(&row.id);
                 if let Some(i) = positions.get(&row.id) {
                     cache.persisted.transactions[*i] = row.clone();
                 } else {
-                    if let Some(w) = &mut base.window {
-                        w.inserted(&cache.persisted, &row.id);
-                    }
                     cache.persisted.transactions.push(row.clone());
                 }
             }

@@ -1222,6 +1222,8 @@
   "cloud_plan_payment_failed": "Ostatnia płatność za synchronizację nie powiodła się. Zaktualizuj metodę płatności, aby nadal synchronizować.",
   "cloud_plan_renews": "Odnowienie {arg1}",
   "cloud_privacy": "Prywatność i Twoje wybory",
+  "cloud_remove_device": "Usunąć to urządzenie?",
+  "cloud_remove_device_detail": "Usuń tylko starą instalację. Synchronizacja będzie kontynuowana bez czekania na aktualizację. Budżety lokalne i klucz pozostaną na urządzeniu. Po aktualizacji aplikacja może zarejestrować się ponownie.",
   "cloud_reset_copies": "Każde z nich otrzyma wtedy te budżety i zachowa własną kopię w bibliotece budżetów. Opcja Odzyskaj jako nowy budżet przywraca wszystko, co było tylko na tamtym urządzeniu.",
   "cloud_reset_devices": "Inne urządzenia odblokowuje się nowym kodem odzyskiwania lub dodaje z tego urządzenia.",
   "cloud_reset_instead": "Jeśli inne Twoje urządzenie nadal się synchronizuje, dodaj to z tamtego. W ten sposób nic nie zostanie usunięte.",

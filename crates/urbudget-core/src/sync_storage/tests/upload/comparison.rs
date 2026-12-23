@@ -167,6 +167,9 @@ fn legacy_guards_drafts_and_unresolved_requests_cannot_enter_comparison() {
                 .query_row("SELECT body FROM sync_authored", [], |r| r.get(0))
                 .unwrap();
             let mut body: Value = serde_json::from_slice(&bytes).unwrap();
+            // Neither an older writer nor a guarded edit records a result.
+            // Leaving the original digest here simulates a damaged record.
+            body.as_object_mut().unwrap().remove("outcome");
             if kind == "guard" {
                 body["action"]["requires"] = json!({"transactions/tx/memo":"prior"});
             } else {

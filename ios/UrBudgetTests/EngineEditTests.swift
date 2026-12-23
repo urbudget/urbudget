@@ -203,6 +203,15 @@ final class BudgetPatchTests: XCTestCase {
         XCTAssertEqual(base.rows("transactions").map { $0.text("id") }, ["a","b","c"])
     }
 
+    func testQuietPassAfterBackgroundDeliveryRefreshesOnlyTheDisplayedFile() {
+        let library: JSON = ["activeId":"a","entries":[["id":"a","path":"/one"]]]
+        let report: JSON = ["changedBudgets":[], "activeRevision":"a:2:1"]
+        XCTAssertEqual(syncRefreshRevision(report, library: library, from: "a:1:1"), "a:2:1")
+        XCTAssertTrue(syncInvalidatesActive(report, library: library, identity: "/one", revision: "a:1:1"))
+        XCTAssertFalse(syncInvalidatesActive(report, library: library, identity: "/one", revision: "a:2:1"))
+        XCTAssertNil(syncRefreshRevision(report, library: library, from: "b:1:1"))
+    }
+
     func testReceivedRowsRequireMatchingIdentityAndRevisions() throws {
         let library: JSON = ["activeId":"a"]
         var report: JSON = ["changedBudgets":[["id":"a","revision":"a:2:1"]]]

@@ -339418,6 +339418,170 @@
           }
         }
       }
+    },
+    "Remove this device?": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "هل تريد إزالة هذا الجهاز؟"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieses Gerät entfernen?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¿Eliminar este dispositivo?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retirer cet appareil ?"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rimuovere questo dispositivo?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このデバイスを削除しますか？"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 기기를 삭제할까요?"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usunąć to urządzenie?"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remover este dispositivo?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить это устройство?"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu cihaz kaldırılsın mı?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除此设备？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除此裝置？"
+          }
+        }
+      }
+    },
+    "Only remove an old installation. This lets sync proceed without waiting for it to update. It keeps its local budgets and key. An updated app can register again.": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "أزل التثبيت القديم فقط لتستمر المزامنة من دون انتظار تحديثه. يحتفظ الجهاز بميزانياته المحلية ومفتاحه. يمكن للتطبيق المحدّث التسجيل مجددًا."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Entferne nur eine alte Installation. Dann muss die Synchronisierung nicht auf das Update warten. Lokale Budgets und Schlüssel bleiben auf dem Gerät. Die aktualisierte App kann sich erneut registrieren."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Elimina solo una instalación antigua. La sincronización podrá continuar sin esperar la actualización. El dispositivo conserva sus presupuestos locales y su clave. La aplicación actualizada podrá volver a registrarse."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retirez uniquement une ancienne installation. La synchronisation pourra continuer sans attendre sa mise à jour. L’appareil conserve ses budgets locaux et sa clé. L’app mise à jour pourra se réinscrire."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rimuovi solo una vecchia installazione. La sincronizzazione potrà proseguire senza aspettare l’aggiornamento. Il dispositivo conserva i budget locali e la chiave. L’app aggiornata potrà registrarsi di nuovo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "古いインストールだけを削除してください。更新を待たずに同期を続けられます。デバイスの予算と鍵はそのまま残ります。更新したアプリは再登録できます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이전에 설치한 앱만 삭제하세요. 업데이트를 기다리지 않고 동기화를 계속할 수 있습니다. 기기에 저장된 예산과 키는 그대로 유지됩니다. 업데이트된 앱은 다시 등록할 수 있습니다."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usuń tylko starą instalację. Synchronizacja będzie kontynuowana bez czekania na aktualizację. Budżety lokalne i klucz pozostaną na urządzeniu. Po aktualizacji aplikacja może zarejestrować się ponownie."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remova apenas uma instalação antiga. A sincronização poderá continuar sem esperar a atualização. Os orçamentos locais e a chave ficarão no dispositivo. O app atualizado poderá se registrar novamente."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удаляйте только старую установку приложения. Синхронизация продолжится, не дожидаясь обновления. Локальные бюджеты и ключ останутся на устройстве. После обновления приложение сможет зарегистрироваться снова."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yalnızca eski bir kurulumu kaldırın. Eşitleme, güncellemeyi beklemeden devam eder. Yerel bütçeler ve anahtar cihazda kalır. Güncellenen uygulama yeniden kaydolabilir."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请仅移除旧的安装记录。这样就能继续同步，无需等待更新。设备上的本地预算和密钥会保留。应用更新后可以重新注册。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請只移除舊的安裝紀錄。這樣就能繼續同步，無需等待更新。裝置上的本機預算和密鑰會保留。App 更新後可以重新註冊。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

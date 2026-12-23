@@ -1222,6 +1222,8 @@
   "cloud_plan_payment_failed": "上次同步訂閱扣款失敗。請更新付款方式以繼續同步。",
   "cloud_plan_renews": "將於 {arg1} 續訂",
   "cloud_privacy": "隱私與您的選擇",
+  "cloud_remove_device": "移除此裝置？",
+  "cloud_remove_device_detail": "請只移除舊的安裝紀錄。這樣就能繼續同步，無需等待更新。裝置上的本機預算和密鑰會保留。App 更新後可以重新註冊。",
   "cloud_reset_copies": "其他裝置接著會收到這些預算，並在預算庫保留各自的副本。使用「還原為新預算」可救回僅存在於該裝置的資料。",
   "cloud_reset_devices": "其他裝置可使用新的復原碼解鎖，或從此裝置進行新增。",
   "cloud_reset_instead": "如果您還有另一部正在同步的裝置，請改從該裝置新增這一部，這樣不會刪除任何資料。",

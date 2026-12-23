@@ -131,6 +131,7 @@ pub(super) const MESSAGES: &[(&str, &str)] = &[
     ("Everyone goes back to what this device last received. Later changes by others may be lost.", "Wszyscy wrócą do tego, co to urządzenie ostatnio otrzymało. Późniejsze zmiany innych osób mogą zostać utracone."),
     ("The last change may be from a newer UrBudget, so update this device first. If that doesn't help, everyone goes back to what this device last received, and later changes by others may be lost.", "Ostatnia zmiana może pochodzić z nowszej wersji UrBudget, więc najpierw zaktualizuj to urządzenie. Jeśli to nie pomoże, wszyscy wrócą do tego, co to urządzenie ostatnio otrzymało, a późniejsze zmiany innych osób mogą zostać utracone."),
     ("This invitation isn't complete. Ask for it again.", "To zaproszenie jest niekompletne. Poproś o nie ponownie."),
+    ("You can't remove this device from here.", "Nie możesz usunąć tego urządzenia z tego miejsca."),
     ("Unlock sync on this device first.", "Najpierw odblokuj synchronizację na tym urządzeniu."),
     ("This device can't keep the sync key safely, so sync can't be set up or reset here.", "To urządzenie nie może bezpiecznie przechowywać klucza synchronizacji, więc nie można tu skonfigurować ani zresetować synchronizacji."),
     ("Restore this budget or recover it as a copy before opening it.", "Przywróć ten budżet lub odzyskaj go jako kopię, zanim go otworzysz."),

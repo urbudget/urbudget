@@ -94,10 +94,11 @@ pub(super) fn finish(
         Err(error) => Report::new("error", Some(error)),
     };
     // Compatibility boolean reflects the identity open now, not a window captured before HTTP.
-    report.open_changed |= db
-        .store()
-        .ok()
-        .is_some_and(|s| changed.iter().any(|c| c.id == s.id()));
+    if let Ok(store) = db.store() {
+        report.open_changed |= changed.iter().any(|c| c.id == store.id());
+        report.active_revision = after.entries.get(store.id())
+            .map(|(_, token)| token.clone()).filter(|token| !token.is_empty());
+    }
     report.access_changes=access_changes;
     report.changed_budgets = Some(changed);
     report.library_version = Some(after.version);
@@ -111,6 +112,19 @@ mod tests {
     fn call(runtime: &Runtime, method: &str, params: serde_json::Value) -> serde_json::Value {
         crate::block_on(runtime.dispatch(method, params)).unwrap()
     }
+    #[test]
+    fn a_quiet_pass_still_carries_the_current_open_revision() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = Runtime::new(dir.path()).unwrap();
+        let id = call(&runtime, "create_budget", json!({"budget":urbudget_core::test_support::sample()}));
+        call(&runtime, "library_open", json!({"id":id}));
+        let before = capture(&runtime.db, &runtime.library).unwrap();
+        let report = finish(&runtime.db, &runtime.library, before, Ok(Report::new("ok", None))).unwrap();
+        assert!(!report.open_changed);
+        assert!(report.changed_budgets.unwrap().is_empty());
+        assert_eq!(report.active_revision.unwrap(), runtime.db.store().unwrap().status().unwrap().token);
+    }
+
     #[test]
     fn closed_budget_capture_is_readonly_for_another_open_window() {
         let dir = tempfile::tempdir().unwrap();

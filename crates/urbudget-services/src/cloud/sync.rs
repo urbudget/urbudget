@@ -82,13 +82,17 @@ pub struct Report {
     /// V2 consumers target the current local identity; the legacy boolean remains compatible.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub changed_budgets: Option<Vec<ChangedBudget>>,
+    /// A prior background pass may have already applied the incoming changes.
+    /// Let the window compare its displayed revision even after a quiet pass.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub active_revision: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub library_version: Option<String>,
 }
 impl Report {
     /// A report made now in `state`, with nothing synced yet.
     pub fn new(state: &'static str, message: Option<String>) -> Self {
-        Report { access_changes:vec![], at: now(), state, message, budgets: vec![], open_changed: false, changed_budgets: None, library_version: None }
+        Report { access_changes:vec![], at: now(), state, message, budgets: vec![], open_changed: false, changed_budgets: None, active_revision: None, library_version: None }
     }
     /// The report as people read it: its messages and each budget's (`told`).
     pub(super) fn told(mut self) -> Self {

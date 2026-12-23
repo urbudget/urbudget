@@ -68,8 +68,8 @@ impl Store {
         let Some(id) = action.plain_memo(owners) else {
             return skip("skip_operation");
         };
-        let durable = through(&self.connection, cut)?;
-        if !self.matches_sync_binding(parent)? || durable != *queue {
+        let mut durable = through(&self.connection, cut)?;
+        if !self.matches_sync_binding(parent)? || !matches_queue(&mut durable, queue) {
             return Err("Changed comparison parent or queue.".into());
         }
         // Existing storage has no verified row/writer index. Charge the full
@@ -205,7 +205,7 @@ impl Store {
         };
         if !current(self)?
             || !self.matches_sync_binding(parent)?
-            || through(&self.connection, cut)? != *queue
+            || !matches_queue(&mut through(&self.connection, cut)?, queue)
         {
             return Err("Changed posting audit input.".into());
         }

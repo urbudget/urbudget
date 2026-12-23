@@ -131,6 +131,7 @@ pub(super) const MESSAGES: &[(&str, &str)] = &[
     ("Everyone goes back to what this device last received. Later changes by others may be lost.", "全員の予算が、このデバイスが最後に受け取った状態に戻ります。その後のほかの人の変更は失われることがあります。"),
     ("The last change may be from a newer UrBudget, so update this device first. If that doesn't help, everyone goes back to what this device last received, and later changes by others may be lost.", "最後の変更は新しいバージョンの UrBudget によるものかもしれません。先にこのデバイスをアップデートしてください。それでも開けない場合は、全員の予算がこのデバイスが最後に受け取った状態に戻り、その後のほかの人の変更は失われることがあります。"),
     ("This invitation isn't complete. Ask for it again.", "この招待は不完全です。もう一度送ってもらってください。"),
+    ("You can't remove this device from here.", "ここからこのデバイスを削除することはできません。"),
     ("Unlock sync on this device first.", "先にこのデバイスで同期のロックを解除してください。"),
     ("This device can't keep the sync key safely, so sync can't be set up or reset here.", "このデバイスでは同期キーを安全に保管できないため、ここで同期を設定またはリセットすることはできません。"),
     ("Restore this budget or recover it as a copy before opening it.", "この予算を開く前に、元に戻すか、コピーとして復元してください。"),

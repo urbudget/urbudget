@@ -1,8 +1,5 @@
 //! Durable, account-bound sync state. Network delivery belongs to services; these methods
 //! deliberately never advance a library delivery sequence or claim a cross-file transaction.
-#[cfg(feature = "history-qa")]
-pub mod history_qa;
-pub(crate) mod confirmed;
 pub(crate) mod frozen;
 pub(crate) mod journal;
 pub use journal::expand_prepared_upload;
@@ -1332,21 +1329,31 @@ pub(crate) fn ensure_action_writer(db: &Connection) -> Result<()> {
     Ok(())
 }
 
+// Checkpoints, suffixes and delivery intents can span several tables.
+// Reuse a caller's transaction or pin one read view for the whole decision.
+fn snapshot<T>(db: &Connection, read: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+    if db.is_autocommit() {
+        let tx = db.unchecked_transaction().map_err(|e| e.to_string())?;
+        read(&tx)
+    } else {
+        read(db)
+    }
+}
+
 // Read only the authenticated writer index, without decoding a second ledger.
 pub(crate) fn checkpoint_writers(connection: &Connection) -> Result<Writers> {
-    confirmed::snapshot(connection, writers_in_snapshot)
-}
-fn writers_in_snapshot(connection:&Connection)->Result<Writers> {
-    if confirmed::active(connection)? || suffix::tip(connection)?.is_some() {
-        let writers = read_binding(connection)?.ok_or("Missing sync checkpoint.")?.writers;
-        return Ok(writers.gap.unwrap_or(writers.confirmed));
-    }
-    let raw: Option<String> = connection.query_row(
-        "SELECT coalesce(json_extract(data,'$.writers.gap'), json_extract(data,'$.writers.confirmed'), '{}')
-         FROM sync_binding_v2 WHERE id=1", [], |r| r.get(0)
-    ).optional().map_err(|e| e.to_string())?;
-    raw.map(|s| serde_json::from_str(&s).map_err(|e| format!("Unreadable writer history: {e}")))
-        .transpose().map(Option::unwrap_or_default)
+    snapshot(connection, |connection| {
+        if suffix::tip(connection)?.is_some() {
+            let writers = read_binding(connection)?.ok_or("Missing sync checkpoint.")?.writers;
+            return Ok(writers.gap.unwrap_or(writers.confirmed));
+        }
+        let raw: Option<String> = connection.query_row(
+            "SELECT coalesce(json_extract(data,'$.writers.gap'), json_extract(data,'$.writers.confirmed'), '{}')
+             FROM sync_binding_v2 WHERE id=1", [], |r| r.get(0)
+        ).optional().map_err(|e| e.to_string())?;
+        raw.map(|s| serde_json::from_str(&s).map_err(|e| format!("Unreadable writer history: {e}")))
+            .transpose().map(Option::unwrap_or_default)
+    })
 }
 
 // SQLite already holds the text until the row callback returns. Frozen
@@ -1358,63 +1365,42 @@ pub(crate) fn json_column<T: serde::de::DeserializeOwned>(r: &rusqlite::Row<'_>)
 }
 
 fn matches_binding(db: &Connection, expected: &Binding) -> Result<bool> {
-    confirmed::snapshot(db, |c| matches_in_snapshot(c, expected))
-}
-fn matches_in_snapshot(db: &Connection, expected: &Binding) -> Result<bool> {
-    #[cfg(feature = "test-support")]
-    let _profile = crate::test_support::sync_metrics::span("parent_verify");
-    if confirmed::active(db)? || suffix::tip(db)?.is_some() {
-        return Ok(read_binding(db)?.as_ref() == Some(expected));
-    }
-    db.query_row(&format!("SELECT {} FROM sync_binding_v2 WHERE id=1", frozen::SOURCE), [], |r| {
-        Ok(frozen::matches(db, "sync_binding_v2", r, expected).and_then(|same| {
-            if same { return Ok(true); }
-            frozen::read::<Binding>(db, "sync_binding_v2", r).map(|current| &current == expected)
-        }))
-    }).optional().map_err(|e| e.to_string())?.unwrap_or(Ok(false))
-}
-
-pub(crate) fn read_binding(connection: &Connection) -> Result<Option<Binding>> {
-    read_parent(connection).map(|(b,_)| b)
-}
-
-pub(crate) fn read_parent(connection: &Connection) -> Result<(Option<Binding>, Option<confirmed::Proof>)> {
-    confirmed::snapshot(connection, |db| {
-        if confirmed::active(db)? {
-            let (binding, proof) = confirmed::read(db)?;
-            Ok((Some(binding), Some(proof)))
-        } else {
-            Ok((legacy_binding(db)?, None))
+    snapshot(db, |db| {
+        #[cfg(feature = "test-support")]
+        let _profile = crate::test_support::sync_metrics::span("parent_verify");
+        if suffix::tip(db)?.is_some() {
+            return Ok(read_binding(db)?.as_ref() == Some(expected));
         }
+        db.query_row(&format!("SELECT {} FROM sync_binding_v2 WHERE id=1", frozen::SOURCE), [], |r| {
+            Ok(frozen::matches(db, "sync_binding_v2", r, expected).and_then(|same| {
+                if same { return Ok(true); }
+                frozen::read::<Binding>(db, "sync_binding_v2", r).map(|current| &current == expected)
+            }))
+        }).optional().map_err(|e| e.to_string())?.unwrap_or(Ok(false))
     })
 }
 
-fn legacy_binding(connection: &Connection) -> Result<Option<Binding>> {
-    #[cfg(feature = "test-support")]
-    let _profile = crate::test_support::sync_metrics::span("parent_load");
-    let result = connection
-        .query_row(&format!("SELECT {} FROM sync_binding_v2 WHERE id=1", frozen::SOURCE), [],
-            |r| Ok(frozen::read(connection, "sync_binding_v2", r).and_then(|b| suffix::replay(connection,b))))
-        .optional().map_err(|e| e.to_string())?
-        .transpose().map_err(|e| format!("Unreadable sync ancestry: {e}"))?;
-    #[cfg(feature = "test-support")]
-    if let Some(binding) = &result {
-        crate::test_support::sync_metrics::count("parent_writer_entries", binding.writers.confirmed.len());
-    }
-    Ok(result)
+pub(crate) fn read_binding(connection: &Connection) -> Result<Option<Binding>> {
+    snapshot(connection, |connection| {
+        #[cfg(feature = "test-support")]
+        let _profile = crate::test_support::sync_metrics::span("parent_load");
+        let result = connection
+            .query_row(&format!("SELECT {} FROM sync_binding_v2 WHERE id=1", frozen::SOURCE), [],
+                |r| Ok(frozen::read(connection, "sync_binding_v2", r).and_then(|b| suffix::replay(connection,b))))
+            .optional().map_err(|e| e.to_string())?
+            .transpose().map_err(|e| format!("Unreadable sync ancestry: {e}"))?;
+        #[cfg(feature = "test-support")]
+        if let Some(binding) = &result {
+            crate::test_support::sync_metrics::count("parent_writer_entries", binding.writers.confirmed.len());
+        }
+        Ok(result)
+    })
 }
 pub(crate) fn write_binding(connection: &Connection, binding: &Binding) -> Result<()> {
     write_binding_at(connection, binding, binding.acknowledged_local_revision)
 }
 
 pub(crate) fn write_binding_at(connection: &Connection, binding: &Binding, revision: i64) -> Result<()> {
-    if confirmed::active(connection)? {
-        return Err(crate::format::update_required());
-    }
-    write_checkpoint(connection, binding, revision, "sync_binding_v2")
-}
-
-fn write_checkpoint(connection: &Connection, binding: &Binding, revision: i64, table: &str) -> Result<()> {
     #[cfg(feature = "test-support")]
     let _profile = crate::test_support::sync_metrics::span("parent_replace");
     valid_identity(&binding.identity)?;
@@ -1430,7 +1416,7 @@ fn write_checkpoint(connection: &Connection, binding: &Binding, revision: i64, t
     // Let SQLite keep the only serialized copy while updating the
     // expression index and validating the new ledger.
     let mut statement = connection.prepare(
-        &format!("INSERT INTO {table} VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET data=excluded.data"),
+        "INSERT INTO sync_binding_v2 VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
     ).map_err(|e| e.to_string())?;
     let json = frozen::binding_json(&record)?;
     #[cfg(feature = "test-support")]
@@ -1597,22 +1583,14 @@ const HEADER: &str = "SELECT json_extract(data,'$.identity','$.remoteVersion','$
     FROM sync_binding_v2 INDEXED BY sync_binding_header";
 
 pub(crate) fn binding_header(db: &Connection) -> Result<Option<(RemoteIdentity, String, i64)>> {
-    confirmed::snapshot(db, |c| {
-        if confirmed::active(c)? {
-            let h = confirmed::read(c)?.0;
-            return Ok(Some((h.identity, h.remote_version, h.acknowledged_local_revision)));
+    snapshot(db, |db| {
+        let checkpoint = checkpoint_header(db)?;
+        match (checkpoint, suffix::tip(db)?) {
+            (Some((identity,_,_)), Some((version,revision))) => Ok(Some((identity,version,revision))),
+            (None, Some(_)) => Err("Missing sync checkpoint.".into()),
+            (header, None) => Ok(header),
         }
-        legacy_header_and_suffix(c)
     })
-}
-
-fn legacy_header_and_suffix(db: &Connection) -> Result<Option<(RemoteIdentity, String, i64)>> {
-    let checkpoint = checkpoint_header(db)?;
-    match (checkpoint, suffix::tip(db)?) {
-        (Some((identity,_,_)), Some((version,revision))) => Ok(Some((identity,version,revision))),
-        (None, Some(_)) => Err("Missing sync checkpoint.".into()),
-        (header, None) => Ok(header),
-    }
 }
 
 fn checkpoint_header(db: &Connection) -> Result<Option<(RemoteIdentity, String, i64)>> {
@@ -1635,11 +1613,12 @@ fn checkpoint_header(db: &Connection) -> Result<Option<(RemoteIdentity, String, 
 // Both the scheduler and the displayed status must see prepared sends
 // and gaps left by an accepted receipt, even after a process restart.
 pub(crate) fn has_local_work(db: &Connection) -> Result<bool> {
-    confirmed::snapshot(db, |c| {
-        journal::history::check_pair(c)?;
-        c.query_row("SELECT dirty OR EXISTS(SELECT 1 FROM sync_upload_v2 WHERE state='prepared')
-            OR ?1 OR EXISTS(SELECT 1 FROM sync_authored)
-         FROM sync_local_state WHERE id=1", [confirmed::has_gap(c)?], |r|r.get(0)).map_err(|e|e.to_string())
+    snapshot(db, |db| {
+        db.query_row(
+            "SELECT dirty OR EXISTS(SELECT 1 FROM sync_upload_v2 WHERE state='prepared')
+                OR (NOT ?1 AND EXISTS(SELECT 1 FROM sync_catchup)) OR EXISTS(SELECT 1 FROM sync_authored)
+             FROM sync_local_state WHERE id=1", [suffix::tip(db)?.is_some()], |r| r.get(0),
+        ).map_err(|e| e.to_string())
     })
 }
 
@@ -1655,43 +1634,21 @@ pub(crate) fn pending_work(db: &Connection, head: Option<&crate::budgets::Catalo
         if id == head.identity() && position(&version, stamp) == head.position()))
 }
 
-/// Only the redacted, fully validated counters used by the local diagnostic.
-/// Never send a checkpoint, writer identities or row contents to the script.
-pub fn confirmed_counters(path: &std::path::Path) -> Result<Value> {
-    Store::inspect_file(path, |db| {
-        journal::request(db, None)?;
-        let (_, proof) = confirmed::read(db)?;
-        Ok(serde_json::json!({
-            "appliedThrough": proof.head.version,
-            "confirmedSteps": proof.head.steps,
-            "confirmedPages": proof.head.pages,
-        }))
-    })
-}
-
 impl Store {
     pub fn sync_probe(path: &std::path::Path) -> Result<SyncProbe> {
         Self::inspect_file(path, |tx| {
-            if confirmed::active(tx)? {
-                journal::request(tx, None)?;
-                #[cfg(feature = "history-qa")]
-                if history_qa::allowed(path) && history_qa::terminal(tx)?.is_some() {
-                    return Ok(SyncProbe::Terminal);
-                }
-            } else {
-                crate::store::check_versions(tx)?;
-            }
-            if !confirmed::active(tx)? && tx.query_row(
+            crate::store::check_versions(tx)?;
+            if tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM sync_upload_v2 WHERE state='terminal')", [], |r| r.get::<_,bool>(0)
             ).map_err(|e| e.to_string())? {
                 return Ok(SyncProbe::Terminal);
             }
             let (prepared, changed, revision): (bool, bool, i64) = tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM sync_upload_v2 WHERE state='prepared'),
-                        dirty OR blocked OR retired OR ?1
+                        dirty OR blocked OR retired OR (NOT ?1 AND EXISTS(SELECT 1 FROM sync_catchup))
                         OR EXISTS(SELECT 1 FROM sync_authored) OR EXISTS(SELECT 1 FROM sync_notices_v2),
                         (SELECT revision FROM metadata WHERE id=1)
-                 FROM sync_local_state WHERE id=1", [confirmed::has_gap(tx)?], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                 FROM sync_local_state WHERE id=1", [suffix::tip(tx)?.is_some()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))
             ).map_err(|e| e.to_string())?;
             if prepared {
                 return Ok(SyncProbe::Prepared);
@@ -1739,13 +1696,11 @@ impl Store {
         let plain: bool = tx.query_row(
             "SELECT dirty AND NOT blocked AND NOT retired
              AND EXISTS (SELECT 1 FROM sync_authored)
+             AND NOT EXISTS (SELECT 1 FROM sync_catchup)
              AND NOT EXISTS (SELECT 1 FROM sync_upload_v2 WHERE state='prepared')
              FROM sync_local_state WHERE id=1", [], |r| r.get(0)
         ).map_err(|e| e.to_string())?;
-        let ready = confirmed::can_prepare(&tx)?;
-        #[cfg(feature = "history-qa")]
-        let ready = ready || (history_qa::enabled(&tx)? && !confirmed::has_gap(&tx)?);
-        if !plain || !ready || version == "0" || !binding_header(&tx)?.is_some_and(|(id, v, ack)|
+        if !plain || version == "0" || !binding_header(&tx)?.is_some_and(|(id, v, ack)|
             id == *identity && v == version && ack >= 0)
         {
             return Ok(None);
@@ -1845,7 +1800,6 @@ impl Store {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|e| e.to_string())?;
         let previous = read_binding(&tx)?;
-        if confirmed::active(&tx)? { return Err(crate::format::update_required()); }
         tx.execute_batch(
             "DELETE FROM sync_execution; DELETE FROM sync_local_lineage; DELETE FROM local_requests; DELETE FROM sync_history_roots; DELETE FROM sync_reversals; DELETE FROM sync_edit_log; DELETE FROM sync_catchup; DELETE FROM sync_authored; DELETE FROM sync_binding_v2; DELETE FROM sync_notices_v2; DELETE FROM sync_upload_v2; DELETE FROM own_record; DELETE FROM resource_access; UPDATE sync_local_state SET dirty=1 WHERE id=1;",
         )
@@ -1900,9 +1854,6 @@ impl Store {
     /// work nobody else has: saved changes never sent, or something being typed. Such a copy is
     /// kept to recover from. Any other has nothing the budget's own people don't.
     pub fn retire(&mut self) -> Result<bool> {
-        // A stale handle must not authorize removal of a copy whose
-        // storage has since changed, even when it appears clean.
-        crate::store::check_versions(&self.connection)?;
         let work = has_local_work(&self.connection)? || !self.editor_checkpoints()?.is_empty() || self.read_recovery()?.is_some();
         if work {
             self.connection.execute("UPDATE resource_access SET role='removed'", []).map_err(|e| e.to_string())?;
@@ -2009,10 +1960,6 @@ impl Store {
         upload: UploadIntent<Publication<'_>>,
         expected_token: &str,
     ) -> Result<UploadIntent> {
-        #[cfg(any(test, feature = "history-qa"))]
-        if confirmed::active(&self.connection)? {
-            return journal::history::delivery::freeze_full(self, upload, expected_token);
-        }
         let UploadIntent {
             operation_id, identity, expected_version, local_revision, candidate,
             manifest, payload, metadata, digest,
@@ -2058,7 +2005,12 @@ impl Store {
         {
             return Err("The saved budget changed before its upload was prepared.".into());
         }
-        if !confirmed::can_prepare(&tx)? {
+        if tx
+            .query_row("SELECT EXISTS(SELECT 1 FROM sync_catchup)", [], |r| {
+                r.get::<_, bool>(0)
+            })
+            .map_err(|e| e.to_string())?
+        {
             return Err("SYNC_GAP: Fetch earlier edits before publishing again.".into());
         }
         // The public retry API can receive an expanded copy of the same
@@ -2119,24 +2071,6 @@ impl Store {
         accepted_version: Option<&str>,
         receipt: &Value,
     ) -> Result<()> {
-        self.apply_receipt(
-            operation_id,
-            digest,
-            accepted_version,
-            receipt,
-            #[cfg(any(test, feature = "history-qa"))]
-            None,
-        )
-    }
-
-    fn apply_receipt(
-        &mut self,
-        operation_id: &str,
-        digest: &str,
-        accepted_version: Option<&str>,
-        receipt: &Value,
-        #[cfg(any(test, feature = "history-qa"))] slot: Option<&crate::budgets::DeliverySlot>,
-    ) -> Result<()> {
         #[cfg(feature = "test-support")]
         let _profile = crate::test_support::sync_metrics::span("acknowledge");
         let tx = self
@@ -2155,22 +2089,6 @@ impl Store {
         let intent = intent?;
         if intent.operation_id != operation_id || intent.digest != digest {
             return Err("The receipt does not match the immutable request.".into());
-        }
-        if confirmed::active(&tx)? || matches!(intent.candidate, journal::Candidate::History(_)) {
-            #[cfg(any(test, feature = "history-qa"))]
-            if confirmed::writer::authorized(&tx)? {
-                return journal::history::delivery::confirm(
-                    tx,
-                    &mut self.memo,
-                    slot.ok_or("Missing durable library outcome.")?,
-                    intent,
-                    &state,
-                    previous.as_deref(),
-                    accepted_version,
-                    receipt,
-                );
-            }
-            return Err(crate::format::update_required());
         }
         let raw_receipt = serde_json::to_string(receipt).map_err(|e| e.to_string())?;
         let transition = intent.resolution(&state, previous.as_deref(), accepted_version, receipt)?;
@@ -2215,7 +2133,11 @@ impl Store {
                     }
                     // The DB appended after another writer. Its receipt covers our
                     // prefix, but only reading the gap can advance confirmed state.
-                    confirmed::require_through(&tx, version)?;
+                    tx.execute(
+                        "INSERT OR REPLACE INTO sync_catchup(id,through) VALUES(1,?1)",
+                        [version],
+                    )
+                    .map_err(|e| e.to_string())?;
                     tx.execute("UPDATE sync_local_state SET dirty=1 WHERE id=1", [])
                         .map_err(|e| e.to_string())?;
                 } else {
@@ -2257,16 +2179,8 @@ impl Store {
     /// obsolete. Ordinary unslotted preparations must resume verbatim.
     pub(crate) fn retire_unreserved(&mut self, account: &str, previous: Option<&str>) -> Result<()> {
         let tx = self.connection.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
-        let history = confirmed::active(&tx)?;
-        if history {
-            #[cfg(not(feature = "history-qa"))]
-            return Ok(());
-            #[cfg(feature = "history-qa")]
-            if !history_qa::enabled(&tx)? { return Ok(()); }
-        } else {
-            crate::store::check_versions(&tx)?;
-            tx.execute("DELETE FROM sync_upload_v2 WHERE state='terminal'", []).map_err(|e| e.to_string())?;
-        }
+        crate::store::check_versions(&tx)?;
+        tx.execute("DELETE FROM sync_upload_v2 WHERE state='terminal'", []).map_err(|e| e.to_string())?;
         if let Some(old) = previous {
             if let Some(request) = journal::request(&tx, None)? {
                 if request.identity.account_id == account && request.manifest["accountId"] == account
@@ -2284,9 +2198,6 @@ impl Store {
 
     /// Only after the library's delivery slot completion is durable.
     pub fn forget_completed_upload(&self, operation_id: &str) -> Result<()> {
-        if confirmed::active(&self.connection)? {
-            return Err(crate::format::update_required());
-        }
         self.connection
             .execute(
                 "DELETE FROM sync_upload_v2 WHERE operation_id=?1 AND state='terminal'",

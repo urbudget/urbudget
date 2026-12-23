@@ -362,7 +362,8 @@ pub async fn lifecycle(
             && entry.access.as_ref().is_some_and(|a| a.can_manage);
         if !closing { return Err(format!("ACCESS_CHANGED: {}", t!("Unlock sync on this device first."))); }
     }
-    if kind != "evict" && entry.access.as_ref().is_some_and(|access| !access.can_manage) {
+    if kind != "evict" && !(kind == "recover" && entry.lifecycle == "recovery")
+        && entry.access.as_ref().is_some_and(|access| !access.can_manage) {
         return Err("OWNER_REQUIRED: Only the owner can manage this shared budget.".into());
     }
     let mut recovered = None;
@@ -383,7 +384,10 @@ pub async fn lifecycle(
                 library.lock().queue_restore(id, account)?;
             } else {
                 if !entry.missing {
-                    with_store(db, library, id, |s| s.set_sync_blocked(false))?;
+                    with_store(db, library, id, |s| {
+                        s.require_resource_owner()?;
+                        s.set_sync_blocked(false)
+                    })?;
                 }
                 library.lock().restore_local(id)?;
             }
@@ -400,10 +404,18 @@ pub async fn lifecycle(
             catalog.evict(id)?;
         }
         "recover" => {
-            let (mut budget, mut checkpoints, recovery) = with_store(db, library, id, |s| {
-                s.require_resource_owner()?;
-                Ok((s.saved()?.0, s.editor_checkpoints()?, s.read_recovery()?))
-            })?;
+            let selected = cloud.selected_account();
+            let (mut budget, mut checkpoints, recovery, permit, device_only) =
+                with_catalog_store(db, library, id, |s, catalog| {
+                    let permit = s.permit()?;
+                    let device_only = match s.resource_access()? {
+                        Some((account, role)) if role == "editor" && selected.as_deref() == Some(&account) =>
+                            catalog.detached_edit_recovery(id, &account)?,
+                        _ => false,
+                    };
+                    if !device_only { s.require_resource_owner()?; }
+                    Ok((s.saved()?.0, s.editor_checkpoints()?, s.read_recovery()?, permit, device_only))
+                })?;
             if let Some(recovery) = recovery {
                 checkpoints.push(urbudget_core::sync_storage::EditorCheckpoint {
                     editor_id: "recovery-file".into(),
@@ -416,7 +428,17 @@ pub async fn lifecycle(
             }
             budget.name = format!("{} (Recovered)", budget.name);
             let mut catalog = library.lock();
-            let new_id = catalog.create_copy(id, cloud.selected_account().as_deref())?;
+            permit.check()?;
+            let new_id = if device_only {
+                // An editor can rescue this file's set-aside work. This
+                // grants no authority to copy a live resource or publish it.
+                if !catalog.detached_edit_recovery(id, selected.as_deref().unwrap_or_default())? {
+                    return Err("ACCESS_CHANGED: The recovery source changed.".into());
+                }
+                catalog.create_device_only()?
+            } else {
+                catalog.create_copy(id, cloud.selected_account().as_deref())?
+            };
             let path = catalog.database(&new_id)?;
             let mut store =
                 Store::open_budget(&path, &new_id)?.with_backup_preferences(catalog.data_dir());

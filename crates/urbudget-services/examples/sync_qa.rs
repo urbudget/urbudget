@@ -28,15 +28,6 @@ pub fn run(memory: Option<fn() -> Value>) {
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
     match (args.first().map(String::as_str), args.get(1)) {
-        (Some("confirmed-counters"), Some(file)) if args.len() == 2 => {
-            match urbudget_core::sync_storage::confirmed_counters(Path::new(file)) {
-                Ok(counters) => println!("{counters}"),
-                Err(_) => {
-                    eprintln!("Could not verify the confirmed history.");
-                    std::process::exit(1);
-                }
-            }
-        }
         (Some("prepare-downgrade"), Some(file)) if args.len() == 2 => {
             match urbudget_core::sync_storage::expand_prepared_upload(Path::new(file)) {
                 Ok(true) => println!("Expanded the pending upload for the previous reader."),
@@ -49,7 +40,7 @@ pub fn run(memory: Option<fn() -> Value>) {
         }
         (Some("device"), Some(folder)) => device(Path::new(folder), memory),
         _ => {
-            eprintln!("Usage: sync_qa device <folder> | confirmed-counters <budget.sqlite3> | prepare-downgrade <budget.sqlite3>");
+            eprintln!("Usage: sync_qa device <folder> | prepare-downgrade <budget.sqlite3>");
             std::process::exit(2);
         }
     }
@@ -59,12 +50,6 @@ pub fn run(memory: Option<fn() -> Value>) {
 /// "id" runs on a thread of its own and its answer carries the id, as the phone's service calls
 /// run side by side (an edit while sync runs).
 fn device(dir: &Path, memory: Option<fn() -> Value>) {
-    #[cfg(feature = "history-qa")]
-    {
-        let url = reqwest::Url::parse(&urbudget_services::cloud::site()).expect("local QA origin");
-        assert!(url.scheme() == "http" && url.host_str() == Some("127.0.0.1"));
-        urbudget_core::sync_storage::history_qa::start(dir).expect("fresh local fixture");
-    }
     let runtime: &'static urbudget_services::runtime::Runtime =
         Box::leak(Box::new(urbudget_services::runtime::Runtime::new(dir).expect("the services must start")));
     let out = std::sync::Arc::new(std::sync::Mutex::new(std::io::stdout()));
@@ -72,11 +57,6 @@ fn device(dir: &Path, memory: Option<fn() -> Value>) {
         let method = request["method"].as_str().unwrap_or_default().to_owned();
         let params = request["params"].clone();
         let result = urbudget_services::block_on(async {
-            #[cfg(feature = "history-qa")]
-            if method == "qa_exit_at" {
-                urbudget_core::sync_storage::history_qa::arm_exit(params["phase"].as_str().unwrap_or_default())?;
-                return Ok(Value::Null);
-            }
             if method == "qa_memory" {
                 return memory.map(|snapshot| snapshot()).ok_or_else(|| "Use sync_memory_qa for memory profiling.".to_owned());
             }

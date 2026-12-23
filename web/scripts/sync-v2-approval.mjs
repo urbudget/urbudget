@@ -39,6 +39,10 @@ async function proxy() {
       if (request.url === "/api/v2/sync/bootstrap" && upstream.ok) state.bootstrap = JSON.parse(bytes);
       if (state.legacy && request.url === "/api/v2/sync/bootstrap" && upstream.ok) { const bootstrap = JSON.parse(bytes); bootstrap.activationEnabled = false; bytes = Buffer.from(JSON.stringify(bootstrap)); }
       state.requests.push({ method: request.method, path: request.url, status: upstream.status });
+      if (state.dropBlob && request.url.endsWith("/blob") && upstream.ok) {
+        state.dropBlob = false;
+        return request.socket.destroy();
+      }
       if (state.dropCommit && /\/mutations\/\d+\/commit$/.test(request.url) && upstream.ok) { state.dropCommit = false; return request.socket.destroy(); }
       const out = Object.fromEntries(upstream.headers); delete out["transfer-encoding"]; delete out["content-encoding"]; out["content-length"] = bytes.length;
       response.writeHead(upstream.status, out); response.end(bytes);
@@ -380,6 +384,56 @@ try {
     await f.call("sync_recovery_saved");
     assert.deepEqual(await g.call("sync_unlock", { secret: turned.recoveryCode }), { created: false, protocol: 2 });
     assert.equal((await sync(g)).unlocked, true);
+  });
+
+  await test("a reinstall removes just the old registration without waiting fourteen days", async () => {
+    const [, email] = await account();
+    const a = await signedIn("new-phone", email), b = await signedIn("old-phone", email);
+    await a.call("sync_setup");
+    await a.call("sync_recovery_saved");
+    b.fault.older = true;
+    const { code } = await a.call("sync_pair_offer");
+    await b.call("sync_unlock", { secret: code });
+    await wake(b);
+    assert.equal((await bootstrap(a)).waitsForUpdates, true);
+    const [mine, stale] = (await a.call("sync_devices")).devices;
+    assert.equal(mine.current, true);
+    assert.equal(stale.current, false);
+    const remove = id => a.call("sync_remove_device", { id });
+    await assert.rejects(remove(mine.id), /this device/);
+    await assert.rejects(remove("../another"), /Invalid sync device/);
+    assert.ok(!a.fault.requests.some(r => r.method === "DELETE"));
+    await remove(stale.id);
+    await remove(stale.id); // repeat a request whose response may have gone missing
+    await a.restart();
+    await wake(a);
+    assert.equal((await bootstrap(a)).waitsForUpdates, false);
+    assert.deepEqual((await a.call("sync_devices")).devices.map(d => d.id), [mine.id]);
+    const id = await a.call("create_budget", { budget: initial("After reinstall") });
+    await a.call("library_open", { id });
+    await wake(a);
+    assert.equal((await sync(a)).last.budgets.find(row => row.id === id).state, "synced");
+    b.fault.older = false;
+    const next = await b.call("create_budget", { budget: initial("Edits on returning phone") });
+    await b.call("library_open", { id: next });
+    for (let n = 0; n < 4; n++) { await wake(b); await wake(a); }
+    assert.ok((await names(a)).includes("Edits on returning phone"));
+    const again = (await a.call("sync_devices")).devices;
+    assert.equal(again.length, 2);
+    assert.ok(!again.some(d => d.id === stale.id));
+
+    // A second removal must wait while this installation is writing.
+    const pendingId = await b.call("create_budget", { budget: initial("Pending on other device") });
+    await b.call("library_open", { id: pendingId });
+    b.fault.dropBlob = true;
+    await wake(b);
+    assert.equal(b.fault.dropBlob, false);
+    const peer = (await a.call("sync_devices")).devices.find(d => !d.current);
+    await assert.rejects(a.call("sync_remove_device", { id: peer.id }), /pending/i);
+    await b.restart();
+    for (let n = 0; n < 3; n++) { await wake(b); await wake(a); }
+    assert.ok((await names(a)).includes("Pending on other device"));
+    await a.call("sync_remove_device", { id: peer.id });
   });
 
   await test("budgets wait for a device with an older app, say so, and move by themselves once it's updated", async () => {

@@ -343,8 +343,9 @@ private final class SyncBackgroundCompletion: @unchecked Sendable {
 /// Explicit opens, legacy reports, access changes and library switches need a snapshot.
 func syncRefreshRevision(_ report: JSON, library: JSON, from: String) -> String? {
     let id = library.text("activeId")
+    let to = report.rows("changedBudgets").first(where: { $0.text("id") == id })?.text("revision")
+        ?? report.text("activeRevision")
     guard !id.isEmpty, from.hasPrefix(id + ":"), report.rows("accessChanges").isEmpty,
-          let to = report.rows("changedBudgets").first(where: { $0.text("id") == id })?.text("revision"),
           to.hasPrefix(id + ":"), to != from else { return nil }
     return to
 }
@@ -358,6 +359,8 @@ func syncInvalidatesActive(_ report: JSON, library: JSON, identity: String?, rev
     if let id = active?.text("id"), report.rows("accessChanges").contains(where: { $0.text("id") == id }) { return true }
     guard report.has("changedBudgets") else { return report.flag("openChanged") }
     guard let id = rows.first(where: { $0.text("path") == identity })?.text("id") else { return false }
+    let observed = report.text("activeRevision")
+    if revision.hasPrefix(id + ":"), observed.hasPrefix(id + ":"), observed != revision { return true }
     return report.rows("changedBudgets").contains { $0.text("id") == id && ($0.text("revision").isEmpty || $0.text("revision") != revision) }
 }
 

@@ -18,15 +18,6 @@ pub(crate) struct WriterChanges {
 }
 
 impl WriterChanges {
-    pub(crate) fn check_history(&self) -> Result<()> {
-        if self.groups.is_empty() || self.groups.iter().any(|(id, paths)| {
-            id.is_empty() || paths.iter().any(String::is_empty)
-        }) {
-            return Err("Incomplete register writer evidence.".into());
-        }
-        Ok(())
-    }
-
     pub fn extend(&mut self, more: Self) -> Result<()> {
         if more.learned != self.learned {
             return Err("Changed visibility across a sync suffix.".into());

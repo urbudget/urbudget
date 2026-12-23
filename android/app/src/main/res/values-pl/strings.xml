@@ -4742,4 +4742,6 @@
     <string name="assistant_provider_custom">Inna usługa AI (zgodna z OpenAI)</string>
     <string name="assistant_service_address">Adres usługi</string>
     <string name="connected_to_address">Połączono z %1$s.</string>
+    <string name="cloud_remove_device">Usunąć to urządzenie?</string>
+    <string name="cloud_remove_device_detail">Usuń tylko starą instalację. Synchronizacja będzie kontynuowana bez czekania na aktualizację. Budżety lokalne i klucz pozostaną na urządzeniu. Po aktualizacji aplikacja może zarejestrować się ponownie.</string>
 </resources>

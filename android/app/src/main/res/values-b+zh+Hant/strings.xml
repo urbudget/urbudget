@@ -4049,4 +4049,6 @@
     <string name="assistant_provider_custom">其他 AI 服務（相容 OpenAI）</string>
     <string name="assistant_service_address">服務位址</string>
     <string name="connected_to_address">已連線至 %1$s。</string>
+    <string name="cloud_remove_device">移除此裝置？</string>
+    <string name="cloud_remove_device_detail">請只移除舊的安裝紀錄。這樣就能繼續同步，無需等待更新。裝置上的本機預算和密鑰會保留。App 更新後可以重新註冊。</string>
 </resources>

@@ -11,7 +11,6 @@ use serde::de::{value::MapAccessDeserializer, MapAccess, Visitor};
 use sha2::{Digest, Sha256};
 use std::{fmt, io::Read};
 
-pub(crate) mod history;
 const FORMAT: &str = "Finish syncing in the newer UrBudget before downgrading. urbudget-upload/1/";
 const BROKEN: &str = "RECOVERY_REQUIRED: The frozen upload no longer matches its journal. Preserve this budget for recovery.";
 fn err(e: impl ToString) -> String {
@@ -21,7 +20,6 @@ fn err(e: impl ToString) -> String {
 pub(super) enum Candidate {
     Full(Budget),
     Journal(String),
-    History(String),
 }
 
 // Untagged deserialization buffers every field of legacy snapshots. Dispatch
@@ -41,23 +39,13 @@ impl<'de> Deserialize<'de> for Candidate {
                 Budget::deserialize(MapAccessDeserializer::new(m)).map(Candidate::Full)
             }
             fn visit_str<E: serde::de::Error>(self, s: &str) -> std::result::Result<Candidate, E> {
-                let (tag, history) = if let Some(tag) = s.strip_prefix(FORMAT) {
-                    (tag, false)
-                } else if let Some(tag) = s.strip_prefix(history::FORMAT) {
-                    (tag, true)
-                } else {
-                    return Err(E::custom(
-                        "UPDATE_REQUIRED: Unknown upload journal version.",
-                    ));
-                };
+                let tag = s
+                    .strip_prefix(FORMAT)
+                    .ok_or_else(|| E::custom("UPDATE_REQUIRED: Unknown upload journal version."))?;
                 if tag.len() != 64 || !tag.bytes().all(|b| b.is_ascii_hexdigit()) {
                     return Err(E::custom(BROKEN));
                 }
-                Ok(if history {
-                    Candidate::History(tag.to_owned())
-                } else {
-                    Candidate::Journal(tag.to_owned())
-                })
+                Ok(Candidate::Journal(tag.to_owned()))
             }
         }
         d.deserialize_any(Reader)
@@ -77,7 +65,7 @@ pub(super) struct Journal {
 }
 
 impl<C> UploadIntent<C> {
-    pub(crate) fn replace<T>(self, candidate: T) -> (UploadIntent<T>, C) {
+    pub(super) fn replace<T>(self, candidate: T) -> (UploadIntent<T>, C) {
         (
             UploadIntent {
                 operation_id: self.operation_id,
@@ -101,7 +89,7 @@ impl<C> UploadIntent<C> {
 // Pin the exact SQLite bytes. Reading the blob incrementally costs a fixed
 // buffer regardless of ledger length. No dependence on future JSON encoders.
 fn parent(db: &Connection) -> Result<[u8; 32]> {
-    if confirmed::active(db)? || suffix::tip(db)?.is_some() {
+    if suffix::tip(db)?.is_some() {
         return Err(BROKEN.into());
     }
     let mut input = db
@@ -139,12 +127,8 @@ fn prefix(db: &Connection, cut: i64) -> Result<[u8; 32]> {
 // This local consistency check is separate from the authenticated wire
 // digest. Bind both durable halves, including the operation ID and cut.
 fn tag(request: &UploadIntent<()>, body: &[u8]) -> Result<String> {
-    tag_for(FORMAT, request, body)
-}
-
-fn tag_for(format: &str, request: &UploadIntent<()>, body: &[u8]) -> Result<String> {
     let mut h = Sha256::new();
-    h.update(format);
+    h.update(FORMAT);
     serde_json::to_writer(&mut h, request).map_err(err)?;
     h.update(body);
     Ok(format!("{:x}", h.finalize()))
@@ -191,20 +175,7 @@ pub(super) fn persist(
     crate::test_support::sync_metrics::count("execution_write_bytes", body.len());
     let marker = format!("{FORMAT}{}", tag(&request, &body)?);
     let stored = request.replace(marker).0;
-    persist_pair(tx, &stored, &body)?;
-    Ok(stored.replace(candidate).0)
-}
-
-fn persist_pair(
-    tx: &rusqlite::Transaction<'_>,
-    stored: &UploadIntent<String>,
-    body: &[u8],
-) -> Result<()> {
-    super::write_record(tx, stored)?;
-    #[cfg(any(test, feature = "history-qa"))]
-    if stored.candidate.starts_with(history::FORMAT) {
-        history::delivery::interrupt("prepared-request");
-    }
+    super::write_record(tx, &stored)?;
     // A retry can only reuse the exact same pair of records.
     tx.execute(
         "INSERT INTO sync_execution(operation_id,digest,body) VALUES(?1,?2,?3)
@@ -216,7 +187,7 @@ fn persist_pair(
         params![stored.operation_id,stored.digest,body], |r|r.get::<_,bool>(0)).map_err(err)? {
         return Err(BROKEN.into());
     }
-    Ok(())
+    Ok(stored.replace(candidate).0)
 }
 
 impl Journal {
@@ -288,11 +259,6 @@ impl Stored {
         let (request, stored) = self.replace(());
         let (candidate, execution) = match stored {
             Candidate::Full(b) => (b, None),
-            Candidate::History(expected) => {
-                let (journal, proof) = history::History::load(db, &request, &expected, None)?;
-                let (b, e) = journal.restore(proof.ok_or(BROKEN)?.0)?;
-                (b, Some(e))
-            }
             Candidate::Journal(expected) => {
                 let journal = Journal::load(db, &request, &expected)?;
                 let (b, e) = journal.restore(prior.ok_or(BROKEN)?, keep_parent)?;
@@ -310,15 +276,12 @@ fn prepared<T>(
     operation: Option<&str>,
     f: impl FnOnce(Stored) -> Result<T>,
 ) -> Result<Option<T>> {
-    history::check_pair(db)?;
     let sql = format!("SELECT {},operation_id FROM sync_upload_v2 WHERE state='prepared' AND (?1 IS NULL OR operation_id=?1)", frozen::SOURCE);
     db.query_row(&sql, [operation], |row| {
         let id: String = row.get(2)?;
         Ok(
             frozen::read::<Stored>(db, "sync_upload_v2", row).and_then(|stored| {
-                if stored.operation_id != id
-                    || confirmed::active(db)? != matches!(stored.candidate, Candidate::History(_))
-                {
+                if stored.operation_id != id {
                     return Err(BROKEN.into());
                 }
                 f(stored)
@@ -334,17 +297,11 @@ pub(crate) fn request(
     db: &Connection,
     operation: Option<&str>,
 ) -> Result<Option<UploadIntent<()>>> {
-    confirmed::snapshot(db, |db| {
+    snapshot(db, |db| {
         prepared(db, operation, |stored| {
             let (request, candidate) = stored.replace(());
-            match candidate {
-                Candidate::Journal(expected) => {
-                    Journal::load(db, &request, &expected)?;
-                }
-                Candidate::History(expected) => {
-                    history::History::load(db, &request, &expected, None)?;
-                }
-                Candidate::Full(_) => {}
+            if let Candidate::Journal(expected) = candidate {
+                Journal::load(db, &request, &expected)?;
             }
             Ok(request)
         })
@@ -352,7 +309,7 @@ pub(crate) fn request(
 }
 
 pub(super) fn full(db: &Connection) -> Result<Option<UploadIntent>> {
-    confirmed::snapshot(db, |db| {
+    snapshot(db, |db| {
         prepared(db, None, |stored| {
             let mut base = if matches!(stored.candidate, Candidate::Journal(_)) {
                 read_binding(db)?

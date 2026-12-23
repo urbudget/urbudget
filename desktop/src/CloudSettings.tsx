@@ -802,12 +802,28 @@ export function SyncSettings({
     </div>
   );
 
+  const deviceTitle = (d: SyncDevice) => d.name || (d.current ? t("This computer") :
+    t("A device added on {date}", { date: localDate(new Date(d.addedAt), { day: "numeric", month: "long" }) }));
   const deviceRow = (d: SyncDevice) => (
     <li className="setting-row" key={d.id}>
       <span>
-        <strong>{d.name || (d.current ? t("This computer") : t("A device added on {date}", { date: localDate(new Date(d.addedAt), { day: "numeric", month: "long" }) }))}</strong>
+        <strong>{deviceTitle(d)}</strong>
         {d.current ? d.name && <small>{t("This computer")}</small> : d.lastSeenAt && <small>{t("Last synced {time}", { time: ago(d.lastSeenAt) })}</small>}
       </span>
+      {!d.current && (
+        <button type="button" className="link-button danger-text" disabled={!!busyId || state.syncing}
+          onClick={() => setConfirm({
+            title: t("Remove this device?"), label: t("Remove"), danger: true,
+            text: <><p><strong>{deviceTitle(d)}</strong></p><p>{t("Only remove an old installation. This lets sync proceed without waiting for it to update. It keeps its local budgets and key. An updated app can register again.")}</p></>,
+            action: async () => {
+              await cloud.syncRemoveDevice(d.id);
+              loadDevices();
+              await state.syncNow();
+            },
+          })}>
+          {t("Remove")}
+        </button>
+      )}
     </li>
   );
 

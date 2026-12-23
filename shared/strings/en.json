@@ -1222,6 +1222,8 @@
   "cloud_plan_payment_failed": {"en":"The last payment for sync didn’t go through. Update your payment method to keep syncing.","android":"cloud_plan_payment_failed"},
   "cloud_plan_renews": {"en":"Renews on {arg1}","android":"cloud_plan_renews"},
   "cloud_privacy": {"en":"Privacy & your choices","android":"cloud_privacy","ios":"Privacy & your choices"},
+  "cloud_remove_device": {"en":"Remove this device?","desktop":"Remove this device?","android":"cloud_remove_device","ios":"Remove this device?"},
+  "cloud_remove_device_detail": {"en":"Only remove an old installation. This lets sync proceed without waiting for it to update. It keeps its local budgets and key. An updated app can register again.","desktop":"Only remove an old installation. This lets sync proceed without waiting for it to update. It keeps its local budgets and key. An updated app can register again.","android":"cloud_remove_device_detail","ios":"Only remove an old installation. This lets sync proceed without waiting for it to update. It keeps its local budgets and key. An updated app can register again."},
   "cloud_reset_copies": {"en":"Each of them then receives those budgets and keeps its own copy in the budget library. Recover as a new budget brings back anything only that device had.","android":"cloud_reset_copies"},
   "cloud_reset_devices": {"en":"Other devices are unlocked with the new recovery code, or added from this one.","android":"cloud_reset_devices"},
   "cloud_reset_instead": {"en":"If another device of yours still syncs, add this one from it instead. Nothing is deleted that way.","android":"cloud_reset_instead"},

@@ -1222,6 +1222,8 @@
   "cloud_plan_payment_failed": "O último pagamento da sincronização não foi aprovado. Atualize sua forma de pagamento para continuar sincronizando.",
   "cloud_plan_renews": "Renova em {arg1}",
   "cloud_privacy": "Privacidade e suas escolhas",
+  "cloud_remove_device": "Remover este dispositivo?",
+  "cloud_remove_device_detail": "Remova apenas uma instalação antiga. A sincronização poderá continuar sem esperar a atualização. Os orçamentos locais e a chave ficarão no dispositivo. O app atualizado poderá se registrar novamente.",
   "cloud_reset_copies": "Cada um deles recebe esses orçamentos e mantém sua própria cópia na biblioteca de orçamentos. Recuperar como novo orçamento traz de volta qualquer coisa que só aquele dispositivo tinha.",
   "cloud_reset_devices": "Os outros dispositivos são desbloqueados com o novo código de recuperação ou adicionados a partir deste.",
   "cloud_reset_instead": "Se outro dispositivo seu ainda sincroniza, adicione este a partir dele. Nada é excluído dessa forma.",

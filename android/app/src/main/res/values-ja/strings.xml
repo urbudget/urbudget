@@ -4049,4 +4049,6 @@
     <string name="assistant_provider_custom">ほかのAIサービス（OpenAI互換）</string>
     <string name="assistant_service_address">サービスのアドレス</string>
     <string name="connected_to_address">%1$s に接続しました。</string>
+    <string name="cloud_remove_device">このデバイスを削除しますか？</string>
+    <string name="cloud_remove_device_detail">古いインストールだけを削除してください。更新を待たずに同期を続けられます。デバイスの予算と鍵はそのまま残ります。更新したアプリは再登録できます。</string>
 </resources>

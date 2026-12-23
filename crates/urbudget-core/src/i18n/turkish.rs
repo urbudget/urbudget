@@ -131,6 +131,7 @@ pub(super) const MESSAGES: &[(&str, &str)] = &[
     ("Everyone goes back to what this device last received. Later changes by others may be lost.", "Herkes bu cihazın en son aldığı hâle döner. Başkalarının sonraki değişiklikleri kaybolabilir."),
     ("The last change may be from a newer UrBudget, so update this device first. If that doesn't help, everyone goes back to what this device last received, and later changes by others may be lost.", "Son değişiklik daha yeni bir UrBudget sürümünden gelmiş olabilir, bu yüzden önce bu cihazı güncelleyin. İşe yaramazsa herkes bu cihazın en son aldığı hâle döner ve başkalarının sonraki değişiklikleri kaybolabilir."),
     ("This invitation isn't complete. Ask for it again.", "Bu davet eksik. Yeniden isteyin."),
+    ("You can't remove this device from here.", "Bu cihazı buradan kaldıramazsınız."),
     ("Unlock sync on this device first.", "Önce bu cihazda eşitlemenin kilidini açın."),
     ("This device can't keep the sync key safely, so sync can't be set up or reset here.", "Bu cihaz eşitleme anahtarını güvenle saklayamıyor, bu yüzden eşitleme burada kurulamaz veya sıfırlanamaz."),
     ("Restore this budget or recover it as a copy before opening it.", "Bu bütçeyi açmadan önce geri yükleyin veya kopya olarak kurtarın."),

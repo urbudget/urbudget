@@ -207,6 +207,8 @@ syncV2.get("/installations", async c => {
 syncV2.delete("/installations/:id", async c => {
   const id = c.req.param("id");
   if (!validId(id)) throw new ApiError(400, "invalid_installation", "The installation ID is invalid.");
+  if (id === c.req.header("X-Sync-Installation"))
+    throw new ApiError(409, "current_installation", "Remove this device from another device.");
   await statement(c.env.DB, `UPDATE sync_installations_v2 SET status='retired' WHERE user_id=$user AND installation_id=$id
     AND NOT EXISTS(SELECT 1 FROM sync_staging_v2 WHERE user_id=$user AND installation_id=$id)`, { user: user(c), id }).run();
   const row = await installation(c.env.DB, user(c), id);
