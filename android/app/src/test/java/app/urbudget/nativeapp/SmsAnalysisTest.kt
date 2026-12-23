@@ -208,6 +208,12 @@ class SmsAnalysisTest {
         assertFalse(smsConsented(saved, JSONObject().put("provider", "anthropic").put("model", "claude-y")))
         assertFalse(smsConsented(saved, JSONObject().put("provider", "openai").put("model", "claude-x")))
         assertFalse(smsConsented(null, connection))
+        // Two services the user adds can offer a model of the same name, so the address counts too.
+        fun service(address: String) = JSONObject().put("provider", "custom").put("model", "small").put("customAddress", address)
+        assertTrue(smsConsented(smsConsent(service("https://one.example/v1")), service("https://one.example/v1")))
+        assertFalse(smsConsented(smsConsent(service("https://one.example/v1")), service("https://two.example/v1")))
+        // Its address is kept while another provider is in use, whose permission it's no part of.
+        assertTrue(smsConsented(saved, JSONObject(connection.toString()).put("customAddress", "https://one.example/v1")))
         // Given when reading only happened on a tap: asked again now the page reads by itself.
         assertFalse(smsConsented("""{"provider":"anthropic","model":"claude-x"}""", connection))
     }

@@ -1,6 +1,8 @@
 import { ApiError, sha256 } from "../util";
 
 export const MAX_BYTES = 50 * 1024 * 1024;
+/** The most a page of saves to a shared budget takes. The apps send a whole copy instead of a longer one. */
+export const MAX_PAGE = 256 * 1024;
 export const MAX_TOTAL_BYTES = 1024 * 1024 * 1024;
 export const MAX_STAGING_BYTES = 200 * 1024 * 1024;
 export const MAX_BUDGETS = 50;
@@ -119,6 +121,10 @@ export function parseManifest(value: Record<string, unknown>, account: string, i
           (r.successor !== undefined && (!validId(r.successor) || m.kind !== "update" || !r.epoch)) ||
           m.editIds !== undefined || m.editProofs !== undefined) invalid("A key change requires a clean checkpoint and one envelope per reader.");
     } else if (m.kind==="restore" || !r.epoch || r.successor !== undefined) invalid("Missing key transition.");
+    // What one member sends, the others' devices have to open: short pages, and never a long run
+    // of them. Every app sends a whole copy after version 32, 64 and so on.
+    if (m.payload?.context?.writer === "effects-1" && (m.payload.length > MAX_PAGE || BigInt(counter(m.expectedVersion, "expectedVersion")) % 32n === 0n))
+      invalid("A shared budget takes short pages, and a whole copy every 32 versions.");
   }
   if (!r?.wraps && effects && m.kind === "update" && !Array.isArray(m.editProofs)) invalid("Resolved writes require individual edit proofs.");
   const update = m.kind === "update" && ["actions-1", "actions-base-1", "effects-1", "effects-base-1"].includes(String(m.payload?.context?.writer));

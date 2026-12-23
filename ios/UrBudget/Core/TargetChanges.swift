@@ -77,8 +77,8 @@ enum TargetChanges {
 }
 
 /// The engine's `targetFields` read for a target editor (target_changes/form.rs `opening_read`,
-/// form/editor.rs `extras`), on the open budget: the fields, amount and snooze switch the version
-/// opens with, the months its Starts and a new change's From can take, the From a new change opens
+/// form/editor.rs `extras`), on the open budget: the fields and amount the version opens with,
+/// the months its Starts and a new change's From can take, the From a new change opens
 /// on and why a picked From can't be used, the target in words and the changes ahead.
 struct TargetFields: Equatable {
     /// A change after the month shown, for "Changes ahead".
@@ -90,7 +90,6 @@ struct TargetFields: Equatable {
 
     var timing: TargetTiming
     var amount: Int64
-    var snoozed: Bool
     var startLimits: MonthLimits
     var fromLimits: MonthLimits
     var defaultFrom: String
@@ -104,7 +103,6 @@ struct TargetFields: Equatable {
     init(_ read: JSON, month: String) {
         timing = TargetTiming(fields: read["fields"], month: month)
         amount = read.long("amount")
-        snoozed = read.flag("snoozed")
         let latest = read["startLimits"].text("latest")
         startLimits = MonthLimits(latest: latest.isEmpty ? nil : latest)
         fromLimits = MonthLimits(earliest: read["fromLimits"].text("earliest"), taken: Set(read["fromLimits"]["taken"].array.map(\.string)))
@@ -177,17 +175,15 @@ extension TargetTiming {
 
     /// What the editor sends to save or preview `amount` (target_changes/form.rs `Form`): the
     /// fields as they are, the month shown, the change's month (`from`, nil for the category's own
-    /// target), whether it's a new change, and the snooze switch (nil where the editor shows none:
-    /// a snooze stays as stored). The fields as they opened aren't sent: the engine reads them from
+    /// target), and whether it's a new change. A snooze isn't the form's (Snooze.swift): it stays
+    /// as stored. The fields as they opened aren't sent: the engine reads them from
     /// the version as stored, as this editor opens on it.
-    func form(amount: Int64, month: String, from: String?, newChange: Bool = false, snoozed: Bool? = nil) -> JSON {
-        var form: JSON = [
+    func form(amount: Int64, month: String, from: String?, newChange: Bool = false) -> JSON {
+        [
             "fields": ["behaviour": .string(behaviour), "cadence": .int(Int64(cadence)), "interval": .int(Int64(interval)),
                        "weekday": .int(Int64(weekday)), "monthDay": .int(Int64(monthDay)), "due": .string(due), "start": .string(start)],
             "amount": .int(amount), "month": .string(month), "from": from.map(JSON.string) ?? .null, "newChange": .bool(newChange),
         ]
-        if let snoozed { form["snoozed"] = .bool(snoozed) }
-        return form
     }
 
     /// Due once: a balance by a date, or a need due once by a date. Such a target can't be due

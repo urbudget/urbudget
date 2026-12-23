@@ -1,5 +1,8 @@
-//! A parent category's spending by subcategory (Request 35, plan section 4): the rows, their
-//! contributing lines and the CSV, from one pass of the spending visitor over one revision.
+//! A parent category's spending by subcategory (Request 35, plan section 4), each from one pass of
+//! the spending visitor over one revision: its rows for a report's filter ([`breakdown`]) and as a
+//! CSV by month ([`csv`]), and every category's rows for a budget month ([`activity`]). The lines
+//! behind a row are `reports::details_of`'s, with the same selector. The Spending report carries
+//! its own rows (`reports::figures::Subcategories`), from the report's pass.
 //!
 //! - The request is the report's filter plus the parent (`parentCategoryId`). The parent narrows
 //!   the filter's categories: a filter that leaves the parent out gives no rows, never every
@@ -7,10 +10,10 @@
 //! - A line counts under the child it resolves to (`subcategories::Index::line_child`, archived
 //!   children included) and otherwise under **No subcategory** (`subcategoryId: null`): a plain
 //!   line, or a reference that doesn't hold here.
-//! - Lines that net to zero are left out before anything is added up, as `reports::details` does;
-//!   a row with activity that nets to zero, and a refund-only row, stay.
-//! - A selector (`LineSelector`) narrows the lines and adds the selection's subtotal; the parent's
-//!   total and every row stay, so All transactions is always one step away.
+//! - Lines of zero are left out before anything is added up, as `reports::details` does; a row
+//!   with activity that nets to zero, and a refund-only row, stay.
+//! - A selector (`LineSelector`) adds the selection's subtotal; the parent's total and every row
+//!   stay, so All transactions is always one step away.
 use super::{visit, Line};
 use crate::domain::Budget;
 use crate::ledger;
@@ -100,6 +103,10 @@ impl<'b> Children<'b> {
         }
         self.index.line_child(&self.lines, line.entry, line.split)
     }
+    /// The categories with subcategories, archived ones included: the ones with rows to show.
+    pub fn parents(&self) -> HashSet<&str> {
+        self.index.list().iter().map(|d| d.category_id.as_str()).collect()
+    }
 }
 
 /// `subcategoryBreakdown` and `subcategoryCsv`: the report's filter and the parent.
@@ -140,10 +147,11 @@ impl Request {
     }
 }
 
-/// One bucket of the parent: a child, or No subcategory (`subcategoryId: null`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+/// Which bucket of a parent a row is, as apps name it: a child, or No subcategory
+/// (`subcategoryId: null`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Row {
+pub struct Bucket {
     pub subcategory_id: Option<String>,
     /// The child's name as saved; left out for No subcategory, whose name each app gives.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -153,6 +161,26 @@ pub struct Row {
     /// Its place among same-named children of the parent, in ID order, when the name is shared.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ordinal: Option<usize>,
+}
+impl Bucket {
+    pub fn of(index: &Index, child: Option<&Definition>) -> Self {
+        let Some(d) = child else { return Self::default() };
+        let shared = index.children(&d.category_id).filter(|o| name_key(&o.name) == name_key(&d.name)).count() > 1;
+        Self {
+            subcategory_id: Some(d.id.clone()),
+            name: Some(d.name.clone()),
+            archived: d.archived,
+            ordinal: shared.then(|| index.ordinal(d)),
+        }
+    }
+}
+
+/// One bucket of the parent and what was spent in it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Row {
+    #[serde(flatten)]
+    pub bucket: Bucket,
     /// Spending is positive, refunds negative: the row can be zero or below.
     pub amount: i64,
     /// Distinct saved transactions with a line in the row. One transaction can be in several rows.
@@ -161,24 +189,6 @@ pub struct Row {
 }
 fn is_false(v: &bool) -> bool {
     !*v
-}
-
-/// One contributing line. `subcategoryId` is explicit: null for No subcategory.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BreakdownLine {
-    /// The original saved record to open, even for an expanded transfer leg.
-    pub transaction_id: String,
-    /// The saved record and the split's position in it, within this revision only.
-    pub line_key: String,
-    pub date: String,
-    /// The budget side of the line, matching the filter's account choice.
-    pub account_id: String,
-    pub category_id: String,
-    pub subcategory_id: Option<String>,
-    pub payee: String,
-    pub memo: String,
-    pub amount: i64,
 }
 
 /// What the selector takes: its subtotal beside the parent's.
@@ -205,32 +215,35 @@ pub struct Breakdown {
     pub line_count: usize,
     /// By spending, most first, then in the children's saved order; No subcategory last.
     pub rows: Vec<Row>,
-    /// The lines in the report's order (date, then entry): the selection's only, with a selector.
-    pub lines: Vec<BreakdownLine>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub selected: Option<Selected>,
-    /// Only for a request with no account or category filter: the parent's budget Activity over
-    /// the months (spending negative), as Budget shows it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub activity: Option<i64>,
-    /// With `activity`: what Activity counts that Spending leaves out (money moved to or from
-    /// investments), signed as Activity: `activity + total`. Zero when there's none.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub excluded: Option<i64>,
-    /// With `activity`: the parent's own row beside its subcategories on Budget, as spending
-    /// (positive spent): its Activity less what the subcategories spent, `−activity − Σ` the
-    /// subcategory rows. It is No subcategory's row less `excluded`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub own: Option<i64>,
 }
 
-/// `category`'s budget Activity over `from`..=`to` ("YYYY-MM").
-fn activity_over(b: &Budget, category: &str, from: &str, to: &str) -> Result<i64, String> {
-    let of = |s: &crate::domain::Summary| s.categories.iter().find(|c| c.id == category).map_or(0, |c| c.activity);
-    if from == to {
-        return Ok(of(&crate::engine::calculate(b, to)?));
-    }
-    Ok(crate::engine::calculate_history(b, to)?.iter().filter(|(m, _)| m.as_str() >= from).map(|(_, s)| of(s)).sum())
+/// `subcategoryActivity`: a budget month's rows for every category with subcategories.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Activity {
+    pub month: String,
+    pub categories: BTreeMap<String, CategoryActivity>,
+}
+
+/// A category's spending by subcategory in a budget month, beside its Activity as Budget shows it:
+/// every eligible account and no report's exclusions.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CategoryActivity {
+    /// The category's spending: every row added up. In `Breakdown::rows`' order.
+    pub total: i64,
+    pub rows: Vec<Row>,
+    /// The category's budget Activity (spending negative).
+    pub activity: i64,
+    /// What Activity counts that Spending leaves out (money moved to or from investments), signed
+    /// as Activity: `activity + total`. Zero when there's none.
+    pub excluded: i64,
+    /// The category's own row beside its subcategories, as spending (positive spent): its Activity
+    /// less what the subcategories spent, so the rows add up to the Activity. It is No
+    /// subcategory's row less `excluded`.
+    pub own: i64,
 }
 
 /// Checks the parent and the selector; the parent must be one of the budget's categories.
@@ -273,82 +286,95 @@ fn each_line(b: &Budget, request: &Request, children: &Children, mut each: impl 
 }
 
 /// The children's saved positions under the parent, to order rows that spent alike.
-fn positions(index: &Index, parent: &str) -> HashMap<String, usize> {
+pub(crate) fn positions(index: &Index, parent: &str) -> HashMap<String, usize> {
     index.children(parent).enumerate().map(|(i, d)| (d.id.clone(), i)).collect()
 }
 
-fn row_of(index: &Index, child: Option<&Definition>, tally: &Tally) -> Row {
-    let ordinal = child.filter(|d| index.children(&d.category_id).filter(|o| name_key(&o.name) == name_key(&d.name)).count() > 1)
-        .map(|d| index.ordinal(d));
-    Row {
-        subcategory_id: child.map(|d| d.id.clone()),
-        name: child.map(|d| d.name.clone()),
-        archived: child.is_some_and(|d| d.archived),
-        ordinal,
-        amount: tally.amount,
-        transaction_count: tally.transactions.len(),
-        line_count: tally.lines,
+/// A parent's buckets as they fill, one per child with lines and one for its plain lines.
+#[derive(Default)]
+struct Buckets(BTreeMap<Option<String>, (Option<Definition>, Tally)>);
+impl Buckets {
+    fn add(&mut self, line: &Line, child: Option<&Definition>) {
+        self.0.entry(child.map(|d| d.id.clone())).or_insert_with(|| (child.cloned(), Tally::default())).1.add(line);
+    }
+    /// By spending, most first, then in the children's saved order; No subcategory last.
+    fn rows(&self, index: &Index, parent: &str) -> Vec<Row> {
+        let order = positions(index, parent);
+        let mut rows: Vec<Row> = self.0.values().map(|(child, tally)| Row {
+            bucket: Bucket::of(index, child.as_ref()),
+            amount: tally.amount,
+            transaction_count: tally.transactions.len(),
+            line_count: tally.lines,
+        }).collect();
+        rows.sort_by_key(|r| rank(&order, r.bucket.subcategory_id.as_deref(), r.amount));
+        rows
     }
 }
 
-/// `subcategoryBreakdown`: a parent's rows and contributing lines from one revision and one pass.
+/// Where a bucket goes among its parent's: No subcategory last, else by spending, most first, and
+/// alike in the children's saved order.
+pub(crate) fn rank(order: &HashMap<String, usize>, child: Option<&str>, amount: i64) -> (bool, std::cmp::Reverse<i64>, usize) {
+    (child.is_none(), std::cmp::Reverse(amount), child.map_or(usize::MAX, |id| order.get(id).copied().unwrap_or(usize::MAX - 1)))
+}
+
+/// `subcategoryBreakdown`: a parent's rows from one revision and one pass.
 pub fn breakdown(b: &Budget, request: &Request) -> Result<Breakdown, String> {
     let children = checked(b, request)?;
-    let mut rows: BTreeMap<Option<String>, (Option<Definition>, Tally)> = BTreeMap::new();
+    let mut buckets = Buckets::default();
     let (mut whole, mut chosen) = (Tally::default(), Tally::default());
-    let mut lines = vec![];
     each_line(b, request, &children, |line, child| {
-        let key = child.map(|d| d.id.clone());
-        rows.entry(key.clone()).or_insert_with(|| (child.cloned(), Tally::default())).1.add(line);
+        buckets.add(line, child);
         whole.add(line);
-        if request.selector.as_ref().is_none_or(|s| s.takes(key.as_deref())) {
+        if request.selector.as_ref().is_some_and(|s| s.takes(child.map(|d| d.id.as_str()))) {
             chosen.add(line);
-            lines.push(BreakdownLine {
-                transaction_id: line.saved_id.into(),
-                line_key: line.line_key(),
-                date: line.entry.date.clone(),
-                account_id: line.account_id.into(),
-                category_id: line.category_id.into(),
-                subcategory_id: key,
-                payee: line.payee().into(),
-                memo: line.memo().into(),
-                amount: line.amount,
-            });
         }
     })?;
-    let order = positions(&children.index, &request.parent_category_id);
-    let mut rows: Vec<Row> = rows.values().map(|(child, tally)| row_of(&children.index, child.as_ref(), tally)).collect();
-    rows.sort_by(|a, b| {
-        let place = |r: &Row| r.subcategory_id.as_ref().map_or(usize::MAX, |id| order.get(id).copied().unwrap_or(usize::MAX - 1));
-        a.subcategory_id.is_none().cmp(&b.subcategory_id.is_none())
-            .then(b.amount.cmp(&a.amount))
-            .then(place(a).cmp(&place(b)))
-    });
-    let selected = request.selector.as_ref().map(|s| Selected {
-        detail: s.detail,
-        subcategory_id: s.subcategory_id.clone(),
-        amount: chosen.amount,
-        transaction_count: chosen.transactions.len(),
-        line_count: chosen.lines,
-    });
-    let activity = (request.account_ids.is_empty() && request.category_ids.is_empty()
-        && crate::domain::valid_month(&request.from) && crate::domain::valid_month(&request.to) && request.from <= request.to)
-        .then(|| activity_over(b, &request.parent_category_id, &request.from, &request.to)).transpose()?;
-    let children_spent: i64 = rows.iter().filter(|r| r.subcategory_id.is_some()).map(|r| r.amount).sum();
     Ok(Breakdown {
-        activity,
-        excluded: activity.map(|a| a + whole.amount),
-        own: activity.map(|a| -a - children_spent),
+        rows: buckets.rows(&children.index, &request.parent_category_id),
         parent_category_id: request.parent_category_id.clone(),
         from: request.from.clone(),
         to: request.to.clone(),
         total: whole.amount,
         transaction_count: whole.transactions.len(),
         line_count: whole.lines,
-        rows,
-        lines,
-        selected,
+        selected: request.selector.as_ref().map(|s| Selected {
+            detail: s.detail,
+            subcategory_id: s.subcategory_id.clone(),
+            amount: chosen.amount,
+            transaction_count: chosen.transactions.len(),
+            line_count: chosen.lines,
+        }),
     })
+}
+
+/// `subcategoryActivity`: the rows under every category with subcategories in a budget month, from
+/// one pass and one month's calculation, however many categories have them. A budget without
+/// subcategories works nothing out.
+pub fn activity(b: &Budget, month: &str) -> Result<Activity, String> {
+    if !crate::domain::valid_month(month) {
+        return Err(t!("Choose valid months."));
+    }
+    let children = Children::new(b);
+    let parents: HashSet<&str> = children.parents().into_iter().filter(|id| b.categories.iter().any(|c| c.id == *id)).collect();
+    let mut categories = BTreeMap::new();
+    if !parents.is_empty() {
+        let mut buckets: HashMap<String, Buckets> = HashMap::new();
+        let filter = Filter { from: month.to_owned(), to: month.to_owned(), account_ids: vec![], category_ids: vec![] };
+        visit(b, &filter, |line| {
+            if line.amount != 0 && parents.contains(line.category_id) {
+                buckets.entry(line.category_id.to_owned()).or_default().add(line, children.of(line));
+            }
+        })?;
+        let summary = crate::engine::calculate(b, month)?;
+        for parent in parents {
+            let rows = buckets.get(parent).map(|b| b.rows(&children.index, parent)).unwrap_or_default();
+            let total: i64 = rows.iter().map(|r| r.amount).sum();
+            let labelled: i64 = rows.iter().filter(|r| r.bucket.subcategory_id.is_some()).map(|r| r.amount).sum();
+            let activity = summary.categories.iter().find(|c| c.id == parent).map_or(0, |c| c.activity);
+            categories.insert(parent.to_owned(), CategoryActivity { total, rows, activity, excluded: activity + total, own: -activity - labelled });
+        }
+    }
+    Ok(Activity { month: month.to_owned(), categories })
 }
 
 /// Text a spreadsheet would read as a formula starts with an apostrophe instead.

@@ -10,7 +10,7 @@
 import { HIDDEN_GROUP } from "../categories";
 import type { BudgetAction } from "../Guide";
 import { openCheckin, openExplain, openLearn, openPageHelp, startTour, type PageTour } from "../guideState";
-import { msg, t } from "../i18n";
+import { msg, msgc, t } from "../i18n";
 import type { RegisterFilter } from "../Register";
 import type { AttentionGroup } from "../needsCategory";
 import { openRegisterHandoff, type HandoffChip } from "../registerHandoff";
@@ -182,10 +182,11 @@ const select = (a: DestinationArgs): BudgetAction | undefined => (a.categoryId ?
 /**
  * A category's own control, for a key the desktop has only on a category (the registry's
  * `requiredOn.desktop`): search never offers it bare here, and one that comes bare anyway is missing.
- * Snoozing and forecast treatment open the category's target editor on their own field.
+ * Snoozing lands on the category's own Snooze button, and forecast treatment opens its target
+ * editor on its own field.
  */
 const onCategory =
-  (anchor: string, kind: "moves" | "target"): Open =>
+  (anchor: string, kind: "moves" | "target" | "select"): Open =>
   (a, nav) =>
     a.categoryId ? nav.budget({ month: monthOf(a), anchor, action: { kind, categoryId: a.categoryId } }) : { kind: "missing" };
 
@@ -251,7 +252,7 @@ export const HANDLERS: Record<string, Handler> = {
   "budget.quickAssign": { title: msg("Quick assign"), breadcrumb: [BUDGET], open: budgetAnchor("quickAssign") },
   "budget.reduceOverfunding": { title: msg("Reduce overfunding"), breadcrumb: [BUDGET, msg("Quick assign")], open: budgetAnchor("quickAssign") },
   "budget.onlyAvailable": { title: msg("Only use available money"), breadcrumb: [BUDGET, msg("Quick assign")], open: budgetAnchor("quickAssign", select) },
-  "budget.snooze": { title: msg("Snooze a target"), breadcrumb: [BUDGET], open: onCategory("snooze", "target") },
+  "budget.snooze": { title: msg("Snooze a target"), breadcrumb: [BUDGET], open: onCategory("snooze", "select") },
   "budget.newGroup": { title: msg("New group"), breadcrumb: [BUDGET], open: budgetAnchor("newGroup") },
   "budget.newCategory": { title: msg("New category"), breadcrumb: [BUDGET], open: budgetAnchor("newCategory") },
   "budget.subcategories": { title: msg("Manage subcategories"), breadcrumb: [BUDGET], open: budgetAnchor("subcategories", select) },
@@ -381,7 +382,7 @@ export const HANDLERS: Record<string, Handler> = {
   "account.recovery": { title: msg("Recovery"), breadcrumb: [SETTINGS, SYNC], capability: "cloudAccount", needsBudget: false, open: settings("sync", "recovery") },
   "account.moveSync": { title: msg("Move to the new sync"), breadcrumb: [SETTINGS, SYNC], capability: "cloudAccount", needsBudget: false, open: settings("sync", "moveSync") },
   "account.sync": { title: msg("Sync"), breadcrumb: [SETTINGS, SYNC], capability: "cloudAccount", needsBudget: false, open: settings("sync", "sync") },
-  "account.billing": { title: msg("Plan"), breadcrumb: [SETTINGS, SYNC], capability: "billing", needsBudget: false, open: settings("sync", "billing") },
+  "account.billing": { title: msgc("subscription", "Plan"), breadcrumb: [SETTINGS, SYNC], capability: "billing", needsBudget: false, open: settings("sync", "billing") },
   "account.delete": { title: msg("Delete account"), breadcrumb: [SETTINGS, SYNC], capability: "cloudAccount", needsBudget: false, open: settings("sync", "deleteAccount") },
 
   // The library.

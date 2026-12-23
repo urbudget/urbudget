@@ -3,7 +3,8 @@
 //! Each app's target editor (the desktop's `TargetFields.tsx` and `targetChanges.ts`, the iPhone's
 //! `TargetTiming`, Android's `TargetGoal.kt`) used to build the YNAB-style goal itself. An editor
 //! now sends its [`Form`]: its fields as they opened and as they are now, the amount, the month
-//! shown, the change's month and the snooze switch. [`goal`] turns it, over the stored version it
+//! shown and the change's month. A snooze isn't the form's (snooze.rs): saving a target keeps the
+//! month's as it is. [`goal`] turns it, over the stored version it
 //! edits ([`stored`]), into the goal to save, or none: a plain amount each month stays one.
 //!
 //! The form goes wherever an app sent a goal ([`expand`], [`draft`]):
@@ -80,8 +81,8 @@ pub struct Form {
     pub opened: Option<Fields>,
     /// The amount, in cents as every amount (`goal_target`, in YNAB's thousandths, is ten times it).
     pub amount: i64,
-    /// The month shown, `YYYY-MM`: a new target starts in it, a snooze is for it, and a new change
-    /// copies the version in effect in it.
+    /// The month shown, `YYYY-MM`: a new target starts in it, and a new change copies the version
+    /// in effect in it.
     pub month: String,
     /// The change's month, `YYYY-MM`; null for the category's own target.
     #[serde(default)]
@@ -89,9 +90,6 @@ pub struct Form {
     /// A new change from `from` (Change from a later month…), not one already there.
     #[serde(default)]
     pub new_change: bool,
-    /// The snooze switch ("Snooze this month"); absent where the form has none.
-    #[serde(default)]
-    pub snoozed: Option<bool>,
 }
 
 /// The version a form edits, as stored: its goal (none for a plain amount each month) and amount.
@@ -295,7 +293,7 @@ pub fn stored(c: &Category, form: &Form) -> Stored {
 /// Where the apps differed, one behaviour each (Android and the iPhone agreed on the rest, and the
 /// desktop's per-field edits come to the same):
 /// - A plain amount each month stays plain (no goal) while the behaviour, timing and start are as
-///   they opened and it isn't snoozed: Android and iPhone. The desktop made a goal once any field
+///   they opened: Android and iPhone. The desktop made a goal once any field
 ///   was touched, even back to what it was.
 /// - A goal without `goal_type` is a Monthly savings builder ("MF"), as the engine reads it:
 ///   Android's. The iPhone opened it as Set aside, so an amount-only edit turned it into a NEED.
@@ -306,8 +304,6 @@ pub fn stored(c: &Category, form: &Form) -> Stored {
 ///   iPhone's stepper couldn't leave it); for the other cadences it's written as the engine reads it.
 /// - `goal_needs_whole_amount` is written only when it changes in meaning (a null stored one reads as
 ///   set aside): iPhone's. Android wrote it on every save.
-/// - Snooze switch off: a snooze the goal had becomes null, and none stays none: iPhone's. Android
-///   and the desktop wrote null either way.
 /// - A new date for a balance by a date drops an imported `goal_target_month`: Android's. The iPhone
 ///   left it behind the new `goal_target_date`, which the engine reads first.
 /// - A balance (TB) has no Start field, so its start is the stored one (or the month shown for a new
@@ -349,7 +345,7 @@ pub fn goal(stored: &Stored, form: &Form) -> Result<Option<Value>, FormError> {
     let keeps = fields.keeps_timing(&opened, base);
     // The fields a plain amount opens with are a new target's: saved as they are (its amount may
     // change), it stays a plain amount, without a goal.
-    if existing.is_none() && stored.target > 0 && form.snoozed != Some(true) && fields.behaviour == opened.behaviour && keeps {
+    if existing.is_none() && stored.target > 0 && fields.behaviour == opened.behaviour && keeps {
         return Ok(None);
     }
     let kind = fields.kind();
@@ -358,7 +354,9 @@ pub fn goal(stored: &Stored, form: &Form) -> Result<Option<Value>, FormError> {
     let kept = same_kind && keeps && (!fields.dated() || existing.and_then(due_of).is_some());
     let mut goal = match existing {
         Some(g) if same_kind => g.clone(),
-        _ => Map::new(),
+        // Another kind starts afresh, but the month stays snoozed.
+        Some(g) => g.iter().filter(|(key, _)| *key == "goal_snoozed_at").map(|(key, at)| (key.clone(), at.clone())).collect(),
+        None => Map::new(),
     };
     goal.insert("goal_type".into(), json!(kind));
     goal.insert("goal_target".into(), json!(form.amount * 10));
@@ -456,15 +454,6 @@ pub fn goal(stored: &Stored, form: &Form) -> Result<Option<Value>, FormError> {
         goal.insert("goal_target_date".into(), json!(due));
         goal.remove("goal_target_month");
     }
-    match form.snoozed {
-        Some(true) => {
-            goal.insert("goal_snoozed_at".into(), json!(format!("{month}-01")));
-        }
-        Some(false) if goal.contains_key("goal_snoozed_at") => {
-            goal.insert("goal_snoozed_at".into(), Value::Null);
-        }
-        _ => {}
-    }
     // Due once (a balance by a date, or a need once by a date), it can't be due before the month it
     // starts: it would never ask for anything. Due in that month is fine, whatever the day.
     let once = kind == "TBD" || (kind == "NEED" && goal.get("goal_cadence").and_then(Value::as_i64) == Some(0));
@@ -496,14 +485,13 @@ fn category<'a>(b: &'a Budget, id: &str) -> Result<&'a Category, String> {
 
 /// The `targetFields` read (`{categoryId?, month, from?, newChange?, newCategory?}`): the fields and
 /// amount a target editor opens on for the version it edits ([`stored`]), as the engine reads its
-/// goal ([`Fields::opening`]), and `snoozed`, the snooze switch as it opens (the version's goal is
-/// snoozed in `month`, as targets.rs reads a snooze), so the apps fill their editors without a
-/// reading of their own: `{fields, amount, snoozed}`, with the months the editor's Starts and From
+/// goal ([`Fields::opening`]), so the apps fill their editors without a reading of their own:
+/// `{fields, amount}`, with the months the editor's Starts and From
 /// can take, the target in words and the changes ahead (editor.rs `extras`).
 ///
 /// A new category's dialog has no category yet: with no `categoryId` (or null), or `newCategory`
-/// true, the editor opens on a new target, `Fields::opening(None, month, from)`, amount 0, not
-/// snoozed. A `categoryId` that isn't in the budget is still "Category not found.".
+/// true, the editor opens on a new target, `Fields::opening(None, month, from)`, amount 0.
+/// A `categoryId` that isn't in the budget is still "Category not found.".
 pub fn opening_read(b: &Budget, params: &Value) -> Result<Value, String> {
     let month = params["month"].as_str().filter(|m| valid_month(m)).ok_or_else(|| t!("Choose a valid month."))?;
     let from = params["from"].as_str();
@@ -519,7 +507,7 @@ pub fn opening_read(b: &Budget, params: &Value) -> Result<Value, String> {
         out
     };
     if id.is_none() || params["newCategory"].as_bool() == Some(true) {
-        return Ok(with_extras(json!({ "fields": Fields::opening(None, month, from), "amount": 0, "snoozed": false }), None, None));
+        return Ok(with_extras(json!({ "fields": Fields::opening(None, month, from), "amount": 0 }), None, None));
     }
     let c = category(b, id.and_then(Value::as_str).unwrap_or_default())?;
     let probe = Form {
@@ -529,12 +517,9 @@ pub fn opening_read(b: &Budget, params: &Value) -> Result<Value, String> {
         month: month.into(),
         from: from.map(str::to_owned),
         new_change,
-        snoozed: None,
     };
     let version = stored(c, &probe);
-    let snoozed = version.goal.as_ref().and_then(|g| g.get("goal_snoozed_at")).and_then(Value::as_str)
-        .is_some_and(|at| at.starts_with(month));
-    let out = json!({ "fields": Fields::opening(version.goal.as_ref(), month, from), "amount": version.target, "snoozed": snoozed });
+    let out = json!({ "fields": Fields::opening(version.goal.as_ref(), month, from), "amount": version.target });
     Ok(with_extras(out, Some(c), version.goal.as_ref()))
 }
 

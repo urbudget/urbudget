@@ -729,9 +729,9 @@ function HitText({ hit, names }: { hit: SearchHit; names: Names }) {
         f.excerpt ? (
           <span key="memo">{f.excerpt}</span>
         ) : (
-          <span key="memo" className="search-memo" title={t("Memos can hold personal text, so it stays hidden while amounts are hidden.")}>
+          <span key="memo" className="search-memo" title={t("Memos can hold personal text, so they stay hidden while amounts are hidden.")}>
             {t("Matched memo")}
-            <span className="sr-only"> {t("Memos can hold personal text, so it stays hidden while amounts are hidden.")}</span>
+            <span className="sr-only"> {t("Memos can hold personal text, so they stay hidden while amounts are hidden.")}</span>
           </span>
         ),
       );

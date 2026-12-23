@@ -8,6 +8,8 @@
 use super::{Month, Report};
 use crate::domain::Budget;
 use crate::ledger;
+use crate::spending::{positions, rank, Bucket};
+use crate::subcategories::Index;
 use chrono::{Datelike, Months, NaiveDate};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
@@ -191,6 +193,41 @@ pub struct Folds {
     pub income_sources: Fold,
 }
 
+/// A category's spending by subcategory over the range: what the Spending report shows once a
+/// category with subcategories is opened, as it shows a group's categories.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Subcategories {
+    /// A row per child with activity in the range, archived ones included, most spent first, then
+    /// No subcategory. They add up to the category's spending.
+    pub rows: Vec<SubcategoryRow>,
+    /// The category's spending a day over `calendar.days`; none without days.
+    pub average_per_day: Option<i64>,
+    /// The children past the first `SLOTS`, as `Folds::groups` folds groups (`keys` are their
+    /// ids). No subcategory is never among them. None when nothing is folded.
+    pub other: Option<Other>,
+}
+
+/// A subcategory (or No subcategory) over the range.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubcategoryRow {
+    #[serde(flatten)]
+    pub bucket: Bucket,
+    /// Its colour, 0 to `SLOTS − 1`, by its place among the category's subcategories (active ones
+    /// before archived), so it keeps it from one period to the next. None when it is folded into
+    /// Other, and for No subcategory, which has a colour of its own.
+    pub slot: Option<usize>,
+    /// Over the range, month by month in the report's months' order, and a month over them.
+    pub amount: i64,
+    pub months: Vec<i64>,
+    pub average: i64,
+    /// The month `Figures::changes` compares against the average before it; none without a
+    /// comparison, or when nothing changed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub change: Option<Change>,
+}
+
 /// An account over the range.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -327,6 +364,9 @@ pub struct Figures {
     pub income_lead: IncomeLead,
     /// The charts' parts with their colours, and what folds into Other.
     pub folds: Folds,
+    /// Spending by subcategory of each category that has any, archived ones included, and spent
+    /// in the range.
+    pub subcategories: BTreeMap<String, Subcategories>,
 }
 
 /// The days from `first`'s first day through the earlier of `last`'s last day and `today`.
@@ -405,12 +445,8 @@ fn folds(b: &Budget, report: &Report, f: &Figures) -> Folds {
         |g| Some(f.averages.groups.get(g).copied().unwrap_or(0)),
     );
     let parts = &groups.parts;
-    if let Some(other) = groups.other.as_mut() {
-        let folded: Vec<&Part> = parts.iter().filter(|p| p.slot.is_none()).collect();
-        other.amount = folded.iter().map(|p| p.amount.max(0)).sum();
-        other.months = (0..months.len()).map(|i| folded.iter().map(|p| p.months[i]).sum()).collect();
-        other.average = Some(folded.iter().filter_map(|p| p.average).sum());
-    }
+    groups.other = folded(&parts.iter().filter(|p| p.slot.is_none())
+        .map(|p| (p.key.clone(), p.amount, &p.months[..], p.average.unwrap_or(0))).collect::<Vec<_>>());
     let mut sources: Vec<(&String, i64)> = report.income_sources.iter().filter(|(_, n)| **n > 0).map(|(k, n)| (k, *n)).collect();
     // Keys come in order, so a stable sort keeps the earlier of two that brought in the same.
     sources.sort_by(|a, b| b.1.cmp(&a.1));
@@ -428,6 +464,58 @@ fn folds(b: &Budget, report: &Report, f: &Figures) -> Folds {
             .collect();
     }
     Folds { groups, income_sources: income }
+}
+
+/// The part of a list's parts that share Other: a chart's slice is what they come to above zero,
+/// a month's column what they come to that month.
+fn folded(parts: &[(String, i64, &[i64], i64)]) -> Option<Other> {
+    let (_, _, first, _) = parts.first()?;
+    Some(Other {
+        keys: parts.iter().map(|(key, ..)| key.clone()).collect(),
+        amount: parts.iter().map(|(_, amount, ..)| (*amount).max(0)).sum(),
+        months: (0..first.len()).map(|i| parts.iter().map(|(_, _, months, _)| months[i]).sum()).collect(),
+        average: Some(parts.iter().map(|(.., average)| average).sum()),
+    })
+}
+
+/// Each category's rows by subcategory, from the months' own (`Month::subcategories`); `compared`
+/// says how many of the months the comparison is over, the last of them against the rest.
+fn subcategories(index: &Index, months: &[Month], days: usize, compared: Option<usize>) -> BTreeMap<String, Subcategories> {
+    let parents: std::collections::BTreeSet<&String> = months.iter().flat_map(|m| m.subcategories.keys()).collect();
+    parents.into_iter().map(|parent| {
+        let each: Vec<Option<&BTreeMap<Option<String>, i64>>> = months.iter().map(|m| m.subcategories.get(parent)).collect();
+        let keys: std::collections::BTreeSet<&Option<String>> = each.iter().flatten().flat_map(|by| by.keys()).collect();
+        // Active ones take the colours first; archiving one never recolours those before it.
+        let mut placed: Vec<_> = index.children(parent).collect();
+        placed.sort_by_key(|d| d.archived);
+        let slots: HashMap<&str, usize> = placed.iter().enumerate().map(|(i, d)| (d.id.as_str(), i)).collect();
+        let mut rows: Vec<SubcategoryRow> = keys.into_iter().map(|key| {
+            let values: Vec<i64> = each.iter().map(|by| by.and_then(|by| by.get(key)).copied().unwrap_or(0)).collect();
+            let amount = values.iter().sum();
+            SubcategoryRow {
+                bucket: Bucket::of(index, key.as_deref().and_then(|id| index.get(id))),
+                slot: key.as_deref().and_then(|id| slots.get(id).copied()).filter(|i| *i < SLOTS),
+                amount,
+                average: round_div(amount, values.len() as i64),
+                change: compared.and_then(|n| against(values[n - 1], values[..n - 1].iter().sum(), n as i64 - 1)),
+                months: values,
+            }
+        }).collect();
+        let order = positions(index, parent);
+        rows.sort_by_key(|r| rank(&order, r.bucket.subcategory_id.as_deref(), r.amount));
+        let rest: Vec<_> = rows.iter().filter(|r| r.slot.is_none())
+            .filter_map(|r| Some((r.bucket.subcategory_id.clone()?, r.amount, &r.months[..], r.average))).collect();
+        let total: i64 = rows.iter().map(|r| r.amount).sum();
+        let other = folded(&rest);
+        (parent.clone(), Subcategories { average_per_day: (days > 0).then(|| round_div(total, days as i64)), other, rows })
+    }).collect()
+}
+
+/// `now` against the average of the `n` months that came to `before`, worked out exactly and
+/// rounded once; none when they're the same.
+fn against(now: i64, before: i64, n: i64) -> Option<Change> {
+    let change = round_div(now * n - before, n);
+    (change != 0).then(|| Change { change, average: round_div(before, n) })
 }
 
 /// The month with the least spending, the later on a tie.
@@ -451,7 +539,7 @@ fn biggest<'a>(values: impl Iterator<Item = (&'a String, &'a i64)>) -> Option<St
 
 /// Fills a report's figures; `today` ("YYYY-MM-DD") ends the calendar and says which month is
 /// still going.
-pub(super) fn fill(b: &Budget, report: &mut Report, today: Option<&str>) {
+pub(super) fn fill(b: &Budget, report: &mut Report, today: Option<&str>, index: &Index) {
     let groups = group_of(b);
     let mut f = Figures::default();
 
@@ -639,10 +727,11 @@ pub(super) fn fill(b: &Budget, report: &mut Report, today: Option<&str>) {
         Some(last) if Some(last.month.as_str()) == this_month && months.len() > 2 => &months[..months.len() - 1],
         _ => months,
     };
+    f.subcategories = subcategories(index, months, days.len(), (compared.len() > 1).then_some(compared.len()));
     if let [earlier @ .., last] = compared {
         if !earlier.is_empty() {
             let n = earlier.len() as i64;
-            let against = |now: &BTreeMap<String, i64>, before: &dyn Fn(&Month) -> BTreeMap<String, i64>| {
+            let changed = |now: &BTreeMap<String, i64>, before: &dyn Fn(&Month) -> BTreeMap<String, i64>| {
                 let mut sums: BTreeMap<String, i64> = BTreeMap::new();
                 for m in earlier {
                     for (k, v) in before(m) {
@@ -651,11 +740,8 @@ pub(super) fn fill(b: &Budget, report: &mut Report, today: Option<&str>) {
                 }
                 let mut out = BTreeMap::new();
                 for k in now.keys().chain(sums.keys()) {
-                    let sum = sums.get(k).copied().unwrap_or(0);
-                    // Against the exact average, rounded once.
-                    let change = round_div(now.get(k).copied().unwrap_or(0) * n - sum, n);
-                    if change != 0 {
-                        out.insert(k.clone(), Change { change, average: round_div(sum, n) });
+                    if let Some(change) = against(now.get(k).copied().unwrap_or(0), sums.get(k).copied().unwrap_or(0), n) {
+                        out.insert(k.clone(), change);
                     }
                 }
                 out
@@ -666,8 +752,8 @@ pub(super) fn fill(b: &Budget, report: &mut Report, today: Option<&str>) {
             f.changes = Some(Changes {
                 month: last.month.clone(),
                 months: earlier.len(),
-                groups: against(&last.figures.groups, &|m: &Month| m.figures.groups.clone()),
-                categories: against(&grouped(last), &grouped),
+                groups: changed(&last.figures.groups, &|m: &Month| m.figures.groups.clone()),
+                categories: changed(&grouped(last), &grouped),
             });
         }
     }
@@ -838,7 +924,7 @@ mod tests {
     fn figures(b: &Budget, months: Vec<Month>, today: Option<&str>, with: impl FnOnce(&mut Report)) -> Figures {
         let mut report = Report { months, ..Report::default() };
         with(&mut report);
-        fill(b, &mut report, today);
+        fill(b, &mut report, today, &Index::new(b));
         report.figures
     }
     fn category(id: &str, group: &str) -> crate::domain::Category {

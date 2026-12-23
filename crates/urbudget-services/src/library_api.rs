@@ -257,7 +257,7 @@ pub fn checkpoint(
         return Err("This editor draft is too large to checkpoint.".into());
     }
     with_store(db, library, budget_id, |s| {
-        s.checkpoint_editor(&urbudget_core::sync_storage::EditorCheckpoint {
+        s.keep_open_editor(&urbudget_core::sync_storage::EditorCheckpoint {
             editor_id: id,
             epoch,
             process_owner: process_owner(),
@@ -356,7 +356,7 @@ pub async fn lifecycle(
     let entry = library
         .lock()
         .sync_entry(id)?
-        .ok_or("That budget no longer exists.")?;
+        .ok_or_else(|| t!("That budget no longer exists."))?;
     if let Some(closed) = entry.closed {
         let closing = closed == urbudget_core::gate::Answer::Unlock && matches!(kind, "trash" | "purge")
             && entry.access.as_ref().is_some_and(|a| a.can_manage);

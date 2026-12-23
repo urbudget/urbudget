@@ -1,13 +1,15 @@
 // A month's (or a span of months') target, changed in place on the Budget calendar and a category's
 // Plan page. What's typed is tried at once: the page behind shows the plan with it as it's typed
 // (Planner's trial), and the editor says what it does to the category's Available. Enter or a click
-// elsewhere keeps it among the changes not applied yet; Escape takes it back.
+// elsewhere keeps it among the changes not applied yet; Escape takes it back. Snooze, for the month
+// or months open, is kept among them at once.
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { editableAmount, evaluateAmount, monthName, monthOnly, shiftMonth } from "../format";
 import { t, tn } from "../i18n";
 import { ordinaryTarget, versionIn } from "../targetChanges";
 import type { Category } from "../types";
 import { Popover } from "../ui";
+import { SnoozeButton, SnoozeNote } from "../Snooze";
 import { useMoney } from "../ui/privacy";
 import { Tick } from "./Tick";
 import { AmountStepper, Outcome, QuickAmounts, tenPercent } from "./EditorParts";
@@ -34,7 +36,10 @@ export function TargetEditor({
   onRemove,
   onOpenPlan,
   onEditTarget,
+  onSnooze,
 }: {
+  /** Snoozes the months open, or ends their snooze, keeping what's typed. */
+  onSnooze?: (on: boolean) => void;
   /** The category as the changes already made leave it: what's typed changes it from there. */
   category: Category;
   span: Span;
@@ -62,11 +67,17 @@ export function TargetEditor({
   const single = span.from === span.through;
   // Whether the target then adds up month to month, as the plan was when the editor opened.
   const addsUp = monthly(before, category.id, span.from);
-  const can = editable(category, span, current, before);
-  const version = versionIn(category, span.from);
-  const base = version.target;
   const count = monthsBetween(span.from, span.through) + 1;
   const months = Array.from({ length: count }, (_, i) => shiftMonth(span.from, i));
+  // Snooze while any month open still asks; once none does, that they're snoozed and the way out of
+  // it, in the amount's place: there's nothing to change in a month that asks for nothing.
+  const snoozes = months.map((m) => rowOf(before.months.find((x) => x.month === m), category.id));
+  const snoozable = snoozes.some((r) => r?.snooze === "can");
+  const asleep = !snoozable && snoozes.some((r) => r?.snooze === "on");
+  const last = snoozes[snoozes.length - 1];
+  const can = editable(category, span, current, before) && !(asleep && !last?.effectiveTarget);
+  const version = versionIn(category, span.from);
+  const base = version.target;
   const targets = months.map((m) => versionIn(category, m).target);
   const [text, setText] = useState(editableAmount(base));
   const starts = single && (category.targetChanges ?? []).some((x) => x.from === span.from);
@@ -109,7 +120,6 @@ export function TargetEditor({
     ? [
         ...(previous !== base ? [{ label: t("Same as {month}", { month: monthName(shiftMonth(span.from, -1), "short") }), value: previous }] : []),
         ...tenPercent(base),
-        ...(addsUp && (single ? mode === "only" : true) ? [{ label: single ? t("Skip this month") : t("Skip these months"), value: 0 }] : []),
       ]
     : [];
 
@@ -149,6 +159,9 @@ export function TargetEditor({
           </div>
           {single && row && <span className={`state-pill ${state}`}>{cellWords(state, planned)}</span>}
         </header>
+        {asleep && last && (
+          <SnoozeNote row={last}>{onSnooze && <SnoozeButton on onClick={() => onSnooze(false)} className="secondary small" />}</SnoozeNote>
+        )}
         {/* The month's target, then how its Available adds up, as the Budget page's month says it:
             what the month before left, what's assigned, less what's spent. */}
         {single && row && (
@@ -239,7 +252,7 @@ export function TargetEditor({
             )}
             <Outcome category={category} current={current} before={before} plan={plan} trying={trying} working={working} idle={t("Type a target: the plan behind shows it as you type.")} />
           </>
-        ) : (
+        ) : asleep ? null : (
           <p className="plan-hint">
             {!ordinaryTarget(category)
               ? notPlanned(category)
@@ -247,6 +260,11 @@ export function TargetEditor({
                 ? t("What happened, or is happening now. Targets can change from {month}.", { month: monthName(shiftMonth(current, 1)) })
                 : t("Its target saves up by a date, so it changes from a month on: open one month.")}
           </p>
+        )}
+        {snoozable && onSnooze && (
+          <div className="editor-snooze">
+            <SnoozeButton on={false} label={last?.effectiveTarget ? t("Snooze extra payment") : single ? t("Snooze this month") : t("Snooze these months")} onClick={() => onSnooze(true)} />
+          </div>
         )}
         <div className="plan-popover-actions">
           {((starts && onRemove) || onOpenPlan || editHere) && (

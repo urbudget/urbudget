@@ -220,11 +220,9 @@ final class TargetChangesTests: XCTestCase {
         XCTAssertEqual(TargetChanges.setAction(category: "rent", form: form),
                        ["type": "setTargetChange", "categoryId": "rent", "form": form])
         let own = TargetTiming(start: "2026-06", due: "2026-12-28")
-            .form(amount: 160_000, month: "2026-12", from: nil, snoozed: true)
+            .form(amount: 160_000, month: "2026-12", from: nil)
         XCTAssertEqual(own["from"], .null)
-        XCTAssertEqual(own["snoozed"], true, "the switch, where the page shows it")
-        XCTAssertFalse(TargetTiming(start: "2026-12", due: "2026-12-28").form(amount: 1, month: "2026-12", from: nil).has("snoozed"),
-                       "none where it doesn't: a snooze stays as stored")
+        XCTAssertFalse(own.has("snoozed"), "a snooze is an action of its own")
         XCTAssertEqual(TargetChanges.setTargetAction(category: "rent", form: own, treatment: "setAside"),
                        ["type": "setTarget", "categoryId": "rent", "form": own, "treatment": "setAside"])
         XCTAssertEqual(TargetChanges.setTargetAction(category: "rent", form: own), ["type": "setTarget", "categoryId": "rent", "form": own])
@@ -323,7 +321,7 @@ final class TargetChangesStoreTests: XCTestCase {
         var timing = TargetTiming(start: store.month, due: "\(store.month)-28")
         timing.cadence = 2
         timing.weekday = 6
-        let form = timing.form(amount: 12_000, month: store.month, from: nil, snoozed: false)
+        let form = timing.form(amount: 12_000, month: store.month, from: nil)
         let sent = SentSteps()
         NativeCore.answering = { @Sendable method, params in
             if method == "edit_budget" { sent.steps += params["steps"].array }
@@ -499,20 +497,18 @@ final class TargetChangesEngineTests: XCTestCase {
         XCTAssertEqual(shown.target, 42_000)
         let ahead = try await store.targetFields(category: id, from: now, newChange: false).ahead
         XCTAssertEqual(ahead.map(\.from), [later])
-        // Snoozed this month, as the editor's switch saves it on the change.
+        // Snoozed this month, then given another amount: a snooze isn't the form's, so it stays.
+        try await store.committing([("workflow", ["action": Snooze.action(category: id, month: now, on: true)])])
         try await store.saveTargetChange(category: id, form: try await store.targetFields(category: id, from: now, newChange: false).timing
-            .form(amount: 44_000, month: store.month, from: now, snoozed: true))
+            .form(amount: 44_000, month: store.month, from: now))
         category = try XCTUnwrap(store.budget?.row("categories", id: id))
         XCTAssertEqual(category.long("target"), 40_000, "the target before it stays")
         XCTAssertEqual(TargetChanges.list(row: row(store, id)).map(\.target), [44_000, 48_000])
         XCTAssertEqual(EffectiveTarget.amount(category: category, summary: row(store, id)), 44_000)
         XCTAssertTrue(CategoryStatus(summary: row(store, id)).snoozed)
-        // The editor opens with its switch on, and a new change from it without the month's snooze.
+        XCTAssertEqual(row(store, id)?.text("snoozedUntil"), Dates.addMonths(now, 1))
         let reopened = try await store.targetFields(category: id, from: now, newChange: false)
         XCTAssertEqual(reopened.amount, 44_000)
-        XCTAssertTrue(reopened.snoozed)
-        let next = try await store.targetFields(category: id, from: Dates.addMonths(now, 1), newChange: true)
-        XCTAssertFalse(next.snoozed)
         // The month before keeps the target it had.
         store.selectMonth(Dates.addMonths(now, -1))
         await settled(store)
@@ -576,11 +572,11 @@ final class TargetFormFixtureTests: XCTestCase {
         return (try? JSON.parse(Data(contentsOf: url))) ?? [:]
     }()
 
-    /// What the editor sends for `timing` with the case's amount, month, change and switch.
+    /// What the editor sends for `timing` with the case's amount, month and change.
     private func form(_ item: JSON, _ timing: TargetTiming) -> JSON {
         let form = item["form"]
         return timing.form(amount: form.long("amount"), month: form.text("month"), from: form["from"].isNull ? nil : form.text("from"),
-                           newChange: form.flag("newChange"), snoozed: form["snoozed"].isNull ? nil : form.flag("snoozed"))
+                           newChange: form.flag("newChange"))
     }
 
     /// Every case the editor could send (all seven fields, not the fields as they opened, which it
@@ -588,7 +584,7 @@ final class TargetFormFixtureTests: XCTestCase {
     /// against the same cases in target_changes/form/tests.rs.
     func testTheFormTheEditorSends() throws {
         let cases = Self.fixture["cases"].array
-        XCTAssertGreaterThanOrEqual(cases.count, 82, "shared/fixtures/target-form.json")
+        XCTAssertGreaterThanOrEqual(cases.count, 79, "shared/fixtures/target-form.json")
         var checked = 0
         for item in cases {
             let name = item.text("name"), fields = item["form"]["fields"]
@@ -610,7 +606,7 @@ final class TargetFormFixtureTests: XCTestCase {
         let names = ["plainAmountStaysPlain", "unchangedWeeklySavesAsItWas", "everyOtherWeekAmountOnlyKeepsAnchor",
                      "unchangedImportSavesAsItWas", "importWithoutStartStillHasNone", "intervalZeroReadsAsOne",
                      "monthDayZeroReadsAsTheFirst", "nullWholeAmountFlagStays", "typelessGoalIsMonthlyFunding",
-                     "importWithAMonthForItsDate", "snoozeSwitchOffClearsASnooze", "storedChangeSavedAsItWas",
+                     "importWithAMonthForItsDate", "storedChangeSavedAsItWas",
                      "newChangeCarriesTheWeeksOn", "newChangeCopiesTheChangeInEffect", "newChangeLeavesTheMonthsSnoozeBehind"]
         for name in names {
             let item = try XCTUnwrap(Self.fixture["cases"].array.first { $0.text("name") == name }, name)

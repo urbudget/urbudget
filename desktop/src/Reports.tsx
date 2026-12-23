@@ -23,9 +23,10 @@ import { HeaderSlot, PageHidden, Placeholder, PageProgress, Popover, Tabs, useBa
 import { today, type Budget } from "./types";
 import { reportGroupOf } from "./accounts";
 import type { RegisterFilter } from "./Register";
-import { OTHER, SERIES, firstDay, fmt, groupLabel, lastDay, type Figure, type ReportData, type Scope } from "./reports/shared";
+import { NOTHING_OPEN, OTHER, SERIES, firstDay, fmt, groupLabel, lastDay, type Figure, type ReportData, type Scope } from "./reports/shared";
 import { TransactionsDialog, type LineQuery } from "./reports/TransactionsDialog";
-import { currentSelector, hasDetail, type SubcategoryRequest } from "./reports/subcategoryBreakdown";
+import { currentSelector, hasDetail, useExportSubcategories, type SubcategoryRequest } from "./reports/subcategoryBreakdown";
+import { hasSubcategories } from "./reports/Subcategories";
 import { ByCategory, ByPayee, OverTime, SpendingCalendar } from "./reports/Spending";
 import { CashFlow, IncomeBreakdown, IncomeExpense } from "./reports/Income";
 import { AgeOfMoney, BalanceSheet, Balances, NetWorth } from "./reports/Wealth";
@@ -549,8 +550,8 @@ export function Reports({
   );
   // The months chosen carry from one report to the next; until some are chosen, each view opens on its own.
   const [chosenPeriod, setPeriod] = useState<Period | null>(null);
-  // The group open on the Category view: the strip of months over it shows that group's spending.
-  const [openGroup, setOpenGroup] = useState<string | null>(null);
+  // The group or category open on the Category view: the strip of months over it shows its spending.
+  const [opened, setOpened] = useState(NOTHING_OPEN);
   const [hidden, setHidden] = useHidden(budgetId);
   // The Investments report is there once an account has holdings.
   const held = useMemo(() => new Set(holdingAccounts(budget).map((a) => a.id)), [budget.accounts, budget.investments]);
@@ -709,9 +710,10 @@ export function Reports({
   const stripMonths = ownStrip ? data?.months : strip.data?.months;
   const stripCurrent = ownStrip ? figures.current : strip.current;
   const stripRoom = useKeptRoom<HTMLDivElement>(strips && !stripMonths);
-  // Another view, or another budget, opens with no group.
-  useEffect(() => setOpenGroup(null), [view?.id, budgetId]);
-  // A category search opened (after the reset above): its group, and its transactions' dialog for
+  // Another view, or another budget, opens on its groups.
+  useEffect(() => setOpened(NOTHING_OPEN), [view?.id, budgetId]);
+  // A category search opened (after the reset above): its group, or its subcategories when it has
+  // some, and its transactions' dialog for
   // the period opened, once that period's figures are the ones shown. Another report drops it.
   useEffect(() => {
     if (!opening) return;
@@ -719,7 +721,7 @@ export function Reports({
     if (!data) return;
     setOpening(null);
     const g = groupOf.get(opening.categoryId);
-    if (g) setOpenGroup(g);
+    if (g) setOpened({ group: g, category: hasSubcategories(data, opening.categoryId) ? opening.categoryId : null });
     setFigure({
       title: nameOf.get(opening.categoryId) ?? opening.categoryId,
       categoryId: opening.categoryId,
@@ -727,9 +729,13 @@ export function Reports({
     });
     // The figure is for this key, the period just opened.
   }, [opening, view?.id, key, data]);
-  const group = view?.id === "categories" ? openGroup : null;
-  // The open group's spending each month, as the engine groups it.
-  const stripShown = group && stripMonths ? stripMonths.map((m) => ({ month: m.month, spending: m.groups[group] ?? 0 })) : stripMonths;
+  // What is open is still in the budget: a deleted category's falls back to the groups.
+  const inside = view?.id !== "categories" || (opened.category !== null && !nameOf.has(opened.category)) ? NOTHING_OPEN : opened;
+  // The open group's or category's spending each month, as the engine adds it up.
+  const stripShown = inside.category !== null ? stripMonths?.map((m) => ({ month: m.month, spending: m.categories[inside.category!] ?? 0 }))
+    : inside.group !== null ? stripMonths?.map((m) => ({ month: m.month, spending: m.groups[inside.group!] ?? 0 }))
+    : stripMonths;
+  const stripOf = inside.category !== null ? nameOf.get(inside.category) : inside.group !== null ? groupLabel(inside.group) : undefined;
 
   // A group's colour: its slot among the engine's folded groups (figures.rs `folds`), else Other's.
   const slots = new Map((data?.folds.groups.parts ?? []).map((p) => [p.key, p.slot]));
@@ -765,7 +771,10 @@ export function Reports({
     ? { from: lineQuery.from.slice(0, 7), to: lineQuery.to.slice(0, 7), accountIds: [...accounts], categoryIds: filter.categoryIds, parentCategoryId: parent }
     : null;
 
+  const exportSubcategories = useExportSubcategories(budget);
   const exportCsv = async () => {
+    // A category open on its subcategories saves those, by month: what's shown.
+    if (inside.category !== null && !none) return exportSubcategories({ ...filter, parentCategoryId: inside.category });
     const fail = (e: unknown) => toast({ message: errorText(e), tone: "error" });
     try {
       const path = await (investing ? api.exportInvestments : api.exportReports)(budget, filter);
@@ -793,7 +802,7 @@ export function Reports({
   const body = (s: Scope) => {
     switch (view?.id) {
       case "categories":
-        return <ByCategory scope={s} group={openGroup} onGroup={setOpenGroup} />;
+        return <ByCategory scope={s} opened={inside} onOpen={setOpened} />;
       case "payees":
         return <ByPayee scope={s} />;
       case "trends":
@@ -822,8 +831,8 @@ export function Reports({
   const narrowedAccounts = accountGroups.some((g) => g.items.some((i) => hidden.accounts.has(i.id)));
   const narrowedCategories = byCategory && categoryGroups.some((g) => g.items.some((i) => hidden.categories.has(i.id)));
   const inForce = [
-    shown(accountGroups, hidden.accounts, forecasting ? t("All budget accounts") : t("All accounts"), (n) => tn(n, "{count} accounts", "{count} accounts")),
-    narrowedCategories ? shown(categoryGroups, hidden.categories, "", (n) => tn(n, "{count} categories", "{count} categories")) : "",
+    shown(accountGroups, hidden.accounts, forecasting ? t("All budget accounts") : t("All accounts"), (n) => tn(n, "{count} account", "{count} accounts")),
+    narrowedCategories ? shown(categoryGroups, hidden.categories, "", (n) => tn(n, "{count} category", "{count} categories")) : "",
   ]
     .filter(Boolean)
     .join(" · ");
@@ -901,7 +910,7 @@ export function Reports({
                 label={t("Accounts")}
                 allLabel={forecasting ? t("All budget accounts") : t("All accounts")}
                 searchLabel={t("Search accounts")}
-                countLabel={(n) => tn(n, "{count} accounts", "{count} accounts")}
+                countLabel={(n) => tn(n, "{count} account", "{count} accounts")}
                 hiddenLabel={(n) => tnc("accounts", n, "{count} hidden", "{count} hidden")}
                 groups={accountGroups}
                 hidden={hidden.accounts}
@@ -912,7 +921,7 @@ export function Reports({
                   label={t("Categories")}
                   allLabel={t("All categories")}
                   searchLabel={t("Search categories")}
-                  countLabel={(n) => tn(n, "{count} categories", "{count} categories")}
+                  countLabel={(n) => tn(n, "{count} category", "{count} categories")}
                   hiddenLabel={(n) => tnc("categories", n, "{count} hidden", "{count} hidden")}
                   groups={categoryGroups}
                   hidden={hidden.categories}
@@ -933,7 +942,7 @@ export function Reports({
               {stripShown && (
                 <MonthStrip
                   months={stripShown}
-                  label={group ? t("Spending in {group}", { group: groupLabel(group) }) : t("Spending by month")}
+                  label={stripOf !== undefined ? t("Spending in {group}", { group: stripOf }) : t("Spending by month")}
                   from={filter.from}
                   to={filter.to}
                   today={thisMonth}

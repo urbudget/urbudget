@@ -10,6 +10,7 @@ import {
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
+  MoonStar,
   X,
 } from "lucide-react";
 import {
@@ -56,6 +57,7 @@ import {
   type Plan,
   type PlanMonth,
   type Row,
+  type SnoozeSpan,
   type Span,
   type Spending,
 } from "./model";
@@ -112,6 +114,8 @@ export type Trying = {
   onCancel: () => void;
   /** Takes away the changes that start in these months, as one step. */
   onRemove: (categoryId: string, froms: string[]) => void;
+  /** Snoozes these months, or ends their snoozes, as one step. */
+  onSnooze: (categoryId: string, span: SnoozeSpan) => void;
 };
 
 const cellOf = (root: ParentNode | null, categoryId: string, i: number) =>
@@ -434,6 +438,9 @@ export function BudgetCalendar({
   const anyEmpty = groups.some((g) =>
     g.categories.some((c) => cells.get(c.id)?.includes("empty")),
   );
+  const anySnoozed = groups.some((g) =>
+    g.categories.some((c) => plan?.months.some((m) => rowOf(m, c.id)?.snoozedUntil)),
+  );
   const cols = (m: PlanMonth) =>
     `${m.month === current ? "now" : ""}${m.month === picked ? " picked" : ""}${m.month.endsWith("-01") ? " year" : ""}`;
 
@@ -513,7 +520,7 @@ export function BudgetCalendar({
             </p>
             <p>
               {t(
-                "Click a square to see its month and change its target. Drag across later months, or Shift-click, to change several at once.",
+                "Click a square to see its month, change its target or snooze it. Drag across later months, or Shift-click, to do several at once.",
               )}
             </p>
           </div>
@@ -760,7 +767,10 @@ export function BudgetCalendar({
                                         setCursor({ categoryId: c.id, i })
                                       }
                                     >
-                                      {show !== "status" && row ? (
+                                      {/* A snoozed month asks for nothing: the moon stands for its target. */}
+                                      {row?.snoozedUntil && (show === "status" || (show === "target" && !row.monthTarget)) ? (
+                                        <MoonStar size={13} aria-hidden className="cell-moon" />
+                                      ) : show !== "status" && row ? (
                                         <Tick
                                           text={
                                             moved && wasValue !== null
@@ -881,11 +891,16 @@ export function BudgetCalendar({
                 "underfunded",
                 "overspent",
                 "overfunded",
+                // Named here only where there's one to tell from the rest.
+                ...(anySnoozed ? (["snoozed"] as const) : []),
                 "none",
               ] as const
             ).map((cell) => (
               <span key={cell}>
-                <i className={`plan-cell ${cell}`} /> {cellWords(cell, false)}
+                <i className={`plan-cell ${cell}`}>
+                  {cell === "snoozed" && <MoonStar size={9} aria-hidden />}
+                </i>{" "}
+                {cellWords(cell, false)}
               </span>
             ))}
             {anyEmpty && (
@@ -952,6 +967,12 @@ export function BudgetCalendar({
             );
             setEditing(null);
             spans.clear();
+          }}
+          onSnooze={(on) => {
+            const { categoryId, from, through } = editing.span;
+            editing.anchor.focus({ preventScroll: true });
+            close(true);
+            trying.onSnooze(categoryId, { from, through, on });
           }}
           onOpenPlan={
             canPlan(editingCategory)

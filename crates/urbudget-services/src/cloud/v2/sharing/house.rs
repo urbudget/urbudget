@@ -2,10 +2,13 @@
 //! over. The record of people changes first and the server second, so a device that stops halfway
 //! leaves the server behind, never ahead: someone it lists and the record doesn't is put out.
 use super::*;
+use super::super::read::Verified;
+use crate::cloud::codes;
 use urbudget_core::audience::View;
 use urbudget_core::sync_storage::OwnRecord;
 
-/// What an invitation carries to the person it is given to, outside the server.
+/// What an invitation carries to the person it is given to, outside the server. It travels as a
+/// link ([`codes::invitation`]), inside a message people can send as it is.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Invitation {
@@ -14,6 +17,29 @@ struct Invitation {
     owner: Contact,
     secret: String,
 }
+impl Invitation {
+    /// What the owner passes on: a message to send, and a code to scan when the two are together.
+    fn pass_on(&self, person: &str, expires: &str) -> Result<Value> {
+        let link = codes::invitation(&serde_json::to_vec(self).map_err(|e| e.to_string())?);
+        Ok(json!({
+            "invitation": link,
+            "qr": codes::drawn(&link)?,
+            "person": person,
+            "message": format!("{}\n\n{link}", t!("Join my budget in UrBudget (urbudget.app). Sign in there as {person}, open Account & sync, then Shared budgets, choose Join a budget and paste this whole message.", person = person)),
+            "notice": t!("Send this to {person} privately. It works once, until {date}.", person = person, date = panel::day(expires)),
+        }))
+    }
+    /// The one in what somebody pasted, scanned or opened.
+    fn read(text: &str) -> Result<Self> {
+        let invalid = || t!("This invitation isn't complete. Ask for it again.");
+        let raw = codes::invitation_in(text)?.ok_or_else(invalid)?;
+        let invitation: Self = serde_json::from_slice(&raw).map_err(|_| invalid())?;
+        if BASE64.decode(&invitation.secret).map_or(true, |s| s.len() != 32) {
+            return Err(invalid());
+        }
+        Ok(invitation)
+    }
+}
 
 /// The owner's record, written now if the budget was just handed to this account.
 async fn owned(transport: &Transport<'_>, library: &Library, b: &Value, key: &crypto::Key, head: &Head) -> Result<Record> {
@@ -21,6 +47,10 @@ async fn owned(transport: &Transport<'_>, library: &Library, b: &Value, key: &cr
     let record = trust::of(key, b, uid)?;
     if !record.bound(&head.budget_id, &record.grant) || head.access.as_ref().is_some_and(|a| a.grant != record.grant) {
         return Err(BAD_KEY.into());
+    }
+    if head.access.is_some() {
+        // Only a device that opens the budget manages it: its key says how recent the record is.
+        content(key, b, head)?;
     }
     if record.owner {
         return Ok(record);
@@ -35,7 +65,8 @@ async fn owned(transport: &Transport<'_>, library: &Library, b: &Value, key: &cr
     Ok(trust::change(transport, library, b, key, uid, |current| Ok((match current {
         Some(record) if record.owner && record.bound(&head.budget_id, &a.grant) => record,
         Some(record) if !record.bound(&head.budget_id, &a.grant) => return Err(BAD_KEY.into()),
-        _ => Record { owners: owners.clone(), ..Record::owned(&head.budget_id, &a.grant, keys.contact(), 0, letter.members.clone()) },
+        // The former owner has the key it came with.
+        _ => Record { owners: owners.clone(), least: me.from, ..Record::owned(&head.budget_id, &a.grant, keys.contact(), 0, letter.members.clone()) },
     }, ()))).await?.0)
 }
 
@@ -48,7 +79,7 @@ pub(in super::super) struct House {
     grant: String,
     account: String,
     epoch: u64,
-    /// The server is waiting for a new key.
+    /// The server is waiting for a new key, or the record asks for one.
     due: bool,
     /// Whom the server says agreed to take the budget over.
     heir: Option<String>,
@@ -60,6 +91,13 @@ impl House {
     pub(in super::super) async fn open(transport: &Transport<'_>, library: &Library, b: &Value, key: &crypto::Key, head: &Head, scope: &Value) -> Result<Option<Self>> {
         let (uid, grant) = (string(scope, "uid")?, string(scope, "grant")?);
         let mut record = owned(transport, library, b, key, head).await?;
+        let epoch = scope["epoch"].as_u64().ok_or(BAD_KEY)?;
+        if epoch != head.access.as_ref().map_or(0, |a| a.epoch) {
+            // Another of the owner's devices changed the key meanwhile. This one goes by a key it
+            // opened itself, never by a number alone.
+            super::super::super::live::signal(transport.auth.cloud);
+            return Ok(None);
+        }
         if head.budget_uid.as_deref() != Some(&uid) || !record.bound(&head.budget_id, &grant) {
             return Err(BAD_KEY.into());
         }
@@ -72,11 +110,11 @@ impl House {
         if !rows.iter().any(|r| r["grantId"] == grant && r["accountId"] == b["accountId"] && r["role"] == "owner") {
             return Err(BAD_KEY.into());
         }
-        let (next, strangers) = record.admit(&uid, &grant, rows)?;
+        let (next, strangers) = record.admit(&uid, &grant, epoch, rows)?;
         if next != record || !strangers.is_empty() {
             // Judged again by the latest record: another of the owner's devices may know them.
             let (latest, strangers) = trust::change(transport, library, b, key, &uid,
-                |current| current.filter(|r| r.owner && r.bound(&head.budget_id, &grant)).ok_or(BAD_KEY)?.admit(&uid, &grant, rows)).await?;
+                |current| current.filter(|r| r.owner && r.bound(&head.budget_id, &grant)).ok_or(BAD_KEY)?.admit(&uid, &grant, epoch, rows)).await?;
             let mut roster = scope["roster"].clone();
             for stranger in &strangers {
                 roster = membership(transport, b, &json!({"uid":uid,"action":"remove","grant":stranger,"roster":roster})).await?["roster"].clone();
@@ -90,12 +128,12 @@ impl House {
         let waiting = |row: &&Value| row["status"] == "waiting";
         Ok(Some(Self {
             keys: Keys::open(key, b)?,
-            record,
             account: string(b, "accountId")?,
-            epoch: scope["epoch"].as_u64().ok_or(BAD_KEY)?,
-            due: scope["epoch"] == 0 || rows.iter().any(|row| row["rotating"] == 1 || row["successor"].is_string() || row["keyed"] == 0 && !waiting(&row)),
+            epoch,
+            due: epoch == 0 || epoch < record.least || rows.iter().any(|row| row["rotating"] == 1 || row["successor"].is_string() || row["keyed"] == 0 && !waiting(&row)),
             heir: rows[0]["successor"].as_str().map(str::to_owned),
             waiting: rows.iter().filter(waiting).filter_map(|row| row["grantId"].as_str().map(str::to_owned)).collect(),
+            record,
             scope: scope.clone(),
             uid,
             grant,
@@ -127,6 +165,7 @@ impl House {
         let members = self.record.members.iter().filter(|(grant, _)| !self.waiting.contains(grant));
         members.chain(heir.is_none().then_some((&self.grant, &me))).map(|(grant, who)| {
             let mut letter = Letter::new(key);
+            if *grant == self.grant { letter.record = self.record.version; }
             if let Some((next, person)) = heir {
                 letter.next = Some(person.contact.clone());
                 if grant == next {
@@ -139,11 +178,17 @@ impl House {
 }
 
 /// Publishes the budget as it is on the server under a new key. The first time, that is what
-/// makes it a shared one: the owner's own fields leave it for their own record.
-async fn rekey(transport: &Transport<'_>, db: &Database, library: &Library, b: &Value, key: &crypto::Key, head: &Head, house: &House) -> Result<()> {
+/// makes it a shared one: the owner's own fields leave it for their own record. With `put_back`,
+/// the owner chose the last state that opens over the server's copy ([`restore`]).
+async fn rekey(transport: &Transport<'_>, db: &Database, library: &Library, b: &Value, key: &crypto::Key, head: &Head, house: &House, put_back: bool) -> Result<()> {
     let (account, uid) = (&house.account, &house.uid);
-    // The server's copy, even if this device has an open editor or edits of its own.
-    let (budget, writers) = transport.read_stream(b, key, account, head, None).await?;
+    let (budget, writers) = if put_back {
+        let copy = restore::copy(db, library, account, head)?;
+        transport.read_sound(b, key, account, head, copy.as_ref().map(|(binding, own)| Verified::shared(binding, own))).await?
+    } else {
+        // The server's copy, even if this device has an open editor or edits of its own.
+        transport.read_stream(b, key, account, head, None).await?
+    };
     let mut view = View::default();
     if house.epoch == 0 {
         let own = personal::pull(transport, b, key, uid, OwnRecord::default()).await?;
@@ -173,13 +218,20 @@ async fn rekey(transport: &Transport<'_>, db: &Database, library: &Library, b: &
 /// Does what only an owner's device can: a new key after someone left, a key for someone who
 /// joined, a hand-over both agreed to.
 pub(in super::super) async fn maintain(transport: &Transport<'_>, db: &Database, library: &Library, b: &Value, key: &crypto::Key) -> Result<()> {
-    if b["sharingMaintenance"] != true || b["sharingKey"].is_null() || b["publicationPaused"] == true || prepare_backoff(b).is_some() {
+    if b["sharingKey"].is_null() || b["publicationPaused"] == true || prepare_backoff(b).is_some() {
         return Ok(());
     }
     let account = string(b, "accountId")?;
+    // What the server doesn't know of: the owner's record asks for a key, or the owner for a copy.
+    let asked: BTreeMap<_, _> = restore::all(library, &account)?.into_iter().filter(|(_, s)| s.asked).map(|(uid, s)| (uid, s.version)).collect();
+    let owed = |r: &Value| r["role"] == "owner" && r["epoch"].as_u64() < Some(trust::least(b, r["uid"].as_str().unwrap_or_default()));
+    if b["sharingMaintenance"] != true && asked.is_empty() && !trust::owing(library, b)? {
+        return Ok(());
+    }
     let list = query(transport, b, "/sharing/resources").await?;
     let mut last = Ok(());
-    for r in list["resources"].as_array().ok_or("Invalid resource list")?.iter().filter(|r| r["maintenance"] == 1) {
+    for r in list["resources"].as_array().ok_or("Invalid resource list")?.iter()
+        .filter(|r| r["maintenance"] == 1 || owed(r) || r["uid"].as_str().is_some_and(|uid| asked.contains_key(uid))) {
         if library.lock().pending_delivery(&account)?.is_some() {
             break;
         }
@@ -190,8 +242,9 @@ pub(in super::super) async fn maintain(transport: &Transport<'_>, db: &Database,
                 return Err("SHARING_SOURCE: A verified ordered checkpoint is required.".into());
             }
             let scope = json!({"uid":r["uid"],"grant":r["grantId"],"epoch":r["epoch"],"roster":r["roster"],"writeRevision":r["writeRevision"]});
+            let put_back = head.budget_uid.as_ref().and_then(|uid| asked.get(uid)) == Some(&head.version);
             match House::open(transport, library, b, key, &head, &scope).await? {
-                Some(house) if house.due => rekey(transport, db, library, b, key, &head, &house).await,
+                Some(house) if house.due || put_back => rekey(transport, db, library, b, key, &head, &house, put_back).await,
                 _ => Ok(()),
             }
         }.await;
@@ -210,8 +263,8 @@ async fn membership(transport: &Transport<'_>, b: &Value, body: &Value) -> Resul
 }
 
 /// Something someone does to a shared budget, by the names the apps send. None of the apps ever
-/// has a key: `invite` answers with the text to pass on, and `accept` takes it.
-/// `{action, uid, grant?, role?}`, or `{action: "accept", invitation}`.
+/// has a key: `invite` answers with what to pass on, `code` with the same again while it lasts,
+/// and `accept` takes it. `{action, uid, grant?, role?}`, or `{action: "accept", invitation}`.
 pub(in super::super) async fn command(cloud: &Cloud, library: &Library, c: &Value) -> Result<Value> {
     let action = string(c, "action")?;
     panel::check_account(cloud, c)?;
@@ -242,6 +295,10 @@ pub(in super::super) async fn command(cloud: &Cloud, library: &Library, c: &Valu
         }
         content(&key, &b, &head)?;
     }
+    if action == "restore" {
+        if mine["role"] != "owner" { return Err(panel::changed()); }
+        return restore::ask(cloud, library, &account, &uid);
+    }
     let mut grant = match c["grant"].as_str() { Some(grant) => grant.to_owned(), None => string(mine, "grantId")? };
     let mut answer = json!({});
     if action == "promote" {
@@ -262,9 +319,20 @@ pub(in super::super) async fn command(cloud: &Cloud, library: &Library, c: &Valu
         if head.budget_uid.as_deref() != Some(&uid) || !owner.bound(&head.budget_id, &string(mine, "grantId")?) {
             return Err(BAD_KEY.into());
         }
+        let epoch = head.access.as_ref().map_or(0, |a| a.epoch);
+        let person = c["email"].as_str().unwrap_or_default().trim();
+        let pass_on = |record: &Record, grant: &str| -> Result<Value> {
+            // Accepted, withdrawn or run out meanwhile.
+            let offer = record.offers.get(grant).filter(|o| o.expires > chrono::Utc::now().to_rfc3339()).ok_or_else(panel::changed)?;
+            let owner = record.owners.last().ok_or(BAD_KEY)?.contact.clone();
+            Invitation { uid: uid.clone(), grant: grant.into(), owner, secret: offer.secret.clone() }.pass_on(person, &offer.expires)
+        };
+        if action == "code" {
+            return pass_on(&owner, &grant);
+        }
         let secret = BASE64.encode(crypto::random::<32>()?);
         if action == "invite" {
-            if c["email"].as_str().is_none_or(|s| s.trim().is_empty() || s.len() > 1024) {
+            if person.is_empty() || person.len() > 1024 {
                 return Err("invalid_email: Enter a valid email address.".into());
             }
             grant = budgets::new_id();
@@ -285,7 +353,7 @@ pub(in super::super) async fn command(cloud: &Cloud, library: &Library, c: &Valu
                 }
                 // Either ends an offer to hand the budget over, on the server as here.
                 "remove" => {
-                    record.members.remove(&grant);
+                    record.put_out(&grant, epoch);
                     record.offers.remove(&grant);
                     record.successor = None;
                 }
@@ -295,34 +363,41 @@ pub(in super::super) async fn command(cloud: &Cloud, library: &Library, c: &Valu
             Ok((record, ()))
         }).await?;
         if action == "invite" {
-            let owner = record.owners.last().ok_or(BAD_KEY)?.contact.clone();
-            let invitation = Invitation { uid: uid.clone(), grant: grant.clone(), owner, secret };
-            answer["invitation"] = json!(BASE64.encode(serde_json::to_vec(&invitation).map_err(|e| e.to_string())?));
+            answer = pass_on(&record, &grant)?;
         }
     }
     let done = membership(&transport, &b, &json!({"uid":uid,"action":action,"grant":grant,"roster":mine["roster"],"role":c["role"],"email":c["email"]})).await?;
-    if action == "invite" {
-        answer["notice"] = t!("Send this code privately. It expires in 7 days.").into();
-    }
     answer["grant"] = done["grant"].clone();
     super::super::super::live::signal(cloud);
     Ok(answer)
 }
 
+/// Whether the shared budget `uid` is here for the account signed in: it joined before, or owns it.
+fn has(cloud: &Cloud, library: &Library, uid: &str) -> bool {
+    let (Some(account), Ok(entries)) = (cloud.selected_account(), library.lock().sync_entries()) else { return false };
+    entries.iter().any(|entry| shared_with(entry, &account, uid))
+}
+fn shared_with(entry: &budgets::Listing, account: &str, uid: &str) -> bool {
+    entry.account_id.as_deref() == Some(account) && entry.budget_uid.as_deref() == Some(uid)
+        && entry.access.is_some() && entry.closed.is_none() && entry.lifecycle == "active"
+}
+
 /// Joins a budget with the invitation its owner passed on. An account that doesn't sync yet
 /// claims it first, which is what lets it set sync up, and answers `{needsSync: true}`.
 async fn answer_invitation(cloud: &Cloud, library: &Library, c: &Value, action: &str) -> Result<Value> {
-    let invalid = || t!("This invitation isn't complete. Ask for it again.");
-    let code = c["invitation"].as_str().filter(|s| s.len() <= 2048).ok_or_else(invalid)?;
-    let invitation: Invitation = BASE64.decode(code.trim()).ok()
-        .and_then(|raw| serde_json::from_slice(&raw).ok()).ok_or_else(invalid)?;
+    let invitation = Invitation::read(c["invitation"].as_str().unwrap_or_default())?;
     let (uid, grant) = (&invitation.uid, &invitation.grant);
-    if BASE64.decode(&invitation.secret).map_or(true, |s| s.len() != 32) {
-        return Err(invalid());
-    }
+    let invalid = || t!("This invitation isn't complete. Ask for it again.");
     // Only the grant goes over the wire. The owner contact must match the private invitation.
     let transport = Transport::new(cloud, String::new())?;
-    let preview = transport.json(Method::POST, "/sharing/preview", Some(json!({"grant":grant}))).await?;
+    let preview = transport.json(Method::POST, "/sharing/preview", Some(json!({"grant":grant}))).await.map_err(|error| match cloud.email() {
+        // The server says no more than that, so nobody learns whose it is by trying. An invitation
+        // works once: opened again, it's this device that knows they're in.
+        Some(_) if error.starts_with("invitation_unavailable:") && has(cloud, library, uid) => t!("You already have this budget. It's under Shared budgets."),
+        Some(person) if error.starts_with("invitation_unavailable:") =>
+            t!("This invitation doesn't work for {person}. It may be for another address, or have expired or been withdrawn.", person = person),
+        _ => error,
+    })?;
     if preview["uid"] != *uid || preview["keyId"] != invitation.owner.key_id ||
         preview["publicKey"] != invitation.owner.public_key {
         return Err(invalid());
@@ -357,4 +432,31 @@ async fn answer_invitation(cloud: &Cloud, library: &Library, c: &Value, action: 
         }
     }
     Err(last)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use urbudget_core::gate::Answer;
+
+    #[test]
+    fn only_a_shared_budget_this_account_can_open_is_one_it_has() {
+        let folder = tempfile::tempdir().unwrap();
+        let runtime = crate::runtime::Runtime::new(folder.path()).unwrap();
+        urbudget_core::gate::install(folder.path(), std::sync::Arc::new(|account| if account == "sam" { Answer::Open } else { Answer::SignIn }));
+        let mut catalog = runtime.library.lock();
+        for (account, remote, uid, access) in [("sam", "grant_1", "shared", json!({"role": "viewer"})), ("sam", "own", "private", Value::Null), ("lina", "grant_2", "hers", json!({"role": "viewer"}))] {
+            catalog.observe_catalog(&budgets::CatalogHead {
+                account_id: account.into(), key_generation: "1".into(), catalog_epoch: "epoch".into(), budget_id: remote.into(), incarnation: "first".into(),
+                version: "1".into(), state: "active".into(), name: uid.into(), currency: "SAR".into(), metadata: json!({"budgetUid": uid, "access": access}),
+            }).unwrap();
+        }
+        let entries = catalog.sync_entries().unwrap();
+        let had = |account: &str, uid: &str| entries.iter().any(|entry| shared_with(entry, account, uid));
+        assert!(had("sam", "shared"));
+        assert!(!had("sam", "private"), "a budget nobody shares takes no invitations");
+        assert!(!had("lina", "hers"), "closed until she signs in here");
+        assert!(!had("sam", "hers"));
+        assert!(!had("sam", "unknown"));
+    }
 }

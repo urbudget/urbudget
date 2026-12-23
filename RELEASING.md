@@ -1,8 +1,10 @@
 # Releasing
 
 One repository holds three apps, and each is released on its own: its own version, its own tag
-and its own release workflow. The website (`web/`) has no tag: a push to `main` that changes it
-deploys it ([deploy.yml](.github/workflows/deploy.yml), see the [website guide](web/README.md)).
+and its own release workflow. The website and server (`web/`) have no tag: the **Deploy site**
+workflow puts `main` live ([deploy.yml](.github/workflows/deploy.yml), see the
+[website guide](web/README.md)). It's started by hand until the
+[December 2026 release](#the-december-2026-release) is out.
 
 | App | Version is in | Tag | Workflow | Where it goes |
 | --- | --- | --- | --- | --- |
@@ -62,6 +64,46 @@ confirmation format, exercise the same data on each client and in the engine, as
 The native apps in `android/` and `ios/` replaced the Tauri phone builds `desktop/` used to have,
 with the same app IDs (`app.urbudget`). Neither Tauri phone app was published, and their
 configuration was removed from `desktop/` on 21 October 2026.
+
+## The December 2026 release
+
+This release changes how budgets are stored on the server, and the apps from before it can't open a
+budget that has moved. One server serves both. The server goes first, the apps after it, and nobody
+turns a switch on the day: an account moves once all its devices have the new app
+([SYNC_V2.md](web/SYNC_V2.md#deployment-boundary)).
+
+1. **Server.** Run **Deploy site** on `main`. It applies migrations 0022 to 0030 and then deploys.
+   If it stops halfway, the server that's live goes on working on the new database. The site's
+   pages go live with it, so a few help sentences describe the new apps before they're out.
+   Released apps should notice nothing. Check that before going on: sign in, edit and sync with one.
+2. **Send all three stores for review, held.** Reviewers use the live server, which is why it goes
+   first: an account that only has new apps syncs at once.
+   - iOS: **Manually release this version**.
+   - Android: turn on **Managed publishing** (Play Console → Publishing overview), then send it for
+     Production.
+   - Microsoft: make the submission by hand in Partner Center with the `.msix` from the GitHub
+     draft, held until **Publish now**. Run `gh workflow disable store.yml`, or publishing the draft
+     submits the package a second time.
+3. **Release day, once all three are approved.** **Publish now** in Partner Center, publish the
+   GitHub draft (the installers), **Release this version** in App Store Connect, **Publish changes**
+   in Play Console. The order doesn't matter and minutes don't either: someone whose phone updates
+   first keeps that phone's changes on it, with the reason, until their computer is updated.
+4. **Afterwards.** `gh workflow enable store.yml`, turn Managed publishing off, put back the push
+   trigger in `deploy.yml`, and tell whoever asked for something in it
+   (`npm run requests -- show <id>`).
+
+**If something is wrong**
+
+- With the new sync: deploy with `SYNC_EFFECTS_ENABLED` set to `0`. No more accounts move, and those
+  that have go on syncing.
+- With the server itself: `npx wrangler rollback` from `web/`. The previous server works on the new
+  database. Accounts that have moved keep their changes on each device and say to update until a
+  fixed server is up, so prefer the first. Never restore the database to an earlier time.
+- With an app that isn't out yet: don't release it. All three stores hold it.
+
+**Later, each on its own:** shared budgets (`SYNC_SHARING_ENABLED`, `SYNC_ADMISSIONS_ENABLED`), and
+live updates, which need the Durable Object in `web/wrangler.jsonc`. Cloudflare doesn't roll back
+past the deploy that adds one, so that one goes out alone.
 
 ## One-time setup for the phone apps
 

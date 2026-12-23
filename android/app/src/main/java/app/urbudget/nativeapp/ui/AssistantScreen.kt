@@ -760,7 +760,7 @@ internal fun AssistantScreen(vm: BudgetViewModel, controller: AssistantControlle
         AlertDialog(onDismissRequest = { afterNotice = null }, title = { Text(stringResource(R.string.assistant_notice_title)) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(stringResource(R.string.assistant_notice_sent, assistantProviderCompany(state.status?.text("provider").orEmpty())))
+                    Text(stringResource(R.string.assistant_notice_sent, assistantProviderCompany(state.status)))
                     Text(stringResource(R.string.assistant_notice_kept))
                     ShareMemosSwitch(state.status, controller)
                 }

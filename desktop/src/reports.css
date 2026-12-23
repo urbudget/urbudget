@@ -14,6 +14,8 @@
   --series-7: #6250d6;
   --series-8: #e34948;
   --series-other: #a3a8b0;
+  /* Spending with no subcategory: the other grey, clear of Other's on either background. */
+  --series-plain: #7c828c;
   --diverging-positive: #2a78d6;
   --diverging-negative: #e34948;
 }
@@ -28,6 +30,7 @@
     --series-7: #9085e9;
     --series-8: #e66767;
     --series-other: #5d636c;
+    --series-plain: #8e949e;
     --diverging-positive: #3987e5;
     --diverging-negative: #e66767;
   }
@@ -42,6 +45,7 @@
   --series-7: #9085e9;
   --series-8: #e66767;
   --series-other: #5d636c;
+  --series-plain: #8e949e;
   --diverging-positive: #3987e5;
   --diverging-negative: #e66767;
 }
@@ -367,6 +371,32 @@
   gap: 10px;
   margin: 0;
 }
+/* Where they can't all sit in one row, four go two by two and five three over two: none is left
+   on a row of its own. */
+@container (max-width: 890px) {
+  .report-tiles:has(> :nth-child(5):last-child) {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .report-tiles:has(> :nth-child(5):last-child) > div {
+    grid-column: span 2;
+  }
+  .report-tiles:has(> :nth-child(5):last-child) > div:nth-child(n + 4) {
+    grid-column: span 3;
+  }
+}
+@container (max-width: 730px) {
+  .report-tiles:has(> :nth-child(4):last-child) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (max-width: 560px) {
+  .report-tiles:has(> :nth-child(5):last-child) > div {
+    grid-column: span 3;
+  }
+  .report-tiles:has(> :nth-child(5):last-child) > div:first-child {
+    grid-column: 1 / -1;
+  }
+}
 .report-tiles > div {
   padding: 12px 16px;
   background: var(--surface);
@@ -569,15 +599,21 @@
   gap: 8px;
   min-width: 0;
 }
-.bar-list-label > span,
-.diverging-list .bar-list-label {
+.bar-list-label > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .bar-list-label small {
   display: block;
+  overflow: hidden;
   font-size: 11.5px;
+  text-overflow: ellipsis;
+}
+/* A row of two lines keeps them apart from the next's. */
+.bar-list li > :is(button, div):has(small) {
+  height: auto;
+  padding-block: 5px;
 }
 .bar-list-track {
   display: block;
@@ -615,6 +651,14 @@
    for its panel scrolls in its own box instead (ReportTable sets "scrolls"), about a window tall. */
 .report-table {
   margin-top: 12px;
+}
+.report-table + .help {
+  margin: 10px 0 0;
+}
+/* The last column's grip stays inside the table: past its edge it would leave every table that
+   fits a few pixels to scroll. */
+.report-table th:last-child > .col-grip {
+  inset-inline-end: 0;
 }
 .report-table.scrolls {
   max-height: max(360px, calc(100vh - 170px));
@@ -832,8 +876,10 @@
     grid-template-columns: minmax(0, 1fr);
     justify-items: center;
   }
+  /* Not sticky, but still what its centre's total is placed in. */
   .donut-layout > .donut {
-    position: static;
+    position: relative;
+    top: auto;
   }
   .donut-layout .bar-list,
   .donut-layout > .donut-list {
@@ -1005,6 +1051,84 @@ rect.heat-cell.active {
   margin-inline-start: auto;
 }
 
+/* One month's days as a calendar page. */
+.spend-days {
+  container-type: inline-size;
+}
+.spend-days-head,
+.spend-days > ol {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.spend-days-head {
+  margin-block-end: 4px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.spend-days-head span {
+  padding-inline-start: 8px;
+}
+.spend-day {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 2px;
+  width: 100%;
+  height: 52px;
+  padding: 5px 8px;
+  border: none;
+  border-radius: var(--radius);
+  box-shadow: inset 0 0 0 1px var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.3;
+  text-align: start;
+}
+.spend-day > span {
+  color: var(--text-2);
+}
+.spend-day > strong {
+  align-self: flex-end;
+  max-width: 100%;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.spend-day.ahead {
+  height: auto;
+  background: none;
+  box-shadow: none;
+}
+.spend-day.ahead > span {
+  color: var(--muted);
+}
+button.spend-day {
+  cursor: pointer;
+}
+button.spend-day:hover,
+button.spend-day:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: -2px;
+}
+.spend-days .heat-legend {
+  margin-top: 10px;
+}
+/* Too narrow for amounts: the dates and shades stay, and a day's tooltip has its amount. */
+@container (max-width: 620px) {
+  .spend-day {
+    height: 36px;
+  }
+  .spend-day > strong {
+    display: none;
+  }
+}
+
 /* Treemap */
 .treemap {
   position: relative;
@@ -1040,21 +1164,25 @@ rect.heat-cell.active {
 }
 .tm-value {
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.tm-tile.tight {
+  padding-inline: 6px;
 }
 .tm-tile.level-0,
-.tm-tile.level-1 {
+:is(.tm-tile, .spend-day, .heat-legend.month .heat-cell).level-1 {
   background: var(--tile-1);
 }
-.tm-tile.level-2 {
+:is(.tm-tile, .spend-day, .heat-legend.month .heat-cell).level-2 {
   background: var(--tile-2);
 }
-.tm-tile.level-3 {
+:is(.tm-tile, .spend-day, .heat-legend.month .heat-cell).level-3 {
   background: var(--tile-3);
 }
-.tm-tile.level-4 {
+:is(.tm-tile, .spend-day, .heat-legend.month .heat-cell).level-4 {
   background: var(--tile-4);
 }
-.tm-tile.level-5 {
+:is(.tm-tile, .spend-day, .heat-legend.month .heat-cell).level-5 {
   background: var(--tile-5);
 }
 
@@ -1138,10 +1266,15 @@ rect.heat-cell.active {
 }
 .forecast-assumption {
   display: grid;
-  gap: 6px;
+  gap: 16px;
   margin-top: 12px;
-  padding-top: 12px;
+  padding-top: 14px;
   border-top: 1px solid var(--border);
+}
+/* Each assumption with the sentence that explains it. */
+.forecast-assumption > div:not([class]) {
+  display: grid;
+  gap: 6px;
 }
 .forecast-assumption .field.inline {
   display: flex;
@@ -1226,47 +1359,45 @@ td.positive {
 .txn-dialog .modal-actions {
   margin-top: 0;
 }
-/* A category's spending by subcategory, above its lines: rows chosen like tabs. */
+.txn-dialog .modal-actions > .start {
+  margin-inline-end: auto;
+}
+/* A category's spending by subcategory, above its lines: chosen like tabs, side by side so the
+   lines stay in view. */
 .subcategory-rows {
   display: flex;
-  flex-direction: column;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  overflow: hidden;
-  min-height: 40px;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 30px;
 }
 .subcategory-row {
-  display: grid;
-  /* The count's column as wide as the longest count (SubcategoryRows), so every row's line up. */
-  grid-template-columns: minmax(0, 1fr) auto var(--count-width, 3ch);
-  gap: 12px;
+  display: inline-flex;
   align-items: baseline;
-  padding: 8px 12px;
-  border: none;
-  border-bottom: 1px solid var(--border);
-  border-radius: 0;
-  background: none;
-  color: inherit;
-  text-align: start;
+  gap: 8px;
+  max-width: 100%;
+  min-height: 30px;
+  padding: 5px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 15px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 12.5px;
+  transition:
+    background-color 0.12s var(--ease),
+    border-color 0.12s var(--ease),
+    color 0.12s var(--ease);
 }
 .subcategory-row:hover:not(:disabled) {
-  background: var(--surface-2);
+  border-color: var(--accent);
+  color: var(--text);
 }
-.subcategory-row.selected {
-  background: var(--surface-2);
-  font-weight: 600;
-  box-shadow: inset 3px 0 0 var(--accent);
-}
-/* The bar marks the row's start: on the right in Arabic. */
-[dir="rtl"] .subcategory-row.selected {
-  box-shadow: inset -3px 0 0 var(--accent);
+.subcategory-row[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 .subcategory-row:disabled {
   opacity: 0.6;
-}
-/* The ring inside the row: the box's `overflow: hidden` would cut one drawn outside it. */
-.subcategory-row:focus-visible {
-  outline-offset: -2px;
 }
 /* Scoped to the report's rows: CSS is global, and the inspector's subcategory list wraps its names
    in full (subcategories.css, A6-F35). */
@@ -1275,20 +1406,25 @@ td.positive {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.subcategory-amount,
-.subcategory-count {
+.subcategory-amount {
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
-  text-align: end;
-}
-.subcategory-amount.negative {
-  color: var(--negative);
 }
 .subcategory-rows > p {
-  margin: 8px 12px;
+  margin: 0;
+  align-self: center;
 }
-.subcategory-export {
-  align-self: flex-end;
-  margin: 8px 12px;
+/* The way back from an open category: every group, its group, itself. */
+.report-path {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 6px;
+  min-width: 0;
+}
+.report-path-end {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 rect.heat-cell.selectable {
   cursor: pointer;

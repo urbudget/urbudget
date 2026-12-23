@@ -35,7 +35,14 @@ The [Stage 4.5 integration review](stage-4.5-integration.md) records the local t
 
 **9. Revocation and recovery.** The [access transition](../../../crates/urbudget-services/src/cloud/v2/sharing/access.rs) checks the previous grant and write revision. A missed demotion still fences pending edits. Before advancing the cursor, the client freezes the old file and protects unsent changes and drafts with a device vault key. Recovery needs the same unlocked account and creates an independent local copy. A committed upload whose reply was lost needs no recovery copy.
 
-**10. Maintenance.** A roster distinguishes members waiting for admission, members with envelopes and resources needing rotation. A handover ends previous invitations and waits for pending admissions. After removal an unlocked owner device must issue the next key before other members can publish again.
+**10. Maintenance.** A roster distinguishes members waiting for admission, members with envelopes and resources needing rotation. A handover ends previous invitations and waits for pending admissions. After removal an unlocked owner device must issue the next key before other members can publish again. A handover is a removal too: the former owner made the key the budget changes hands with, so the new owner's device makes the next one before anybody publishes.
+
+**11. The key and the record only move forward.** The Worker hands over keys, records and introductions, and could hand over earlier ones. Each device remembers, per budget, the latest record, the latest key that opened and the owner who made it, and takes nothing from before ([`Seen`](../../../crates/urbudget-services/src/cloud/v2/sharing/trust.rs)). The owner's record holds the first key made since someone was last out (`least`). The owner's devices publish nothing with an earlier one and make the next key themselves, whether or not the Worker says one is due. The envelope an owner seals to their own account names the record it was made by, so a device new to the budget refuses an earlier record too.
+
+**12. What someone else saved is input.** A member can send something no app opens, by a fault or on purpose, and the Worker can't tell. Two things follow.
+
+- [Limits](../../../crates/urbudget-services/src/cloud/v2/sharing/limits.rs) apply before anything is built from it: 2 MB of text and 250,000 values for a page, 96 MB and 8 million values for a whole copy. The same measure decides what a device sends. The Worker refuses a page over 256 KB and a page where a whole copy is due (every 32 versions). A client over a limit sends a whole copy or says the budget is too large.
+- An unreadable save stops nobody for good. Everyone keeps working on the copy they have, and the owner's sharing screen names who saved last and offers to [put back](../../../crates/urbudget-services/src/cloud/v2/sharing/restore.rs) the last state that opens: from the Worker's pages as far as they go, and from this device's own copy where a whole copy replaced them. It goes up under a new key. The device never does this by itself, since what it can't open a newer app may. If the save says it is from a newer app, the choice appears only once whoever made it is out of the budget.
 
 ## Where it is checked
 
@@ -51,4 +58,10 @@ Use `SYNC_QA_ONLY="timed saves"` and `--measure-shared --sharing-size 50000 --ac
 
 * An update containing only personal data still produces an empty shared page. Other members can observe that a save occurred.
 * Local working databases are plaintext. The app gate controls access through the app. Recovery archives have separate protection.
-* A brand-new device can't tell that the server gave it an older trust record.
+* A device new to a budget can't tell when the Worker shows it the whole budget as it once was: record, key, envelopes and content from the same moment. Devices that were there refuse whatever it publishes from that.
+* Restoring the production database from a backup looks like such a Worker. Budgets whose key changed since the backup stay closed until the owner shares them again.
+* Putting back a copy loses what others published after the owner's device last synced, if the unreadable save was a whole copy: the Worker drops the pages before it. An editor could as well delete those rows. The removed rows stay in the local backups of the devices that had them.
+* If the only device that had a readable copy is gone, the owner can only trash the budget and share a new one.
+* An edit names its author to nobody: every editor has the same content key, and "who saved last" is the Worker's word.
+* An account's role and email address come from the Worker. The key goes only to the account and key the invitation was proven with.
+* A key reset or account deletion by the owner ends sharing at once for everyone. Turning sharing off on the Worker stops new sharing, not handovers or reading.

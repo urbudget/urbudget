@@ -483,3 +483,52 @@ extension View {
         }
     }
 }
+
+/// "Couldn't complete that", over whatever is in front. An alert of the tabs' own can't show while
+/// a sheet is up, and most saves are made from one: a refused change (someone else's budget,
+/// shared for viewing) then did nothing and said nothing.
+struct ErrorAlert: UIViewRepresentable {
+    var message: String?
+    var dismissed: () -> Void
+
+    func makeUIView(context: Context) -> Presenter { Presenter() }
+    func updateUIView(_ view: Presenter, context: Context) {
+        view.dismissed = dismissed
+        view.message = message
+    }
+
+    @MainActor final class Presenter: UIView {
+        var dismissed: () -> Void = {}
+        var message: String? { didSet { if message != oldValue { show() } } }
+        private weak var alert: UIAlertController?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            show()
+        }
+
+        private func show() {
+            guard let message else { alert?.dismiss(animated: true); alert = nil; return }
+            if let alert, alert.presentingViewController != nil { alert.message = message; return }
+            guard let front = Self.front(of: window?.rootViewController) else { return }
+            // A sheet on its way in or out takes no alert: once it's over, whatever is in front does.
+            if front.isBeingPresented || front.isBeingDismissed || front.transitionCoordinator != nil {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in self?.show() }
+                return
+            }
+            let alert = UIAlertController(title: String(localized: "Couldn’t complete that"), message: message, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .cancel) { [weak self] _ in
+                self?.alert = nil
+                self?.dismissed()
+            })
+            self.alert = alert
+            front.present(alert, animated: true)
+        }
+
+        static func front(of root: UIViewController?) -> UIViewController? {
+            var front = root
+            while let next = front?.presentedViewController { front = next }
+            return front
+        }
+    }
+}

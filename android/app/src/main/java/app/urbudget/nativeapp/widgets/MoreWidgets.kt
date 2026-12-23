@@ -308,7 +308,7 @@ internal class NextBillWidget : MoreWidget(needsMore = false) {
             "short" -> (if (hide) w[R.string.widget_status_needs] else w[R.string.widget_short, w.money(bill.short)]) to colors.warning
             "funded" -> w[R.string.widget_funded] to colors.positive
             "later" -> w[R.string.widget_next_month] to colors.muted
-            else -> (bill.categoryName?.let(w::own) ?: w[R.string.split_label]) to colors.muted
+            else -> (bill.categoryName?.let(w::own) ?: w[R.string.category_split]) to colors.muted
         }
         val amount = figure(bill.amount)
         Card(colors, open(link)) {
@@ -452,7 +452,7 @@ internal class RecentWidget : MoreWidget() {
         val title = row.payee.takeIf { it.isNotEmpty() }?.let(w::own) ?: if (row.transferAccount != null) w[R.string.transfer_label] else w.own(row.accountName)
         val what = when {
             row.transferAccount != null -> w[if (row.amount < 0) R.string.widget_to_account else R.string.widget_from_account, w.own(row.transferAccount)]
-            row.split -> w[R.string.split_label]
+            row.split -> w[R.string.category_split]
             else -> row.categoryName?.let { w.path(it, row.subcategoryName) } ?: w[if (row.amount > 0) R.string.category_unassigned else R.string.widget_no_category]
         }
         Row(GlanceModifier.fillMaxWidth().padding(vertical = 3.dp).clickable(s.open(AppLink.Transaction(row.id))), verticalAlignment = Alignment.CenterVertically) {

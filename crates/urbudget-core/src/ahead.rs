@@ -317,9 +317,10 @@ fn loan_payments(b: &Budget, k: &Known, past: &[Month], loans: &HashSet<String>)
 /// Whether a category's target (the month's version) asks for anything in `month` ("YYYY-MM"):
 /// not before the month it starts, nor in a month it's snoozed.
 pub(crate) fn asks_in(c: &Category, month: &str) -> bool {
+    if crate::targets::snoozed_in(c, month) { return false; }
     let Some(goal) = c.extra.get("goal").filter(|g| g.is_object()) else { return true };
     let created = goal.get("goal_creation_month").and_then(Value::as_str).and_then(|s| s.get(..7)).unwrap_or("");
-    month >= created && !crate::targets::snoozed_in(c, month)
+    month >= created
 }
 
 /// The average a month over `months`, or 0 with none.

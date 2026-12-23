@@ -79,6 +79,8 @@ final class PlanMonthEdit: PlanAmount, Identifiable {
     let addsUp: Bool
     /// A change of the target starts in this month.
     let starts: Bool
+    /// The last month opened: several were, whatever the target's kind lets change in them.
+    private let last: String
 
     init(category: JSON, from: String, through: String, before: Plan) {
         let id = category.text("id")
@@ -87,10 +89,14 @@ final class PlanMonthEdit: PlanAmount, Identifiable {
         self.from = from
         self.before = before
         addsUp = version?.addsUp == true
-        can = TargetChanges.ordinary(category) && from > before.current
+        let ordinary = TargetChanges.ordinary(category) && from > before.current
+        // Months marked together change together only where the target adds up month to month; any
+        // of them can be snoozed.
+        let several = through > from && ordinary
+        can = ordinary && (!several || addsUp)
+        last = several ? through : from
         base = version?.amount ?? 0
         starts = before.change(id, startingIn: from) != nil
-        let several = through > from && addsUp && can
         self.through = several ? through : Dates.addMonths(from, 1)
         // A month where a change starts opens on that change (from it on); any other, on itself alone.
         reach = several ? .several : addsUp && !starts ? .only : .on
@@ -109,14 +115,22 @@ final class PlanMonthEdit: PlanAmount, Identifiable {
         return targets.allSatisfy { $0 == value } ? [] : [.target(category: category, from: from, through: span.through, amount: value)]
     }
 
-    /// Amounts a tap away: the month before's, ten percent either way, and none.
+    /// The months open, as they were.
+    private var rows: [PlanRow] { Plan.each(from, reach == .several ? through : last).compactMap { before.row(category, $0) } }
+    /// Any of them can still be snoozed.
+    var snoozable: Bool { rows.contains { $0.snooze == false } }
+    /// They're all snoozed already: there's no amount to change in months that ask for nothing.
+    var asleep: Bool { !snoozable && rows.contains { $0.snooze == true } }
+    /// The last of them, for when they ask again.
+    var row: PlanRow? { rows.last }
+
+    /// Amounts a tap away: the month before's, and ten percent either way.
     var choices: [(label: String, value: Int64)] {
         guard can else { return [] }
         let earlier = Dates.addMonths(from, -1)
         let previous = before.target(category, earlier)?.amount ?? 0
         var out: [(String, Int64)] = previous == base ? [] : [(String(localized: "Same as \(Dates.shortMonthLabel(earlier))"), previous)]
         out += Self.tenPercent(base)
-        if addsUp, reach != .on { out.append((reach == .several ? String(localized: "Skip these months") : String(localized: "Skip this month"), 0)) }
         return out
     }
 
@@ -431,6 +445,14 @@ final class Planner {
     func remove(_ change: PlanChange, category: String) {
         cancel()
         draft.remove(change, category: category)
+        changed()
+    }
+
+    /// Snoozes months, or ends their snoozes, keeping what's typed in the panel.
+    func snooze(_ category: String, from: String, through: String, on: Bool) {
+        keep()
+        draft.snooze(category, from: from, through: through, on: on,
+                     saved: Set((saved?.snoozes[category] ?? []).flatMap { Plan.each($0.from, $0.through) }))
         changed()
     }
 

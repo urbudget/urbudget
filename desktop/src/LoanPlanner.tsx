@@ -86,7 +86,7 @@ function Schedule({ projection, fees }: { projection: LoanProjection; fees: stri
   return (
     <details className="loan-schedule">
       <summary>
-        {tn(projection.schedule.length, "Payment schedule ({count} payments)", "Payment schedule ({count} payments)")}
+        {tn(projection.schedule.length, "Payment schedule ({count} payment)", "Payment schedule ({count} payments)")}
       </summary>
       <div className="loan-schedule-scroll">
         <table className="data-table">

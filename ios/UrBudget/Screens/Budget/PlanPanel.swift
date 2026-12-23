@@ -66,7 +66,7 @@ struct PlannerPanelView: View {
     private func finish() {
         let amount = panel.amount
         switch panel {
-        case .month(let edit) where !edit.can: planner.cancel()
+        case .month(let edit) where !edit.can || edit.asleep: planner.cancel()
         case .tool(let edit) where edit.value == 0: amount.problem = String(localized: "Enter an amount.")
         case .tool(let edit) where edit.value != nil && edit.refusal != nil: amount.problem = edit.refusal
         case .income: amount.keypad = false
@@ -97,7 +97,7 @@ private struct PlanPanelActions: View {
             .buttonBorderShape(.capsule)
             .controlSize(.large)
             .lockedWhileSaving(saving)
-        } else if case .month(let edit) = panel, !edit.can {
+        } else if case .month(let edit) = panel, !edit.can || edit.asleep {
             Button { planner.cancel() } label: { wide(Text("Close")) }
                 .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large)
         } else {
@@ -152,7 +152,13 @@ private struct PlanMonthEditor: View {
                           close: planner.cancel) {
                 if !several, let row { StatePill(state: row.state, planned: edit.from > current) }
             }
-            if edit.can {
+            if edit.asleep, let until = edit.row?.snoozedUntil {
+                SnoozeNote(until: until, loan: edit.row?.loan == true, bills: edit.row?.state == .underfunded) {
+                    SnoozeButton(label: String(localized: "End snooze"), on: true) { snooze(false) }
+                }
+                .padding(12)
+                .background(Color.urSnooze.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            } else if edit.can {
                 PlanAmountField(label: several ? String(localized: "Target each month") : String(localized: "Target"), amount: edit, base: edit.base)
                 if several, let low = edit.targets.min(), let high = edit.targets.max(), low != high {
                     Text(amounts: String(localized: "Now from \(money(low, store.currency)) to \(money(high, store.currency))"))
@@ -179,11 +185,18 @@ private struct PlanMonthEditor: View {
                     .font(.footnote).foregroundStyle(Color.secondary)
             }
             if !edit.keypad {
+                if edit.snoozable {
+                    SnoozeButton(label: edit.row?.loan == true ? String(localized: "Snooze extra payment")
+                        : several ? String(localized: "Snooze these months") : String(localized: "Snooze this month"), on: false, wide: true) { snooze(true) }
+                }
                 if !several, let row { figures(category, row, month: month, current: current) }
                 links(category, current: current)
             }
         }
     }
+
+    /// Among the changes not applied yet at once, as the calendar behind then shows.
+    private func snooze(_ on: Bool) { planner.snooze(edit.category, from: edit.from, through: edit.span.through, on: on) }
 
     private func monthsCount(_ count: Int) -> String { String(localized: "\(count) months", locale: .app) }
 
@@ -304,7 +317,7 @@ private struct PlanToolEditor: View {
             PlanAmountField(label: edit.kind == .change ? String(localized: "New target") : edit.kind == .oneOff ? String(localized: "Extra in that month") : String(localized: "What it costs"),
                             amount: edit, base: edit.kind == .change ? edit.target : 0)
             if edit.kind == .change { QuickAmounts(amount: edit, choices: PlanMonthEdit.tenPercent(edit.target)) }
-            MonthRow(title: edit.kind == .change ? String(localized: "From") : edit.kind == .oneOff ? String(localized: "Month") : String(localized: "Needed by"),
+            MonthRow(title: edit.kind == .change ? String(localized: "target.change.fromLabel", defaultValue: "From", comment: "Month a target change starts.") : edit.kind == .oneOff ? String(localized: "Month") : String(localized: "Needed by"),
                      month: $edit.month, limits: MonthLimits(earliest: edit.next))
             FormErrorView(message: edit.problem ?? (edit.value ?? 0 > 0 ? edit.refusal : nil))
             PlanOutcome(planner: planner, category: edit.category, before: edit.before) { lead }
@@ -370,7 +383,10 @@ struct StatePill: View {
     var planned: Bool
 
     var body: some View {
-        Text(state.words(planned: planned))
+        HStack(spacing: 4) {
+            if state == .snoozed { Image(systemName: "moon.zzz.fill").accessibilityHidden(true) }
+            Text(state.words(planned: planned))
+        }
             .font(.caption.weight(.semibold))
             .foregroundStyle(state == .none || state == .empty ? Color.secondary : state.color)
             .lineLimit(2).multilineTextAlignment(.trailing)
@@ -392,7 +408,7 @@ struct PlanAmountField: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label).font(.footnote).foregroundStyle(Color.secondary).accessibilityHidden(true)
             HStack(spacing: 8) {
-                step("minus", "Less", up: false)
+                step("minus", String(localized: "Less"), up: false)
                 Button { amount.keypad.toggle() } label: {
                     PadAmount(pad: amount.pad, currency: currency, color: amount.keypad ? .urAccent : .primary)
                         .frame(maxWidth: .infinity).frame(height: 48)
@@ -411,13 +427,13 @@ struct PlanAmountField: View {
                     @unknown default: break
                     }
                 }
-                step("plus", "More", up: true)
+                step("plus", String(localized: "reports.legend.more", defaultValue: "More", comment: "Step the amount up; opposite of Less."), up: true)
             }
         }
         .sensoryFeedback(.selection, trigger: amount.pad.text)
     }
 
-    private func step(_ symbol: String, _ label: LocalizedStringKey, up: Bool) -> some View {
+    private func step(_ symbol: String, _ label: String, up: Bool) -> some View {
         Button { amount.step(up: up, from: base) } label: {
             Image(systemName: symbol).font(.body.weight(.semibold)).foregroundStyle(Color.urAccent)
                 .frame(width: 48, height: 48)
@@ -463,7 +479,7 @@ private struct ChoiceChips<Value: Hashable>: View {
 }
 
 /// Chips on one line, which slides sideways where they don't fit; at accessibility sizes, on as many as they take.
-private struct ChipRow<Chips: View>: View {
+struct ChipRow<Chips: View>: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     /// The one to keep in view: a choice's selected chip.
     var shows: AnyHashable?
@@ -491,14 +507,20 @@ private struct ChipRow<Chips: View>: View {
     }
 }
 
-private struct ChoiceChip: View {
+struct ChoiceChip: View {
     var label: String
+    /// What the choice comes to, after its name.
+    var figure: String? = nil
     var on: Bool
     var action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            Text(label).font(.subheadline.weight(on ? .semibold : .medium)).lineLimit(1)
+            HStack(spacing: 6) {
+                Text(label).font(.subheadline.weight(on ? .semibold : .medium))
+                if let figure { Text(amounts: figure).font(.subheadline.weight(.semibold)).monospacedDigit() }
+            }
+                .lineLimit(1)
                 .foregroundStyle(on ? Color.urAccent : Color.primary)
                 .padding(.horizontal, 12).frame(minHeight: 34)
                 .background(on ? Color.urAccent.opacity(0.14) : Color.cardBackground, in: Capsule())

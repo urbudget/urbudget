@@ -21,7 +21,7 @@ vi.mock("./bridge", async (importOriginal) => {
   const { ordinaryTarget, targetChanges, versionIn, withChange } = await import("./targetChanges");
   type Form = import("./TargetFields").TargetForm;
   const goalOf = (stored: { target: number; goal?: Record<string, unknown> | null }, form: Form) => {
-    const kept = JSON.stringify(form.fields) === JSON.stringify(form.opened) && form.snoozed !== true;
+    const kept = JSON.stringify(form.fields) === JSON.stringify(form.opened);
     if (kept && !stored.goal && stored.target > 0) return undefined;
     const kind = ["set", "refill"].includes(form.fields.behaviour) ? "NEED" : form.fields.behaviour;
     const goal = kept && stored.goal ? stored.goal : { goal_type: kind };
@@ -345,7 +345,6 @@ describe("the target editor in the inspector", () => {
     const from = screen.getByRole("textbox", { name: "First month of the change" }) as HTMLInputElement;
     expect(from.value).toBe("2027-01"); // the budget writes dates as 2026-10-15 (Request 65)
     expect(within(editor()).queryByRole("textbox", { name: "Target start month" })).toBeNull();
-    expect(within(editor()).queryByRole("checkbox", { name: "Snooze target this month" })).toBeNull();
     const amount = screen.getByRole("textbox", { name: "Amount" }) as HTMLInputElement;
     expect(amount.value).toBe("1500.00");
     fireEvent.change(amount, { target: { value: "1650" } });
@@ -407,13 +406,12 @@ describe("the target editor in the inspector", () => {
 
   it("edits the change in effect in January, leaving the base and the other changes", async () => {
     const { onSaved, after } = inspector({ ...rent, targetChanges: [jan, jul] }, JAN, { currentMonth: JAN });
-    // January's change is this month's: it can be snoozed, and has no start month of its own.
-    expect(within(editor()).getByRole("checkbox", { name: "Snooze target this month" })).toBeTruthy();
+    // January's change has no start month of its own.
     expect(within(editor()).queryByRole("textbox", { name: "Target start month" })).toBeNull();
     expect(within(within(editor()).getByRole("list", { name: "Changes ahead" })).getAllByRole("listitem")).toHaveLength(1);
     fireEvent.change(screen.getByRole("textbox", { name: "Amount" }), { target: { value: "1700" } });
     await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Save target" })));
-    expect(sentForm()).toMatchObject({ amount: 170000, month: JAN, from: JAN, newChange: false, snoozed: false });
+    expect(sentForm()).toMatchObject({ amount: 170000, month: JAN, from: JAN, newChange: false });
     expect(onSaved).toHaveBeenCalledWith("Updated the target for Rent.");
     expect(after().target).toBe(150000);
     expect(after().targetChanges?.map((c) => [c.from, c.target])).toEqual([[JAN, 170000], ["2027-07", 170000]]);
@@ -424,8 +422,6 @@ describe("the target editor in the inspector", () => {
     fireEvent.click(within(editor()).getByRole("button", { name: `From July 2027: ${money(170000)} each month` }));
     expect(within(editor()).getByText("From July 2027")).toBeTruthy();
     expect((screen.getByRole("textbox", { name: "Amount" }) as HTMLInputElement).value).toBe("1700.00");
-    // December's snooze isn't July's.
-    expect(within(editor()).queryByRole("checkbox", { name: "Snooze target this month" })).toBeNull();
     // Cancel goes back to December's target.
     fireEvent.click(within(editor()).getByRole("button", { name: "Cancel" }));
     expect((screen.getByRole("textbox", { name: "Amount" }) as HTMLInputElement).value).toBe("1500.00");

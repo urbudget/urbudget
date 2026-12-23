@@ -27,8 +27,7 @@ class TargetGoalTest {
         for (case in sent) {
             val form = case.getJSONObject("form")
             val built = targetForm(fields(form.getJSONObject("fields")), form.optJSONObject("opened")?.let(::fields), form.getLong("amount"),
-                form.getString("month"), form.optString("from").takeUnless { form.isNull("from") }, form.getBoolean("newChange"),
-                if (form.has("snoozed")) form.getBoolean("snoozed") else null)
+                form.getString("month"), form.optString("from").takeUnless { form.isNull("from") }, form.getBoolean("newChange"))
             assertTrue("${case.getString("name")}: $built", app.urbudget.nativeapp.sameJson(form, built))
         }
         // A blank interval is none, which the engine reads as every one.

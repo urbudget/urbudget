@@ -1999,7 +1999,7 @@ private struct AssistantSendNotice: View {
     private let controller = AssistantController.shared
 
     var body: some View {
-        let company = AssistantNotice.recipient(controller.provider)
+        let company = AssistantNotice.recipient(controller.status)
         NavigationStack {
             CompactForm {
                 Section {

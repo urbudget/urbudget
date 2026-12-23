@@ -193,6 +193,7 @@
         "needed": 60000,
         "removableSurplus": 0,
         "scheduledGap": 0,
+        "snooze": "can",
         "status": "underfunded",
         "stillNeeded": 60000,
         "targetDue": {
@@ -427,6 +428,7 @@
         "needed": 60000,
         "removableSurplus": 0,
         "scheduledGap": 15000,
+        "snooze": "can",
         "status": "underfunded",
         "stillNeeded": 60000,
         "targetDue": {

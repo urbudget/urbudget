@@ -205,7 +205,7 @@ fn row_words_are_in_the_engine_language() {
     assert_eq!(line.text, "مطلوب \u{2068}{amount}\u{2069} إضافي بحلول يوم \u{2068}31\u{2069}");
     assert_eq!(line.amount, Some(15000));
     let german = with_language(Language::German, || row(&food(20000, Value::Null, 0), "2026-10", "food"));
-    assert_eq!(german.target_line.unwrap().text, "{amount} bis zum 31 benötigt");
+    assert_eq!(german.target_line.unwrap().text, "{amount} bis zum 31. benötigt");
 }
 
 #[test]

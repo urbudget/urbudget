@@ -94,6 +94,66 @@ final class SyncKeyTests: XCTestCase {
                        ["action":"accept", "forEmail":"me", "invitation":"code"])
     }
 
+    /// The sharing page sorts the engine's flat actions into the controls that carry them, by what
+    /// each one asks for and never by its words, which are in the person's language.
+    func testSharingActionsGoToTheControlsThatCarryThem() throws {
+        let panel = try JSON.parse(#"""
+        {"join":"sam","setup":false,"rows":[
+          {"uid":"u1","id":"e1","title":"Home","shared":true,"role":"owner","info":"Owner","about":"","summary":"Shared with 1 person","note":"",
+           "actions":[{"label":"Viewer","detail":"Can see everything","request":{"action":"invite","role":"viewer","budgetUid":"u1"}},{"label":"Editor","detail":"Can change everything","request":{"action":"invite","role":"editor","budgetUid":"u1"}}],
+           "people":[{"title":"lina@example.test","role":"viewer","info":"Viewer","about":"Can see everything","tag":"","note":"","actions":[
+              {"label":"Editor","detail":"Can change everything","request":{"action":"role","role":"editor"}},
+              {"label":"Show invitation","request":{"action":"code"}},
+              {"label":"Remove access","confirm":"Remove lina?","detail":"They lose access.","destructive":true,"request":{"action":"remove"}}]}]},
+          {"uid":null,"id":"e2","title":"Trip","shared":false,"role":"owner","info":"","summary":"","note":"Kept only on this device.","actions":[],"people":[]}]}
+        """#)
+        let rows = panel["rows"].array.map(SharedBudget.init)
+        XCTAssertEqual(rows.map(\.id), ["u1", "e2"], "a budget sync hasn't named yet goes by its library entry")
+        XCTAssertEqual(rows[0].invites.map(\.role), ["viewer", "editor"])
+        XCTAssertNil(rows[0].share)
+        XCTAssertTrue(rows[0].others.isEmpty)
+        XCTAssertEqual(rows[0].summary, "Owner · Shared with 1 person")
+        let person = try XCTUnwrap(rows[0].people.first)
+        XCTAssertEqual(person.changeRole?.role, "editor")
+        XCTAssertEqual(person.changeRole?.question, "", "a role changes at once")
+        XCTAssertNotNil(person.show)
+        XCTAssertEqual(person.others.map(\.name), ["remove"])
+        XCTAssertTrue(person.others[0].destructive)
+        XCTAssertEqual(person.others[0].question, "Remove lina?")
+        XCTAssertNil(rows[1].share, "a budget that can't be shared says why instead")
+        XCTAssertEqual(rows[1].note, "Kept only on this device.")
+    }
+
+    func testOnlyAReplyThatCarriesAnInvitationIsShownAsOne() {
+        XCTAssertNil(SharingInvitation(["grant": "g"]))
+        let made = SharingInvitation(["invitation": "secret", "person": "lina@example.test", "message": "Join me", "notice": "Send it privately."])
+        XCTAssertEqual(made?.person, "lina@example.test")
+        XCTAssertEqual(made?.message, "Join me")
+        XCTAssertNil(made?.qr)
+    }
+
+    /// Only the open budget's own access decides, found by the file it's open from: its library id
+    /// is another name for it.
+    func testABudgetSharedForViewingIsKnownWhileItIsOpen() throws {
+        let library = try JSON.parse(#"{"entries":[{"id":"e1","path":"/b/1"},{"id":"e2","path":"/b/2","access":{"role":"viewer","canWrite":false}},{"id":"e3","path":"/b/3","access":{"role":"editor","canWrite":true}}]}"#)
+        let shared = SharedEntry.all(library)
+        XCTAssertEqual(shared.map(\.id), ["e2", "e3"])
+        XCTAssertEqual(shared.open("/b/2")?.canWrite, false)
+        XCTAssertEqual(shared.open("/b/3")?.canWrite, true)
+        XCTAssertNil(shared.open("/b/1"), "another one shared for viewing leaves this one alone")
+        XCTAssertNil(shared.open("e2"))
+        XCTAssertNil(shared.open(nil))
+    }
+
+    /// An invitation is answered; a code from another device unlocks. Neither is taken for the other.
+    func testAnInvitationIsToldFromASyncCode() {
+        XCTAssertTrue(SyncKey.isInvitation(" urbudget://join/1/abc "))
+        XCTAssertTrue(SyncKey.isInvitation("URBUDGET://JOIN/1/abc"))
+        XCTAssertFalse(SyncKey.isInvitation("urbudget://ask/1/abc"))
+        XCTAssertFalse(SyncKey.isInvitation("urbudget://open/budget"))
+        XCTAssertFalse(SyncKey.isRequest("urbudget://join/1/abc"))
+    }
+
     @MainActor func testAutomaticSyncRespectsBatchingAndShowsQueuedRetriesWithoutAReview() async throws {
         let store = BudgetStore()
         let coordinator = SyncCoordinator()

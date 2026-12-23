@@ -8,7 +8,7 @@ import { getPref } from "./prefs";
 import { id, today, type Budget, type Transaction } from "./types";
 import type { ReimbursementDetails, ReimbursementPreview, ReimburseRequest } from "./reimbursements";
 import { codeOf } from "./engineCall";
-import { formatCount, t } from "./i18n";
+import { formatCount, t, tc } from "./i18n";
 import { PrivateAmountInput } from "./ui/privacy";
 
 /**
@@ -206,7 +206,7 @@ export function ReimburseForm({
         <div className="reimburse-expense">
           <small>
             {formatDate(expense.date)} · {accountName.get(expense.accountId) ?? ""} ·{" "}
-            <span>{categories.length > 1 ? t("Split") : categories[0]}</span>
+            <span>{categories.length > 1 ? tc("category", "Split") : categories[0]}</span>
           </small>
           <span>
             <strong>{expense.payee || t("No payee")}</strong>
@@ -367,8 +367,8 @@ export function ReimburseForm({
                   </div>
                   {/* Who paid it back is a payee, picked or added as on the transaction form. */}
                   <div className="field">
-                    <span>{t("From")}</span>
-                    <PayeeInput budget={budget} value={from} onChange={setFrom} label={t("From")} placeholder={t("Who paid you back")} />
+                    <span>{tc("source", "From")}</span>
+                    <PayeeInput budget={budget} value={from} onChange={setFrom} label={tc("source", "From")} placeholder={t("Who paid you back")} />
                   </div>
                   <label>
                     {t("Memo")}

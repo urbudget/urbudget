@@ -12,8 +12,8 @@ deletion and recovery of already stored content remain available without it.
 At release apply migrations [0022](migrations/0022_sync_actions.sql),
 [0023](migrations/0023_sync_edit_receipts.sql), [0024](migrations/0024_sync_effects.sql),
 [0025](migrations/0025_legacy_conversion.sql), [0026](migrations/0026_budget_identity.sql),
-[0027](migrations/0027_shared_resources.sql), [0028](migrations/0028_invitation_recipient.sql)
-and [0029](migrations/0029_invitation_lookup.sql)
+[0027](migrations/0027_shared_resources.sql), [0028](migrations/0028_invitation_recipient.sql),
+[0029](migrations/0029_invitation_lookup.sql) and [0030](migrations/0030_updated_devices.sql)
 in order before deploying this Worker. Apply only migrations that are outstanding.
 Migration 0026 assigns one resource ID to every existing head, including retained
 trash. Its insert trigger covers older Workers and legacy imports during rollout.
@@ -24,12 +24,22 @@ to the intended email. Active grants survive. A database with an earlier experim
 of 0027 requires its own migration assessment before reuse. Verify on an isolated copy first.
 Migration 0029 indexes the exact recipient and expiry lookup. Addressed invitations survive.
 No legacy budget content needs to be decrypted for these schema changes.
-`SYNC_EFFECTS_ENABLED="1"` is safe to deploy before any app that reads format 10 is out:
-each budget moves on its own. Released apps go on syncing a budget among themselves until
-an updated device saves to it. That save converts the budget, and from then on a released
-app is refused there: it keeps its own edits, says to update, and sends them after it does.
-Release the stores together, so no device is told to update before it can. The live
-notification switch is independent.
+`SYNC_EFFECTS_ENABLED` decides which budgets move to format 10, which released apps can't open.
+A budget moves when an updated app first saves to it, and never moves back.
+
+| Value | What moves |
+| --- | --- |
+| `updated` | The budgets of an account whose devices in use all have an updated app. This is how the release goes out: before any app that reads format 10, and with the stores in any order. |
+| `1` | Any budget. A released app is then refused there: it keeps its own edits, says to update, and sends them after it does. |
+| `0` | Nothing more. What has moved goes on syncing. |
+
+A device is in use when it was seen in the last 14 days, and updated when it sends
+`X-Sync-Resources: 1` (`updated` in `sync_installations_v2`, migration 0030). An app installed
+again on the same device replaces the identity it had. While an account
+waits, its released apps go on syncing among themselves, and an updated app receives their
+changes, keeps its own and says it waits for the other devices. Once one budget has moved the
+account never waits again, so an old app that turns up later is told to update. Nobody has to
+turn a switch. The live notification switch is independent.
 
 ### Local sharing and upgrades
 
@@ -130,7 +140,7 @@ drop tombstones/receipts, reopen legacy writes, or rewind D1 independently of R2
 ## What each encrypted update contains
 
 The shared [publication policy](../crates/urbudget-services/src/cloud/v2/publish.rs)
-writes only format 10. Enrollment needs `SYNC_EFFECTS_ENABLED="1"` and server
+writes only format 10. Enrollment needs `SYNC_EFFECTS_ENABLED` to allow the account and server
 support for edit proofs and receipts. It is independent of `SYNC_ACTIONS_ENABLED`.
 While enrollment is off, new and unconverted budgets keep pending edits locally.
 Existing effects streams continue without downgrade. A small delta can skip

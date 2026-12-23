@@ -38,9 +38,12 @@ fn summary(b: &Budget, month: &str) -> Summary {
 fn row<'a>(s: &'a Summary, id: &str) -> &'a CategorySummary {
     s.categories.iter().find(|c| c.id == id).unwrap()
 }
+/// The whole report but its rows by subcategory, the one part labels are for.
 fn report(b: &Budget) -> Value {
     let filter = reports::Filter { from: "2026-10".into(), to: "2026-11".into(), account_ids: vec![], category_ids: vec![] };
-    serde_json::to_value(reports::calculate(b, &filter).unwrap()).unwrap()
+    let mut report = reports::calculate(b, &filter).unwrap();
+    report.figures.subcategories.clear();
+    serde_json::to_value(report).unwrap()
 }
 fn act(b: Budget, action: Value) -> Result<Budget, String> {
     workflows::apply(b, &action)

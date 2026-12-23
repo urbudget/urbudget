@@ -122,7 +122,7 @@ internal fun CardPaymentSheet(cardId: String, budget: JSONObject, summary: JSONO
             if (quote != null && sources.isEmpty()) Notice(stringResource(R.string.card_payment_no_source), tone = "attention", icon = Icons.Outlined.CreditCard,
                 action = if (addAccount != null) stringResource(R.string.account_add) else null, onAction = addAccount?.let { add -> { close(); add() } })
             ListCard {
-                ListRow(stringResource(R.string.date_from), subtitle = sources.firstOrNull { it.text("id") == from }?.text("name") ?: stringResource(R.string.account_choose),
+                ListRow(stringResource(R.string.reimburse_from), subtitle = sources.firstOrNull { it.text("id") == from }?.text("name") ?: stringResource(R.string.account_choose),
                     onClick = { if (sources.isNotEmpty()) { picking = true; keypad = false } }, divider = true)
                 ListRow(stringResource(R.string.common_date), subtitle = Money.date(date), onClick = { dating = true; keypad = false })
             }

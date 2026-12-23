@@ -348,6 +348,8 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
         )?),
         // A parent's spending by subcategory and its CSV (spending/breakdown.rs).
         "subcategoryBreakdown" => encode(crate::spending::breakdown(budget, &crate::spending::Request::read(p)?)?),
+        // Every category's spending by subcategory in a budget month, beside its Activity.
+        "subcategoryActivity" => encode(crate::spending::activity(budget, &required::<String>(p, "month")?)?),
         "subcategoryCsv" => encode(crate::spending::csv(budget, &crate::spending::Request::read(p)?)?),
         // A category's moves in a month and the "Earlier changes" line (search/moves.rs).
         "categoryMoves" => encode(crate::search::moves::category_moves_read(budget, &required::<String>(p, "categoryId")?, &required::<String>(p, "month")?)?),
@@ -712,7 +714,7 @@ impl Step {
                 Writer::Workflow => match p["action"]["type"].as_str() {
                     Some(
                         "assignAmount" | "moveMoney" | "autoAssign" | "setTarget" | "removeTarget"
-                        | "setTargetChange" | "removeTargetChange",
+                        | "setTargetChange" | "removeTargetChange" | "snoozeTarget",
                     ) => Some(vec![]),
                     Some("bulk") if p["action"]["operation"] == "status" => {
                         Some(required(&p["action"], "ids")?)
@@ -888,7 +890,7 @@ impl CommandWrites {
                     .categories
                     .iter()
                     .find(|c| c.id == cat)
-                    .ok_or("Unknown category")?;
+                    .ok_or_else(|| t!("Unknown category"))?;
                 keys.push(if choice == "organizeCategory" {
                     "group"
                 } else {
@@ -914,7 +916,7 @@ impl CommandWrites {
                         .categories
                         .iter()
                         .find(|c| c.id == cat)
-                        .ok_or("Unknown category")?;
+                        .ok_or_else(|| t!("Unknown category"))?;
                     (
                         FieldOwner::Category(cat.into()),
                         crate::target_changes::KEY,

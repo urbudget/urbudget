@@ -131,8 +131,18 @@ mod tests {
         let mut window=Store::open(&path).unwrap();
         let (mut local,before)=window.saved().unwrap();
         local.name="stale".into();
+        // An editor open while they were one: its draft goes when it closes, and no other is kept.
+        let draft=EditorCheckpoint{editor_id:"open".into(),epoch:"1".into(),process_owner:process_owner(),target:json!({}),baseline:json!({}),draft:json!({"amount":"5"})};
+        window.keep_open_editor(&draft).unwrap();
+        assert_eq!(window.editor_checkpoints().unwrap().len(),1);
         sync.set_resource_access("guest","grant",2,"viewer").unwrap();
+        window.clear_editor_checkpoint("open","1").unwrap();
+        window.keep_open_editor(&draft).unwrap();
+        assert!(window.editor_checkpoints().unwrap().is_empty());
+        assert!(window.checkpoint_editor(&draft).is_err());
         assert!(window.save(&local,&before.token).is_err());
+        // Each sync pass opens the file for itself.
+        let mut sync=Store::open(&path).unwrap();
         let token=sync.status().unwrap().token;
         binding.remote_version="2".into();
         binding.base.name="Accepted server edit".into();
@@ -1873,7 +1883,7 @@ impl Store {
     pub(crate) fn check_resource(&self, author: bool) -> Result<()> {
         check_access(&self.connection, self.folder())?;
         if author && matches!(self.resource_access()?, Some((_, role)) if !matches!(role.as_str(), "editor" | "owner")) {
-            return Err("ACCESS_CHANGED: This budget is no longer editable.".into());
+            return Err(format!("ACCESS_CHANGED: {}", crate::t!("You can view this budget, but not change it. Its owner can make you an editor.")));
         }
         Ok(())
     }
@@ -2197,6 +2207,15 @@ impl Store {
             .map_err(|e| e.to_string())?;
         Ok(())
     }
+    /// What's typed in an open editor, kept in case it's cut short. Not in a budget this account
+    /// may only read: nothing typed into one can be saved, and the save says so itself.
+    pub fn keep_open_editor(&self, checkpoint: &EditorCheckpoint) -> Result<()> {
+        self.check_resource(false)?;
+        if matches!(self.resource_access()?, Some((_, role)) if role == "viewer") {
+            return Ok(());
+        }
+        self.checkpoint_editor(checkpoint)
+    }
     pub fn checkpoint_editor(&self, checkpoint: &EditorCheckpoint) -> Result<()> {
         self.check_resource(true)?;
         if checkpoint.editor_id.is_empty() || checkpoint.epoch.is_empty() {
@@ -2230,8 +2249,9 @@ impl Store {
             .filter(|checkpoint| checkpoint.process_owner == owner)
             .collect())
     }
+    /// Someone who has just become a viewer closes the editor they had open too.
     pub fn clear_editor_checkpoint(&self, editor_id: &str, epoch: &str) -> Result<()> {
-        self.check_resource(true)?;
+        self.check_resource(false)?;
         let removed = self.connection
             .execute(
                 "DELETE FROM editor_checkpoints WHERE editor_id=?1 AND epoch=?2",

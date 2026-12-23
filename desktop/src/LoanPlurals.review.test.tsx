@@ -61,7 +61,7 @@ it("combining a payment with one cost line says 'Its 1 cost line', not 'Its 1 co
   api.engineRead.mockResolvedValue(setup);
   provide(<LoanReshape budget={budget} transactionId="pay" loanAccountId="loan" close={vi.fn()} />);
   const dialog = screen.getByRole("dialog", { name: "Review payment lines" });
-  await waitFor(() => expect(dialog.textContent).toContain("become one charge on the loan"));
+  await waitFor(() => expect(dialog.textContent).toContain("becomes one charge on the loan"));
   expect(dialog.textContent).not.toContain("1 cost lines");
 });
 

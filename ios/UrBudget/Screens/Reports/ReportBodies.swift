@@ -235,7 +235,7 @@ private struct ReportCategoryBody: View {
         ReportTilesSection(tiles: model.tiles)
         Section {
             // The groups, or every category on the one ring; a group opened from here shows its own.
-            if model.group == nil {
+            if model.group == nil && model.category == nil {
                 Picker("Spending by", selection: $byCategory) {
                     Text("Group").tag(false)
                     Text("Category").tag(true)
@@ -253,16 +253,22 @@ private struct ReportCategoryBody: View {
                                 pick = nil
                                 if let value = link(key) { actions.navigate(value) }
                             },
-                            openLabel: model.group != nil || model.flat ? String(localized: "See transactions") : String(localized: "See categories"))
+                            openLabel: openLabel(picked))
                 .padding(.vertical, 8)
                 ReportFold(rows: model.rows) { row in
                     ReportLinkRow(value: link(row.key)) {
                         ReportBarRowView(row: row, picked: picked.map { $0 == row.key || ($0 == "__other" && others.contains(row.key)) })
                     }
                 }
+                // Every transaction of the category that's open, whatever its subcategory.
+                if let category = model.category {
+                    NavigationLink(value: actions.drill(ReportDrillTarget(title: model.centerLabel, dimension: "category", key: category))) {
+                        Label("See transactions", systemImage: "list.bullet.rectangle")
+                    }
+                }
             }
         } header: {
-            ReportSectionHeader(title: model.group.map(ReportMath.groupLabel) ?? (model.flat ? String(localized: "Spending by category") : String(localized: "Spending by group")))
+            ReportSectionHeader(title: title)
         } footer: {
             Text(model.help).hiddenWhileUnseen()
         }
@@ -279,14 +285,53 @@ private struct ReportCategoryBody: View {
                 if !changes.rows.isEmpty { ReportLegendView(items: changes.legend).padding(.top, 2).hiddenWhileUnseen() }
             }
         }
+        if let months = model.months { ReportSubcategoryMonthsSection(model: months, actions: actions) }
     }
 
-    /// A group opens its categories; a category opens its transactions.
+    private var title: String {
+        if model.category != nil { return String(localized: "Spending by subcategory") }
+        return model.group.map(ReportMath.groupLabel) ?? (model.flat ? String(localized: "Spending by category") : String(localized: "Spending by group"))
+    }
+
+    /// What the picked slice opens.
+    private func openLabel(_ picked: String?) -> String {
+        guard model.group != nil || model.flat || model.category != nil else { return String(localized: "See categories") }
+        return picked.map(model.deeper.contains) == true ? String(localized: "See subcategories") : String(localized: "See transactions")
+    }
+
+    /// A group opens its categories; a category opens its subcategories when some of its spending
+    /// is under one, else its transactions; a subcategory opens its transactions.
     private func link(_ key: String) -> ReportNav? {
         guard key != "__other" else { return nil }
+        if let category = model.category {
+            return actions.drill(ReportDrillTarget(title: model.centerLabel, dimension: "category", key: category, subcategory: SubcategoryChoice(key: key)))
+        }
         guard model.group != nil || model.flat else { return .report("categories", group: key) }
+        if model.deeper.contains(key) { return .report("categories", group: model.group, category: key) }
         let label = model.rows.first { $0.key == key }?.label ?? key
         return actions.drill(ReportDrillTarget(title: label, dimension: "category", key: key))
+    }
+}
+
+/// An open category month by month, stacked by subcategory; a month picked lists what it was spent on.
+private struct ReportSubcategoryMonthsSection: View {
+    var model: ReportSubcategoryMonths
+    var actions: ReportActions
+    @State private var pin: String?
+
+    var body: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 10) {
+                ReportColumnChart(model: model.chart, legend: model.legend, pin: $pin)
+                PointStepper(keys: model.chart.keys, titles: model.chart.titles, pin: $pin)
+            }
+            .padding(.vertical, 6)
+            if let pin, let rows = model.picked[pin], !rows.isEmpty {
+                ReportFigureList(rows: rows, link: { $0.drill.map(actions.drill) })
+            }
+        } header: {
+            ReportSectionHeader(title: String(localized: "Spending by month"))
+        }
     }
 }
 
@@ -418,6 +463,7 @@ private struct ReportOverTimeBody: View {
     @Binding var byGroup: Bool
 
     @State private var pin: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ReportTilesSection(tiles: model.tiles)
@@ -427,15 +473,35 @@ private struct ReportOverTimeBody: View {
                 Text("Total").tag(false)
             }
             .pickerStyle(.segmented)
-            VStack(alignment: .leading, spacing: 10) {
-                ReportColumnChart(model: model.chart, legend: model.legend, pin: $pin)
-                PointStepper(keys: model.chart.keys, titles: model.chart.titles, pin: $pin)
+            if model.chart.empty {
+                ContentUnavailableView("No spending", systemImage: "chart.bar", description: Text("No spending in these months."))
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    ReportColumnChart(model: model.chart, legend: model.legend, pin: $pin)
+                    PointStepper(keys: model.chart.keys, titles: model.chart.titles, pin: $pin)
+                }
+                .padding(.vertical, 6)
             }
-            .padding(.vertical, 6)
         } header: {
             ReportSectionHeader(title: String(localized: "Spending by month"))
         }
-        // The pinned month's categories, largest first, each opening its transactions that month (as on the desktop).
+        // Each month as a bar in the chart's colours. A tap picks it on the chart and writes its groups out.
+        if !model.chart.empty {
+            Section {
+                ReportFold(rows: model.rows.filter { !ReportMath.staysInView($0.style) }) { row in
+                    ReportPinRow(on: pin == row.key) {
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { pin = pin == row.key ? nil : row.key }
+                    } label: {
+                        ReportFigureRowView(row: row, split: model.splits[row.key], open: pin == row.key)
+                    }
+                }
+                ForEach(model.rows.filter { ReportMath.staysInView($0.style) }) { ReportFigureRowView(row: $0, split: model.splits[$0.key], open: true) }
+            } header: {
+                ReportSectionHeader(title: String(localized: "Month by month"))
+            }
+        }
+        // The pinned month's categories, largest first, each opening its transactions that month (as
+        // on the desktop): after the months, so the one tapped stays where it is.
         if let pin, let picked = model.monthCategories[pin], !picked.isEmpty {
             Section {
                 ReportFigureList(rows: picked, link: { $0.drill.map(actions.drill) })
@@ -444,11 +510,20 @@ private struct ReportOverTimeBody: View {
                                     aside: model.chart.keys.firstIndex(of: pin).flatMap { model.chart.titles.indices.contains($0) ? model.chart.titles[$0] : nil } ?? ReportMath.monthName(pin))
             }
         }
-        Section {
-            ReportFigureList(rows: model.rows)
-        } header: {
-            ReportSectionHeader(title: String(localized: "Month by month"))
-        }
+    }
+}
+
+/// A row that picks its month on the chart above it, tinted across while it's the one picked.
+private struct ReportPinRow<Label: View>: View {
+    var on: Bool
+    var tap: () -> Void
+    @ViewBuilder var label: () -> Label
+
+    var body: some View {
+        Button(action: tap) { label().contentShape(Rectangle()) }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(on ? .isSelected : [])
+            .listRowBackground(Color.cardBackground.overlay(Color.urAccent.opacity(on ? 0.12 : 0)))
     }
 }
 
@@ -1264,13 +1339,11 @@ private struct ReportAgeBody: View {
         Section {
             ReportFold(rows: model.rows) { row in
                 let on = pin == row.key
-                Button {
+                ReportPinRow(on: on) {
                     withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { pin = on ? nil : row.key }
                 } label: {
-                    ReportFigureRowView(row: row).background(on ? Color.urAccent.opacity(0.12) : .clear)
+                    ReportFigureRowView(row: row)
                 }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(on ? .isSelected : [])
             }
         } header: {
             ReportSectionHeader(title: String(localized: "By month"))
@@ -1584,16 +1657,18 @@ struct ReportForecastBody: View {
             }
             .pickerStyle(.segmented)
             if let model {
-                PointStepper(keys: model.chart.keys, titles: model.chart.titles, pin: $pin, days: true)
                 Group {
-                    ZStack(alignment: .topLeading) {
-                        // Another length is another chart, faded over this one: its lines don't
-                        // stretch from one set of days to the other.
-                        ReportLinesChart(model: model.chart, legend: model.legend, height: 260, pin: $pin)
-                            .id(figuresFor)
-                            .transition(.opacity)
+                    VStack(alignment: .leading, spacing: 10) {
+                        ZStack(alignment: .topLeading) {
+                            // Another length is another chart, faded over this one: its lines don't
+                            // stretch from one set of days to the other.
+                            ReportLinesChart(model: model.chart, legend: model.legend, height: 260, pin: $pin)
+                                .id(figuresFor)
+                                .transition(.opacity)
+                        }
+                        .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: figuresFor)
+                        PointStepper(keys: model.chart.keys, titles: model.chart.titles, pin: $pin, days: true)
                     }
-                    .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: figuresFor)
                     .padding(.vertical, 6)
                     Button(action: editEveryday) {
                         HStack {

@@ -115,16 +115,18 @@ final class SubcategoriesTests: XCTestCase {
         XCTAssertTrue(ReportMath.drillRequest(drill, choice: .all)["subcategory"].isNull)
         // The rows as the engine answers them: plain last, archived marked, a shared name numbered.
         let answer = try JSON.parse(#"""
-        {"rows":[{"subcategoryId":"sc-groceries","name":"Groceries","amount":4000,"transactionCount":2,"lineCount":2},
+        {"total":4500,"rows":[{"subcategoryId":"sc-groceries","name":"Groceries","amount":4000,"transactionCount":2,"lineCount":2},
           {"subcategoryId":"sc-old","name":"Old label","archived":true,"amount":0,"transactionCount":1,"lineCount":2},
           {"subcategoryId":"sc-coffee","name":"Coffee","ordinal":2,"amount":-500,"transactionCount":1,"lineCount":1},
           {"subcategoryId":null,"amount":1000,"transactionCount":1,"lineCount":1}]}
         """#)
-        let rows = ReportMath.subcategoryRows(answer, ctx)
+        let read = ReportMath.subcategoryRows(answer, ctx)
+        XCTAssertEqual(read.total, ctx.money(4_500))
+        let rows = read.rows
         XCTAssertEqual(rows.map(\.subcategoryId), ["sc-groceries", "sc-old", "sc-coffee", nil])
         XCTAssertEqual(rows.map(\.name), ["Groceries", "Old label", "Coffee (2)", String(localized: "No subcategory")])
         XCTAssertEqual(rows.map(\.archived), [false, true, false, false])
-        XCTAssertEqual(rows.map(\.negative), [false, false, true, false])
+        XCTAssertEqual(rows.map(\.amount), [4_000, 0, -500, 1_000].map { ctx.money($0) })
         XCTAssertEqual(rows.map(\.choice), [.child("sc-groceries"), .child("sc-old"), .child("sc-coffee"), .plain])
         // The request is the report's own scope; a choice adds its selector.
         let request = ReportMath.subcategoryRequest(from: "2026-10", to: "2026-10", accounts: ["card"], categories: [], parent: "food", choice: .child("sc-coffee"))
@@ -201,8 +203,8 @@ final class SubcategoryBudgetRowsTests: XCTestCase {
 
     /// The budget's read for a category's month, as `BudgetView` makes it: the engine's, with the category's Activity in it.
     private func breakdown(_ budget: JSON, _ parent: String = "food") throws -> ActivitySpending {
-        let json = try NativeCore.engine("subcategoryBreakdown", budget: budget, params: ReportMath.activitySpendingRequest(parent: parent, month: month))
-        return ReportMath.activitySpending(json)
+        let json = try NativeCore.engine("subcategoryActivity", budget: budget, params: ["month": .string(month)])
+        return try XCTUnwrap(ReportMath.activitySpending(json)[parent])
     }
 
     private func read(_ budget: JSON, _ parent: String = "food") throws -> SubcategoryRead { .done(try breakdown(budget, parent)) }
@@ -257,8 +259,8 @@ final class SubcategoryBudgetRowsTests: XCTestCase {
             return s
         })
         let index = SubcategoryIndex(budget: quiet)
-        // Its chevron waits on the read, so it's read even while closed.
-        XCTAssertTrue(SubcategoryRows.wanted(index, closed: ["dining"]).contains("dining"))
+        // Its chevron waits on the read.
+        XCTAssertTrue(SubcategoryRows.wanted(index, skip: { $0 != "dining" }))
         XCTAssertNil(SubcategoryRows.fold(index, categoryId: "dining", closed: [], read: try read(quiet, "dining")))
         // No subcategory alone never shows: a row above it must.
         XCTAssertEqual(SubcategoryRows.lines(index, categoryId: "dining", parentName: "Dining Out", read: try read(quiet, "dining")), [])
@@ -282,7 +284,7 @@ final class SubcategoryBudgetRowsTests: XCTestCase {
         // A read that failed: the chevron stays, with no rows under it.
         XCTAssertEqual(SubcategoryRows.lines(index, categoryId: "food", parentName: "Food & Drinks", read: .failed), [])
         XCTAssertEqual(SubcategoryRows.fold(index, categoryId: "food", closed: [], read: .failed), SubcategoryFold(open: true, count: 2))
-        let shown = SubcategoryShown(index: index, closed: [], spending: SubcategorySpending(failed: ["food"]), currency: "USD", month: month)
+        let shown = SubcategoryShown(index: index, closed: [], spending: SubcategorySpending(byCategory: [:]), currency: "USD", month: month)
         XCTAssertEqual(shown.items([row("food")]).map(\.id), ["food"])
     }
 
@@ -344,9 +346,9 @@ final class SubcategoryBudgetRowsTests: XCTestCase {
         XCTAssertFalse(closed.contains { if case .sub(let line, _, _) = $0 { line.categoryId == "food" } else { false } })
         XCTAssertTrue(closed.contains { if case .category(let row, let fold) = $0 { row.id == "food" && fold == SubcategoryFold(open: false, count: 2) } else { false } })
         // Hidden categories aren't read while Hidden doesn't show; the payment category never is.
-        XCTAssertEqual(SubcategoryRows.wanted(index, closed: []), ["food", "dining"])
-        XCTAssertEqual(SubcategoryRows.wanted(index, closed: [], skip: { $0 == "food" }), ["dining"])
-        XCTAssertEqual(SubcategoryRows.wanted(index, closed: ["food"]), ["dining"])
+        XCTAssertTrue(SubcategoryRows.wanted(index))
+        XCTAssertTrue(SubcategoryRows.wanted(index, skip: { $0 == "food" }))
+        XCTAssertFalse(SubcategoryRows.wanted(index, skip: { $0 == "food" || $0 == "dining" }))
     }
 
     func testAFoldedGroupsCategoriesAreNotReadUntilItsUnfolded() throws {
@@ -358,15 +360,16 @@ final class SubcategoryBudgetRowsTests: XCTestCase {
         })
         let index = SubcategoryIndex(budget: budget)
         let categories = budget.rows("categories")
-        func wanted(showHidden: Bool = false, folded: Set<String>) -> [String] {
-            let unseen = SubcategoryRows.unseen(categories, showHidden: showHidden, folded: folded)
-            return SubcategoryRows.wanted(index, closed: [], skip: unseen.contains)
+        func wanted(folded: Set<String>) -> Bool {
+            let unseen = SubcategoryRows.unseen(categories, showHidden: false, folded: folded)
+            return SubcategoryRows.wanted(index, skip: unseen.contains)
         }
-        XCTAssertEqual(wanted(folded: []), ["food", "dining"])
-        XCTAssertEqual(wanted(folded: ["Fun"]), ["food"], "Dining's group is folded: its rows can't be seen")
-        XCTAssertEqual(wanted(folded: ["Everyday", "Fun"]), [])
+        XCTAssertEqual(SubcategoryRows.unseen(categories, showHidden: false, folded: ["Fun"]), ["dining"], "Dining's group is folded: its rows can't be seen")
+        XCTAssertTrue(wanted(folded: []))
+        XCTAssertTrue(wanted(folded: ["Fun"]))
+        XCTAssertFalse(wanted(folded: ["Everyday", "Fun"]))
         // Unfolded, it's read again.
-        XCTAssertEqual(wanted(folded: ["Everyday"]), ["dining"])
+        XCTAssertTrue(wanted(folded: ["Everyday"]))
 
         // A hidden category is in the hidden categories' group: read only while it shows, unfolded.
         budget["categories"] = .array(budget["categories"].array.map { c in
@@ -389,7 +392,7 @@ final class SubcategoryBudgetRowsTests: XCTestCase {
         let index = SubcategoryIndex(budget: budget)
         XCTAssertFalse(SubcategoryRows.reads(index, "card-payment"))
         XCTAssertNil(SubcategoryRows.fold(index, categoryId: "card-payment", closed: [], read: .pending))
-        XCTAssertFalse(SubcategoryRows.wanted(index, closed: []).contains("card-payment"))
+        XCTAssertFalse(SubcategoryRows.wanted(index, skip: { $0 != "card-payment" }))
         XCTAssertFalse(index.canHaveChildren("card-payment"))
 
         let food = row("food")
@@ -446,33 +449,18 @@ final class SubcategoryBudgetRowsTests: XCTestCase {
         XCTAssertNotEqual(SubcategoryFolds.key("budget-a"), "folds.budget-a")
     }
 
-    func testOneReadPerCategoryMonthAndRevision() async throws {
-        let reads = SubcategorySpendingReads()
-        var asked: [String] = []
-        let answer = ActivitySpending(total: 100, rows: [], excluded: 0, own: 100)
-        func read(_ id: String) async throws -> ActivitySpending {
-            asked.append(id)
-            if id == "broken" { throw AppError("No") }
-            return answer
+    func testOneReadOfTheMonthAnswersForEveryCategory() throws {
+        let budget = try budget([entry("dine", -2_000, category: "dining")])
+        let json = try NativeCore.engine("subcategoryActivity", budget: budget, params: ["month": .string(month)])
+        let read = SubcategorySpending(byCategory: ReportMath.activitySpending(json))
+        for id in ["food", "dining"] {
+            guard case .done(let spending) = read.read(id) else { return XCTFail(id) }
+            XCTAssertEqual(-(spending.total) + spending.excluded, try activityOf(budget, id))
         }
-        let first = SubcategoryReadStamp(owner: "a", month: month, version: DayVersion(1))
-        var got = try await reads.spending(["food", "dining"], stamp: first, read: read)
-        XCTAssertEqual(asked, ["food", "dining"])
-        XCTAssertEqual(got.byCategory.count, 2)
-        // Another category opened: only it is read.
-        got = try await reads.spending(["food", "dining", "broken", "home"], stamp: first, read: read)
-        XCTAssertEqual(asked, ["food", "dining", "broken", "home"])
-        XCTAssertEqual(got.read("broken"), .failed, "A failed read shows no rows")
-        XCTAssertEqual(got.read("home"), .done(answer))
-        XCTAssertEqual(got.read("elsewhere"), .pending)
-        XCTAssertEqual(got.byCategory.count, 3)
-        got = try await reads.spending(["food", "broken"], stamp: first, read: read)
-        XCTAssertEqual(asked.count, 4, "Reused until the revision changes; a failure isn't retried meanwhile")
-        XCTAssertEqual(got.read("broken"), .failed)
-        // A new revision reads again.
-        _ = try await reads.spending(["food"], stamp: SubcategoryReadStamp(owner: "a", month: month, version: DayVersion(2)), read: read)
-        XCTAssertEqual(asked.last, "food")
-        XCTAssertEqual(asked.count, 5)
+        // Not read yet, the rows wait; a read that failed, or one with nothing for a category, shows none.
+        XCTAssertEqual(SubcategorySpending().read("food"), .pending)
+        XCTAssertEqual(SubcategorySpending(byCategory: [:]).read("food"), .failed)
+        XCTAssertEqual(read.read("elsewhere"), .failed)
     }
 
     func testRowIdsAreToldApartFromCategoriesAndReadBack() {
@@ -507,13 +495,13 @@ final class SubcategoryBudgetRowsTests: XCTestCase {
         // It opens on it, even where the device had it closed before.
         let opened: Set<String> = SubcategoryFolds.toggled([groceries], groceries)
         XCTAssertEqual(SubcategoryRows.fold(store.subcategories, categoryId: groceries, closed: opened, read: .pending), SubcategoryFold(open: true, count: 1))
-        XCTAssertTrue(SubcategoryRows.wanted(store.subcategories, closed: opened).contains(groceries))
+        XCTAssertTrue(SubcategoryRows.wanted(store.subcategories, skip: { $0 != groceries }))
 
         // The month's read through the store gives its row, at zero, and Add.
-        let json = try await store.query("subcategoryBreakdown", ReportMath.activitySpendingRequest(parent: groceries, month: store.month))
+        let json = try await store.query("subcategoryActivity", ["month": .string(store.month)])
         let activity = store.summary?.rows("categories").first { $0.text("id") == groceries }?.long("activity") ?? 0
         let lines = SubcategoryRows.lines(store.subcategories, categoryId: groceries, parentName: "Groceries",
-                                          read: .done(ReportMath.activitySpending(json)))
+                                          read: .done(try XCTUnwrap(ReportMath.activitySpending(json)[groceries])))
         XCTAssertEqual(lines.first?.name, "Market")
         XCTAssertEqual(lines.first?.spent, 0)
         XCTAssertEqual(lines.compactMap(\.spent).reduce(0, +), -activity)

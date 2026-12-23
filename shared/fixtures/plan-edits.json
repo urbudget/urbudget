@@ -570,6 +570,192 @@
         ]
       },
       "target": 50000
+    },
+    {
+      "changes": [],
+      "edits": [
+        {
+          "categoryId": "food",
+          "from": "2027-02",
+          "on": true,
+          "through": "2027-03",
+          "type": "snooze"
+        }
+      ],
+      "goal": null,
+      "name": "two months snoozed",
+      "result": {
+        "changes": [],
+        "entries": [],
+        "snoozes": [
+          {
+            "from": "2027-02",
+            "pending": true,
+            "removed": false,
+            "through": "2027-03"
+          }
+        ]
+      },
+      "target": 50000
+    },
+    {
+      "changes": [],
+      "edits": [
+        {
+          "categoryId": "food",
+          "from": "2026-12",
+          "on": true,
+          "through": "2027-01",
+          "type": "snooze"
+        }
+      ],
+      "goal": {
+        "goal_cadence": 1,
+        "goal_cadence_frequency": 1,
+        "goal_creation_month": "2026-01-01",
+        "goal_needs_whole_amount": true,
+        "goal_target": 500000,
+        "goal_type": "NEED"
+      },
+      "name": "this month and the next, one kept in the goal",
+      "result": {
+        "changes": [],
+        "entries": [],
+        "snoozes": [
+          {
+            "from": "2026-12",
+            "pending": true,
+            "removed": false,
+            "through": "2027-01"
+          }
+        ]
+      },
+      "target": 50000
+    },
+    {
+      "changes": [],
+      "edits": [
+        {
+          "categoryId": "food",
+          "from": "2027-02",
+          "on": false,
+          "through": "2027-02",
+          "type": "snooze"
+        }
+      ],
+      "goal": {
+        "goal_cadence": 1,
+        "goal_cadence_frequency": 1,
+        "goal_creation_month": "2026-01-01",
+        "goal_needs_whole_amount": true,
+        "goal_target": 500000,
+        "goal_type": "NEED"
+      },
+      "name": "a saved snooze ended, another kept",
+      "result": {
+        "changes": [],
+        "entries": [],
+        "snoozes": [
+          {
+            "from": "2027-02",
+            "pending": true,
+            "removed": true,
+            "through": "2027-02"
+          },
+          {
+            "from": "2027-05",
+            "pending": false,
+            "removed": false,
+            "through": "2027-05"
+          }
+        ]
+      },
+      "snoozes": {
+        "2027-02": true,
+        "2027-05": true
+      },
+      "target": 50000
+    },
+    {
+      "changes": [],
+      "edits": [
+        {
+          "categoryId": "food",
+          "from": "2027-02",
+          "on": true,
+          "through": "2027-02",
+          "type": "snooze"
+        },
+        {
+          "categoryId": "food",
+          "from": "2027-02",
+          "on": false,
+          "through": "2027-02",
+          "type": "snooze"
+        }
+      ],
+      "goal": null,
+      "name": "snoozed and woken again",
+      "result": {
+        "changes": [],
+        "entries": []
+      },
+      "target": 50000
+    },
+    {
+      "changes": [],
+      "edits": [
+        {
+          "categoryId": "food",
+          "from": "2027-02",
+          "on": true,
+          "through": "2027-02",
+          "type": "snooze"
+        },
+        {
+          "amount": 60000,
+          "categoryId": "food",
+          "from": "2027-02",
+          "through": null,
+          "type": "target"
+        }
+      ],
+      "goal": {
+        "goal_cadence": 1,
+        "goal_cadence_frequency": 1,
+        "goal_creation_month": "2026-01-01",
+        "goal_needs_whole_amount": true,
+        "goal_target": 500000,
+        "goal_type": "NEED"
+      },
+      "name": "a new target from a snoozed month on",
+      "result": {
+        "changes": [
+          {
+            "from": "2027-02",
+            "target": 60000
+          }
+        ],
+        "entries": [
+          {
+            "amount": 60000,
+            "from": "2027-02",
+            "froms": [
+              "2027-02"
+            ],
+            "through": null
+          }
+        ],
+        "snoozes": [
+          {
+            "from": "2027-02",
+            "pending": true,
+            "removed": false,
+            "through": "2027-02"
+          }
+        ]
+      },
+      "target": 50000
     }
   ],
   "current": "2026-12"

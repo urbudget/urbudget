@@ -294,7 +294,7 @@ export function FirstRunWelcome({
       { id: "ynab", title: t("Bring it over from YNAB"), text: t("Paste a YNAB token and bring everything over in one click, checked against YNAB's own numbers."), run: fromYnab },
       { id: "file", title: t("Use YNAB's export file"), text: t("The file YNAB lets you download. It leaves out targets, notes and scheduled transactions.") },
       { id: "backup", title: t("Restore a backup file"), text: t("A .json backup that UrBudget made."), run: () => backup.current?.click() },
-      { id: "sync", title: t("Sign in and sync"), text: t("Open the budgets in your UrBudget account.") },
+      { id: "sync", title: t("Sign in and sync"), text: t("Open the budgets in your UrBudget account, or join one you're invited to.") },
     ];
     return (
       <div className="page welcome">

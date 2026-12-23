@@ -892,7 +892,7 @@ struct LoanPlanForm: View {
         if change["after"].array.isEmpty {
             first = String(localized: "\(category) stops setting money aside for this loan.")
         } else {
-            let loans = change.rows("members").map { $0.text("name") }.formatted(.list(type: .and))
+            let loans = AppLanguage.list(change.rows("members").map { $0.text("name") })
             first = String(localized: "\(category)'s target becomes the plan for: \(loans).")
         }
         if change.long("replacesTarget") > 0 {
@@ -909,7 +909,7 @@ struct LoanPlanForm: View {
         guard e.isObject else { return "—" }
         let month = Dates.monthLabel(String(e.text("payoffDate").prefix(7)))
         let count = e.long("paymentsLeft"), last = money(e.long("lastAmount"), currency), interest = money(e.long("remainingInterest"), currency)
-        let text = String(localized: "Paid off \(month): \(count) payments, the last \(last), with \(interest) of interest.")
+        let text = String(localized: "Paid off \(month): \(count) payments, the last \(last), with \(interest) of interest.", locale: .app)
         guard e.has("solvedMonthly") else { return text }
         return text + " " + String(localized: "That takes \(money(e.long("regularMonthly"), currency)) a month.")
     }
@@ -1086,7 +1086,7 @@ struct LoanCompareView: View {
                 }
             }
             if let c, !c.rows("excluded").isEmpty {
-                let names = c.rows("excluded").map { "\($0.text("name")) (\(excluded($0.text("reason"))))" }.formatted(.list(type: .and))
+                let names = AppLanguage.list(c.rows("excluded").map { "\($0.text("name")) (\(excluded($0.text("reason"))))" })
                 Section { Text("Not included: \(names).").font(.footnote).foregroundStyle(Color.secondary) }
             }
             if let error { FormErrorView(message: error) }
@@ -1289,7 +1289,7 @@ struct LoanReshapeSheet: View {
                         let lines = setup.rows("costLines")
                         let amount = money(setup.long("costTotal"), currency)
                         Section {
-                            Text(amounts: String(localized: "Its \(lines.count) cost lines (\(amount)) become one charge on the loan, kept as the statement's record; the payment becomes one transfer."))
+                            Text(amounts: String(localized: "Its \(lines.count) cost lines (\(amount)) become one charge on the loan, kept as the statement's record; the payment becomes one transfer.", locale: .app))
                                 .font(.subheadline)
                         }
                     }

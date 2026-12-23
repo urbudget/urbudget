@@ -13,7 +13,7 @@ vi.mock("../charts/Charts", () => ({
   DivergingList: () => null, Donut: () => null, HeatCalendar: () => null, Treemap: () => null,
 }));
 vi.mock("../reports/Spending", () => ({
-  ByCategory: ({ group }: { group?: string | null }) => <p>Open group: {group ?? "none"}</p>,
+  ByCategory: ({ opened }: { opened?: { group: string | null } }) => <p>Open group: {opened?.group ?? "none"}</p>,
   ByPayee: () => null, OverTime: () => null, SpendingCalendar: () => null,
 }));
 import { Reports } from "../Reports";
@@ -36,7 +36,7 @@ const budget = (): Budget => ({ schemaVersion: 2, name: "Test", currency: "USD",
     { id: "bill", accountId: "checking", date: "2026-12-17", amount: -4500, payee: "Electricity", memo: "", approved: true, status: "cleared", transferAccountId: null, transferStatus: null, splits: [{ categoryId: "power", amount: -4500 }] },
   ],
 });
-const figures = { folds: noFigures.folds, months: [], categories: { food: 2000, power: 4500 }, incomeSources: {}, income: 0, spending: 6500, ageOfMoney: null, ageOfMoneyByMonth: {} };
+const figures = { folds: noFigures.folds, subcategories: {}, months: [], categories: { food: 2000, power: 4500 }, incomeSources: {}, income: 0, spending: 6500, ageOfMoney: null, ageOfMoneyByMonth: {} };
 /** Groceries' December line, as the engine lists it (spending positive). */
 const groceries = [{ transactionId: "small", date: "2026-12-05", accountId: "checking", categoryId: "food", payee: "Maple Market", memo: "", amount: 2000, lineKey: "small:0" }];
 /** The engine's answers: a figure's lines (reportDrill), and the report's figures. */

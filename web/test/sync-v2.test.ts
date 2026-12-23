@@ -426,6 +426,70 @@ describe("sync v2 account controls and retention", () => {
       expect((await app.request("/api/v1/sync/budgets/budget_a",{method,headers:auth},env)).status).toBe(426);
     }
   });
+  it("moves an account's budgets once every device it uses has an updated app", async () => {
+    env.SYNC_EFFECTS_ENABLED = "updated";
+    const updated = { "X-Sync-Resources": "1" };
+    const as = async (device: string, extra: Record<string, string> = {}) => (await call("/bootstrap", { headers: { "X-Sync-Installation": device, ...extra } })).json();
+    const flag = (device: string) => env.DB.prepare("SELECT updated FROM sync_installations_v2 WHERE installation_id=?1").bind(device).first<number>("updated");
+    await setup();
+    await registered("device_b");
+    const a = await content("2");
+    expect((await perform("2", a.m, a.bytes)).receipt.outcome).toBe("accepted");
+    const move = async (sequence: string, version: string) => {
+      const next = await content(sequence, { kind: "update", incarnation: "incarnation_2", newIncarnation: undefined, expectedVersion: version, editIds: [`edit_${sequence}`], editProofs: ["Y".repeat(43)] });
+      next.m.payload!.context.writer = "effects-base-1";
+      return (await perform(sequence, next.m, next.bytes)).receipt;
+    };
+    // One device's app is updated: its first question says so. The other one still holds the budget back.
+    expect(await as(installationId, updated)).toMatchObject({ effects: false, waitsForUpdates: true, convertLegacy: false });
+    expect([await flag(installationId), await flag("device_b")]).toEqual([1, 0]);
+    expect((await move("3", "1")).code).toBe("activation_disabled");
+    // Released apps go on syncing meanwhile.
+    const old = await content("4", { kind: "update", incarnation: "incarnation_2", newIncarnation: undefined, expectedVersion: "1" });
+    expect((await perform("4", old.m, old.bytes)).receipt.outcome).toBe("accepted");
+    // The other device updates too: nothing else has to happen, and no switch is turned.
+    expect(await as("device_b", updated)).toMatchObject({ effects: true, waitsForUpdates: false, convertLegacy: true });
+    expect((await move("5", "2")).outcome).toBe("accepted");
+    // Once moved, stays moved: a device still on a released app that turns up later is told to update.
+    await registered("device_c");
+    expect(await as(installationId, updated)).toMatchObject({ effects: true, waitsForUpdates: false });
+    expect((await move("6", "3")).outcome).toBe("accepted");
+    const late = await content("7", { kind: "update", incarnation: "incarnation_2", newIncarnation: undefined, expectedVersion: "4" });
+    expect((await perform("7", late.m, late.bytes)).receipt.code).toBe("upgrade_required");
+  });
+  it("isn't held back by an old app on a device that is out of use, removed or cut off", async () => {
+    env.SYNC_EFFECTS_ENABLED = "updated";
+    const updated = { "X-Sync-Resources": "1", "X-Sync-Installation": installationId };
+    const waits = async () => (await (await call("/bootstrap", { headers: updated })).json()).waitsForUpdates;
+    await setup();
+    // An account on updated apps only, such as a new one, never waits.
+    expect(await waits()).toBe(false);
+    await registered("device_b");
+    const seen = (at: string | null, created = new Date().toISOString()) => env.DB.prepare("UPDATE sync_installations_v2 SET last_seen_at=?1,created_at=?2 WHERE installation_id='device_b'").bind(at, created).run();
+    const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString();
+    expect(await waits()).toBe(true);
+    await seen(daysAgo(13), daysAgo(90)); expect(await waits()).toBe(true);
+    await seen(daysAgo(15), daysAgo(90)); expect(await waits()).toBe(false);
+    await seen(null, daysAgo(1)); expect(await waits()).toBe(true);
+    // Opened again after a month, it counts again until it's updated.
+    await seen(daysAgo(30), daysAgo(90)); expect(await waits()).toBe(false);
+    expect((await call("/catalog/changes?after=0", { headers: { ...(await scope()), "X-Sync-Installation": "device_b" } })).status).toBe(200);
+    expect(await waits()).toBe(true);
+    await env.DB.prepare("UPDATE sync_installations_v2 SET cut_off=1 WHERE installation_id='device_b'").run();
+    expect(await waits()).toBe(false);
+    await env.DB.prepare("UPDATE sync_installations_v2 SET cut_off=0 WHERE installation_id='device_b'").run();
+    expect(await waits()).toBe(true);
+    // The app was installed again on the same device, which began anew after this was last seen.
+    await env.DB.prepare("UPDATE sync_installations_v2 SET device='Pixel' WHERE installation_id='device_b'").run();
+    await seen(daysAgo(2), daysAgo(90));
+    await post("/installations", { installationId: "device_again", device: "Pixel" }, "device_again");
+    await env.DB.prepare("UPDATE sync_installations_v2 SET updated=1 WHERE installation_id='device_again'").run();
+    expect(await waits()).toBe(false);
+    // Seen since, it's another device with the same name.
+    await seen(new Date(Date.now() + 1000).toISOString(), daysAgo(90)); expect(await waits()).toBe(true);
+    expect((await call("/installations/device_b", { method: "DELETE", headers: auth })).status).toBe(200);
+    expect(await waits()).toBe(false);
+  });
   it("conditionally converts seven active and two retained heads without restoring or extending trash", async () => {
     env.SYNC_EFFECTS_ENABLED = "1";
     env.SYNC_ACTIONS_ENABLED = "0";

@@ -1002,12 +1002,7 @@ async fn run_analysis(
         for part in reply.parts {
             match part {
                 llm::Part::Raw(value) => items.push(Item::Raw {
-                    provider: if input.provider == Provider::Anthropic {
-                        "anthropic"
-                    } else {
-                        "openai"
-                    }
-                    .into(),
+                    provider: input.provider.records().into(),
                     value,
                 }),
                 llm::Part::Text(text) => items.push(Item::Assistant { text }),

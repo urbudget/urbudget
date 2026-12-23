@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.coerceIn
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.urbudget.nativeapp.BudgetPlan
 import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.PlanEdit
@@ -261,6 +262,11 @@ internal class PlannerView(
 
     /** Takes away a change ahead, with the one that puts the target back (PlanSteps.without). */
     fun remove(categoryId: String, entry: PlanEntry) { cancel(); state.steps = PlanSteps.without(state.steps, categoryId, entry, saved) }
+
+    /** Snoozes a category's months, or ends their snoozes, keeping what the editor has typed. It closes: the moon in the square, and the changes to apply, are behind it. */
+    fun snooze(categoryId: String, from: String, through: String, on: Boolean) {
+        if (settle()) state.steps = PlanSteps.withSnooze(state.steps, categoryId, from, through, on, saved)
+    }
 
     /** Keeps a change made with a button of the page's own. */
     fun add(edit: PlanEdit) { cancel(); state.steps += listOf(listOf(edit)) }
@@ -526,7 +532,8 @@ private const val SettleTime = 600L
 @Composable
 private fun TargetSheet(category: JSONObject, budget: JSONObject, summary: JSONObject?, month: String, vm: BudgetViewModel, close: () -> Unit) {
     val id = category.text("id")
-    val open = vm.state.value.month == month
+    val shown by vm.state.collectAsStateWithLifecycle()
+    val open = shown.month == month
     val read = rememberPage(vm, "planner:month", month, budget, open) {
         if (open) summary else vm.await("calculate", JSONObject().put("month", month).put("asOfMonth", month).put("asOfDate", LocalDate.now().toString())).getOrThrow()
     }

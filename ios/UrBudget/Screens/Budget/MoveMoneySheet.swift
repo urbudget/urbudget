@@ -128,14 +128,14 @@ struct MoveMoneySheet: View {
                     .listRowBackground(keypad ? Color.urAccent.opacity(0.12) : Color.cardBackground)
                 }
                 Section {
-                    NavigationLink(value: MoveEnd.from) { end("From", from, currency) }
+                    NavigationLink(value: MoveEnd.from) { end(String(localized: "from.source", defaultValue: "From"), from, currency) }
                     Button {
                         (from, to) = (to, from)
                     } label: {
                         Label("Swap", systemImage: "arrow.up.arrow.down").font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity)
                     }
                     .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 16))
-                    NavigationLink(value: MoveEnd.to) { end("To", to, currency) }
+                    NavigationLink(value: MoveEnd.to) { end(String(localized: "move.to", defaultValue: "To"), to, currency) }
                 }
                 if let error { FormErrorView(message: error) }
                 if !keypad {
@@ -191,7 +191,7 @@ struct MoveMoneySheet: View {
         coverAmount(overspent, has: source.isEmpty ? nil : available(source))
     }
 
-    private func end(_ label: LocalizedStringKey, _ id: String, _ currency: String) -> some View {
+    private func end(_ label: String, _ id: String, _ currency: String) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
                 Text(label).font(.footnote).foregroundStyle(Color.secondary)

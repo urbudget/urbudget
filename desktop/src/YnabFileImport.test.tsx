@@ -60,7 +60,7 @@ it("previews YNAB's export, then saves it as a new budget and opens it", async (
   expect(screen.getByText("Household").closest("p")!.textContent).toBe(
     "Household: 2 accounts (1 budget, 0 credit, 1 tracking), 1 category, 0 transactions and 1 month of assignments.",
   );
-  expect(screen.getByText(/1 amounts differ/)).toBeTruthy();
+  expect(screen.getByText(/1 amount differs/)).toBeTruthy();
   expect(screen.getByText(/Food, 2026-10: available/)).toBeTruthy();
   expect(screen.getByText(/Tracking accounts: Brokerage/)).toBeTruthy();
 

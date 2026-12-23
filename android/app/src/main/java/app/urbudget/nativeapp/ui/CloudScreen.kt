@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
@@ -72,6 +73,8 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
     // same, what acts on the account's status taking no taps until it's back.
     val statusPage = rememberPage(vm, "cloud:status", Unit, visit, Fresh.of(shownTimes)) { withContext(Dispatchers.IO) { NativeServices.read("cloud_status") as JSONObject } }
     val status = statusPage.value
+    // The same status, with the shared budgets the library has (NativeServices.refreshSyncStatus).
+    val sharing by NativeServices.syncStatus.collectAsStateWithLifecycle()
     val signedIn = status?.text("email").orEmpty()
     var overviewRevision by remember { mutableIntStateOf(0) }
     // Optional subscription details, asked for on their own: a slow /me request must not hold up the
@@ -89,6 +92,9 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
     var code by remember { mutableStateOf("") }
     var sent by remember { mutableStateOf(false) }
     var dialog by remember { mutableStateOf("") }
+    // The Shared budgets page over this one: open, or opened by just having joined one. Kept like the
+    // app's other pages when Android makes the screen again (a new text size, a return much later).
+    var sharedPage by rememberSaveable { mutableStateOf("") }
     var phrase by remember { mutableStateOf("") }
     var confirmation by remember { mutableStateOf("") }
     // What the account's sync key is, as the engine last answered `sync_key_info` while sync is locked here.
@@ -233,7 +239,22 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
     }
     val household = overview?.optJSONObject("sync")?.optBoolean("household") == true &&
         overview.optJSONObject("user")?.optString("email") == signedIn
-    var invitation by remember(signedIn) { mutableStateOf("") }
+    // An invitation to a shared budget that arrived as a link or was scanned here, and one accepted
+    // before sync was set up here, which finishes joining once it is.
+    var joining by remember(signedIn) { mutableStateOf("") }
+    val scannedLink by PageRequests.syncLink.collectAsStateWithLifecycle()
+    val heldInvitation by PageRequests.heldInvitation.collectAsStateWithLifecycle()
+    val held = heldInvitation?.takeIf { it.account == signedIn }
+    fun finishJoining(invitation: HeldInvitation) = work {
+        try {
+            withContext(Dispatchers.IO) { NativeServices.call("sync_membership", householdRequest(JSONObject().put("action", "accept"), invitation.account, code = invitation.code)) }
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (failure: Exception) { PageRequests.heldInvitation.value = invitation.copy(failed = true); throw failure }
+        PageRequests.heldInvitation.value = null
+        sharedPage = "joined"
+        syncForSharing(vm)
+    }
+    LaunchedEffect(held, unlocked, busy) { if (held != null && unlocked && !busy && !held.failed) finishJoining(held) }
     val plan = planNotice(status, overview)
     val budgets = remember(status) { syncBudgets(status) }
     val newSync = sync?.optInt("protocol", 1) == 2
@@ -250,10 +271,13 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
     PageContent(statusPage) { PageList(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = Gutter, end = Gutter, top = 4.dp, bottom = DockRoom), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item(key = "progress") { PageProgress(slow && key != SyncKey.Locked || statusPage.slow && status != null) }
         if (!known) item(key = "loading") { DelayedSpinner(Modifier.fillMaxWidth().height(240.dp)) }
-        if (known && signedIn.isBlank()) item(key = "intro") { Text(stringResource(R.string.cloud_intro), pageItem().padding(horizontal = 4.dp), color = ur.muted, style = MaterialTheme.typography.bodyMedium) }
+        if (known && signedIn.isBlank() && scannedLink?.let(::syncCodeIsInvitation) == true) item(key = "invited") { Notice(stringResource(R.string.household_sign_in), pageItem(), tone = "info", icon = Icons.Outlined.Group) }
+        else if (known && signedIn.isBlank()) item(key = "intro") { Text(stringResource(R.string.cloud_intro), pageItem().padding(horizontal = 4.dp), color = ur.muted, style = MaterialTheme.typography.bodyMedium) }
         statusPage.error?.let { item(key = "status-error") { PageError(it, statusPage.retry, pageItem()) } }
         error?.let { item(key = "error") { Box(pageItem()) { FormError(it) } } }
         notice?.let { item(key = "notice") { Notice(it, pageItem(), tone = "info") } }
+        if (held != null && !unlocked) item(key = "held") { Notice(stringResource(R.string.household_setup), pageItem(), tone = "info", icon = Icons.Outlined.Group) }
+        if (held?.failed == true && unlocked) item(key = "finish") { SecondaryButton(stringResource(R.string.household_finish), { finishJoining(held) }, pageItem().fillMaxWidth(), enabled = !busy) }
         // 1. The account: signed out, the email and then its code; signed in, the email with a quiet way out.
         if (known) item(key = "account:title") { Box(pageItem()) { SectionTitle(stringResource(R.string.cloud_account)) } }
         if (known) item(key = if (signedIn.isBlank()) "account:sign-in" else "account") { Box(pageItem().then(if (signedIn.isBlank()) Modifier else heldStatus)) {
@@ -269,13 +293,13 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
             } else ListCard {
                 ListRow(signedIn, icon = Icons.Outlined.Person, chevron = false)
                 // Under the email, past its icon.
-                TextButton({ if (!busy) call("account_sign_out") }, Modifier.padding(start = 56.dp, bottom = 4.dp), enabled = !busy) { Text(stringResource(R.string.cloud_sign_out), color = ur.text2) }
+                TextButton({ if (!busy) dialog = "signOut" }, Modifier.padding(start = 56.dp, bottom = 4.dp), enabled = !busy) { Text(stringResource(R.string.cloud_sign_out), color = ur.text2) }
             }
         } }
         if (signedIn.isNotBlank()) {
             if (household) item(key = "household") { Box(pageItem()) {
-                ListCard { ListRow(stringResource(R.string.cloud_household), icon = Icons.Outlined.Group, onClick = {
-                    if (!busy) dialog = "household"
+                ListCard { ListRow(stringResource(R.string.cloud_household), subtitle = stringResource(R.string.household_row), icon = Icons.Outlined.Group, onClick = {
+                    if (!busy) sharedPage = "open"
                 }) }
             } }
             // 2. The plan, only when there's something to do or to know. One in good standing is under More.
@@ -351,7 +375,7 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
                 SyncKey.None -> item(key = "sync:off") { Box(pageItem().then(heldStatus)) {
                     CloudCard {
                         if (turnOn) {
-                            Text(stringResource(if (household) R.string.cloud_household_detail else R.string.cloud_encrypted_sync_detail), color = ur.text2, style = MaterialTheme.typography.bodyMedium)
+                            Text(stringResource(if (household) R.string.cloud_household_encrypted else R.string.cloud_encrypted_sync_detail), color = ur.text2, style = MaterialTheme.typography.bodyMedium)
                             PrimaryButton(stringResource(R.string.cloud_turn_on_sync), { if (!busy) call("sync_setup") { vm.service("sync_now") } }, Modifier.fillMaxWidth(), enabled = !busy)
                         } else Text(stringResource(R.string.cloud_subscription_needed), color = ur.text2, style = MaterialTheme.typography.bodyMedium)
                     }
@@ -443,12 +467,12 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
     } }
     // A code the phone's own camera opened the app with: done with as this screen's scanner would.
     // Signed out, it waits for the sign-in.
-    val scannedLink by PageRequests.syncLink.collectAsStateWithLifecycle()
     LaunchedEffect(scannedLink, signedIn, unlocked, status == null) {
         val link = scannedLink ?: return@LaunchedEffect
         if (status == null || signedIn.isBlank()) return@LaunchedEffect
         PageRequests.syncLink.value = null
         when {
+            syncCodeIsInvitation(link) -> joining = link
             syncCodeIsRequest(link) && unlocked -> approvingLink = link
             syncCodeIsRequest(link) -> toast(context.getString(R.string.cloud_link_unlock_first), false)
             unlocked -> toast(context.getString(R.string.cloud_link_already_syncs), false)
@@ -465,24 +489,28 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
             }, enabled = !busy) { Text(stringResource(R.string.pair_approve)) } },
             dismissButton = { TextButton({ approvingLink = null }, enabled = !busy) { Text(stringResource(R.string.common_cancel)) } })
     }
-    if (dialog == "household" && household) key(signedIn, unlocked) {
-        HouseholdDialog(signedIn, unlocked, invitation, close = { code, message ->
-            invitation = code
-            notice = message
-            dialog = ""
-        }) { syncNow ->
-            overviewRevision++
-            if (syncNow) {
-                val report = withContext(Dispatchers.IO) { NativeServices.answer("sync_now", JSONObject()).value as JSONObject }
-                withContext(Dispatchers.IO) { vm.refreshAfterSync(report) }
-            }
-            reloadStatus()
+    // From joining one, it's where the budget is and opens; but a recovery code is saved first.
+    if (signedIn.isNotBlank() && (sharedPage == "open" && household || sharedPage == "joined" && recoveryCode.isBlank())) key(signedIn, unlocked) {
+        SharedBudgetsScreen(vm, signedIn, unlocked, justJoined = sharedPage == "joined") { sharedPage = ""; work {} }
+    }
+    if (joining.isNotEmpty()) key(joining) {
+        JoinBudgetSheet(signedIn, joining, { joining = "" }) { held ->
+            joining = ""
+            if (!held) sharedPage = "joined"
+            work { if (!held) syncForSharing(vm) }
         }
     }
+    if (dialog == "signOut") AlertDialog(onDismissRequest = { dialog = "" }, title = { Text(stringResource(R.string.sign_out_of_urbudget)) },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(stringResource(R.string.sync_stops_on_this_device_and_it_forgets_the))
+            if ((sharing?.optJSONArray("shared")?.length() ?: 0) > 0) Text(stringResource(R.string.household_sign_out))
+        } },
+        confirmButton = { TextButton({ dialog = ""; call("account_sign_out") }) { Text(stringResource(R.string.assistant_sign_out), color = ur.negative) } },
+        dismissButton = { TextButton({ dialog = "" }) { Text(stringResource(R.string.common_cancel)) } })
     if (dialog == "addDevice") AddDeviceDialog({ dialog = "" }) { dialog = ""; deviceAdded() }
     // What was scanned goes to the engine as it is: it says what the code is, and what's wrong with one that isn't UrBudget's.
     if (scanning) SyncCodeScanner(
-        found = { scanning = false; unlock(it) },
+        found = { scanning = false; if (syncCodeIsInvitation(it)) joining = it else unlock(it) },
         unavailable = { scanning = false; unlockError = context.getString(R.string.pair_scanner_unavailable) },
         close = { scanning = false })
     // Nothing to choose or type: a reset makes the new key here, and its recovery code comes back to be shown.

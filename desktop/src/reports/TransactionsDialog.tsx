@@ -1,11 +1,11 @@
 import { useMemo } from "react";
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, Download } from "lucide-react";
 import { Modal } from "../forms";
-import { errorText, formatDate, money } from "../format";
-import { api, engineRead } from "../bridge";
-import { usePageData, useToast } from "../ui";
+import { formatDate, money } from "../format";
+import { engineRead } from "../bridge";
+import { usePageData } from "../ui";
 import { subcategoryIndex, subcategoryName, subcategoryPath, type SubcategorySelector } from "../categories";
-import { SubcategoryRows, type SubcategoryBreakdown, type SubcategoryRequest } from "./subcategoryBreakdown";
+import { SubcategoryRows, useExportSubcategories, type SubcategoryBreakdown, type SubcategoryRequest } from "./subcategoryBreakdown";
 import { TransactionLines, type ActivityLine } from "../TransactionLines";
 import { UNCATEGORIZED_CATEGORY } from "../accounting";
 import { NEEDS_CATEGORY } from "../uncategorized";
@@ -176,7 +176,7 @@ export function TransactionsDialog({
   breakdown?: SubcategoryRequest | null;
   onSubcategory?: (s: SubcategorySelector | undefined) => void;
 }) {
-  const toast = useToast();
+  const exportRows = useExportSubcategories(budget);
   // Keyed by what they're of; the budget as it stands makes them out of date, and they're read again.
   const { subcategory: _, ...whole } = breakdown ?? ({} as Partial<SubcategoryRequest>);
   const rows = usePageData<SubcategoryBreakdown>(
@@ -185,16 +185,6 @@ export function TransactionsDialog({
     breakdown ? (signal) => engineRead<SubcategoryBreakdown>(budget, "subcategoryBreakdown", whole, signal) : null,
     [budget],
   );
-  const exportRows = async () => {
-    const fail = (e: unknown) => toast({ message: errorText(e), tone: "error" });
-    try {
-      // The rows chosen: all of them, or the one selected.
-      const path = breakdown && (await api.exportSubcategories(budget, { ...whole, ...(query.subcategory ? { subcategory: query.subcategory } : {}) } as SubcategoryRequest));
-      if (path) toast({ message: t("Report exported."), action: { label: t("Show in folder"), onClick: () => void api.reveal(path).catch(fail) } });
-    } catch (e) {
-      fail(e);
-    }
-  };
   // The figure's lines, their total, count and average, as the engine works them out
   // (`reportDrill`): spending as a positive amount spent, income as received.
   const params = detailsRequest(query);
@@ -233,7 +223,6 @@ export function TransactionsDialog({
             selected={query.subcategory}
             onSelect={(s) => onSubcategory?.(s)}
             onRetry={rows.reload}
-            onExport={() => void exportRows()}
           />
         )}
         {error && !lines ? (
@@ -247,6 +236,13 @@ export function TransactionsDialog({
           <p className="muted activity-empty">{t("No transactions.")}</p>
         )}
         <div className="modal-actions">
+          {breakdown && (
+            // The rows chosen: all of them, or the one selected.
+            <button className="secondary start" disabled={!rows.current}
+              onClick={() => void exportRows({ ...breakdown, ...(query.subcategory ? { subcategory: query.subcategory } : {}) })}>
+              <Download size={14} /> {t("Export CSV")}
+            </button>
+          )}
           <button className="secondary" onClick={onOpenRegister}>
             {t("Open in register")} <ArrowRight size={14} />
           </button>

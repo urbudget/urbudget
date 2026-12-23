@@ -14,6 +14,11 @@
   min-height: 240px;
   overflow: hidden;
 }
+/* A list to choose from beside the card it fills, so a card as that is, not a table. */
+.payee-list.panel {
+  border-color: var(--border);
+  border-radius: var(--radius-lg);
+}
 .payee-list .search {
   flex: none;
   max-width: none;
@@ -58,6 +63,7 @@
   cursor: default;
 }
 .payee-detail {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -154,6 +160,19 @@
 }
 .payee-recent .data-table td:last-child {
   padding-inline-end: 0;
+}
+@container (max-width: 440px) {
+  .payee-recent .payee-account {
+    display: none;
+  }
+  /* The category takes what the date and the amount leave. */
+  .payee-recent .payee-account + td {
+    width: 100%;
+    max-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 }
 /* As Settings: the tabs keep their own width instead of stretching across the page. */
 .payees-page > .tabs {

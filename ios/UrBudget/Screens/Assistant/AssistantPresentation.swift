@@ -539,6 +539,7 @@ enum AssistantReportDetails {
         switch provider {
         case "anthropic": service = "Anthropic"
         case "openai": service = "OpenAI"
+        case "custom": service = "own (OpenAI-compatible)"
         default: service = "ChatGPT"
         }
         let chosen = model.isEmpty ? "default" : model
@@ -610,8 +611,14 @@ enum AssistantComposerBanner: Equatable {
 /// The notice before a first message to a service: what gets sent, and to whom.
 enum AssistantNotice {
     /// The company the chosen service's messages go to: a ChatGPT plan and an OpenAI key are both
-    /// OpenAI's. A name, so it isn't translated.
-    static func recipient(_ provider: String) -> String { provider == "anthropic" ? "Anthropic" : "OpenAI" }
+    /// OpenAI's, and another service the user added is known by its host. A name, so it isn't translated.
+    static func recipient(_ status: JSON?) -> String {
+        switch status?.text("provider") {
+        case "anthropic": return "Anthropic"
+        case "custom": return status?.text("customHost") ?? ""
+        default: return "OpenAI"
+        }
+    }
 }
 
 /// Conversations and reports as files to save or share.

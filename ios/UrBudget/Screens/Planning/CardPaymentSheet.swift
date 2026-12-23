@@ -157,7 +157,7 @@ private struct CardPaymentForm: View {
                            action: String(localized: "Add account")) { adding = AccountFormRequest(type: "checking") }
                 } else if !sources.isEmpty {
                     NavigationLink(value: CardPaymentRoute.from) {
-                        PlanningPickerRow(icon: "building.columns", label: String(localized: "From"), value: source?.text("name"),
+                        PlanningPickerRow(icon: "building.columns", label: String(localized: "from.source", defaultValue: "From"), value: source?.text("name"),
                                           placeholder: String(localized: "Choose account"))
                     }
                 }

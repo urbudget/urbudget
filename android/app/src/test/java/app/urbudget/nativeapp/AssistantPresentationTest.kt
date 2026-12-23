@@ -79,7 +79,15 @@ class AssistantPresentationTest {
     }
 
     @Test fun theNoticeOfWhatsSentNamesTheCompanyBehindTheService() {
-        assertEquals(listOf("OpenAI", "OpenAI", "Anthropic"), listOf("chatgpt", "openai", "anthropic").map(::assistantProviderCompany))
+        assertEquals(listOf("OpenAI", "OpenAI", "Anthropic"), listOf("chatgpt", "openai", "anthropic").map { assistantProviderCompany(JSONObject().put("provider", it)) })
+        assertEquals("api.example.com", assistantProviderCompany(JSONObject().put("provider", "custom").put("customHost", "api.example.com")))
+    }
+
+    @Test fun anotherServiceIsConnectedBeforeItsModelIsChosen() {
+        assertFalse(assistantConnected(null))
+        assertFalse(assistantConnected(JSONObject().put("ready", false).put("connected", false)))
+        assertTrue(assistantConnected(JSONObject().put("ready", false).put("connected", true)))
+        assertTrue(assistantConnected(JSONObject().put("ready", true)))
     }
 
     @Test fun leavingARowOutAndPuttingItBackChangesOnlyItsKey() {

@@ -971,7 +971,7 @@ internal fun Band(text: String, trailing: String? = null, open: Boolean? = null,
             if (open != null) Icon(if (open) Icons.Outlined.ExpandMore else Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.padding(end = 6.dp).size(20.dp), tint = ur.muted)
             // The title keeps its line; figures beside it in a narrow pane wrap onto a second line of their own.
             Text(text, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = ur.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            trailing?.let { Text(it, Modifier.weight(1f).padding(start = 12.dp).spokenAmounts(it), color = ur.muted, fontWeight = FontWeight.SemiBold, style = Tabular, textAlign = TextAlign.End, maxLines = 2) }
+            trailing?.let { Text(it, Modifier.weight(1f).padding(start = 12.dp).spokenAmounts(it), color = ur.muted, fontWeight = FontWeight.SemiBold, style = Tabular, textAlign = TextAlign.End, maxLines = 3) }
         }
         Hairline()
     }
@@ -1078,16 +1078,18 @@ private fun ScheduleLine(schedule: JSONObject, budget: JSONObject, categories: M
         Row(Modifier.fillMaxWidth().clickable(onClick = edit).padding(start = Gutter, end = 6.dp, top = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Outlined.Repeat, null, Modifier.size(18.dp), tint = ur.muted)
             Text(t.text("payee").ifBlank { transferName?.let { stringResource(R.string.transfer_to_account, it) } ?: stringResource(R.string.schedule_unnamed_short) },
-                Modifier.weight(1f).padding(start = 8.dp), fontSize = 16.5.sp, fontWeight = FontWeight.SemiBold, color = ur.text2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Modifier.weight(1f).padding(start = 8.dp), fontSize = 16.5.sp, fontWeight = FontWeight.SemiBold, color = ur.text2, maxLines = 2, overflow = TextOverflow.Ellipsis)
             val shownAmount = Money.signed(amount, currency)
             Text(shownAmount, Modifier.padding(end = 10.dp).spokenAmounts(shownAmount), fontSize = 16.5.sp, fontWeight = FontWeight.SemiBold,
                 color = if (amount > 0) ur.positive else ur.text2, style = Tabular)
         }
-        Row(Modifier.fillMaxWidth().padding(start = Gutter, end = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (category != null) TagChip(category, Modifier.padding(end = 2.dp))
+        // The category and date beside the actions while both fit whole; in a narrow list the actions go under them.
+        BesideOrUnder(Modifier.fillMaxWidth().padding(start = Gutter, end = 4.dp, bottom = 8.dp), gap = 6.dp, underAtEnd = true, whole = true, start = { Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (category != null) TagChip(category, Modifier.weight(1f, fill = false))
             Text(if (paused) stringResource(R.string.schedule_paused) else if (schedule.text("nextDate") <= today) stringResource(R.string.schedule_due_on, Money.date(schedule.text("nextDate")))
                 else Money.date(schedule.text("nextDate")),
-                Modifier.weight(1f), color = if (!paused && schedule.text("nextDate") <= today) ur.warning else ur.muted, fontSize = 14.sp, maxLines = 1)
+                color = if (!paused && schedule.text("nextDate") <= today) ur.warning else ur.muted, fontSize = 14.sp, maxLines = 1)
+        } }) { Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             if (!paused) {
                 SmallAction(stringResource(R.string.schedule_enter), { vm.runCommand("applySchedules", JSONObject().put("through", today).put("selected", schedule.text("id"))) }, primary = true)
                 SmallAction(stringResource(R.string.schedule_skip), { vm.runCommand("applySchedules", JSONObject().put("through", today).put("selected", schedule.text("id")).put("skip", true)) })
@@ -1102,7 +1104,7 @@ private fun ScheduleLine(schedule: JSONObject, budget: JSONObject, categories: M
                         onClick = { withCurrentBudget(budget, vm) { vm.deleteSchedule(schedule.text("id")) }; menu = false })
                 }
             }
-        }
+        } }
         if (!last) Hairline(start = Gutter)
     }
 }

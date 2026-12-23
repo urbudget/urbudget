@@ -3,6 +3,7 @@ package app.urbudget.nativeapp.ui
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
@@ -14,6 +15,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -27,6 +30,7 @@ import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.Money
 import app.urbudget.nativeapp.R
 import app.urbudget.nativeapp.SignInService
+import app.urbudget.nativeapp.assistantConnected
 import org.json.JSONObject
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -45,10 +49,14 @@ internal fun AssistantSettingsDialog(controller: AssistantController, vm: Budget
     val state by settingsState.collectAsStateWithLifecycle(AssistantState())
     val status = state.status
     var key by remember { mutableStateOf("") }
+    // Another service's address as typed (until then, the one it had), and its model where it doesn't list any.
+    var typedAddress by remember { mutableStateOf<String?>(null) }
+    var modelName by remember { mutableStateOf("") }
     var deleteHistory by remember { mutableStateOf(false) }
     val provider = status?.text("provider") ?: "chatgpt"
-    val ready = status?.optBoolean("ready") == true
-    val providerDefault = stringResource(R.string.assistant_model_default)
+    val ready = assistantConnected(status)
+    // Another service has no default: its list is in no order, and any of it may cost more or not be for conversations.
+    val providerDefault = stringResource(if (provider == "custom") R.string.assistant_choose_model else R.string.assistant_model_default)
     val modelChoices = remember(state.models, providerDefault) { listOf("" to providerDefault) + state.models.map { it.text("id") to it.text("name", it.text("id")) } }
     val signingIn = "signIn" in state.busy || status?.optBoolean("signingIn") == true
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -62,8 +70,8 @@ internal fun AssistantSettingsDialog(controller: AssistantController, vm: Budget
                     Text(stringResource(R.string.assistant_settings_intro))
                     (status?.optString("signInError")?.takeUnless { it.isEmpty() || it == "null" } ?: state.error)
                         ?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                    Choice(stringResource(R.string.assistant_provider), provider, listOf("chatgpt" to stringResource(R.string.assistant_provider_chatgpt), "openai" to stringResource(R.string.assistant_provider_openai), "anthropic" to stringResource(R.string.assistant_provider_anthropic))) {
-                        if (!signingIn) { key = ""; controller.settings(JSONObject().put("provider", it)) }
+                    Choice(stringResource(R.string.assistant_provider), provider, listOf("chatgpt" to stringResource(R.string.assistant_provider_chatgpt), "openai" to stringResource(R.string.assistant_provider_openai), "anthropic" to stringResource(R.string.assistant_provider_anthropic), "custom" to stringResource(R.string.assistant_provider_custom))) {
+                        if (!signingIn) { key = ""; typedAddress = null; modelName = ""; controller.settings(JSONObject().put("provider", it)) }
                     }
                     if (provider == "chatgpt") {
                         val email = status?.optJSONObject("account")?.text("email").orEmpty()
@@ -84,6 +92,27 @@ internal fun AssistantSettingsDialog(controller: AssistantController, vm: Budget
                             Button({ SignInService.start(context); controller.signIn() }) { Text(stringResource(R.string.assistant_continue_chatgpt)) }
                         }
                         Row(Modifier.offset(x = (-12).dp)) { TextButton({ controller.openLink("usage") }) { Text(stringResource(R.string.assistant_plan_usage)) }; TextButton({ controller.openLink("disconnect") }) { Text(stringResource(R.string.assistant_connected_apps)) } }
+                    } else if (provider == "custom") {
+                        val address = typedAddress ?: status?.text("customAddress").orEmpty()
+                        val checking = "key" in state.busy
+                        Text(stringResource(R.string.assistant_custom_help))
+                        if (ready) {
+                            Text(stringResource(R.string.connected_to_address, Money.own(status?.text("customAddress").orEmpty())))
+                            OutlinedButton({ controller.forgetKey(provider) }, enabled = !checking) { Text(stringResource(R.string.assistant_remove_key)) }
+                        } else {
+                            val plain = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false)
+                            FilledField(address, { typedAddress = it }, label = { Text(stringResource(R.string.assistant_service_address)) }, placeholder = { Text("https://api.example.com/v1") },
+                                singleLine = true, keyboardOptions = plain.copy(keyboardType = KeyboardType.Uri), modifier = Modifier.fillMaxWidth().testTag("assistant-service-address"))
+                            FilledField(key, { key = it }, label = { Text(stringResource(R.string.assistant_api_key)) }, visualTransformation = PasswordVisualTransformation(),
+                                singleLine = true, keyboardOptions = plain.copy(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth().testTag("assistant-service-key"))
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                FilledField(modelName, { modelName = it }, label = { Text(stringResource(R.string.assistant_model_name)) }, singleLine = true, keyboardOptions = plain,
+                                    modifier = Modifier.fillMaxWidth())
+                                Text(stringResource(R.string.assistant_model_name_help), style = MaterialTheme.typography.bodySmall, color = ur.text2)
+                            }
+                            Button({ controller.setKey(provider, key, JSONObject().put("address", address).put("model", modelName)) { key = ""; typedAddress = null; modelName = "" } },
+                                enabled = address.isNotBlank() && key.isNotBlank() && !checking) { Text(stringResource(if (checking) R.string.assistant_checking_key else R.string.assistant_verify_key)) }
+                        }
                     } else {
                         val saved = status?.optBoolean(if (provider == "openai") "hasOpenaiKey" else "hasAnthropicKey") == true
                         Text(stringResource(R.string.assistant_api_billing, if (provider == "openai") "OpenAI" else "Anthropic"))
@@ -100,6 +129,7 @@ internal fun AssistantSettingsDialog(controller: AssistantController, vm: Budget
                         Choice(stringResource(R.string.assistant_model), status?.text("model").orEmpty(), modelChoices) {
                             controller.settings(JSONObject().put("model", it))
                         }
+                        if (provider == "custom") Text(stringResource(R.string.assistant_choose_model_help), style = MaterialTheme.typography.bodySmall, color = ur.text2)
                         TextButton(controller::models, Modifier.offset(x = (-12).dp), enabled = "models" !in state.busy) { Text(stringResource(R.string.assistant_refresh_models)) }
                     }
                     HorizontalDivider()

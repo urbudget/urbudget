@@ -91,6 +91,9 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
     // Learn's practice budget: listed after the person's own, named as what it is, and never offered to sync.
     val practiceId = LocalPreferences.current.practiceBudget
     val setup = LocalSetup.current
+    var sharing by remember { mutableStateOf(false) }
+    val account = syncStatus?.text("email").orEmpty()
+    if (sharing && account.isNotEmpty()) SharedBudgetsScreen(vm, account, syncStatus?.optJSONObject("sync")?.optBoolean("unlocked") == true) { sharing = false }
     @Composable fun BudgetRow(entry: JSONObject, divider: Boolean = true) {
         val current = entry.optBoolean("current")
         val practice = practiceId.isNotEmpty() && entry.text("id") == practiceId
@@ -116,6 +119,7 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
             UrMenu(menu, { menu = false }) {
                 UrMenuItem(text = { Text(stringResource(R.string.common_open)) }, leadingIcon = { Icon(Icons.Outlined.FolderOpen, null) }, enabled = readable && !state.busy && !missing && !trashed && !recovery && !updateRequired,
                     onClick = { menu = false; vm.service("library_open", JSONObject().put("id", entry.text("id"))) })
+                if (role != null && !trashed) UrMenuItem(text = { Text(stringResource(R.string.household_sharing)) }, leadingIcon = { Icon(Icons.Outlined.Group, null) }, onClick = { menu = false; sharing = true })
                 if (!recovery && !missing && !remote && access?.optBoolean("canWrite", true) != false) UrMenuItem(text = { Text(stringResource(R.string.library_unfinished_edits)) }, onClick = {
                     menu = false; vm.service("editor_recovery", JSONObject().put("budgetId", entry.text("id"))) { drafts = (it as? JSONArray)?.objects().orEmpty() }
                 })

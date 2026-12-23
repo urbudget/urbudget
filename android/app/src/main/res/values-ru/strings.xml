@@ -45,7 +45,7 @@
     <string name="tab_transactions">Транзакции</string>
     <string name="tab_accounts">Счета</string>
     <string name="tab_reports">Отчёты</string>
-    <string name="tab_more">Больше</string>
+    <string name="tab_more">Ещё</string>
     <string name="page_scheduled">Запланировано</string>
     <string name="page_scheduled_detail">Счета, доходы и повторяющиеся транзакции</string>
     <string name="page_payees">Получатели и правила</string>
@@ -103,7 +103,7 @@
     <string name="welcome_import">Импорт резервной копии UrBudget</string>
     <string name="welcome_import_detail">Резервная копия JSON с компьютера или Android</string>
     <string name="welcome_sign_in">Войти и синхронизировать</string>
-    <string name="welcome_sign_in_detail">Загрузить синхронизируемый бюджет</string>
+    <string name="welcome_sign_in_detail">Откройте бюджеты из вашего аккаунта UrBudget или присоединитесь к бюджету по приглашению</string>
     <string name="welcome_export_recovery">Экспортировать текущие данные для восстановления</string>
     <string name="repeat_never">Один раз</string>
     <string name="repeat_daily">Ежедневно</string>
@@ -118,7 +118,7 @@
     <string name="repeat_twice_a_year">Дважды в год</string>
     <string name="repeat_yearly">Ежегодно</string>
     <string name="repeat_every_other_year">Раз в два года</string>
-    <string name="category_split">Разделить</string>
+    <string name="category_split">Разделение</string>
     <string name="category_unassigned">Не распределено</string>
     <string name="transfer_to_account">Перевод: %1$s</string>
     <string name="common_delete">Удалить</string>
@@ -304,7 +304,7 @@
     <string name="filters_amount_help">Суммы подходят как для расходов, так и для приходов.</string>
     <string name="dates_title">Даты</string>
     <string name="date_any">Любая дата</string>
-    <string name="date_from">Откуда</string>
+    <string name="date_from">С</string>
     <string name="date_through">По</string>
     <string name="date_range">%1$s – %2$s</string>
     <string name="date_range_from">С %1$s</string>
@@ -401,7 +401,7 @@
     <string name="split_add_line">Добавить строку</string>
     <string name="split_two_lines">Добавьте не менее двух строк разделения.</string>
     <string name="split_must_equal_total">Сумма частей должна равняться общей сумме транзакции.</string>
-    <string name="bulk_change">Изменение</string>
+    <string name="bulk_change">Изменить</string>
     <string name="bulk_cleared_status">Статус проведения</string>
     <string name="bulk_duplicate">Дублировать</string>
     <string name="bulk_duplicate_help">Создаёт копию каждой выбранной транзакции.</string>
@@ -495,7 +495,7 @@
     <string name="move_not_itemised">Без детализации</string>
     <string name="move_money">Переместить средства</string>
     <string name="move_swap">Поменять местами</string>
-    <string name="move_to_label">По</string>
+    <string name="move_to_label">Куда</string>
     <string name="move_action">Переместить</string>
     <string name="move_choose_both">Выберите, откуда и куда перевести средства.</string>
     <string name="move_choose_different">Выберите два разных источника.</string>
@@ -572,7 +572,6 @@
     <string name="target_reach_by">Достичь к</string>
     <string name="target_starts">Начало</string>
     <string name="target_snooze">Отложить на этот месяц</string>
-    <string name="target_snooze_detail">Не запрашивает средства до следующего месяца</string>
     <string name="note_add">Добавить заметку</string>
     <string name="note_label">Заметка</string>
     <string name="show_all_count">Показать все (%1$s)</string>
@@ -651,7 +650,6 @@
     <string name="quick_returns">Возвращает</string>
     <string name="quick_assigns">Распределяет</string>
     <string name="change_from_to">%1$s → %2$s</string>
-    <string name="quick_categories_change">Изменится категорий: %1$s из %2$s.</string>
     <string name="quick_over_assigns">Это распределяет больше, чем у вас есть: в «Не распределено» будет %1$s.</string>
     <string name="quick_nothing_to_change">Для «%1$s» нечего менять.</string>
     <string name="quick_row_detail">%1$s → %2$s · Доступно %3$s</string>
@@ -1129,7 +1127,7 @@
     <string name="library_file_missing">Файл отсутствует</string>
     <string name="library_on_device">На этом устройстве</string>
     <string name="library_kept_copy">Сохранённая копия. Нажмите и удерживайте для восстановления.</string>
-    <string name="library_open_chip">Открыть</string>
+    <string name="library_open_chip">Открыт</string>
     <string name="common_open">Открыть</string>
     <string name="library_new_budget">Новый бюджет</string>
     <string name="library_help">Коснитесь открытого бюджета, чтобы изменить название, валюту и форматы. Нажмите и удерживайте другой, чтобы удалить его.</string>
@@ -1230,7 +1228,7 @@
     <string name="cloud_budget_update">Обновите UrBudget для синхронизации этого бюджета.</string>
     <string name="cloud_open_library">Открыть библиотеку бюджетов</string>
     <string name="cloud_turn_on_sync">Включить синхронизацию</string>
-    <string name="cloud_more">Больше</string>
+    <string name="cloud_more">Ещё</string>
     <string name="cloud_new_recovery_code">Новый код восстановления</string>
     <string name="cloud_reset_sync">Сбросить синхронизацию</string>
     <string name="cloud_locked_title">Разблокировать синхронизацию на этом устройстве</string>
@@ -1395,7 +1393,7 @@
     <string name="bank_not_imported">%1$s, не импортировано.</string>
     <string name="bank_check_file">Проверить файл</string>
     <string name="bank_checking_lines">Сверка строк с вашим бюджетом…</string>
-    <string name="bank_sheet">Панель</string>
+    <string name="bank_sheet">Лист</string>
     <string name="bank_account_in_file">Счёт в файле</string>
     <string name="bank_purchases_in_file">Покупки в файле</string>
     <string name="bank_purchases_negative">Отрицательные, как на банковских счетах</string>
@@ -1452,7 +1450,6 @@
     <string name="bank_fix_date">Дата (YYYY-MM-DD)</string>
     <string name="bank_fix_amount">Сумма (со знаком минус для списаний)</string>
     <string name="bank_fix_import_prompt">Исправьте строки этого импорта, требующие внимания. Используйте только то, что подтверждается самим файлом, и спросите меня обо всём неясном.</string>
-    <string name="bank_fixes_applied_of">Применено исправлений: %1$s из %2$s.</string>
     <string name="bank_fix_line_changed">строка изменилась</string>
     <string name="ynab_method">Способ импорта</string>
     <string name="ynab_method_account">Аккаунт YNAB</string>
@@ -1577,7 +1574,7 @@
     <string name="assistant_export_report_tables">Экспорт таблиц отчёта в Excel</string>
     <string name="assistant_save_text">Сохранить текст</string>
     <string name="assistant_share_report">Поделиться отчётом</string>
-    <string name="assistant_share">Доля</string>
+    <string name="assistant_share">Поделиться</string>
     <string name="assistant_print">Печать / PDF</string>
     <string name="assistant_report_a_reply">Пожаловаться на ответ</string>
     <string name="assistant_send_report">Отправить отчёт</string>
@@ -1721,7 +1718,7 @@
     <string name="sms_no_senders">На этом телефоне SMS не найдены.</string>
     <string name="sms_banks">Банки и сервисы</string>
     <string name="sms_hide_numbers">Скрыть номера телефонов</string>
-    <string name="sms_from">С %1$s</string>
+    <string name="sms_from">От %1$s</string>
     <string name="sms_reading_keep">Если остановиться, уже прочитанное останется на проверке, а остальные сообщения будут ждать.</string>
     <string name="sms_stop_reading">Остановить</string>
     <string name="sms_review_open">Проверка</string>
@@ -2487,7 +2484,7 @@
     <string name="widget_net_worth_amount">Чистый капитал %1$s</string>
     <string name="widget_recent_none">Транзакций пока нет.</string>
     <string name="widget_to_account">До %1$s</string>
-    <string name="widget_from_account">С %1$s</string>
+    <string name="widget_from_account">Из %1$s</string>
     <string name="widget_no_category">Без категории</string>
     <string name="widget_payday">День зарплаты</string>
     <string name="widget_payday_none">Запланируйте получение дохода, чтобы вести обратный отсчёт.</string>
@@ -2582,7 +2579,7 @@
         <item quantity="other">Категории с перерасходом</item>
     </plurals>
     <plurals name="cadence_option_every_months">
-        <item quantity="one">Каждый %1$s месяц</item>
+        <item quantity="one">Раз в %1$s месяц</item>
         <item quantity="few">Каждые %1$s месяца</item>
         <item quantity="many">Каждые %1$s месяцев</item>
         <item quantity="other">Каждые %1$s месяца</item>
@@ -3954,7 +3951,7 @@
     <string name="payoff_charge_amount">Сумма начисления (%1$s)</string>
     <string name="payoff_payment_category_hint">Категория платежа</string>
     <string name="payoff_charge_category">Категория начисления</string>
-    <string name="payoff_reshape_replaces">Расчётные начисления, которые заменяют эти строки</string>
+    <string name="payoff_reshape_replaces">Расчётные начисления, заменяемые этими строками</string>
     <string name="payoff_estimated_on">%1$s расчётно на %2$s</string>
     <string name="payoff_reshape_owed">Долг сейчас: %1$s; после этого изменения: %2$s.</string>
     <string name="payoff_reshaped_split">Проценты и комиссии выделены из платежа.</string>
@@ -4156,7 +4153,7 @@
         <item quantity="other">По %2$s · сегодня %3$s из %1$s запросов</item>
     </plurals>
     <plurals name="widget_set_bills_detail">
-        <item quantity="one">Запланированный счёт к оплате в ближайший %1$s день, в категории которого пока не хватает средств</item>
+        <item quantity="one">Запланированный счёт к оплате в течение %1$s дня, в категории которого пока не хватает средств</item>
         <item quantity="few">Запланированный счёт к оплате в ближайшие %1$s дня, в категории которого пока не хватает средств</item>
         <item quantity="many">Запланированный счёт к оплате в ближайшие %1$s дней, в категории которого пока не хватает средств</item>
         <item quantity="other">Запланированный счёт к оплате в ближайшие %1$s дней, в категории которого пока не хватает средств</item>
@@ -4174,19 +4171,19 @@
         <item quantity="other">Не хватает ещё на %1$s счетов</item>
     </plurals>
     <plurals name="widget_more_bills_detail">
-        <item quantity="one">К оплате в ближайший %1$s день.</item>
+        <item quantity="one">К оплате в течение %1$s дня.</item>
         <item quantity="few">К оплате в ближайшие %1$s дня.</item>
         <item quantity="many">К оплате в ближайшие %1$s дней.</item>
         <item quantity="other">К оплате в ближайшие %1$s дней.</item>
     </plurals>
     <plurals name="widget_all_clear_window">
-        <item quantity="one">Перерасхода нет, а на счета к оплате в ближайший %1$s день хватает средств.</item>
+        <item quantity="one">Перерасхода нет, а на счета к оплате в течение %1$s дня хватает средств.</item>
         <item quantity="few">Перерасхода нет, а на счета к оплате в ближайшие %1$s дня хватает средств.</item>
         <item quantity="many">Перерасхода нет, а на счета к оплате в ближайшие %1$s дней хватает средств.</item>
         <item quantity="other">Перерасхода нет, а на счета к оплате в ближайшие %1$s дней хватает средств.</item>
     </plurals>
     <plurals name="widget_all_clear_bills">
-        <item quantity="one">На счета к оплате в ближайший %1$s день хватает средств.</item>
+        <item quantity="one">На счета к оплате в течение %1$s дня хватает средств.</item>
         <item quantity="few">На счета к оплате в ближайшие %1$s дня хватает средств.</item>
         <item quantity="many">На счета к оплате в ближайшие %1$s дней хватает средств.</item>
         <item quantity="other">На счета к оплате в ближайшие %1$s дней хватает средств.</item>
@@ -4234,10 +4231,10 @@
         <item quantity="other">%1$s строки получат эту подкатегорию.</item>
     </plurals>
     <plurals name="category_delete_keep_lines_plain">
-        <item quantity="one">%1$s строка получит эту подкатегорию; для %2$s её указать нельзя — они останутся в «%3$s».</item>
-        <item quantity="few">%1$s строки получат эту подкатегорию; для %2$s её указать нельзя — они останутся в «%3$s».</item>
-        <item quantity="many">%1$s строк получат эту подкатегорию; для %2$s её указать нельзя — они останутся в «%3$s».</item>
-        <item quantity="other">%1$s строки получат эту подкатегорию; для %2$s её указать нельзя — они останутся в «%3$s».</item>
+        <item quantity="one">%1$s строка не может иметь подкатегорию и останется в категории «%2$s».</item>
+        <item quantity="few">%1$s строки не могут иметь подкатегорию и останутся в категории «%2$s».</item>
+        <item quantity="many">%1$s строк не могут иметь подкатегорию и останутся в категории «%2$s».</item>
+        <item quantity="other">%1$s строки не могут иметь подкатегорию и останутся в категории «%2$s».</item>
     </plurals>
     <plurals name="subcategory_count">
         <item quantity="one">%1$s подкатегория</item>
@@ -4499,9 +4496,9 @@
     <string name="plan_everyday_spending">Планировать повседневные расходы</string>
     <string name="plan_later_months_planned">Следующие месяцы — это план: каждая цель обеспечена, а запланированные операции, счета из целей и повседневные расходы учтены по прогнозу.</string>
     <string name="plan_several_months">Несколько месяцев</string>
-    <string name="plan_tap_a_square">Коснитесь ячейки, чтобы увидеть месяц и изменить его цель. Коснитесь месяца вверху, чтобы увидеть его по дням.</string>
+    <string name="plan_tap_a_square">Коснитесь ячейки, чтобы увидеть месяц, изменить его цель или отложить её. Коснитесь месяца вверху, чтобы увидеть его по дням.</string>
     <string name="plan_tap_income">Коснитесь дохода этого месяца, чтобы указать, сколько вы ожидаете получать каждый месяц.</string>
-    <string name="plan_tap_later_month">Коснитесь одного из следующих месяцев, чтобы изменить его цель.</string>
+    <string name="plan_tap_later_month">Коснитесь одного из следующих месяцев, чтобы изменить его цель или отложить её. Цель этого месяца тоже можно отложить.</string>
     <string name="planned_funded">По плану средств хватит</string>
     <string name="planned_runs_short">По плану не хватает</string>
     <string name="planned_underfunded">По плану недофинансировано</string>
@@ -4518,8 +4515,6 @@
     <string name="show_categories">Показать категории</string>
     <string name="show_in_each_square">Показывать в каждой ячейке</string>
     <string name="show_month_day_by_day">Показать %1$s по дням</string>
-    <string name="skip_these_months">Пропустить эти месяцы</string>
-    <string name="skip_this_month">Пропустить этот месяц</string>
     <string name="spending_in_later_months">Расходы в следующие месяцы</string>
     <string name="spread_evenly_over_the_days">равномерно по дням</string>
     <string name="spread_over_the_months_until_then_and_back_after">Распределяется по месяцам до этого срока, а после возвращается к прежнему значению.</string>
@@ -4671,7 +4666,81 @@
     <string name="your_month_costs_cost_plus_owed_owed_on_your">Ваш месяц стоит %1$s, плюс долг %2$s по вашим картам. У вас есть %3$s.</string>
     <string name="your_month_costs_cost_you_have_have">Ваш месяц стоит %1$s. У вас есть %2$s.</string>
     <string name="change">Изменить</string>
+    <string name="report_biggest_subcategory">Крупнейшая подкатегория</string>
+    <string name="report_subcategories_help">Выберите подкатегорию, чтобы увидеть её транзакции.</string>
+    <string name="report_subcategories_help_refunds">Возвраты уменьшают расходы, поэтому подкатегория может быть отрицательной. Кольцо показывает только подкатегории с чистыми расходами; итог и список включают возвраты.</string>
+    <string name="report_subcategories_with_spending">Подкатегории с расходами</string>
+    <string name="report_categories_help_detail">Выберите категорию, чтобы увидеть её подкатегории, а если их нет — её транзакции.</string>
+    <string name="chart_see_subcategories">Посмотреть подкатегории</string>
+    <string name="end_snooze">Возобновить</string>
+    <string name="extra_payment_snoozed_until_month">Дополнительный платёж отложен. Вернётся: %1$s</string>
+    <string name="name_is_no_longer_snoozed_for_month">«%1$s»: снова активно (%2$s).</string>
+    <string name="name_is_snoozed_for_month">Цель для «%1$s» отложена (%2$s).</string>
+    <string name="only_the_minimum_payment_is_asked_for_until_then">До этого времени запрашивается только минимальный платёж.</string>
+    <string name="only_what_s_scheduled_still_needs_money">Деньги ещё нужны только на запланированное.</string>
+    <string name="snooze">Отложить</string>
+    <string name="snooze_extra_payment">Отложить дополнительный платёж</string>
+    <string name="snooze_these_months">Отложить на эти месяцы</string>
+    <string name="snoozed_until_month">Отложено. Вернётся: %1$s</string>
+    <string name="the_extra_payment_for_name_is_snoozed_for_month">Дополнительный платёж для «%1$s» отложен (%2$s).</string>
+    <string name="the_target_asks_for_nothing_until_then">До этого времени цель ничего не запрашивает.</string>
+    <string name="over_its_target_last_month">Сверх цели в прошлом месяце</string>
     <string name="cloud_close_shared">Все общие бюджеты, которыми вы владеете, также будут закрыты. Доступ потеряют все. Чтобы сохранить общий доступ к бюджету, сначала передайте право владения.</string>
     <string name="cloud_household">Общие бюджеты</string>
-    <string name="cloud_household_detail">Общие бюджеты зашифрованы для участников. Синхронизацию оплачивает владелец. Обновите все устройства перед редактированием. Старые приложения могут перестать синхронизировать изменённый бюджет.</string>
+    <string name="cloud_household_detail">Ведите бюджет вместе с теми, кому доверяете. Общие бюджеты защищены сквозным шифрованием, а подписка Sync нужна только владельцу.</string>
+    <string name="cloud_household_encrypted">Бюджеты шифруются перед отправкой. Открыть их могут только ваши устройства и те, с кем вы делитесь бюджетом.</string>
+    <string name="household_change_role">%1$s: %2$s. Изменить роль</string>
+    <string name="household_copy">Копировать приглашение</string>
+    <string name="household_create">Создать приглашение</string>
+    <string name="household_email">Эл. почта этого человека</string>
+    <string name="household_email_help">Адрес, с которым этот человек входит в UrBudget. Приглашение сработает только для него.</string>
+    <string name="household_finish">Завершить присоединение</string>
+    <string name="household_invitation">Приглашение</string>
+    <string name="household_invitation_for">Приглашение для %1$s</string>
+    <string name="household_invite">Пригласить</string>
+    <string name="household_invite_to">Пригласить в «%1$s»</string>
+    <string name="household_invited_you">Вас приглашает %1$s</string>
+    <string name="household_join">Присоединиться к бюджету</string>
+    <string name="household_joined">Вы присоединились. Бюджет откроется здесь после синхронизации устройства владельца.</string>
+    <string name="household_more">Ещё для %1$s</string>
+    <string name="household_paste">Вставьте полученное приглашение</string>
+    <string name="household_paste_help">Можно вставить всё сообщение. Вы увидите отправителя, прежде чем присоединиться.</string>
+    <string name="household_qr">QR-код приглашения</string>
+    <string name="household_role">Что можно делать</string>
+    <string name="household_row">Приглашайте людей и присоединяйтесь к бюджетам, которыми с вами поделились.</string>
+    <string name="household_scan_help">Вы рядом? Этот код можно отсканировать в UrBudget на телефоне: «Присоединиться к бюджету».</string>
+    <string name="household_scanner_unavailable">Камера недоступна. Вставьте приглашение или разрешите доступ к камере для UrBudget в настройках телефона.</string>
+    <string name="household_send">Отправить приглашение</string>
+    <string name="household_setup">Включите или разблокируйте синхронизацию на этом устройстве, и вы сразу присоединитесь.</string>
+    <string name="household_share">Поделиться бюджетом</string>
+    <string name="household_sharing">Управление доступом</string>
+    <string name="household_sign_in">Вас пригласили в бюджет. Войдите с тем адресом почты, на который отправлено приглашение.</string>
+    <string name="household_sign_out">Общие бюджеты закроются здесь, пока вы снова не войдёте.</string>
+    <string name="household_view_only">Только просмотр</string>
+    <string name="household_view_only_detail">Вы можете просматривать этот бюджет, но не менять его. Владелец может разрешить вам редактирование.</string>
+    <string name="household_you">Вы</string>
+    <string name="sign_out_of_urbudget">Выйти из UrBudget?</string>
+    <string name="sync_stops_on_this_device_and_it_forgets_the">Синхронизация остановится на этом устройстве, и ключ синхронизации будет забыт. Ваши бюджеты здесь останутся без изменений.</string>
+    <plurals name="bank_fixes_applied_of_count">
+        <item quantity="one">Применено %2$s из %1$s исправления.</item>
+        <item quantity="few">Применено %2$s из %1$s исправлений.</item>
+        <item quantity="many">Применено %2$s из %1$s исправлений.</item>
+        <item quantity="other">Применено %2$s из %1$s исправления.</item>
+    </plurals>
+    <string name="date_to">По</string>
+    <plurals name="quick_categories_change_count">
+        <item quantity="one">Изменения затронут %2$s из %1$s категории.</item>
+        <item quantity="few">Изменения затронут %2$s из %1$s категорий.</item>
+        <item quantity="many">Изменения затронут %2$s из %1$s категорий.</item>
+        <item quantity="other">Изменения затронут %2$s из %1$s категории.</item>
+    </plurals>
+    <string name="report_age_change">Изменение %1$s</string>
+    <string name="assistant_choose_model">Выберите модель</string>
+    <string name="assistant_choose_model_help">Выберите модель с поддержкой инструментов и контекстом не менее 32K токенов.</string>
+    <string name="assistant_custom_help">Любой ИИ-сервис, который работает с API OpenAI. Оплату взимает его компания, а ваш ключ отправляется только на этот адрес.</string>
+    <string name="assistant_model_name">Название модели (необязательно)</string>
+    <string name="assistant_model_name_help">Нужно, только если сервис не показывает список своих моделей.</string>
+    <string name="assistant_provider_custom">Другой ИИ-сервис (совместимый с OpenAI)</string>
+    <string name="assistant_service_address">Адрес сервиса</string>
+    <string name="connected_to_address">Подключено к %1$s.</string>
 </resources>

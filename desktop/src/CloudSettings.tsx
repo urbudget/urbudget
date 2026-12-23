@@ -6,6 +6,7 @@ import { Modal } from "./forms";
 import { BusyLabel, BusySpinner, Reveal, SlowSpinner, usePageData, useToast } from "./ui";
 import { localDate, localDateTime, msg, t, tc, tn } from "./i18n";
 import { Household } from "./Household";
+import { QrImage } from "./QrImage";
 import "./cloud.css";
 
 /** "just now", "5 minutes ago", "3 hours ago", or the date. */
@@ -391,23 +392,12 @@ function Locked({ cloud: state, secret, onDone, reset }: { cloud: Cloud; secret:
 }
 
 /** A code as a QR code with its characters under it, which are what a screen reader and a
- *  keyboard get. The squares are one path with the four-square margin scanners expect, always
- *  dark on white whatever the window's theme: a scanner reads contrast, not style. */
+ *  keyboard get. */
 function ShownCode({ code, label }: { code: PairingCode; label: string }) {
   const characters = useId();
-  const { size, modules } = code.qr;
-  const margin = 4;
-  let path = "";
-  for (let y = 0; y < size; y++)
-    for (let x = 0; x < size; x++)
-      if (modules[y * size + x] === "1") path += `M${x + margin} ${y + margin}h1v1h-1z`;
-  const side = size + margin * 2;
   return (
     <>
-      <svg className="pairing-qr" viewBox={`0 0 ${side} ${side}`} role="img" aria-label={label} aria-describedby={characters} shapeRendering="crispEdges">
-        <rect width={side} height={side} fill="#fff" />
-        <path d={path} fill="#000" />
-      </svg>
+      <QrImage qr={code.qr} label={label} describedBy={characters} />
       <code id={characters} className="pairing-code" dir="ltr">
         {code.code}
       </code>
@@ -627,6 +617,7 @@ export function SyncSettings({
   cloud: state,
   budgetId,
   manageBudgets,
+  openBudget,
 }: {
   cloud: Cloud;
   budgetId: string;
@@ -634,6 +625,7 @@ export function SyncSettings({
   isClean: () => boolean;
   /** Opens the budget library, where every budget is listed. */
   manageBudgets?: () => void;
+  openBudget?: (id: string) => Promise<void>;
 }) {
   const toast = useToast();
   const [confirm, setConfirm] = useState<null | { title: string; text: ReactNode; label: string; danger?: boolean; action: () => Promise<void> }>(null);
@@ -820,7 +812,7 @@ export function SyncSettings({
   );
 
   /** What sync does and which secret opens the budgets: said before sync is on, and kept under More after. */
-  const about = overview?.sync.household ? t("Shared budgets are encrypted for their members. The owner pays for sync. Update all devices before editing. Older apps may stop syncing an edited budget.") :
+  const about = overview?.sync.household ? t("Keeps your budgets the same on all your devices. End-to-end encrypted: only your devices, and the people you share a budget with, can open them. $3/month, cancel anytime.") :
     status.sync.secret === "passphrase"
       ? t("Keeps your budgets the same on all your devices. End-to-end encrypted: they're encrypted on your computer before upload, and only your devices and your sync passphrase can open them. $3/month, cancel anytime.")
       : t("Keeps your budgets the same on all your devices. End-to-end encrypted: they're encrypted on your computer before upload, and only your devices and your recovery code can open them. $3/month, cancel anytime.");
@@ -862,7 +854,10 @@ export function SyncSettings({
                 onClick={() =>
                   setConfirm({
                     title: t("Sign out of UrBudget?"),
-                    text: <p>{t("Sync stops on this computer and it forgets the sync key. Your budgets here stay as they are.")}</p>,
+                    text: <>
+                      <p>{t("Sync stops on this device and it forgets the sync key. Your budgets here stay as they are.")}</p>
+                      {status.library?.entries.some((entry) => entry.access) && <p>{t("Shared budgets close here until you sign in again.")}</p>}
+                    </>,
                     label: t("Sign out"),
                     action: async () => {
                       state.setStatus(await cloud.signOut());
@@ -884,7 +879,7 @@ export function SyncSettings({
       </section>
 
       {email && overview?.sync.household && overview.user.email === email && (
-        <Household key={email} email={email} unlocked={!!status.sync.unlocked} changed={async (sync) => {
+        <Household key={email} email={email} unlocked={!!status.sync.unlocked} passAt={passAt} budgetId={budgetId} open={openBudget} changed={async (sync) => {
           loadOverview();
           if (sync) await state.syncNow();
         }} />

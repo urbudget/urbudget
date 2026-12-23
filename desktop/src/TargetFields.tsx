@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { api } from "./bridge";
 import type { Step } from "./steps";
-import { today, type Budget } from "./types";
+import type { Budget } from "./types";
 import { DateInput, MonthInput, usePageData } from "./ui";
 import { ordinal } from "./format";
 import { getLanguage, msg, t, tn } from "./i18n";
@@ -38,7 +38,7 @@ export type TargetFieldValues = {
 /**
  * What a target editor sends when it saves or previews (form.rs `Form`): its fields as they are and
  * as they opened, the amount, the month shown, the change's month (null for the category's own
- * target), whether it's a new change, and the snooze switch where the form has one.
+ * target), and whether it's a new change. Snoozing isn't the form's (Snooze.tsx).
  */
 export type TargetForm = {
   fields: TargetFieldValues;
@@ -47,7 +47,6 @@ export type TargetForm = {
   month: string;
   from: string | null;
   newChange: boolean;
-  snoozed?: boolean;
 };
 
 /**
@@ -58,14 +57,13 @@ export type TargetForm = {
 export type OpeningRequest = { categoryId?: string; month: string; from?: string | null; newChange?: boolean; newCategory?: boolean };
 /**
  * What an editor opens on (form.rs `opening_read`): the version's fields as the engine reads its
- * goal, its amount, and the snooze switch as it opens (the version is snoozed in `month`); and
+ * goal and its amount; and
  * around them (form/editor.rs) the From a new change opens on, why the `from` asked for can't be a
  * new change's, the version's kind in a word or two, and the changes after `month`.
  */
 export type TargetOpening = {
   fields: TargetFieldValues;
   amount: number;
-  snoozed: boolean;
   defaultFrom: string;
   fromRefusal?: Phrase;
   kindWords: string;
@@ -116,24 +114,15 @@ export function TargetFields({
   fields,
   opened,
   onChange,
-  snoozed,
-  onSnooze,
-  currentMonth = today().slice(0, 7),
-  month = currentMonth,
-  paymentCategory = false,
   startMonth = true,
 }: {
   fields: TargetFieldValues;
   /** The fields as the editor opened: an imported kind stays on offer. */
   opened: TargetFieldValues;
   onChange: (f: TargetFieldValues) => void;
-  /** The snooze switch, shown in the current month for a target that isn't a card's. */
-  snoozed: boolean;
-  onSnooze: (on: boolean) => void;
-  paymentCategory?: boolean;
   /** Off for a change from a later month (Request 59): it starts in its From month. */
   startMonth?: boolean;
-} & TargetMonthContext) {
+}) {
   const change = (values: Partial<TargetFieldValues>) => onChange({ ...fields, ...values });
   const need = fields.behaviour === "set" || fields.behaviour === "refill";
   const { cadence } = fields;
@@ -177,7 +166,7 @@ export function TargetFields({
               <option value={13}>{t("Yearly")}</option>
               {Array.from({ length: 10 }, (_, i) => (
                 <option key={i} value={i + 3}>
-                  {tn(i + 2, "Every {count} months", "Every {count} months")}
+                  {tn(i + 2, "Every month", "Every {count} months")}
                 </option>
               ))}
               <option value={14}>{t("Every two years")}</option>
@@ -237,13 +226,6 @@ export function TargetFields({
           {t("Start month")}
           {/* Not <input type=month>: the Mac's window shows it as text and rewrote it as typed (Request 58). */}
           <MonthInput label={t("Target start month")} required value={fields.start ?? ""} onChange={(m) => m && change({ start: m })} />
-        </label>
-      )}
-      {month === currentMonth && !paymentCategory && (
-        // Search's Snooze a target lands here (search/routes.ts).
-        <label className="checkbox-label" data-search-anchor="snooze">
-          <input aria-label={t("Snooze target this month")} type="checkbox" checked={snoozed} onChange={(e) => onSnooze(e.target.checked)} />
-          {t("Snooze target this month")}
         </label>
       )}
     </>

@@ -172,7 +172,7 @@ export function LoanReshape({ budget, transactionId, loanAccountId, close }: { b
             </>
           ) : (
             <p className="help">
-              {tn(setup.costLines.length, "Its {count} cost line ({amount}) will become one charge on the loan, kept as the statement's record; the payment will become one transfer.",
+              {tn(setup.costLines.length, "Its {count} cost line ({amount}) becomes one charge on the loan, kept as the statement's record; the payment becomes one transfer.",
                 "Its {count} cost lines ({amount}) become one charge on the loan, kept as the statement's record; the payment becomes one transfer.", {
                 count: formatCount(setup.costLines.length),
                 amount: money(setup.costTotal),

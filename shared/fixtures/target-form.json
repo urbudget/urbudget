@@ -6,43 +6,36 @@
       "name": "newTarget",
       "about": "No target yet: the fields a new one opens with save a monthly set-aside target starting in the month shown, due on the last day.",
       "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 0},
-      "form": {"fields": {"behaviour": "set", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2027-01-28", "start": "2027-01"}, "amount": 30000, "month": "2027-01", "from": null, "newChange": false, "snoozed": false},
+      "form": {"fields": {"behaviour": "set", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2027-01-28", "start": "2027-01"}, "amount": 30000, "month": "2027-01", "from": null, "newChange": false},
       "goal": {"goal_type": "NEED", "goal_target": 300000, "goal_creation_month": "2027-01-01", "goal_needs_whole_amount": true, "goal_cadence": 1, "goal_cadence_frequency": 1}
     },
     {
       "name": "plainAmountStaysPlain",
       "about": "A plain amount each month (no goal) saved as it opened stays one: no goal.",
       "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 30000},
-      "form": {"fields": {"behaviour": "set", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2027-01-28", "start": "2027-01"}, "amount": 30000, "month": "2027-01", "from": null, "newChange": false, "snoozed": false},
+      "form": {"fields": {"behaviour": "set", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2027-01-28", "start": "2027-01"}, "amount": 30000, "month": "2027-01", "from": null, "newChange": false},
       "goal": null
     },
     {
       "name": "plainAmountNewAmountStaysPlain",
       "about": "Only its amount changed, a plain amount stays plain.",
       "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 20000},
-      "form": {"fields": {"behaviour": "set", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2027-01-28", "start": "2027-01"}, "amount": 30000, "month": "2027-01", "from": null, "newChange": false, "snoozed": false},
+      "form": {"fields": {"behaviour": "set", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2027-01-28", "start": "2027-01"}, "amount": 30000, "month": "2027-01", "from": null, "newChange": false},
       "goal": null
     },
     {
       "name": "plainAmountWithTheFieldsAsTheAppOpenedThem",
       "about": "The same with the fields as the app opened them, sent as `opened`.",
       "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 30000},
-      "form": {"fields": {"behaviour": "set", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2027-01-28", "start": "2027-01"}, "opened": {"behaviour": "set", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2027-01-28", "start": "2027-01"}, "amount": 30000, "month": "2027-01", "from": null, "newChange": false, "snoozed": false},
+      "form": {"fields": {"behaviour": "set", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2027-01-28", "start": "2027-01"}, "opened": {"behaviour": "set", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2027-01-28", "start": "2027-01"}, "amount": 30000, "month": "2027-01", "from": null, "newChange": false},
       "goal": null
     },
     {
       "name": "plainAmountDueDayMakesAGoal",
       "about": "A due day chosen is timing: it becomes a goal.",
       "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 30000},
-      "form": {"fields": {"behaviour": "set", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 15, "due": "2027-01-28", "start": "2027-01"}, "amount": 30000, "month": "2027-01", "from": null, "newChange": false, "snoozed": false},
+      "form": {"fields": {"behaviour": "set", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 15, "due": "2027-01-28", "start": "2027-01"}, "amount": 30000, "month": "2027-01", "from": null, "newChange": false},
       "goal": {"goal_type": "NEED", "goal_target": 300000, "goal_creation_month": "2027-01-01", "goal_needs_whole_amount": true, "goal_cadence": 1, "goal_cadence_frequency": 1, "goal_day": 15}
-    },
-    {
-      "name": "plainAmountSnoozedMakesAGoal",
-      "about": "Snoozed for the month shown, it needs a goal to say so.",
-      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 30000},
-      "form": {"fields": {"behaviour": "set", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2027-01-28", "start": "2027-01"}, "amount": 30000, "month": "2027-01", "from": null, "newChange": false, "snoozed": true},
-      "goal": {"goal_type": "NEED", "goal_target": 300000, "goal_creation_month": "2027-01-01", "goal_needs_whole_amount": true, "goal_cadence": 1, "goal_cadence_frequency": 1, "goal_snoozed_at": "2027-01-01"}
     },
     {
       "name": "newTargetRefill",
@@ -297,29 +290,15 @@
       "goal": {"goal_type": "NEED", "goal_cadence": 4, "goal_cadence_frequency": 1, "goal_target_date": "2027-02-28", "goal_creation_month": "2026-10-01", "goal_target": 100000, "goal_needs_whole_amount": true}
     },
     {
-      "name": "snoozeSwitchOn",
-      "about": "Snoozed for the month shown.",
-      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 10000, "goal": {"goal_type": "NEED", "goal_cadence": 2, "goal_cadence_frequency": 1, "goal_day": 6, "goal_needs_whole_amount": true, "goal_target": 100000, "goal_creation_month": "2026-10-20"}},
-      "form": {"fields": {"behaviour": "set", "cadence": 2, "interval": 1, "weekday": 6, "monthDay": 0, "due": "2026-12-28", "start": "2026-10"}, "amount": 10000, "month": "2026-12", "from": null, "newChange": false, "snoozed": true},
-      "goal": {"goal_type": "NEED", "goal_cadence": 2, "goal_cadence_frequency": 1, "goal_day": 6, "goal_needs_whole_amount": true, "goal_target": 100000, "goal_creation_month": "2026-10-20", "goal_snoozed_at": "2026-12-01"}
-    },
-    {
-      "name": "snoozeSwitchOffClearsASnooze",
-      "about": "The switch off clears a snooze the goal had.",
+      "name": "anotherKindKeepsTheSnooze",
+      "about": "Another kind starts its goal afresh, and the month stays snoozed.",
       "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 10000, "goal": {"goal_type": "NEED", "goal_cadence": 2, "goal_cadence_frequency": 1, "goal_day": 6, "goal_needs_whole_amount": true, "goal_target": 100000, "goal_creation_month": "2026-10-20", "goal_snoozed_at": "2026-12-01"}},
-      "form": {"fields": {"behaviour": "set", "cadence": 2, "interval": 1, "weekday": 6, "monthDay": 0, "due": "2026-12-28", "start": "2026-10"}, "amount": 10000, "month": "2026-12", "from": null, "newChange": false, "snoozed": false},
-      "goal": {"goal_type": "NEED", "goal_cadence": 2, "goal_cadence_frequency": 1, "goal_day": 6, "goal_needs_whole_amount": true, "goal_target": 100000, "goal_creation_month": "2026-10-20", "goal_snoozed_at": null}
+      "form": {"fields": {"behaviour": "TBD", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2027-06-30", "start": "2026-10"}, "amount": 10000, "month": "2026-12", "from": null, "newChange": false},
+      "goal": {"goal_type": "TBD", "goal_target": 100000, "goal_creation_month": "2026-10-20", "goal_target_date": "2027-06-30", "goal_snoozed_at": "2026-12-01"}
     },
     {
-      "name": "snoozeSwitchOffLeavesNoneAsNone",
-      "about": "The switch off with no snooze stored adds none.",
-      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 10000, "goal": {"goal_type": "NEED", "goal_cadence": 2, "goal_cadence_frequency": 1, "goal_day": 6, "goal_needs_whole_amount": true, "goal_target": 100000, "goal_creation_month": "2026-10-20"}},
-      "form": {"fields": {"behaviour": "set", "cadence": 2, "interval": 1, "weekday": 6, "monthDay": 0, "due": "2026-12-28", "start": "2026-10"}, "amount": 10000, "month": "2026-12", "from": null, "newChange": false, "snoozed": false},
-      "goal": {"goal_type": "NEED", "goal_cadence": 2, "goal_cadence_frequency": 1, "goal_day": 6, "goal_needs_whole_amount": true, "goal_target": 100000, "goal_creation_month": "2026-10-20"}
-    },
-    {
-      "name": "noSwitchKeepsTheSnooze",
-      "about": "Where the form has no switch, a snooze stays as stored, a date-time from YNAB too.",
+      "name": "aSnoozeStays",
+      "about": "Snoozing isn't the form's: a snooze stays as stored, a date-time from YNAB too.",
       "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 10000, "goal": {"goal_type": "NEED", "goal_cadence": 2, "goal_cadence_frequency": 1, "goal_day": 6, "goal_needs_whole_amount": true, "goal_target": 100000, "goal_creation_month": "2026-10-20", "goal_snoozed_at": "2026-12-03T09:30:00"}},
       "form": {"fields": {"behaviour": "set", "cadence": 2, "interval": 1, "weekday": 6, "monthDay": 0, "due": "2026-12-28", "start": "2026-10"}, "amount": 10000, "month": "2027-01", "from": null, "newChange": false},
       "goal": {"goal_type": "NEED", "goal_cadence": 2, "goal_cadence_frequency": 1, "goal_day": 6, "goal_needs_whole_amount": true, "goal_target": 100000, "goal_creation_month": "2026-10-20", "goal_snoozed_at": "2026-12-03T09:30:00"}

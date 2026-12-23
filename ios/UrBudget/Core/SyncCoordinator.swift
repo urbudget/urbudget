@@ -23,6 +23,9 @@ final class SyncCoordinator {
     /// A sync code the phone's own Camera opened the app with (`urbudget://…`), until Account &
     /// sync has acted on it.
     var scannedLink: String?
+    var heldInvitation: HeldInvitation?
+    /// The library's budgets shared with others.
+    private(set) var shared: [SharedEntry] = []
 
     @ObservationIgnored private weak var store: BudgetStore?
     @ObservationIgnored private var listener: Task<Void, Never>?
@@ -111,6 +114,8 @@ final class SyncCoordinator {
         if let next = try? await store?.service("cloud_status") { status = next }
         if let library = try? await store?.service("library_snapshot") {
             pending = library.rows("entries").contains { $0.flag("pending") }
+            let entries = SharedEntry.all(library)
+            if entries != shared { shared = entries }
             // A lock or sign-out closes the native file outside a sync pass.
             // Invalidate the screen and its widget copy even with no new report.
             if let store, store.identity != nil, library.has("activeId"), library["activeId"].isNull {
@@ -358,4 +363,31 @@ func syncInvalidatesActive(_ report: JSON, library: JSON, identity: String?, rev
 
 func syncBackgroundEligible(_ status: JSON) -> Bool {
     !status.text("email").isEmpty && status["sync"]["protocol"].int == 2 && status["sync"].flag("enabled")
+}
+
+/// A budget in the library shared with others, and whether this account may change it.
+struct SharedEntry: Equatable {
+    var id: String
+    var path: String
+    var canWrite: Bool
+
+    static func all(_ library: JSON) -> [SharedEntry] {
+        library.rows("entries").filter { !$0["access"].object.isEmpty }.map {
+            SharedEntry(id: $0.text("id"), path: $0.text("path"), canWrite: $0["access"].flag("canWrite", true))
+        }
+    }
+}
+
+extension [SharedEntry] {
+    /// The open one. A budget is open under its path (`BudgetStore.identity`), never its library id.
+    func open(_ identity: String?) -> SharedEntry? { first { !$0.path.isEmpty && $0.path == identity } }
+}
+
+/// An invitation accepted before sync was set up here: Account & sync finishes joining once it is.
+/// It holds a secret, so it is only ever kept in memory.
+struct HeldInvitation: Equatable {
+    var account: String
+    var code: String
+    /// Finishing it failed once: it waits to be asked again instead of trying on and on.
+    var failed = false
 }

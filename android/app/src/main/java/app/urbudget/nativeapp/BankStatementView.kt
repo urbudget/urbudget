@@ -169,7 +169,7 @@ internal fun fixOutcome(applied: JSONObject): FixOutcome {
     val refused = results.filterNot { it.optBoolean("applied") }
     val done = results.size - refused.size
     val notice = when {
-        refused.isNotEmpty() -> Words[R.string.bank_fixes_applied_of, done.toString(), results.size.toString()] + " " +
+        refused.isNotEmpty() -> Words.count(R.plurals.bank_fixes_applied_of_count, results.size.toLong(), Money.count(done.toLong())) + " " +
             Words.count(R.plurals.bank_fixes_refused, refused.size.toLong(), refused[0].string("problem").ifBlank { Words[R.string.bank_fix_line_changed] })
         else -> Words.count(R.plurals.bank_fixes_applied, done.toLong())
     }

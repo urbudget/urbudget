@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Remove
@@ -129,8 +130,12 @@ private fun EditorHead(title: String, detail: String?, close: () -> Unit, pill: 
 internal fun StatePill(cell: PlanCell, planned: Boolean) {
     val color by animateColorAsState(planColor(cell), label = "state")
     val words = PlannerRules.words(cell, planned)
-    Text(words, Modifier.clip(RoundedCornerShape(8.dp)).background(color.copy(alpha = .14f)).padding(horizontal = 9.dp, vertical = 4.dp),
+    Row(Modifier.clip(RoundedCornerShape(8.dp)).background(color.copy(alpha = .14f)).padding(horizontal = 9.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (cell == PlanCell.Snoozed) Icon(Icons.Filled.Bedtime, null, Modifier.size(12.dp), tint = color)
+        Text(words,
         color = if (cell == PlanCell.None || cell == PlanCell.Empty) ur.text2 else color, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1)
+    }
 }
 
 /** The fields between an editor's head and its buttons: they scroll when the panel hasn't room for them all. */
@@ -171,6 +176,11 @@ private fun ColumnScope.MonthEditor(view: PlannerView, editor: PlanEditor, categ
     val row = view.plan.row(from, id)
     val month = view.plan.month(from)
     val card = PlannerRules.isCard(category)
+    // Any of the months can still be snoozed; or they're all snoozed already, and ask for no amount to change.
+    val open = PlanPeriods.months(from, editor.end).mapNotNull { base.row(it, id) }
+    val snoozable = open.any { it.snooze == false }
+    val asleep = !snoozable && open.any { it.snooze == true }
+    val until = open.lastOrNull()?.snoozedUntil
     // Until it's touched the amount is the target in the month, as the changes kept so far leave it.
     val target = base.target(id, from)
     LaunchedEffect(target, editor.touched) { if (!editor.touched && editor.pad.cents != target) editor.pad.set(target) }
@@ -189,7 +199,9 @@ private fun ColumnScope.MonthEditor(view: PlannerView, editor: PlanEditor, categ
                 if (ending != null) add(MonthFigure(stringResource(R.string.available_at_the_end_of_month, monthAbbrev(from)), ending, tone = true))
             }, view)
         }
-        if (can) {
+        if (asleep && until != null) SnoozeNote(until, open.last().loan, open.last().status == "underfunded", Modifier.clip(RoundedCornerShape(14.dp))) {
+            SnoozeButton(stringResource(R.string.end_snooze), true, { view.snooze(id, from, editor.end, false) })
+        } else if (can) {
             val adds = base.addsUp(id, from)
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 AmountStepper(if (bare) view.name(id) + " · " + spanName(from, editor.end) else stringResource(if (single) R.string.target_label else R.string.target_each_month), editor, view.currency, target)
@@ -202,7 +214,6 @@ private fun ColumnScope.MonthEditor(view: PlannerView, editor: PlanEditor, categ
                 QuickAmounts(editor, buildList {
                     if (previous != target) add(stringResource(R.string.same_as_month, monthAbbrev(before)) to previous)
                     addAll(PlanAmounts.tenPercent(target))
-                    if (adds && editor.span != PlanSpan.On) add(stringResource(if (single) R.string.skip_this_month else R.string.skip_these_months) to 0L)
                 })
             }
             if (adds) {
@@ -220,6 +231,8 @@ private fun ColumnScope.MonthEditor(view: PlannerView, editor: PlanEditor, categ
             Outcome(view, id)
         } else Text(PlannerRules.notPlanned(category) ?: if (from <= view.current) stringResource(R.string.what_happened_or_is_happening_now_targets_can, monthLabel(shiftMonth(view.current, 1)))
             else stringResource(R.string.its_target_saves_up_by_a_date_so_it_changes_from), color = ur.text2, style = MaterialTheme.typography.bodyMedium)
+        if (!tight && snoozable) SnoozeButton(stringResource(if (open.last().loan) R.string.snooze_extra_payment else if (single) R.string.target_snooze else R.string.snooze_these_months), false,
+            { view.snooze(id, from, editor.end, true) }, Modifier.fillMaxWidth())
         if (!tight) Links(buildList {
             // This month's target, or a first one, is the Budget page's to change: a card's and a linked loan's come from the card and the loan.
             if (single && !card && !PlannerRules.isLoan(category) && (from == view.current || !PlannerRules.plannable(category)))
@@ -229,7 +242,7 @@ private fun ColumnScope.MonthEditor(view: PlannerView, editor: PlanEditor, categ
         })
     }
     EditorFoot(editor) {
-        if (!can) SecondaryButton(stringResource(R.string.common_close), { view.cancel() }, Modifier.fillMaxWidth()) else KeepButtons(view)
+        if (!can || asleep) SecondaryButton(stringResource(R.string.common_close), { view.cancel() }, Modifier.fillMaxWidth()) else KeepButtons(view)
     }
 }
 
@@ -291,7 +304,7 @@ private fun AmountStepper(label: String, editor: PlanEditor, currency: String, f
                 .clickable(role = Role.Button, onClickLabel = label) { editor.typing = !editor.typing }.padding(horizontal = 10.dp).testTag("planner-amount"), contentAlignment = Alignment.Center) {
                 PadAmount(editor.pad, currency, color = if (editor.typing) ur.accent else ur.text, large = 26.sp)
             }
-            RoundIconButton(Icons.Outlined.Add, stringResource(R.string.tab_more), { step(true) })
+            RoundIconButton(Icons.Outlined.Add, stringResource(R.string.chart_more), { step(true) })
         }
     }
 }
@@ -372,7 +385,7 @@ private fun ColumnScope.ToolEditor(view: PlannerView, editor: PlanEditor, catego
         AmountStepper(stringResource(when (kind) { PlanEditing.Change -> R.string.new_target; PlanEditing.OneOff -> R.string.extra_in_that_month; else -> R.string.what_it_costs }), editor, view.currency,
             if (kind == PlanEditing.Change) target else 0)
         if (kind == PlanEditing.Change && !tight) QuickAmounts(editor, PlanAmounts.tenPercent(target))
-        MonthField(editor.from, { editor.from = it }, stringResource(when (kind) { PlanEditing.Change -> R.string.date_from; PlanEditing.OneOff -> R.string.period_month; else -> R.string.target_needed_by }),
+        MonthField(editor.from, { editor.from = it }, stringResource(when (kind) { PlanEditing.Change -> R.string.target_change_from_label; PlanEditing.OneOff -> R.string.period_month; else -> R.string.target_needed_by }),
             MonthLimits(earliest = YearMonth.parse(next)))
         // Something extra adds to a target that asks for an amount each month, in the month it's for.
         val adds = kind == PlanEditing.Change || base.addsUp(id, if (kind == PlanEditing.Save) next else editor.from)

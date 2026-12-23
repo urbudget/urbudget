@@ -196,7 +196,7 @@ struct CategoryPlanView: View {
             Text("Month by month")
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
-                if TargetChanges.ordinary(category) { Text("Tap a later month to change its target.") }
+                if TargetChanges.ordinary(category) { Text("Tap a later month to change its target or snooze it. You can snooze this month too.") }
                 Text("Later months, in italics, are planned: each target funded, with what's scheduled, bills from targets and everyday spending as the Forecast expects them.")
                 if let began { Text("Your budget starts in \(Dates.monthLabel(began)), so the months before it are empty.") }
             }
@@ -207,8 +207,27 @@ struct CategoryPlanView: View {
 
     @ViewBuilder private func changes(_ plan: Plan) -> some View {
         let currency = store.currency
-        if let changes = plan.changes[categoryId], !changes.isEmpty {
+        let changes = plan.changes[categoryId] ?? [], snoozes = plan.snoozes[categoryId] ?? []
+        if !changes.isEmpty || !snoozes.isEmpty {
             Section("Changes ahead") {
+                ForEach(Array(snoozes.enumerated()), id: \.offset) { _, snooze in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                Text(snooze.when)
+                                if snooze.pending { ChangedKey().frame(width: 14, height: 12).accessibilityLabel(Text("Not applied")) }
+                            }
+                            HStack(spacing: 5) { Image(systemName: "moon.zzz.fill").accessibilityHidden(true); Text("Snoozed") }.font(.footnote)
+                                .foregroundStyle(snooze.removed ? Color.secondary : .urSnooze)
+                        }
+                        .strikethrough(snooze.removed, color: .secondary)
+                        Spacer(minLength: 8)
+                        if !snooze.removed {
+                            Button("End snooze") { planner.snooze(categoryId, from: snooze.from, through: snooze.through, on: false) }
+                                .buttonStyle(.borderless).foregroundStyle(Color.urAccent)
+                        }
+                    }
+                }
                 ForEach(Array(changes.enumerated()), id: \.offset) { _, change in
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 2) {
@@ -246,7 +265,9 @@ struct CategoryPlanView: View {
             let target = (planner.steady ?? plan).target(categoryId, next)
             Section("Recent months") {
                 ValueRow(title: String(localized: "Usually spends"), value: money(usual.amount, currency),
-                         subtitle: usual.overRunning > 0 ? String(localized: "Over its target \(usual.overRunning) months running", locale: .app) : nil)
+                         subtitle: usual.overRunning == 1
+                             ? String(localized: "Over its target last month")
+                             : usual.overRunning > 1 ? String(localized: "Over its target \(usual.overRunning) months running", locale: .app) : nil)
                 PlanRecentBars(usual: usual, currency: currency)
                 if TargetChanges.ordinary(category), let target, target.addsUp, usual.raise > target.amount {
                     Button { planner.add([.target(category: categoryId, from: next, through: nil, amount: usual.raise)]) } label: {
@@ -487,14 +508,17 @@ private struct PlanMonthRow: View {
                 HStack(spacing: 6) {
                     title.frame(maxWidth: .infinity, alignment: .leading)
                     ForEach(columns, id: \.label) { column in
-                        let changed = column.was.map { $0 != column.value } ?? false
+                        // The moon for a snoozed month's target, which asks for nothing.
+                        let asleep = column.label == columns.first?.label && row.snoozedUntil != nil && row.target == 0
+                        let changed = column.was.map { $0 != column.value } ?? false || asleep && was != nil && was?.snoozedUntil == nil
                         HStack(spacing: 3) {
                             if changed { Circle().fill(Color.urAccent).frame(width: 5, height: 5) }
-                            Text(amounts: AppLanguage.leftToRight(Money.bare(column.value, currency: currency))).monospacedDigit()
+                            if asleep { Image(systemName: "moon.zzz.fill").foregroundStyle(Color.urSnooze) } else { Text(amounts: AppLanguage.leftToRight(Money.bare(column.value, currency: currency))).monospacedDigit()
                                 .fontWeight(column.label == columns.last?.label ? .semibold : .regular)
                                 .foregroundStyle(column.negative ? Color.urNegative : planned ? Color.primary.opacity(0.75) : Color.primary)
                                 .contentTransition(.numericText())
                                 .animation(.smooth(duration: 0.3), value: column.value)
+                            }
                         }
                         .lineLimit(1).minimumScaleFactor(0.6)
                         .frame(maxWidth: .infinity, alignment: .trailing)

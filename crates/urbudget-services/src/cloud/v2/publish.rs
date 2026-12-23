@@ -117,23 +117,28 @@ pub(super) fn encode(
     #[cfg(feature = "test-support")]
     let _time = urbudget_core::test_support::sync_metrics::span("encode");
     crate::format::check_checkpoint(budget, 10)?;
+    let format = 10;
+    // A save that says it is from an app after this one, for the sharing checks.
+    #[cfg(feature = "test-support")]
+    let (format, page) = if std::env::var_os("SYNC_QA_NEWER").is_some() { (99, None) } else { (format, page) };
     let full = Checkpoint {
-        format: 10,
+        format,
         budget,
         writers,
     };
     let mut packed = None;
     if let Some(page) = page {
-        if let Ok(delta) = pack(&Delta {
+        let saves = Delta {
             format: 10,
             saves: page,
-        }) {
+        };
+        if let Ok(delta) = pack(&saves) {
             let mut size = Counter::default();
             serde_json::to_writer(&mut size, &full).map_err(|e| e.to_string())?;
             #[cfg(feature = "test-support")]
             urbudget_core::test_support::sync_metrics::count("wire_checkpoint_bytes", size.0);
             // Bound a 31-page suffix to <8 MiB. Compare actual sizes on high fan-out.
-            if delta.len() + crypto::FRAME_BYTES <= 256 * 1024 {
+            if delta.len() + crypto::FRAME_BYTES <= 256 * 1024 && sharing::limits::page_fits(context, &saves) {
                 let small =
                     size.0 <= MAX_CIPHERTEXT * 4 / 5 && delta.len().saturating_mul(8) < size.0;
                 if !small {
@@ -152,6 +157,7 @@ pub(super) fn encode(
         }
     }
     context["writer"] = json!("effects-base-1");
+    sharing::limits::check_whole(context, &full)?;
     let image = match packed {
         Some(image) => image,
         None => pack(&full)?,

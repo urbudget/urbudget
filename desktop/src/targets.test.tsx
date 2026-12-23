@@ -16,12 +16,11 @@ const opening = (goal: Record<string, unknown> | null) => {
 };
 /** The fields an editor opens on `goal` in October 2026, as the engine reads them, and those fields with `values` changed. */
 const opened = async (goal: Record<string, unknown> | null, values: Partial<TargetFieldValues> = {}) => ({ ...(await opening(goal)).fields, ...values });
-/** TargetFields over `fields` (as opened, unless given), with what its changes and snooze send. */
+/** TargetFields over `fields` (as opened, unless given), with what its changes send. */
 function fieldsOf(fields: TargetFieldValues, more: Partial<Parameters<typeof TargetFields>[0]> = {}) {
   const onChange = vi.fn();
-  const onSnooze = vi.fn();
-  const view = render(<TargetFields fields={fields} opened={fields} onChange={onChange} snoozed={false} onSnooze={onSnooze} {...more} />);
-  return { onChange, onSnooze, view };
+  const view = render(<TargetFields fields={fields} opened={fields} onChange={onChange} {...more} />);
+  return { onChange, view };
 }
 
 // The goal saved from these fields is the engine's (target_changes/form.rs, shared/fixtures/target-form.json).
@@ -78,31 +77,5 @@ describe("target fields and monthly progress", () => {
     const row = engineRow({ id: "c", assigned: 2500, available: 2500, needed: 3500, upcoming: 6000, availableIndicator: "scheduled", status: "underfunded",
       stillNeeded: 3500, hasTarget: true, snoozed: true, targetProgress: 25 });
     expect(categoryState(row)).toMatchObject({ status: "underfunded", needed: 3500, eventually: 0, snoozed: true, progress: null });
-  });
-});
-
-describe("target snooze controls", () => {
-  it.each(["NEED", "TB", "TBD", "MF", "DEBT"])("offers a nonpayment %s target's snooze only in the current month", async (type) => {
-    const fields = await opened({ goal_type: type, goal_snoozed_at: "2026-09-01" });
-    const { onSnooze, view } = fieldsOf(fields, { month: "2026-10", currentMonth: "2026-10" });
-    // Snoozed in September: not this month, as the engine opens it.
-    expect((await opening({ goal_type: type, goal_snoozed_at: "2026-09-01" })).snoozed).toBe(false);
-    const control = screen.getByRole("checkbox", { name: "Snooze target this month" });
-    expect((control as HTMLInputElement).checked).toBe(false);
-    fireEvent.click(control);
-    expect(onSnooze).toHaveBeenLastCalledWith(true);
-    view.rerender(<TargetFields fields={fields} opened={fields} onChange={vi.fn()} snoozed onSnooze={onSnooze} month="2026-10" currentMonth="2026-10" />);
-    fireEvent.click(screen.getByRole("checkbox", { name: "Snooze target this month" }));
-    expect(onSnooze).toHaveBeenLastCalledWith(false);
-  });
-
-  it.each(["2026-09", "2026-11"])("has no snooze switch while editing a target in %s", async (month) => {
-    fieldsOf(await opened({ goal_type: "NEED", goal_snoozed_at: "2026-09-01" }), { month, currentMonth: "2026-10" });
-    expect(screen.queryByLabelText(/Snooze target/)).toBeNull();
-  });
-
-  it("does not offer snooze for a credit-card payment category", async () => {
-    fieldsOf(await opened({ goal_type: "MF", goal_snoozed_at: "2026-09-01" }), { month: "2026-10", currentMonth: "2026-10", paymentCategory: true });
-    expect(screen.queryByLabelText(/Snooze target/)).toBeNull();
   });
 });

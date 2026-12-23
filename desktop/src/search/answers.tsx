@@ -5,7 +5,7 @@
 // and accessible text alike, and a reveal around it shows it.
 import type { ReactNode } from "react";
 import { formatDate, monthName } from "../format";
-import { list, msg, t, tn } from "../i18n";
+import { list, msg, msgc, t, tn } from "../i18n";
 import { MaskText, useMasked, useMoney } from "../ui/privacy";
 import type { AttentionKind, Figure, GroupKind, Period, Related, Scope, SearchHit, SubjectRef } from "./contract";
 
@@ -20,7 +20,7 @@ export type Names = {
 };
 
 export const SCOPE_LABELS: Record<Scope, string> = {
-  all: msg("All"),
+  all: msgc("lines", "All"),
   transactions: msg("Transactions"),
   budget: msg("Budget"),
   goTo: msg("Go to"),

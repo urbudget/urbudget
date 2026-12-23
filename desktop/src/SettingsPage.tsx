@@ -277,22 +277,22 @@ function importSummary(budget: Budget) {
   const source = budget.importCounts?.sourceTransactions ?? 0;
   const transfers = budget.importCounts?.transferPairs ?? 0;
   const checks = [
-    [audit.accountChecks, (n: number) => tn(n, "{count} account balances", "{count} account balances")] as const,
-    [audit.categoryMonthChecks, (n: number) => tn(n, "{count} category months", "{count} category months")] as const,
-    [audit.monthChecks, (n: number) => tn(n, "{count} monthly unassigned totals", "{count} monthly unassigned totals")] as const,
+    [audit.accountChecks, (n: number) => tn(n, "{count} account balance", "{count} account balances")] as const,
+    [audit.categoryMonthChecks, (n: number) => tn(n, "{count} category month", "{count} category months")] as const,
+    [audit.monthChecks, (n: number) => tn(n, "{count} monthly unassigned total", "{count} monthly unassigned totals")] as const,
   ]
     .filter(([n]) => n > 0)
     .map(([n, what]) => what(n));
   const differences =
     audit.accountDifferences.length + audit.categoryDifferences.length + audit.readyToAssignDifferences.length;
   const values = {
-    accounts: tn(budget.accounts.length, "{count} accounts", "{count} accounts"),
+    accounts: tn(budget.accounts.length, "{count} account", "{count} accounts"),
     rows: fromFiles
-      ? tn(source, "{count} register rows", "{count} register rows")
-      : tn(source, "{count} transactions", "{count} transactions"),
-    transfers: tn(transfers, "{count} linked transfers", "{count} linked transfers"),
+      ? tn(source, "{count} register row", "{count} register rows")
+      : tn(source, "{count} transaction", "{count} transactions"),
+    transfers: tn(transfers, "{count} linked transfer", "{count} linked transfers"),
     checks: list(checks),
-    differences: tn(differences, "{count} differences", "{count} differences"),
+    differences: tn(differences, "{count} difference", "{count} differences"),
   };
   return fromFiles
     ? t("Imported from YNAB's export files: {accounts}, {rows} ({transfers}). Checked {checks}; {differences}.", values)
@@ -399,7 +399,7 @@ export function SettingsPage({
         ]}
       />
 
-      {tab === "sync" && <SyncSettings cloud={cloud} budgetId={budgetId} isClean={isClean} manageBudgets={onManageBudgets} />}
+      {tab === "sync" && <SyncSettings cloud={cloud} budgetId={budgetId} isClean={isClean} manageBudgets={onManageBudgets} openBudget={openBudget} />}
 
       {tab === "general" && (
         <>

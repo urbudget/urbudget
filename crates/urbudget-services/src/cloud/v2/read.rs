@@ -14,6 +14,16 @@ impl<'a> From<&'a Binding> for Verified<'a> {
         Self { version: &binding.remote_version, budget: Cow::Borrowed(&binding.base), writers: Cow::Borrowed(&binding.writers.confirmed) }
     }
 }
+impl<'a> Verified<'a> {
+    /// The stream of a shared budget has only what everyone in it may see.
+    pub(super) fn shared(binding: &'a Binding, own: &OwnRecord) -> Self {
+        Self {
+            version: &binding.remote_version,
+            budget: own.view.shared(&binding.base),
+            writers: Cow::Owned(own.view.shared_writers(&binding.writers.confirmed)),
+        }
+    }
+}
 /// A budget as this person has it: in a shared one, with their own fields put back.
 pub(super) struct Received {
     pub(super) budget: Budget,
@@ -45,6 +55,18 @@ fn effects_page(
         return Err("Invalid effect page or parent.".into());
     }
     Ok(envelope["saves"].take())
+}
+
+/// A whole copy: the budget and who wrote what in it.
+fn whole(key: &crypto::Key, account: &str, head: &Head, bytes: &[u8]) -> Result<(Budget, Writers)> {
+    let (budget, state) = decrypt(key, account, head, bytes)?;
+    Ok((budget, if state.is_null() { Writers::new() } else { serde_json::from_value(state).map_err(|e| e.to_string())? }))
+}
+/// The state after a page of saves.
+fn installed(budget: Budget, saves: Value, writers: Writers) -> Result<(Budget, Writers)> {
+    let next = Store::install_page(budget, saves, writers)?;
+    crate::format::check_checkpoint(&next.0, 6)?;
+    Ok(next)
 }
 
 impl Transport<'_> {
@@ -93,16 +115,25 @@ impl Transport<'_> {
                 payload: Some(payload.clone()),
                 ..head.clone()
             };
-            pages.push(effects_page(&secret, account, &page, bytes, n)?);
+            match effects_page(&secret, account, &page, bytes, n) {
+                Ok(saves) => pages.push(saves),
+                // The full read says what is wrong with it.
+                Err(_) if head.access.is_some() => return Ok(false),
+                Err(error) => return Err(error),
+            }
         }
         pages.reverse();
-        library_api::with_store(db, library, &entry.id, |store| {
+        let received = library_api::with_store(db, library, &entry.id, |store| {
             let committed = store.receive_register(&cursor, &head.version, pages)?;
             if committed {
                 self.auth.cloud.live.editor_blocked(store.folder(), false);
             }
             Ok(committed)
-        })
+        });
+        match received {
+            Err(_) if head.access.is_some() => Ok(false),
+            received => received,
+        }
     }
 
     // Read only the missing suffix. The authenticated installation and
@@ -129,6 +160,7 @@ impl Transport<'_> {
     ) -> Result<(Budget, Writers)> {
         let secret=sharing::content(key,bootstrap,head)?;
         let key=&*secret;
+        let broken = |error| sharing::restore::unreadable(head, error);
         let mut cursor = head.version.parse::<u64>().map_err(|e| e.to_string())?;
         if head.state == "trashed" {
             cursor = cursor.checked_sub(1).ok_or("Invalid trash version")?;
@@ -152,16 +184,10 @@ impl Transport<'_> {
                 ..head.clone()
             };
             if !delta {
-                let (budget, state) = decrypt(key, account, &page, &bytes)?;
-                let owners = if !state.is_null() {
-                    serde_json::from_value(state).map_err(|e| e.to_string())?
-                } else {
-                    Writers::new()
-                };
-                break (budget, owners);
+                break whole(key, account, &page, &bytes).map_err(broken)?;
             }
             if effects {
-                pages.push((true, effects_page(key, account, &page, &bytes, cursor)?));
+                pages.push((true, effects_page(key, account, &page, &bytes, cursor).map_err(broken)?));
                 cursor -= 1;
                 continue;
             }
@@ -185,13 +211,65 @@ impl Transport<'_> {
         };
         while let Some((effects,actions)) = pages.pop() {
             (confirmed, writers) = if effects {
-                Store::install_page(confirmed,actions,writers)?
+                installed(confirmed, actions, writers).map_err(broken)?
             } else {
-                Store::execute_page(confirmed,actions,writers)?
+                let next = Store::execute_page(confirmed,actions,writers)?;
+                crate::format::check_checkpoint(&next.0, 6)?;
+                next
             };
-            crate::format::check_checkpoint(&confirmed, 6)?;
         }
         Ok((confirmed, writers))
+    }
+
+    /// The latest state of a shared budget that opens, when its latest save doesn't: from the
+    /// server's pages as far as they go, and from what this device has (`own`) where a whole
+    /// copy nobody can open took their place.
+    pub(super) async fn read_sound(
+        &self,
+        bootstrap: &Value,
+        key: &crypto::Key,
+        account: &str,
+        head: &Head,
+        mut own: Option<Verified<'_>>,
+    ) -> Result<(Budget, Writers)> {
+        let secret = sharing::content(key, bootstrap, head)?;
+        let top = urbudget_core::sync_storage::decimal(&head.version)?;
+        let mut pages = Vec::new();
+        let mut cursor = top;
+        let mut sound = loop {
+            let version = cursor.to_string();
+            if let Some(own) = own.take_if(|own| own.version == version) {
+                break (own.budget.into_owned(), own.writers.into_owned());
+            }
+            let (payload, bytes) = self.page(bootstrap, head, (cursor != top).then_some(version.as_str())).await?;
+            let delta = payload.context["writer"] == "effects-1";
+            let page = Head { version, payload: Some(payload), ..head.clone() };
+            if delta {
+                match effects_page(&secret, account, &page, &bytes, cursor) {
+                    Ok(saves) => pages.push(saves),
+                    // Whatever came after was made from it.
+                    Err(_) => pages.clear(),
+                }
+                cursor = cursor.checked_sub(1).ok_or("Broken action stream")?;
+                continue;
+            }
+            match (whole(&secret, account, &page, &bytes), own.take()) {
+                (Ok(state), _) => break state,
+                // The server keeps nothing from before a whole copy.
+                (Err(_), Some(own)) => {
+                    pages.clear();
+                    break (own.budget.into_owned(), own.writers.into_owned());
+                }
+                (Err(error), None) => return Err(sharing::restore::unreadable(head, error)),
+            }
+        };
+        while let Some(saves) = pages.pop() {
+            match installed(sound.0.clone(), saves, sound.1.clone()) {
+                Ok(next) => sound = next,
+                Err(_) => break,
+            }
+        }
+        Ok(sound)
     }
 
     /// The budget as `head` has it, from what this copy has (`base` and its own record).
@@ -208,12 +286,7 @@ impl Transport<'_> {
         downloaded: Downloaded,
     ) -> Result<Received> {
         let from = base.map(|b| match head.access {
-            // The stream of a shared budget has only what everyone in it may see.
-            Some(_) => Verified {
-                version: &b.remote_version,
-                budget: own.view.shared(&b.base),
-                writers: Cow::Owned(own.view.shared_writers(&b.writers.confirmed)),
-            },
+            Some(_) => Verified::shared(b, &own),
             None => b.into(),
         });
         let received = self.read_downloaded(bootstrap, key, account, head, from, downloaded).await;
@@ -224,6 +297,7 @@ impl Transport<'_> {
             }
             _ => {}
         }
+        sharing::restore::note(self.auth.cloud, library, account, head, received.as_ref().err().map(String::as_str))?;
         let (budget, writers) = received?;
         let Some(access) = &head.access else {
             return Ok(Received { budget, writers, own: None });

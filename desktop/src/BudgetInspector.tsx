@@ -3,6 +3,7 @@ import { openLearn, useGuideActions } from "./guideState";
 import { useEffect, useRef, useState } from "react";
 import { CalendarRange, CircleCheck, CreditCard, MessageSquareText, Settings2, Target, TriangleAlert, X } from "lucide-react";
 import { CategoryNotes, TargetEditor } from "./TargetEditor";
+import { SnoozeButton, SnoozeNote } from "./Snooze";
 import { canPlan } from "./plan/model";
 import { AUTO_ASSIGN, QuickAssign, type UnderfundedChoice } from "./QuickAssign";
 import { MonthOverview, type MonthView } from "./MonthOverview";
@@ -204,7 +205,10 @@ export function BudgetInspector({
   onPayCard,
   onShowView,
   onPlan,
+  onSnooze,
 }: {
+  /** Snoozes a category's target for the month shown, or ends that: saved at once, with Undo. */
+  onSnooze?: (category: Category, on: boolean) => void;
   /** Opens the category's Plan page: its months ahead, planned from its target (Request 72). */
   onPlan?: (categoryId: string) => void;
   /** Shows the budget's categories in one of its filter tabs (This month's links). */
@@ -305,11 +309,35 @@ export function BudgetInspector({
   const MOVES_SHOWN = 5;
   // What an assignment brings or takes away opens and folds; another selection simply shows its own.
   const chosen = ids.join(",");
+  // It has a target to say something of: an amount in the month, or a linked loan's plan.
+  const targeted = !!s?.effectiveTarget || (oneInMonth?.target ?? 0) > 0;
+  /** The target's editor, or its buttons while it's closed: Edit target, and the month's Snooze. */
+  const editor = (c: Category, row: CategorySummary | null) => (
+    <TargetEditor
+      category={editorCategory(c, row?.targetVersions)}
+      budget={budget}
+      month={month}
+      currentMonth={currentMonth}
+      transform={transform}
+      open={targetOpen}
+      onOpenChange={onTargetOpen}
+      onSaved={onSaved}
+      beside={
+        onSnooze && row?.snooze && (
+          <SnoozeButton
+            on={row.snooze === "on"}
+            label={row.effectiveTarget ? t("Snooze extra payment") : undefined}
+            onClick={() => onSnooze(c, row.snooze !== "on")}
+          />
+        )
+      }
+    />
+  );
   return (
     <>
       <div className="inspector-head">
         <div>
-          <h2>{one ? one.name : tn(selected.length, "{count} categories", "{count} categories")}</h2>
+          <h2>{one ? one.name : tn(selected.length, "{count} category", "{count} categories")}</h2>
           <p>{one ? one.group : t("Selected")}</p>
         </div>
         <span className="inspector-head-actions">
@@ -351,22 +379,6 @@ export function BudgetInspector({
           <dt>{t("Activity this month")}</dt>
           <dd>{money(totals.activity)}</dd>
         </div>
-        {one && s?.effectiveTarget && <LinkedFunding target={s.effectiveTarget} budget={budget} progress={oneState?.progress ?? null} row={s} />}
-        {one && oneInMonth && oneInMonth.target > 0 && !s?.effectiveTarget && (
-          <div className="target-figures">
-            <dt>
-              {kind}
-              {s && oneState?.progress != null && (
-                <small className="target-progress-label">{progressLabel(one, s, oneState.progress)}</small>
-              )}
-            </dt>
-            <dd>
-              {s?.targetPeriod && oneState?.progress != null && oneState.progress < 100
-                ? progressAmounts(s.targetPeriod)
-                : money(oneInMonth.target)}
-            </dd>
-          </div>
-        )}
         <Reveal key={chosen} open={totals.needed > 0 && !sentenceNeeded}>
           <div>
             <dt>{t("Still needed")}</dt>
@@ -380,21 +392,51 @@ export function BudgetInspector({
           </div>
         )}
       </dl>
-      <Reveal key={`target ${chosen}`} open={!!oneTarget} className="target-reveal">
-        {oneTarget && (
-          // A balance with no date isn't short this month: "more needed eventually" is no warning.
-          <p className={`target-status${oneTarget.amount === undefined ? "" : oneState?.status === "underfunded" ? " short" : " later"}`}>
-            {oneState?.indicator === "scheduled" || oneState?.indicator === "payment" || oneState?.indicator === "progress"
-              ? <AvailableMark indicator={oneState.indicator} progress={oneState.progress} />
-              : oneTarget.amount === undefined ? <CircleCheck size={14} /> : oneState?.status === "underfunded" ? <TriangleAlert size={14} /> : <Target size={14} />}
-            <span>
-              {oneTarget.amount !== undefined
-                ? targetLine(oneTarget, <strong>{money(oneTarget.amount)}</strong>)
-                : targetSentence(oneTarget)}
-            </span>
-          </p>
-        )}
-      </Reveal>
+      {/* The category's target in one place: whether it's snoozed, what it is and how far along,
+          what it still asks for, and what can be done with it. */}
+      {one && (
+        <section key={`target ${chosen}`} className={`target-card${targeted ? "" : " bare"}`} aria-label={t("Target")}>
+          <Reveal open={!!s?.snoozedUntil}>{s?.snoozedUntil && <SnoozeNote row={s} />}</Reveal>
+          {targeted && (
+            <dl className="detail-list">
+              {s?.effectiveTarget ? (
+                <LinkedFunding target={s.effectiveTarget} budget={budget} progress={oneState?.progress ?? null} row={s} />
+              ) : (
+                <div className="target-figures">
+                  <dt>
+                    {kind}
+                    {s && oneState?.progress != null && (
+                      <small className="target-progress-label">{progressLabel(one, s, oneState.progress)}</small>
+                    )}
+                  </dt>
+                  <dd>
+                    {s?.targetPeriod && oneState?.progress != null && oneState.progress < 100
+                      ? progressAmounts(s.targetPeriod)
+                      : money(oneInMonth!.target)}
+                  </dd>
+                </div>
+              )}
+            </dl>
+          )}
+          <Reveal open={!!oneTarget} className="target-reveal">
+            {oneTarget && (
+              // A balance with no date isn't short this month: "more needed eventually" is no warning.
+              <p className={`target-status${oneTarget.amount === undefined ? "" : oneState?.status === "underfunded" ? " short" : " later"}`}>
+                {oneState?.indicator === "scheduled" || oneState?.indicator === "payment" || oneState?.indicator === "progress"
+                  ? <AvailableMark indicator={oneState.indicator} progress={oneState.progress} />
+                  : oneTarget.amount === undefined ? <CircleCheck size={14} /> : oneState?.status === "underfunded" ? <TriangleAlert size={14} /> : <Target size={14} />}
+                <span>
+                  {oneTarget.amount !== undefined
+                    ? targetLine(oneTarget, <strong>{money(oneTarget.amount)}</strong>)
+                    : targetSentence(oneTarget)}
+                </span>
+              </p>
+            )}
+          </Reveal>
+          {!targetOpen && editor(one, s)}
+        </section>
+      )}
+      {one && targetOpen && editor(one, s)}
       {/* What one category's figures mean, from the engine (guide/explain.rs): overspending from
           cash and on a card say different things, and so does a card's payment category. */}
       {one ? (
@@ -412,18 +454,6 @@ export function BudgetInspector({
           transform={transform}
           onSaved={onSaved}
           month={month}
-        />
-      )}
-      {one && (
-        <TargetEditor
-          category={editorCategory(one, s?.targetVersions)}
-          budget={budget}
-          month={month}
-          currentMonth={currentMonth}
-          transform={transform}
-          open={targetOpen}
-          onOpenChange={onTargetOpen}
-          onSaved={onSaved}
         />
       )}
       {/* Not for a card's, a linked loan's or a hidden category, as on the calendar (canPlan). */}

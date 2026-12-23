@@ -45,7 +45,7 @@
     <string name="tab_transactions">İşlemler</string>
     <string name="tab_accounts">Hesaplar</string>
     <string name="tab_reports">Raporlar</string>
-    <string name="tab_more">Daha fazla</string>
+    <string name="tab_more">Diğer</string>
     <string name="page_scheduled">Planlı</string>
     <string name="page_scheduled_detail">Faturalar, gelir ve yinelenen işlemler</string>
     <string name="page_payees">Alıcılar ve kurallar</string>
@@ -103,7 +103,7 @@
     <string name="welcome_import">UrBudget yedeğini içe aktar</string>
     <string name="welcome_import_detail">Masaüstü veya Android\'den bir JSON yedeği</string>
     <string name="welcome_sign_in">Oturum aç ve eşitle</string>
-    <string name="welcome_sign_in_detail">Eşitlediğiniz bir bütçeyi indirin</string>
+    <string name="welcome_sign_in_detail">UrBudget hesabınızdaki bütçeleri açın veya davet edildiğiniz bir bütçeye katılın</string>
     <string name="welcome_export_recovery">Mevcut verileri kurtarma için dışa aktar</string>
     <string name="repeat_never">Bir kez</string>
     <string name="repeat_daily">Günlük</string>
@@ -118,7 +118,7 @@
     <string name="repeat_twice_a_year">Yılda iki kez</string>
     <string name="repeat_yearly">Yıllık</string>
     <string name="repeat_every_other_year">İki yılda bir</string>
-    <string name="category_split">Böl</string>
+    <string name="category_split">Bölünmüş</string>
     <string name="category_unassigned">Ayrılmamış</string>
     <string name="transfer_to_account">Transfer: %1$s</string>
     <string name="common_delete">Sil</string>
@@ -304,7 +304,7 @@
     <string name="filters_amount_help">Tutarlar hem çıkışlarla hem girişlerle eşleşir.</string>
     <string name="dates_title">Tarihler</string>
     <string name="date_any">Herhangi bir tarih</string>
-    <string name="date_from">Kaynak</string>
+    <string name="date_from">Başlangıç</string>
     <string name="date_through">Bitiş</string>
     <string name="date_range">%1$s – %2$s</string>
     <string name="date_range_from">%1$s itibarıyla</string>
@@ -337,7 +337,7 @@
     <string name="register_empty_detail">Paranızın hareketini görmek için bir harcama, gelir veya transfer ekleyin.</string>
     <string name="register_pane_title">Açık işlem yok</string>
     <string name="register_pane_detail">Burada görmek veya değiştirmek için listeden birine dokunun.</string>
-    <string name="sheet_pane">Sayfa</string>
+    <string name="sheet_pane">Panel</string>
     <string name="fold_side_title">Bu taraf açtığınız öğeler içindir</string>
     <string name="fold_side_detail">Bir kategori, asistan veya yeni bir işlem burada, kat yerinden uzakta açılır.</string>
     <string name="transaction_unsaved_title">Değişikliklerinizden vazgeçilsin mi?</string>
@@ -572,7 +572,6 @@
     <string name="target_reach_by">Ulaşma tarihi</string>
     <string name="target_starts">Başlangıç</string>
     <string name="target_snooze">Bu ayı ertele</string>
-    <string name="target_snooze_detail">Gelecek aya kadar hiçbir şey istemez</string>
     <string name="note_add">Not ekle</string>
     <string name="note_label">Not</string>
     <string name="show_all_count">Tümünü göster (%1$s)</string>
@@ -608,7 +607,7 @@
     <string name="unassigned_income">Bu ayki gelir</string>
     <string name="unassigned_month_targets">%1$s hedefleri</string>
     <string name="unassigned_recent_changes">Son değişiklikler</string>
-    <string name="unassigned_change">Değiştir</string>
+    <string name="unassigned_change">Değişim</string>
     <string name="expected_income">Beklenen gelir</string>
     <string name="expected_income_compare">Hedeflerinizi kazanmayı beklediğiniz tutarla karşılaştırın</string>
     <string name="expected_income_short">Hedefler beklenen gelirden %1$s fazla</string>
@@ -651,7 +650,6 @@
     <string name="quick_returns">Geri döner</string>
     <string name="quick_assigns">Ayırır</string>
     <string name="change_from_to">%1$s → %2$s</string>
-    <string name="quick_categories_change">%2$s kategoriden %1$s tanesi değişiyor.</string>
     <string name="quick_over_assigns">Bu işlem sahip olduğunuzdan fazlasını ayırır: Ayrılmamış tutarı %1$s olur.</string>
     <string name="quick_nothing_to_change">%1$s için değiştirilecek bir şey yok.</string>
     <string name="quick_row_detail">%1$s → %2$s · Kullanılabilir %3$s</string>
@@ -787,7 +785,7 @@
     <string name="report_positive_surplus_months">Fazla veren aylar</string>
     <string name="report_x_of_y">%1$s / %2$s</string>
     <string name="report_best_month">en iyi: %1$s</string>
-    <string name="report_surplus_help">Yatırım hesaplarına aktarımlar bütçe fazlasını değiştirmez. Kategorilere ayrılmış kredi ödemeleri bunu azaltabilir.</string>
+    <string name="report_surplus_help">Yatırım hesaplarına yapılan transferler bütçe fazlasını değiştirmez. Kategorilere ayrılmış kredi ödemeleri bunu azaltabilir.</string>
     <string name="report_surplus_help_categories">Gelir dahil kalır; harcama seçilen kategorileri yansıtır.</string>
     <string name="report_chart_income_spending">Her ay yan yana gelir ve harcama, çizgi olarak bütçe fazlası</string>
     <string name="report_chart_surplus_rate">Gelirin yüzdesi olarak aylık bütçe fazlası</string>
@@ -819,7 +817,7 @@
     <string name="report_grew">Arttı</string>
     <string name="report_shrank">Azaldı</string>
     <string name="report_end_of">%1$s sonu</string>
-    <string name="report_change">Değiştir</string>
+    <string name="report_change">Değişim</string>
     <string name="report_since_began">%1$s başından beri</string>
     <string name="report_since_began_percent">%1$s başından beri · %2$s</string>
     <string name="report_of_assets">Varlıkların %1$s kadarı</string>
@@ -1129,7 +1127,7 @@
     <string name="library_file_missing">Dosya eksik</string>
     <string name="library_on_device">Bu cihazda</string>
     <string name="library_kept_copy">Korunan kopya. Kurtarmak için basılı tutun.</string>
-    <string name="library_open_chip">Aç</string>
+    <string name="library_open_chip">Açık</string>
     <string name="common_open">Aç</string>
     <string name="library_new_budget">Yeni bütçe</string>
     <string name="library_help">Adı, para birimi ve biçimleri için açık bütçeye dokunun. Silmek için diğerine basılı tutun.</string>
@@ -1230,7 +1228,7 @@
     <string name="cloud_budget_update">Bu bütçeyi eşitlemek için UrBudget\'ı güncelleyin.</string>
     <string name="cloud_open_library">Bütçe kitaplığını aç</string>
     <string name="cloud_turn_on_sync">Eşitlemeyi aç</string>
-    <string name="cloud_more">Daha fazla</string>
+    <string name="cloud_more">Diğer</string>
     <string name="cloud_new_recovery_code">Yeni kurtarma kodu</string>
     <string name="cloud_reset_sync">Eşitlemeyi sıfırla</string>
     <string name="cloud_locked_title">Bu cihazda eşitlemenin kilidini aç</string>
@@ -1452,7 +1450,6 @@
     <string name="bank_fix_date">Tarih (YYYY-AA-GG)</string>
     <string name="bank_fix_amount">Tutar (giden para için negatif)</string>
     <string name="bank_fix_import_prompt">Bu içe aktarmada ilgi bekleyen satırları düzelt. Yalnızca dosyanın kendisinin desteklediği bilgileri kullan ve net olmayan her şeyi bana sor.</string>
-    <string name="bank_fixes_applied_of">%1$s / %2$s düzeltme uygulandı.</string>
     <string name="bank_fix_line_changed">satır değişti</string>
     <string name="ynab_method">İçe aktarma yöntemi</string>
     <string name="ynab_method_account">YNAB hesabı</string>
@@ -1577,7 +1574,7 @@
     <string name="assistant_export_report_tables">Rapor tablolarını Excel\'e dışa aktar</string>
     <string name="assistant_save_text">Metni kaydet</string>
     <string name="assistant_share_report">Raporu paylaş</string>
-    <string name="assistant_share">Pay</string>
+    <string name="assistant_share">Paylaş</string>
     <string name="assistant_print">Yazdır / PDF</string>
     <string name="assistant_report_a_reply">Bir yanıtı bildir</string>
     <string name="assistant_send_report">Raporu gönder</string>
@@ -1721,7 +1718,7 @@
     <string name="sms_no_senders">Bu telefonda mesaj bulunamadı.</string>
     <string name="sms_banks">Bankalar ve hizmetler</string>
     <string name="sms_hide_numbers">Telefon numaralarını gizle</string>
-    <string name="sms_from">%1$s itibarıyla</string>
+    <string name="sms_from">%1$s kaynağından</string>
     <string name="sms_reading_keep">Durdurursanız okunanlar incelemenizde kalır ve geri kalanı bekler.</string>
     <string name="sms_stop_reading">Durdur</string>
     <string name="sms_review_open">İncele</string>
@@ -2487,7 +2484,7 @@
     <string name="widget_net_worth_amount">Net varlık %1$s</string>
     <string name="widget_recent_none">Henüz işlem yok.</string>
     <string name="widget_to_account">%1$s alıcısına</string>
-    <string name="widget_from_account">%1$s itibarıyla</string>
+    <string name="widget_from_account">%1$s kaynağından</string>
     <string name="widget_no_category">Kategori yok</string>
     <string name="widget_payday">Maaş günü</string>
     <string name="widget_payday_none">Geri sayım için maaşınızı planlayın.</string>
@@ -2561,7 +2558,7 @@
         <item quantity="other">Bütçe aşımı olan kategoriler</item>
     </plurals>
     <plurals name="cadence_option_every_months">
-        <item quantity="one">%1$s ayda bir</item>
+        <item quantity="one">Her ay</item>
         <item quantity="other">%1$s ayda bir</item>
     </plurals>
     <plurals name="group_move_categories_to">
@@ -3268,7 +3265,7 @@
     <string name="guide_reminder_next">Sonraki hatırlatıcı: %1$s</string>
     <string name="guide_reminder_day">Gün</string>
     <string name="guide_reminder_time">Saat</string>
-    <string name="widget_set_bill_days">Vadesi yaklaşan</string>
+    <string name="widget_set_bill_days">Vade süresi</string>
     <string name="widget_overdue_on">Gecikmiş · %1$s</string>
     <string name="widget_nudge_bill_late">%1$s vadesi geçti: %2$s</string>
     <string name="widget_see_bills">Faturaları gör</string>
@@ -3849,8 +3846,8 @@
         <item quantity="other">%1$s satır alt kategoriyi alır.</item>
     </plurals>
     <plurals name="category_delete_keep_lines_plain">
-        <item quantity="one">%1$s satır alt kategoriyi alır; %2$s satır alt kategori alamaz ve doğrudan %3$s kategorisinde kalır.</item>
-        <item quantity="other">%1$s satır alt kategoriyi alır; %2$s satır alt kategori alamaz ve doğrudan %3$s kategorisinde kalır.</item>
+        <item quantity="one">%1$s satır alt kategori alamaz ve doğrudan %2$s kategorisinde kalır.</item>
+        <item quantity="other">%1$s satır alt kategori alamaz ve doğrudan %2$s kategorisinde kalır.</item>
     </plurals>
     <plurals name="subcategory_count">
         <item quantity="one">%1$s alt kategori</item>
@@ -4052,9 +4049,9 @@
     <string name="plan_everyday_spending">Günlük harcamayı planla</string>
     <string name="plan_later_months_planned">Sonraki aylar plandır: Her hedef için yeterli para ayrılır; planlanan işlemler, hedeflere göre faturalar ve günlük harcamalar tahmine göre hesaba katılır.</string>
     <string name="plan_several_months">Birkaç ay</string>
-    <string name="plan_tap_a_square">Ayı görmek ve hedefini değiştirmek için bir kareye dokunun. Gün gün görmek için üstteki bir aya dokunun.</string>
+    <string name="plan_tap_a_square">Ayı görmek, hedefini değiştirmek veya ertelemek için bir kareye dokunun. Gün gün görmek için üstteki bir aya dokunun.</string>
     <string name="plan_tap_income">Her ay ne kazanmayı beklediğinizi eklemek için bu ayın gelirine dokunun.</string>
-    <string name="plan_tap_later_month">Hedefini değiştirmek için sonraki bir aya dokunun.</string>
+    <string name="plan_tap_later_month">Hedefini değiştirmek veya ertelemek için sonraki bir aya dokunun. Bu ayı da erteleyebilirsiniz.</string>
     <string name="planned_funded">Planda fonlandı</string>
     <string name="planned_runs_short">Planda açık var</string>
     <string name="planned_underfunded">Planda eksik fonlanmış</string>
@@ -4071,8 +4068,6 @@
     <string name="show_categories">Kategorileri göster</string>
     <string name="show_in_each_square">Her karede göster</string>
     <string name="show_month_day_by_day">%1$s ayını gün gün göster</string>
-    <string name="skip_these_months">Bu ayları atla</string>
-    <string name="skip_this_month">Bu ayı atla</string>
     <string name="spending_in_later_months">Sonraki aylarda harcama</string>
     <string name="spread_evenly_over_the_days">günlere eşit dağıtılır</string>
     <string name="spread_over_the_months_until_then_and_back_after">O zamana kadarki aylara yayılır, sonrasında eski değerine döner.</string>
@@ -4104,7 +4099,7 @@
     <string name="a_year">yıllık</string>
     <string name="a_year_s_amount_for_name">%1$s için yıllık tutar</string>
     <string name="about_once_a_week_from_your_bank_s_website_start">Haftada yaklaşık bir kez bankanızın web sitesinden. Yarının işlemleriyle başlayın.</string>
-    <string name="add_an_account_myself">Kendim hesap ekle</string>
+    <string name="add_an_account_myself">Hesabı kendim ekleyeceğim</string>
     <string name="add_another">Bir tane daha ekle</string>
     <string name="add_each_account_you_spend_from_with_today_s">Harcama yaptığınız her hesabı bugünkü bakiyesiyle ekleyin. Kredi kartlarını da.</string>
     <string name="add_each_purchase_as_you_spend">Her alışverişi harcadıkça ekleyin.</string>
@@ -4141,7 +4136,7 @@
     <string name="csv_exports">CSV dışa aktarımları</string>
     <string name="e_g_main_account">ör. Ana hesap</string>
     <string name="each_category_gets_what_its_month_costs_from_the">Her kategori, elinizdeki paradan aylık maliyeti kadar pay alır.</string>
-    <string name="every_transaction_in_ynab_s_register_columns">YNAB\'ın işlem defteri sütunlarında tüm işlemler</string>
+    <string name="every_transaction_in_ynab_s_register_columns">YNAB\'nin işlem defteri sütunlarında tüm işlemler</string>
     <string name="everything_this_month_is_covered">Bu ayki her şey karşılandı.</string>
     <string name="exact_for_bills_a_guess_for_the_rest_leave_it">Faturalar için kesin, geri kalanı için tahmini tutar girin. Emin değilseniz boş bırakın.</string>
     <string name="finish">Bitir</string>
@@ -4169,7 +4164,7 @@
     <string name="read_my_bank_s_texts">Banka mesajlarımı okutacağım</string>
     <string name="register">İşlem defteri</string>
     <string name="register_exported">İşlem defteri dışa aktarıldı</string>
-    <string name="remove_name">%1$s kaldır</string>
+    <string name="remove_name">%1$s öğesini kaldır</string>
     <string name="remove_this_account">Bu hesabı kaldır</string>
     <string name="removed_match_from_payee">“%1$s” ifadesi %2$s alıcısından kaldırıldı.</string>
     <string name="rule_added">Kural eklendi.</string>
@@ -4212,7 +4207,77 @@
     <string name="your_month_costs_cost_plus_owed_owed_on_your">Bir ayınız %1$s, ayrıca kartlarınızda %2$s borç var. Elinizde %3$s var.</string>
     <string name="your_month_costs_cost_you_have_have">Bir ayınız %1$s tutuyor. Elinizde %2$s var.</string>
     <string name="change">Değiştir</string>
+    <string name="report_biggest_subcategory">En büyük alt kategori</string>
+    <string name="report_subcategories_help">İşlemlerini görmek için bir alt kategori seçin.</string>
+    <string name="report_subcategories_help_refunds">İadeler harcamayı düşürür, bu yüzden bir alt kategori negatif olabilir. Halka yalnızca net harcaması olanları gösterir; toplam ve liste iadeleri de içerir.</string>
+    <string name="report_subcategories_with_spending">Harcama yapılan alt kategoriler</string>
+    <string name="report_categories_help_detail">Alt kategorilerini görmek için bir kategori seçin; alt kategorisi yoksa işlemleri gösterilir.</string>
+    <string name="chart_see_subcategories">Alt kategorileri gör</string>
+    <string name="end_snooze">Ertelemeyi bitir</string>
+    <string name="extra_payment_snoozed_until_month">Ek ödeme ertelendi, %1$s ayında devam eder</string>
+    <string name="name_is_no_longer_snoozed_for_month">%1$s artık ertelenmiş değil (%2$s).</string>
+    <string name="name_is_snoozed_for_month">%1$s hedefi ertelendi (%2$s).</string>
+    <string name="only_the_minimum_payment_is_asked_for_until_then">O zamana kadar yalnızca asgari ödeme istenir.</string>
+    <string name="only_what_s_scheduled_still_needs_money">Yalnızca planlı işlemler için hâlâ para gerekiyor.</string>
+    <string name="snooze">Ertele</string>
+    <string name="snooze_extra_payment">Ek ödemeyi ertele</string>
+    <string name="snooze_these_months">Bu ayları ertele</string>
+    <string name="snoozed_until_month">Ertelendi, %1$s ayında devam eder</string>
+    <string name="the_extra_payment_for_name_is_snoozed_for_month">%1$s için ek ödeme ertelendi (%2$s).</string>
+    <string name="the_target_asks_for_nothing_until_then">O zamana kadar hedef hiçbir şey istemez.</string>
+    <string name="over_its_target_last_month">Geçen ay hedefini aştı</string>
     <string name="cloud_close_shared">Sahibi olduğunuz tüm paylaşılan bütçeler de kapatılır. Herkes erişimini kaybeder. Bütçeyi paylaşmaya devam etmek için önce sahipliği devredin.</string>
     <string name="cloud_household">Paylaşılan bütçeler</string>
-    <string name="cloud_household_detail">Paylaşılan bütçeler üyeler için şifrelenir. Senkronizasyon ücretini bütçe sahibi öder. Düzenlemeden önce tüm cihazları güncelleyin. Eski uygulamalar düzenlenen bütçeyi senkronize etmeyi bırakabilir.</string>
+    <string name="cloud_household_detail">Güvendiğiniz kişilerle birlikte bütçe yapın. Paylaşılan bütçeler uçtan uca şifreli kalır ve Sync planına yalnızca sahibinin ihtiyacı vardır.</string>
+    <string name="cloud_household_encrypted">Bütçeler yüklenmeden önce şifrelenir. Onları yalnızca cihazlarınız ve bütçe paylaştığınız kişiler açabilir.</string>
+    <string name="household_change_role">%1$s: %2$s. Rolü değiştir</string>
+    <string name="household_copy">Daveti kopyala</string>
+    <string name="household_create">Davet oluştur</string>
+    <string name="household_email">E-posta adresi</string>
+    <string name="household_email_help">UrBudget\'e giriş yaptığı adres. Davet yalnızca o kişi için çalışır.</string>
+    <string name="household_finish">Katılımı tamamla</string>
+    <string name="household_invitation">Davet</string>
+    <string name="household_invitation_for">%1$s için davet</string>
+    <string name="household_invite">Birini davet et</string>
+    <string name="household_invite_to">“%1$s” bütçesine davet et</string>
+    <string name="household_invited_you">%1$s sizi davet etti</string>
+    <string name="household_join">Bir bütçeye katıl</string>
+    <string name="household_joined">Katıldınız. Sahibinin cihazı eşitlenince bütçe burada açılır.</string>
+    <string name="household_more">%1$s için diğer işlemler</string>
+    <string name="household_paste">Size gönderilen daveti yapıştırın</string>
+    <string name="household_paste_help">Mesajın tamamı olabilir. Katılmadan önce kimden geldiğini görürsünüz.</string>
+    <string name="household_qr">Davetin QR kodu</string>
+    <string name="household_role">Neler yapabilir</string>
+    <string name="household_row">Kişileri davet edin ve sizinle paylaşılan bütçelere katılın.</string>
+    <string name="household_scan_help">Şu anda birlikte misiniz? Telefonundaki UrBudget\'te Bir bütçeye katıl bölümünden bunu tarayabilir.</string>
+    <string name="household_scanner_unavailable">Kamera kullanılamıyor. Bunun yerine daveti yapıştırın veya telefon ayarlarından UrBudget için kameraya izin verin.</string>
+    <string name="household_send">Daveti gönder</string>
+    <string name="household_setup">Bu cihazda senkronizasyonu açın veya kilidini kaldırın, hemen ardından katılırsınız.</string>
+    <string name="household_share">Bir bütçe paylaş</string>
+    <string name="household_sharing">Paylaşımı yönet</string>
+    <string name="household_sign_in">Bir bütçeye davet edildiniz. Davetin gönderildiği e-posta adresiyle giriş yapın.</string>
+    <string name="household_sign_out">Paylaşılan bütçeler, yeniden giriş yapana kadar burada kapalı kalır.</string>
+    <string name="household_view_only">Yalnızca görüntüleme</string>
+    <string name="household_view_only_detail">Bu bütçeyi görüntüleyebilir ama değiştiremezsiniz. Sahibi size düzenleme izni verebilir.</string>
+    <string name="household_you">Siz</string>
+    <string name="sign_out_of_urbudget">UrBudget oturumu kapatılsın mı?</string>
+    <string name="sync_stops_on_this_device_and_it_forgets_the">Bu cihazda eşitleme durur ve eşitleme anahtarı unutulur. Buradaki bütçeleriniz olduğu gibi kalır.</string>
+    <plurals name="bank_fixes_applied_of_count">
+        <item quantity="one">%2$s / %1$s düzeltme uygulandı.</item>
+        <item quantity="other">%2$s / %1$s düzeltme uygulandı.</item>
+    </plurals>
+    <string name="date_to">Bitiş</string>
+    <plurals name="quick_categories_change_count">
+        <item quantity="one">%1$s kategoriden %2$s tanesi değişiyor.</item>
+        <item quantity="other">%1$s kategoriden %2$s tanesi değişiyor.</item>
+    </plurals>
+    <string name="report_age_change">Değişim %1$s</string>
+    <string name="assistant_choose_model">Model seçin</string>
+    <string name="assistant_choose_model_help">Araç kullanabilen ve en az 32K belirteç bağlamına sahip bir model seçin.</string>
+    <string name="assistant_custom_help">OpenAI API\'siyle çalışan herhangi bir yapay zeka hizmeti. Ücreti hizmetin şirketi alır ve anahtarınız yalnızca bu adrese gönderilir.</string>
+    <string name="assistant_model_name">Model adı (isteğe bağlı)</string>
+    <string name="assistant_model_name_help">Yalnızca hizmet modellerini listelemiyorsa gerekir.</string>
+    <string name="assistant_provider_custom">Başka bir yapay zeka hizmeti (OpenAI uyumlu)</string>
+    <string name="assistant_service_address">Hizmet adresi</string>
+    <string name="connected_to_address">%1$s adresine bağlandı.</string>
 </resources>

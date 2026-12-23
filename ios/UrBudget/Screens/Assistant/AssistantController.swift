@@ -291,6 +291,9 @@ final class AssistantController {
     /// reply: each is a button's words (`text`) and the message it sends (`prompt`).
     var next: [JSON] { thread?.rows("next") ?? [] }
     var ready: Bool { status?.flag("ready") == true }
+    /// Ready, or another service is connected and only its model is still to be chosen.
+    var reached: Bool { status.map(Self.reached) == true }
+    private static func reached(_ status: JSON) -> Bool { status.flag("connected", status.flag("ready")) }
     /// The message being written can go: the assistant is ready, nothing is being sent or
     /// attached, and there are words or a file to send.
     var canSend: Bool {
@@ -449,7 +452,9 @@ final class AssistantController {
         }
         if statusFailed { statusFailed = false }
         status = next
-        if next.flag("ready") && (previous?.text("provider") != next.text("provider") || previous?.flag("ready") != true) {
+        // Another service is connected before a model is chosen from its list, and its address can change.
+        if Self.reached(next) && (previous?.text("provider") != next.text("provider") || previous?.text("customAddress") != next.text("customAddress")
+                                    || previous.map(Self.reached) != true) {
             operation("models") { [self] in try await loadModels(refresh: false) }
         }
     }
@@ -967,10 +972,13 @@ final class AssistantController {
     }
 
     /// Checks the key with its provider and keeps it in the sealed vault. The key goes only to
-    /// the service; `done` lets the form clear its field.
-    func setKey(provider: String, key: String, done: @escaping @MainActor () -> Void) {
+    /// the service; `done` lets the form clear its field. `at` is another service's address, and
+    /// its model by name where it doesn't list any.
+    func setKey(provider: String, key: String, at: JSON? = nil, done: @escaping @MainActor () -> Void) {
         operation("key") { [self] in
-            _ = try await call("assistant_set_key", ["provider": .string(provider), "key": .string(key)])
+            var arguments: JSON = ["provider": .string(provider), "key": .string(key)]
+            if let at { arguments["at"] = at }
+            _ = try await call("assistant_set_key", arguments)
             done()
             try await loadStatus()
         }

@@ -756,14 +756,15 @@ fn s08_duplicate_archived_and_invalid_references_read_as_the_breakdown_does() {
         let a = spend(SubjectRef::Category { category_id: parent.into() });
         assert_eq!(figure(&a, "spent"), Some(report.total), "{parent}");
         let mut got: Vec<Line> = a.lines.iter().map(|l| (l.line_key.clone(), l.subcategory_id.clone(), l.amount)).collect();
-        let mut want: Vec<Line> = report.lines.iter().map(|l| (l.line_key.clone(), l.subcategory_id.clone(), l.amount)).collect();
+        let filter = crate::reports::Filter { from: "2026-10".into(), to: "2026-10".into(), account_ids: vec![], category_ids: vec![] };
+        let mut want: Vec<Line> = crate::reports::details(&b, &filter, "category", parent).unwrap().iter().map(|l| (l.line_key.clone(), l.subcategory_id.clone(), l.amount)).collect();
         got.sort();
         want.sort();
         assert_eq!(got, want, "{parent}: every line under the child the resolver gives it");
         for row in &report.rows {
-            let plain: i64 = a.lines.iter().filter(|l| l.subcategory_id == row.subcategory_id).map(|l| l.amount).sum();
-            assert_eq!(plain, row.amount, "{parent} {:?}", row.subcategory_id);
-            if let Some(child) = &row.subcategory_id {
+            let plain: i64 = a.lines.iter().filter(|l| l.subcategory_id == row.bucket.subcategory_id).map(|l| l.amount).sum();
+            assert_eq!(plain, row.amount, "{parent} {:?}", row.bucket);
+            if let Some(child) = &row.bucket.subcategory_id {
                 let c = spend(SubjectRef::Subcategory { category_id: parent.into(), subcategory_id: child.clone() });
                 assert_eq!(figure(&c, "spent"), Some(row.amount), "{child}");
             }

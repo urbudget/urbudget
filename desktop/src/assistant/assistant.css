@@ -1689,6 +1689,25 @@ button.proposal-fold:hover {
 .assistant-settings .setting-row input[type="password"] {
   width: 240px;
 }
+/* Another AI service's address, key and model: rows of the list, saved together. */
+.assistant-service {
+  border-top: 1px solid var(--border);
+}
+.assistant-service .setting-row {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+.assistant-service .setting-row:first-child {
+  border-top: 0;
+}
+.assistant-settings .assistant-service .setting-row input {
+  width: 300px;
+  max-width: 100%;
+}
+.assistant-service > .primary {
+  display: flex;
+  margin: 2px 0 14px auto;
+}
 .assistant-key {
   display: flex;
   gap: 6px;

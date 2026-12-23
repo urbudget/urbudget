@@ -349,7 +349,7 @@ pub fn read_table(files: &Files, id: &str, sheet: Option<&str>) -> Result<Table,
                     .find(|n| n.eq_ignore_ascii_case(s))
                     .cloned()
                     .ok_or_else(|| format!("{} has no sheet named {s}. Sheets: {}", meta.name, names.join(", ")))?,
-                None => names.first().cloned().ok_or("The spreadsheet has no sheets.")?,
+                None => names.first().cloned().ok_or_else(|| t!("The spreadsheet has no sheets."))?,
             };
             let range = book.worksheet_range(&chosen).map_err(|e| e.to_string())?;
             let (top, left) = range.start().map_or((0, 0), |(r, c)| (r as usize, c as usize));

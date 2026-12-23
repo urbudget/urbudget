@@ -3,6 +3,7 @@ import { app } from "../src/index";
 import { testEnv, type TestEnv } from "./fakes";
 import { sha256 } from "../src/util";
 import { committed } from "../src/sync-v2/live";
+import { parseManifest } from "../src/sync-v2/protocol";
 
 let env: TestEnv;
 const device = "one_device";
@@ -136,6 +137,19 @@ it("distinguishes a missing envelope from a withdrawal", async () => {
   await owner("/sharing/membership", { uid, roster: 6, grant, action: "remove" });
   expect((await guest("/budgets/status", { ids: ["grant_" + grant] })).budgets[0].head).toBeNull();
 });
+it("tells a device a reset cut off what became of its budgets, and hands it no shared one", async () => {
+  const { grant } = await household();
+  const ids = ["grant_" + grant, "same_id", "from_before_the_reset"];
+  await env.DB.prepare("UPDATE sync_installations_v2 SET cut_off=1 WHERE user_id='guest'").run();
+  const [shared, own, gone] = (await guest("/budgets/status", { ids })).budgets;
+  expect(shared).toEqual({ budgetId: "grant_" + grant, hold: "key" });
+  expect(own.head.budgetId).toBe("same_id");
+  expect(gone).toEqual({ budgetId: "from_before_the_reset", head: null });
+  expect((await guest("/catalog/snapshot")).budgets.map((h: any) => h.budgetId)).toEqual(["same_id"]);
+  // One that was signed out isn't told that anything is gone.
+  await env.DB.prepare("UPDATE sync_installations_v2 SET status='retired' WHERE user_id='guest'").run();
+  await guest("/budgets/status", { ids }, 409);
+});
 it("settles a lost acknowledgment after removal without returning content", async () => {
   const { uid, grant } = await household();
   const retry = await publish("guest", 1, uid, 3);
@@ -212,14 +226,43 @@ it("requires consent, moves sponsorship and retains UID and proof history across
   expect(head.budgetId).toBe("grant_" + grant);
   expect(head.access).toMatchObject({ role: "owner", ownerKey: "guest", epoch: 3 });
   expect(head.access.introductions).toEqual([{ epoch: 3, ownerKey: "owner", sealed: "a".repeat(107) }]);
+  // The former owner made the present key, so nobody writes until the new one has made another.
+  expect(head.access.rotating).toBe(1);
+  expect((await guest("/bootstrap")).sharingMaintenance).toBe(true);
+  expect((await (await publish("guest", 1, uid, 4))()).code).toBe("rotation_required");
   // The new owner's own key change keeps the introduction for whoever comes back late.
-  expect((await (await publish("guest", 1, uid, 4, true))()).code).toBe("accepted");
+  expect((await (await publish("guest", 2, uid, 4, true))()).code).toBe("accepted");
   expect((await guest("/catalog/snapshot")).budgets.find((h: any) => h.budgetUid === uid).access.introductions).toHaveLength(1);
   expect(
     await env.DB.prepare("SELECT COUNT(*) AS n FROM sync_action_receipts WHERE budget_uid=?1")
       .bind(uid)
       .first("n"),
   ).toBe(4);
+});
+it("tells an owner who saved last, and nobody else", async () => {
+  const { uid, grant } = await household();
+  const last = async (who: typeof owner) => (await who("/sharing/resources?manage=1")).resources.find((r: any) => r.uid === uid).savedBy;
+  const mine = (await owner("/sharing/resources")).resources[0].grantId;
+  expect(await last(owner)).toBe(mine);
+  expect((await (await publish("guest", 1, uid, 3))()).code).toBe("accepted");
+  expect(await last(owner)).toBe(grant);
+  expect(await last(guest)).toBeNull();
+  // Out of the budget, they are nobody the owner could still ask.
+  await owner("/sharing/membership", { uid, roster: 5, grant, action: "remove" });
+  expect(await last(owner)).toBeNull();
+});
+it("takes short pages from a member, and a whole copy every 32 versions", async () => {
+  const page = (version: string, length: number, writer = "effects-1") => () => parseManifest({
+    accountId: "owner", installationId: device, operationId: "op", kind: "update", keyGeneration: "0", catalogEpoch: "owner",
+    budgetId: "same_id", incarnation: "inc", expectedVersion: version, editIds: ["edit"], editProofs: ["a".repeat(43)],
+    resource: { uid: "uid", grant: "grant", writeRevision: 1, roster: 1, epoch: 1 },
+    payload: { format: "v2", sha256: "a".repeat(64), length, meta: "aaaa", context: { writer, format: "v2", accountId: "resource",
+      keyGeneration: "1", budgetId: "uid", incarnation: "inc", operationId: "op", parentVersion: version } },
+  }, "owner", device);
+  expect(page("31", 256 * 1024)).not.toThrow();
+  expect(page("31", 256 * 1024 + 1)).toThrow(/short pages/);
+  expect(page("32", 100)).toThrow(/short pages/);
+  expect(page("32", 1024 * 1024, "effects-base-1")).not.toThrow();
 });
 it("rolls the entire ordered write back when one recipient cannot advance", async () => {
   const { uid } = await household();

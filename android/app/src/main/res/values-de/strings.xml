@@ -103,7 +103,7 @@
     <string name="welcome_import">UrBudget-Backup importieren</string>
     <string name="welcome_import_detail">Ein JSON-Backup von Desktop oder Android</string>
     <string name="welcome_sign_in">Anmelden und synchronisieren</string>
-    <string name="welcome_sign_in_detail">Synchronisiertes Budget herunterladen</string>
+    <string name="welcome_sign_in_detail">Öffne die Budgets in deinem UrBudget-Konto oder tritt einem bei, zu dem du eingeladen bist</string>
     <string name="welcome_export_recovery">Vorhandene Daten zur Sicherung exportieren</string>
     <string name="repeat_never">Einmalig</string>
     <string name="repeat_daily">Täglich</string>
@@ -118,7 +118,7 @@
     <string name="repeat_twice_a_year">Zweimal im Jahr</string>
     <string name="repeat_yearly">Jährlich</string>
     <string name="repeat_every_other_year">Alle zwei Jahre</string>
-    <string name="category_split">Aufteilen</string>
+    <string name="category_split">Aufgeteilt</string>
     <string name="category_unassigned">Nicht zugewiesen</string>
     <string name="transfer_to_account">Umbuchung: %1$s</string>
     <string name="common_delete">Löschen</string>
@@ -401,7 +401,7 @@
     <string name="split_add_line">Zeile hinzufügen</string>
     <string name="split_two_lines">Füge mindestens zwei Aufteilungszeilen hinzu.</string>
     <string name="split_must_equal_total">Die Teilbeträge müssen dem Gesamtbetrag der Buchung entsprechen.</string>
-    <string name="bulk_change">Änderung</string>
+    <string name="bulk_change">Ändern</string>
     <string name="bulk_cleared_status">Verbuchungsstatus</string>
     <string name="bulk_duplicate">Duplizieren</string>
     <string name="bulk_duplicate_help">Erstellt eine Kopie jeder ausgewählten Buchung.</string>
@@ -495,7 +495,7 @@
     <string name="move_not_itemised">Nicht aufgeschlüsselt</string>
     <string name="move_money">Geld verschieben</string>
     <string name="move_swap">Tauschen</string>
-    <string name="move_to_label">Bis</string>
+    <string name="move_to_label">Nach</string>
     <string name="move_action">Verschieben</string>
     <string name="move_choose_both">Wähle aus, woher das Geld kommt und wohin es geht.</string>
     <string name="move_choose_different">Wähle zwei verschiedene Quellen bzw. Ziele.</string>
@@ -572,7 +572,6 @@
     <string name="target_reach_by">Erreichen bis</string>
     <string name="target_starts">Beginnt</string>
     <string name="target_snooze">Diesen Monat pausieren</string>
-    <string name="target_snooze_detail">Fordert bis nächsten Monat nichts an</string>
     <string name="note_add">Notiz hinzufügen</string>
     <string name="note_label">Notiz</string>
     <string name="show_all_count">Alle %1$s anzeigen</string>
@@ -651,7 +650,6 @@
     <string name="quick_returns">Gibt zurück</string>
     <string name="quick_assigns">Weist zu</string>
     <string name="change_from_to">%1$s → %2$s</string>
-    <string name="quick_categories_change">%1$s von %2$s Kategorien ändern sich.</string>
     <string name="quick_over_assigns">Das weist mehr zu, als du hast: „Nicht zugewiesen“ wäre %1$s.</string>
     <string name="quick_nothing_to_change">Nichts zu ändern für %1$s.</string>
     <string name="quick_row_detail">%1$s → %2$s · Verfügbar %3$s</string>
@@ -787,7 +785,7 @@
     <string name="report_positive_surplus_months">Monate mit Überschuss</string>
     <string name="report_x_of_y">%1$s von %2$s</string>
     <string name="report_best_month">Bestwert: %1$s</string>
-    <string name="report_surplus_help">Überweisungen auf Anlagekonten ändern den Budgetüberschuss nicht. Kategorisierte Kreditraten können ihn verringern.</string>
+    <string name="report_surplus_help">Umbuchungen auf Anlagekonten ändern den Budgetüberschuss nicht. Kategorisierte Kreditraten können ihn verringern.</string>
     <string name="report_surplus_help_categories">Einkommen bleibt enthalten; Ausgaben zeigen die gewählten Kategorien.</string>
     <string name="report_chart_income_spending">Einkommen und Ausgaben monatlich nebeneinander, mit dem Budgetüberschuss als Linie</string>
     <string name="report_chart_surplus_rate">Budgetüberschuss pro Monat in Prozent des Einkommens</string>
@@ -1129,7 +1127,7 @@
     <string name="library_file_missing">Datei fehlt</string>
     <string name="library_on_device">Auf diesem Gerät</string>
     <string name="library_kept_copy">Behaltene Kopie. Lange drücken, um sie wiederherzustellen.</string>
-    <string name="library_open_chip">Öffnen</string>
+    <string name="library_open_chip">Offen</string>
     <string name="common_open">Öffnen</string>
     <string name="library_new_budget">Neues Budget</string>
     <string name="library_help">Tippe auf das geöffnete Budget für Name, Währung und Formate. Drücke lange auf ein anderes, um es zu löschen.</string>
@@ -1395,7 +1393,7 @@
     <string name="bank_not_imported">%1$s, nicht importiert.</string>
     <string name="bank_check_file">Datei prüfen</string>
     <string name="bank_checking_lines">Zeilen werden mit deinem Budget abgeglichen…</string>
-    <string name="bank_sheet">Ansicht</string>
+    <string name="bank_sheet">Tabellenblatt</string>
     <string name="bank_account_in_file">Konto in der Datei</string>
     <string name="bank_purchases_in_file">Käufe in der Datei</string>
     <string name="bank_purchases_negative">Negativ, wie bei Bankkonten üblich</string>
@@ -1452,7 +1450,6 @@
     <string name="bank_fix_date">Datum (JJJJ-MM-TT)</string>
     <string name="bank_fix_amount">Betrag (negativ für Ausgaben)</string>
     <string name="bank_fix_import_prompt">Korrigiere die Zeilen dieses Imports, die Aufmerksamkeit brauchen. Nutze nur, was die Datei selbst belegt, und frag mich bei Unklarheiten.</string>
-    <string name="bank_fixes_applied_of">%1$s von %2$s Korrekturen angewendet.</string>
     <string name="bank_fix_line_changed">die Zeile hat sich geändert</string>
     <string name="ynab_method">Importmethode</string>
     <string name="ynab_method_account">YNAB-Konto</string>
@@ -1577,7 +1574,7 @@
     <string name="assistant_export_report_tables">Berichtstabellen nach Excel exportieren</string>
     <string name="assistant_save_text">Text speichern</string>
     <string name="assistant_share_report">Bericht teilen</string>
-    <string name="assistant_share">Anteil</string>
+    <string name="assistant_share">Teilen</string>
     <string name="assistant_print">Drucken / PDF</string>
     <string name="assistant_report_a_reply">Antwort melden</string>
     <string name="assistant_send_report">Meldung senden</string>
@@ -1721,7 +1718,7 @@
     <string name="sms_no_senders">Keine SMS auf diesem Smartphone gefunden.</string>
     <string name="sms_banks">Banken und Dienste</string>
     <string name="sms_hide_numbers">Telefonnummern ausblenden</string>
-    <string name="sms_from">Ab %1$s</string>
+    <string name="sms_from">Von %1$s</string>
     <string name="sms_reading_keep">Wenn du stoppst, bleibt das bereits Gelesene in deiner Prüfung und der Rest wartet.</string>
     <string name="sms_stop_reading">Stopp</string>
     <string name="sms_review_open">Prüfen</string>
@@ -2487,7 +2484,7 @@
     <string name="widget_net_worth_amount">Nettovermögen %1$s</string>
     <string name="widget_recent_none">Noch keine Buchungen.</string>
     <string name="widget_to_account">An %1$s</string>
-    <string name="widget_from_account">Ab %1$s</string>
+    <string name="widget_from_account">Von %1$s</string>
     <string name="widget_no_category">Keine Kategorie</string>
     <string name="widget_payday">Zahltag</string>
     <string name="widget_payday_none">Plane dein Gehalt, um darauf herunterzuzählen.</string>
@@ -2565,7 +2562,7 @@
         <item quantity="other">Alle %1$s Monate</item>
     </plurals>
     <plurals name="group_move_categories_to">
-        <item quantity="one">Ihre %1$s Kategorie verschieben nach</item>
+        <item quantity="one">Ihre Kategorie verschieben nach</item>
         <item quantity="other">Ihre %1$s Kategorien verschieben nach</item>
     </plurals>
     <plurals name="quick_visible_categories">
@@ -2629,7 +2626,7 @@
         <item quantity="other">%2$s · %1$s Buchungen · Ø %3$s</item>
     </plurals>
     <plurals name="report_trend_note">
-        <item quantity="one">letzter %1$s Monat gegen den %1$s davor</item>
+        <item quantity="one">letzter Monat gegen den davor</item>
         <item quantity="other">letzte %1$s Monate gegen die %1$s davor</item>
     </plurals>
     <plurals name="report_of_days">
@@ -2641,7 +2638,7 @@
         <item quantity="other">aus %1$s Quellen</item>
     </plurals>
     <plurals name="report_chart_forecast">
-        <item quantity="one">Saldoprognose der Budgetkonten für den nächsten %1$s Monat</item>
+        <item quantity="one">Saldoprognose der Budgetkonten für den nächsten Monat</item>
         <item quantity="other">Saldoprognose der Budgetkonten für die nächsten %1$s Monate</item>
     </plurals>
     <plurals name="report_in_budget_accounts">
@@ -2685,7 +2682,7 @@
         <item quantity="other">Zahlungsplan mit Änderungen · %1$s Zahlungen</item>
     </plurals>
     <plurals name="loan_show_all_payments">
-        <item quantity="one">Alle %1$s Zahlung anzeigen</item>
+        <item quantity="one">%1$s Zahlung anzeigen</item>
         <item quantity="other">Alle %1$s Zahlungen anzeigen</item>
     </plurals>
     <plurals name="span_years">
@@ -3089,7 +3086,7 @@
         <item quantity="other">%1$s Buchungen löschen</item>
     </plurals>
     <plurals name="assistant_categorize_new">
-        <item quantity="one">Kategorisiere die %1$s neue Buchung in %2$s.</item>
+        <item quantity="one">Kategorisiere die neue Buchung in %2$s.</item>
         <item quantity="other">Kategorisiere die %1$s neuen Buchungen in %2$s.</item>
     </plurals>
     <plurals name="assistant_categorize_first">
@@ -3255,7 +3252,7 @@
     <string name="funding_nothing_left">In „Nicht zugewiesen“ ist nichts mehr übrig. Verschiebe Geld aus einer Kategorie mit Überschuss.</string>
     <string name="funding_no_targets">Noch keine Ziele. Gib einer Kategorie ein Ziel, und hier siehst du, wie viel von den Zielen des Monats finanziert ist.</string>
     <string name="funding_return">Zurück zu „Nicht zugewiesen“</string>
-    <string name="funding_show_overspent">Kategorien mit Mehrausgaben anzeigen</string>
+    <string name="funding_show_overspent">Überzogene Kategorien anzeigen</string>
     <string name="funding_show_extra">Kategorien mit mehr Geld als nötig anzeigen</string>
     <string name="more_ways_to_assign">Weitere Zuweisungsmöglichkeiten</string>
     <string name="quick_changes_first">Jede Option zeigt ihre Änderungen, bevor etwas zugewiesen wird.</string>
@@ -3454,7 +3451,7 @@
     <string name="sms_label_from_rule">Aus Regel</string>
     <string name="sms_label_none">Unterkategorie entfernen</string>
     <string name="sms_label_change_spoken">Unterkategorie ändern</string>
-    <string name="bank_statement_charge">Die Gebühr des Kreditgebers für die am %1$s fällige Rate</string>
+    <string name="bank_statement_charge">Die Belastung des Kreditgebers für die am %1$s fällige Rate</string>
     <string name="bank_statement_charge_replaces">Belastung des Kreditgebers für die am %1$s fällige Rate · ersetzt die Schätzung von %2$s</string>
     <string name="bank_option_schedule">Als geplante Buchung „%1$s“ (fällig %2$s) hinzufügen</string>
     <string name="bank_option_schedule_plain">Als geplante Buchung (fällig %1$s) hinzufügen</string>
@@ -3486,19 +3483,19 @@
     <string name="payoff_unavailable_paid_off">Abbezahlt.</string>
     <string name="payoff_unavailable_incomplete">Ein Teil des Kreditverlaufs konnte nicht gelesen werden, daher können diese Zahlen abweichen.</string>
     <string name="payoff_repair_missing_charge">Die Zahlung vom %1$s wurde ohne Zinsen und Gebühren erfasst: ca. %2$s.</string>
-    <string name="payoff_repair_charge_overlap">Für die Rate vom %1$s wurden Gebühren mehrfach erfasst.</string>
-    <string name="payoff_repair_unneeded_charge">Eine geschätzte Gebühr für %1$s wird nicht mehr benötigt.</string>
+    <string name="payoff_repair_charge_overlap">Für die Rate vom %1$s wurden Belastungen mehrfach erfasst.</string>
+    <string name="payoff_repair_unneeded_charge">Eine geschätzte Belastung für %1$s wird nicht mehr benötigt.</string>
     <string name="payoff_repair_competing_coverage">Mehr als eine Zahlung deckt die am %1$s fällige Umbuchung ab.</string>
     <string name="payoff_review_next_installment">Eine Zahlung könnte für die nächste Rate (fällig %1$s) sein. Bis zu deiner Auswahl zählt sie als Sondertilgung.</string>
     <string name="payoff_review_open_occurrence">Die am %1$s fällige Umbuchung wurde noch nicht erfasst.</string>
-    <string name="payoff_review_unknown_charge">Bei einer Gebühr auf diesem Kredit fehlt der zugehörige Monat.</string>
+    <string name="payoff_review_unknown_charge">Bei einer Belastung auf diesem Kredit fehlt der zugehörige Monat.</string>
     <string name="payoff_review_late_extra">Eine geplante Umbuchung für die am %1$s fällige Rate ging danach ein und war höher als nötig.</string>
     <string name="payoff_needs_a_look">Prüfung nötig</string>
     <string name="payoff_add_estimate">Schätzung hinzufügen</string>
     <string name="payoff_remove_estimate">Schätzung entfernen</string>
     <string name="payoff_keep_next">Auf die am %1$s fällige Rate anrechnen</string>
     <string name="payoff_count_principal">Als Sondertilgung anrechnen</string>
-    <string name="payoff_added_estimate">Die geschätzten Gebühren wurden hinzugefügt.</string>
+    <string name="payoff_added_estimate">Die geschätzten Belastungen wurden hinzugefügt.</string>
     <string name="payoff_removed_estimate">Die Schätzung wurde entfernt.</string>
     <string name="payoff_kept_next">Auf die am %1$s fällige Rate angerechnet.</string>
     <string name="payoff_counted_principal">Als Sondertilgung angerechnet.</string>
@@ -3524,7 +3521,7 @@
     <string name="payoff_pay_by_needed">Um bis %1$s abbezahlt zu sein, zahle %2$s pro Monat: %3$s mehr als jetzt.</string>
     <string name="payoff_use_as_plan">Als meinen Plan verwenden</string>
     <string name="payoff_set_up_like_this">Einen solchen Plan einrichten</string>
-    <string name="payoff_what_if_note">Nur eine Simulation: Hier ändert sich nichts an deinem Budget, bis du es als deinen Plan speicherst. Zinsen werden monatlich berechnet und jede Gebühr auf den Cent gerundet, daher können die Zahlen des Kreditgebers leicht abweichen.</string>
+    <string name="payoff_what_if_note">Nur eine Simulation: Hier ändert sich nichts an deinem Budget, bis du es als deinen Plan speicherst. Zinsen werden monatlich berechnet und jede Belastung auf den Cent gerundet, daher können die Zahlen des Kreditgebers leicht abweichen.</string>
     <string name="payoff_set_up_plan">Tilgungsplan einrichten</string>
     <string name="payoff_save_plan">Plan speichern</string>
     <string name="payoff_remove_plan">Plan entfernen</string>
@@ -3589,7 +3586,7 @@
     <string name="payoff_next_installment">Die nächste fällige Rate</string>
     <string name="payoff_extra_principal">Nur Sondertilgung</string>
     <string name="payoff_of_which_costs">Davon Zinsen und Gebühren (%1$s)</string>
-    <string name="payoff_charge_type">Gebührenart</string>
+    <string name="payoff_charge_type">Belastungsart</string>
     <string name="payoff_applied">%1$s für die am %2$s fällige Rate</string>
     <string name="payoff_applied_extra">%1$s für die am %2$s fällige Rate, %3$s extra</string>
     <string name="payoff_applied_principal">%1$s Sondertilgung</string>
@@ -3604,10 +3601,10 @@
     <string name="payoff_reshape_intro">Eine Zahlung über %1$s für die am %2$s fällige Rate. Der Betrag bleibt unverändert und zählt für diese Rate.</string>
     <string name="payoff_reshape_lines">Zinsen und Gebühren in dieser Zahlung</string>
     <string name="payoff_other_charges">Sonstige Gebühren</string>
-    <string name="payoff_charge_amount">Gebührenbetrag (%1$s)</string>
+    <string name="payoff_charge_amount">Belastungsbetrag (%1$s)</string>
     <string name="payoff_payment_category_hint">Kategorie der Zahlung</string>
-    <string name="payoff_charge_category">Gebührenkategorie</string>
-    <string name="payoff_reshape_replaces">Geschätzte Gebühren, die diese Zeilen ersetzen</string>
+    <string name="payoff_charge_category">Belastungskategorie</string>
+    <string name="payoff_reshape_replaces">Geschätzte Belastungen, die durch diese Zeilen ersetzt werden</string>
     <string name="payoff_estimated_on">%1$s geschätzt am %2$s</string>
     <string name="payoff_reshape_owed">Jetzt offen: %1$s; nach dieser Änderung: %2$s.</string>
     <string name="payoff_reshaped_split">Zinsen und Gebühren aus der Zahlung herausgelöst.</string>
@@ -3617,12 +3614,12 @@
     <string name="payoff_entered_transfer">Die geplante Umbuchung wurde gebucht.</string>
     <string name="payoff_skip_transfer">Überspringen: Eine Zahlung hat sie ersetzt</string>
     <string name="payoff_skipped_transfer">Die geplante Umbuchung mit Fälligkeit %1$s wurde übersprungen.</string>
-    <string name="payoff_split_title">Gebühr des Kreditgebers aufteilen</string>
-    <string name="payoff_statement_intro">Eine Gebühr über %1$s am %2$s. Wähle die zugehörige Rate und ihre Bestandteile.</string>
+    <string name="payoff_split_title">Belastung des Kreditgebers aufteilen</string>
+    <string name="payoff_statement_intro">Eine Belastung über %1$s am %2$s. Wähle die zugehörige Rate und ihre Bestandteile.</string>
     <string name="payoff_installment">Rate</string>
     <string name="payoff_due_on">Fällig %1$s</string>
-    <string name="payoff_parts_total">Die Teilbeträge ergeben %1$s von %2$s Gesamtgebühr.</string>
-    <string name="payoff_saved_statement">Die Gebühr des Kreditgebers wurde als Abrechnung für %1$s gespeichert.</string>
+    <string name="payoff_parts_total">Die Teilbeträge ergeben %1$s von %2$s Gesamtbelastung.</string>
+    <string name="payoff_saved_statement">Die Belastung des Kreditgebers wurde als Abrechnung für %1$s gespeichert.</string>
     <string name="payoff_open_register">Kontobuch öffnen</string>
     <string name="payoff_waived_line_interest">Erlassen: %1$s Zinsen für die am %2$s fällige Rate.</string>
     <string name="payoff_waived_line_fees">Erlassen: %1$s Gebühren für die am %2$s fällige Rate.</string>
@@ -3645,7 +3642,7 @@
     <string name="payoff_waived_part_escrow">Treuhandkonto für %1$s erlassen.</string>
     <string name="payoff_waived_part_other">Sonstige Gebühren für %1$s erlassen.</string>
     <string name="payoff_waive_all">Alle erlassen</string>
-    <string name="payoff_waived_all">Die Gebühren für %1$s wurden erlassen.</string>
+    <string name="payoff_waived_all">Die Belastungen für %1$s wurden erlassen.</string>
     <string name="payoff_overlap_estimated_interest">Geschätzte Zinsen von %1$s am %2$s</string>
     <string name="payoff_overlap_estimated_fees">Geschätzte Gebühren von %1$s am %2$s</string>
     <string name="payoff_overlap_estimated_escrow">Geschätztes Treuhandkonto von %1$s am %2$s</string>
@@ -3671,7 +3668,7 @@
     <string name="payoff_estimate_required_fees">Diese Rate ist bezahlt, daher werden die Gebühren beim Entfernen der Schätzung erlassen: Der Kredit zählt sie nicht mehr. „Rückgängig“ holt sie zurück.</string>
     <string name="payoff_estimate_required_escrow">Diese Rate ist bezahlt, daher wird das Treuhandkonto beim Entfernen der Schätzung erlassen: Der Kredit zählt es nicht mehr. „Rückgängig“ holt es zurück.</string>
     <string name="payoff_estimate_required_other">Diese Rate ist bezahlt, daher werden die sonstigen Gebühren beim Entfernen der Schätzung erlassen: Der Kredit zählt sie nicht mehr. „Rückgängig“ holt sie zurück.</string>
-    <string name="payoff_estimate_covered">Eine andere Gebühr oder ein Erlass deckt sie bereits ab, sodass sie einfach entfernt werden kann.</string>
+    <string name="payoff_estimate_covered">Eine andere Belastung oder ein Erlass deckt sie bereits ab, sodass sie einfach entfernt werden kann.</string>
     <string name="payoff_waive_remove">Erlassen und entfernen</string>
     <string name="payoff_removed_waived_interest">Schätzung entfernt und Zinsen für %1$s erlassen.</string>
     <string name="payoff_removed_waived_fees">Schätzung entfernt und Gebühren für %1$s erlassen.</string>
@@ -3849,8 +3846,8 @@
         <item quantity="other">%1$s Zeilen erhalten die Unterkategorie.</item>
     </plurals>
     <plurals name="category_delete_keep_lines_plain">
-        <item quantity="one">%1$s Zeile erhält die Unterkategorie; %2$s können keine haben und bleiben direkt bei „%3$s“.</item>
-        <item quantity="other">%1$s Zeilen erhalten die Unterkategorie; %2$s können keine haben und bleiben direkt bei „%3$s“.</item>
+        <item quantity="one">%1$s Zeile kann keine haben und bleibt direkt bei „%2$s“.</item>
+        <item quantity="other">%1$s Zeilen können keine haben und bleiben direkt bei „%2$s“.</item>
     </plurals>
     <plurals name="subcategory_count">
         <item quantity="one">%1$s Unterkategorie</item>
@@ -3861,7 +3858,7 @@
         <item quantity="other">%1$s archiviert</item>
     </plurals>
     <plurals name="target_remove_changes">
-        <item quantity="one">Die %1$s geplante Änderung wird ebenfalls entfernt.</item>
+        <item quantity="one">%1$s geplante Änderung wird ebenfalls entfernt.</item>
         <item quantity="other">Die %1$s geplanten Änderungen werden ebenfalls entfernt.</item>
     </plurals>
     <plurals name="payoff_preview">
@@ -3869,12 +3866,12 @@
         <item quantity="other">Abbezahlt im %2$s: %1$s Zahlungen, die letzte %3$s, mit %4$s Zinsen.</item>
     </plurals>
     <plurals name="payoff_reshape_collapse">
-        <item quantity="one">Die %1$s Kostenzeile (%2$s) wird zu einer Gebühr auf dem Kredit als Abrechnungsbeleg; die Zahlung wird zu einer Umbuchung.</item>
-        <item quantity="other">Die %1$s Kostenzeilen (%2$s) werden zu einer Gebühr auf dem Kredit als Abrechnungsbeleg; die Zahlung wird zu einer Umbuchung.</item>
+        <item quantity="one">%1$s Kostenzeile (%2$s) wird zu einer Belastung auf dem Kredit als Abrechnungsbeleg; die Zahlung wird zu einer Umbuchung.</item>
+        <item quantity="other">Die %1$s Kostenzeilen (%2$s) werden zu einer Belastung auf dem Kredit als Abrechnungsbeleg; die Zahlung wird zu einer Umbuchung.</item>
     </plurals>
     <plurals name="payoff_reshape_removed">
-        <item quantity="one">%1$s geschätzte Gebühr wird entfernt.</item>
-        <item quantity="other">%1$s geschätzte Gebühren werden entfernt.</item>
+        <item quantity="one">%1$s geschätzte Belastung wird entfernt.</item>
+        <item quantity="other">%1$s geschätzte Belastungen werden entfernt.</item>
     </plurals>
     <plurals name="search_answer_spent_across">
         <item quantity="one">%2$s ausgegeben in %1$s Buchung</item>
@@ -4052,11 +4049,11 @@
     <string name="plan_everyday_spending">Alltagsausgaben planen</string>
     <string name="plan_later_months_planned">Spätere Monate sind geplant: Alle Ziele sind finanziert, und geplante Buchungen, Rechnungen aus Zielen sowie tägliche Ausgaben entsprechen der Prognose.</string>
     <string name="plan_several_months">Mehrere Monate</string>
-    <string name="plan_tap_a_square">Tippe auf ein Feld, um den Monat zu sehen und sein Ziel zu ändern. Tippe oben auf einen Monat, um ihn Tag für Tag zu sehen.</string>
+    <string name="plan_tap_a_square">Tippe auf ein Feld, um den Monat zu sehen, sein Ziel zu ändern oder es zu pausieren. Tippe oben auf einen Monat, um ihn Tag für Tag zu sehen.</string>
     <string name="plan_tap_income">Tippe auf das Einkommen dieses Monats, um einzutragen, was du jeden Monat erwartest.</string>
-    <string name="plan_tap_later_month">Tippe auf einen späteren Monat, um sein Ziel zu ändern.</string>
+    <string name="plan_tap_later_month">Tippe auf einen späteren Monat, um sein Ziel zu ändern oder zu pausieren. Auch diesen Monat kannst du pausieren.</string>
     <string name="planned_funded">Finanzierung eingeplant</string>
-    <string name="planned_runs_short">Fehlbetrag geplant</string>
+    <string name="planned_runs_short">Geplant: Fehlbetrag</string>
     <string name="planned_underfunded">Geplant: unterfinanziert</string>
     <string name="previous_category">Vorherige Kategorie</string>
     <string name="raise_it_from_from_on">Ab %1$s erhöhen</string>
@@ -4071,8 +4068,6 @@
     <string name="show_categories">Kategorien anzeigen</string>
     <string name="show_in_each_square">In jedem Feld anzeigen</string>
     <string name="show_month_day_by_day">%1$s tageweise anzeigen</string>
-    <string name="skip_these_months">Diese Monate überspringen</string>
-    <string name="skip_this_month">Diesen Monat überspringen</string>
     <string name="spending_in_later_months">Ausgaben in Folgemonaten</string>
     <string name="spread_evenly_over_the_days">gleichmäßig auf die Tage verteilt</string>
     <string name="spread_over_the_months_until_then_and_back_after">Wird auf die Monate bis dahin verteilt, danach wieder wie zuvor.</string>
@@ -4212,7 +4207,77 @@
     <string name="your_month_costs_cost_plus_owed_owed_on_your">Dein Monat kostet %1$s, plus %2$s Schulden auf deinen Karten. Du hast %3$s.</string>
     <string name="your_month_costs_cost_you_have_have">Dein Monat kostet %1$s. Du hast %2$s.</string>
     <string name="change">Ändern</string>
+    <string name="report_biggest_subcategory">Größte Unterkategorie</string>
+    <string name="report_subcategories_help">Wähle eine Unterkategorie, um ihre Buchungen zu sehen.</string>
+    <string name="report_subcategories_help_refunds">Rückerstattungen verringern Ausgaben, daher kann eine Unterkategorie negativ sein. Der Ring zeigt nur Unterkategorien mit Nettoausgaben; Summe und Liste enthalten Rückerstattungen.</string>
+    <string name="report_subcategories_with_spending">Unterkategorien mit Ausgaben</string>
+    <string name="report_categories_help_detail">Wähle eine Kategorie, um ihre Unterkategorien zu sehen, oder ihre Buchungen, wenn sie keine hat.</string>
+    <string name="chart_see_subcategories">Unterkategorien ansehen</string>
+    <string name="end_snooze">Pause beenden</string>
+    <string name="extra_payment_snoozed_until_month">Zusatzzahlung pausiert bis %1$s</string>
+    <string name="name_is_no_longer_snoozed_for_month">„%1$s“ ist im %2$s nicht mehr pausiert.</string>
+    <string name="name_is_snoozed_for_month">Das Ziel für „%1$s“ ist im %2$s pausiert.</string>
+    <string name="only_the_minimum_payment_is_asked_for_until_then">Bis dahin wird nur die Mindestzahlung angefordert.</string>
+    <string name="only_what_s_scheduled_still_needs_money">Nur geplante Buchungen brauchen noch Geld.</string>
+    <string name="snooze">Pausieren</string>
+    <string name="snooze_extra_payment">Zusatzzahlung pausieren</string>
+    <string name="snooze_these_months">Diese Monate pausieren</string>
+    <string name="snoozed_until_month">Pausiert bis %1$s</string>
+    <string name="the_extra_payment_for_name_is_snoozed_for_month">Die Zusatzzahlung für „%1$s“ ist im %2$s pausiert.</string>
+    <string name="the_target_asks_for_nothing_until_then">Bis dahin fordert das Ziel nichts an.</string>
+    <string name="over_its_target_last_month">Letzten Monat über dem Ziel</string>
     <string name="cloud_close_shared">Dadurch werden auch alle deine gemeinsamen Budgets geschlossen. Alle verlieren den Zugriff. Übertrage zuerst die Inhaberschaft, um ein Budget weiter zu teilen.</string>
     <string name="cloud_household">Geteilte Budgets</string>
-    <string name="cloud_household_detail">Geteilte Budgets sind für die Mitglieder verschlüsselt. Der Eigentümer zahlt für die Synchronisierung. Aktualisiere vor Änderungen alle Geräte. Ältere Apps synchronisieren bearbeitete Budgets eventuell nicht mehr.</string>
+    <string name="cloud_household_detail">Plane gemeinsam mit Menschen, denen du vertraust. Geteilte Budgets bleiben Ende-zu-Ende-verschlüsselt, und nur der Eigentümer braucht ein Sync-Abo.</string>
+    <string name="cloud_household_encrypted">Budgets werden vor dem Hochladen verschlüsselt. Nur deine Geräte und die Personen, mit denen du ein Budget teilst, können sie öffnen.</string>
+    <string name="household_change_role">%1$s: %2$s. Rolle ändern</string>
+    <string name="household_copy">Einladung kopieren</string>
+    <string name="household_create">Einladung erstellen</string>
+    <string name="household_email">E-Mail der Person</string>
+    <string name="household_email_help">Die Adresse, mit der die Person sich bei UrBudget anmeldet. Die Einladung gilt nur für sie.</string>
+    <string name="household_finish">Beitritt abschließen</string>
+    <string name="household_invitation">Einladung</string>
+    <string name="household_invitation_for">Einladung für %1$s</string>
+    <string name="household_invite">Jemanden einladen</string>
+    <string name="household_invite_to">Zu „%1$s“ einladen</string>
+    <string name="household_invited_you">%1$s hat dich eingeladen</string>
+    <string name="household_join">Budget beitreten</string>
+    <string name="household_joined">Du bist dabei. Das Budget lässt sich hier öffnen, sobald das Gerät des Eigentümers synchronisiert hat.</string>
+    <string name="household_more">Mehr zu %1$s</string>
+    <string name="household_paste">Füge die erhaltene Einladung ein</string>
+    <string name="household_paste_help">Gern die ganze Nachricht. Du siehst vor dem Beitritt, von wem sie ist.</string>
+    <string name="household_qr">QR-Code der Einladung</string>
+    <string name="household_role">Was die Person darf</string>
+    <string name="household_row">Lade andere ein und tritt mit dir geteilten Budgets bei.</string>
+    <string name="household_scan_help">Gerade zusammen? Die Person kann den Code in UrBudget auf ihrem Handy unter „Budget beitreten“ scannen.</string>
+    <string name="household_scanner_unavailable">Die Kamera kann nicht verwendet werden. Füge die Einladung stattdessen ein oder erlaube UrBudget den Kamerazugriff in den Smartphone-Einstellungen.</string>
+    <string name="household_send">Einladung senden</string>
+    <string name="household_setup">Aktiviere oder entsperre die Synchronisierung auf diesem Gerät, dann trittst du direkt bei.</string>
+    <string name="household_share">Budget teilen</string>
+    <string name="household_sharing">Freigabe verwalten</string>
+    <string name="household_sign_in">Du wurdest zu einem Budget eingeladen. Melde dich mit der E-Mail-Adresse an, an die die Einladung ging.</string>
+    <string name="household_sign_out">Geteilte Budgets sind hier geschlossen, bis du dich wieder anmeldest.</string>
+    <string name="household_view_only">Nur ansehen</string>
+    <string name="household_view_only_detail">Du kannst dieses Budget ansehen, aber nicht ändern. Der Eigentümer kann dir die Bearbeitung erlauben.</string>
+    <string name="household_you">Du</string>
+    <string name="sign_out_of_urbudget">Von UrBudget abmelden?</string>
+    <string name="sync_stops_on_this_device_and_it_forgets_the">Die Synchronisierung endet auf diesem Gerät und es vergisst den Sync-Schlüssel. Deine Budgets hier bleiben unverändert.</string>
+    <plurals name="bank_fixes_applied_of_count">
+        <item quantity="one">%2$s von %1$s Korrektur angewendet.</item>
+        <item quantity="other">%2$s von %1$s Korrekturen angewendet.</item>
+    </plurals>
+    <string name="date_to">Bis</string>
+    <plurals name="quick_categories_change_count">
+        <item quantity="one">%2$s von %1$s Kategorie ändert sich.</item>
+        <item quantity="other">%2$s von %1$s Kategorien ändern sich.</item>
+    </plurals>
+    <string name="report_age_change">Veränderung %1$s</string>
+    <string name="assistant_choose_model">Modell wählen</string>
+    <string name="assistant_choose_model_help">Wähle eines mit Tool-Unterstützung und mindestens 32K Kontext-Tokens.</string>
+    <string name="assistant_custom_help">Jeder KI-Dienst, der mit der API von OpenAI funktioniert. Der Anbieter rechnet mit dir ab, und dein Schlüssel wird nur an diese Adresse gesendet.</string>
+    <string name="assistant_model_name">Modellname (optional)</string>
+    <string name="assistant_model_name_help">Nur nötig, wenn der Dienst seine Modelle nicht auflistet.</string>
+    <string name="assistant_provider_custom">Anderer KI-Dienst (OpenAI-kompatibel)</string>
+    <string name="assistant_service_address">Dienstadresse</string>
+    <string name="connected_to_address">Verbunden mit %1$s.</string>
 </resources>

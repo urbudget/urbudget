@@ -217,8 +217,8 @@ fn visit_parts(b: &Budget, f: &Filter, income: bool, mut each: impl FnMut(&Line)
 }
 
 mod breakdown;
-pub use breakdown::{breakdown, csv, protect, Breakdown, BreakdownLine, Children, LineSelector, Request, Row, Selected};
-pub(crate) use breakdown::check_detail;
+pub use breakdown::{activity, breakdown, csv, protect, Activity, Breakdown, Bucket, CategoryActivity, Children, LineSelector, Request, Row, Selected};
+pub(crate) use breakdown::{check_detail, positions, rank};
 
 #[cfg(test)]
 mod tests;

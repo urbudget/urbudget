@@ -23,6 +23,10 @@ final class AppActions {
     /// opens it and clears this.
     var checkin: UUID?
 
+    /// A budget was just opened by name from a page over the tabs (Shared budgets): that page's
+    /// sheet closes and the tabs go to Budget, so the person lands in it.
+    var openedBudget: UUID?
+
     /// Where a card of the assistant asks the app to go as its sheet closes: the Transactions
     /// tab showing some transactions alone, or else the Budget tab on a month with the card's
     /// categories marked, or else a page of the app as the service names them (`page`), with the

@@ -102,9 +102,13 @@ class SmsWorker(context: Context, params: WorkerParameters) : CoroutineWorker(co
 
 /** A page the app opens when it comes forward, asked for by a notification. */
 internal object PageRequests {
+    /** The Budget tab, asked for as [page]: a budget was just opened by name from a page over it. */
+    const val BUDGET = "Budget"
     val page = MutableStateFlow<String?>(null)
     /** A sync code the phone's own camera opened the app with (`urbudget://…`), until Account & sync has acted on it. */
     val syncLink = MutableStateFlow<String?>(null)
+    /** An invitation accepted before sync was set up here, until joining is finished (`ui/SharedBudgets.kt`). */
+    val heldInvitation = MutableStateFlow<app.urbudget.nativeapp.ui.HeldInvitation?>(null)
     /** A place a widget, the Quick Settings tile or a shortcut opened the app at (`urbudget://open/…`), until the app has gone there. */
     val link = MutableStateFlow<app.urbudget.nativeapp.widgets.AppLink?>(null)
 }

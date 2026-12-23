@@ -132,7 +132,7 @@ private fun SmsMarkRow(title: String, detail: String, action: String, tag: Strin
 @Composable
 private fun smsMoment(at: Long): String {
     val moment = Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault())
-    return stringResource(R.string.sms_moment, Money.date(moment.toLocalDate().toString()), moment.toLocalTime().format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)))
+    return stringResource(R.string.sms_moment, Money.date(moment.toLocalDate().toString()), moment.toLocalTime().format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(Money.interfaceLocale)))
 }
 
 /** "2 requests · about 5 min": what reading takes, with "Brings in about 207 texts" before it when [brings]. */
@@ -145,7 +145,7 @@ private fun sizeText(size: SmsReadingSize, brings: Boolean): String = listOfNotN
 
 /** The assistant's provider by name, as the button that sends to it says it: "OpenAI". */
 private fun smsProvider(connection: JSONObject): String =
-    when (connection.text("provider")) { "anthropic" -> "Anthropic"; "openai" -> "OpenAI"; "chatgpt" -> "ChatGPT"; else -> connection.text("provider") }
+    when (connection.text("provider")) { "anthropic" -> "Anthropic"; "openai" -> "OpenAI"; "chatgpt" -> "ChatGPT"; "custom" -> connection.text("customHost"); else -> connection.text("provider") }
 
 /** Who reads the messages, as the consent and the status name it: "Anthropic · claude-…". */
 @Composable
@@ -729,9 +729,9 @@ private fun SmsHome(budget: JSONObject, vm: BudgetViewModel, identity: String, a
 @Composable
 private fun lastText(last: JSONObject): String {
     val at = last.optLong("at").takeIf { it > 0 } ?: return ""
-    val time = remember(at) {
+    val time = remember(at, Money.interfaceLocale) {
         val moment = Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault())
-        if (moment.toLocalDate() == java.time.LocalDate.now()) moment.toLocalTime().format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))
+        if (moment.toLocalDate() == java.time.LocalDate.now()) moment.toLocalTime().format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(Money.interfaceLocale))
         else Money.date(moment.toLocalDate().toString())
     }
     val skipped = last.optJSONObject("skipped")
@@ -769,7 +769,7 @@ private fun smsSinceText(since: Long): String {
     val at = Instant.ofEpochMilli(since).atZone(ZoneId.systemDefault())
     val day = Money.date(at.toLocalDate().toString())
     return if (SmsStart.of(since).mode == "date") stringResource(R.string.sms_since, day)
-        else stringResource(R.string.sms_since_time, day, at.toLocalTime().format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)))
+        else stringResource(R.string.sms_since_time, day, at.toLocalTime().format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(Money.interfaceLocale)))
 }
 
 /**
@@ -779,8 +779,8 @@ private fun smsSinceText(since: Long): String {
  */
 @Composable
 private fun SmsMessageRow(message: BankSms, showSender: Boolean, checked: Boolean?, enabled: Boolean, toggle: (Boolean) -> Unit) {
-    val time = remember(message.received) {
-        Instant.ofEpochMilli(message.received).atZone(ZoneId.systemDefault()).toLocalTime().format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))
+    val time = remember(message.received, Money.interfaceLocale) {
+        Instant.ofEpochMilli(message.received).atZone(ZoneId.systemDefault()).toLocalTime().format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(Money.interfaceLocale))
     }
     val fill by animateColorAsState(if (checked == true) ur.accentSoft else cardFill(), tween(160), label = "chosen message")
     Column(Modifier.cardSegment(0, 1, fill).testTag("sms-message:${message.id}")

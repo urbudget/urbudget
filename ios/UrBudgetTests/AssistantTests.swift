@@ -615,6 +615,7 @@ final class AssistantPresentationTests: XCTestCase {
         XCTAssertEqual(AssistantReportDetails.line(version: "1.0.1", provider: "anthropic", model: "claude-x", tools: [], language: "ar"),
                        "App: UrBudget iPhone 1.0.1 · Service: Anthropic · Model: claude-x · Tools: none · Language: ar")
         XCTAssertTrue(AssistantReportDetails.line(version: "1", provider: "openai", model: "", tools: [], language: "en").contains("Service: OpenAI"))
+        XCTAssertTrue(AssistantReportDetails.line(version: "1", provider: "custom", model: "m", tools: [], language: "en").contains("Service: own (OpenAI-compatible) · Model: m"))
         // After a blank line. Details the person cleared send the reason alone.
         XCTAssertEqual(AssistantReportDetails.reason(" Wrong total ", details: line), "Wrong total\n\n" + line)
         XCTAssertEqual(AssistantReportDetails.reason("Wrong total", details: "  "), "Wrong total")
@@ -749,9 +750,11 @@ final class AssistantPresentationTests: XCTestCase {
     }
 
     func testTheNoticeNamesWhoTheServiceSendsTo() {
-        XCTAssertEqual(AssistantNotice.recipient("chatgpt"), "OpenAI")
-        XCTAssertEqual(AssistantNotice.recipient("openai"), "OpenAI")
-        XCTAssertEqual(AssistantNotice.recipient("anthropic"), "Anthropic")
+        XCTAssertEqual(AssistantNotice.recipient(["provider": "chatgpt"]), "OpenAI")
+        XCTAssertEqual(AssistantNotice.recipient(["provider": "openai"]), "OpenAI")
+        XCTAssertEqual(AssistantNotice.recipient(["provider": "anthropic"]), "Anthropic")
+        // Another service the user added is known by its host.
+        XCTAssertEqual(AssistantNotice.recipient(["provider": "custom", "customHost": "api.example.com"]), "api.example.com")
     }
 }
 

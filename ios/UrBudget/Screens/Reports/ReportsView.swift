@@ -106,11 +106,11 @@ struct ReportTopic: Identifiable, Hashable {
 }
 
 /// Where the reports' navigation goes: a report at one of its views, by the view's id (or one
-/// group of Spending by category), the transactions behind a figure, an account's Holdings page,
+/// group, or one category, of Spending by category), the transactions behind a figure, an account's Holdings page,
 /// one month's balance sheet, the performance behind a figure, or one holding. Every page a
 /// report opens is a value on the path, so Back always returns through each page in turn.
 enum ReportNav: Hashable {
-    case report(String, group: String?)
+    case report(String, group: String?, category: String? = nil)
     case drill(ReportDrillRequest)
     case holdings(String)
     case statement(ReportStatementRequest)
@@ -274,10 +274,10 @@ struct ReportsView: View {
                     .startsGuideTour("reports") { path = [] }
                     .navigationDestination(for: ReportNav.self) { nav in
                         switch nav {
-                        case .report(let id, let group):
+                        case .report(let id, let group, let category):
                             // Beside the list, another report takes this one's place, so the list's mark follows.
-                            ReportPage(id: id, group: group, filters: filters, cache: cache,
-                                       switchTo: wide && group == nil ? { path = [.report($0, group: nil)] } : nil) { path.append($0) }
+                            ReportPage(id: id, group: group, category: category, filters: filters, cache: cache,
+                                       switchTo: wide && group == nil && category == nil ? { path = [.report($0, group: nil)] } : nil) { path.append($0) }
                                 .id(nav)
                                 .searchResults()
                         case .drill(let request):
@@ -313,7 +313,7 @@ struct ReportsView: View {
 
     /// The report the pane is on (whatever was opened from it since), or nil on the Overview.
     private var shown: String? {
-        if case .report(let id, _)? = path.first { return ReportInfo.find(ReportTopic.resolve(id)).report }
+        if case .report(let id, _, _)? = path.first { return ReportInfo.find(ReportTopic.resolve(id)).report }
         return nil
     }
 }
@@ -374,8 +374,8 @@ private struct PushedReport: View {
     var body: some View {
         Group {
             switch nav {
-            case .report(let id, let group):
-                ReportPage(id: id, group: group, filters: filters, cache: cache) { next = $0 }
+            case .report(let id, let group, let category):
+                ReportPage(id: id, group: group, category: category, filters: filters, cache: cache) { next = $0 }
             case .drill(let request):
                 ReportDrillView(request: request, cache: cache)
             default:
@@ -577,7 +577,9 @@ private struct ReportsOverview: View {
             headline(card, at: at)
             smallChart(card, at: at)
         }
-        .padding(.vertical, 4)
+        // The card's two rows are one card: the figure sits close under the question it answers.
+        .padding(.top, -10)
+        .padding(.bottom, 4)
     }
 
     /// The card's figure and its note; a month picked on its small chart takes their place.
@@ -630,6 +632,8 @@ private struct ReportCardLink: View {
                 Label(report.label, systemImage: report.icon).font(.headline).foregroundStyle(Color.urAccent)
                 Text(report.question).font(.subheadline).foregroundStyle(Color.secondary)
             }
+            // Its figure's row follows close under it (`cardRows`).
+            .padding(.bottom, -8)
         }
     }
 }
@@ -868,6 +872,8 @@ private final class ReportMemo {
 private struct ReportPage: View {
     @Environment(BudgetStore.self) private var store
     var group: String?
+    /// The category open on its subcategories, from its group's page or the list of every category.
+    var category: String?
     var filters: ReportFilters
     var cache: ReportBudgetCache
     /// Beside the reports' list: the title menu's choice of another report replaces this page (by
@@ -921,10 +927,11 @@ private struct ReportPage: View {
     @State private var realValues: RealValuesRequest?
     @State private var exportError: String?
 
-    init(id: String, group: String?, filters: ReportFilters, cache: ReportBudgetCache, switchTo: ((String) -> Void)? = nil,
+    init(id: String, group: String?, category: String? = nil, filters: ReportFilters, cache: ReportBudgetCache, switchTo: ((String) -> Void)? = nil,
          navigate: @escaping (ReportNav) -> Void) {
         _id = State(initialValue: ReportTopic.resolve(id))
         self.group = group
+        self.category = category
         self.filters = filters
         self.cache = cache
         self.switchTo = switchTo
@@ -960,9 +967,11 @@ private struct ReportPage: View {
     private func range(for view: String) -> ReportRange {
         inForce.range ?? ReportMath.defaultRange(month: store.month, today: Dates.currentMonth, single: ReportMath.showsStrip(view))
     }
-    private var options: ReportOptions { ReportOptions(group: group, flat: byCategory, byGroup: byGroup, chartAccounts: chartAccounts) }
-    /// The views with the strip of months over them; with a group open on the Category view, the
-    /// strip is of that group's spending.
+    /// A page of one group or one category, which has no other views to switch to.
+    private var inside: Bool { group != nil || category != nil }
+    private var options: ReportOptions { ReportOptions(group: group, category: category, flat: byCategory, byGroup: byGroup, chartAccounts: chartAccounts) }
+    /// The views with the strip of months over them; with a group or category open on the Category
+    /// view, the strip is of its spending.
     private var showsStrip: Bool { ReportMath.showsStrip(id) }
 
     /// The request for the strip's twelve months, under the report's own filters.
@@ -1059,7 +1068,7 @@ private struct ReportPage: View {
         remember(view)
         if view == "forecast" { takeForecast(months: ahead) }
         let key = dataKey(for: view)
-        showAtOnce(ReportViewKey(data: key, id: view, options: ReportOptions(group: group, flat: byCategory, byGroup: true, chartAccounts: nil),
+        showAtOnce(ReportViewKey(data: key, id: view, options: ReportOptions(group: group, category: category, flat: byCategory, byGroup: true, chartAccounts: nil),
                                  scope: scope(key)))
     }
 
@@ -1103,7 +1112,7 @@ private struct ReportPage: View {
     /// Overview's headings are drawn again when it is.
     private func remember(_ view: String) {
         let report = ReportInfo.find(view).report
-        if group == nil, filters.views[report] != view { filters.views[report] = view }
+        if !inside, filters.views[report] != view { filters.views[report] = view }
     }
 
     /// Back on screen: the page goes by the reports' shared months and filters again. Whatever
@@ -1129,9 +1138,9 @@ private struct ReportPage: View {
         ScrollViewReader { proxy in
             content(key: key, viewKey: viewKey, proxy: proxy)
         }
-        .navigationTitle(group.map(ReportMath.groupLabel) ?? topic.label)
+        .navigationTitle(categoryName ?? group.map(ReportMath.groupLabel) ?? topic.label)
         .inlineTitle()
-        .modifier(ReportTitleMenu(enabled: group == nil, current: topic.id, holdings: hasHoldings) { next in open(next) })
+        .modifier(ReportTitleMenu(enabled: !inside, current: topic.id, holdings: hasHoldings) { next in open(next) })
         .toolbar { toolbar(key: key, viewKey: viewKey) }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in reportDay = Dates.today }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in reportDay = Dates.today }
@@ -1275,7 +1284,7 @@ private struct ReportPage: View {
         let invested: Int64 = topic.leavesOutInvested ? (data?.forScope(key)?.invested ?? 0) : 0
         let investedNote = ReportMath.investedNote(invested, currency: store.currency)
         return Section {
-            if group == nil && views.count > 1 {
+            if !inside && views.count > 1 {
                 Picker("View", selection: Binding(get: { id }, set: { choose($0) })) {
                     ForEach(views) { view in Text(view.label).tag(view.id) }
                 }
@@ -1330,7 +1339,7 @@ private struct ReportPage: View {
             Group {
                 if let months = current ?? strip?.value, let context {
                     ReportMonthStrip(model: ReportMath.stripModel(months, context, from: key.from, to: key.to, today: today,
-                                                                  group: id == "categories" ? group : nil)) { month in
+                                                                  group: id == "categories" ? group : nil, category: category)) { month in
                         filters.range = ReportMath.period(.month, containing: month, today: today)
                     }
                     .opacity(current == nil ? 0.55 : 1)
@@ -1412,19 +1421,27 @@ private struct ReportPage: View {
         showNow { $0.chartAccounts = chosen }
     }
 
+    private var categoryName: String? {
+        category.map { store.budget?.row("categories", id: $0)?.text("name") ?? $0 }
+    }
+
     /// The engine writes the CSV for these exact filters, then the system asks where to save it.
-    /// The Investments reports have a CSV of their own.
+    /// The Investments reports have a CSV of their own, and so has a category open on its
+    /// subcategories: those, by month.
     private func export(_ key: ReportKey) {
         exportError = nil
         let investments = isInvestments
-        let method = investments ? "investmentsCsv" : "reportCsv"
-        let params = investments ? key.portfolioFilter : key.filter
+        let method = investments ? "investmentsCsv" : category != nil ? "subcategoryCsv" : "reportCsv"
+        let params = investments ? key.portfolioFilter : category.map {
+            ReportMath.subcategoryRequest(from: key.from, to: key.to, accounts: key.accounts, categories: key.categories, parent: $0)
+        } ?? key.filter
+        let name = investments ? "investments" : category != nil ? "subcategories" : "report"
         Task {
             do {
                 let csv = try await store.query(method, params)
                 guard key == currentKey() else { return }
                 exportFile = TextFile(data: Data(csv.string.utf8))
-                exportName = investments ? "urbudget-investments-\(key.from)-\(key.to).csv" : "urbudget-report-\(key.from)-\(key.to).csv"
+                exportName = "urbudget-\(name)-\(key.from)-\(key.to).csv"
                 RealValuesRequest.ask(.export, into: $realValues) { exporting = true }
             } catch {
                 if key == currentKey() { exportError = error.localizedDescription }
@@ -2315,8 +2332,8 @@ private struct ReportDrillView: View {
     @State private var editing: TransactionEditorRequest?
     @State private var search = ""
     /// A category's subcategory choice, and its rows (for the whole category, whatever is chosen).
-    @State private var choice: SubcategoryChoice = .all
-    @State private var rows = Loaded<[ReportSubcategoryRow]>()
+    @State private var choice: SubcategoryChoice
+    @State private var rows = Loaded<ReportSubcategoryRows>()
     @State private var rowsAttempt = 0
     @State private var exportFile: TextFile?
     @State private var exporting = false
@@ -2324,6 +2341,12 @@ private struct ReportDrillView: View {
     /// Asks before the file leaves while amounts are hidden, as the report's own CSV does (F16).
     @State private var realValues: RealValuesRequest?
     private var error: String? { model.error }
+
+    init(request: ReportDrillRequest, cache: ReportBudgetCache) {
+        self.request = request
+        self.cache = cache
+        _choice = State(initialValue: request.target.subcategory)
+    }
 
     /// The category whose lines can be told apart by subcategory, when this is a category's drill.
     private var parent: String? {
@@ -2353,6 +2376,10 @@ private struct ReportDrillView: View {
                 if let register = registerTarget {
                     // By its destination: a report's stack has no path for registers of its own.
                     NavigationLink { TransactionsList(target: register) } label: { Label("Open in register", systemImage: "list.bullet.rectangle") }
+                }
+                if detail, rows.value?.rows.isEmpty == false {
+                    Button { export(chosen) } label: { Label("Export CSV", systemImage: "square.and.arrow.up") }
+                    if let exportError { FormErrorView(message: exportError) }
                 }
             }
             if detail { subcategorySection(chosen) }
@@ -2393,23 +2420,27 @@ private struct ReportDrillView: View {
         }
     }
 
-    /// The rows, chosen like tabs: All transactions, each child (archived ones marked), then No subcategory.
+    /// The choice of lines over them, chosen like tabs: All transactions, each child (archived ones
+    /// marked), then No subcategory, each with what it spent.
     @ViewBuilder private func subcategorySection(_ chosen: SubcategoryChoice) -> some View {
-        Section("Subcategories") {
+        Section {
             if let failed = rows.error, rows.value == nil {
                 FormErrorView(message: failed)
                 Button("Try again") { rowsAttempt += 1 }
             } else if let list = rows.value {
-                choiceRow(String(localized: "All transactions"), amount: nil, about: nil, selected: chosen == .all) { choice = .all }
-                ForEach(list) { row in
-                    let about = [String(localized: "\(row.count) transactions", locale: .app), row.archived ? String(localized: "Archived") : nil]
-                        .compactMap { $0 }.joined(separator: " · ")
-                    choiceRow(row.name, amount: row.amount, about: about, selected: chosen == row.choice, negative: row.negative) { choice = row.choice }
+                ChipRow(shows: AnyHashable(chosen)) {
+                    ChoiceChip(label: String(localized: "All transactions"), figure: list.total, on: chosen == .all) { choice = .all }.id(AnyHashable(SubcategoryChoice.all))
+                    ForEach(list.rows) { row in
+                        ChoiceChip(label: row.archived ? "\(row.name) · \(String(localized: "Archived"))" : row.name, figure: row.amount,
+                                   on: chosen == row.choice) { choice = row.choice }
+                            .id(AnyHashable(row.choice))
+                    }
                 }
-                if !list.isEmpty {
-                    Button { export(chosen) } label: { Label("Export CSV", systemImage: "square.and.arrow.up") }
-                }
-                if let exportError { FormErrorView(message: exportError) }
+                .padding(.vertical, 2)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel(Text("Subcategories"))
             } else if rows.slow {
                 // Once the rows are slow to come, a row says so; quick work shows nothing, so the lines don't jump.
                 ProgressRow(text: nil)
@@ -2418,50 +2449,8 @@ private struct ReportDrillView: View {
         .heldStill(rows.held)
     }
 
-    private func choiceRow(_ name: String, amount: String?, about: String?, selected: Bool, negative: Bool = false, choose: @escaping () -> Void) -> some View {
-        Button(action: choose) {
-            HStack(spacing: 10) {
-                // The amount beside the name and count while each fits on its line; else under them at
-                // the end, as Delete category's figures go, the two wrapping whole words: neither the
-                // count nor the amount is ever cut.
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 10) {
-                        choiceNames(name, about: about, selected: selected)
-                        Spacer(minLength: 10)
-                        choiceAmount(amount, negative: negative)
-                    }
-                    VStack(alignment: .leading, spacing: 2) {
-                        choiceNames(name, about: about, selected: selected).fixedSize(horizontal: false, vertical: true)
-                        if amount != nil { choiceAmount(amount, negative: negative).frame(maxWidth: .infinity, alignment: .trailing) }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(Color.accentColor).opacity(selected ? 1 : 0)
-                    .accessibilityHidden(true)
-            }
-            .foregroundStyle(Color.primary)
-            .contentShape(Rectangle())
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    private func choiceNames(_ name: String, about: String?, selected: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(name).fontWeight(selected ? .semibold : .regular)
-            if let about, !about.isEmpty { Text(about).font(.footnote).foregroundStyle(Color.secondary) }
-        }
-    }
-
-    @ViewBuilder private func choiceAmount(_ amount: String?, negative: Bool) -> some View {
-        if let amount {
-            Text(amounts: amount).fontWeight(.semibold).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
-                .foregroundStyle(negative ? Color.urPositive : Color.primary)
-        }
-    }
-
-    private func loadRows() async throws -> [ReportSubcategoryRow] {
-        guard let parent, let budget = store.budget, SubcategoryChoice.has(children, parent: parent) else { return [] }
+    private func loadRows() async throws -> ReportSubcategoryRows {
+        guard let parent, let budget = store.budget, SubcategoryChoice.has(children, parent: parent) else { return ReportSubcategoryRows(total: "", rows: []) }
         let version = store.version
         let cache = cache
         let json = try await store.query("subcategoryBreakdown", ReportMath.subcategoryRequest(

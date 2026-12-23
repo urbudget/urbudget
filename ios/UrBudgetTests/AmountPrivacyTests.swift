@@ -347,7 +347,7 @@ final class AmountPrivacySweepTests: XCTestCase {
             assertNoFigure(row.availableText, "Available")
             assertNoFigure(row.detail ?? "", "Detail")
         }
-        assertNoFigure(model.widestAssigned + model.widestAvailable, "Column width")
+        assertNoFigure(model.widestAssigned + model.widestAvailable + model.widestAssignedTotal + model.widestAvailableTotal, "Column width")
         XCTAssertEqual(rows.first { $0.id == "a" }?.assigned, big, "The figures themselves are unchanged")
         XCTAssertEqual(rows.first { $0.id == "a" }?.detail?.isEmpty, false, "What the target needs is said, without its figure")
     }

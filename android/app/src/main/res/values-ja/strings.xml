@@ -45,7 +45,7 @@
     <string name="tab_transactions">取引</string>
     <string name="tab_accounts">口座</string>
     <string name="tab_reports">レポート</string>
-    <string name="tab_more">多い</string>
+    <string name="tab_more">その他</string>
     <string name="page_scheduled">予定</string>
     <string name="page_scheduled_detail">請求、収入、繰り返す取引</string>
     <string name="page_payees">支払先とルール</string>
@@ -103,7 +103,7 @@
     <string name="welcome_import">UrBudget バックアップをインポート</string>
     <string name="welcome_import_detail">デスクトップ版または Android 版の JSON バックアップ</string>
     <string name="welcome_sign_in">サインインして同期</string>
-    <string name="welcome_sign_in_detail">同期中の予算をダウンロード</string>
+    <string name="welcome_sign_in_detail">UrBudgetアカウント内の予算を開くか、招待された予算に参加します</string>
     <string name="welcome_export_recovery">既存データを復旧用にエクスポート</string>
     <string name="repeat_never">1回のみ</string>
     <string name="repeat_daily">毎日</string>
@@ -304,8 +304,8 @@
     <string name="filters_amount_help">金額は出金・入金の両方に一致します。</string>
     <string name="dates_title">日付</string>
     <string name="date_any">すべての期間</string>
-    <string name="date_from">支払い元</string>
-    <string name="date_through">終了日</string>
+    <string name="date_from">開始</string>
+    <string name="date_through">終了</string>
     <string name="date_range">%1$s〜%2$s</string>
     <string name="date_range_from">%1$sから</string>
     <string name="date_range_through">%1$sまで</string>
@@ -411,8 +411,8 @@
     <string name="ordinal_ends_2">%1$s日</string>
     <string name="ordinal_ends_3">%1$s日</string>
     <string name="ordinal_other">%1$s日</string>
-    <string name="deadline_month_first">%1$s%2$s</string>
-    <string name="deadline_day_first">%1$s%2$s</string>
+    <string name="deadline_month_first">%1$s %2$s</string>
+    <string name="deadline_day_first">%1$s %2$s</string>
     <string name="category_overspent_card">カードでの予算超過</string>
     <string name="category_overspent">予算超過</string>
     <string name="category_snoozed">スヌーズ中</string>
@@ -495,7 +495,7 @@
     <string name="move_not_itemised">内訳なし</string>
     <string name="move_money">資金を移動</string>
     <string name="move_swap">入れ替え</string>
-    <string name="move_to_label">終了</string>
+    <string name="move_to_label">移動先</string>
     <string name="move_action">移動</string>
     <string name="move_choose_both">移動元と移動先を選択してください。</string>
     <string name="move_choose_different">異なる2つの項目を選択してください。</string>
@@ -572,13 +572,12 @@
     <string name="target_reach_by">達成期日</string>
     <string name="target_starts">開始</string>
     <string name="target_snooze">今月はスヌーズ</string>
-    <string name="target_snooze_detail">来月まで必要額に表示されません</string>
     <string name="note_add">ノートを追加</string>
     <string name="note_label">ノート</string>
     <string name="show_all_count">全%1$s件を表示</string>
     <string name="assign_needed">必要額 %1$s</string>
     <string name="assign_cover">%1$s を補填</string>
-    <string name="assign_suggestion">%1$s%2$s</string>
+    <string name="assign_suggestion">%1$s %2$s</string>
     <string name="assign_spent_last_month">先月の支出済み</string>
     <string name="assign_average_assigned">平均割り当て</string>
     <string name="assign_average_spent">平均支出</string>
@@ -651,7 +650,6 @@
     <string name="quick_returns">戻入額</string>
     <string name="quick_assigns">割り当て額</string>
     <string name="change_from_to">%1$s → %2$s</string>
-    <string name="quick_categories_change">%2$s件中%1$s件のカテゴリが変更されます。</string>
     <string name="quick_over_assigns">保有資金を超える割り当てです。未割り当てが%1$sになります。</string>
     <string name="quick_nothing_to_change">%1$sに変更はありません。</string>
     <string name="quick_row_detail">%1$s → %2$s · 残高 %3$s</string>
@@ -733,7 +731,7 @@
     <string name="report_accounts_tracking">追跡</string>
     <string name="report_accounts_closed">閉鎖済み</string>
     <string name="report_total">合計</string>
-    <string name="report_average_line">%1$s%2$s</string>
+    <string name="report_average_line">%1$s %2$s</string>
     <string name="report_other">その他</string>
     <string name="report_spent_in">%1$sの支出</string>
     <string name="report_spending">支出</string>
@@ -772,7 +770,7 @@
     <string name="report_average">平均</string>
     <string name="report_highest_month">最高月</string>
     <string name="report_lowest_month">最低月</string>
-    <string name="report_day_title">%1$s%2$s</string>
+    <string name="report_day_title">%1$s %2$s</string>
     <string name="report_average_a_day">1日平均</string>
     <string name="report_no_spend_days">無支出の日</string>
     <string name="report_biggest_day">最大支出日</string>
@@ -1129,7 +1127,7 @@
     <string name="library_file_missing">ファイルが見つかりません</string>
     <string name="library_on_device">このデバイス内</string>
     <string name="library_kept_copy">保持されたコピーです。長押しして復元できます。</string>
-    <string name="library_open_chip">開く</string>
+    <string name="library_open_chip">利用中</string>
     <string name="common_open">開く</string>
     <string name="library_new_budget">新しい予算</string>
     <string name="library_help">開いている予算をタップすると名前・通貨・書式を変更できます。他の予算を長押しすると削除できます。</string>
@@ -1230,7 +1228,7 @@
     <string name="cloud_budget_update">この予算を同期するには UrBudget をアップデートしてください。</string>
     <string name="cloud_open_library">予算ライブラリを開く</string>
     <string name="cloud_turn_on_sync">同期をオンにする</string>
-    <string name="cloud_more">多い</string>
+    <string name="cloud_more">その他</string>
     <string name="cloud_new_recovery_code">新しい復旧コード</string>
     <string name="cloud_reset_sync">同期をリセット</string>
     <string name="cloud_locked_title">このデバイスで同期のロックを解除</string>
@@ -1452,7 +1450,6 @@
     <string name="bank_fix_date">日付（YYYY-MM-DD）</string>
     <string name="bank_fix_amount">金額（出金はマイナス）</string>
     <string name="bank_fix_import_prompt">このインポートで要確認となっている行を修正してください。ファイル自体に記載のある情報のみを使い、不明な点があれば私に質問してください。</string>
-    <string name="bank_fixes_applied_of">%2$s件中%1$s件の修正を適用しました。</string>
     <string name="bank_fix_line_changed">行が変更されました</string>
     <string name="ynab_method">インポート方法</string>
     <string name="ynab_method_account">YNAB アカウント</string>
@@ -1577,7 +1574,7 @@
     <string name="assistant_export_report_tables">レポートの表を Excel にエクスポート</string>
     <string name="assistant_save_text">テキストを保存</string>
     <string name="assistant_share_report">レポートを共有</string>
-    <string name="assistant_share">割合</string>
+    <string name="assistant_share">共有</string>
     <string name="assistant_print">印刷 / PDF</string>
     <string name="assistant_report_a_reply">返信を報告</string>
     <string name="assistant_send_report">レポートを送信</string>
@@ -2275,7 +2272,7 @@
     <string name="reimburse_money_in">入金額</string>
     <string name="reimburse_new_deposit">新しい入金</string>
     <string name="reimburse_already_recorded">記録済み</string>
-    <string name="reimburse_from">支払い元</string>
+    <string name="reimburse_from">移動元</string>
     <string name="reimburse_from_hint">返金元</string>
     <string name="reimburse_optional">任意</string>
     <string name="reimburse_match">一致</string>
@@ -3657,7 +3654,7 @@
         <item quantity="other">%1$s行にサブカテゴリが付きます。</item>
     </plurals>
     <plurals name="category_delete_keep_lines_plain">
-        <item quantity="other">%1$s行にサブカテゴリが付き、付けられない%2$s行は%3$s本体の支出として残ります。</item>
+        <item quantity="other">%1$s行にはサブカテゴリを付けられないため、%2$s本体の支出として残ります。</item>
     </plurals>
     <plurals name="subcategory_count">
         <item quantity="other">サブカテゴリ%1$s件</item>
@@ -3756,7 +3753,7 @@
     <string name="assigned_in_later_months">翌月以降の割り当て</string>
     <string name="available_at_the_end">期間終了時の残高</string>
     <string name="available_at_the_end_of_each_month_with_the">各月末の残高と、その月の目標を示す折れ線</string>
-    <string name="available_at_the_end_of_month">%1$s末の利用可能額</string>
+    <string name="available_at_the_end_of_month">%1$s末の残高</string>
     <string name="available_each_month">月ごとの残高</string>
     <string name="balance_amount">残高 %1$s</string>
     <string name="balance_at_the_end">月末の残高</string>
@@ -3829,9 +3826,9 @@
     <string name="plan_everyday_spending">日常の支出の見込み方</string>
     <string name="plan_later_months_planned">以降の月は計画です。各目標を満たし、予測に従って取引予定、目標に基づく請求、日常の支出を反映しています。</string>
     <string name="plan_several_months">複数の月</string>
-    <string name="plan_tap_a_square">マスをタップすると、その月を確認して目標を変更できます。上の月をタップすると、日ごとに表示します。</string>
+    <string name="plan_tap_a_square">マスをタップすると、その月の確認、目標の変更、スヌーズができます。上の月をタップすると、日ごとに表示します。</string>
     <string name="plan_tap_income">今月の収入をタップすると、毎月の見込み収入を追加できます。</string>
-    <string name="plan_tap_later_month">以降の月をタップすると、目標を変更できます。</string>
+    <string name="plan_tap_later_month">以降の月をタップすると、目標の変更やスヌーズができます。今月もスヌーズできます。</string>
     <string name="planned_funded">計画では資金充足</string>
     <string name="planned_runs_short">計画では不足</string>
     <string name="planned_underfunded">計画では資金不足</string>
@@ -3848,8 +3845,6 @@
     <string name="show_categories">カテゴリを表示</string>
     <string name="show_in_each_square">各マスの表示</string>
     <string name="show_month_day_by_day">%1$sを日別に表示</string>
-    <string name="skip_these_months">選択した月をスキップ</string>
-    <string name="skip_this_month">今月をスキップ</string>
     <string name="spending_in_later_months">翌月以降の支出</string>
     <string name="spread_evenly_over_the_days">各日に均等に配分</string>
     <string name="spread_over_the_months_until_then_and_back_after">その月までの各月に均等に上乗せし、その後元に戻します。</string>
@@ -3860,7 +3855,7 @@
     <string name="that_month_s_target_goes_up_by_this_much_and">その月だけ目標にこの金額を追加し、翌月は元に戻します。</string>
     <string name="the_income_you_expect_each_month_to_compare_with">目標の必要額と比較するための毎月の見込み収入です。</string>
     <string name="this_can_t_be_applied_reason">適用できません：%1$s</string>
-    <string name="this_category_has_no_target_give_it_one_to_plan">このカテゴリーに目標がありません。月ごとの計画には目標を設定してください。</string>
+    <string name="this_category_has_no_target_give_it_one_to_plan">このカテゴリに目標がありません。月ごとの計画には目標を設定してください。</string>
     <string name="this_year">今年</string>
     <string name="usually_spends">ふだんの支出</string>
     <string name="was_amount">変更前：%1$s</string>
@@ -3872,7 +3867,7 @@
     <string name="with_targets">目標あり</string>
     <string name="working_it_out">計算中…</string>
     <plurals name="your_budget_accounts_balance_would_be_below_zero">
-        <item quantity="other">%1$s日間、予算口座の残高がゼロを下回る見込みです。</item>
+        <item quantity="other">予算口座の残高がゼロを下回る日が%1$s日ある見込みです。</item>
     </plurals>
     <string name="your_budget_starts_in_month_so_the_months_before">予算は%1$sから始まるため、それより前の月は空欄です。</string>
     <string name="plan_income_saved">見込み収入を保存しました</string>
@@ -3983,7 +3978,75 @@
     <string name="your_month_costs_cost_plus_owed_owed_on_your">1か月の費用は%1$s、さらにカード利用残高が%2$sあります。手元資金は%3$sです。</string>
     <string name="your_month_costs_cost_you_have_have">1か月の費用は%1$s、手元資金は%2$sです。</string>
     <string name="change">変更</string>
+    <string name="report_biggest_subcategory">最大のサブカテゴリ</string>
+    <string name="report_subcategories_help">サブカテゴリを選択すると取引が表示されます。</string>
+    <string name="report_subcategories_help_refunds">返金は支出から差し引かれるため、サブカテゴリがマイナスになることがあります。ドーナツグラフは純支出があるもののみを表示し、合計と一覧には返金が含まれます。</string>
+    <string name="report_subcategories_with_spending">支出のあるサブカテゴリ</string>
+    <string name="report_categories_help_detail">カテゴリを選択するとサブカテゴリが、サブカテゴリがない場合は取引が表示されます。</string>
+    <string name="chart_see_subcategories">サブカテゴリを見る</string>
+    <string name="end_snooze">スヌーズを解除</string>
+    <string name="extra_payment_snoozed_until_month">追加支払いはスヌーズ中（%1$sに再開）</string>
+    <string name="name_is_no_longer_snoozed_for_month">%2$sの%1$sのスヌーズを解除しました。</string>
+    <string name="name_is_snoozed_for_month">%2$sの%1$sの目標をスヌーズしました。</string>
+    <string name="only_the_minimum_payment_is_asked_for_until_then">それまでは最低支払額のみが必要です。</string>
+    <string name="only_what_s_scheduled_still_needs_money">予定されている取引の分だけ、まだお金が必要です。</string>
+    <string name="snooze">スヌーズ</string>
+    <string name="snooze_extra_payment">追加支払いをスヌーズ</string>
+    <string name="snooze_these_months">選択した月をスヌーズ</string>
+    <string name="snoozed_until_month">スヌーズ中（%1$sに再開）</string>
+    <string name="the_extra_payment_for_name_is_snoozed_for_month">%2$sの%1$sの追加支払いをスヌーズしました。</string>
+    <string name="the_target_asks_for_nothing_until_then">それまで、この目標に必要額はありません。</string>
+    <string name="over_its_target_last_month">先月は目標を超えました</string>
     <string name="cloud_close_shared">あなたが所有する共有予算もすべて閉じられ、全員がアクセスできなくなります。共有を続けるには、先に予算の所有権を譲渡してください。</string>
     <string name="cloud_household">共有予算</string>
-    <string name="cloud_household_detail">共有予算はメンバー向けに暗号化されます。同期料金は所有者が支払います。編集前に全端末を更新してください。旧アプリでは編集後の予算を同期できなくなる場合があります。</string>
+    <string name="cloud_household_detail">信頼できる人と一緒に予算を管理できます。共有予算はエンドツーエンドで暗号化されたままで、Sync プランが必要なのは所有者だけです。</string>
+    <string name="cloud_household_encrypted">予算はアップロード前に暗号化されます。開けるのは、あなたのデバイスと予算を共有している相手だけです。</string>
+    <string name="household_change_role">%1$s: %2$s。役割を変更</string>
+    <string name="household_copy">招待をコピー</string>
+    <string name="household_create">招待を作成</string>
+    <string name="household_email">相手のメールアドレス</string>
+    <string name="household_email_help">相手が UrBudget のサインインに使うアドレスです。招待はその人だけが使えます。</string>
+    <string name="household_finish">参加を完了</string>
+    <string name="household_invitation">招待</string>
+    <string name="household_invitation_for">%1$s への招待</string>
+    <string name="household_invite">招待する</string>
+    <string name="household_invite_to">「%1$s」に招待</string>
+    <string name="household_invited_you">%1$s からの招待</string>
+    <string name="household_join">予算に参加</string>
+    <string name="household_joined">参加しました。所有者のデバイスが同期すると、ここで予算を開けます。</string>
+    <string name="household_more">%1$s のその他の操作</string>
+    <string name="household_paste">届いた招待を貼り付けてください</string>
+    <string name="household_paste_help">メッセージ全体で構いません。参加する前に送信者を確認できます。</string>
+    <string name="household_qr">招待の QR コード</string>
+    <string name="household_role">できること</string>
+    <string name="household_row">人を招待したり、共有された予算に参加したりできます。</string>
+    <string name="household_scan_help">一緒にいますか?相手のスマートフォンの UrBudget で「予算に参加」からスキャンできます。</string>
+    <string name="household_scanner_unavailable">カメラを使用できません。代わりに招待を貼り付けるか、スマートフォンの設定で UrBudget にカメラへのアクセスを許可してください。</string>
+    <string name="household_send">招待を送信</string>
+    <string name="household_setup">このデバイスで同期を有効にするかロックを解除すると、続けて参加できます。</string>
+    <string name="household_share">予算を共有</string>
+    <string name="household_sharing">共有を管理</string>
+    <string name="household_sign_in">予算に招待されています。招待が送られたメールアドレスでサインインしてください。</string>
+    <string name="household_sign_out">共有予算は、もう一度サインインするまでここでは開けません。</string>
+    <string name="household_view_only">閲覧のみ</string>
+    <string name="household_view_only_detail">この予算は閲覧できますが、変更はできません。所有者に編集者にしてもらえます。</string>
+    <string name="household_you">あなた</string>
+    <string name="sign_out_of_urbudget">UrBudgetからサインアウトしますか？</string>
+    <string name="sync_stops_on_this_device_and_it_forgets_the">このデバイスでの同期を停止し、同期キーを削除します。ここにある予算はそのまま残ります。</string>
+    <plurals name="bank_fixes_applied_of_count">
+        <item quantity="other">%1$s件中%2$s件の修正を適用しました。</item>
+    </plurals>
+    <string name="date_to">終了</string>
+    <plurals name="quick_categories_change_count">
+        <item quantity="other">%1$s件中%2$s件のカテゴリが変更されます。</item>
+    </plurals>
+    <string name="report_age_change">変化 %1$s</string>
+    <string name="assistant_choose_model">モデルを選択</string>
+    <string name="assistant_choose_model_help">ツール呼び出しに対応し、コンテキスト長が32Kトークン以上のモデルを選択してください。</string>
+    <string name="assistant_custom_help">OpenAIのAPIに対応するAIサービスを利用できます。料金はそのサービスの提供会社から請求され、キーはこのアドレスにのみ送信されます。</string>
+    <string name="assistant_model_name">モデル名（任意）</string>
+    <string name="assistant_model_name_help">サービスがモデルの一覧を提供していない場合のみ必要です。</string>
+    <string name="assistant_provider_custom">ほかのAIサービス（OpenAI互換）</string>
+    <string name="assistant_service_address">サービスのアドレス</string>
+    <string name="connected_to_address">%1$s に接続しました。</string>
 </resources>

@@ -7,7 +7,7 @@ import { editableAmount, errorText, evaluateAmount, formatDate, money } from "./
 import { installmentText, owedIncludesText, planOf, reviewText, useLoanQuote, type LoanRead } from "./loanQuote";
 import { accountIn, useAccountView } from "./accountView";
 import { id, today, type Account, type Budget, type LoanTerms } from "./types";
-import { t } from "./i18n";
+import { t, tc } from "./i18n";
 import { PrivateAmountInput } from "./ui/privacy";
 
 /** A loan payment to record (loanRecordPayment): `match` and `costs` only for a planned loan. */
@@ -176,7 +176,7 @@ export function LoanPaymentForm({
         </div>
         <div className="form-grid">
           <label>
-            {t("From")}
+            {tc("source", "From")}
             <select value={from} onChange={(e) => setFrom(e.target.value)}>
               {sources.map((a) => (
                 <option key={a.id} value={a.id}>
