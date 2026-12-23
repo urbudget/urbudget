@@ -1911,11 +1911,10 @@ impl Budgets {
                     name = n;
                     currency = c;
                 }
-                binding =
-                    read_json::<Value>(&db, "SELECT data FROM sync_binding_v2 WHERE id=?1", "1")
-                        .ok()
-                        .flatten()
-                        .unwrap_or(Value::Null);
+                // Never report a checkpoint version for a recovered file.
+                binding = crate::sync_storage::binding_header(&db).ok().flatten()
+                    .map(|(identity, version, _)|json!({"identity":identity,"remoteVersion":version}))
+                    .unwrap_or(Value::Null);
             }
             let tx = self
                 .connection
@@ -2400,13 +2399,13 @@ impl Budgets {
                                 'revision',json_extract(data,'$.localRevision'))
                          FROM sync_upload_v2 WHERE state='prepared'
                            AND json_extract(data,'$.identity.accountId')=?1
-                           AND json_extract(data,'$.localRevision') <= (SELECT revision FROM metadata WHERE id=1)
-                           AND NOT EXISTS (SELECT 1 FROM sync_catchup)", &account)?;
+                           AND json_extract(data,'$.localRevision') <= (SELECT revision FROM metadata WHERE id=1)", &account)?;
                     // A negative acknowledgement means the engine combined
                     // incoming data with unsent edits. That file has no confirmed
                     // local predecessor for this upload, even if the server
                     // accepted it at the next version. Keep the original fence.
-                    let publication = publication.filter(|_| binding.as_ref().is_none_or(|b|
+                    let may_publish = crate::sync_storage::confirmed::can_prepare(&file)?;
+                    let publication = publication.filter(|_| may_publish && binding.as_ref().is_none_or(|b|
                         b.acknowledged_local_revision >= 0 && b.writers.gap.is_none()));
                     (binding, publication)
                 } else {

@@ -131,3 +131,22 @@ test("transaction summaries, legacy operations and redacted execution traces", (
   upgraded.close();
   assert.doesNotMatch(JSON.stringify([result, explained, attempt]), /secret|private/);
 });
+
+test("a partial conversion never falls through to legacy diagnostic SQL", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "urbudget-sync-format-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, "test.db");
+  const db = new DatabaseSync(path);
+  try {
+    for (const change of [
+      "PRAGMA user_version=6",
+      "PRAGMA user_version=7",
+      "PRAGMA user_version=5; CREATE TABLE sync_confirmed_step(seq)",
+    ]) {
+      db.exec(change);
+      assert.throws(() => syncState(path), /Unsupported or incomplete sync storage/);
+    }
+  } finally {
+    db.close();
+  }
+});

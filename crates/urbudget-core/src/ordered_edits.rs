@@ -239,7 +239,7 @@ impl Batch {
 }
 
 pub(crate) fn enrolled(c: &Connection) -> Result<bool> {
-    c.query_row("SELECT EXISTS(SELECT 1 FROM sync_binding_v2) OR EXISTS(SELECT 1 FROM sync_base) OR EXISTS(SELECT 1 FROM sync_upload_v2 WHERE state='prepared')",[],|r|r.get(0)).map_err(error)
+    crate::sync_storage::confirmed::enrolled(c)
 }
 pub(crate) fn retire(c: &Connection, through: i64) -> Result<()> {
     c.execute("DELETE FROM sync_authored WHERE revision<=?1", [through])
@@ -263,7 +263,11 @@ fn require_legacy(c: &Connection) -> Result<()> {
 /// Convert a dirty pre-journal file before its first new write. An old
 /// upload can still receive a receipt, so preserve its exact revision cut.
 pub(crate) fn bootstrap(c: &Connection, revision: i64, saved: &Budget) -> Result<()> {
-    let needed:bool=c.query_row("SELECT dirty AND NOT EXISTS(SELECT 1 FROM sync_catchup) AND NOT EXISTS(SELECT 1 FROM sync_authored) FROM sync_local_state WHERE id=1",[],|r|r.get(0)).map_err(error)?;
+    let needed: bool = crate::sync_storage::confirmed::gap(c)?.is_none()
+        && c.query_row(
+            "SELECT dirty AND NOT EXISTS(SELECT 1 FROM sync_authored) FROM sync_local_state WHERE id=1",
+            [], |r| r.get(0),
+        ).map_err(error)?;
     if !needed {
         return Ok(());
     }
@@ -601,11 +605,7 @@ fn settle_if_empty(c: &Connection, revision: i64, saved: &Budget) -> Result<()> 
             }
             if binding.remote_version != "0"
                 && binding.base == light
-                && !c
-                    .query_row("SELECT EXISTS(SELECT 1 FROM sync_catchup)", [], |r| {
-                        r.get::<_, bool>(0)
-                    })
-                    .map_err(error)?
+                && crate::sync_storage::confirmed::gap(c)?.is_none()
             {
                 binding.acknowledged_local_revision = revision;
                 crate::sync_storage::write_binding(c, &binding)?;
@@ -1380,12 +1380,7 @@ impl Store {
         if let Some(original) = base {
             if !self.has_pending_edits()?
                 && original != saved
-                && !self
-                    .connection
-                    .query_row("SELECT EXISTS(SELECT 1 FROM sync_catchup)", [], |r| {
-                        r.get::<_, bool>(0)
-                    })
-                    .map_err(error)?
+                && crate::sync_storage::confirmed::gap(&self.connection)?.is_none()
             {
                 let tx = self
                     .connection

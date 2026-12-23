@@ -390,7 +390,7 @@ fn has_column(c: &Connection, table: &str, column: &str) -> Result<bool> {
 }
 /// A file's storage protocol (`user_version`) and budget schema, read in the caller's
 /// transaction. A file without `metadata.budget_schema` is at the default schema.
-fn versions(c: &Connection) -> Result<(u32, u32)> {
+pub(crate) fn versions(c: &Connection) -> Result<(u32, u32)> {
     use rusqlite::OptionalExtension;
     let storage: u32 = c.pragma_query_value(None, "user_version", |r| r.get(0)).map_err(error)?;
     let schema = if has_column(c, "metadata", "budget_schema")? {
@@ -407,7 +407,19 @@ fn versions(c: &Connection) -> Result<(u32, u32)> {
 /// Refuses a file this build can't write: storage protocol or budget schema newer than it knows.
 pub(crate) fn check_versions(c: &Connection) -> Result<(u32, u32)> {
     let (storage, schema) = versions(c)?;
+    use crate::sync_storage::confirmed;
+    if storage == confirmed::STORAGE {
+        #[cfg(test)]
+        if matches!(confirmed::writer::authorized(c), Ok(true)) && confirmed::active(c)? {
+            format::check_schema(schema)?;
+            return Ok((storage, schema));
+        }
+        return Err(format::update_required());
+    }
     format::check_storage(storage)?;
+    if confirmed::present(c)? {
+        return Err(format::update_required());
+    }
     format::check_schema(schema)?;
     Ok((storage, schema))
 }
@@ -431,6 +443,16 @@ fn adopt(tx: &Connection, schema: u32) -> Result<()> {
     }
     Ok(())
 }
+/// Validate the confirmed projection without including device-only extras.
+#[cfg(test)]
+pub(crate) fn confirmed_projection(tx: &Connection, schema: u32) -> Result<Budget> {
+    let mut saved = read_rows(tx, schema)?;
+    for key in HEAVY_EXTRAS {
+        saved.extra.remove(*key);
+    }
+    Ok(saved)
+}
+
 /// The records of a budget file as stored, at `schema`, before normalizing or validating.
 fn read_rows(tx: &Connection, schema: u32) -> Result<Budget> {
     let (name, currency) = tx
@@ -811,7 +833,7 @@ fn write_locked(
                 Rows::Changes { before, .. } => *before,
                 Rows::Whole(_) => { loaded = read_rows(&tx, file_schema)?; &loaded }
             };
-            crate::sync_storage::suffix::compact(&tx)?;
+            crate::sync_storage::confirmed::before_local_edit(&tx)?;
             crate::ordered_edits::bootstrap(&tx, current.revision, prior)?;
         }
     }
@@ -858,9 +880,7 @@ fn write_locked(
             }
             if actions { crate::sync_storage::ensure_action_writer(&tx)?; }
             if !adopting {
-                let through: Option<String> = tx.query_row(
-                    "SELECT MAX(through) FROM sync_catchup", [], |r| r.get(0),
-                ).map_err(error)?;
+                let through = crate::sync_storage::confirmed::gap(&tx)?;
                 if let Some(required) = through {
                     if crate::sync_storage::decimal(&binding.remote_version)? < crate::sync_storage::decimal(&required)? {
                         return Err("SYNC_GAP: Reload the budget through its accepted version.".into());
@@ -883,7 +903,7 @@ fn write_locked(
             }
             if !dirty || adopting { crate::ordered_edits::retire(&tx, status.revision)?; }
             write_binding(&tx, &status, binding, intent, dirty)?;
-            tx.execute("DELETE FROM sync_catchup WHERE id=1",[]).map_err(error)?;
+            crate::sync_storage::confirmed::clear_gap(&tx)?;
             crate::sync_storage::write_notices(&tx, binding, notices)?;
         }
     }
@@ -1047,7 +1067,10 @@ impl Store {
             )
             .map_err(error)?;
         // Named columns: a protocol-4 file's metadata has one more.
-        connection.execute_batch("BEGIN IMMEDIATE;
+        connection.execute_batch("BEGIN IMMEDIATE").map_err(error)?;
+        // Another connection could have converted the file since preflight.
+        check_versions(&connection)?;
+        connection.execute_batch("
             CREATE TABLE IF NOT EXISTS metadata (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, saved_at TEXT NOT NULL, name TEXT NOT NULL, currency TEXT NOT NULL);
             INSERT INTO metadata(id,revision,saved_at,name,currency) SELECT 1,0,'','My budget','SAR' WHERE NOT EXISTS(SELECT 1 FROM metadata WHERE id=1);
             CREATE TABLE IF NOT EXISTS accounts (id TEXT PRIMARY KEY, position INTEGER NOT NULL, data TEXT NOT NULL CHECK(json_valid(data)));
@@ -1073,7 +1096,11 @@ impl Store {
                 .map_err(error)?;
         }
         connection.execute_batch("COMMIT;").map_err(error)?;
-        Ok(Self {
+        Ok(Self::from_connection(connection, path, id))
+    }
+
+    fn from_connection(connection: Connection, path: &Path, id: &str) -> Self {
+        Self {
             connection,
             path: path.to_path_buf(),
             id: id.to_owned(),
@@ -1083,7 +1110,7 @@ impl Store {
             approval: None,
             review_day: None,
             update_hold: None,
-        })
+        }
     }
 
     /// Reads a budget file without changing it: no writer, no migration, versions, revision and
@@ -1099,7 +1126,14 @@ impl Store {
         let tx = connection.transaction().map_err(error)?;
         let (storage, schema) = versions(&tx)?;
         let status = Self::status_from(&tx, path, id)?;
-        if with_budget { crate::sync_storage::check_access(&tx, path)?; }
+        if with_budget {
+            crate::sync_storage::check_access(&tx, path)?;
+            if crate::sync_storage::confirmed::present(&tx)? {
+                // This is still a read-only preview. Do not display a
+                // partially converted or unverifiable file as a good copy.
+                crate::sync_storage::confirmed::read(&tx)?;
+            }
+        }
         let budget = if with_budget { read_rows(&tx, schema).ok() } else { None };
         Ok(Access {
             storage,
@@ -1622,7 +1656,13 @@ impl Store {
         // beside the backup (the copy keeps the budget's journal mode).
         let copy = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(|_| failed())?;
         let check: String = copy.query_row("PRAGMA quick_check", [], |r| r.get(0)).map_err(|_| failed())?;
-        let readable = copy.query_row("SELECT revision FROM metadata WHERE id=1", [], |r| r.get::<_, i64>(0));
+        let readable = crate::sync_storage::confirmed::snapshot(&copy, |db| {
+            if crate::sync_storage::confirmed::active(db)? {
+                crate::sync_storage::confirmed::read(db)?;
+            }
+            db.query_row("SELECT revision FROM metadata WHERE id=1", [], |r| r.get::<_, i64>(0))
+                .map_err(error)
+        });
         copy.close().map_err(|_| failed())?;
         if check != "ok" || readable.is_err() {
             return Err(failed());
@@ -2690,6 +2730,14 @@ impl Store {
         if let Some(path) = newest {
             let matches = || -> Result<bool> {
                 let conn = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(error)?;
+                // Equal financial rows do not identify a confirmed parent.
+                // Take a fresh verified copy across either side of conversion,
+                // or while the confirmed tip can advance without a row change.
+                if crate::sync_storage::confirmed::active(&conn)?
+                    || crate::sync_storage::confirmed::active(&self.connection)?
+                {
+                    return Ok(false);
+                }
                 let rev: i64 = conn.query_row("SELECT revision FROM metadata WHERE id=1", [], |r| r.get(0)).map_err(error)?;
                 if self.status()?.revision != rev { return Ok(false); }
                 let check: String = conn.query_row("PRAGMA quick_check", [], |r| r.get(0)).map_err(error)?;

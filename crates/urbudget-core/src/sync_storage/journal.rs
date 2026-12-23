@@ -89,7 +89,7 @@ impl<C> UploadIntent<C> {
 // Pin the exact SQLite bytes. Reading the blob incrementally costs a fixed
 // buffer regardless of ledger length. No dependence on future JSON encoders.
 fn parent(db: &Connection) -> Result<[u8; 32]> {
-    if suffix::tip(db)?.is_some() {
+    if confirmed::active(db)? || suffix::tip(db)?.is_some() {
         return Err(BROKEN.into());
     }
     let mut input = db

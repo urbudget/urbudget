@@ -1,7 +1,8 @@
 // Read-only diagnostics for the same SQLite format on every native platform.
 // Only expose counters, opaque edit IDs and delivery state.
 import { DatabaseSync } from "node:sqlite";
-import { pathToFileURL } from "node:url";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 // Older journals predate the executor's transaction summary.
 function legacyTransactions(action) {
@@ -77,16 +78,43 @@ function receivedThrough(db, summary) {
   summary.fetchThrough = null;
 }
 
+// The Rust reader validates the entire chain. Do not reimplement its
+// checksums here or display an unverified head as the applied version.
+function confirmedCounters(path) {
+  const suffix = process.platform === "win32" ? ".exe" : "";
+  const program = process.env.SYNC_QA_LOCAL_BINARY ?? fileURLToPath(
+    new URL("../../crates/target/debug/examples/sync_qa" + suffix, import.meta.url),
+  );
+  try {
+    const text = execFileSync(program, ["confirmed-counters", path], {
+      encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+    });
+    return JSON.parse(text);
+  } catch {
+    throw Error("Cannot verify confirmed history. Use a matching sync_qa build and preserve the file.");
+  }
+}
+
 export function syncState(path, editId = null) {
   const db = new DatabaseSync(path, { readOnly: true });
   try {
-    db.exec("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF; BEGIN");
+    db.exec("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF");
+    const stamp = () => db.prepare("PRAGMA data_version").get().data_version;
+    const before = stamp();
+    db.exec("BEGIN");
+    const version = db.prepare("PRAGMA user_version").get().user_version;
+    const history = Boolean(db.prepare(
+      "SELECT 1 FROM sqlite_schema WHERE name GLOB 'sync_confirmed_*'",
+    ).get());
+    if (version > 6 || history !== (version === 6))
+      throw Error("Unsupported or incomplete sync storage.");
+    const legacy = history ? "" : "LEFT JOIN sync_binding_v2 b ON b.id=m.id";
     const summary = db
       .prepare(
         `
       SELECT m.revision, l.dirty, l.blocked, l.retired,
-        json_extract(b.data,'$.remoteVersion') AS appliedThrough,
-        json_extract(b.data,'$.acknowledgedLocalRevision') AS checkpointRevision,
+        ${history ? "" : `json_extract(b.data,'$.remoteVersion') AS appliedThrough,
+        json_extract(b.data,'$.acknowledgedLocalRevision') AS checkpointRevision,`}
         g.through AS fetchThrough,
         (SELECT COUNT(*) FROM editor_checkpoints) AS editorCheckpoints,
         (SELECT COUNT(*) FROM sync_authored) AS queued,
@@ -95,14 +123,15 @@ export function syncState(path, editId = null) {
         json_extract(u.data,'$.localRevision') AS frozenThrough,
         json_extract(u.data,'$.expectedVersion') AS preparedFrom
       FROM metadata m JOIN sync_local_state l ON l.id=m.id
-        LEFT JOIN sync_binding_v2 b ON b.id=m.id
+        ${legacy}
         LEFT JOIN sync_catchup g ON g.id=m.id
         LEFT JOIN sync_upload_v2 u ON u.state='prepared'
       WHERE m.id=1`,
       )
       .get();
     if (!summary) throw Error("No budget metadata.");
-    receivedThrough(db, summary);
+    if (history) Object.assign(summary, confirmedCounters(path));
+    else receivedThrough(db, summary);
     delete summary.checkpointRevision;
     const recent = db
       .prepare(
@@ -161,6 +190,13 @@ export function syncState(path, editId = null) {
           WHERE u.state='prepared' AND (?1 IS NULL OR json_extract(r.value,'$.id')=?1)
           ORDER BY r.key DESC LIMIT 10`).all({ "?1": editId }).map(describe)
       : [];
+    if (history) {
+      // The helper opened its own SQLite snapshot. Reject racing commits,
+      // even if the value of the financial revision did not change.
+      db.exec("COMMIT");
+      if (stamp() !== before) throw Error("Sync state changed. Retry the diagnostic.");
+      next = "This build can only read confirmed history";
+    }
     return { ...summary, next, recent, frozen, outcomes };
   } finally {
     db.close();

@@ -1,5 +1,6 @@
 // Optional local checks registered by sync-v2-sharing.mjs. These only run
 // on disposable devices on an isolated Worker with synthetic accounts.
+import { syncState } from "./sync-v2-state.mjs";
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
@@ -38,14 +39,37 @@ export function qualificationChecks({ size, only, transaction, open }, {
       const stale = () => d.call("edit_budget", { expectedToken: token, ...month, steps: [
         { method: "saveTransaction", params: { transaction: { id: "existing-2", memo: "stale" }, removeFields: [] } }
       ] });
-      trial("up");
-      await assert.rejects(stale(), /UPDATE_REQUIRED|[Uu]pdate UrBudget|Unsupported trial writer/);
-      await d.halt();
-      d.start(program);
-      await d.call("sync_unlock", { secret });
-      await assert.rejects(d.call("library_open", { id }), /UPDATE_REQUIRED|[Uu]pdate UrBudget/);
-      await d.halt();
-      trial("down");
+      // Hold a compiled pre-upgrade read on the original connection.
+      // A writer fence alone cannot prevent this statement reading a stale checkpoint.
+      const { DatabaseSync } = await import("node:sqlite");
+      const reader = new DatabaseSync(databasePath, { readOnly: true });
+      try {
+        const legacy = reader.prepare("SELECT data FROM sync_binding_v2 WHERE id=1");
+        const checkpoint = legacy.get().data;
+        trial("up");
+        const diagnostic = syncState(databasePath);
+        assert.equal(diagnostic.appliedThrough, JSON.parse(checkpoint).remoteVersion);
+        assert.equal(diagnostic.confirmedSteps, 0);
+        assert.ok(!JSON.stringify(diagnostic).includes(marker));
+        assert.throws(() => legacy.get(), /no such table.*sync_binding_v2/);
+        // Older services may issue the binding query before consulting
+        // the storage version. Require that exact failure or the version
+        // fence, no intervening commit, and a normal update on cold open.
+        const stamp = () => reader.prepare("PRAGMA data_version").get().data_version;
+        const before = stamp();
+        await assert.rejects(stale(), /UPDATE_REQUIRED|[Uu]pdate UrBudget|no such table: sync_binding_v2$/);
+        assert.equal(stamp(), before);
+        assert.deepEqual(syncState(databasePath), diagnostic);
+        await d.halt();
+        d.start(program);
+        await d.call("sync_unlock", { secret });
+        await assert.rejects(d.call("library_open", { id }), /UPDATE_REQUIRED|[Uu]pdate UrBudget/);
+        await d.halt();
+        trial("down");
+        assert.deepEqual(JSON.parse(legacy.get().data), JSON.parse(checkpoint));
+      } finally {
+        reader.close();
+      }
       d.start(program);
       await d.call("sync_unlock", { secret });
       await d.call("library_open", { id });

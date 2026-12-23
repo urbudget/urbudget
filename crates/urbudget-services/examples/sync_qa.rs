@@ -28,6 +28,15 @@ pub fn run(memory: Option<fn() -> Value>) {
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
     match (args.first().map(String::as_str), args.get(1)) {
+        (Some("confirmed-counters"), Some(file)) if args.len() == 2 => {
+            match urbudget_core::sync_storage::confirmed_counters(Path::new(file)) {
+                Ok(counters) => println!("{counters}"),
+                Err(_) => {
+                    eprintln!("Could not verify the confirmed history.");
+                    std::process::exit(1);
+                }
+            }
+        }
         (Some("prepare-downgrade"), Some(file)) if args.len() == 2 => {
             match urbudget_core::sync_storage::expand_prepared_upload(Path::new(file)) {
                 Ok(true) => println!("Expanded the pending upload for the previous reader."),
@@ -40,7 +49,7 @@ pub fn run(memory: Option<fn() -> Value>) {
         }
         (Some("device"), Some(folder)) => device(Path::new(folder), memory),
         _ => {
-            eprintln!("Usage: sync_qa device <folder> | prepare-downgrade <budget.sqlite3>");
+            eprintln!("Usage: sync_qa device <folder> | confirmed-counters <budget.sqlite3> | prepare-downgrade <budget.sqlite3>");
             std::process::exit(2);
         }
     }
