@@ -1920,10 +1920,14 @@ impl Store {
                 authored: result.action,
                 candidate: Candidate::Budget(Box::new(result.budget)),
             };
-            (
-                self.commit_prepared(expected, Origin::User, prepared)?,
-                summary,
-            )
+            let edit = self.commit_prepared(expected, Origin::User, prepared)?;
+            // A batch can collapse to one apparent scalar write. Only
+            // the single posting editor above can retain a warm window.
+            #[cfg(test)]
+            if edit.status.token != expected {
+                self.memo = None;
+            }
+            (edit, summary)
         };
         self.cache.as_mut().unwrap().totals = as_of.map(|reference| EditTotals {
             token: result.0.status.token.clone(),

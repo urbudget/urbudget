@@ -459,67 +459,8 @@ fn install_saves(
 }
 
 mod register;
-#[cfg(test)]
-pub(crate) fn memo_projection(saved: &Budget, index: usize) -> Budget {
-    register::projection(saved, vec![saved.transactions[index].clone()])
-}
-
-#[cfg(test)]
-pub(crate) fn resolve_memo(
-    before: &Budget,
-    saved_patch: &Patch,
-    usage: crate::domain::Usage,
-    owners: &Writers,
-    action: &Action,
-) -> Result<Option<(FrozenExecution, WriterChanges, Value)>> {
-    let Some(id) = action.plain_memo(owners) else {
-        return Ok(None);
-    };
-    let [row] = before.transactions.as_slice() else {
-        return Ok(None);
-    };
-    if row.id != id
-        || row.transfer_account_id.is_some()
-        || row.splits.len() != 1
-        || crate::ledger::transfer(&row.splits[0]).is_some()
-        || !row.extra.is_empty()
-        || !row.splits[0].extra.is_empty()
-    {
-        return Ok(None);
-    }
-    let mut deps = action.observed(owners);
-    let Recorded {
-        next,
-        mut frozen,
-        page,
-        ..
-    } = Store::record_page(before, &deps, std::slice::from_ref(action), true, None)?;
-    let Some(page) = page else { return Ok(None) };
-    let Some(plan) = RegisterPage::parse(vec![page.clone()], before.schema_version)? else {
-        return Ok(None);
-    };
-    if plan.ids.iter().any(|key| key != id) {
-        return Err("Unexpected memo targets.".into());
-    }
-    let applied = plan
-        .apply(before, vec![row.clone()], usage, None)?
-        .ok_or("Invalid memo effects.")?;
-    applied.writers.clone().apply(&mut deps);
-    // A same-value save still writes the row and moves ownership. The
-    // replay can omit that upsert. Compare both resulting projections.
-    let mut saved = before.clone();
-    saved_patch.clone().apply(&mut saved);
-    if applied.after != next
-        || saved != next
-        || applied.usage != usage
-        || deps != frozen.writers
-        || frozen.needs_before()
-    {
-        return Err("Frozen memo differs from its saved result.".into());
-    }
-    frozen.writers.clear();
-    Ok(Some((frozen, applied.writers, page)))
-}
+#[cfg(feature = "test-support")]
+pub(crate) mod posting;
 
 pub(crate) use register::{verified_usage, RegisterPage, WriterChanges};
 

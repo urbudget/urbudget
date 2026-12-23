@@ -3369,6 +3369,9 @@ impl Budgets {
         request: &crate::sync_storage::UploadIntent<()>,
         witness: Option<crate::sync_storage::journal::history::delivery::Witness>,
     ) -> Result<DeliverySlot> {
+        if request.manifest.get("resource").is_some() && witness.is_none() {
+            return Err("Missing current sharing authorization.".into());
+        }
         self.prepare_checked(
             &request.identity.account_id,
             &request.operation_id,
@@ -3431,18 +3434,28 @@ impl Budgets {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(error)?;
-        if let Some(saved) = crate::sync_storage::frozen::slot(&tx, account)? {
-            return if saved.operation_id == op
-                && saved.local_budget_id.as_deref() == local
-                && saved.manifest == *manifest
-                && saved.payload == payload
-                && saved.metadata == metadata
-                && saved.digest == digest
+        let saved = crate::sync_storage::frozen::slot(&tx, account)?;
+        if let Some(saved) = &saved {
+            if saved.operation_id != op
+                || saved.local_budget_id.as_deref() != local
+                || saved.manifest != *manifest
+                || saved.payload != payload
+                || saved.metadata != metadata
+                || saved.digest != digest
             {
-                Ok(saved)
-            } else {
-                Err("Resolve the outstanding delivery before allocating another sequence.".into())
-            };
+                return Err("Resolve the outstanding delivery before allocating another sequence.".into());
+            }
+        }
+        // A trial retry needs the same current authorization as a first
+        // reservation. Ordinary slots can still outlive their budget file.
+        #[cfg(test)]
+        let recheck = witness.is_some();
+        #[cfg(not(test))]
+        let recheck = false;
+        if !recheck {
+            if let Some(slot) = saved {
+                return Ok(slot);
+            }
         }
         if let Some(id) = local {
             let folder: String = tx
@@ -3454,6 +3467,11 @@ impl Budgets {
             let verified = || -> Result<_> {
                 let db = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)
                     .map_err(error)?;
+                if crate::sync_storage::confirmed::active(&db)?
+                    && (!cfg!(test) || manifest.get("resource").is_some())
+                {
+                    return Err(crate::format::update_required());
+                }
                 crate::sync_storage::journal::request(&db, Some(op))?.ok_or_else(|| {
                     "Persist the budget upload intent before allocating account delivery.".into()
                 })
@@ -3475,6 +3493,9 @@ impl Budgets {
                     "Account delivery must exactly match its durable budget upload intent.".into(),
                 );
             }
+        }
+        if let Some(slot) = saved {
+            return Ok(slot);
         }
         let (installation, sequence): (String, String) = tx
             .query_row(

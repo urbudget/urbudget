@@ -166,3 +166,135 @@ impl Store {
         }))
     }
 }
+
+impl Store {
+    /// A QA-only shadow of an authenticated service publication. Compare
+    /// the local execution first, then the independently replayed wire view.
+    pub fn compare_posting(
+        &mut self,
+        hint: &PublicationHint,
+        cut: i64,
+        reference: &Publication<'_>,
+        delta: bool,
+        shared: Option<(&str, u64, &str, u64)>,
+    ) -> Result<Option<(&'static str, MemoComparison)>> {
+        use crate::store::PostingField;
+        let Evidence {
+            binding,
+            queue,
+            frozen,
+        } = &reference.evidence;
+        let (Some(parent), [action]) = (binding, queue.as_slice()) else {
+            return Ok(None);
+        };
+        if self.status()?.revision != cut
+            || parent.writers.gap.is_some()
+            || self.pending_request()?.is_some()
+            || !self.editor_checkpoints()?.is_empty()
+            || self.read_recovery()?.is_some()
+        {
+            return Ok(None);
+        }
+        self.check_sync_writable()?;
+        let current = |s: &Self| -> Result<bool> {
+            Ok(
+                s.publication_hint(&parent.identity, &parent.remote_version, shared)?
+                    .as_ref()
+                    == Some(hint),
+            )
+        };
+        if !current(self)?
+            || !self.matches_sync_binding(parent)?
+            || through(&self.connection, cut)? != *queue
+        {
+            return Err("Changed posting audit input.".into());
+        }
+        let Some(id) = action.posting_target() else {
+            return Ok(None);
+        };
+        let base = &parent.base;
+        let Some(i) = base.transactions.iter().position(|r| r.id == id) else {
+            return Ok(None);
+        };
+        let Some(row) = reference.budget().transactions.get(i) else {
+            return Ok(None);
+        };
+        let before = posting::project(base, i);
+        let patch = Patch {
+            transactions: Some(crate::patch::Collection {
+                upsert: vec![row.clone()],
+                delete: vec![],
+                order: None,
+            }),
+            ..Default::default()
+        };
+        let owners = &parent.writers.confirmed;
+        let Some(field) = posting::classify(&before, &patch, action, owners, shared.is_some())?
+        else {
+            return Ok(None);
+        };
+        let kind = match (shared, field) {
+            (Some(_), PostingField::Memo) => "shared memo",
+            (None, PostingField::Memo) => "private memo",
+            (None, PostingField::Payee) => "private payee",
+            (None, PostingField::Status) => "private status",
+            _ => return Ok(None),
+        };
+        let own = self.own_record()?;
+        if shared.is_some() != reference.shared.is_some() {
+            return Err("Changed publication audience.".into());
+        }
+        let view = if let Some((_, _, role, stamp)) = shared {
+            if !matches!(role, "owner" | "editor")
+                || own.stamp != stamp
+                || own.view.personal(base) != own.known
+                || own.view.personal(reference.budget()) != own.known
+            {
+                return Ok(None);
+            }
+            Some(&own.view)
+        } else {
+            if own != OwnRecord::default() {
+                return Ok(None);
+            }
+            None
+        };
+        let Some((execution, changes, page)) =
+            posting::resolve(&before, &patch, verified_usage(base)?, owners, action, view)?
+        else {
+            return Ok(None);
+        };
+        let mut budget = base.clone();
+        patch.apply(&mut budget);
+        let mut writers = owners.clone();
+        changes.apply(&mut writers);
+        if reference.budget() != &budget
+            || self.publication_view()?.0.as_ref() != &budget
+            || &writers != reference.writers()
+            || reference.page() != delta.then_some(&page)
+            || serde_json::to_value(&execution.results).map_err(error)?
+                != serde_json::to_value(&frozen.results).map_err(error)?
+        {
+            return Err("Posting audit found different local results or evidence.".into());
+        }
+        if let Some(view) = view {
+            (budget, writers) = Store::install_page(
+                view.shared(base).into_owned(),
+                page.clone(),
+                view.shared_writers(owners),
+            )?;
+        }
+        if reference.wire() != (&budget, &writers) || !current(self)? || self.own_record()? != own {
+            return Err("Posting audit found a different recipient result or visibility.".into());
+        }
+        Ok(Some((
+            kind,
+            MemoComparison {
+                budget,
+                writers,
+                page,
+                action: serde_json::to_value(action).map_err(error)?,
+            },
+        )))
+    }
+}

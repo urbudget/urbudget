@@ -246,6 +246,8 @@ impl View {
     /// What the others in the budget receive.
     pub fn shared<'a>(&self, b: &'a Budget) -> Cow<'a, Budget> {
         #[cfg(feature = "test-support")]
+        let _filter = crate::test_support::sync_metrics::span("audience_filter");
+        #[cfg(feature = "test-support")]
         crate::test_support::sync_metrics::count("audience_rows", b.transactions.len());
         let mut out: Option<Budget> = None;
         macro_rules! narrow {
@@ -374,6 +376,8 @@ impl View {
 /// Puts one person's own fields back on what the others see. An entry whose record isn't there is
 /// left out: it was deleted, or its creation hasn't arrived yet.
 pub fn join(mut b: Budget, personal: &Personal) -> Budget {
+    #[cfg(feature = "test-support")]
+    let _join = crate::test_support::sync_metrics::span("audience_join");
     if personal.is_empty() { return b; }
     macro_rules! each {
         ($rows:ident, $name:expr) => {

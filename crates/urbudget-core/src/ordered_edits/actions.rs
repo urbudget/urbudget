@@ -441,6 +441,40 @@ impl Action {
         (self == &expected).then_some(id)
     }
 
+    #[cfg(feature = "test-support")]
+    pub(in crate::ordered_edits) fn posting_target(&self) -> Option<&str> {
+        self.first.rows()?.transactions.first_key_value()
+            .map(|(id, _)| id.as_str())
+    }
+
+    // Recreate exactly the decision made by the one-command posting
+    // editor. An extra guard, a reversal or a second step changes equality.
+    #[cfg(feature = "test-support")]
+    pub(in crate::ordered_edits) fn matches_posting(
+        &self,
+        field: crate::store::PostingField,
+        before: &Transaction,
+        after: &Transaction,
+        owners: &Writers,
+    ) -> bool {
+        if self.version != CURRENT
+            || self.action_id.is_empty()
+            || owners.contains_key(&decisions::lifetime(&before.id))
+        {
+            return false;
+        }
+        let template = Self {
+            version: CURRENT,
+            action_id: self.action_id.clone(),
+            ..Default::default()
+        };
+        let Ok(mut exact) = template.populate_posting(field, before, after) else {
+            return false;
+        };
+        exact.bind_lifetimes(owners);
+        *self == exact
+    }
+
     pub(crate) fn is_unproven(&self) -> bool {
         self.unproven_predecessor
     }

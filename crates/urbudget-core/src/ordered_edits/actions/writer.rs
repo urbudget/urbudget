@@ -141,8 +141,13 @@ impl RowWrites {
 impl Action {
     // Author named text decisions even when they leave the row unchanged.
     pub(in crate::ordered_edits) fn posting(field: crate::store::PostingField, old: &Transaction, new: &Transaction) -> Result<Self> {
-        let mut edit = Self::start();
-        let rows = edit.first.edit()?;
+        Self::start().populate_posting(field, old, new)
+    }
+
+    pub(super) fn populate_posting(
+        mut self, field: crate::store::PostingField, old: &Transaction, new: &Transaction,
+    ) -> Result<Self> {
+        let rows = self.first.edit()?;
         use crate::store::PostingField;
         match field {
             PostingField::Status => rows.transaction(old, new)?,
@@ -163,7 +168,7 @@ impl Action {
         if applied != *new {
             return Err("ACTION_MISMATCH: Posting write did not reproduce its local row.".into());
         }
-        Ok(edit)
+        Ok(self)
     }
 
     // Only snapshot migration and recovery enter through this adapter.

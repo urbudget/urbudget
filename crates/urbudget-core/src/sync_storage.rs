@@ -1868,9 +1868,12 @@ impl Store {
     }
 
     pub fn own_record(&self) -> Result<OwnRecord> {
+        Self::read_own_record(&self.connection)
+    }
+    pub(crate) fn read_own_record(db: &Connection) -> Result<OwnRecord> {
         #[cfg(feature = "test-support")]
         let _profile = crate::test_support::sync_metrics::span("personal_read");
-        let row: Option<(i64, String, Vec<u8>)> = self.connection.query_row("SELECT stamp,learned,known FROM own_record", [],
+        let row: Option<(i64, String, Vec<u8>)> = db.query_row("SELECT stamp,learned,known FROM own_record", [],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().map_err(|e| e.to_string())?;
         let Some((stamp, learned, known)) = row else { return Ok(OwnRecord::default()) };
         #[cfg(feature = "test-support")]

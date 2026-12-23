@@ -162,6 +162,64 @@ export async function sharingChecks(kit) {
     return grant;
   }
 
+  // One real request. The sender checks the projected execution, the
+  // original edit proof and decrypted payload before the ordinary freeze.
+  if (process.env.SYNC_QA_COMPARE_POSTING) {
+    const privateUser = account("posting_private", true);
+    const owner = account("posting_owner", true), editor = account("posting_editor");
+    const post = async (d, transaction) => d.call("edit_budget", {
+      expectedToken: (await d.call("database_status")).token, ...month,
+      steps: [{ method: "saveTransaction", params: { transaction, removeFields: [] } }],
+    });
+    const audits = (d, kind) => d.stderr.split("posting audit passed for " + kind).length - 1;
+    check("posting audit for payee and clearing across an upgrade", async () => {
+      const a = await join(privateUser, "posting-sender");
+      const id = await a.call("create_budget", { budget: starting(size || 500) });
+      await a.call("library_open", { id });
+      await settled(a);
+      const b = await join(privateUser, "posting-peer", { program: process.env.SYNC_QA_PREVIOUS || binary });
+      await open(b, (await only1(a)).remoteId);
+      await settled(a, b);
+      for (const text of ["Shop A", "Shop B", "Shop B"]) {
+        const count = audits(a, "private payee");
+        await post(a, { id: "existing-2", payee: text });
+        await settled(a, b);
+        assert.equal((await row(b, "existing-2")).payee, text);
+        assert.equal(audits(a, "private payee"), count + 1);
+      }
+      const before = audits(a, "private payee");
+      await post(a, { id: "existing-0", payee: "With bank evidence" });
+      await settled(a, b);
+      assert.equal(audits(a, "private payee"), before);
+      assert.equal((await row(b, "existing-0")).importedPayee, "SHOP 0412");
+      for (const status of ["cleared", "uncleared", "cleared", "uncleared"]) {
+        await bulk(a, "status", status, ["existing-2"]);
+        await settled(a, b);
+        assert.equal((await row(b, "existing-2")).status, status);
+      }
+      assert.ok(audits(a, "private status") >= 2, "clearing must exercise the comparison after adoption");
+    });
+    check("posting audit with authenticated grants and original bank wording", async () => {
+      const a = await join(owner, "posting-owner"), b = await join(editor, "posting-editor");
+      const uid = await share(a, size || 500);
+      await invite(a, uid, b, "editor");
+      await settled(a, b);
+      const original = mine(starting());
+      for (const [from, to, memo] of [[a,b,"one"], [b,a,"two"], [a,b,"two"], [b,a,"three"]]) {
+        const count = audits(from, "shared memo"), sent = uploads(from).length;
+        await post(from, { id: "existing-0", memo });
+        await settled(from, to);
+        assert.equal(audits(from, "shared memo"), count + 1);
+        assert.equal(uploads(from).length, sent + 1);
+        assert.equal((await row(to, "existing-0")).memo, memo);
+        assert.deepEqual(mine(await budget(a)), original);
+        const visible = mine(await budget(b));
+        assert.deepEqual(visible.matches, original.matches);
+        for (const name of ["sms", "bank", "notes", "text"]) assert.equal(visible[name], undefined);
+      }
+    });
+  }
+
   qualificationChecks(kit, {
     account, check, join, settled, pass, share, invite, starting, mine, row,
     clear, budget, only1, uploads, month, secret,

@@ -2518,6 +2518,23 @@ async fn send_saved(
                 }
             }
         }
+        // Compare only after the ordinary trust chain has opened the
+        // resource envelope and personal-first settlement has succeeded.
+        #[cfg(feature = "test-support")]
+        if std::env::var_os("SYNC_QA_COMPARE_POSTING").is_some() {
+            if let (Some((desired, _)), Some((_, proofs)), Some(head)) = (route, &receipts, parent_head) {
+                if let Some(hint) = upload_hint(store, desired, head)? {
+                    let access = head.access.as_ref().map(|a|
+                        (a.grant.as_str(), a.write_revision, a.role.as_str(), a.personal));
+                    if let Some((kind, check)) = store.compare_posting(
+                        &hint, local_revision, &publication, plan.delta(), access,
+                    )? {
+                        memo_comparison::verify_for(proves, seals, &context, &bytes, &proofs[0], check, plan.delta())?;
+                        eprintln!("posting audit passed for {kind}");
+                    }
+                }
+            }
+        }
         let mut manifest = json!({"accountId":account,"installationId":transport.installation,"operationId":operation,"kind":if expected=="0" {"create"}else{"update"},"keyGeneration":identity.key_generation,"catalogEpoch":identity.catalog_epoch,"budgetId":remote,"expectedVersion":expected,"payload":payload});
         if let Some((_, _, _, scope)) = &resource { manifest["resource"] = scope.clone(); }
         if let Some((ids, proofs)) = receipts {

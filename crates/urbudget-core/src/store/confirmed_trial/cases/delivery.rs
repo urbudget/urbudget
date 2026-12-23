@@ -7,6 +7,8 @@ use crate::test_support::sync_metrics;
 use sha2::{Digest, Sha256};
 type Request = UploadIntent<()>;
 
+mod eligibility_tests;
+
 struct Device {
     lib: Budgets,
     store: Store,
@@ -77,11 +79,11 @@ impl Device {
     fn freeze(&mut self, b: &Binding, limited: bool) -> Check<Request> {
         let status = self.store.status()?;
         if limited {
-            let draft = self.store.plan_memo()?.ok_or("missing warm memo")?;
+            let draft = self.store.plan_posting()?.ok_or("missing warm memo")?;
             assert!(draft.page().is_array());
             let actions = json!([draft.action()]);
             let req = self.request(b, status.revision, &actions, draft, true)?;
-            Ok(self.store.freeze_memo(req, &status.token)?)
+            Ok(self.store.freeze_posting(req, &status.token)?)
         } else {
             let (cut, actions) = self.store.publication_prefix(&status, &b.base)?;
             let publication = Store::resolve_upload(b, actions.clone(), false)?;
@@ -230,11 +232,11 @@ fn frozen_prefix_is_preserved_across_a_later_edit_and_restarts() -> Check<()> {
     Ok(())
 }
 
-use sync::journal::history::delivery::{self, Memo};
+use sync::journal::history::delivery::{self, Posting};
 
 impl Device {
-    fn draft(&mut self, b: &Binding) -> Check<UploadIntent<Memo>> {
-        let draft = self.store.plan_memo()?.ok_or("missing verified memo")?;
+    fn draft(&mut self, b: &Binding) -> Check<UploadIntent<Posting>> {
+        let draft = self.store.plan_posting()?.ok_or("missing verified memo")?;
         let actions = json!([draft.action()]);
         self.request(b, self.store.status()?.revision, &actions, draft, true)
     }
@@ -306,8 +308,8 @@ fn freeze_collisions_and_reservation_are_exact() -> Check<()> {
     let mut other = d.draft(&b)?;
     other.payload.push(42);
     let r = d.freeze(&b, true)?;
-    assert_eq!(d.store.freeze_memo(duplicate, &token)?, r);
-    assert!(d.store.freeze_memo(other, &token).is_err());
+    assert_eq!(d.store.freeze_posting(duplicate, &token)?, r);
+    assert!(d.store.freeze_posting(other, &token).is_err());
     assert!(migrate(&d.path, false).is_err());
     let mut forged = r.clone();
     forged.metadata.push('!');
@@ -479,7 +481,7 @@ fn freeze_errors_leave_no_half_record() -> Check<()> {
     let token = d.store.status()?.token;
     let peer = connect(&d.path)?;
     peer.execute_batch("BEGIN IMMEDIATE")?;
-    assert!(d.store.freeze_memo(bad, &token).is_err());
+    assert!(d.store.freeze_posting(bad, &token).is_err());
     peer.execute_batch("ROLLBACK")?;
     let mut req = d.draft(&b)?;
     let c = &d.store.connection;
@@ -488,7 +490,7 @@ fn freeze_errors_leave_no_half_record() -> Check<()> {
     req.payload.resize(2 * 1024 * 1024, 17);
     req.manifest["payload"]["length"] = json!(req.payload.len());
     req.manifest["payload"]["sha256"] = json!(format!("{:x}", Sha256::digest(&req.payload)));
-    let error = d.store.freeze_memo(req, &token).unwrap_err();
+    let error = d.store.freeze_posting(req, &token).unwrap_err();
     assert!(error.contains("full"), "{error}");
     assert!(d.store.pending_request()?.is_none());
     assert!(d.lib.pending_delivery("test")?.is_none());
@@ -507,7 +509,14 @@ const DEVICE: &str = "URBUDGET_TEST_DELIVERY_ID";
 fn resume(dir: &Path, id: &str, mode: &str) -> Check<()> {
     let mut d = Device::open(dir, id)?;
     let b = d.store.sync_binding()?.unwrap();
+    let grant = (mode == "shared").then(|| eligibility_tests::approval(&b, "editor"));
     let slot = if let Some(slot) = d.lib.pending_delivery("test")? {
+        // A recovered account slot identifies the operation. It cannot
+        // authorize a new send. A stored terminal receipt only needs settlement.
+        if let Some(a) = grant.as_ref().filter(|_| slot.receipt.is_none()) {
+            let req = d.store.pending_request()?.ok_or("missing shared request")?;
+            ensure(eligibility_tests::reserve(&mut d, &req, a)? == slot)?;
+        }
         slot
     } else {
         if d.lib.account_state("test")?["nextSequence"] == "2" {
@@ -519,11 +528,26 @@ fn resume(dir: &Path, id: &str, mode: &str) -> Check<()> {
         } else {
             let clean = !d.store.sync_dirty()?;
             if clean {
-                queue_memos(&mut d.store, &["one"])?;
+                match mode {
+                    "payee" => {
+                        eligibility_tests::change(&mut d.store, "payee", "new vendor")?;
+                    }
+                    "status" => {
+                        eligibility_tests::change(&mut d.store, "status", "uncleared")?;
+                    }
+                    _ => queue_memos(&mut d.store, &["one"])?,
+                }
             }
-            d.freeze(&b, clean && mode != "checkpoint")?
+            match &grant {
+                Some(a) if clean => eligibility_tests::freeze(&mut d, &b, a)?,
+                Some(a) => eligibility_tests::complete(&mut d, &b, a)?,
+                None => d.freeze(&b, clean && mode != "checkpoint")?,
+            }
         };
-        d.reserve(&req)?
+        match &grant {
+            Some(a) => eligibility_tests::reserve(&mut d, &req, a)?,
+            None => d.reserve(&req)?,
+        }
     };
     delivery::interrupt("reserved");
     let mut remote = Connection::open(dir.join("remote.db"))?;
@@ -534,6 +558,7 @@ fn resume(dir: &Path, id: &str, mode: &str) -> Check<()> {
     request.receipt = None;
     let bytes = serde_json::to_vec(&request)?;
     let v = match mode {
+        "shared" | "status" => Some("4"),
         "gap" => Some("6"),
         "reject" | "cancel" => None,
         _ => Some("3"),
@@ -590,6 +615,9 @@ fn delivery_child() -> Check<()> {
             }
         })
     });
+    if kind == "shared" {
+        eligibility_tests::open_gate(&root);
+    }
     resume(&root, &std::env::var(DEVICE)?, kind)
 }
 
@@ -601,6 +629,9 @@ fn crash_matrix_resumes_one_operation() -> Check<()> {
         "dirty acknowledged completed sequence cleanup cleaned"
     );
     for (mode, phases) in [
+        ("payee", append),
+        ("status", append),
+        ("shared", append),
         ("append", append),
         ("checkpoint", "prepared checkpoint head acknowledged"),
         (
@@ -611,7 +642,23 @@ fn crash_matrix_resumes_one_operation() -> Check<()> {
         ("cancel", "receipt terminal acknowledged cleanup"),
     ] {
         for phase in phases.split_whitespace() {
-            let (root, d, b) = Device::new(1)?;
+            let (root, d, b) = match mode {
+                "shared" => {
+                    let (root, d, b, _) = eligibility_tests::shared(3, "editor")?;
+                    (root, d, b)
+                }
+                "status" => {
+                    let (root, mut d, mut b) = Device::new(1)?;
+                    b.base.schema_version = 4;
+                    b.remote_version = "3".into();
+                    b.acknowledged_local_revision = d
+                        .store
+                        .receive_actions(&b.base, &d.store.status()?.token, &b, &[], false)?
+                        .revision;
+                    (root, d, b)
+                }
+                _ => Device::new(1)?,
+            };
             let id = d.id.clone();
             drop(d);
             let output = std::process::Command::new(std::env::current_exe()?)
@@ -663,7 +710,19 @@ fn crash_matrix_resumes_one_operation() -> Check<()> {
                 )?,
                 1
             );
-            assert_eq!(d.store.saved_light()?.0.transactions[0].memo, "one");
+            let saved = d.store.saved_light()?.0;
+            match mode {
+                "payee" => assert_eq!(saved.transactions[0].payee, "new vendor"),
+                "status" => assert_eq!(saved.transactions[0].status, Cleared::Uncleared),
+                _ => assert_eq!(saved.transactions[0].memo, "one"),
+            }
+            if mode == "shared" {
+                assert_eq!(
+                    saved.transactions[0].extra["importedPayee"],
+                    "private-original"
+                );
+                assert_eq!(d.store.own_record()?.stamp, 5);
+            }
             let after = d.store.sync_binding()?.unwrap();
             assert_eq!(d.store.sync_dirty()?, rejected || mode == "gap");
             if rejected {
@@ -673,8 +732,15 @@ fn crash_matrix_resumes_one_operation() -> Check<()> {
                 assert_eq!(confirmed::gap(&d.store.connection)?.as_deref(), Some("6"));
                 assert!(after.writers.gap.is_some());
             } else {
-                assert_eq!(after.remote_version, "3");
-                assert_eq!(after.base.transactions[0].memo, "one");
+                assert_eq!(
+                    after.remote_version,
+                    if matches!(mode, "shared" | "status") {
+                        "4"
+                    } else {
+                        "3"
+                    }
+                );
+                assert_eq!(&after.base, d.store.saved_light()?.0);
             }
         }
     }
@@ -727,14 +793,14 @@ fn undo_withdrawal_and_later_reversal_do_not_rewrite_a_pin() -> Check<()> {
 #[test]
 fn checkpoint_at_bound_and_prefix_cut_are_exact() -> Check<()> {
     let (_dir, mut d, mut b) = Device::new(1)?;
-    assert!(d.store.plan_memo()?.is_none());
+    assert!(d.store.plan_posting()?.is_none());
     receive_batch(
         &mut d.store,
         &mut b,
         (2..2 + confirmed::MAX_STEPS).map(memo).collect(),
     )?;
     queue_memos(&mut d.store, &["new"])?;
-    assert!(d.store.plan_memo()?.is_none());
+    assert!(d.store.plan_posting()?.is_none());
     let next = expected(&mut d.store, &b)?;
     d.deliver(&b, false, &next.remote_version)?;
     let (actual, head) = snapshot(&d.path)?;
@@ -780,11 +846,11 @@ fn later_draft_is_preserved_and_stale_proof_cannot_freeze() -> Check<()> {
         draft: json!("typing"),
     };
     d.store.checkpoint_editor(&checkpoint)?;
-    assert!(d.store.plan_memo()?.is_none());
+    assert!(d.store.plan_posting()?.is_none());
     d.store.clear_editor_checkpoint("draft", "current")?;
     assert!(d
         .store
-        .freeze_memo(stale, &d.store.status()?.token)
+        .freeze_posting(stale, &d.store.status()?.token)
         .is_err());
     let req = d.freeze(&b, false)?;
     d.store.checkpoint_editor(&checkpoint)?;
@@ -860,11 +926,11 @@ pub(super) fn compare_service(path: &Path, marker: &str) -> Check<()> {
         .commit_prepared(&d.store.status()?.token, Origin::User, edit)?
         .status;
     ensure(status.revision == request.local_revision)?;
-    let draft = d.store.plan_memo()?.ok_or("not a private memo")?;
+    let draft = d.store.plan_posting()?.ok_or("not a private memo")?;
     ensure(reference.page() == Some(draft.page()))?;
     ensure(
         &d.store
-            .freeze_memo(request.clone().replace(draft).0, &status.token)?
+            .freeze_posting(request.clone().replace(draft).0, &status.token)?
             == &request,
     )?;
     let slot = d.reserve(&request)?;

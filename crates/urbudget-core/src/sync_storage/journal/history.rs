@@ -6,6 +6,7 @@ use confirmed::{Head, Proof};
 
 #[cfg(test)]
 pub(crate) mod delivery;
+pub(crate) mod visibility;
 
 pub(super) const FORMAT: &str =
     "Finish syncing in the newer UrBudget before downgrading. urbudget-upload/2/";
@@ -16,6 +17,8 @@ pub(super) struct History {
     format: u32,
     parent: Head,
     prefix: [u8; 32],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scope: Option<visibility::Scope>,
     change: Change,
     execution: FrozenExecution,
 }
@@ -91,13 +94,10 @@ impl History {
                 && payload["length"] == request.payload.len()
                 && payload["sha256"] == format!("{:x}", Sha256::digest(&request.payload))
                 && context["format"] == "v2"
-                && context["accountId"] == h.identity.account_id
-                && context["budgetId"] == h.identity.budget_id
-                && context["keyGeneration"] == h.identity.key_generation
+                && visibility::matches(self.scope.as_ref(), &h.identity, m, context)
                 && context["incarnation"] == h.identity.incarnation
                 && context["operationId"] == request.operation_id
                 && context["parentVersion"] == h.version
-                && m.get("resource").is_none()
                 && matches!(
                     m["payload"]["context"]["writer"].as_str(),
                     Some("effects-1" | "effects-base-1")

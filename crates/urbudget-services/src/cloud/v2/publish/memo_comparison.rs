@@ -12,6 +12,18 @@ pub(in crate::cloud::v2) fn verify(
     check: MemoComparison,
     delta: bool,
 ) -> Result<()> {
+    verify_for(key, key, context, bytes, proof, check, delta)
+}
+
+pub(in crate::cloud::v2) fn verify_for(
+    key: &crypto::Key,
+    seals: &crypto::Key,
+    context: &Value,
+    bytes: &[u8],
+    proof: &Value,
+    check: MemoComparison,
+    delta: bool,
+) -> Result<()> {
     let _time = urbudget_core::test_support::sync_metrics::span("wire_comparison");
     let expected = edit_proof(
         key,
@@ -49,7 +61,7 @@ pub(in crate::cloud::v2) fn verify(
         ("effects-base-1", full_bytes)
     };
     let packed = crypto::open(
-        &*sharing::purpose(key, context, false)?,
+        &*sharing::purpose(seals, context, false)?,
         &aad(context, false),
         bytes,
     )?;

@@ -6,9 +6,12 @@ use crate::{
     sync_storage::{self as sync, confirmed, Writers},
 };
 
+use sync::journal::history::visibility::trial::Stable;
+
 pub(crate) struct Window {
     rows: register::Window,
     pub(crate) writers: Writers,
+    pub(crate) shared: Option<Stable>,
     pub(crate) usage: Usage,
     pub(crate) original: Option<(Budget, Patch)>,
 }
@@ -40,6 +43,7 @@ impl Window {
         Ok(Some(Box::new(Self {
             rows: register::Window::new(proof, b),
             writers: binding.writers.confirmed,
+            shared: Stable::check(tx, b)?,
             usage: verified_usage(b)?,
             original: None,
         })))
@@ -58,16 +62,25 @@ impl Window {
         let [action] = queue.as_slice() else {
             return Ok(false);
         };
-        let Some(id) = action.plain_memo(&self.writers) else {
+        let Some(row) = crate::ordered_edits::effects::posting::target(patch) else {
             return Ok(false);
         };
-        let Some(index) = self.rows.index(b, id) else {
+        let Some(index) = self.rows.index(b, &row.id) else {
             return Ok(false);
         };
-        self.original = Some((
-            crate::ordered_edits::effects::memo_projection(b, index),
-            patch.clone(),
-        ));
+        let before = crate::ordered_edits::effects::posting::project(b, index);
+        if crate::ordered_edits::effects::posting::classify(
+            &before,
+            patch,
+            action,
+            &self.writers,
+            self.shared.is_some(),
+        )?
+        .is_none()
+        {
+            return Ok(false);
+        }
+        self.original = Some((before, patch.clone()));
         self.refresh(tx, self.proof().head.clone())?;
         Ok(true)
     }

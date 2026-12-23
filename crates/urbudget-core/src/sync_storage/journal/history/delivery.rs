@@ -6,13 +6,15 @@ use crate::store::memo::Window;
 use confirmed::{writer, Source};
 use rusqlite::{Transaction, TransactionBehavior::Immediate};
 
-fn eligible(tx: &Connection, revision: i64, cut: i64) -> Result<()> {
+use visibility::trial::{self as visibility_check, Authority};
+
+fn eligible(tx: &Connection, revision: i64, cut: i64, shared: bool) -> Result<()> {
     require(writer::authorized(tx)? && confirmed::active(tx)? && confirmed::gap(tx)?.is_none())?;
     let ready: bool = tx
         .query_row(
             "SELECT dirty AND NOT retired AND NOT blocked
-         AND NOT EXISTS(SELECT 1 FROM resource_access)
-         AND NOT EXISTS(SELECT 1 FROM own_record)
+         AND EXISTS(SELECT 1 FROM resource_access)=?3
+         AND EXISTS(SELECT 1 FROM own_record)=?3
          AND NOT EXISTS(SELECT 1 FROM editor_checkpoints)
          AND NOT EXISTS(SELECT 1 FROM sync_upload_v2)
          AND NOT EXISTS(SELECT 1 FROM sync_execution)
@@ -21,7 +23,7 @@ fn eligible(tx: &Connection, revision: i64, cut: i64) -> Result<()> {
            THEN (SELECT revision FROM sync_authored ORDER BY revision LIMIT 1 OFFSET 511)
            ELSE ?1 END=?2
          FROM sync_local_state WHERE id=1",
-            params![revision, cut],
+            params![revision, cut, shared],
             |r| r.get(0),
         )
         .map_err(err)?;
@@ -48,7 +50,7 @@ fn persist(
 
 // An opaque result. The caller sees only the ordered action to prove and
 // the effects to seal. The caller cannot replace the local outcome.
-pub(crate) struct Memo {
+pub(crate) struct Posting {
     proof: Proof,
     journal: History,
     action: Value,
@@ -56,7 +58,7 @@ pub(crate) struct Memo {
     revision: i64,
 }
 
-impl Memo {
+impl Posting {
     pub(crate) fn action(&self) -> &Value {
         &self.action
     }
@@ -66,7 +68,10 @@ impl Memo {
 }
 
 impl Store {
-    pub(crate) fn plan_memo(&mut self) -> Result<Option<Memo>> {
+    pub(crate) fn plan_posting(&mut self) -> Result<Option<Posting>> {
+        self.plan_for(None)
+    }
+    pub(crate) fn plan_for(&mut self, authority: Option<&Authority>) -> Result<Option<Posting>> {
         self.check_sync_writable()?;
         if self.read_recovery()?.is_some() || !self.editor_checkpoints()?.is_empty() {
             return Ok(None);
@@ -84,13 +89,23 @@ impl Store {
             return Ok(None);
         }
         let revision = p.head.revision.checked_add(1).ok_or(BROKEN)?;
-        eligible(&tx, revision, revision)?;
+        if authority.is_some() != w.shared.is_some() {
+            return Ok(None);
+        }
+        let scope = visibility_check::bind(&tx, &p.head, authority, w.shared.as_ref())?;
+        eligible(&tx, revision, revision, scope.is_some())?;
         let queue = edits::through(&tx, revision)?;
         let [action] = queue.as_slice() else {
             return Ok(None);
         };
-        let Some((execution, writers, page)) =
-            effects::resolve_memo(before, saved, w.usage, &w.writers, action)?
+        let Some((execution, writers, page)) = effects::posting::resolve(
+            before,
+            saved,
+            w.usage,
+            &w.writers,
+            action,
+            w.shared.as_ref().map(|s| &s.view),
+        )?
         else {
             return Ok(None);
         };
@@ -110,13 +125,14 @@ impl Store {
             format: 2,
             parent: p.head.clone(),
             prefix: prefix(&tx, revision)?,
+            scope,
             change: Change::Register {
                 patch: saved.clone(),
                 writers,
             },
             execution,
         };
-        Ok(Some(Memo {
+        Ok(Some(Posting {
             proof: p.clone(),
             journal,
             revision,
@@ -125,10 +141,18 @@ impl Store {
         }))
     }
 
-    pub(crate) fn freeze_memo(
+    pub(crate) fn freeze_posting(
         &mut self,
-        upload: UploadIntent<Memo>,
+        upload: UploadIntent<Posting>,
         token: &str,
+    ) -> Result<UploadIntent<()>> {
+        self.freeze_for(upload, token, None)
+    }
+    pub(crate) fn freeze_for(
+        &mut self,
+        upload: UploadIntent<Posting>,
+        token: &str,
+        authority: Option<&Authority>,
     ) -> Result<UploadIntent<()>> {
         self.check_sync_writable()?;
         require(self.status()?.token == token && self.read_recovery()?.is_none())?;
@@ -139,6 +163,7 @@ impl Store {
             .map_err(err)?;
         if let Some(saved) = super::super::request(&tx, None)? {
             require(saved == request)?;
+            visibility_check::recheck(&tx, &draft.journal, authority, false)?;
             // An identical retry must also match the exact execution bytes.
             // No missing half can be repaired by this path.
             return persist(&tx, request, &draft.journal);
@@ -149,7 +174,8 @@ impl Store {
                 && draft.proof.current(&tx)?
                 && draft.revision == request.local_revision,
         )?;
-        eligible(&tx, draft.revision, draft.revision)?;
+        visibility_check::recheck(&tx, &draft.journal, authority, true)?;
+        eligible(&tx, draft.revision, draft.revision, authority.is_some())?;
         let request = persist(&tx, request, &draft.journal)?;
         let proof = Proof::capture(&tx, draft.proof.head)?;
         tx.commit().map_err(err)?;
@@ -166,16 +192,23 @@ pub(crate) fn freeze_full(
     upload: UploadIntent<Publication<'_>>,
     token: &str,
 ) -> Result<UploadIntent> {
+    freeze_complete(s, upload, token, None)
+}
+
+pub(crate) fn freeze_complete(
+    s: &mut Store,
+    upload: UploadIntent<Publication<'_>>,
+    token: &str,
+    authority: Option<&Authority>,
+) -> Result<UploadIntent> {
     s.check_sync_writable()?;
-    require(upload.candidate.is_private() && s.read_recovery()?.is_none())?;
+    require(upload.candidate.is_private() == authority.is_none() && s.read_recovery()?.is_none())?;
     let (request, publication) = upload.replace(());
     let (saved, status) = s.publication_view()?;
     let cut = request.local_revision;
     require(
         status.token == token && (cut < status.revision || saved.as_ref() == publication.budget()),
     )?;
-    let (candidate, evidence) = publication.into_parts();
-    let intent = request.replace(candidate).0;
     let id = s.id().to_owned();
     let tx = s
         .connection
@@ -183,7 +216,7 @@ pub(crate) fn freeze_full(
         .map_err(err)?;
     let existing = super::super::request(&tx, None)?;
     if existing.is_none() {
-        eligible(&tx, status.revision, cut)?;
+        eligible(&tx, status.revision, cut, authority.is_some())?;
     }
     let (parent, p) = confirmed::read(&tx)?;
     require(
@@ -195,6 +228,9 @@ pub(crate) fn freeze_full(
                 .map_err(err)?
         ) == token,
     )?;
+    let scope = visibility_check::full(&tx, &p.head, authority, &parent.base, &publication)?;
+    let (candidate, evidence) = publication.into_parts();
+    let intent = request.replace(candidate).0;
     let execution =
         edits::verify_frozen(&tx, &parent, &intent, cut < status.revision, Some(evidence))?
             .ok_or(BROKEN)?;
@@ -203,6 +239,7 @@ pub(crate) fn freeze_full(
         format: 2,
         parent: p.head,
         prefix: prefix(&tx, cut)?,
+        scope,
         change: Change::Checkpoint(candidate),
         execution,
     };
@@ -426,9 +463,8 @@ enum Settlement {
 // data_version values belong to their own connections and are never
 // compared to each other. A restart loses the witness and takes full replay.
 pub(crate) struct Witness {
-    observer: Connection,
-    file: (u64, u64),
-    proof: Proof,
+    observed: Option<(Connection, (u64, u64), Proof)>,
+    authority: Option<Authority>,
     operation: String,
     digest: String,
 }
@@ -439,21 +475,30 @@ impl Witness {
         op: &str,
         digest: &str,
     ) -> Result<UploadIntent<()>> {
-        require(
-            op == self.operation
-                && digest == self.digest
-                && crate::store::memo::file_identity(path) == Some(self.file),
-        )?;
-        let tx = self.observer.unchecked_transaction().map_err(err)?;
-        if !self.proof.current(&tx)? {
-            return super::super::request(&tx, Some(op))?.ok_or_else(|| BROKEN.into());
-        }
+        require(op == self.operation && digest == self.digest)?;
+        let (observer, proof) = match self.observed {
+            Some((db, file, p)) => {
+                require(crate::store::memo::file_identity(path) == Some(file))?;
+                (db, Some(p))
+            }
+            None => (
+                Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                    .map_err(err)?,
+                None,
+            ),
+        };
+        let tx = observer.unchecked_transaction().map_err(err)?;
+        let warm = match &proof {
+            Some(p) if p.current(&tx)? => Some(&p.head),
+            _ => None,
+        };
         prepared(&tx, Some(op), |saved| {
             let (request, candidate) = saved.replace(());
             let Candidate::History(tag) = candidate else {
                 return Err(BROKEN.into());
             };
-            History::load(&tx, &request, &tag, Some(&self.proof.head))?;
+            let (journal, _) = History::load(&tx, &request, &tag, warm)?;
+            visibility_check::recheck(&tx, &journal, self.authority.as_ref(), warm.is_some())?;
             Ok(request)
         })?
         .ok_or_else(|| BROKEN.into())
@@ -462,6 +507,26 @@ impl Witness {
 
 impl Store {
     pub(crate) fn witness(&self, request: &UploadIntent<()>) -> Result<Option<Witness>> {
+        self.witness_for(request, None)
+    }
+    pub(crate) fn witness_for(
+        &self,
+        request: &UploadIntent<()>,
+        authority: Option<&Authority>,
+    ) -> Result<Option<Witness>> {
+        require(request.manifest.get("resource").is_some() == authority.is_some())?;
+        let observed = self.observer()?;
+        if observed.is_none() && authority.is_none() {
+            return Ok(None);
+        }
+        Ok(Some(Witness {
+            observed,
+            authority: authority.cloned(),
+            operation: request.operation_id.clone(),
+            digest: request.digest.clone(),
+        }))
+    }
+    fn observer(&self) -> Result<Option<(Connection, (u64, u64), Proof)>> {
         let (Some(w), Some(file)) = (&self.memo, self.file_identity) else {
             return Ok(None);
         };
@@ -482,13 +547,7 @@ impl Store {
             return Ok(None);
         }
         require(crate::store::memo::file_identity(path) == Some(file))?;
-        Ok(Some(Witness {
-            observer,
-            file,
-            proof,
-            operation: request.operation_id.clone(),
-            digest: request.digest.clone(),
-        }))
+        Ok(Some((observer, file, proof)))
     }
 
     pub(crate) fn settle_history(
