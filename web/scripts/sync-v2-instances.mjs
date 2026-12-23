@@ -77,6 +77,11 @@ async function proxy() {
       state.requests.push({ method: request.method, path: request.url, status: upstream.status,
         elapsedMs: Math.round(completed-started), completed, requestBytes: body.length, responseBytes: bytes.length });
       if (state.dropBlob && request.url.endsWith("/blob") && upstream.ok) { state.dropBlob = false; return request.socket.destroy(); }
+      if (state.trialCommit && /\/mutations\/\d+\/commit$/.test(request.url) && upstream.ok) {
+        const compare = state.trialCommit;
+        state.trialCommit = null;
+        compare(bytes);
+      }
       if (state.dropCommit && /\/mutations\/\d+\/commit$/.test(request.url) && upstream.ok) { state.dropCommit = false; state.dropped++; return request.socket.destroy(); }
       const out = Object.fromEntries(upstream.headers); delete out["transfer-encoding"]; delete out["content-encoding"]; out["content-length"] = bytes.length;
       response.writeHead(upstream.status, out); response.end(bytes);
@@ -114,6 +119,7 @@ async function proxy() {
     get switches() { return state.switches; },
     set deferKey(v) { state.deferKey=v; },
     set dropDownload(v) { state.dropDownload = v; },
+    set trialCommit(compare) { state.trialCommit = compare; },
     set dropBlob(v) { state.dropBlob = v; },
     get legacy() { return state.legacy; }, set legacy(v) { state.legacy = v; },
     get noV2() { return state.noV2; }, set noV2(v) { state.noV2 = v; },

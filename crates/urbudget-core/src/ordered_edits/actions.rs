@@ -421,7 +421,7 @@ impl Action {
     // Exact whitelist. Even an additional guard, secondary command or
     // empty legacy lifetime field changes what the interpreter may read.
     #[cfg(feature = "test-support")]
-    pub(super) fn plain_memo<'a>(&'a self, writers: &Writers) -> Option<&'a str> {
+    pub(crate) fn plain_memo<'a>(&'a self, writers: &Writers) -> Option<&'a str> {
         let rows = self.first.rows()?;
         let (id, fields) = rows.transactions.first_key_value()?;
         let Write::Set(Value::String(_)) = fields.get("memo")? else { return None };

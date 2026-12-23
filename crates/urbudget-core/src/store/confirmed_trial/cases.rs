@@ -454,6 +454,9 @@ fn disposable_service_copy() -> Check<()> {
     let path = PathBuf::from(std::env::var("SYNC_QA_TRIAL_TARGET")?).canonicalize()?;
     let relative = path.strip_prefix(root)?;
     ensure(relative.iter().nth(1) == Some(std::ffi::OsStr::new("trial-sender")))?;
+    if std::env::var("SYNC_QA_TRIAL_MODE")? == "delivery" {
+        return delivery::compare_service(&path, &marker);
+    }
     ensure(snapshot(&path)?.0.base.name == format!("Trial {marker}"))?;
     let op = std::env::var("SYNC_QA_TRIAL_MODE")?;
     ensure(op == "up" || op == "down")?;
@@ -958,3 +961,4 @@ fn merge_backup_never_reuses_another_format_with_the_same_rows() -> Check<()> {
     assert_eq!(snapshot(Path::new(&last))?, (b, None));
     Ok(())
 }
+mod delivery;

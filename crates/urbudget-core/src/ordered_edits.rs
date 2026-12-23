@@ -329,7 +329,13 @@ pub(crate) fn without_tail(c: &Connection, id: i64, inverse: &Patch) -> Result<O
     Ok((tail.action.schema() <= Some(before.schema_version)).then_some(before))
 }
 
-pub(crate) fn commit(c: &Connection, revision: i64, mut edit: Entry, saved: &Budget) -> Result<()> {
+pub(crate) fn commit(
+    c: &rusqlite::Transaction<'_>,
+    revision: i64,
+    mut edit: Entry,
+    saved: &Budget,
+    #[cfg(test)] confirmed: Option<&Writers>,
+) -> Result<()> {
     if let Some(HistoryWrite::Withdraw(id)) = &edit.history {
         // A request may have been sealed since the editor prepared this Undo.
         let body: Vec<u8> = c
@@ -390,6 +396,11 @@ pub(crate) fn commit(c: &Connection, revision: i64, mut edit: Entry, saved: &Bud
                     |r| r.get(0),
                 )
                 .map_err(error)?;
+            #[cfg(test)]
+            if let Some(owners) = confirmed.filter(|_| !pending) {
+                edit.action.bind_lifetimes(owners);
+                return append(c, revision, edit);
+            }
             let visible = if pending {
                 visible_writers(c, read(c)?)?
             } else {
@@ -591,7 +602,7 @@ fn visible_writers(c: &Connection, pending: Vec<Action>) -> Result<Writers> {
     Ok(writers)
 }
 
-fn settle_if_empty(c: &Connection, revision: i64, saved: &Budget) -> Result<()> {
+fn settle_if_empty(c: &rusqlite::Transaction<'_>, revision: i64, saved: &Budget) -> Result<()> {
     let empty: bool = c
         .query_row("SELECT NOT EXISTS(SELECT 1 FROM sync_authored)", [], |r| {
             r.get(0)
@@ -608,6 +619,15 @@ fn settle_if_empty(c: &Connection, revision: i64, saved: &Budget) -> Result<()> 
                 && crate::sync_storage::confirmed::gap(c)?.is_none()
             {
                 binding.acknowledged_local_revision = revision;
+                #[cfg(test)]
+                if crate::sync_storage::confirmed::active(c)? {
+                    use crate::sync_storage::confirmed;
+                    let (_, proof) = confirmed::read(c)?;
+                    confirmed::writer::replace(c, &proof, &binding, None, &|_| {})?;
+                } else {
+                    crate::sync_storage::write_binding(c, &binding)?;
+                }
+                #[cfg(not(test))]
                 crate::sync_storage::write_binding(c, &binding)?;
                 c.execute("UPDATE sync_local_state SET dirty=0 WHERE id=1", [])
                     .map_err(error)?;
@@ -844,7 +864,7 @@ fn read_entry(data: &[u8]) -> Result<Entry> {
 fn read(c: &Connection) -> Result<Vec<Action>> {
     through(c, i64::MAX)
 }
-fn through(c: &Connection, revision: i64) -> Result<Vec<Action>> {
+pub(crate) fn through(c: &Connection, revision: i64) -> Result<Vec<Action>> {
     let mut q = c
         .prepare("SELECT body FROM sync_authored WHERE revision<=?1 ORDER BY revision")
         .map_err(error)?;
@@ -876,6 +896,10 @@ struct FrozenResult {
 }
 
 impl FrozenExecution {
+    pub(crate) fn matches_ids(&self, ids: &[Value]) -> bool {
+        self.results.len() == ids.len() && self.results.iter().zip(ids).all(|(r, id)| id == &r.id)
+    }
+
     pub(crate) fn needs_before(&self) -> bool {
         self.results.iter().any(|result| {
             result.trace["operations"].as_array()
@@ -980,6 +1004,8 @@ impl<'a> Publication<'a> {
             },
         }
     }
+    #[cfg(test)]
+    pub(crate) fn is_private(&self) -> bool { self.shared.is_none() }
     pub fn budget(&self) -> &Budget { &self.candidate }
     pub fn writers(&self) -> &Writers { &self.evidence.frozen.writers }
     pub fn page(&self) -> Option<&Value> { self.page.as_ref() }
@@ -1077,64 +1103,87 @@ pub(crate) fn acknowledged(
                 None => capture_execution(binding.clone(), &queue, &intent.candidate)?,
             }
         };
-        if frozen.results.len() != queue.len() {
-            return Err("Missing frozen edit".into());
-        }
+        record_outcomes(c, &queue, &frozen, intent.local_revision, &intent.expected_version,
+            version, Some((&intent.candidate, binding)))?;
         writers = frozen.writers;
-        // The journal, proof, local outcome and cursor commit in one SQLite transaction.
-        // Do not log financial values. Only an inapplicable action keeps its recoverable input.
-        let mut rows = c
-            .prepare("SELECT revision FROM sync_authored WHERE revision<=?1 ORDER BY revision")
-            .map_err(error)?;
-        let revisions = rows
-            .query_map([intent.local_revision], |r| r.get::<_, i64>(0))
-            .map_err(error)?;
-        let mut lost = Vec::new();
-        for (ordinal, (action, revision)) in queue.iter().zip(revisions).enumerate() {
-            let details = &frozen.results[ordinal];
-            let revision = revision.map_err(error)?;
-            if details.id != action.action_id {
-                return Err("Frozen evidence does not match receipt".into());
-            }
-            remember(c, revision, &details.reversal)?;
-            if action.reverse_of.is_some() && details.count > 0 {
-                c.execute(
-                    "INSERT OR REPLACE INTO sync_local_lineage(edit_id,predecessors) VALUES(?1,?2)",
-                    params![
-                        action.action_id,
-                        serde_json::to_vec(&details.restored).map_err(error)?
-                    ],
-                )
-                .map_err(error)?;
-                c.execute("DELETE FROM sync_local_lineage WHERE rowid <= (SELECT rowid FROM sync_local_lineage ORDER BY rowid DESC LIMIT 1 OFFSET 100)",[]).map_err(error)?;
-            }
-            // A long offline queue can split a pending reversal from its
-            // original. Only the unfrozen suffix may acquire new evidence.
-            pin_suffix(c, intent.local_revision, &details.id, &details.reversal)?;
-            let reason = details.reason.as_deref();
-            let recovery = reason
-                .map(|_| serde_json::to_vec(action))
-                .transpose()
-                .map_err(error)?;
-            let outcome = if crate::sync_storage::decimal(version)?
-                != crate::sync_storage::decimal(&intent.expected_version)? + 1
-            {
-                "awaiting gap"
-            } else {
-                // The account has this save now, so what became of it is final.
-                lost.extend(action.lost_note(&details.trace, [&intent.candidate, &binding.base]));
-                reason.unwrap_or("applied")
-            };
-            c.execute("INSERT OR REPLACE INTO sync_edit_log (edit_id, revision, version, ordinal, outcome, path_count, recovery, trace)
-                VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
-                params![action.action_id,revision,version,ordinal as i64,outcome,details.count as i64,recovery,serde_json::to_vec(&details.trace).map_err(error)?]).map_err(error)?;
-        }
-        c.execute("DELETE FROM sync_edit_log WHERE recovery IS NULL AND rowid NOT IN (SELECT rowid FROM sync_edit_log ORDER BY rowid DESC LIMIT 256)",[]).map_err(error)?;
-        // Only this device ran these saves from its own journal, and a receipt settles once: the
-        // person who made the change is told, one time.
-        crate::sync_storage::write_notices(c, binding, &lost)?;
     }
     Ok(writers)
+}
+
+// Receipt application shares the same history and Undo machinery. A
+// projection can omit the ledgers only when no notice needs a before-image.
+pub(crate) fn record_outcomes(
+    c: &Connection,
+    queue: &[Action],
+    frozen: &FrozenExecution,
+    cut: i64,
+    expected: &str,
+    version: &str,
+    budgets: Option<(&Budget, &crate::sync_storage::Binding)>,
+) -> Result<()> {
+    if budgets.is_none() && frozen.needs_before() {
+        return Err("Missing frozen notice context.".into());
+    }
+    if frozen.results.len() != queue.len() {
+        return Err("Missing frozen edit".into());
+    }
+    // The journal, proof, local outcome and cursor commit in one SQLite transaction.
+    // Do not log financial values. Only an inapplicable action keeps its recoverable input.
+    let mut rows = c
+        .prepare("SELECT revision FROM sync_authored WHERE revision<=?1 ORDER BY revision")
+        .map_err(error)?;
+    let revisions = rows
+        .query_map([cut], |r| r.get::<_, i64>(0))
+        .map_err(error)?;
+    let mut lost = Vec::new();
+    for (ordinal, (action, revision)) in queue.iter().zip(revisions).enumerate() {
+        let details = &frozen.results[ordinal];
+        let revision = revision.map_err(error)?;
+        if details.id != action.action_id {
+            return Err("Frozen evidence does not match receipt".into());
+        }
+        remember(c, revision, &details.reversal)?;
+        if action.reverse_of.is_some() && details.count > 0 {
+            c.execute(
+                "INSERT OR REPLACE INTO sync_local_lineage(edit_id,predecessors) VALUES(?1,?2)",
+                params![
+                    action.action_id,
+                    serde_json::to_vec(&details.restored).map_err(error)?
+                ],
+            )
+            .map_err(error)?;
+            c.execute("DELETE FROM sync_local_lineage WHERE rowid <= (SELECT rowid FROM sync_local_lineage ORDER BY rowid DESC LIMIT 1 OFFSET 100)",[]).map_err(error)?;
+        }
+        // A long offline queue can split a pending reversal from its
+        // original. Only the unfrozen suffix may acquire new evidence.
+        pin_suffix(c, cut, &details.id, &details.reversal)?;
+        let reason = details.reason.as_deref();
+        let recovery = reason
+            .map(|_| serde_json::to_vec(action))
+            .transpose()
+            .map_err(error)?;
+        let outcome = if crate::sync_storage::decimal(version)?
+            != crate::sync_storage::decimal(expected)? + 1
+        {
+            "awaiting gap"
+        } else {
+            // The account has this save now, so what became of it is final.
+            if let Some((candidate, binding)) = budgets {
+                lost.extend(action.lost_note(&details.trace, [candidate, &binding.base]));
+            }
+            reason.unwrap_or("applied")
+        };
+        c.execute("INSERT OR REPLACE INTO sync_edit_log (edit_id, revision, version, ordinal, outcome, path_count, recovery, trace)
+            VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+            params![action.action_id,revision,version,ordinal as i64,outcome,details.count as i64,recovery,serde_json::to_vec(&details.trace).map_err(error)?]).map_err(error)?;
+    }
+    c.execute("DELETE FROM sync_edit_log WHERE recovery IS NULL AND rowid NOT IN (SELECT rowid FROM sync_edit_log ORDER BY rowid DESC LIMIT 256)",[]).map_err(error)?;
+    // Only this device ran these saves from its own journal, and a receipt settles once: the
+    // person who made the change is told, one time.
+    if let Some((_, binding)) = budgets {
+        crate::sync_storage::write_notices(c, binding, &lost)?;
+    }
+    Ok(())
 }
 
 impl Store {

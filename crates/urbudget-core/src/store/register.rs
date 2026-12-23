@@ -25,12 +25,12 @@ impl Base {
 // Sorted offsets borrow the existing verified ledger. They store neither
 // IDs nor a second copy of the transactions. Selection produces the same
 // input order as scanning the ledger, even after insertions.
-struct Window {
-    proof: confirmed::Proof,
+pub(super) struct Window {
+    pub(super) proof: confirmed::Proof,
     offsets: Vec<usize>,
 }
 impl Window {
-    fn new(proof: confirmed::Proof, b: &Budget) -> Self {
+    pub(super) fn new(proof: confirmed::Proof, b: &Budget) -> Self {
         let mut offsets = Vec::with_capacity(b.transactions.len() + confirmed::MAX_STEPS);
         offsets.extend(0..b.transactions.len());
         offsets.sort_unstable_by(|a, bpos| b.transactions[*a].id.cmp(&b.transactions[*bpos].id));
@@ -39,6 +39,10 @@ impl Window {
     fn find(&self, b: &Budget, id: &str) -> std::result::Result<usize, usize> {
         self.offsets
             .binary_search_by(|&i| b.transactions[i].id.as_str().cmp(id))
+    }
+    #[cfg(test)]
+    pub(super) fn index(&self, b: &Budget, id: &str) -> Option<usize> {
+        self.find(b, id).ok().map(|i| self.offsets[i])
     }
     fn select(&self, b: &Budget, plan: &RegisterPage) -> Vec<usize> {
         let mut positions: Vec<_> = plan

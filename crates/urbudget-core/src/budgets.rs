@@ -3362,6 +3362,36 @@ impl Budgets {
     pub fn pending_delivery(&self, account: &str) -> Result<Option<DeliverySlot>> {
         crate::sync_storage::frozen::slot(&self.connection, account)
     }
+    #[cfg(test)]
+    pub(crate) fn reserve_history(
+        &mut self,
+        local: &str,
+        request: &crate::sync_storage::UploadIntent<()>,
+        witness: Option<crate::sync_storage::journal::history::delivery::Witness>,
+    ) -> Result<DeliverySlot> {
+        self.prepare_checked(
+            &request.identity.account_id,
+            &request.operation_id,
+            Some(local),
+            &request.manifest,
+            &request.payload,
+            &request.metadata,
+            &request.digest,
+            witness,
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn delivery_done(
+        &self,
+        account: &str,
+        sequence: &str,
+        digest: &str,
+    ) -> Result<bool> {
+        self.connection.query_row("SELECT EXISTS(SELECT 1 FROM delivery_completed WHERE account_id=?1 AND sequence=?2 AND digest=?3)",
+            params![account,sequence,digest],|r|r.get(0)).map_err(error)
+    }
+
     pub fn prepare_delivery(
         &mut self,
         account: &str,
@@ -3371,6 +3401,30 @@ impl Budgets {
         payload: &[u8],
         metadata: &str,
         digest: &str,
+    ) -> Result<DeliverySlot> {
+        self.prepare_checked(
+            account,
+            op,
+            local,
+            manifest,
+            payload,
+            metadata,
+            digest,
+            #[cfg(test)]
+            None,
+        )
+    }
+
+    fn prepare_checked(
+        &mut self,
+        account: &str,
+        op: &str,
+        local: Option<&str>,
+        manifest: &Value,
+        payload: &[u8],
+        metadata: &str,
+        digest: &str,
+        #[cfg(test)] witness: Option<crate::sync_storage::journal::history::delivery::Witness>,
     ) -> Result<DeliverySlot> {
         self.ensure_account(account)?;
         let tx = self
@@ -3397,10 +3451,20 @@ impl Budgets {
                 })
                 .map_err(error)?;
             let path = folder_path(&self.data_dir, &folder)?.join("budget.sqlite3");
-            let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-                .map_err(error)?;
-            let intent = crate::sync_storage::journal::request(&db, Some(op))?
-                .ok_or("Persist the budget upload intent before allocating account delivery.")?;
+            let verified = || -> Result<_> {
+                let db = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+                    .map_err(error)?;
+                crate::sync_storage::journal::request(&db, Some(op))?.ok_or_else(|| {
+                    "Persist the budget upload intent before allocating account delivery.".into()
+                })
+            };
+            #[cfg(test)]
+            let intent = match witness {
+                Some(proof) => proof.verify(&path, op, digest)?,
+                None => verified()?,
+            };
+            #[cfg(not(test))]
+            let intent = verified()?;
             if intent.identity.account_id != account
                 || intent.manifest != *manifest
                 || intent.payload != payload
@@ -3444,6 +3508,8 @@ impl Budgets {
             receipt: None,
         };
         crate::sync_storage::frozen::prepare(&tx, account, &slot)?;
+        #[cfg(test)]
+        crate::sync_storage::journal::history::delivery::interrupt("reserve");
         tx.commit().map_err(error)?;
         Ok(slot)
     }
@@ -3469,6 +3535,8 @@ impl Budgets {
         slot.state = "received".into();
         slot.receipt = Some(receipt.clone());
         crate::sync_storage::frozen::receive(&tx, account, &slot)?;
+        #[cfg(test)]
+        crate::sync_storage::journal::history::delivery::interrupt("receipt");
         tx.commit().map_err(error)
     }
     /// Gives this library a new installation identity, for when the server has answered that
@@ -3597,6 +3665,8 @@ impl Budgets {
         tx.execute("DELETE FROM delivery_slot WHERE account_id=?1", [account])
             .map_err(error)?;
         bump(&tx)?;
+        #[cfg(test)]
+        crate::sync_storage::journal::history::delivery::interrupt("completed");
         tx.commit().map_err(error)
     }
     /// An intentionally removed download has no financial binding to install.

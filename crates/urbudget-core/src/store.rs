@@ -295,7 +295,14 @@ impl Cache {
     }
 }
 
+#[cfg(test)]
+pub(crate) mod memo;
+
 pub struct Store {
+    #[cfg(test)]
+    pub(crate) memo: Option<Box<memo::Window>>,
+    #[cfg(test)]
+    pub(crate) file_identity: Option<(u64, u64)>,
     pub(crate) connection: Connection,
     path: PathBuf,
     /// Budget id, part of every save token so a window can never commit into another budget.
@@ -780,6 +787,8 @@ pub(crate) fn wake_sync(path: &Path, saved: bool) {
 
 /// The file a write goes to.
 struct Target<'a> {
+    #[cfg(test)]
+    memo: &'a mut Option<Box<memo::Window>>,
     connection: &'a mut Connection,
     path: &'a Path,
     id: &'a str,
@@ -794,7 +803,7 @@ struct Target<'a> {
 /// with nothing in it and no record writes nothing. The status is read inside the lock: read after
 /// the commit, it could acknowledge a competing writer's version.
 fn write_locked(
-    Target { connection, path, id, hold, request }: Target<'_>,
+    Target { connection, path, id, hold, request, #[cfg(test)] memo }: Target<'_>,
     expected: &str,
     cached: Option<&str>,
     conflict: impl Fn() -> String,
@@ -823,6 +832,12 @@ fn write_locked(
     // Only the writer can supply an edit. Enrollment can race preparation
     // through another connection, so recheck it under the revision lock.
     let local = matches!(record, Record::Local(_));
+    #[cfg(test)]
+    let mut warm = match (&record, &rows) {
+        (Record::Local(Some(_)), Rows::Changes { before, .. }) if schema.is_none() =>
+            memo::Window::take(memo, &tx, before, current.revision)?,
+        _ => None,
+    };
     if let Record::Local(edit) = &record {
         if crate::ordered_edits::enrolled(&tx)? != edit.is_some() {
             return Err("CONFLICT: Sync enrollment changed while preparing this edit.".into());
@@ -833,7 +848,11 @@ fn write_locked(
                 Rows::Changes { before, .. } => *before,
                 Rows::Whole(_) => { loaded = read_rows(&tx, file_schema)?; &loaded }
             };
-            crate::sync_storage::confirmed::before_local_edit(&tx)?;
+            #[cfg(test)]
+            let verified = warm.is_some();
+            #[cfg(not(test))]
+            let verified = false;
+            if !verified { crate::sync_storage::confirmed::before_local_edit(&tx)?; }
             crate::ordered_edits::bootstrap(&tx, current.revision, prior)?;
         }
     }
@@ -866,7 +885,12 @@ fn write_locked(
                 Rows::Changes { after, .. } => after,
                 Rows::Whole(budget) => budget,
             };
-            crate::ordered_edits::commit(&tx, status.revision, *edit, saved)?;
+            crate::ordered_edits::commit(&tx, status.revision, *edit, saved,
+                #[cfg(test)] warm.as_ref().map(|w| &w.writers))?;
+            #[cfg(test)]
+            if let (Some(w), Rows::Changes { before, patch, .. }) = (&mut warm, &rows) {
+                if !w.capture(&tx, before, patch, status.revision)? { warm = None; }
+            }
         },
         Record::Base { revision, base } => {
             if matches!(rows, Rows::Changes {after, ..} if after == base) {
@@ -908,6 +932,8 @@ fn write_locked(
         }
     }
     tx.commit().map_err(error)?;
+    #[cfg(test)]
+    { *memo = warm; }
     if local { wake_sync(path, true); }
     Ok(status)
 }
@@ -960,6 +986,18 @@ fn write_binding(
     intent: Option<&crate::sync_storage::UploadIntent>,
     dirty: bool,
 ) -> Result<()> {
+    #[cfg(test)]
+    if crate::sync_storage::confirmed::active(tx)? {
+        use crate::sync_storage::confirmed;
+        if intent.is_some() { return Err(crate::format::update_required()); }
+        let (_, proof) = confirmed::read(tx)?;
+        let mut next = binding.clone();
+        next.acknowledged_local_revision = if dirty { proof.head.revision } else { status.revision };
+        confirmed::writer::replace(tx, &proof, &next, None, &|_| {})?;
+        tx.execute("UPDATE sync_local_state SET dirty=?1,blocked=0 WHERE id=1", [dirty])
+            .map_err(error)?;
+        return Ok(());
+    }
     let revision = if dirty { -1 } else { status.revision };
     crate::sync_storage::write_binding_at(tx, binding, revision)?;
     if let Some(intent) = intent {
@@ -1110,6 +1148,10 @@ impl Store {
             approval: None,
             review_day: None,
             update_hold: None,
+            #[cfg(test)]
+            memo: None,
+            #[cfg(test)]
+            file_identity: memo::file_identity(path),
         }
     }
 
@@ -1213,7 +1255,7 @@ impl Store {
         Ok(())
     }
 
-    fn status_from(connection: &Connection, path: &Path, id: &str) -> Result<Status> {
+    pub(crate) fn status_from(connection: &Connection, path: &Path, id: &str) -> Result<Status> {
         let (revision, saved_at): (i64, String) = connection
             .query_row(
                 "SELECT revision,saved_at FROM metadata WHERE id=1",
@@ -1732,6 +1774,8 @@ impl Store {
                 id,
                 request: self.request.as_ref(),
                 hold: update_hold,
+                #[cfg(test)]
+                memo: &mut self.memo,
             },
             expected_token,
             Some(&cache.token),
@@ -2331,6 +2375,8 @@ impl Store {
                 id,
                 request: self.request.as_ref(),
                 hold: update_hold,
+                #[cfg(test)]
+                memo: &mut self.memo,
             },
             expected_token,
             None,
@@ -2535,7 +2581,11 @@ impl Store {
         let eligible = matches!(&record, Record::V2 { actions: true, adopting: false, dirty: false, .. })
             && cache.schema == schema;
         let status = write_locked(
-            Target { connection, path, id, request:None, hold: update_hold },
+            Target {
+                connection, path, id, request: None, hold: update_hold,
+                #[cfg(test)]
+                memo: &mut self.memo,
+            },
             expected_token,
             Some(&cache.token),
             || t!("CONFLICT: The database changed while syncing. Sync tries again shortly."),

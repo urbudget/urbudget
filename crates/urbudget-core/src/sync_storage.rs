@@ -1280,7 +1280,8 @@ pub(crate) fn checkpoint_writers(connection: &Connection) -> Result<Writers> {
 }
 fn writers_in_snapshot(connection:&Connection)->Result<Writers> {
     if confirmed::active(connection)? || suffix::tip(connection)?.is_some() {
-        return Ok(read_binding(connection)?.ok_or("Missing sync checkpoint.")?.writers.confirmed);
+        let writers = read_binding(connection)?.ok_or("Missing sync checkpoint.")?.writers;
+        return Ok(writers.gap.unwrap_or(writers.confirmed));
     }
     let raw: Option<String> = connection.query_row(
         "SELECT coalesce(json_extract(data,'$.writers.gap'), json_extract(data,'$.writers.confirmed'), '{}')
@@ -1576,6 +1577,7 @@ fn checkpoint_header(db: &Connection) -> Result<Option<(RemoteIdentity, String, 
 // and gaps left by an accepted receipt, even after a process restart.
 pub(crate) fn has_local_work(db: &Connection) -> Result<bool> {
     confirmed::snapshot(db, |c| {
+        journal::history::check_pair(c)?;
         c.query_row("SELECT dirty OR EXISTS(SELECT 1 FROM sync_upload_v2 WHERE state='prepared')
             OR ?1 OR EXISTS(SELECT 1 FROM sync_authored)
          FROM sync_local_state WHERE id=1", [confirmed::has_gap(c)?], |r|r.get(0)).map_err(|e|e.to_string())
@@ -1598,6 +1600,7 @@ pub(crate) fn pending_work(db: &Connection, head: Option<&crate::budgets::Catalo
 /// Never send a checkpoint, writer identities or row contents to the script.
 pub fn confirmed_counters(path: &std::path::Path) -> Result<Value> {
     Store::inspect_file(path, |db| {
+        journal::request(db, None)?;
         let (_, proof) = confirmed::read(db)?;
         Ok(serde_json::json!({
             "appliedThrough": proof.head.version,
@@ -1610,7 +1613,11 @@ pub fn confirmed_counters(path: &std::path::Path) -> Result<Value> {
 impl Store {
     pub fn sync_probe(path: &std::path::Path) -> Result<SyncProbe> {
         Self::inspect_file(path, |tx| {
-            if !confirmed::active(tx)? { crate::store::check_versions(tx)?; }
+            if confirmed::active(tx)? {
+                journal::request(tx, None)?;
+            } else {
+                crate::store::check_versions(tx)?;
+            }
             let (prepared, changed, revision): (bool, bool, i64) = tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM sync_upload_v2 WHERE state='prepared'),
                         dirty OR blocked OR retired OR ?1
@@ -1920,6 +1927,10 @@ impl Store {
         upload: UploadIntent<Publication<'_>>,
         expected_token: &str,
     ) -> Result<UploadIntent> {
+        #[cfg(test)]
+        if confirmed::active(&self.connection)? {
+            return journal::history::delivery::freeze_full(self, upload, expected_token);
+        }
         let UploadIntent {
             operation_id, identity, expected_version, local_revision, candidate,
             manifest, payload, metadata, digest,
@@ -2026,6 +2037,24 @@ impl Store {
         accepted_version: Option<&str>,
         receipt: &Value,
     ) -> Result<()> {
+        self.apply_receipt(
+            operation_id,
+            digest,
+            accepted_version,
+            receipt,
+            #[cfg(test)]
+            None,
+        )
+    }
+
+    fn apply_receipt(
+        &mut self,
+        operation_id: &str,
+        digest: &str,
+        accepted_version: Option<&str>,
+        receipt: &Value,
+        #[cfg(test)] slot: Option<&crate::budgets::DeliverySlot>,
+    ) -> Result<()> {
         #[cfg(feature = "test-support")]
         let _profile = crate::test_support::sync_metrics::span("acknowledge");
         let tx = self
@@ -2044,6 +2073,22 @@ impl Store {
         let intent = intent?;
         if intent.operation_id != operation_id || intent.digest != digest {
             return Err("The receipt does not match the immutable request.".into());
+        }
+        if confirmed::active(&tx)? || matches!(intent.candidate, journal::Candidate::History(_)) {
+            #[cfg(test)]
+            if confirmed::writer::authorized(&tx)? {
+                return journal::history::delivery::confirm(
+                    tx,
+                    &mut self.memo,
+                    slot.ok_or("Missing durable library outcome.")?,
+                    intent,
+                    &state,
+                    previous.as_deref(),
+                    accepted_version,
+                    receipt,
+                );
+            }
+            return Err(crate::format::update_required());
         }
         let raw_receipt = serde_json::to_string(receipt).map_err(|e| e.to_string())?;
         let transition = intent.resolution(&state, previous.as_deref(), accepted_version, receipt)?;
@@ -2127,6 +2172,9 @@ impl Store {
 
     /// Only after the library's delivery slot completion is durable.
     pub fn forget_completed_upload(&self, operation_id: &str) -> Result<()> {
+        if confirmed::active(&self.connection)? {
+            return Err(crate::format::update_required());
+        }
         self.connection
             .execute(
                 "DELETE FROM sync_upload_v2 WHERE operation_id=?1 AND state='terminal'",

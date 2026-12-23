@@ -2,7 +2,7 @@
 
 **Implementation plan · 23 December 2026** · [6.7A and 6.7B local results](stage-6.7ab.md) · [Code review and measurements](stage-6.7-review.md) · [Stage 6.6 baseline](stage-6.6.md) · [Protocol rules](architecture.md)
 
-**Decision.** Start with 6.7A and 6.7B. Keep the current file format and delivery protocol through both. Decide whether to proceed with durable changes after measuring their remaining benefit. The first eligible edit is a single memo on an existing private transaction in an open budget. Shared editing is the final extension. Stages A and B are complete locally. The limited publisher remains test-only. The [pre-6.7C qualification](stage-6.7-qualification.md) showed why conversion must wait for a warm, verified reader and a way to invalidate old connections. [Stage C](stage-6.7c.md) adds the reader and tests both history directions locally. Its writer and converter remain confined to core tests. App conversion stays disabled. Stage D and later remain proposals.
+**Decision.** Start with 6.7A and 6.7B. Keep the current file format and delivery protocol through both. Decide whether to proceed with durable changes after measuring their remaining benefit. The first eligible edit is a single memo on an existing private transaction in an open budget. Shared editing is the final extension. Stages A and B are complete locally. The limited publisher remains test-only. The [pre-6.7C qualification](stage-6.7-qualification.md) showed why conversion must wait for a warm, verified reader and a way to invalidate old connections. [Stage C](stage-6.7c.md) adds the reader and tests both history directions locally. Its writer and converter remain confined to core tests. App conversion stays disabled. [Stage D](stage-6.7d.md) connects delivery in disposable tests. Stage E remains a proposal.
 
 Success means a repeated small edit can go from a verified parent through a confirmed receipt with memory and database writes bounded by the touched records and evidence. Cold reads, periodic checkpoints, recovery and complex edits may still use the whole ledger. Measure CPU separately. A scan of existing rows can allocate little and still take linear time.
 
@@ -90,6 +90,8 @@ If the gate passes, keep **one** authoritative checkpoint and one bounded histor
 
 
 ### 6.7D · Connect freeze, retry, receipt and compaction
+
+See the [local implementation and qualification report](stage-6.7d.md). File conversion stays disabled.
 
 Introduce local journal version 2 only for the converted format. Keep the version 1 reader, parent hashing rules and offline expansion byte-compatible. Reuse the existing prepared slot and execution table. The new marker must fail closed on unknown versions.
 

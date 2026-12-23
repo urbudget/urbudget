@@ -75,7 +75,7 @@ pub(crate) struct Head {
     format: u32,
     pub(crate) previous_storage: u32,
     pub(crate) generation: String,
-    identity: RemoteIdentity,
+    pub(crate) identity: RemoteIdentity,
     checkpoint: String,
     pub(crate) steps: usize,
     pub(crate) bytes: usize,
@@ -169,7 +169,7 @@ fn step_hash(generation: &str, parent: &str, seq: usize, body: &[u8]) -> Result<
     Ok(format!("{:x}", hash.finalize()))
 }
 
-fn head(c: &Connection) -> Result<Head> {
+pub(crate) fn head(c: &Connection) -> Result<Head> {
     let raw: String = c
         .query_row(
             "SELECT data FROM sync_confirmed_head WHERE id=1 AND octet_length(data)<=65536",
@@ -204,7 +204,7 @@ pub(crate) struct Proof {
     writes: u64,
 }
 impl Proof {
-    fn capture(c: &Connection, head: Head) -> Result<Self> {
+    pub(crate) fn capture(c: &Connection, head: Head) -> Result<Self> {
         Ok(Self {
             head,
             data: c

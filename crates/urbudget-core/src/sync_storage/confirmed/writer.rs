@@ -13,17 +13,24 @@ pub(crate) fn authorized(c: &Connection) -> Result<bool> {
     .map_err(err)
 }
 fn writable(c: &Connection) -> Result<()> {
+    writable_for(c, None)
+}
+
+// Only the transaction applying a verified outcome can move its own
+// parent. Every other preparation, terminal or orphan still fences writes.
+fn writable_for(c: &Connection, operation: Option<&str>) -> Result<()> {
     ensure(!c.is_autocommit() && authorized(c)?)?;
-    // The v1 journal pins its parent. Stage D will have a separate, explicit
-    // transition for a specific verified delivery. Never erase a pin here.
-    ensure(
-        !c.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sync_upload_v2) OR EXISTS(SELECT 1 FROM sync_execution)",
-            [],
-            |r| r.get::<_, bool>(0),
+    let pinned: bool = c
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sync_execution)
+         OR EXISTS(SELECT 1 FROM sync_upload_v2 WHERE operation_id IS NOT ?1
+                   OR state!='terminal' OR receipt IS NULL)
+         OR (?1 IS NOT NULL AND NOT EXISTS(SELECT 1 FROM sync_upload_v2 WHERE operation_id=?1))",
+            [operation],
+            |r| r.get(0),
         )
-        .map_err(err)?,
-    )
+        .map_err(err)?;
+    ensure(!pinned)
 }
 
 fn save_head(db: &Connection, h: &Head) -> Result<()> {
@@ -122,6 +129,7 @@ pub(crate) struct Plan {
     step: Step,
     body: Vec<u8>,
     pages: usize,
+    operation: Option<String>,
 }
 
 pub(crate) fn prepare(
@@ -133,7 +141,21 @@ pub(crate) fn prepare(
     patch: &Patch,
     writers: &WriterChanges,
 ) -> Result<Plan> {
-    writable(tx)?;
+    prepare_for(tx, proof, source, version, revision, patch, writers, None)
+}
+
+pub(crate) fn prepare_for(
+    tx: &Transaction<'_>,
+    proof: &Proof,
+    source: Source,
+    version: &str,
+    revision: i64,
+    patch: &Patch,
+    writers: &WriterChanges,
+    operation: Option<&str>,
+) -> Result<Plan> {
+    writable_for(tx, operation)?;
+    ensure(operation.is_none() || source == Source::Local)?;
     ensure(proof.current(tx)? && gap(tx)?.is_none())?;
     let h = &proof.head;
     let mut patch = patch.clone();
@@ -157,6 +179,7 @@ pub(crate) fn prepare(
     let pages = step.validate(&h.version, h.revision)?;
     let body = serde_json::to_vec(&step).map_err(err)?;
     Ok(Plan {
+        operation: operation.map(str::to_owned),
         head: h.clone(),
         step,
         body,
@@ -174,6 +197,12 @@ fn mark_received(tx: &Transaction<'_>, revision: i64) -> Result<()> {
 }
 
 impl Plan {
+    pub(crate) fn fits(&self) -> bool {
+        self.head.pages + self.pages <= MAX_STEPS
+            && self.head.steps < MAX_STEPS
+            && self.body.len() <= MAX_BYTES - self.head.bytes
+    }
+
     // Used by the byte-limit and disk-full fixtures. Whitespace is part of
     // the exact stored bytes and the checksum, never the decoded change.
     pub(crate) fn pad(&mut self, len: usize) {
@@ -182,8 +211,10 @@ impl Plan {
     }
 
     pub(crate) fn commit(self, tx: &Transaction<'_>, cut: &impl Fn(&str)) -> Result<Proof> {
-        writable(tx)?;
+        writable_for(tx, self.operation.as_deref())?;
+        let fits = self.fits();
         let Self {
+            operation,
             head: mut h,
             step,
             body,
@@ -197,11 +228,11 @@ impl Plan {
             Source::Receive => saved == step.revision,
             Source::Local => saved >= step.revision,
         })?;
-        if h.pages + pages > MAX_STEPS || h.steps == MAX_STEPS || body.len() > MAX_BYTES - h.bytes {
+        if !fits {
             let (mut b, p) = read(tx)?;
             let source = step.source;
             step.apply(&mut b)?;
-            return replace_from(tx, &p, source, &b, None, cut);
+            return replace_from(tx, &p, source, &b, None, operation.as_deref(), cut);
         }
         if step.source == Source::Receive {
             mark_received(tx, step.revision)?;
@@ -231,18 +262,20 @@ pub(crate) fn replace(
     through: Option<&str>,
     cut: &impl Fn(&str),
 ) -> Result<Proof> {
-    replace_from(tx, proof, Source::Receive, b, through, cut)
+    replace_from(tx, proof, Source::Receive, b, through, None, cut)
 }
 
-fn replace_from(
+pub(crate) fn replace_from(
     tx: &Transaction<'_>,
     proof: &Proof,
     source: Source,
     b: &Binding,
     through: Option<&str>,
+    operation: Option<&str>,
     cut: &impl Fn(&str),
 ) -> Result<Proof> {
-    writable(tx)?;
+    writable_for(tx, operation)?;
+    ensure(operation.is_none() || source == Source::Local)?;
     ensure(
         proof.current(tx)?
             && proof.head.identity == b.identity
