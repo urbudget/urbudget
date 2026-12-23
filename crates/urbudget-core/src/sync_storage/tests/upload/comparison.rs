@@ -185,6 +185,10 @@ fn legacy_guards_drafts_and_unresolved_requests_cannot_enter_comparison() {
         }
         let parent = s.sync_binding().unwrap().unwrap();
         let status = s.status().unwrap();
+        if kind == "legacy" {
+            assert!(s.publication_prefix(&status, &parent.base).unwrap_err().contains("UPDATE_REQUIRED"));
+            continue;
+        }
         let (cut, actions) = s.publication_prefix(&status, &parent.base).unwrap();
         let publication = Store::resolve_upload(&parent, actions, true).unwrap();
         let hint = s.publication_hint(&identity(), "1", None).unwrap().unwrap();

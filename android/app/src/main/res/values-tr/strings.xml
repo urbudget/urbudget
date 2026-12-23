@@ -4282,4 +4282,5 @@
     <string name="connected_to_address">%1$s adresine bağlandı.</string>
     <string name="cloud_remove_device">Bu cihaz kaldırılsın mı?</string>
     <string name="cloud_remove_device_detail">Yalnızca eski bir kurulumu kaldırın. Eşitleme, güncellemeyi beklemeden devam eder. Yerel bütçeler ve anahtar cihazda kalır. Güncellenen uygulama yeniden kaydolabilir.</string>
+    <string name="cloud_reset_recovery_warning">Önce diğer cihazlarınızdaki paylaşılan bütçelerde gönderilmemiş değişiklikleri kurtarın. Sıfırlamadan sonra yerel bir kopyayı açmak için önceki parolanız veya kurtarma kodunuz gerekebilir.</string>
 </resources>

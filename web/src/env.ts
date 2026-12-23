@@ -34,7 +34,6 @@ export interface Env {
   /** Enables first-time sync v2 setup/migration only. Absent in production until approved. */
   SYNC_LIVE?: DurableObjectNamespace;
   SYNC_LIVE_ENABLED?: string;
-  SYNC_ACTIONS_ENABLED?: string;
   SYNC_SHARING_ENABLED?: string;
   /** New sponsoring owners only. Absent, invalid or zero keeps enrollment closed. */
   SYNC_SHARING_PERCENT?: string;

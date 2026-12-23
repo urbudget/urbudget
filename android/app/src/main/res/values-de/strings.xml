@@ -4282,4 +4282,5 @@
     <string name="connected_to_address">Verbunden mit %1$s.</string>
     <string name="cloud_remove_device">Dieses Gerät entfernen?</string>
     <string name="cloud_remove_device_detail">Entferne nur eine alte Installation. Dann muss die Synchronisierung nicht auf das Update warten. Lokale Budgets und Schlüssel bleiben auf dem Gerät. Die aktualisierte App kann sich erneut registrieren.</string>
+    <string name="cloud_reset_recovery_warning">Stelle zuerst ungesendete Änderungen an geteilten Budgets auf deinen anderen Geräten wieder her. Nach dem Zurücksetzen brauchst du für eine lokale Kopie eventuell deine bisherige Passphrase oder deinen Wiederherstellungscode.</string>
 </resources>

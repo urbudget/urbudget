@@ -63,8 +63,7 @@ INSERT INTO subscriptions(id,user_id,customer_id,status,updated_at,event_at) VAL
       // Run already-promoted compatibility cases separately from the default
       // updated-installations rollout and its waiting-device tests.
       ...(process.env.SYNC_QA_PROMOTED === "1" ? {SYNC_EFFECTS_ENABLED:1} : {}),
-      ...(historical ? {SYNC_EFFECTS_ENABLED:0} : {}),
-      ...(compat ? {SYNC_ACTIONS_ENABLED:0} : {}),
+      ...(historical || compat ? {SYNC_EFFECTS_ENABLED:0} : {}),
       ...overrides,
     };
     const flags = Object.entries(vars).flatMap(([name,value]) => ["--var",name+":"+value]);
@@ -75,7 +74,7 @@ INSERT INTO subscriptions(id,user_id,customer_id,status,updated_at,event_at) VAL
       if (child.exitCode !== null) throw new Error(`Local Worker exited: ${output}`);
       try {
         const response = await fetch(`${url}/api/v2/sync/bootstrap`, { headers: { Authorization: `Bearer ${token}` } });
-        if (response.ok && (!compat || (await response.json()).actions === false)) return;
+        if (response.ok && (!compat || (await response.json()).effects === false)) return;
       } catch {}
       await delay(200);
     }

@@ -190,20 +190,18 @@ fn stuck(row: &mut Row, r: &Value, title: &str, stuck: &restore::Stuck) {
         row.note = Some(t!("Access is being updated. It finishes the next time UrBudget syncs."));
         return;
     }
+    let Some(source) = &stuck.source else { return };
     row.note = Some(match person {
-        Some(person) => t!("The last change, by {person}, can't be opened. Nothing new reaches anyone until you put back this device's copy.", person = person),
-        None => t!("The last change can't be opened. Nothing new reaches anyone until you put back this device's copy."),
+        Some(person) => t!("The last change, by {person}, can't be opened.", person = person),
+        None => t!("The last change can't be opened."),
     });
-    let mut restore = Act::on(r, t!("Put back this device's copy"), "restore", &r["grantId"]);
-    restore.0["request"]["version"] = json!(stuck.version);
-    restore.0["request"]["newer"] = json!(stuck.newer);
-    row.can(restore.asking(
-        t!("Put back this device's copy of “{budget}”?", budget = title),
-        if stuck.newer {
-            t!("The last change may be from a newer UrBudget, so update this device first. If that doesn't help, everyone goes back to what this device last received, and later changes by others may be lost.")
-        } else {
-            t!("Everyone goes back to what this device last received. Later changes by others may be lost.")
-        },
+    let mut restore = Act::on(r, t!("Restore last readable version"), "restore", &r["grantId"]);
+    let request = &mut restore.0["request"];
+    request["version"] = json!(stuck.version);
+    request["newer"] = json!(stuck.newer);
+    request["source"] = json!(source.token());
+    row.can(restore.asking(t!("Restore “{budget}” for everyone?", budget = title),
+        t!("Update UrBudget first. This restores the last verified version available here or in encrypted history. Later changes may be lost for everyone.")
     ).destructive());
 }
 
@@ -302,13 +300,17 @@ pub(in super::super) async fn load(
         } else if shared {
             let offers = trust::of(&key, &b, &uid).map(|record| record.offers).unwrap_or_default();
             let mut row = owned(r, active, paid, admitting, &offers)?;
-            if let Some(save) = unopened.remove(&uid).filter(|_| active) {
-                let usable = match head_for(library, &account, &remote)? {
-                    Some(head) if head.version == save.version && head.budget_uid.as_ref() == Some(&uid) =>
-                        restore::copy(db, library, &account, &head).ok().flatten().is_some(),
-                    _ => false,
+            if let Some(mut save) = unopened.remove(&uid).filter(|_| active) {
+                let source = match head_for(library, &account, &remote)? {
+                    Some(head) if head.version == save.version && head.budget_uid.as_ref() == Some(&uid) => {
+                        let copy = restore::copy(db, library, &account, &head)?;
+                        restore::Source::select(&head, r, copy.as_ref().map(|(binding,_)| binding))
+                    }
+                    _ => None,
                 };
-                if usable || (save.newer && r["savedBy"].is_string()) {
+                save.asked &= source.is_some() && source == save.source;
+                save.source = source;
+                if save.source.is_some() || (save.newer && r["savedBy"].is_string()) {
                     stuck(&mut row, r, &title, &save);
                 } else {
                     row.note = Some(t!("Use a device that already has a copy of this budget to restore it."));
@@ -373,13 +375,15 @@ mod tests {
             let r = json!({"uid":"u","budgetId":"b","grantId":"own","roster":3,"savedBy":saved_by,
                 "people":[{"grant":"g","email":"sam@example.test"}]});
             let mut row = Row { note: Some("New invitations are paused.".into()), ..Row::default() };
-            stuck(&mut row, &r, "Home", &restore::Stuck { version: "4".into(), newer, asked });
+            stuck(&mut row, &r, "Home", &restore::Stuck { version: "4".into(), newer, asked,
+                source: Some(serde_json::from_value(json!({"first":4,"floor":2,"epoch":1,"grant":"own","roster":3,"incarnation":"i"})).unwrap()) });
             (row.note.unwrap(), row.actions)
         };
         let (note, actions) = shown(json!("g"), false, false);
         assert!(note.contains("sam@example.test") && note.contains("can't be opened"), "{note}");
-        assert_eq!(actions[0]["request"], json!({"action":"restore","uid":"u","budgetId":"b","mine":"own","grant":"own","roster":3,"version":"4","newer":false}));
-        assert_eq!((&actions[0]["confirm"], &actions[0]["destructive"]), (&json!("Put back this device's copy of “Home”?"), &json!(true)));
+        assert_eq!(actions[0]["request"]["source"].as_str().unwrap().len(), 64);
+        assert_eq!(actions[0]["request"], json!({"action":"restore","uid":"u","budgetId":"b","mine":"own","grant":"own","roster":3,"version":"4","newer":false,"source":actions[0]["request"]["source"]}));
+        assert_eq!((&actions[0]["confirm"], &actions[0]["destructive"]), (&json!("Restore “Home” for everyone?"), &json!(true)));
         // Theirs or one of the owner's own devices may simply be ahead of this one.
         for (by, says) in [("g", "sam@example.test changed this budget with a newer UrBudget"), ("own", "Update UrBudget")] {
             let (note, actions) = shown(json!(by), true, false);
@@ -387,7 +391,7 @@ mod tests {
         }
         // Whoever saved it is out, so there is nobody to wait for.
         let (note, actions) = shown(Value::Null, true, false);
-        assert!(!note.contains('@') && actions[0]["detail"].as_str().unwrap().contains("update this device first"), "{note}");
+        assert!(!note.contains('@') && actions[0]["detail"].as_str().unwrap().contains("Update UrBudget first"), "{note}");
         // Chosen already, it waits for the next pass.
         assert!(shown(json!("g"), false, true).1.is_empty());
     }

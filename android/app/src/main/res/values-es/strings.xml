@@ -4328,4 +4328,5 @@
     <string name="connected_to_address">Conectado a %1$s.</string>
     <string name="cloud_remove_device">¿Eliminar este dispositivo?</string>
     <string name="cloud_remove_device_detail">Elimina solo una instalación antigua. La sincronización podrá continuar sin esperar la actualización. El dispositivo conserva sus presupuestos locales y su clave. La aplicación actualizada podrá volver a registrarse.</string>
+    <string name="cloud_reset_recovery_warning">Recupera primero los cambios sin enviar de los presupuestos compartidos en tus otros dispositivos. Tras el restablecimiento, una copia local podría requerir tu frase de contraseña anterior o el código de recuperación.</string>
 </resources>

@@ -398,10 +398,6 @@ impl Store {
     ) -> Result<Publication<'b>> {
         #[cfg(feature = "test-support")]
         let _profile = crate::test_support::sync_metrics::span("resolve");
-        // Older pending edits keep their historical ownership semantics.
-        // They may not describe every secondary effect. Publish the resulting
-        // state as a checkpoint instead of minting a partial delta.
-        let effects = effects && queue.iter().all(|edit| edit.version >= actions::DECISIONS);
         let Recorded { next, frozen, page, shared } =
             Self::record_page(&binding.base, &binding.writers.confirmed, &queue, effects, view)?;
         Ok(Publication {

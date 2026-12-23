@@ -7,8 +7,7 @@ pub(super) mod recording;
 mod result;
 pub(super) use result::Saved;
 // Preserve older queue semantics even when the private codec advances.
-pub(super) const DECISIONS: u8 = 6;
-const CURRENT: u8 = DECISIONS;
+pub(super) const CURRENT: u8 = 6;
 pub(crate) mod legacy;
 mod owners;
 pub(super) use owners::{mechanical_paths, record as record_writers};
@@ -71,7 +70,7 @@ pub(crate) struct Action {
     then: Vec<Operation>,
 }
 
-// Only the codec knows the flat v1-v4 shape. A category replacement and
+// The wire representation is flat. A category replacement and
 // ordinary row writes cannot coexist inside an executable operation.
 #[derive(Clone, Debug, PartialEq)]
 enum Operation {
@@ -161,9 +160,6 @@ impl Operation {
     fn kind(&self) -> &'static str {
         self.rows().map_or("replaceCategory", RowWrites::kind)
     }
-    fn has_structural_command(&self) -> bool {
-        self.rows().is_none_or(RowWrites::has_structural_command)
-    }
     fn schema(&self) -> Option<u32> {
         match self {
             Self::Records(rows) => rows.patch.schema_version,
@@ -210,8 +206,8 @@ struct RowWrites {
     transactions: Records,
     legs: BTreeMap<String, Legs>,
     extras: Fields,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    assignment_guards: BTreeMap<String, i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    assignment_guards: Option<BTreeMap<String, i64>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     required_expenses: Vec<Transaction>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -507,7 +503,6 @@ impl Action {
         let mut parts = parts.into_iter();
         let mut save = parts.next()?;
         for part in parts {
-            save.version = save.version.max(part.version);
             save.then.push(part.first);
             save.then.extend(part.then);
         }
@@ -644,7 +639,7 @@ impl RowWrites {
 // an order hint and a write to a deleted record cannot resurrect it.
 // Narrow the operation in place to the fields that actually passed their
 // guards. Never infer acceptance from a value comparison after the write.
-fn update(row: &mut Object, fields: &mut Fields, version: u8) -> Result<()> {
+fn update(row: &mut Object, fields: &mut Fields) -> Result<()> {
     let mut skipped = Vec::new();
     for (key, write) in fields.iter_mut() {
         match write {
@@ -662,9 +657,9 @@ fn update(row: &mut Object, fields: &mut Fields, version: u8) -> Result<()> {
                     .as_object_mut()
                 {
                     let requested = !child.is_empty();
-                    update(object, child, version)?;
+                    update(object, child)?;
                     if requested && child.is_empty() {
-                        if missing && version >= DECISIONS {
+                        if missing {
                             row.remove(key);
                         }
                         skipped.push(key.clone());
@@ -689,10 +684,10 @@ fn update(row: &mut Object, fields: &mut Fields, version: u8) -> Result<()> {
                 };
                 let (prior, mut items) = rows(key, list).ok_or("Expected durable row IDs")?;
                 edits.retain(|key, op| items.contains_key(key) || !matches!(op, Write::Object(_)));
-                update(&mut items, edits, version)?;
+                update(&mut items, edits)?;
                 if edits.is_empty() && order.is_none() && !*remove_empty {
                     // A stale child edit must not materialize its missing list.
-                    if missing && version >= DECISIONS {
+                    if missing {
                         row.remove(key);
                     }
                     skipped.push(key.clone());
@@ -728,7 +723,6 @@ fn update(row: &mut Object, fields: &mut Fields, version: u8) -> Result<()> {
 fn change_records<T: Keyed + Serialize + serde::de::DeserializeOwned>(
     rows: &mut [T],
     fields: &mut Records,
-    version: u8,
 ) -> Result<()> {
     if fields.is_empty() {
         return Ok(());
@@ -740,7 +734,6 @@ fn change_records<T: Keyed + Serialize + serde::de::DeserializeOwned>(
             update(
                 original.as_object_mut().ok_or("Expected record")?,
                 &mut edits,
-                version,
             )?;
             if !edits.is_empty() {
                 fields.insert(row.key().to_owned(), edits);
@@ -755,7 +748,6 @@ fn write_posting(
     t: &mut Transaction,
     mut fields: Fields,
     guards: Legs,
-    version: u8,
 ) -> Result<Option<(BTreeSet<String>, Fields, Vec<facts::EvidenceEdit>)>> {
     if fields.contains_key("splits") {
         named(t);
@@ -816,41 +808,15 @@ fn write_posting(
             fields.remove("status");
         }
     }
-    update(&mut row, &mut fields, version)?;
+    update(&mut row, &mut fields)?;
     let combined = routes(&row);
     if let Some(source) = combined.get(SRC) {
         for (key, dest) in &combined {
             if key == SRC || dest != source {
                 continue;
             }
-            // A route precondition failed. The stale companion is not a
-            // write. Historical pages retain their original replay semantics.
-            if version >= DECISIONS {
-                return Ok(None);
-            }
-            let companion = if guards.route.get(SRC) == Some(source) {
-                key.as_str()
-            } else {
-                SRC
-            };
-            let Some(valid) = guards.route.get(companion).or_else(|| prior.get(companion)) else {
-                continue;
-            };
-            let (owner, status, generation) = location(companion);
-            if let Some(data) = target(&mut row, companion) {
-                data.insert(owner.into(), json!(valid));
-                data.insert(status.into(), json!("uncleared"));
-                data.insert(
-                    generation.into(),
-                    json!(crate::financial::operation_id(&json!([
-                        &t.id,
-                        companion,
-                        data.get(generation),
-                        source,
-                        valid
-                    ]))),
-                );
-            }
+            // A stale companion is never a write.
+            return Ok(None);
         }
     }
     if let Some(lines) = row
@@ -1193,11 +1159,7 @@ fn attempt(
     let mut index = HashMap::new();
     for (position, action) in actions.iter().enumerate() {
         *at = None;
-        if !matches!(action.version, 1..=CURRENT)
-            || action.action_id.is_empty()
-            || (!action.then.is_empty()
-                && (action.version < 3 || (action.version < 5 && action.requires.is_some())))
-        {
+        if action.version != CURRENT || action.action_id.is_empty() {
             return Err("UPDATE_REQUIRED: Unknown action format".into());
         }
         if let Some(previous) = seen.insert(&action.action_id, action) {
@@ -1228,24 +1190,11 @@ fn attempt(
 
         let mut operations = vec![];
         for (ordinal, op) in action.operations().enumerate() {
-            if (action.version < 4 && op.has_structural_command())
-                || (action.version < DECISIONS
-                    && op.rows().is_some_and(|r| {
-                        r.lifetimes.is_some()
-                            || r.bank.is_some()
-                            || !r.bank_links.is_empty()
-                            || !r.compensations.is_empty()
-                    }))
-            {
-                *at = None;
-                return Err("UPDATE_REQUIRED: Invalid operation version".into());
-            }
-            let scope = recording::Scope::for_operation(&budget, op, action.version, &mut index);
+            let scope = recording::Scope::for_operation(&budget, op, &mut index);
             // Multi-row operations may discover additional writes (e.g.
             // releasing a bank claim restores an earlier posting). Record
             // them during projection too, so page cuts cannot change owners.
-            let mechanical = action.version >= DECISIONS
-                && (!scope.is_local() || op.rows().is_some_and(|r| !r.legs.is_empty()));
+            let mechanical = !scope.is_local() || op.rows().is_some_and(|r| !r.legs.is_empty());
             let before =
                 (mechanical || capture || resolved.is_some()).then(|| scope.snapshot(&budget));
             let mut effect = Effect {
@@ -1264,11 +1213,10 @@ fn attempt(
                     group.restore(&mut budget, &scope, &mut index, &mut effect.written)?;
                     None
                 } else {
-                    execute_versioned(
+                    execution_v6::apply(
                         &mut budget,
                         writers,
                         op.clone(),
-                        action.version,
                         &mut effect.written,
                         &mut index,
                         &mut displaced,
@@ -1296,7 +1244,7 @@ fn attempt(
             if effect.reason.is_none() {
                 if let Some(changes) = forward.as_ref().filter(|p| !p.is_empty()) {
                     let preceding = before.as_ref().unwrap();
-                    let links = if action.version >= DECISIONS && changes.accounts.is_some() {
+                    let links = if changes.accounts.is_some() {
                         recording::changed_links(preceding, after)
                     } else {
                         BTreeSet::new()
@@ -1451,23 +1399,4 @@ fn attempt(
     })
 }
 
-// Plan changes on just the touched rows. A superseded operation has made
-// no writes. Unexpected errors invalidate the entire candidate prefix.
-fn execute_versioned(
-    b: &mut Budget,
-    writers: &Writers,
-    operation: Operation,
-    version: u8,
-    written: &mut BTreeSet<String>,
-    index: &mut HashMap<String, usize>,
-    displaced: &mut BTreeSet<(String, &'static str)>,
-    scope: &recording::Scope,
-) -> Result<Option<&'static str>> {
-    // Versions 1 through 6 retain the original conflict and budgeting
-    // rules. A later authoring version needs an explicit replay contract.
-    match version {
-        1..=6 => execution_v6::apply(b, writers, operation, version, written, index, displaced, scope),
-        _ => Err("UPDATE_REQUIRED: Unknown replay rules".into()),
-    }
-}
 mod execution_v6;

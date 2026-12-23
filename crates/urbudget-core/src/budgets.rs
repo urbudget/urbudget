@@ -133,6 +133,7 @@ pub struct DeliverySlot {
 enum Creation<'a> {
     New(Option<&'a str>),
     DeviceOnly,
+    Withdrawn { account: &'a str, source: &'a str },
     Copy { source: &'a str, selected: Option<&'a str> },
 }
 
@@ -1960,6 +1961,8 @@ impl Budgets {
    CREATE TABLE IF NOT EXISTS local_budgets(id TEXT PRIMARY KEY,folder TEXT NOT NULL UNIQUE,last_opened TEXT,account_id TEXT,remote_id TEXT,incarnation TEXT,lifecycle TEXT NOT NULL DEFAULT 'active',availability TEXT NOT NULL DEFAULT 'local',evicted INTEGER NOT NULL DEFAULT 0,name TEXT NOT NULL DEFAULT 'My budget',currency TEXT NOT NULL DEFAULT 'SAR',status TEXT);
    CREATE UNIQUE INDEX IF NOT EXISTS library_remote_binding ON local_budgets(account_id,remote_id) WHERE account_id IS NOT NULL AND remote_id IS NOT NULL;
    CREATE TABLE IF NOT EXISTS withdrawn_work(account_id TEXT NOT NULL,id TEXT NOT NULL,sealed BLOB NOT NULL,PRIMARY KEY(account_id,id));
+   CREATE TABLE IF NOT EXISTS withdrawn_unlock(account_id TEXT NOT NULL,id TEXT NOT NULL,info TEXT NOT NULL,
+       PRIMARY KEY(account_id,id),FOREIGN KEY(account_id,id) REFERENCES withdrawn_work(account_id,id) ON DELETE CASCADE);
    CREATE TABLE IF NOT EXISTS account_catalog(account_id TEXT NOT NULL,remote_id TEXT NOT NULL,data TEXT NOT NULL CHECK(json_valid(data)),PRIMARY KEY(account_id,remote_id));
    CREATE TABLE IF NOT EXISTS account_sync(account_id TEXT PRIMARY KEY,installation_id TEXT NOT NULL,next_sequence TEXT NOT NULL DEFAULT '1',data TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(data)));
    CREATE TABLE IF NOT EXISTS lifecycle_jobs(operation_id TEXT PRIMARY KEY,local_budget_id TEXT,kind TEXT NOT NULL,state TEXT NOT NULL,data TEXT NOT NULL CHECK(json_valid(data)));
@@ -2126,6 +2129,12 @@ impl Budgets {
         self.create_scoped(Creation::DeviceOnly)
     }
 
+    /// The initialization job records only the identity of the sealed source.
+    /// Startup can complete the same handoff after losing the process lease.
+    pub fn create_withdrawn_copy(&mut self, account: &str, source: &str) -> Result<String> {
+        self.create_scoped(Creation::Withdrawn { account, source })
+    }
+
     pub fn create_copy(&mut self, source: &str, selected: Option<&str>) -> Result<String> {
         self.create_scoped(Creation::Copy { source, selected })
     }
@@ -2149,9 +2158,21 @@ impl Budgets {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(error)?;
+        let mut initialization = json!({"folder":folder});
         let (account, private) = match scope {
             Creation::New(account) => (account, false),
             Creation::DeviceOnly => (None, true),
+            Creation::Withdrawn { account, source } => {
+                let available: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM withdrawn_work WHERE account_id=?1 AND id=?2)
+                     AND NOT EXISTS(SELECT 1 FROM lifecycle_jobs WHERE kind='initialize' AND state='pending'
+                       AND json_extract(data,'$.payload.withdrawn.account')=?1
+                       AND json_extract(data,'$.payload.withdrawn.source')=?2)",
+                    params![account,source], |row| row.get(0)).map_err(error)?;
+                if !available { return Err("ACCESS_CHANGED: Recovery source is no longer available.".into()); }
+                initialization["withdrawn"] = json!({"account":account,"source":source});
+                (None, true)
+            }
             Creation::Copy { source, selected } => {
                 // A reset or restore detaches the old file. Only an explicit
                 // recovery by its recorded owner may create a new account
@@ -2179,7 +2200,7 @@ impl Budgets {
             operation_id: format!("initialize-{id}"),
             local_budget_id: Some(id.into()),
             kind: "initialize".into(),
-            payload: json!({"folder":folder}),
+            payload: initialization,
             state: "pending".into(),
             receipt: None,
         };
@@ -2199,6 +2220,11 @@ impl Budgets {
         self.local_leases.insert(id.into(), lease);
         std::fs::create_dir_all(folder_path(&self.data_dir, &folder)?).map_err(error)
     }
+    /// Allow normal startup repair to resume an interrupted copy in this process.
+    pub fn release_initialization(&mut self, id: &str) {
+        self.local_leases.remove(id);
+    }
+
     pub fn mark_available(&mut self, id: &str) -> Result<()> {
         let db = Connection::open_with_flags(self.database(id)?, OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(error)?;
@@ -2212,6 +2238,13 @@ impl Budgets {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(error)?;
         tx.execute("UPDATE local_budgets SET availability='local',evicted=0,name=?2,currency=?3 WHERE id=?1",params![id,name,currency]).map_err(error)?;
+        // A published copy and its encrypted source must never both be
+        // offered. This also clears the associated unlock parameters by FK.
+        tx.execute(
+            "DELETE FROM withdrawn_work WHERE (account_id,id)=(
+                SELECT json_extract(data,'$.payload.withdrawn.account'),json_extract(data,'$.payload.withdrawn.source')
+                FROM lifecycle_jobs WHERE local_budget_id=?1 AND kind='initialize' AND state='pending')",
+            [id]).map_err(error)?;
         tx.execute("DELETE FROM lifecycle_jobs WHERE local_budget_id=?1 AND kind IN ('initialize','download')",[id]).map_err(error)?;
         bump(&tx)?;
         tx.commit().map_err(error)?;
@@ -2814,8 +2847,33 @@ impl Budgets {
             id,
         )
     }
-    pub fn keep_withdrawn(&self,account:&str,id:&str,sealed:&[u8])->Result<()> {
-        self.connection.execute("INSERT OR IGNORE INTO withdrawn_work VALUES(?1,?2,?3)",params![account,id,sealed]).map_err(error)?;
+    /// Keep the encrypted file and the public parameters needed to unlock it
+    /// together. Earlier installations ignore the side table.
+    pub fn keep_withdrawn(&mut self, account: &str, id: &str, sealed: &[u8], info: Option<&Value>) -> Result<()> {
+        let tx = self.connection.transaction_with_behavior(TransactionBehavior::Immediate).map_err(error)?;
+        if tx.execute("INSERT OR IGNORE INTO withdrawn_work VALUES(?1,?2,?3)",params![account,id,sealed]).map_err(error)? == 1 {
+            if let Some(info) = info {
+                tx.execute("INSERT INTO withdrawn_unlock VALUES(?1,?2,?3)",params![account,id,info.to_string()]).map_err(error)?;
+            }
+        }
+        tx.commit().map_err(error)
+    }
+    pub fn withdrawn_unlock(&self, account: &str, id: &str) -> Result<Option<Value>> {
+        let raw: Option<String> = self.connection.query_row(
+            "SELECT info FROM withdrawn_unlock WHERE account_id=?1 AND id=?2",
+            params![account,id], |row| row.get(0)).optional().map_err(error)?;
+        raw.map(|text| serde_json::from_str(&text).map_err(error)).transpose()
+    }
+    /// Backfill keyring-free copies before the previous bootstrap can be
+    /// replaced. Never substitute a newer generation for a recorded one.
+    pub fn remember_withdrawn_unlock(&self, account: &str, prefix: &[u8], info: &Value) -> Result<()> {
+        self.connection.execute(
+            "INSERT INTO withdrawn_unlock(account_id,id,info)
+             SELECT account_id,id,?3 FROM withdrawn_work
+             WHERE account_id=?1 AND substr(sealed,1,length(?2))=?2
+             ON CONFLICT(account_id,id) DO UPDATE SET info=excluded.info
+             WHERE json_extract(info,'$.check')=json_extract(excluded.info,'$.check') AND info<>excluded.info",
+            params![account, prefix, info.to_string()]).map_err(error)?;
         Ok(())
     }
     pub fn withdrawn_ids(&self,account:&str)->Result<Vec<String>> {

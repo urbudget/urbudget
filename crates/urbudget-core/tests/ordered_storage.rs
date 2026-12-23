@@ -470,9 +470,9 @@ fn prepare_page(
         assert_eq!(candidate, saved);
     }
     let writer = if checkpoint {
-        "actions-base-1"
+        "effects-base-1"
     } else {
-        "actions-1"
+        "effects-1"
     };
     s.prepare_upload(&UploadIntent {
         operation_id:"page".into(), identity:b.identity.clone(),expected_version:b.remote_version.clone(),

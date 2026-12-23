@@ -1,5 +1,5 @@
 import { ownedShares } from "./resources";
-import { isEffects } from "./protocol";
+import { isEffects, supportedWriter } from "./protocol";
 import { depart, address, authorize, published, addressed, capture, endSharing, fanout, rekey } from "./resources";
 import { dispatch } from "./live";
 import type { Env } from "../env";
@@ -125,7 +125,7 @@ function parameters(env: Env, user: string, id: string, seq: string, digest: str
     version: m.expectedVersion ?? "0", nextIncarnation: m.newIncarnation ?? m.incarnation ?? "", kind: m.kind,
     bytes: m.payload?.length ?? 0, payload: m.payload ? canonical(m.payload) : null, sha: m.payload?.sha256 ?? null,
     expectedProtocol: m.expectedProtocol ?? 2, salt: m.key?.salt ?? null, check: m.key?.check ?? null, secret: m.key?.secret ?? null,
-    sourceSha: m.source?.sha256 ?? null, effects: env.SYNC_EFFECTS_ENABLED ?? "0", recent: recently(), actionsEnabled: env.SYNC_ACTIONS_ENABLED === "1" ? 1 : 0, enabled: env.SYNC_V2_ENABLED === "1" ? 1 : 0,
+    sourceSha: m.source?.sha256 ?? null, effects: env.SYNC_EFFECTS_ENABLED ?? "0", recent: recently(), enabled: env.SYNC_V2_ENABLED === "1" ? 1 : 0,
     maxBudgets: MAX_BUDGETS, maxBytes: MAX_TOTAL_BYTES, maxStaging: MAX_STAGING_BYTES, maxCounter: MAX_COUNTER.toString(),
     retained: new Date(Date.now() + RETENTION_MS).toISOString(), nextEpoch: randomId("epoch"),
   };
@@ -133,7 +133,7 @@ function parameters(env: Env, user: string, id: string, seq: string, digest: str
 // Deltas retain prior objects for reads and quota accounting. Every
 // mutation, including a delta, must still name the exact current parent.
 function append(m: Manifest) {
-  return m.kind === "update" && ["actions-1", "effects-1"].includes(String(m.payload?.context.writer));
+  return m.kind === "update" && m.payload?.context.writer === "effects-1";
 }
 /** Evaluated inside the batch, against the same serialized state as the mutation. */
 function decision(m: Manifest, commit: boolean) {
@@ -159,6 +159,9 @@ function decision(m: Manifest, commit: boolean) {
       WHEN CAST(a.catalog_sequence AS INTEGER)>=CAST($maxCounter AS INTEGER) THEN 'counter_exhausted'
     `;
     const stream = m.payload?.context.writer ?? m.writer;
+    // A preview request can survive a Worker upgrade between prepare and
+    // commit. Terminalize the slot without moving the head or edit receipts.
+    if (!supportedWriter(m)) checks += " WHEN 1 THEN 'upgrade_required'";
     if (m.resource) checks += authorize(m);
     else {
       checks += `WHEN EXISTS(SELECT 1 FROM sync_readers r JOIN sync_budget_identities i USING(budget_uid)
@@ -191,21 +194,9 @@ function decision(m: Manifest, commit: boolean) {
       } else {
         checks += ` WHEN ${promoted} THEN 'upgrade_required'`;
       }
-      if (m.payload && (writer === "actions-1" || writer === "actions-base-1")) {
-        // The first page must be based on the exact pre-conversion state.
-        // Pausing enrollment never disables clients already on the stream.
-        const converted = `EXISTS(SELECT 1 FROM sync_heads_v2 h WHERE h.user_id=$user AND h.budget_id=$budget
-          AND json_extract(h.payload,'$.context.writer') IN ('actions-1','actions-base-1'))`;
-        checks += ` WHEN $actionsEnabled=0 AND NOT ${converted} THEN 'activation_disabled'`;
-      }
-      if (!isEffects(writer) && m.kind !== "create" && writer !== "actions-1" && writer !== "actions-base-1") {
-        checks += ` WHEN EXISTS(SELECT 1 FROM sync_heads_v2 h WHERE h.user_id=$user AND h.budget_id=$budget
-          AND json_extract(h.payload,'$.context.writer') IN ('actions-1','actions-base-1')) THEN 'upgrade_required'`;
-      }
-      if (!isEffects(writer) && m.kind !== "create" && writer !== "ordered-1" && writer !== "actions-1" && writer !== "actions-base-1") {
-        checks += ` WHEN EXISTS(SELECT 1 FROM sync_heads_v2 h WHERE h.user_id=$user AND h.budget_id=$budget
-          AND json_extract(h.payload,'$.context.writer')='ordered-1') THEN 'upgrade_required'`;
-      }
+      // Never replace an unrecognized stream, even with a new checkpoint.
+      if (m.kind !== "create") checks += ` WHEN EXISTS(SELECT 1 FROM sync_heads_v2 h WHERE h.user_id=$user AND h.budget_id=$budget
+        AND json_extract(h.payload,'$.context.writer') IS NOT NULL AND NOT (${newFormat})) THEN 'upgrade_required'`;
       if (m.kind === "restore") checks += ` WHEN NOT EXISTS(SELECT 1 FROM sync_heads_v2 h WHERE h.user_id=$user AND h.budget_id=$budget AND h.object_key IS NOT NULL AND h.retained_until>$at AND json_extract(h.payload,'$.sha256') IS $sourceSha) THEN 'source_missing'`;
       if (hasBlob(m.kind)) {
         checks += ` WHEN NOT ${entitlement} THEN 'subscription_required'
@@ -214,7 +205,7 @@ function decision(m: Manifest, commit: boolean) {
         if (m.kind === "create" || m.kind === "restore") checks += ` WHEN (SELECT COUNT(*) FROM sync_heads_v2 WHERE user_id=$user AND state='active') >= $maxBudgets THEN 'too_many_budgets'`;
       }
     }
-    if (m.editIds || (m.payload && (isEffects(stream) || stream === "actions-1" || stream === "actions-base-1"))) {
+    if (m.editIds || (m.payload && isEffects(stream))) {
       checks += ` WHEN EXISTS(SELECT 1 FROM sync_action_receipts
         WHERE budget_uid IN (SELECT budget_uid FROM sync_readers WHERE user_id=$user AND alias=$budget) AND incarnation=$nextIncarnation AND operation_id=$operationId)
         THEN 'operation_reused'`;

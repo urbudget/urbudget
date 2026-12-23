@@ -13,7 +13,8 @@ At release apply migrations [0022](migrations/0022_sync_actions.sql),
 [0023](migrations/0023_sync_edit_receipts.sql), [0024](migrations/0024_sync_effects.sql),
 [0025](migrations/0025_legacy_conversion.sql), [0026](migrations/0026_budget_identity.sql),
 [0027](migrations/0027_shared_resources.sql), [0028](migrations/0028_invitation_recipient.sql),
-[0029](migrations/0029_invitation_lookup.sql), [0030](migrations/0030_updated_devices.sql) and [0031](migrations/0031_sharing_lifetime.sql)
+[0029](migrations/0029_invitation_lookup.sql), [0030](migrations/0030_updated_devices.sql), [0031](migrations/0031_sharing_lifetime.sql),
+[0032](migrations/0032_shared_recovery.sql) and [0033](migrations/0033_effect_writers.sql)
 in order before deploying this Worker. Apply only migrations that are outstanding.
 Migration 0026 assigns one resource ID to every existing head, including retained
 trash. Its insert trigger covers older Workers and legacy imports during rollout.
@@ -30,6 +31,10 @@ proof covering when they answered. The Worker checks expiry at acceptance and al
 five minutes of clock skew for the dated proof. An offline owner can honor a timely,
 verified answer later. Without that proof, the previous expiration rule applies.
 Rehearse the migration on an isolated copy before opening admissions.
+Migration 0032 retains references to superseded encrypted shared checkpoints.
+Migration 0033 updates the active stream and receipt triggers. Keep the prior
+migration files for upgrades. Install the schema before starting a new Worker
+and update every object cleanup worker before opening sharing.
 No legacy budget content needs to be decrypted for these schema changes.
 `SYNC_EFFECTS_ENABLED` decides which budgets move to format 10, which released apps can't open.
 A budget moves when an updated app first saves to it, and never moves back.
@@ -149,11 +154,29 @@ receipt replay, cancellation, trash, and purge continue. Existing staged leases
 can expire normally with a terminal receipt. Remove the pause to resume. Never
 drop tombstones/receipts, reopen legacy writes, or rewind D1 independently of R2.
 
+## Recovering a damaged shared checkpoint
+
+An active owner can see the available range in `/sharing/resources?manage=1`.
+The content route takes the current head version, incarnation, the earlier
+version in `at` and `recovery=1`. The normal history endpoint still stops at
+the current checkpoint. Recovery reads require current owner access and
+the same budget, incarnation and key epoch. Superseding a checkpoint pins
+its complete encrypted stream in the same transaction. The two most
+recent predecessor streams expire individually 30 days after replacement.
+Trash, key rotation, handoff or deletion ends that access earlier.
+
+An owner must confirm restoration. The engine tries the latest verified
+state first, discards dependent changes after a damaged page, and republishes
+what it verified under a fresh key. Later edits can be lost. A missing object
+or transport error stops the operation. Retry the same delivery after an
+interruption. See [Stage 6.9](../docs/plans/2026-12-22-shared-budgets/stage-6.9.md)
+for the local fallback, reset behavior and release checks.
+
 ## What each encrypted update contains
 
 The shared [publication policy](../crates/urbudget-services/src/cloud/v2/publish.rs)
 writes only format 10. Enrollment needs `SYNC_EFFECTS_ENABLED` to allow the account and server
-support for edit proofs and receipts. It is independent of `SYNC_ACTIONS_ENABLED`.
+support for edit proofs and receipts.
 While enrollment is off, new and unconverted budgets keep pending edits locally.
 Existing effects streams continue without downgrade. A small delta can skip
 checkpoint compression if the serialized recovery image fits a conservative
@@ -211,11 +234,9 @@ The authenticated `context.writer` identifies the encrypted payload.
 
 | Writer | Content | Publication rule |
 | --- | --- | --- |
-| Absent or `ordered-1` | Legacy checkpoint | Historical input and pre-cutover retries. |
+| Absent | Snapshot formats 1 through 4 | Released clients and upgrade inputs. |
 | `effects-1` | Format 10, accepted writes in save and group order | Append only to an existing effects stream with its exact parent. |
 | `effects-base-1` | Format 10, complete state and confirmed owners | Create, conversion, rotation, restore or large update. |
-| `actions-1` | Historical format 9, an ordered array of actions | Historical input and pre-cutover retries. |
-| `actions-base-1` | Format 9, a complete checkpoint and the last edit ID for each written property | Historical input and pre-cutover retries. |
 
 Each accepted page advances the budget version by one. The sender orders
 the actions within that page. D1 checks the expected parent during prepare
@@ -223,7 +244,7 @@ and checks again inside the commit transaction. If a peer wins the race,
 the sender reads that version and reapplies its remaining original actions
 in order. It retries automatically with a fresh request identity. An old
 receipt beyond the cursor still triggers the historical gap reader.
-Format 8, 9 and 10 deltas require an authenticated parent of exactly `version - 1`.
+Format 10 deltas require an authenticated parent of exactly `version - 1`.
 
 The service uses the existing prepare, blob and commit routes. D1 writes
 the head, catalog event and installation receipt in one transaction.
@@ -297,22 +318,14 @@ file imports its pending changes once from its verified ancestor.
 A missing queue on an upgraded, acknowledged file with unexplained
 changes is an integrity error. Protocol 1 is migration-only in this client.
 
-Readers accept legacy action envelopes 6 through 9 and effects envelope 10. Save versions 1 through 4
-keep their original replay rules. Version 3 introduced ordered operations
-and ownership of accepted writes whose value already matches. Version 4
-keeps those rules and records create-only transaction rows, category
-replacement requests, guarded schedule advances and atomic changes of
-transaction form. Version 5 allows independently guarded Undo and Redo
-operations in a save. It also distinguishes a stale replacement from a
-failed calculation. New private saves use version 6. They preserve observed
-transaction lifetimes, feed assignments, selected posting legs and movement
-compensation. The private save version is independent of envelope 10. Older
-pending saves keep their original execution rules. An effects upload that
-includes one uses a full checkpoint, since old journals can lack the complete
-set of secondary writes. An older reader
-must stop on an unsupported save version and retain its own queue.
-Distribute the reader update before enabling new action streams. Turning
-off live notifications does not downgrade an existing stream.
+Cloud envelopes 5 through 9 and local edits 1 through 5 existed only in
+development. The current edit version is 6. The importer records older
+snapshot changes as current edits, including the original funding guards.
+The engine preserves observed transaction lifetimes, feed assignments,
+selected posting legs and movement compensation. A reader stops on an
+unsupported version and keeps the local queue. An unsupported request
+already staged at upgrade receives a terminal rejection on commit. A
+previously committed request still returns its immutable receipt.
 
 The engine applies each save locally before commit and again at its
 position in the server order. An existing transaction ID keeps its row.

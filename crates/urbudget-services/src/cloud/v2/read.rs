@@ -55,7 +55,7 @@ fn whole(key: &crypto::Key, account: &str, head: &Head, bytes: &[u8]) -> Result<
 /// The state after a page of saves.
 fn installed(budget: Budget, saves: Value, writers: Writers) -> Result<(Budget, Writers)> {
     let next = Store::install_page(budget, saves, writers)?;
-    crate::format::check_checkpoint(&next.0, 6)?;
+    crate::format::check_checkpoint(&next.0, 10)?;
     Ok(next)
 }
 
@@ -167,46 +167,19 @@ impl Transport<'_> {
                 None => self.page(bootstrap, head, at).await?,
             };
             let effects = payload.context["writer"] == "effects-1";
-            let delta = effects || payload.context["writer"] == "actions-1";
             let page = Head {
                 version,
                 payload: Some(payload),
                 ..head.clone()
             };
-            if !delta {
+            if !effects {
                 break whole(key, account, &page, &bytes).map_err(broken)?;
             }
-            if effects {
-                pages.push((true, effects_page(key, account, &page, &bytes, cursor).map_err(broken)?));
-                cursor -= 1;
-                continue;
-            }
-            let mut envelope = open_page(key, account, &page, &bytes)?;
-            if !matches!(envelope["format"].as_u64(), Some(6..=9))
-                || !envelope["actions"].is_array()
-            {
-                return Err("UPDATE_REQUIRED: Unknown action page.".into());
-            }
-            if matches!(envelope["format"].as_u64(), Some(8 | 9))
-                && page.payload.as_ref().unwrap().context["parentVersion"]
-                    != cursor
-                        .checked_sub(1)
-                        .ok_or("Invalid action version")?
-                        .to_string()
-            {
-                return Err("Invalid atomic page ancestry.".into());
-            }
-            pages.push((false,envelope["actions"].take()));
-            cursor = cursor.checked_sub(1).ok_or("Broken action stream")?;
+            pages.push(effects_page(key, account, &page, &bytes, cursor).map_err(broken)?);
+            cursor = cursor.checked_sub(1).ok_or("Broken effect stream")?;
         };
-        while let Some((effects,actions)) = pages.pop() {
-            (confirmed, writers) = if effects {
-                installed(confirmed, actions, writers).map_err(broken)?
-            } else {
-                let next = Store::execute_page(confirmed,actions,writers)?;
-                crate::format::check_checkpoint(&next.0, 6)?;
-                next
-            };
+        while let Some(effects) = pages.pop() {
+            (confirmed, writers) = installed(confirmed, effects, writers).map_err(broken)?;
         }
         Ok((confirmed, writers))
     }
@@ -221,36 +194,60 @@ impl Transport<'_> {
         account: &str,
         head: &Head,
         mut own: Option<Verified<'_>>,
+        source: &sharing::restore::Source,
     ) -> Result<(Budget, Writers)> {
         let secret = sharing::content(key, bootstrap, head)?;
         let top = urbudget_core::sync_storage::decimal(&head.version)?;
         let mut pages = Vec::new();
         let mut cursor = top;
+        let mut active_floor = source.first;
         let mut sound = loop {
             let version = cursor.to_string();
             if let Some(own) = own.take_if(|own| own.version == version) {
                 break (own.budget.into_owned(), own.writers.into_owned());
             }
-            let (payload, bytes) = self.page(bootstrap, head, (cursor != top).then_some(version.as_str())).await?;
+            // A missing object or interrupted response is never evidence of
+            // corruption. Do not publish a more destructive fallback on I/O failure.
+            if cursor < source.floor || top - cursor >= 96 {
+                return Err(sharing::restore::unreadable(head, "Incomplete recovery stream.".into()));
+            }
+            let (payload, bytes) = if cursor < source.first {
+                self.recovery_page(bootstrap, head, &version).await?
+            } else {
+                self.page(bootstrap, head, (cursor != top).then_some(version.as_str())).await?
+            };
             let delta = payload.context["writer"] == "effects-1";
             let page = Head { version, payload: Some(payload), ..head.clone() };
             if delta {
                 match effects_page(&secret, account, &page, &bytes, cursor) {
                     Ok(saves) => pages.push(saves),
+                    Err(e) if cursor < source.first && crate::format::is_update_required(&e) => return Err(e),
                     // Whatever came after was made from it.
                     Err(_) => pages.clear(),
+                }
+                if cursor == active_floor {
+                    return Err(sharing::restore::unreadable(head, "Missing recovery checkpoint.".into()));
                 }
                 cursor = cursor.checked_sub(1).ok_or("Broken action stream")?;
                 continue;
             }
-            match (whole(&secret, account, &page, &bytes), own.take()) {
-                (Ok(state), _) => break state,
-                // The server keeps nothing from before a whole copy.
-                (Err(_), Some(own)) => {
+            match whole(&secret, account, &page, &bytes) {
+                Ok(state) => break state,
+                Err(e) if cursor < source.first && crate::format::is_update_required(&e) => return Err(e),
+                Err(_) if cursor <= source.first && cursor > source.floor => {
+                    // A full checkpoint supersedes its predecessors. Its
+                    // dependent suffix cannot be replayed over an older base.
                     pages.clear();
-                    break (own.budget.into_owned(), own.writers.into_owned());
+                    active_floor = source.floor;
+                    cursor -= 1;
                 }
-                (Err(error), None) => return Err(sharing::restore::unreadable(head, error)),
+                Err(error) => {
+                    let Some(base) = own.take() else {
+                        return Err(sharing::restore::unreadable(head, error));
+                    };
+                    pages.clear();
+                    break (base.budget.into_owned(), base.writers.into_owned());
+                }
             }
         };
         while let Some(saves) = pages.pop() {

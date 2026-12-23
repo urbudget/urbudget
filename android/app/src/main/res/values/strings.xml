@@ -4754,4 +4754,5 @@
     <string name="connected_to_address">Connected to %1$s.</string>
     <string name="cloud_remove_device">Remove this device?</string>
     <string name="cloud_remove_device_detail">Only remove an old installation. This lets sync proceed without waiting for it to update. It keeps its local budgets and key. An updated app can register again.</string>
+    <string name="cloud_reset_recovery_warning">Recover unsent shared edits on your other devices first. After a reset, a local copy may need your previous passphrase or recovery code.</string>
 </resources>

@@ -180,11 +180,21 @@ impl House {
 /// Publishes the budget as it is on the server under a new key. The first time, that is what
 /// makes it a shared one: the owner's own fields leave it for their own record. With `put_back`,
 /// the owner chose the last state that opens over the server's copy ([`restore`]).
-async fn rekey(transport: &Transport<'_>, db: &Database, library: &Library, b: &Value, key: &crypto::Key, head: &Head, house: &House, put_back: bool) -> Result<()> {
+async fn rekey(transport: &Transport<'_>, db: &Database, library: &Library, b: &Value, key: &crypto::Key, head: &Head, house: &House, put_back: Option<(&restore::Source, &Value)>) -> Result<()> {
     let (account, uid) = (&house.account, &house.uid);
-    let (budget, writers) = if put_back {
+    let (budget, writers) = if let Some((source, row)) = put_back {
         let copy = restore::copy(db, library, account, head)?;
-        transport.read_sound(b, key, account, head, copy.as_ref().map(|(binding, own)| Verified::shared(binding, own))).await?
+        if restore::Source::select(head, row, copy.as_ref().map(|p| &p.0)).as_ref() != Some(source) {
+            restore::invalidate(library, account, uid)?;
+            return Err(panel::changed());
+        }
+        let result = transport.read_sound(b, key, account, head, copy.as_ref().map(|(binding, own)| Verified::shared(binding, own)), source).await;
+        if let Err(error) = &result {
+            if error.starts_with("UNREADABLE:") || crate::format::is_update_required(error) {
+                restore::invalidate(library, account, uid)?;
+            }
+        }
+        result?
     } else {
         // The server's copy, even if this device has an open editor or edits of its own.
         transport.read_stream(b, key, account, head, None).await?
@@ -223,12 +233,12 @@ pub(in super::super) async fn maintain(transport: &Transport<'_>, db: &Database,
     }
     let account = string(b, "accountId")?;
     // What the server doesn't know of: the owner's record asks for a key, or the owner for a copy.
-    let asked: BTreeMap<_, _> = restore::all(library, &account)?.into_iter().filter(|(_, s)| s.asked).map(|(uid, s)| (uid, s.version)).collect();
+    let asked: BTreeMap<_, _> = restore::all(library, &account)?.into_iter().filter(|(_, s)| s.asked && s.source.is_some()).collect();
     let owed = |r: &Value| r["role"] == "owner" && r["epoch"].as_u64() < Some(trust::least(b, r["uid"].as_str().unwrap_or_default()));
     if b["sharingMaintenance"] != true && asked.is_empty() && !trust::owing(library, b)? {
         return Ok(());
     }
-    let list = query(transport, b, "/sharing/resources").await?;
+    let list = query(transport, b, if asked.is_empty() { "/sharing/resources" } else { "/sharing/resources?manage=1" }).await?;
     let mut last = Ok(());
     for r in list["resources"].as_array().ok_or("Invalid resource list")?.iter()
         .filter(|r| r["maintenance"] == 1 || owed(r) || r["uid"].as_str().is_some_and(|uid| asked.contains_key(uid))) {
@@ -242,9 +252,10 @@ pub(in super::super) async fn maintain(transport: &Transport<'_>, db: &Database,
                 return Err("SHARING_SOURCE: A verified ordered checkpoint is required.".into());
             }
             let scope = json!({"uid":r["uid"],"grant":r["grantId"],"epoch":r["epoch"],"roster":r["roster"],"writeRevision":r["writeRevision"]});
-            let put_back = head.budget_uid.as_ref().and_then(|uid| asked.get(uid)) == Some(&head.version);
+            let put_back = head.budget_uid.as_ref().and_then(|uid| asked.get(uid))
+                .filter(|s| s.version == head.version).and_then(|s| s.source.as_ref()).map(|source| (source, r));
             match House::open(transport, library, b, key, &head, &scope).await? {
-                Some(house) if house.due || put_back => rekey(transport, db, library, b, key, &head, &house, put_back).await,
+                Some(house) if house.due || put_back.is_some() => rekey(transport, db, library, b, key, &head, &house, put_back).await,
                 _ => Ok(()),
             }
         }.await;
@@ -275,7 +286,7 @@ pub(in super::super) async fn command(cloud: &Cloud, db: &Database, library: &Li
     let key = held_key(cloud, &account, &b).ok_or_else(|| t!("Unlock sync on this device first."))?;
     ensure(&transport, library, &mut b, &key).await?;
     let uid = string(c, "uid")?;
-    let list = query(&transport, &b, "/sharing/resources").await?;
+    let list = query(&transport, &b, if action == "restore" { "/sharing/resources?manage=1" } else { "/sharing/resources" }).await?;
     let mine = list["resources"].as_array().into_iter().flatten().find(|r| r["uid"] == *uid).ok_or("That budget no longer exists.")?;
     // A confirmation made before a role change, rejoin or transfer is no longer valid.
     if c.get("roster").is_some_and(|n| n != &mine["roster"]) ||
@@ -298,11 +309,14 @@ pub(in super::super) async fn command(cloud: &Cloud, db: &Database, library: &Li
     if action == "restore" {
         if mine["role"] != "owner" { return Err(panel::changed()); }
         let head = head_for(library, &account, &string(mine, "budgetId")?)?.ok_or_else(panel::changed)?;
+        let copy = restore::copy(db, library, &account, &head)?;
+        let source = restore::Source::select(&head, mine, copy.as_ref().map(|p| &p.0)).ok_or_else(panel::changed)?;
         if head.budget_uid.as_deref() != Some(&uid) || head.version != c["version"]
-            || restore::copy(db, library, &account, &head)?.is_none() {
+            || c["source"] != source.token() || c["mine"] != mine["grantId"] || c["roster"] != mine["roster"]
+            || (c["newer"] == true && mine["savedBy"].is_string()) {
             return Err(panel::changed());
         }
-        return restore::ask(cloud, library, &account, &uid, &head.version, &c["newer"]);
+        return restore::ask(cloud, library, &account, &uid, &head.version, &c["newer"], source);
     }
     let mut grant = match c["grant"].as_str() { Some(grant) => grant.to_owned(), None => string(mine, "grantId")? };
     let mut answer = json!({});

@@ -521,6 +521,7 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
     // Nothing to choose or type: a reset makes the new key here, and its recovery code comes back to be shown.
     if (dialog == "reset") AlertDialog(onDismissRequest = { if (!busy) dialog = "" }, title = { Text(stringResource(R.string.cloud_reset_title)) },
         text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(stringResource(R.string.cloud_reset_recovery_warning))
             Text(stringResource(R.string.cloud_reset_message))
             // On the new sync the device that resets uploads the budgets it was syncing by itself, and every other
             // device receives them and keeps its own copy to recover. An account still on the older sync moves to the

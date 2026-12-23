@@ -54,7 +54,7 @@ impl Saved {
         let n = action.operations().count();
         // A trailing schema floor is applied by the action loop.
         save.groups.truncate(n);
-        (action.version == DECISIONS
+        (action.version == CURRENT
             && action.requires.is_none()
             && action.reverse_of.is_none()
             && save.id == action.action_id
@@ -110,7 +110,7 @@ impl Action {
         index: &mut HashMap<String, usize>,
     ) -> recording::Scope {
         if self.then.is_empty() {
-            recording::Scope::for_operation(budget, &self.first, self.version, index)
+            recording::Scope::for_operation(budget, &self.first, index)
         } else {
             recording::Scope::Ledger
         }
@@ -125,7 +125,7 @@ impl Action {
         let Some(saved) = &self.saved else {
             return Ok(None);
         };
-        if self.version != DECISIONS
+        if self.version != CURRENT
             || self.requires.is_some()
             || self.reverse_of.is_some()
             || self.unproven_predecessor

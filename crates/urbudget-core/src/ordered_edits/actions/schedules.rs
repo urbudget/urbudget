@@ -60,13 +60,13 @@ pub(super) fn others(b: &Budget, extras: &Fields) -> Result<Vec<Schedule>> {
 }
 
 /// Applies the edit's schedules, and returns the templates it leaves behind.
-pub(super) fn apply(b: &mut Budget, extras: &mut Fields, version: u8) -> Result<Vec<Transaction>> {
+pub(super) fn apply(b: &mut Budget, extras: &mut Fields) -> Result<Vec<Transaction>> {
     let Some(write) = extras.remove(KEY) else {
         return Ok(vec![]);
     };
     let mut own = Fields::new();
     own.insert(KEY.into(), write);
-    update(&mut b.extra, &mut own, version)?;
+    update(&mut b.extra, &mut own)?;
     let mut left = vec![];
     if let Some(Write::Rows { edits, .. }) = own.get_mut(KEY) {
         let list = b.extra.get_mut(KEY).and_then(Value::as_array_mut);

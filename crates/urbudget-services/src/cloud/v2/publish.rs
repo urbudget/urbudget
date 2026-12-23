@@ -1,4 +1,4 @@
-//! Only resolved effects cross the wire. Older formats are input or frozen retries.
+//! Only resolved effects cross the wire. Released snapshots can be upgraded in place.
 use super::*;
 use serde::Serialize;
 
@@ -16,6 +16,9 @@ impl Plan {
         version: &str,
         update: bool,
     ) -> Result<Self> {
+        if parent.is_some_and(|h| h.payload.as_ref().is_some_and(|p| p.context.get("writer").is_some()) && !effects_stream(h)) {
+            return Err("UPDATE_REQUIRED: Unknown stream writer.".into());
+        }
         let promoted = parent.is_some_and(|h| h.version == version && effects_stream(h));
         if !promoted && bootstrap["effects"] != true {
             // Deployment or enrollment paused. Leave the journal editable and
@@ -231,10 +234,12 @@ mod tests {
     #[test]
     fn no_downgrade_after_activation_and_no_new_legacy_uploads() {
         let mut bootstrap =
-            json!({"effects":true,"editProofs":1,"editReceipts":1,"actions":false,"live":false});
+            json!({"effects":true,"editProofs":1,"editReceipts":1,"live":false});
         let plan = |b: &Value, h: &Head, update| Plan::select(b, Some(h), &h.version, update);
         let promoted = head("2", "effects-base-1");
-        let legacy = head("4", "ordered-1");
+        assert!(plan(&bootstrap, &head("4", "ordered-1"), true).is_err());
+        let mut legacy = head("4", "snapshot");
+        legacy.payload.as_mut().unwrap().context.as_object_mut().unwrap().remove("writer");
         assert_eq!(
             Plan::select(&bootstrap, None, "0", false).unwrap(),
             Plan::Checkpoint

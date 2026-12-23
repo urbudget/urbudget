@@ -11,13 +11,12 @@ impl Scope {
     pub(super) fn for_operation(
         b: &Budget,
         op: &Operation,
-        version: u8,
         index: &mut HashMap<String, usize>,
     ) -> Self {
         let Some(row) = op.rows() else {
             return Self::Ledger;
         };
-        if version < DECISIONS || row.transactions.len() != 1 {
+        if row.transactions.len() != 1 {
             return Self::Ledger;
         }
         let (id, fields) = row.transactions.first_key_value().unwrap();

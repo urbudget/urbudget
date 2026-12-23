@@ -137,7 +137,7 @@ async fn publish(cloud: &Cloud, db: &Database, library: &Library, id: &str) -> R
     if budget.schema_version < 4 && crate::format::needs_newer_schema(&budget) {
         return Err("Protocol 1 never published a budget that needs the new sync.".into());
     }
-    let plain = sync::encode_budget(CHECKPOINT, &budget, parent.as_ref(), None)?;
+    let plain = sync::encode_budget(CHECKPOINT, &budget, parent.as_ref())?;
     let sealed = crypto::seal(&key, &budget_aad(id), &plain)?;
     let meta = json!({ "name": budget.name, "currency": budget.currency }).to_string();
     let meta = BASE64.encode(crypto::seal(&key, &meta_aad(id), meta.as_bytes())?);

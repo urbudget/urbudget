@@ -339582,6 +339582,88 @@
           }
         }
       }
+    },
+    "Recover unsent shared edits on your other devices first. After a reset, a local copy may need your previous passphrase or recovery code.": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "استردّ أولًا التعديلات المشتركة غير المرسلة على أجهزتك الأخرى. بعد إعادة الضبط، قد تحتاج إلى عبارة المرور السابقة أو رمز الاسترداد لفتح نسخة محلية."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stelle zuerst ungesendete Änderungen an geteilten Budgets auf deinen anderen Geräten wieder her. Nach dem Zurücksetzen brauchst du für eine lokale Kopie eventuell deine bisherige Passphrase oder deinen Wiederherstellungscode."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recupera primero los cambios sin enviar de los presupuestos compartidos en tus otros dispositivos. Tras el restablecimiento, una copia local podría requerir tu frase de contraseña anterior o el código de recuperación."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Récupérez d’abord les modifications non envoyées des budgets partagés sur vos autres appareils. Après la réinitialisation, une copie locale peut nécessiter votre ancienne phrase secrète ou votre code de récupération."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recupera prima le modifiche non inviate ai budget condivisi sugli altri dispositivi. Dopo il ripristino, per aprire una copia locale potrebbe servirti la passphrase precedente o il codice di recupero."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先にほかのデバイスで共有予算の未送信の変更を復元してください。リセット後、ローカルコピーを開くには以前のパスフレーズまたは復旧コードが必要になる場合があります。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "먼저 다른 기기에서 공유 예산의 전송되지 않은 변경 사항을 복구하세요. 재설정 후 로컬 사본을 열려면 이전 암호 문구나 복구 코드가 필요할 수 있어요."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Najpierw odzyskaj niewysłane zmiany we wspólnych budżetach na pozostałych urządzeniach. Po resecie otwarcie lokalnej kopii może wymagać poprzedniego hasła lub kodu odzyskiwania."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recupere primeiro as alterações não enviadas dos orçamentos compartilhados nos outros dispositivos. Após a redefinição, uma cópia local pode exigir sua frase secreta anterior ou o código de recuperação."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сначала восстановите неотправленные изменения общих бюджетов на других устройствах. После сброса для открытия локальной копии может потребоваться прежняя парольная фраза или код восстановления."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Önce diğer cihazlarınızdaki paylaşılan bütçelerde gönderilmemiş değişiklikleri kurtarın. Sıfırlamadan sonra yerel bir kopyayı açmak için önceki parolanız veya kurtarma kodunuz gerekebilir."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先在其他设备上恢复共享预算中尚未发送的更改。重置后，打开本地副本可能需要之前的口令或恢复码。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請先在其他裝置上復原共享預算中尚未傳送的變更。重設後，開啟本機副本可能需要先前的密碼片語或復原碼。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

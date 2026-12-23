@@ -248,6 +248,15 @@ impl<A: Authentication> Client<A> {
         head: &Head,
         at: Option<&str>,
     ) -> Result<(Payload, Vec<u8>)> {
+        self.fetch_page(bootstrap, head, at, false).await
+    }
+
+    /// Explicit owner recovery only. Ordinary sync never traverses an older stream.
+    pub async fn recovery_page(&self, bootstrap: &Value, head: &Head, at: &str) -> Result<(Payload, Vec<u8>)> {
+        self.fetch_page(bootstrap, head, Some(at), true).await
+    }
+
+    async fn fetch_page(&self, bootstrap: &Value, head: &Head, at: Option<&str>, recovery: bool) -> Result<(Payload, Vec<u8>)> {
         let request = self
             .scoped(
                 Method::GET,
@@ -258,6 +267,7 @@ impl<A: Authentication> Client<A> {
                 ("incarnation", &head.incarnation),
                 ("version", &head.version),
             ]);
+        let request = if recovery { request.query(&[("recovery", "1")]) } else { request };
         let request = if let Some(page) = at {
             request.query(&[("at", page)])
         } else {

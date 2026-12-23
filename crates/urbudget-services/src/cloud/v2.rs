@@ -453,21 +453,11 @@ fn seal(
     budget: &Budget,
     parent: Option<&Budget>,
 ) -> Result<(Vec<u8>, Payload)> {
-    seal_edits(key, context, budget, parent, None)
-}
-#[cfg(test)]
-fn seal_edits(
-    key: &crypto::Key,
-    context: &Value,
-    budget: &Budget,
-    parent: Option<&Budget>,
-    authored: Option<&Value>,
-) -> Result<(Vec<u8>, Payload)> {
     let mut light = budget.clone();
     for field in crate::store::HEAVY_EXTRAS {
         light.extra.remove(*field);
     }
-    let plain=super::sync::encode_budget(2,&light,parent,authored)?;
+    let plain=super::sync::encode_budget(2,&light,parent)?;
     seal_page(key, context, budget, &plain)
 }
 
@@ -547,7 +537,7 @@ fn check_effect_format(format: Option<u64>) -> Result<()> {
 fn decrypt(key: &crypto::Key, account: &str, head: &Head, bytes: &[u8]) -> Result<(Budget, Value)> {
     let raw = unpack_page(key, account, head, bytes)?;
     if let Some(payload) = head.payload.as_ref() {
-        if matches!(payload.context["writer"].as_str(), Some("effects-base-1" | "actions-base-1")) {
+        if matches!(payload.context["writer"].as_str(), Some("effects-base-1")) {
             check_parent(&payload.context, urbudget_core::sync_storage::decimal(&head.version)?)?;
         }
     }
@@ -577,13 +567,10 @@ fn decode_checkpoint(head:&Head, mut envelope:Value) -> Result<(Budget,Value)> {
     let writer = head.payload.as_ref().and_then(|p| p.context.get("writer"));
     let supported = match writer {
         Some(w) if w == "effects-base-1" => envelope["format"] == 10 && envelope["writers"].is_object(),
-        Some(w) if w == "actions-base-1" => envelope["format"] == 6
-            || (matches!(envelope["format"].as_u64(),Some(7..=9)) && envelope["writers"].is_object()),
-        Some(w) if w == "ordered-1" => envelope["format"] == super::sync::ORDERED_FORMAT,
         Some(_) => false,
         None => envelope["format"]
             .as_u64()
-            .is_some_and(|v| v < super::sync::ORDERED_FORMAT as u64),
+            .is_some_and(|v| (1..=4).contains(&v)),
     };
     if !supported
         || envelope["budget"]["schemaVersion"].as_u64().unwrap_or(0)
@@ -687,6 +674,7 @@ async fn connect<'a>(cloud: &'a Cloud, library: &Library) -> Result<(String, Tra
 fn save_bootstrap(library: &Library, account: &str, bootstrap: &Value) -> Result<()> {
     let mut library = library.lock();
     let mut state = library.account_state(account)?;
+    withdrawal::before_bootstrap(&library, account, &state["bootstrap"], bootstrap)?;
     state["protocol"] = bootstrap["protocol"].clone();
     state["bootstrap"] = bootstrap.clone();
     if let Some(kept) = state["bootstrap"].as_object_mut() {
@@ -2481,16 +2469,6 @@ fn effects_stream(head:&Head) -> bool {
     head.payload.as_ref().is_some_and(|p| matches!(p.context["writer"].as_str(),Some("effects-1"|"effects-base-1")))
 }
 
-fn action_stream(head: &Head) -> bool {
-    if effects_stream(head) { return true; }
-    head.payload.as_ref().is_some_and(|p| {
-        matches!(
-            p.context["writer"].as_str(),
-            Some("actions-1" | "actions-base-1")
-        )
-    })
-}
-
 /// How far a copy with everything `head` tells of has come.
 fn position(head: &Head) -> String {
     urbudget_core::sync_storage::position(&head.version, head.access.as_ref().map_or(0, |a| a.personal))
@@ -2758,7 +2736,7 @@ async fn send_saved(
             serde_json::from_value(receipt["budget"].clone()).map_err(|e| e.to_string())?;
         observe(library, account, bootstrap, Some(key), &head)?;
         if library_api::with_store(db, library, &entry.id, |store| store.has_pending_edits())?
-            || matches!(intent.manifest["payload"]["context"]["writer"].as_str(),Some("actions-1"|"effects-1"))
+            || matches!(intent.manifest["payload"]["context"]["writer"].as_str(),Some("effects-1"))
                 && head.version.parse::<u64>().ok()
                     != intent
                         .expected_version
@@ -3007,7 +2985,7 @@ async fn process_budget(
             acknowledged_local_revision: status.revision,
             base: received.budget,
         };
-        store.install_download(&binding, &status.token, action_stream(&head), false, received.own.as_ref())?;
+        store.install_download(&binding, &status.token, effects_stream(&head), false, received.own.as_ref())?;
         drop(store);
         let mut catalog = library.lock();
         catalog.activate_binding(&entry.id, account, remote_id, &head.incarnation)?;
@@ -3193,13 +3171,13 @@ async fn process_budget(
             base: remote,
         };
         if incarnation_changed {
-            let saved = store.install_download(&new_binding, &status.token, action_stream(&head), true, received.own.as_ref())?;
+            let saved = store.install_download(&new_binding, &status.token, effects_stream(&head), true, received.own.as_ref())?;
             changed = saved.token != status.token;
             return Ok(());
         }
-        let receipts = action_stream(&head) || bootstrap["editProofs"] == 1;
+        let receipts = effects_stream(&head) || bootstrap["editProofs"] == 1;
         let mut new_binding = new_binding;
-        if !action_stream(&head) && dirty && new_binding.writers.confirmed.is_empty() {
+        if !effects_stream(&head) && dirty && new_binding.writers.confirmed.is_empty() {
             new_binding.writers.confirmed = store.checkpoint_guards(
                 &binding.base, &new_binding.base, &head.version, binding.writers.confirmed.clone(),
             )?;
@@ -3493,8 +3471,8 @@ async fn drain_lifecycle(
         }
         let mut manifest = json!({"accountId":account,"installationId":transport.installation,"operationId":job.operation_id,"kind":job.kind,
             "keyGeneration":bootstrap["keyGeneration"],"catalogEpoch":bootstrap["catalogEpoch"],"budgetId":remote,"incarnation":head.incarnation,"expectedVersion":head.version});
-        if bootstrap["orderedEdits"] == 1 && matches!(job.kind.as_str(), "trash" | "purge") {
-            manifest["writer"] = json!(if effects_stream(&head) {"effects-1"} else if action_stream(&head) {"actions-1"} else {"ordered-1"});
+        if effects_stream(&head) && matches!(job.kind.as_str(), "trash" | "purge") {
+            manifest["writer"] = json!("effects-1");
         }
         if let Some(a)=&head.access {
             if a.role!="owner"{library.lock().finish_job(&job.operation_id,&json!({"outcome":"rejected","code":"owner_required"}))?;return Ok(())}
@@ -4117,7 +4095,7 @@ mod deletion_review_tests {
         assert_eq!(payload.context, context);
         assert!(!serde_json::to_string(&payload).unwrap().contains("uncleared"));
         let plain = crypto::open(&key, &aad(&context, false), &bytes).unwrap();
-        for data in [plain, super::super::sync::encode_budget(1, &budget, Some(&base), None).unwrap()] {
+        for data in [plain, super::super::sync::encode_budget(1, &budget, Some(&base)).unwrap()] {
             let raw: Value = serde_json::from_slice(&crypto::decompress(&data).unwrap()).unwrap();
             assert_eq!(raw["format"], super::super::sync::FIELD_FORMAT);
             assert_eq!(raw["changes"]["fields"], json!({"transactions":{"rows":{
@@ -4129,25 +4107,15 @@ mod deletion_review_tests {
     }
 
     #[test]
-    fn ordered_envelope_authenticates_the_writer_and_keeps_instructions_private() {
-        let key = [9; 32];
-        let context = json!({"format":"v2","accountId":"account","budgetId":"b",
-            "incarnation":"i","keyGeneration":"7","parentVersion":"41","operationId":"op",
-            "writer":"ordered-1"});
-        let base = urbudget_core::test_support::sample();
-        let mut saved = base.clone();
-        saved.name = "Private decision".into();
-        let edits = json!([{"patch":{"name":saved.name}}]);
-        let (bytes, payload) = seal_edits(&key, &context, &saved, Some(&base), Some(&edits)).unwrap();
-        assert!(!serde_json::to_string(&payload).unwrap().contains("Private decision"));
-        let mut downgraded = context.clone();
-        downgraded.as_object_mut().unwrap().remove("writer");
-        assert!(crypto::open(&key, &aad(&downgraded, false), &bytes).is_err());
-        let plain = crypto::open(&key, &aad(&context, false), &bytes).unwrap();
-        let raw: Value = serde_json::from_slice(&crypto::decompress(&plain).unwrap()).unwrap();
-        assert_eq!(raw["format"], super::super::sync::ORDERED_FORMAT);
-        assert_eq!(raw["ordered"], edits);
-        assert_eq!(serde_json::from_value::<Budget>(raw["budget"].clone()).unwrap(), saved);
+    fn retired_preview_envelopes_are_never_opened_as_snapshots() {
+        for format in 5..=9 {
+            let head: Head = serde_json::from_value(json!({
+                "budgetId":"b","incarnation":"i","version":"1","state":"active",
+                "keyGeneration":"1","updatedAt":"","updatedSequence":"1","device":"test"
+            })).unwrap();
+            let error = decode_checkpoint(&head, json!({"format":format,"budget":urbudget_core::test_support::sample()})).unwrap_err();
+            assert!(crate::format::is_update_required(&error));
+        }
     }
 
     #[test]

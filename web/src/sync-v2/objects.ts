@@ -9,6 +9,7 @@ import { MAX_COUNTER, RETENTION_MS } from "./protocol";
 export const objectReferences = (key: string) => `(EXISTS(SELECT 1 FROM sync_budgets WHERE object_key=${key})
  OR EXISTS(SELECT 1 FROM sync_heads_v2 WHERE object_key=${key})
  OR EXISTS(SELECT 1 FROM sync_conversion_backups WHERE object_key=${key})
+ OR EXISTS(SELECT 1 FROM sync_shared_recovery WHERE object_key=${key})
  OR EXISTS(SELECT 1 FROM sync_action_history WHERE object_key=${key})
  OR EXISTS(SELECT 1 FROM sync_staging_v2 s JOIN sync_objects_v2 reserved_object ON reserved_object.object_key=s.object_key
    WHERE s.object_key=${key} AND s.expires_at>$at AND reserved_object.state IN ('uploading','ready')))`;
@@ -77,6 +78,9 @@ export async function maintainSyncV2(env: Env) {
   }
   const before = new Date(Date.now() - RETENTION_MS).toISOString();
   await env.DB.batch([
+    // Expiry is enforced on reads too. Bound deletion work for each sweep.
+    statement(env.DB, `DELETE FROM sync_shared_recovery WHERE rowid IN
+      (SELECT rowid FROM sync_shared_recovery WHERE expires_at<=$at ORDER BY expires_at LIMIT 1000)`, { at }),
     statement(env.DB, `UPDATE sync_accounts_v2 AS a SET min_cursor=CAST(MAX(CAST(min_cursor AS INTEGER),COALESCE(
       (SELECT MAX(CAST(sequence AS INTEGER)) FROM sync_events_v2 e WHERE e.user_id=a.user_id AND e.created_at<$before),0)) AS TEXT)
       WHERE EXISTS(SELECT 1 FROM sync_events_v2 e WHERE e.user_id=a.user_id AND e.created_at<$before AND CAST(e.sequence AS INTEGER)>CAST(a.min_cursor AS INTEGER))`, { before }),

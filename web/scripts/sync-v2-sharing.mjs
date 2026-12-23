@@ -780,13 +780,16 @@ export async function sharingChecks(kit) {
       const fresh = await join(olga, tag + "-owner-no-copy");
       await settled(fresh);
       const freshRow = (await fresh.call("sync_household", { forEmail: olga.email })).rows[0];
-      assert.ok(!freshRow.actions.some(x => x.request.action === "restore"));
+      const fallback = freshRow.actions.find(x => x.request.action === "restore");
+      assert.ok(fallback?.confirm && fallback?.detail, JSON.stringify(freshRow));
       const ask = (d, fields) => d.call("sync_membership", { ...back.request, forEmail: olga.email, ...fields });
       await assert.rejects(ask(fresh, {}), /Refresh and try again/);
       await assert.rejects(ask(a, { version: "0" }), /Refresh and try again/);
       await assert.rejects(ask(a, { newer: !back.request.newer }), /Refresh and try again/);
-      await a.call("sync_membership", { ...back.request, forEmail: olga.email });
-      await settled(a, c, a);
+      await fresh.call("sync_membership", { ...fallback.request, forEmail: olga.email });
+      await fresh.restart();
+      await fresh.call("sync_unlock", { secret });
+      await settled(fresh, a, c, a);
       assert.equal((await resource(a, uid)).epoch, epoch + 1, "the budget didn't get a new key");
       assert.ok(!(await shown()).actions.some(x => x.request.action === "restore"));
       if (tag === "whole") { await out(); await settled(a, c, a); assert.equal((await resource(a, uid)).epoch, epoch + 2); }
@@ -821,7 +824,7 @@ export async function sharingChecks(kit) {
       await member(a, uid, "remove", { grant });
       await settled(a, c);
       const act = await back();
-      assert.match(act.detail, /update this device first/);
+      assert.match(act.detail, /Update UrBudget first/);
       await a.call("sync_membership", { ...act.request, forEmail: oren.email });
       await settled(a, c, a);
       await clear(c, "existing-2");

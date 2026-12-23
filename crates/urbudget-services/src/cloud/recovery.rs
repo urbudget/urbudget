@@ -110,7 +110,7 @@ fn context(account: &str, generation: &str) -> Vec<u8> {
 
 /// Makes a recovery code for `key`: the code as people read it, and what the server keeps for
 /// it, `{salt, wrapped}`. Stretching the code takes as long as a passphrase does.
-fn wrap(account: &str, generation: &str, key: &crypto::Key) -> Result<(String, Value), String> {
+pub(super) fn wrap(account: &str, generation: &str, key: &crypto::Key) -> Result<(String, Value), String> {
     let code = codes::encode(&codes::new(codes::Kind::Recovery)?);
     let salt: [u8; crypto::SALT_LEN] = crypto::random()?;
     let sealed = crypto::seal(&crypto::derive(&code, &salt)?, &context(account, generation), key)?;

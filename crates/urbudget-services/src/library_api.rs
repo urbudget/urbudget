@@ -25,7 +25,7 @@ pub async fn dispatch(cloud: &Cloud, db: &Database, library: &Library, histories
         }
         "library_empty_trash" => empty_trash(db, library)?,
         "library_trash" | "library_restore" | "library_evict" | "library_recover" | "library_purge" => {
-            lifecycle(cloud, db, library, method.trim_start_matches("library_"), &text("id")?).await?
+            lifecycle(cloud, db, library, method.trim_start_matches("library_"), &text("id")?, p["previousSecret"].as_str()).await?
         }
         "editor_checkpoint" => {
             checkpoint(db, library, &budget(), text("id")?, text("epoch")?, p["target"].clone(), p["baseline"].clone(), p["values"].clone())?;
@@ -348,9 +348,10 @@ pub async fn lifecycle(
     library: &Library,
     kind: &str,
     id: &str,
+    previous_secret: Option<&str>,
 ) -> Result<Value, String> {
     if let Some(withdrawn) = id.strip_prefix("withdrawn-") {
-        let recovered = cloud::v2::withdrawal::act(cloud, library, withdrawn, kind)?;
+        let recovered = cloud::v2::withdrawal::act(cloud, library, withdrawn, kind, previous_secret)?;
         return Ok(json!({"library":snapshot(db,library)?,"active":active_snapshot(db)?,"recoveredId":recovered}));
     }
     let entry = library

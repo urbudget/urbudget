@@ -4051,4 +4051,5 @@
     <string name="connected_to_address">已连接到 %1$s。</string>
     <string name="cloud_remove_device">移除此设备？</string>
     <string name="cloud_remove_device_detail">请仅移除旧的安装记录。这样就能继续同步，无需等待更新。设备上的本地预算和密钥会保留。应用更新后可以重新注册。</string>
+    <string name="cloud_reset_recovery_warning">请先在其他设备上恢复共享预算中尚未发送的更改。重置后，打开本地副本可能需要之前的口令或恢复码。</string>
 </resources>

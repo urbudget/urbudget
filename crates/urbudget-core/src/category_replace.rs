@@ -473,7 +473,7 @@ impl Request {
     /// Broker accounts take their lines from this edit's own time on every device.
     pub(crate) fn settle(&self, b: &mut Budget) { crate::investments::settle_at(b, &self.at) }
 
-    pub(crate) fn execute(&self, b: &Budget, version: u8) -> Result<Option<Budget>, String> {
+    pub(crate) fn execute(&self, b: &Budget) -> Result<Option<Budget>, String> {
         if self.id.is_empty() || self.replacement.as_ref() == Some(&self.id) {
             return Err("Invalid category replacement".into());
         }
@@ -490,8 +490,6 @@ impl Request {
         match perform_checked(&mut after, self) {
             Ok(_) => {}
             Err(ReplacementFailure::Unavailable(_)) => return Ok(None),
-            // Format 4 recorded both outcomes as unavailable.
-            Err(ReplacementFailure::Execution(_)) if version == 4 => return Ok(None),
             Err(ReplacementFailure::Execution(error)) => return Err(error),
         }
         crate::subcategories::settle(&before, &mut after, &touched)?;

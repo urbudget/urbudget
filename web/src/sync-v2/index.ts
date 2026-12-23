@@ -93,7 +93,7 @@ syncV2.get("/bootstrap", async c => {
     trust: capable(c) ? (await statement(c.env.DB,`SELECT budget_uid AS uid,version,sealed FROM sync_personal
       WHERE user_id=$user AND cell='trust' ORDER BY budget_uid`,{user:user(c)}).all()).results : [],
     admissions: c.env.SYNC_ADMISSIONS_ENABLED==="1", sharing: sponsor || guest, canSponsor: sponsor,
-    sharedWritesPaused: c.env.SYNC_SHARED_WRITES_PAUSED === "1", budgetIdentities: 1, orderedEdits: 1, editReceipts: 1, editProofs: 1, effects: moving.enabled, waitsForUpdates: moving.waits, convertLegacy: moving.enabled && c.env.SYNC_V2_PUBLICATION_PAUSED !== "1", actions: c.env.SYNC_ACTIONS_ENABLED === "1", live: enabled(c.env, user(c)), fastSaves: fastSaves(c.env, user(c)), accountId: user(c), protocol: a?.protocol ?? 1, keyGeneration,
+    sharedWritesPaused: c.env.SYNC_SHARED_WRITES_PAUSED === "1", budgetIdentities: 1, editReceipts: 1, editProofs: 1, effects: moving.enabled, waitsForUpdates: moving.waits, convertLegacy: moving.enabled && c.env.SYNC_V2_PUBLICATION_PAUSED !== "1", live: enabled(c.env, user(c)), fastSaves: fastSaves(c.env, user(c)), accountId: user(c), protocol: a?.protocol ?? 1, keyGeneration,
     salt: a?.protocol === 2 ? a.salt : legacy?.salt ?? null, check: a?.protocol === 2 ? a.key_check : legacy?.key_check ?? null,
     // What the key is made from, so a device knows what to ask for: a recovery code the app made
     // ("code") or a passphrase someone chose. `recovery` is a replacement recovery code's copy of the key.
@@ -360,7 +360,7 @@ syncV2.get("/budgets/:id/content", async c => {
   const read = () => statement(c.env.DB, `SELECT h.object_key,${needsUpdate} AS newer,${visibleHead()} AS head FROM ${readable} WHERE r.user_id=$user AND r.alias=$budget AND r.generation=$generation AND r.epoch=$epoch
     AND EXISTS(SELECT 1 FROM sessions WHERE id=$session AND user_id=$user AND expires_at>$at)`, { ...reader(c),generation:a.key_generation,epoch:a.catalog_epoch,budget: c.req.param("id") }).first<{ object_key: string | null; newer: number; head: string }>();
   const row = await read();
-  const head: Head | null = row ? JSON.parse(row.head) : null;
+  const head: (Head & {access?: {role: string}}) | null = row ? JSON.parse(row.head) : null;
   if (!head) throw new ApiError(404, "unknown_budget", "The account has no such budget identity.");
   if (head.version !== expected || head.incarnation !== incarnation) throw new ApiError(409, "version_changed", "The budget head changed.", { head });
   if (!row!.object_key || head.state === "purged" || (head.state === "trashed" && (!head.retainedUntil || head.retainedUntil <= now()))) throw new ApiError(410, "gone", "The retained payload is no longer available.", { head });
@@ -368,12 +368,20 @@ syncV2.get("/budgets/:id/content", async c => {
   // The current head check above fences concurrent restore and compaction.
   // A reader may walk back only within this authenticated incarnation.
   const at = c.req.query("at");
+  const recovery = c.req.query("recovery") === "1";
+  if (recovery && (at === undefined || head.state !== "active" || head.access?.role !== "owner"))
+    throw new ApiError(403, "owner_required", "Only the owner can restore an earlier checkpoint.");
   let key = row!.object_key;
   let payload = head.payload;
   if (at !== undefined) {
-    const page = await statement(c.env.DB, `SELECT object_key,payload FROM sync_action_history h JOIN sync_access r ON r.owner_id=h.user_id AND r.storage_id=h.budget_id
+    const page = await statement(c.env.DB, recovery
+      ? `SELECT h.object_key,h.payload FROM sync_shared_recovery h JOIN sync_access r USING(budget_uid)
+        WHERE r.user_id=$user AND r.owner_id=h.user_id AND r.storage_id=h.budget_id AND r.alias=$budget
+          AND r.role='owner' AND r.status='active' AND r.key_epoch=h.key_epoch
+          AND h.incarnation=$incarnation AND h.version=$at AND h.expires_at>$now`
+      : `SELECT object_key,payload FROM sync_action_history h JOIN sync_access r ON r.owner_id=h.user_id AND r.storage_id=h.budget_id
       WHERE r.user_id=$user AND r.alias=$budget AND r.status='active' AND incarnation=$incarnation AND version=$at`,
-      { user: user(c), budget: head.budgetId, incarnation: head.incarnation, at: counter(at, "at") })
+      { user: user(c), budget: head.budgetId, incarnation: head.incarnation, at: counter(at, "at"), ...(recovery ? { now: now() } : {}) })
       .first<{object_key: string; payload: string}>();
     if (!page) throw new ApiError(409, "version_changed", "Reload the stream from its latest checkpoint.");
     key = page.object_key;
@@ -507,6 +515,14 @@ syncV2.get("/sharing/resources",async c=>{
         JOIN sync_readers s ON s.budget_uid=i.budget_uid AND s.user_id=a.actor
         WHERE h.user_id=i.user_id AND h.budget_id=i.budget_id
     ) END AS savedBy,
+    CASE WHEN r.role='owner' AND i.key_epoch>0 THEN (
+      SELECT json_object('version',h.version,'incarnation',h.incarnation,
+        'first',CAST(COALESCE((SELECT MIN(CAST(version AS INTEGER)) FROM sync_action_history x
+          WHERE x.user_id=i.user_id AND x.budget_id=i.budget_id AND x.incarnation=h.incarnation),CAST(h.version AS INTEGER)) AS TEXT),
+        'archive',(SELECT CAST(MIN(CAST(version AS INTEGER)) AS TEXT) FROM sync_shared_recovery x
+          WHERE x.budget_uid=i.budget_uid AND x.key_epoch=i.key_epoch AND x.incarnation=h.incarnation AND x.expires_at>$at))
+      FROM sync_heads_v2 h WHERE h.user_id=i.user_id AND h.budget_id=i.budget_id AND h.state='active'
+    ) END AS recovery,
     (SELECT state FROM sync_heads_v2 WHERE user_id=i.user_id AND budget_id=i.budget_id) AS state` : "";
   const rows=await statement(c.env.DB,`SELECT r.budget_uid AS uid,r.alias AS budgetId,r.grant_id AS grantId,
       r.role,r.status,r.roster,r.write_revision AS writeRevision,r.key_epoch AS epoch,
@@ -514,8 +530,10 @@ syncV2.get("/sharing/resources",async c=>{
       i.successor=r.grant_id AS offered${people}
     FROM sync_access r JOIN sync_budget_identities i USING(budget_uid)
     WHERE r.user_id=$user AND ${unlocked}`,p).all();
-  return c.json({resources:rows.results.map(({people,...row}) =>
-    typeof people === "string" ? {...row,people:JSON.parse(people)} : row),
+  return c.json({resources:rows.results.map(({people,recovery,...row}) => ({
+    ...row, ...(typeof people === "string" && {people:JSON.parse(people)}),
+    ...(typeof recovery === "string" && {recovery:JSON.parse(recovery)}),
+  })),
     admissions:c.env.SYNC_ADMISSIONS_ENABLED==="1"});
 });
 // For the owner's devices alone. `proof` shows that a new member's key came with the invitation.

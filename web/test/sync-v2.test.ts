@@ -59,10 +59,9 @@ describe("sync v2 publication", () => {
     await setup();
     const initial = await content("2");
     await perform("2", initial.m, initial.bytes);
-    env.SYNC_ACTIONS_ENABLED = "1";
     const update = async (sequence:number, parent:number, writer:string) => {
       const page = await content(String(sequence), {kind:"update", incarnation:"incarnation_2", expectedVersion:String(parent), newIncarnation:undefined});
-      page.m.payload!.context.writer = writer;
+      if (writer) page.m.payload!.context.writer = writer;
       page.m.editIds = ["save_"+sequence];
       page.m.editProofs = ["Y".repeat(43)];
       return (await perform(String(sequence),page.m,page.bytes)).receipt;
@@ -75,7 +74,7 @@ describe("sync v2 publication", () => {
     expect((await update(6,2,"effects-1")).budget.version).toBe("3");
     const count = async () => (await env.DB.prepare("SELECT COUNT(*) AS n FROM sync_action_history").first<{n:number}>())?.n;
     expect(await count()).toBe(1);
-    expect((await update(7,3,"actions-base-1")).code).toBe("upgrade_required");
+    expect((await update(7,3,"")).code).toBe("upgrade_required");
     expect((await update(8,3,"effects-base-1")).budget.version).toBe("4");
     expect(await count()).toBe(0);
     const read = await call("/budgets/budget_a/receipts", {method:"POST",headers:await scope(),
@@ -96,7 +95,7 @@ describe("sync v2 publication", () => {
     });
     expect((await receipts.json()).receipts).toHaveLength(5);
     const trash: Manifest = { ...initial.m, kind: "trash", incarnation: "incarnation_2", expectedVersion: "33",
-      operationId: "legacy_trash", writer: "actions-1" };
+      operationId: "legacy_trash" };
     delete trash.payload;
     delete trash.newIncarnation;
     expect((await perform("38", trash)).receipt.code).toBe("upgrade_required");
@@ -104,10 +103,10 @@ describe("sync v2 publication", () => {
     const restore = async (seq: string, writer: string) => {
       const page = await content(seq, { kind: "restore", incarnation: "incarnation_2", expectedVersion: "34",
         source: { incarnation: "incarnation_2", version: "34", sha256: initial.m.payload!.sha256 } });
-      page.m.payload!.context.writer = writer;
+      if (writer) page.m.payload!.context.writer = writer;
       return (await perform(seq, page.m, page.bytes)).receipt;
     };
-    expect((await restore("40", "actions-base-1")).code).toBe("upgrade_required");
+    expect((await restore("40", "")).code).toBe("upgrade_required");
     expect((await restore("41", "effects-base-1")).budget).toMatchObject({
       incarnation: "incarnation_41", state: "active", version: "35"
     });
@@ -115,11 +114,12 @@ describe("sync v2 publication", () => {
 
   it("matches opaque edit proofs to a scoped prefix after compaction", async () => {
     await setup();
-    env.SYNC_ACTIONS_ENABLED = "1";
     const initial = await content("2");
+    env.SYNC_EFFECTS_ENABLED = "1";
+    initial.m.payload!.context.writer = "effects-base-1";
     await perform("2", initial.m, initial.bytes);
     const page = await content("3", {kind:"update", incarnation:"incarnation_2", expectedVersion:"1", newIncarnation:undefined});
-    page.m.payload!.context.writer = "actions-1";
+    page.m.payload!.context.writer = "effects-1";
     page.m.editIds = ["first","second"];
     page.m.editProofs = ["X".repeat(43)];
     expect((await post("/mutations/3/prepare",page.m)).status).toBe(400);
@@ -127,7 +127,7 @@ describe("sync v2 publication", () => {
     const accepted = await perform("3",page.m,page.bytes);
     expect(accepted.receipt.editProofs).toEqual(page.m.editProofs);
     const checkpoint = await content("4", {kind:"update",incarnation:"incarnation_2",expectedVersion:"2",newIncarnation:undefined});
-    checkpoint.m.payload!.context.writer = "actions-base-1";
+    checkpoint.m.payload!.context.writer = "effects-base-1";
     checkpoint.m.editIds = ["third"];
     checkpoint.m.editProofs = ["Y".repeat(43)];
     await perform("4",checkpoint.m,checkpoint.bytes);
@@ -143,27 +143,31 @@ describe("sync v2 publication", () => {
   it("orders concurrent encrypted action pages once and fences replacement checkpoints", async () => {
     await setup();
     const initial = await content("2");
+    env.SYNC_EFFECTS_ENABLED = "1";
+    initial.m.payload!.context.writer = "effects-base-1";
     await perform("2", initial.m, initial.bytes);
     await registered("device_b");
     const update = async (seq: string, device: string, version: string, writer: string, data: string) => {
-      const next = await content(seq, { installationId: device, kind: "update", incarnation: "incarnation_2",
+      const next = await content(seq, { installationId: device, operationId: device === installationId ? "operation_"+seq : device+"_"+seq, kind: "update", incarnation: "incarnation_2",
         newIncarnation: undefined, expectedVersion: version }, data);
-      next.m.payload!.context.writer = writer;
-      if (writer.startsWith("actions")) next.m.editIds = [`first_${device}_${seq}`, `second_${device}_${seq}`];
+      if (writer) {
+        next.m.payload!.context.writer = writer;
+        next.m.editIds = [`first_${device}_${seq}`, `second_${device}_${seq}`];
+        next.m.editProofs = next.m.editIds.map(() => "x".repeat(43));
+      }
       return perform(seq, next.m, next.bytes);
     };
     const read = async (version: string, at: string) =>
       call(`/budgets/budget_a/content?version=${version}&incarnation=incarnation_2&at=${at}`, { headers: await scope() });
-    const append = (seq: string, device: string) => update(seq, device, "1", "actions-1", device);
-    expect((await append("3", installationId)).receipt.code).toBe("activation_disabled");
-    env.SYNC_ACTIONS_ENABLED = "1";
+    const append = (seq: string, device: string) => update(seq, device, "1", "effects-1", device);
+    expect((await update("3", installationId, "1", "", "legacy")).receipt.code).toBe("upgrade_required");
     const first = await append("4", installationId);
     expect(first.receipt.budget.version).toBe("2");
-    env.SYNC_ACTIONS_ENABLED = "0";
+    env.SYNC_EFFECTS_ENABLED = "0";
     const rejected = await append("1", "device_b");
     expect(rejected.receipt.code).toBe("conflict");
     expect(await append("1", "device_b")).toEqual(rejected);
-    const retry = () => update("2", "device_b", "2", "actions-1", "device_b");
+    const retry = () => update("2", "device_b", "2", "effects-1", "device_b");
     const second = await retry();
     expect(second.receipt.budget.version).toBe("3");
     expect(await retry()).toEqual(second);
@@ -173,17 +177,18 @@ describe("sync v2 publication", () => {
     expect(await (await read("3", "1")).text()).toBe("synthetic encrypted snapshot");
     expect(await (await read("3", "2")).text()).toBe(installationId);
     expect((await read("2", "1")).status).toBe(409);
-    expect((await update("5", installationId, "3", "ordered-1", "legacy")).receipt.code).toBe("upgrade_required");
-    expect((await update("6", installationId, "2", "actions-base-1", "stale")).receipt.code).toBe("conflict");
-    expect((await update("7", installationId, "3", "actions-base-1", "checkpoint")).receipt.budget.version).toBe("4");
+    expect((await update("5", installationId, "3", "", "legacy")).receipt.code).toBe("upgrade_required");
+    expect((await update("6", installationId, "2", "effects-base-1", "stale")).receipt.code).toBe("conflict");
+    expect((await update("7", installationId, "3", "effects-base-1", "checkpoint")).receipt.budget.version).toBe("4");
     expect((await read("4", "2")).status).toBe(409);
     expect(await env.DB.prepare("SELECT * FROM sync_action_history").first()).toBeNull();
     expect(await append("4", installationId)).toEqual(first);
     // A new delivery sequence cannot reuse that immutable page ID.
     const copy = await content("8", { operationId: "operation_4", kind: "update",
       incarnation: "incarnation_2", newIncarnation: undefined, expectedVersion: "4" });
-    copy.m.payload!.context.writer = "actions-1";
+    copy.m.payload!.context.writer = "effects-1";
     copy.m.editIds = ["fresh_edit"];
+    copy.m.editProofs = ["Y".repeat(43)];
     expect((await perform("8", copy.m, copy.bytes)).receipt.code).toBe("operation_reused");
     const ids = [`first_${installationId}_4`, `second_${installationId}_4`];
     expect(first.receipt.edits).toEqual(ids.map((id, ordinal) => ({ id, ordinal })));
@@ -194,24 +199,49 @@ describe("sync v2 publication", () => {
     copy.m.operationId = "different_id";
     copy.m.payload!.context.operationId = copy.m.operationId;
     copy.m.editIds.push(ids[0]);
+    copy.m.editProofs.push("Y".repeat(43));
     const reused = await perform("9", copy.m, copy.bytes);
     expect(reused.receipt.code).toBe("edit_reused");
     expect(reused.receipt.edits).toEqual([]);
     expect((await lookup("fresh_edit")).status).toBe(404);
   });
+  it("retires a preview slot staged before the upgrade without installing it", async () => {
+    await setup();
+    const { m, bytes } = await content("2");
+    const { digest } = await (await post("/mutations/2/prepare", m)).json();
+    expect((await call("/mutations/2/blob", { method:"PUT",headers:{...headers(),"X-Sync-Digest":digest},body:bytes })).status).toBe(200);
+    m.payload!.context.writer = "ordered-1";
+    const oldDigest = await manifestDigest(m);
+    await env.DB.prepare("UPDATE sync_staging_v2 SET manifest=?1,digest=?2 WHERE digest=?3")
+      .bind(canonical(m),oldDigest,digest).run();
+    const finish = async () => (await post("/mutations/2/commit", {digest:oldDigest})).json();
+    const done = await finish();
+    expect(done.receipt).toMatchObject({outcome:"rejected",code:"upgrade_required"});
+    expect(await finish()).toEqual(done);
+    expect(await env.DB.prepare("SELECT 1 FROM sync_heads_v2").first()).toBeNull();
+    const fresh = await content("3");
+    expect((await perform("3",fresh.m,fresh.bytes)).receipt.budget.version).toBe("1");
+  });
+
   it("rejects malformed edit lists before reserving the installation slot", async () => {
     await setup();
     const initial = await content("2");
+    env.SYNC_EFFECTS_ENABLED = "1";
+    initial.m.payload!.context.writer = "effects-base-1";
     await perform("2", initial.m, initial.bytes);
-    env.SYNC_ACTIONS_ENABLED = "1";
     const next = await content("3", { kind: "update", incarnation: "incarnation_2",
       newIncarnation: undefined, expectedVersion: "1" });
-    next.m.payload!.context.writer = "actions-1";
+    for (const retired of ["ordered-1","actions-1","actions-base-1"]) {
+      next.m.payload!.context.writer = retired;
+      expect((await post("/mutations/3/prepare", { ...next.m, editIds:["a"],editProofs:["p".repeat(43)] })).status).toBe(400);
+    }
+    next.m.payload!.context.writer = "effects-1";
     for (const editIds of [undefined, [], ["same", "same"], [""], [1], Array.from({ length: 513 }, (_, i) => "a" + i)]) {
-      const response = await post("/mutations/3/prepare", { ...next.m, editIds });
+      const response = await post("/mutations/3/prepare", { ...next.m, editIds, editProofs: editIds?.map(() => "Z".repeat(43)) });
       expect(response.status).toBe(400);
     }
     next.m.editIds = Array.from({ length: 512 }, (_, i) => "a" + i);
+    next.m.editProofs = next.m.editIds.map(() => "Y".repeat(43));
     const accepted = await perform("3", next.m, next.bytes);
     expect(accepted.receipt.edits).toHaveLength(512);
     expect(accepted.receipt.edits.at(-1)).toEqual({ id: "a511", ordinal: 511 });
@@ -491,7 +521,6 @@ describe("sync v2 account controls and retention", () => {
   });
   it("conditionally converts seven active and two retained heads without restoring or extending trash", async () => {
     env.SYNC_EFFECTS_ENABLED = "1";
-    env.SYNC_ACTIONS_ENABLED = "0";
     await env.DB.prepare("INSERT INTO sync_keys(user_id,salt,key_check,created_at,generation) VALUES (?1,'abcdefghijklmnop','check','2026-01-01',7)").bind(accountId).run();
     for (let n=0;n<9;n++) {
       await env.SYNC.put(`source_${n}`, "legacy bytes");
@@ -500,7 +529,7 @@ describe("sync v2 account controls and retention", () => {
     await registered();
     await perform("1",{ accountId, installationId, operationId:"migrate", kind:"migrateProtocol", keyGeneration:"7", catalogEpoch:(await boot()).catalogEpoch, expectedProtocol:1 });
     const b = await boot();
-    expect(b).toMatchObject({effects:true, convertLegacy:true, actions:false});
+    expect(b).toMatchObject({effects:true, convertLegacy:true});
     env.SYNC_V2_PUBLICATION_PAUSED = "1";
     expect(await boot()).toMatchObject({effects:true, convertLegacy:false, publicationPaused:true});
     delete env.SYNC_V2_PUBLICATION_PAUSED;

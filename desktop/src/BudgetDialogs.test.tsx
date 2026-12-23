@@ -21,6 +21,26 @@ it("can open another budget without offering a summary-dependent new budget acti
   expect(close).toHaveBeenCalled();
 });
 
+it("asks for the previous secret only for the local copy and clears it on cancel", async () => {
+  vi.mocked(api.listBudgets).mockResolvedValue([{ id: "withdrawn-copy", accountId: "member", scope: "local",
+    lifecycle: "recovery", previousKey: true, name: "Recovered local changes", currency: "", path: "",
+    current: false, missing: false, lastOpened: null }]);
+  const action = vi.mocked(api.libraryAction).mockRejectedValueOnce(new Error("Wrong passphrase"));
+  render(<ManageBudgetsDialog open={vi.fn()} close={vi.fn()} />);
+  const button = () => screen.findByRole("button", { name: "Recover as a copy" });
+  const field = () => screen.getByLabelText(/Enter the previous sync passphrase/);
+  fireEvent.click(await button());
+  expect(action).not.toHaveBeenCalled();
+  fireEvent.change(field(), { target: { value: "cancelled" } });
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(await button());
+  expect((field() as HTMLInputElement).value).toBe("");
+  fireEvent.change(field(), { target: { value: "old phrase" } });
+  fireEvent.click(await button());
+  await waitFor(() => expect(action).toHaveBeenCalledWith("recover", "withdrawn-copy", "old phrase"));
+  await waitFor(() => expect((field() as HTMLInputElement).value).toBe(""));
+});
+
 it("opens the already-created budget on retry after switching failed", async () => {
   vi.mocked(api.createBudget).mockResolvedValue("created-budget");
   const open = vi.fn().mockRejectedValueOnce(new Error("Save the current budget first")).mockResolvedValue(undefined);

@@ -51,7 +51,7 @@ afterEach(() => env.DB.sqlite.close());
 
 /** A key change (`rotation`) gives a key to everyone the server lists, or to those `only` picks. */
 async function publish(user: string, seq: number, uid: string, version: number, rotation = false,
-  { only = () => true, successor }: { only?: (grant: string) => boolean; successor?: string } = {}) {
+  { only = () => true, successor, checkpoint = false }: { checkpoint?: boolean; only?: (grant: string) => boolean; successor?: string } = {}) {
   const request = client(user);
   const r = (await request("/sharing/resources")).resources.find((x: any) => x.uid === uid);
   const wraps = rotation
@@ -93,7 +93,7 @@ async function publish(user: string, seq: number, uid: string, version: number, 
         keyGeneration: String(r.epoch + Number(rotation)),
         operationId: op,
         parentVersion: String(version),
-        writer: rotation ? "effects-base-1" : "effects-1",
+        writer: rotation || checkpoint ? "effects-base-1" : "effects-1",
       },
     },
   };
@@ -123,6 +123,63 @@ async function household() {
   expect((await guest("/catalog/snapshot")).budgets).toHaveLength(2);
   return { uid, grant };
 }
+it("protects only the last two complete predecessor streams until an owner rotates", async () => {
+  const { uid, grant } = await household();
+  const checkpoint = async (n: number, seq: number) => {
+    expect((await (await publish("guest", seq, uid, n, false, {checkpoint:true}))()).code).toBe("accepted");
+  };
+  const saved = () => env.DB.sqlite.prepare("SELECT version FROM sync_shared_recovery ORDER BY CAST(version AS INTEGER)").all().map(r => r.version);
+  const resources = async () => (await owner("/sharing/resources?manage=1")).resources.find((r:any) => r.uid === uid);
+  expect(saved()).toEqual([]);
+  expect((await (await publish("guest", 1, uid, 3))()).code).toBe("accepted");
+  await checkpoint(4, 2);
+  expect(saved()).toEqual(["3","4"]);
+  const { budgetId, recovery } = await resources();
+  expect(recovery).toEqual({version:"5", incarnation:"inc", first:"5", archive:"3"});
+  const path = (id:string) => "/budgets/"+id+"/content?version=5&incarnation=inc&at=3";
+  await owner(path(budgetId), undefined, 409);
+  expect(await owner(path(budgetId)+"&recovery=1")).toBe("ciphertext");
+  await guest(path("grant_"+grant)+"&recovery=1", undefined, 403);
+  await checkpoint(5, 3);
+  expect(saved()).toEqual(["3","4","5"]);
+  await checkpoint(6, 4);
+  expect(saved()).toEqual(["5","6"]);
+  expect(env.DB.sqlite.prepare("SELECT * FROM sync_object_garbage JOIN sync_shared_recovery USING(object_key)").all()).toEqual([]);
+  expect((await (await publish("owner", 3, uid, 7, true))()).code).toBe("accepted");
+  expect(saved()).toEqual([]);
+});
+
+it("rolls back a failed archive pin with the checkpoint and allows one exact retry", async () => {
+  const { uid } = await household();
+  expect((await (await publish("guest", 1, uid, 3))()).code).toBe("accepted");
+  const commit = await publish("guest", 2, uid, 4, false, {checkpoint:true});
+  const db = env.DB.sqlite;
+  const before = () => db.prepare("SELECT version,object_key FROM sync_heads_v2 WHERE user_id='owner'").all();
+  const parent = before();
+  db.exec("CREATE TRIGGER interrupt_pin AFTER INSERT ON sync_shared_recovery BEGIN SELECT RAISE(ABORT,'interrupted'); END;");
+  const { digest } = db.prepare("SELECT digest FROM sync_staging_v2 WHERE user_id='guest'").get()!;
+  await guest("/mutations/2/commit", {digest}, 500);
+  expect(before()).toEqual(parent);
+  expect(db.prepare("SELECT * FROM sync_shared_recovery").get()).toBeUndefined();
+  expect(db.prepare("SELECT version FROM sync_action_history").all()).toEqual([{version:"3"}]);
+  db.exec("DROP TRIGGER interrupt_pin");
+  const receipt = await commit();
+  expect(receipt.code).toBe("accepted");
+  expect(await commit()).toEqual(receipt);
+  expect(db.prepare("SELECT version FROM sync_shared_recovery ORDER BY version").all()).toEqual([{version:"3"},{version:"4"}]);
+});
+
+it("expires owner recovery even before maintenance, and frees its objects", async () => {
+  const { uid } = await household();
+  expect((await (await publish("guest", 1, uid, 3, false, {checkpoint:true}))()).code).toBe("accepted");
+  const row = env.DB.sqlite.prepare("SELECT object_key,budget_id FROM sync_shared_recovery").get()!;
+  env.DB.sqlite.exec("UPDATE sync_shared_recovery SET expires_at='2000-01-01T00:00:00.000Z'");
+  await owner("/budgets/"+row.budget_id+"/content?version=4&incarnation=inc&recovery=1&at=3", undefined, 409);
+  await maintainSyncV2(env);
+  expect(env.DB.sqlite.prepare("SELECT * FROM sync_shared_recovery").get()).toBeUndefined();
+  expect(env.DB.sqlite.prepare("SELECT 1 FROM sync_object_garbage WHERE object_key=?").get(row.object_key)).toBeTruthy();
+});
+
 it("distinguishes a missing envelope from a withdrawal", async () => {
   const { uid, grant } = await household();
   await env.DB.prepare("DELETE FROM sync_envelopes WHERE budget_uid=?1 AND grant_id=?2")

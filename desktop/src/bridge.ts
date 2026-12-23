@@ -293,8 +293,8 @@ export const api = {
   secretStore: () => invoke<string | null>("secret_store"),
   library: () => libraryCall<LibrarySnapshot>("library_snapshot"),
   listBudgets: async () => (await libraryCall<LibrarySnapshot>("library_snapshot")).entries,
-  libraryAction: async (action: "trash" | "restore" | "evict" | "recover", id: string) => {
-    const result = await libraryCall<LibraryMutation>("library_" + action, { id });
+  libraryAction: async (action: "trash" | "restore" | "evict" | "recover", id: string, previousSecret?: string) => {
+    const result = await libraryCall<LibraryMutation>("library_" + action, previousSecret ? { id, previousSecret } : { id });
     window.dispatchEvent(new Event("urbudget-library-changed"));
     return result;
   },
@@ -512,6 +512,7 @@ export type OpenSnapshot = Omit<Snapshot, "budget"> & { budget: Budget | null };
 export type LibrarySnapshot = { firstRun?: boolean; version: string; activeId: string | null; entries: BudgetListing[] };
 export type LibraryMutation = { library: LibrarySnapshot; active: OpenSnapshot | null; recoveredId?: string };
 export type BudgetListing = {
+  previousKey?: boolean;
   /** Stable resource ID when published. Local commands continue to use id. */
   budgetUid?: string;
   /** Someone else's budget that can't be read here now: for want of the account, or of its sync key. */

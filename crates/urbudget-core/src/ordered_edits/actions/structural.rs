@@ -95,10 +95,6 @@ impl Action {
 }
 
 impl RowWrites {
-    pub(super) fn has_structural_command(&self) -> bool {
-        !self.advances.is_empty() || !self.create.is_empty() || !self.after_delete.is_empty()
-    }
-
     pub(super) fn creations(&mut self) {
         if let Some(rows) = &mut self.patch.transactions {
             self.create = std::mem::take(&mut rows.upsert);

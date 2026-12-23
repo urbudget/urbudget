@@ -5345,4 +5345,5 @@
     <string name="connected_to_address">متصل بـ \u2068%1$s\u2069.</string>
     <string name="cloud_remove_device">هل تريد إزالة هذا الجهاز؟</string>
     <string name="cloud_remove_device_detail">أزل التثبيت القديم فقط لتستمر المزامنة من دون انتظار تحديثه. يحتفظ الجهاز بميزانياته المحلية ومفتاحه. يمكن للتطبيق المحدّث التسجيل مجددًا.</string>
+    <string name="cloud_reset_recovery_warning">استردّ أولًا التعديلات المشتركة غير المرسلة على أجهزتك الأخرى. بعد إعادة الضبط، قد تحتاج إلى عبارة المرور السابقة أو رمز الاسترداد لفتح نسخة محلية.</string>
 </resources>

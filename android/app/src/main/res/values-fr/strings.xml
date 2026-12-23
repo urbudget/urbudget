@@ -4329,4 +4329,5 @@
     <string name="connected_to_address">Connecté à %1$s.</string>
     <string name="cloud_remove_device">Retirer cet appareil ?</string>
     <string name="cloud_remove_device_detail">Retirez uniquement une ancienne installation. La synchronisation pourra continuer sans attendre sa mise à jour. L’appareil conserve ses budgets locaux et sa clé. L’app mise à jour pourra se réinscrire.</string>
+    <string name="cloud_reset_recovery_warning">Récupérez d’abord les modifications non envoyées des budgets partagés sur vos autres appareils. Après la réinitialisation, une copie locale peut nécessiter votre ancienne phrase secrète ou votre code de récupération.</string>
 </resources>

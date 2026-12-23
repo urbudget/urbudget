@@ -23,7 +23,7 @@ export type Manifest = {
   resource?: Resource;
   accountId: string; installationId: string; operationId: string; kind: Kind;
   keyGeneration: string | null; catalogEpoch: string | null;
-  writer?: "ordered-1" | "actions-1" | "effects-1"; budgetId?: string; incarnation?: string; expectedVersion?: string; newIncarnation?: string;
+  writer?: "effects-1"; budgetId?: string; incarnation?: string; expectedVersion?: string; newIncarnation?: string;
   editIds?: string[]; editProofs?: string[]; payload?: Payload; source?: { incarnation: string; version: string; sha256: string | null };
   expectedProtocol?: number; key?: KeyDetails; closeOwned?: string;
 };
@@ -94,6 +94,13 @@ export function parseCancellationManifest(value: Record<string, unknown>, accoun
     invalid("The cancellation identity is invalid.");
   return value;
 }
+// Called for fresh manifests and for immutable slots staged by a previous Worker.
+export function supportedWriter(m: Manifest): boolean {
+  if (m.writer !== undefined && (m.writer !== "effects-1" || (m.kind !== "trash" && m.kind !== "purge"))) return false;
+  const writer = m.payload?.context?.writer;
+  return writer === undefined || writer === "effects-base-1" || (writer === "effects-1" && m.kind === "update");
+}
+
 export function parseManifest(value: Record<string, unknown>, account: string, installation: string): Manifest {
   const allowed = new Set(["accountId", "installationId", "operationId", "kind", "keyGeneration", "catalogEpoch", "budgetId", "incarnation", "expectedVersion", "newIncarnation", "payload", "source", "expectedProtocol", "key", "closeOwned", "writer", "editIds", "editProofs", "resource"]);
   if (Object.keys(value).some(k => !allowed.has(k))) invalid("The manifest contains an unsupported field.");
@@ -106,7 +113,7 @@ export function parseManifest(value: Record<string, unknown>, account: string, i
   if (value.keyGeneration !== null) counter(value.keyGeneration, "keyGeneration");
   if (value.catalogEpoch !== null && !validId(value.catalogEpoch)) invalid("The catalog epoch is invalid.");
   const m = value as Manifest;
-  if (m.writer !== undefined && ((m.writer !== "ordered-1" && m.writer !== "actions-1" && m.writer !== "effects-1") || (m.kind !== "trash" && m.kind !== "purge"))) invalid("Invalid lifecycle writer.");
+  if (!supportedWriter(m)) invalid("Unsupported stream writer.");
   const effects = isEffects(m.payload?.context?.writer);
   const r = m.resource;
   if (r !== undefined) {
@@ -127,7 +134,7 @@ export function parseManifest(value: Record<string, unknown>, account: string, i
       invalid("A shared budget takes short pages, and a whole copy every 32 versions.");
   }
   if (!r?.wraps && effects && m.kind === "update" && !Array.isArray(m.editProofs)) invalid("Resolved writes require individual edit proofs.");
-  const update = m.kind === "update" && ["actions-1", "actions-base-1", "effects-1", "effects-base-1"].includes(String(m.payload?.context?.writer));
+  const update = m.kind === "update" && effects;
   if (m.editProofs !== undefined && (!Array.isArray(m.editProofs) || m.editProofs.length !== m.editIds?.length ||
       !m.editProofs.every(p => typeof p === "string" && /^[A-Za-z0-9_-]{43}$/.test(p))))
     invalid("Each edit must have one content proof in delivery order.");
@@ -157,8 +164,6 @@ export function parseManifest(value: Record<string, unknown>, account: string, i
       const writer = p?.context.writer;
       if (m.kind === "convertLegacy" && writer !== "effects-base-1")
         invalid("A legacy conversion requires a complete checkpoint.");
-      if (writer !== undefined && writer !== "ordered-1" && writer !== "actions-base-1" &&
-          writer !== "effects-base-1" && !((writer === "actions-1" || writer === "effects-1") && m.kind === "update")) invalid("Unsupported stream writer.");
       const expected = { ...(writer === undefined ? {} : { writer }), format: "v2", accountId: r ? "resource" : account, keyGeneration: r ? String(r.epoch + (r.wraps ? 1 : 0)) : m.keyGeneration, budgetId: r?.uid ?? m.budgetId, incarnation: m.newIncarnation ?? m.incarnation, operationId: m.operationId, parentVersion: m.expectedVersion };
       if (canonical(p!.context) !== canonical(expected)) invalid("The payload's authenticated context does not match the mutation.");
     } else if (m.payload !== undefined) invalid("This mutation cannot replace content.");

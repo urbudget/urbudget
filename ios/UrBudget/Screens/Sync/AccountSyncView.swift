@@ -799,6 +799,7 @@ struct AccountSyncView: View {
     private var ownedShares: String { overview?["sync"].text("ownedShares") ?? "" }
     private var resetMessage: String {
         var parts = [String(localized: "Sync gets a new key and a new recovery code, and the cloud copies made with the old key are deleted. This device uploads the budgets it was syncing again, and they keep syncing. Your other devices are unlocked with the new recovery code, or added from this device. Each of them then receives those budgets and keeps its own copy in the budget library, where Recover as a new budget brings back anything only that device had.")]
+        parts.append(String(localized: "Recover unsent shared edits on your other devices first. After a reset, a local copy may need your previous passphrase or recovery code."))
         if !ownedShares.isEmpty { parts.append(String(localized: "This also closes every shared budget you own. Everyone loses access. Transfer ownership first to keep a budget shared.")) }
         // Asked from a device that can't unlock: there may be a way that deletes nothing.
         if !sync.unlocked {

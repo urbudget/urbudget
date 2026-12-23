@@ -383,29 +383,22 @@ fn generated_histories_survive_retries_checkpoints_and_restarts() {
 }
 
 #[test]
-fn old_receipts_replay_with_old_ownership_and_reject_new_operation_lists() {
+fn preview_edits_are_refused_without_advancing_ownership() {
     let (_d, mut s, b) = fixture();
     commit(
         &mut s,
         json!([{"method":"workflow","params":{"action":{"type":"bulk","ids":["t"],"operation":"status","value":"cleared"}}}]),
     );
     let mut old = s.ordered_publication().unwrap();
-    old[0]["version"] = json!(2);
-    // Only historical fields can be interpreted with historical semantics.
-    assert!(Store::apply_actions(&b.base, old.clone()).is_err());
     old[0].as_object_mut().unwrap().remove("lifetimes");
-    let publication = Store::resolve_upload(&b, old.clone(), true).unwrap();
-    assert!(publication.page().is_none(), "legacy edits require a checkpoint");
-    let mut writers = Default::default();
-    let after = Store::apply_tracked(b.base.clone(), old.clone(), &mut writers).unwrap();
-    assert_eq!(publication.budget(), &after);
-    let first = writers.clone();
-    old[0]["actionId"] = json!("old-peer");
-    Store::apply_tracked(after.clone(), old.clone(), &mut writers).unwrap();
-    assert_eq!(writers, first);
-    let op = old[0].clone();
-    old[0]["then"] = json!([op]);
-    assert!(Store::apply_actions(&after, old).is_err());
+    for version in 1..=5 {
+        old[0]["version"] = json!(version);
+        assert!(Store::resolve_upload(&b, old.clone(), true).is_err());
+        let mut writers = urbudget_core::sync_storage::Writers::new();
+        let error = Store::apply_tracked(b.base.clone(), old.clone(), &mut writers).unwrap_err();
+        assert!(error.starts_with("UPDATE_REQUIRED"), "{error}");
+        assert!(writers.is_empty());
+    }
 }
 
 #[test]
@@ -433,7 +426,7 @@ fn an_edit_to_a_retired_split_cannot_claim_its_fields() {
 }
 
 #[test]
-fn create_is_idempotent_across_a_checkpoint_but_v3_upserts_keep_their_old_meaning() {
+fn create_is_idempotent_across_a_checkpoint_and_rejects_preview_upserts() {
     let (_dir, mut s, b) = fixture();
     let mut added = b.base.transactions[0].clone();
     added.id = "bank:stable".into();
@@ -460,15 +453,15 @@ fn create_is_idempotent_across_a_checkpoint_but_v3_upserts_keep_their_old_meanin
 
     duplicate[0]["version"] = json!(3);
     assert!(Store::apply_actions(&first, duplicate.clone()).is_err());
-    // A real historical page uses the old patch format. Its result is immutable.
+    // A preview upsert must never overwrite the corrected memo.
     let old = duplicate[0]
         .as_object_mut()
         .unwrap()
         .remove("create")
         .unwrap();
     duplicate[0]["patch"]["transactions"] = json!({"upsert":old});
-    let historical = Store::apply_actions(&first, duplicate).unwrap();
-    assert_eq!(historical.transactions[1].memo, "");
+    assert!(Store::apply_tracked(first, duplicate, &mut after).is_err());
+    assert_eq!(owners, after);
 }
 
 #[test]
@@ -722,6 +715,9 @@ fn a_failed_page_cannot_advance_ownership_or_hide_a_replacement_error() {
     assert!(error.starts_with("UPDATE_REQUIRED"));
     assert!(writers.is_empty());
     page[1]["version"] = json!(4);
+    assert!(Store::apply_tracked(b.base.clone(), page.clone(), &mut writers).is_err());
+    assert!(writers.is_empty());
+    page[1]["version"] = json!(6);
     let applied = Store::apply_tracked(b.base, page, &mut writers).unwrap();
     assert_eq!(applied.transactions[0].memo, "prefix");
     assert_eq!(applied.categories.len(), 1);

@@ -4051,4 +4051,5 @@
     <string name="connected_to_address">已連線至 %1$s。</string>
     <string name="cloud_remove_device">移除此裝置？</string>
     <string name="cloud_remove_device_detail">請只移除舊的安裝紀錄。這樣就能繼續同步，無需等待更新。裝置上的本機預算和密鑰會保留。App 更新後可以重新註冊。</string>
+    <string name="cloud_reset_recovery_warning">請先在其他裝置上復原共享預算中尚未傳送的變更。重設後，開啟本機副本可能需要先前的密碼片語或復原碼。</string>
 </resources>

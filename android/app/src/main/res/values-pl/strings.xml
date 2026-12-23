@@ -4744,4 +4744,5 @@
     <string name="connected_to_address">Połączono z %1$s.</string>
     <string name="cloud_remove_device">Usunąć to urządzenie?</string>
     <string name="cloud_remove_device_detail">Usuń tylko starą instalację. Synchronizacja będzie kontynuowana bez czekania na aktualizację. Budżety lokalne i klucz pozostaną na urządzeniu. Po aktualizacji aplikacja może zarejestrować się ponownie.</string>
+    <string name="cloud_reset_recovery_warning">Najpierw odzyskaj niewysłane zmiany we wspólnych budżetach na pozostałych urządzeniach. Po resecie otwarcie lokalnej kopii może wymagać poprzedniego hasła lub kodu odzyskiwania.</string>
 </resources>

@@ -853,6 +853,9 @@ pub(crate) fn migrate_journal(c: &Connection) -> Result<()> {
 }
 fn read_entry(data: &[u8]) -> Result<Entry> {
     let entry: Entry = serde_json::from_slice(data).map_err(error)?;
+    if entry.action.version != actions::CURRENT {
+        return Err("UPDATE_REQUIRED: Unknown action format".into());
+    }
     // Fail before conflict handling can mistake damaged evidence for a rejected edit.
     if let Some(outcome) = &entry.outcome { outcome.validate(&entry.action)?; }
     Ok(entry)
@@ -1036,7 +1039,7 @@ pub(crate) fn verify_frozen(
         return if partial
             || matches!(
                 intent.manifest["payload"]["context"]["writer"].as_str(),
-                Some("actions-1" | "actions-base-1" | "effects-1" | "effects-base-1")
+                Some("effects-1" | "effects-base-1")
             ) {
             Err("An action upload must identify every edit.".into())
         } else {
@@ -1485,7 +1488,9 @@ pub(crate) fn import_actions(
             restored = true;
         }
     }
-    let mut out = actions::execute(head, vec![Action::record(b, saved)?])?;
+    // A snapshot with no local changes has no intent to displace.
+    let change = Action::record(b, saved)?;
+    let mut out = actions::execute(head, if change.empty() { vec![] } else { vec![change] })?;
     for (t, source) in out.budget.transactions.iter_mut().filter_map(|t| {
         accepted
             .transactions

@@ -54,12 +54,13 @@ try {
   const context = { format: "v2", accountId: local.accountId, keyGeneration: "0", budgetId: first.budgetId, incarnation: "restored_incarnation", operationId: "restore", parentVersion: "2" };
   const restored = await perform("3", { ...base, expectedVersion: "2", operationId: "restore", kind: "restore", newIncarnation: "restored_incarnation", source: { incarnation: first.incarnation, version: "2", sha256: null }, payload: { format: "v2", sha256: hash(bytes), length: bytes.length, meta: "new-metadata", context } }, bytes);
   assert.equal(restored.receipt.budget.incarnation, "restored_incarnation"); assert.equal(restored.receipt.budget.version, "3");
-  assert.equal(bootstrap.orderedEdits, 1);
+  await local.restart({ SYNC_EFFECTS_ENABLED: 1 });
   const active = { ...base, incarnation: context.incarnation, expectedVersion: "4" };
   const update = (version, operationId, ordered) => ({
+    ...(ordered ? {editIds:[operationId],editProofs:["Q".repeat(43)]} : {}),
     ...active, expectedVersion: version, operationId, kind: "update",
     payload: { ...restored.receipt.budget.payload, context: {
-      ...context, operationId, parentVersion: version, ...(ordered ? { writer: "ordered-1" } : {}),
+      ...context, operationId, parentVersion: version, ...(ordered ? { writer: "effects-base-1" } : {}),
     } },
   });
   // An old device already uploaded bytes, but another installation converts

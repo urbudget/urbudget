@@ -1452,7 +1452,7 @@ impl<C> UploadIntent<C> {
         let next = decimal(version)?;
         let parent = decimal(&self.expected_version)?;
         if next <= parent { return Err("Accepted sync version did not advance.".into()); }
-        Ok(if matches!(self.manifest["payload"]["context"]["writer"].as_str(), Some("actions-1" | "effects-1" | "effects-base-1")) && next != parent + 1 {
+        Ok(if matches!(self.manifest["payload"]["context"]["writer"].as_str(), Some("effects-1" | "effects-base-1")) && next != parent + 1 {
             Resolution::FetchThrough(version)
         } else {
             Resolution::Advance(version)

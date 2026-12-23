@@ -170,22 +170,43 @@ export function ManageBudgetsDialog({ close, open, onNew, changed, onSharing }: 
   // A read that fails says so, once for each failure.
   useEffect(() => { if (library.error) fail(library.error); }, [library.error]);
   useEffect(() => { if (syncing.error) fail(syncing.error); }, [syncing.error]);
+  const [lockedCopy, setLockedCopy] = useState<BudgetListing | null>(null);
+  const [previousSecret, setPreviousSecret] = useState("");
+  useEffect(() => {
+    if (lockedCopy && !budgets?.some(row => row.id === lockedCopy.id && row.accountId === lockedCopy.accountId && row.previousKey && !row.closed)) {
+      setLockedCopy(null);
+      setPreviousSecret("");
+    }
+  }, [budgets, lockedCopy]);
   const action = async (kind: "trash" | "restore" | "evict" | "recover", entry: BudgetListing) => {
     if (busy) return;
     setBusy(true);
     try {
-      const result = await api.libraryAction(kind, entry.id);
+      const result = entry.previousKey && kind === "recover"
+        ? await api.libraryAction(kind, entry.id, previousSecret)
+        : await api.libraryAction(kind, entry.id);
+      setLockedCopy(null);
       setBudgets(result.library.entries);
       setConfirm(null);
       await changed?.();
-    } catch (e) { fail(e); } finally { setBusy(false); }
+    } catch (e) { fail(e); } finally { setPreviousSecret(""); setBusy(false); }
   };
   // It opens once the list and sync's settings are read (a few ms), so it doesn't open empty and
   // then grow, and then grow again; if they take longer, it opens and says it's reading them.
   const shown = useOpenWhenReady(budgets !== null && readSync);
   if (!shown) return null;
   return <Modal title={t("Budgets")} close={() => { if (!busy) close(); }}>
-    {confirm ? <>
+    {lockedCopy ? <form onSubmit={event => { event.preventDefault(); void action("recover", lockedCopy); }}>
+      <label>{t("Enter the previous sync passphrase or recovery code to open this local copy.")}
+        <input type="password" autoComplete="off" value={previousSecret} autoFocus
+          onChange={event => setPreviousSecret(event.target.value)} disabled={busy} />
+      </label>
+      <div className="modal-actions">
+        <button type="button" className="secondary" disabled={busy}
+          onClick={() => { setPreviousSecret(""); setLockedCopy(null); }}>{t("Cancel")}</button>
+        <button type="submit" disabled={busy || !previousSecret}>{t("Recover as a copy")}</button>
+      </div>
+    </form> : confirm ? <>
       <p>{confirm.scope === "account" ? t("Move this budget to Trash on all devices? You can restore it from Trash.") : t("Move this local budget to Trash? You can restore it later.")}</p>
       <strong>{confirm.name}</strong>
       <div className="modal-actions">
@@ -212,7 +233,7 @@ export function ManageBudgetsDialog({ close, open, onNew, changed, onSharing }: 
             {!recovery && !online && !b.missing && b.access?.canWrite !== false && <button disabled={busy} onClick={() => void editorDrafts(b.id).then(setDrafts).catch(fail)}>{t("Recover unfinished edits")}</button>}
             {readable && !trashed && !recovery && !b.current && !b.updateRequired && (!b.missing || online) && <button className="secondary" disabled={busy} onClick={async () => { setBusy(true); try { await open(b.id); close(); } catch (e) { fail(e); } finally { setBusy(false); } }}>{t("Open")}</button>}
             {readable && manageable && b.lifecycle === "trashed" && !resuming && <button disabled={busy} onClick={() => void action("restore", b)}>{t("Restore")}</button>}
-            {((recovery && readable) || (readable && manageable && trashed && !b.missing)) && <button disabled={busy} onClick={() => void action("recover", b)}>{t("Recover as a copy")}</button>}
+            {((recovery && readable) || (readable && manageable && trashed && !b.missing)) && <button disabled={busy} onClick={() => b.previousKey ? setLockedCopy(b) : void action("recover", b)}>{t("Recover as a copy")}</button>}
             {readable && !recovery && !trashed && b.scope === "account" && !online && <button className="secondary" disabled={busy || b.pending} onClick={() => void action("evict", b)}>{t("Remove download")}</button>}
             {readable && b.access && !trashed && !recovery && onSharing && <button className="icon-button" title={t("Manage sharing")} aria-label={t("Manage sharing")} onClick={() => { close(); onSharing(); }}><Users size={15} /></button>}
             {readable && manageable && b.path && !b.missing && !online && <button className="icon-button" title={t("Show in folder")} onClick={() => void api.reveal(b.path).catch(fail)}><FolderOpen size={15} /></button>}

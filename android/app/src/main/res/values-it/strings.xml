@@ -4328,4 +4328,5 @@
     <string name="connected_to_address">Connesso a %1$s.</string>
     <string name="cloud_remove_device">Rimuovere questo dispositivo?</string>
     <string name="cloud_remove_device_detail">Rimuovi solo una vecchia installazione. La sincronizzazione potrà proseguire senza aspettare l’aggiornamento. Il dispositivo conserva i budget locali e la chiave. L’app aggiornata potrà registrarsi di nuovo.</string>
+    <string name="cloud_reset_recovery_warning">Recupera prima le modifiche non inviate ai budget condivisi sugli altri dispositivi. Dopo il ripristino, per aprire una copia locale potrebbe servirti la passphrase precedente o il codice di recupero.</string>
 </resources>

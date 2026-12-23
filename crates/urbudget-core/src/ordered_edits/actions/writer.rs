@@ -162,7 +162,6 @@ impl Action {
             &mut applied,
             rows.transactions[&new.id].clone(),
             rows.legs.get(&new.id).cloned().unwrap_or_default(),
-            CURRENT,
         )?
         .ok_or("Invalid posting route")?;
         if applied != *new {
@@ -180,17 +179,18 @@ impl Action {
             &Patch::diff(next, before),
             vec![],
         )?;
-        // Preserve the original version's interpretation of old snapshots.
-        action.version = 1;
+        // Snapshot imports have no command intent. Record the original
+        // assignment amounts, including the absence of a prior amount.
         let rows = action.first.edit()?;
         if let Some(changes) = &rows.patch.assignments {
+            let guards = rows.assignment_guards.get_or_insert_with(BTreeMap::new);
             for row in &before.assignments {
                 if changes
                     .upsert
                     .iter()
                     .any(|a| a.month == row.month && a.category_id == row.category_id)
                 {
-                    rows.assignment_guards
+                    guards
                         .insert(format!("{}:{}", row.month, row.category_id), row.amount);
                 }
             }

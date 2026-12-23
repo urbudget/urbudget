@@ -28,7 +28,6 @@ pub(super) const LEDGER: &str = "sync-state.json";
 pub(super) const FIELD_FORMAT: u32 = 3;
 #[cfg(any(test, feature = "test-support"))]
 pub(super) const FACTS_FORMAT: u32 = 4;
-pub(super) const ORDERED_FORMAT: u32 = 5;
 
 /// What sync did or needs, budget by budget.
 #[derive(Debug, Clone, Serialize)]
@@ -169,22 +168,8 @@ pub(super) fn encode_budget(
     format: u32,
     budget: &Budget,
     parent: Option<&Budget>,
-    authored: Option<&Value>,
 ) -> Result<Vec<u8>, String> {
-    encode_with_writers(format, budget, parent, authored, None)
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub(super) fn encode_with_writers(
-    format: u32,
-    budget: &Budget,
-    parent: Option<&Budget>,
-    authored: Option<&Value>,
-    writers: Option<&urbudget_core::sync_storage::Writers>,
-) -> Result<Vec<u8>, String> {
-    let format = if authored.is_some() {
-        ORDERED_FORMAT
-    } else if budget.schema_version >= 4 || parent.is_some_and(|base| base.schema_version >= 4) {
+    let format = if budget.schema_version >= 4 || parent.is_some_and(|base| base.schema_version >= 4) {
         FACTS_FORMAT
     } else if parent.is_some_and(|base| !advisory_only(base, budget)) {
         FIELD_FORMAT
@@ -198,21 +183,13 @@ pub(super) fn encode_with_writers(
         app: &'static str,
         budget: &'a Budget,
         changes: Value,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        ordered: Option<&'a Value>,
-        // A checkpoint must preserve later identical writes too. Readers that
-        // predate writer tracking can still read the same budget.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        writers: Option<&'a urbudget_core::sync_storage::Writers>,
     }
-    let encode = |changes, ordered| {
+    let encode = |changes| {
         let bytes = serde_json::to_vec(&Publication {
             format,
             app: env!("CARGO_PKG_VERSION"),
             budget,
             changes,
-            ordered,
-            writers,
         })
         .map_err(|e| e.to_string())?;
         if bytes.len() as u64 > crypto::MAX_PLAINTEXT {
@@ -223,7 +200,6 @@ pub(super) fn encode_with_writers(
     if let Some(base) = parent {
         if let Some(bytes) = encode(
             urbudget_core::sync_changes::describe(Some(base), budget),
-            authored,
         )? {
             // Leave space for the magic, nonce and authentication tag.
             if bytes.len() + 44 <= 50 * 1024 * 1024 {
@@ -233,7 +209,7 @@ pub(super) fn encode_with_writers(
     }
     // A new incarnation has no common parent. A bulk edit at the size limit
     // also uses a checkpoint. Peers can derive its net changes from their base.
-    encode(urbudget_core::sync_changes::describe(None, budget), None)?
+    encode(urbudget_core::sync_changes::describe(None, budget))?
         .ok_or_else(|| t!("This synced budget is too large to open."))
 }
 
