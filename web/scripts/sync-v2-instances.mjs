@@ -3,6 +3,7 @@
 // Host listeners send automatic wakes. Explicit passes let fixtures control publication order.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
 import { connect } from "node:net";
 import { createServer } from "node:http";
 import { serviceDevice } from "./sync-v2-device.mjs";
@@ -43,6 +44,16 @@ const largeTransactions = positiveArgument("--large-transactions", 5000);
 const devices = [], passed = [];
 const traces = [];
 let addresses = 0;
+async function saveUnreadable(path, headers, manifest, writer) {
+  const bytes = randomBytes(2048), type = { ...headers, "content-type": "application/json" };
+  delete type["content-length"];
+  manifest.payload = { ...manifest.payload, sha256: createHash("sha256").update(bytes).digest("hex"), length: bytes.length, context: { ...manifest.payload.context, writer } };
+  const ask = async (step, init) => { const r = await fetch(local.url + path.replace(/prepare$/, step), init), told = await r.json(); assert.ok(r.ok, `${step}: ${JSON.stringify(told)}`); return told; };
+  const { digest } = await ask("prepare", { method: "POST", headers: type, body: JSON.stringify(manifest) });
+  await ask("blob", { method: "PUT", headers: { ...type, "content-type": "application/octet-stream", "x-sync-digest": digest }, body: bytes });
+  const { receipt } = await ask("commit", { method: "POST", headers: type, body: JSON.stringify({ digest }) });
+  assert.equal(receipt.outcome, "accepted", JSON.stringify(receipt));
+}
 async function proxy() {
   // Sign-ins are limited by address, and these are devices in different places.
   const address = `10.0.0.${++addresses}`;
@@ -59,6 +70,12 @@ async function proxy() {
         const status = state.noV2 ? 404 : 400;
         state.requests.push({method:request.method,path:request.url,status});
         response.writeHead(status,{"Content-Type":"application/json"}); response.end(JSON.stringify({error,message:"Injected local protocol failure"})); return;
+      }
+      if (state.unreadable && request.url.endsWith("/prepare") && JSON.parse(body).payload) {
+        // A modified app: it has every right to save, and saves something nobody can open.
+        const writer = state.unreadable; state.unreadable = null;
+        await saveUnreadable(request.url, headers, JSON.parse(body), writer);
+        return request.socket.destroy();
       }
       const started = performance.now();
       const upstream = await fetch(local.url + request.url, { method: request.method, headers, ...(body.length ? { body } : {}) });
@@ -115,6 +132,8 @@ async function proxy() {
     set deferKey(v) { state.deferKey=v; },
     set dropDownload(v) { state.dropDownload = v; },
     set dropBlob(v) { state.dropBlob = v; },
+    /** The next save goes up as bytes nobody can open, as a page or a whole checkpoint (`writer`). */
+    set unreadable(writer) { state.unreadable = writer; }, get unreadable() { return state.unreadable; },
     get legacy() { return state.legacy; }, set legacy(v) { state.legacy = v; },
     get noV2() { return state.noV2; }, set noV2(v) { state.noV2 = v; },
     get prepareError() { return state.prepareError; }, set prepareError(v) { state.prepareError = v; },

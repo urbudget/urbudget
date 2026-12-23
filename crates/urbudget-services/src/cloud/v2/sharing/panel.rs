@@ -174,6 +174,36 @@ fn member(r: &Value, p: &Value, active: bool, can_offer: bool, kept: bool) -> Re
         "tag":tag,"note":row.note,"actions":row.actions}))
 }
 
+/// The latest save can't be opened, so nothing new reaches anyone ([`restore`]): who made it, and
+/// the way back to the last one that opens.
+fn stuck(row: &mut Row, r: &Value, title: &str, stuck: &restore::Stuck) {
+    let person = r["people"].as_array().into_iter().flatten().find(|p| p["grant"] == r["savedBy"]).and_then(|p| p["email"].as_str());
+    if stuck.newer && r["savedBy"].is_string() {
+        // Someone who is still here may well have updated first.
+        row.note = Some(match person {
+            Some(person) => t!("{person} changed this budget with a newer UrBudget. Update UrBudget on this device to open it.", person = person),
+            None => t!("Update UrBudget to open this budget."),
+        });
+        return;
+    }
+    if stuck.asked {
+        row.note = Some(t!("Access is being updated. It finishes the next time UrBudget syncs."));
+        return;
+    }
+    row.note = Some(match person {
+        Some(person) => t!("The last change, by {person}, can't be opened. Nothing new reaches anyone until you put back this device's copy.", person = person),
+        None => t!("The last change can't be opened. Nothing new reaches anyone until you put back this device's copy."),
+    });
+    row.can(Act::on(r, t!("Put back this device's copy"), "restore", &r["grantId"]).asking(
+        t!("Put back this device's copy of “{budget}”?", budget = title),
+        if stuck.newer {
+            t!("The last change may be from a newer UrBudget, so update this device first. If that doesn't help, everyone goes back to what this device last received, and later changes by others may be lost.")
+        } else {
+            t!("Everyone goes back to what this device last received. Later changes by others may be lost.")
+        },
+    ).destructive());
+}
+
 /// A budget this account shares already.
 fn owned(r: &Value, active: bool, paid: bool, admitting: bool, offers: &BTreeMap<String, Offer>) -> Result<Row> {
     let mut row = Row::default();
@@ -242,6 +272,7 @@ pub(in super::super) async fn load(
     trust::check(library, &key, &mut b)?;
     let list = query(&transport, &b, "/sharing/resources?manage=1").await?;
     let entries = library.lock().sync_entries()?;
+    let mut unopened = restore::all(library, &account)?;
     let paid = b["entitlement"]["active"] == true;
     let admitting = paid && b["canSponsor"] != false && b["admissions"] == true && b["publicationPaused"] != true;
     let mut rows = vec![];
@@ -267,7 +298,11 @@ pub(in super::super) async fn load(
             guest(r, &title, active, paid)
         } else if shared {
             let offers = trust::of(&key, &b, &uid).map(|record| record.offers).unwrap_or_default();
-            owned(r, active, paid, admitting, &offers)?
+            let mut row = owned(r, active, paid, admitting, &offers)?;
+            if let Some(save) = unopened.remove(&uid).filter(|_| active) {
+                stuck(&mut row, r, &title, &save);
+            }
+            row
         } else {
             if !active || !admitting || b["sharing"] != true || entry.is_none() {
                 continue;
@@ -314,4 +349,34 @@ pub(in super::super) async fn load(
     }
     result["rows"] = Value::Array(rows);
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_save_nobody_can_open_names_who_made_it_and_offers_the_way_back() {
+        let shown = |saved_by: Value, newer: bool, asked: bool| {
+            let r = json!({"uid":"u","budgetId":"b","grantId":"own","roster":3,"savedBy":saved_by,
+                "people":[{"grant":"g","email":"sam@example.test"}]});
+            let mut row = Row { note: Some("New invitations are paused.".into()), ..Row::default() };
+            stuck(&mut row, &r, "Home", &restore::Stuck { version: "4".into(), newer, asked });
+            (row.note.unwrap(), row.actions)
+        };
+        let (note, actions) = shown(json!("g"), false, false);
+        assert!(note.contains("sam@example.test") && note.contains("can't be opened"), "{note}");
+        assert_eq!(actions[0]["request"], json!({"action":"restore","uid":"u","budgetId":"b","mine":"own","grant":"own","roster":3}));
+        assert_eq!((&actions[0]["confirm"], &actions[0]["destructive"]), (&json!("Put back this device's copy of “Home”?"), &json!(true)));
+        // Theirs or one of the owner's own devices may simply be ahead of this one.
+        for (by, says) in [("g", "sam@example.test changed this budget with a newer UrBudget"), ("own", "Update UrBudget")] {
+            let (note, actions) = shown(json!(by), true, false);
+            assert!(note.contains(says) && actions.is_empty(), "{note}");
+        }
+        // Whoever saved it is out, so there is nobody to wait for.
+        let (note, actions) = shown(Value::Null, true, false);
+        assert!(!note.contains('@') && actions[0]["detail"].as_str().unwrap().contains("update this device first"), "{note}");
+        // Chosen already, it waits for the next pass.
+        assert!(shown(json!("g"), false, true).1.is_empty());
+    }
 }

@@ -38,6 +38,13 @@ pub(super) struct Record {
     /// The member this owner is handing the budget to.
     #[serde(default)]
     pub(super) successor: Option<String>,
+    /// The first key made since someone was last out. The owner's devices write nothing with an
+    /// earlier one, whatever the server says about whether a new one is due.
+    #[serde(default)]
+    pub(super) least: u64,
+    /// Which writing of the record this is: the place the server keeps it in, not what it says.
+    #[serde(skip)]
+    pub(super) version: u64,
 }
 
 /// Shows that whoever answers an invitation holds it, and that the key is theirs.
@@ -56,9 +63,15 @@ impl Record {
     pub(super) fn owned(remote: &str, grant: &str, contact: Contact, from: u64, members: BTreeMap<String, Person>) -> Self {
         Self { remote: remote.into(), grant: grant.into(), share: budgets::new_id(), owner: true, owners: vec![Owner { from, contact }], members, ..Self::default() }
     }
+    /// Someone who had the key of `epoch` is out: what comes next takes a new one.
+    pub(super) fn put_out(&mut self, grant: &str, epoch: u64) {
+        if self.members.remove(grant).is_some() {
+            self.least = self.least.max(epoch + 1);
+        }
+    }
     /// The record after the server's list `rows` was held against it, and the people on that
     /// list it doesn't know. Someone new is known by the proof their invitation let them make.
-    pub(super) fn admit(&self, uid: &str, mine: &str, rows: &[Value]) -> Result<(Self, Vec<String>)> {
+    pub(super) fn admit(&self, uid: &str, mine: &str, epoch: u64, rows: &[Value]) -> Result<(Self, Vec<String>)> {
         let (mut next, mut strangers) = (self.clone(), vec![]);
         let mut listed = std::collections::BTreeSet::new();
         for row in rows {
@@ -90,23 +103,35 @@ impl Record {
             }
         }
         if listed.len() > 8 || !listed.contains(mine) { return Err(BAD_KEY.into()); }
-        next.members.retain(|grant, _| listed.contains(grant));
+        for gone in self.members.keys().filter(|grant| !listed.contains(*grant)) {
+            next.put_out(gone, epoch);
+        }
         Ok((next, strangers))
     }
 }
 
-/// The latest record this device used for a budget. The server hands records over and could keep
-/// an earlier one: who was let in since would be out, and who was put out would be back in.
-#[derive(Default, Serialize, Deserialize)]
-struct Seen {
+/// How far this device has come with a budget. The server hands everything over and could keep
+/// what was there before: in an earlier record who was let in since would be out and who was put
+/// out back in, and whoever is out can still open what is written with an earlier key.
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub(super) struct Seen {
     now: String,
     versions: BTreeMap<String, u64>,
+    /// The latest key that opened, and the owner who made it.
+    #[serde(default)]
+    epoch: u64,
+    #[serde(default)]
+    owner: Option<Owner>,
 }
 impl Seen {
     fn admit(&mut self, share: &str, version: u64) -> bool {
         match self.versions.get(share) {
             Some(seen) if share != self.now || version < *seen => false,
             _ => {
+                if share != self.now {
+                    // Shared again, keys start over.
+                    (self.epoch, self.owner) = (0, None);
+                }
                 self.now = share.into();
                 self.versions.insert(share.into(), version);
                 true
@@ -114,17 +139,30 @@ impl Seen {
         }
     }
 }
+impl Seen {
+    /// Whether a key of `epoch`, from the last of `owners`, can be the budget's key now.
+    pub(super) fn allows(&self, epoch: u64, owners: &[Owner]) -> bool {
+        epoch >= self.epoch && self.owner.as_ref().is_none_or(|owner| owners.contains(owner))
+    }
+    fn follow(&mut self, epoch: u64, owner: &Owner) {
+        (self.epoch, self.owner) = (epoch, Some(owner.clone()));
+    }
+}
 const SEEN: &str = "trustSeen";
 const CELL: &str = "trust";
 /// Where [`check`] leaves the records in the bootstrap. The server's own are never read.
 const CHECKED: &str = "checkedTrust";
 
-/// Opens a record, refusing one older than the last.
-fn accept(state: &mut Value, account: &str, key: &crypto::Key, uid: &str, cell: &Value) -> Result<Record> {
+fn read(key: &crypto::Key, account: &str, uid: &str, cell: &Value) -> Result<Record> {
     let version = cell["version"].as_u64().ok_or(BAD_KEY)?;
     let record: Record = personal::open(key, account, uid, CELL, version, &string(cell, "sealed")?)?;
+    Ok(Record { version, ..record })
+}
+/// Opens a record, refusing one older than the last.
+fn accept(state: &mut Value, account: &str, key: &crypto::Key, uid: &str, cell: &Value) -> Result<Record> {
+    let record = read(key, account, uid, cell)?;
     let mut seen: Seen = serde_json::from_value(state[SEEN][uid].clone()).unwrap_or_default();
-    if !seen.admit(&record.share, version) {
+    if !seen.admit(&record.share, record.version) {
         return Err("SHARING_KEY: The server returned an earlier record of who is in this budget.".into());
     }
     if !state[SEEN].is_object() {
@@ -135,6 +173,8 @@ fn accept(state: &mut Value, account: &str, key: &crypto::Key, uid: &str, cell: 
 }
 
 /// Keeps in `b` only the records this device may go by. A budget left without one stays shut.
+/// With each goes how far this device had come by the end of the last pass ([`Seen`]): the last
+/// key that opened then is the least it takes from here on.
 pub(super) fn check(library: &Library, key: &crypto::Key, b: &mut Value) -> Result<()> {
     let account = string(b, "accountId")?;
     let mut library = library.lock();
@@ -142,18 +182,52 @@ pub(super) fn check(library: &Library, key: &crypto::Key, b: &mut Value) -> Resu
     let before = state[SEEN].clone();
     let mut rows = b["trust"].take();
     if let Some(rows) = rows.as_array_mut() {
-        rows.retain(|row| row["uid"].as_str().is_some_and(|uid| accept(&mut state, &account, key, uid, row).is_ok()));
+        rows.retain_mut(|row| {
+            let Some(uid) = row["uid"].as_str().map(str::to_owned) else { return false };
+            let Ok(record) = accept(&mut state, &account, key, &uid, row) else { return false };
+            row["least"] = json!(record.least);
+            row["seen"] = state[SEEN][&uid].clone();
+            true
+        });
     }
     b[CHECKED] = rows;
+    for cached in library.catalog_heads(&account)? {
+        let head: Head = serde_json::from_value(cached.metadata).map_err(|e| e.to_string())?;
+        let (Some(uid), Some(access)) = (&head.budget_uid, &head.access) else { continue };
+        let Ok((_, owner)) = opened(key, b, &head) else { continue };
+        let Some(row) = b[CHECKED].as_array_mut().into_iter().flatten().find(|row| row["uid"] == **uid) else { continue };
+        let mut seen: Seen = serde_json::from_value(row["seen"].clone()).unwrap_or_default();
+        seen.follow(access.epoch, &owner);
+        row["seen"] = json!(seen);
+        state[SEEN][uid] = json!(seen);
+    }
     if state[SEEN] != before {
         library.set_account_state(&account, &state)?;
     }
     Ok(())
 }
+fn checked<'a>(b: &'a Value, uid: &str) -> Option<&'a Value> {
+    b[CHECKED].as_array().into_iter().flatten().find(|row| row["uid"] == uid)
+}
 /// The record for a budget, as this pass began. [`check`] has been through them.
 pub(super) fn of(key: &crypto::Key, b: &Value, uid: &str) -> Result<Record> {
-    let row = b[CHECKED].as_array().into_iter().flatten().find(|row| row["uid"] == uid).ok_or(BAD_KEY)?;
-    personal::open(key, &string(b, "accountId")?, uid, CELL, row["version"].as_u64().ok_or(BAD_KEY)?, &string(row, "sealed")?)
+    read(key, &string(b, "accountId")?, uid, checked(b, uid).ok_or(BAD_KEY)?)
+}
+/// How far this device has come with it.
+pub(super) fn seen(b: &Value, uid: &str) -> Seen {
+    checked(b, uid).and_then(|row| serde_json::from_value(row["seen"].clone()).ok()).unwrap_or_default()
+}
+/// The first key the owner's record lets this budget be written with.
+pub(super) fn least(b: &Value, uid: &str) -> u64 {
+    checked(b, uid).and_then(|row| row["least"].as_u64()).unwrap_or_default()
+}
+
+/// Whether a budget this account owns still has the key someone took with them.
+pub(super) fn owing(library: &Library, b: &Value) -> Result<bool> {
+    for cached in library.lock().catalog_heads(&string(b, "accountId")?)? {
+        if owes_key(b, &serde_json::from_value(cached.metadata).map_err(|e| e.to_string())?) { return Ok(true); }
+    }
+    Ok(false)
 }
 
 /// The one way a record changes: from the latest one, and only if no other device of this person
@@ -174,7 +248,7 @@ pub(super) async fn change<T>(
             library.set_account_state(&account, &state)?;
             Ok::<_, String>(record)
         }).transpose()?;
-        let (next, answer) = edit(current.clone())?;
+        let (mut next, answer) = edit(current.clone())?;
         if current.as_ref() == Some(&next) {
             return Ok((next, answer));
         }
@@ -185,6 +259,7 @@ pub(super) async fn change<T>(
                 let mut state = library.account_state(&account)?;
                 accept(&mut state, &account, key, uid, &json!({"version":version,"sealed":sealed}))?;
                 library.set_account_state(&account, &state)?;
+                next.version = version;
                 return Ok((next, answer));
             }
             Err(error) if personal::changed_elsewhere(&error) => last = error,
@@ -219,25 +294,28 @@ mod tests {
         record.offers.insert("g".into(), Offer { secret: secret.clone(), expires: "2999-01-01T00:00:00Z".into() });
         let mine = row("own", "active", &me, "");
         let good = proof(&secret, "uid", "g", &guest).unwrap();
-        let (next, strangers) = record.admit("uid", "own", &[mine.clone(), row("g", "accepted", &guest, &good)]).unwrap();
+        let (next, strangers) = record.admit("uid", "own", 1, &[mine.clone(), row("g", "accepted", &guest, &good)]).unwrap();
         assert!(strangers.is_empty() && next.members["g"] == guest && next.offers.is_empty());
         assert!(next.bound("private", "own"));
         assert!(!next.bound("different", "own") && !next.bound("private", "another"));
-        assert!(next.admit("uid", "own", &[mine.clone(), mine.clone()]).is_err());
+        assert!(next.admit("uid", "own", 1, &[mine.clone(), mine.clone()]).is_err());
         let mut expired = record.clone();
         expired.offers.get_mut("g").unwrap().expires = "2001-01-01T00:00:00Z".into();
-        assert_eq!(expired.admit("uid", "own", &[mine.clone(), row("g", "accepted", &guest, &good)]).unwrap().1, ["g"]);
+        assert_eq!(expired.admit("uid", "own", 1, &[mine.clone(), row("g", "accepted", &guest, &good)]).unwrap().1, ["g"]);
         // The server put its own key, account or grant in the member's place.
         for forged in [row("g", "accepted", &other, &good), row("x", "accepted", &guest, &good), row("g", "active", &guest, &good),
             row("g", "accepted", &Person { account_id: "guest".into(), contact: other.contact.clone() }, &good)] {
-            let (next, strangers) = record.admit("uid", "own", &[mine.clone(), forged]).unwrap();
+            let (next, strangers) = record.admit("uid", "own", 1, &[mine.clone(), forged]).unwrap();
             assert!(next.members.is_empty() && strangers.len() == 1);
         }
         // Someone let in stays known, whoever left doesn't, and a changed key is a stranger's.
-        assert_eq!(next.admit("uid", "own", &[mine.clone(), row("g", "active", &guest, "")]).unwrap(), (next.clone(), vec![]));
-        assert!(next.admit("uid", "own", &[mine.clone()]).unwrap().0.members.is_empty());
+        assert_eq!(next.admit("uid", "own", 1, &[mine.clone(), row("g", "active", &guest, "")]).unwrap(), (next.clone(), vec![]));
+        // Whoever leaves takes the key along, so the next save waits for a new one.
+        let left = next.admit("uid", "own", 1, &[mine.clone()]).unwrap().0;
+        assert!(left.members.is_empty() && left.least == 2);
+        assert_eq!((next.least, left.admit("uid", "own", 5, &[mine.clone()]).unwrap().0.least), (0, 2));
         let swapped = Person { account_id: "guest".into(), contact: other.contact.clone() };
-        assert_eq!(next.admit("uid", "own", &[mine, row("g", "active", &swapped, "")]).unwrap().1, ["g"]);
+        assert_eq!(next.admit("uid", "own", 1, &[mine, row("g", "active", &swapped, "")]).unwrap().1, ["g"]);
     }
 
     #[test]
@@ -249,5 +327,24 @@ mod tests {
         assert!(seen.admit("second", 1));
         assert!(!seen.admit("first", 5));
         assert!(seen.admit("second", 2));
+    }
+
+    #[test]
+    fn an_earlier_key_or_owner_never_passes_for_the_latest() {
+        let owner = |from: u64, seed: u8| Owner { from, contact: person("owner", seed).contact };
+        let (first, second) = (owner(0, 1), owner(5, 2));
+        let mut seen = Seen::default();
+        assert!(seen.admit("share", 1) && seen.allows(1, &[first.clone()]));
+        seen.follow(4, &first);
+        assert!(seen.allows(4, &[first.clone()]) && !seen.allows(3, &[first.clone()]));
+        // Handed over. The former owner can't take the budget back by leaving that out.
+        let path = [first.clone(), second.clone()];
+        assert!(seen.allows(5, &path));
+        seen.follow(5, &second);
+        assert!(seen.allows(6, &path) && !seen.allows(9, &[first.clone()]));
+        assert!(!seen.allows(9, &[first.clone(), Owner { from: 5, contact: first.contact.clone() }]));
+        // The next record of the same share changes none of that; sharing again starts over.
+        assert!(seen.admit("share", 2) && !seen.allows(4, &path));
+        assert!(seen.admit("again", 1) && seen.allows(1, &[first]));
     }
 }

@@ -449,6 +449,7 @@ async function caller(c:Context<AppEnv>) {
 }
 
 syncV2.post("/sharing/keys",async c=>{
+  await rateLimit(c.env.DB,`sync-v2:sharing-keys:${user(c)}`,120,3600);
   const p=await caller(c), b=await jsonBody(c.req.raw);
   const {keyId,publicKey,bundle}=b;
   if (keyId!==undefined) {
@@ -464,7 +465,10 @@ syncV2.post("/sharing/keys",async c=>{
   return c.json({key});
 });
 
-syncV2.post("/sharing/membership",async c=>c.json(await membership(c.env,await caller(c),await jsonBody(c.req.raw))));
+syncV2.post("/sharing/membership",async c=>{
+  await rateLimit(c.env.DB,`sync-v2:membership:${user(c)}`,240,3600);
+  return c.json(await membership(c.env,await caller(c),await jsonBody(c.req.raw)));
+});
 syncV2.get("/sharing/resources",async c=>{
   const p={...await caller(c),promoting:sponsoring(c.env,user(c))?1:0};
   // Only the management screen needs addresses. Keep them out of sync, feeds and guest responses.
@@ -479,6 +483,12 @@ syncV2.get("/sharing/resources",async c=>{
           WHERE budget_uid=i.budget_uid AND expires_at>$at ORDER BY email
       )
     ) END AS people, i.rotating,i.consent,
+    CASE WHEN r.role='owner' AND i.key_epoch>0 THEN (
+      SELECT s.grant_id FROM sync_heads_v2 h JOIN sync_action_receipts a ON a.budget_uid=i.budget_uid
+        AND a.incarnation=h.incarnation AND a.operation_id=json_extract(h.payload,'$.context.operationId')
+        JOIN sync_readers s ON s.budget_uid=i.budget_uid AND s.user_id=a.actor
+        WHERE h.user_id=i.user_id AND h.budget_id=i.budget_id
+    ) END AS savedBy,
     (SELECT state FROM sync_heads_v2 WHERE user_id=i.user_id AND budget_id=i.budget_id) AS state` : "";
   const rows=await statement(c.env.DB,`SELECT r.budget_uid AS uid,r.alias AS budgetId,r.grant_id AS grantId,
       r.role,r.status,r.roster,r.write_revision AS writeRevision,r.key_epoch AS epoch,
@@ -528,6 +538,9 @@ syncV2.post("/sharing/claim",async c=>{
   await rateLimit(c.env.DB,`sync-v2:claim:${user(c)}`,60,3600);
   return c.json(await claim(c.env,user(c),(await jsonBody(c.req.raw)).grant));
 });
-syncV2.post("/sharing/personal",async c=>c.json(await writeCells(c.env,await caller(c),await jsonBody(c.req.raw,MAX_CELLS_BODY+64*1024))));
+syncV2.post("/sharing/personal",async c=>{
+  await rateLimit(c.env.DB,`sync-v2:personal:${user(c)}`,1200,3600);
+  return c.json(await writeCells(c.env,await caller(c),await jsonBody(c.req.raw,MAX_CELLS_BODY+64*1024)));
+});
 syncV2.get("/sharing/personal/:uid",async c=>c.json(await readCells(c.env,await caller(c),c.req.param("uid"),
   Number(counter(c.req.query("after")??"0","after")),c.req.query("from")??"",c.req.query("cell")??"")));

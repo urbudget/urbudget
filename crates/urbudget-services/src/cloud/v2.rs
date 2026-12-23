@@ -489,7 +489,7 @@ fn unpack_page(key: &crypto::Key, account: &str, head: &Head, bytes: &[u8]) -> R
     } else {
         return Err("UPDATE_REQUIRED: This budget uses a newer encrypted format.".into());
     };
-    crypto::decompress(&plain)
+    sharing::limits::unpack(context, &plain)
 }
 
 fn open_page(key: &crypto::Key, account: &str, head: &Head, bytes: &[u8]) -> Result<Value> {
@@ -2389,7 +2389,8 @@ async fn send_saved(
     let access = ContentAccess::for_account(&library.lock().account_state(account)?, bootstrap, true).for_budget(parent_head);
     // Someone left: nothing more goes up until the owner's device has made a new key.
     if parent_head.and_then(|h| h.access.as_ref()).is_some_and(|a|
-        a.role == "viewer" || a.rotating != 0 || bootstrap["sharedWritesPaused"] == true) {
+        a.role == "viewer" || a.rotating != 0 || bootstrap["sharedWritesPaused"] == true)
+        || parent_head.is_some_and(|h| sharing::owes_key(bootstrap, h)) {
         outcome.state = "queued";
         return Ok(());
     }

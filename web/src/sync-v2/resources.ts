@@ -285,7 +285,8 @@ export function rekey(db: D1Database, p: Params) {
   steps.push(
     statement(
       db,
-      `UPDATE sync_budget_identities SET key_epoch=key_epoch+1,roster=roster+1,rotating=0 WHERE ${owned}`,
+      // Whoever handed the budget over made this key and is out: the new owner makes the next.
+      `UPDATE sync_budget_identities SET key_epoch=key_epoch+1,roster=roster+1,rotating=${p.successor === null ? 0 : 1} WHERE ${owned}`,
       p,
     ),
   );

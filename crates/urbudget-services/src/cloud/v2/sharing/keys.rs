@@ -38,10 +38,14 @@ pub(super) struct Letter {
     pub(super) next: Option<Contact>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) members: BTreeMap<String, Person>,
+    /// In the owner's own: which writing of their record the key was made by. A device new to
+    /// the budget has nothing else to tell an earlier record by.
+    #[serde(default)]
+    pub(super) record: u64,
 }
 impl Letter {
     pub(super) fn new(key: &crypto::Key) -> Self {
-        Self { key: BASE64.encode(key), next: None, members: BTreeMap::new() }
+        Self { key: BASE64.encode(key), next: None, members: BTreeMap::new(), record: 0 }
     }
     pub(super) fn key(&self) -> Result<Secret> {
         let raw = Zeroizing::new(BASE64.decode(&self.key).map_err(|_| BAD_KEY)?);

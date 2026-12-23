@@ -10,7 +10,7 @@ export function serviceDevice(name, folder, program, fault) {
     program = next;
     d.child = spawn(program, ["device", folder], {
       cwd: web,
-      env: { ...process.env, URBUDGET_API: fault.url, LOCAL_BUDGET_DATA_DIR: folder, COMPUTERNAME: name },
+      env: { ...process.env, URBUDGET_API: fault.url, LOCAL_BUDGET_DATA_DIR: folder, COMPUTERNAME: name, ...d.env },
       windowsHide: true,
       stdio: ["pipe", "pipe", "pipe"],
     });
@@ -38,7 +38,7 @@ export function serviceDevice(name, folder, program, fault) {
       const timer = setTimeout(() => {
         d.pending.delete(id);
         reject(new Error(`${name}: ${method} timed out: ${d.stderr}`));
-      }, 45000);
+      }, Number(process.env.SYNC_QA_TIMEOUT) || 45000);
       d.pending.set(id, { resolve, reject, timer, method });
       d.child.stdin.write(JSON.stringify({ id, method, params }) + "\n");
     });

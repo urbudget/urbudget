@@ -76,12 +76,15 @@ pub fn compress(bytes: &[u8]) -> Result<Vec<u8>, String> {
     encoder.finish().map_err(|e| e.to_string())
 }
 pub fn decompress(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    decompress_within(bytes, MAX_PLAINTEXT as usize)
+}
+pub fn decompress_within(bytes: &[u8], limit: usize) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     flate2::read::GzDecoder::new(bytes)
-        .take(MAX_PLAINTEXT + 1)
+        .take(limit as u64 + 1)
         .read_to_end(&mut out)
         .map_err(|e| e.to_string())?;
-    if out.len() as u64 > MAX_PLAINTEXT {
+    if out.len() > limit {
         return Err(t!("This synced budget is too large to open."));
     }
     Ok(out)

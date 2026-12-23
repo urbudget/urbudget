@@ -136,6 +136,7 @@ private fun actionIcon(name: String): ImageVector = when (name) {
     "offer" -> Icons.Outlined.Key
     "consent" -> Icons.Outlined.CheckCircle
     "cancel" -> Icons.Outlined.Cancel
+    "restore" -> Icons.Outlined.Restore
     else -> Icons.Outlined.Group
 }
 

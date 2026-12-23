@@ -7,6 +7,8 @@
 //! - [`personal`]: each person's own fields, which only their devices exchange.
 //! - [`house`]: what an owner's device does with all three: let people in, put them out, hand over.
 //! - [`access`]: what a change in someone's access does to the copies on this device.
+//! - [`limits`]: how much one person's save may ask of everyone else's device.
+//! - [`restore`]: a save nobody can open, and the owner putting back the last one that does.
 use super::*;
 use hpke::{
     aead::ChaCha20Poly1305, kdf::HkdfSha256, kem::X25519HkdfSha256 as Kem, Deserializable,
@@ -19,7 +21,9 @@ mod access;
 mod house;
 pub(super) mod panel;
 mod keys;
+pub(super) mod limits;
 pub(super) mod personal;
+pub(super) mod restore;
 mod trust;
 pub(super) use access::settle;
 pub(super) use house::{command, maintain, House};
@@ -64,18 +68,36 @@ fn letter(keys: &Keys, owners: &[Owner], seat: &Seat, sealed: &str) -> Result<Le
 }
 /// The key of a budget's content: the account's own for a private budget.
 pub(super) fn content(key: &crypto::Key, b: &Value, h: &Head) -> Result<Secret> {
-    let Some(a) = &h.access else { return Ok(Zeroizing::new(*key)) };
+    if h.access.is_none() { return Ok(Zeroizing::new(*key)) }
+    Ok(opened(key, b, h)?.0)
+}
+/// The present key of a shared budget and the owner who made it, if this device may go by both.
+fn opened(key: &crypto::Key, b: &Value, h: &Head) -> Result<(Secret, Owner)> {
+    let a = h.access.as_ref().ok_or(BAD_KEY)?;
     let (uid, account) = (h.budget_uid.as_deref().ok_or(BAD_KEY)?, string(b, "accountId")?);
     let keys = Keys::open(key, b)?;
     let record = trust::of(key, b, uid)?;
     if !record.bound(&h.budget_id, &a.grant) { return Err(BAD_KEY.into()); }
     let owners = owners(&keys, &record, uid, &account, a)?;
-    let current = &owners.last().ok_or(BAD_KEY)?.contact;
-    let me = keys.contact();
+    let latest = owners.last().ok_or(BAD_KEY)?;
+    let (current, me) = (&latest.contact, keys.contact());
     if current.key_id != a.owner_key || me.key_id != a.key_id || (a.role == "owner") != (current == &me) {
         return Err(BAD_KEY.into());
     }
-    letter(&keys, &owners, &Seat { uid, epoch: a.epoch, grant: &a.grant, account: &account }, &a.sealed)?.key()
+    if !trust::seen(b, uid).allows(a.epoch, &owners) {
+        return Err("SHARING_KEY: The server returned an earlier key of this budget.".into());
+    }
+    let letter = letter(&keys, &owners, &Seat { uid, epoch: a.epoch, grant: &a.grant, account: &account }, &a.sealed)?;
+    if letter.record > record.version {
+        return Err("SHARING_KEY: The server returned an earlier record of who is in this budget.".into());
+    }
+    Ok((letter.key()?, latest.clone()))
+}
+/// Someone is out and the present key is still the one they had. Only the owner's record says so,
+/// so nothing goes up from here until a new key does.
+pub(super) fn owes_key(b: &Value, h: &Head) -> bool {
+    let (Some(a), Some(uid)) = (&h.access, &h.budget_uid) else { return false };
+    a.role == "owner" && a.epoch < trust::least(b, uid)
 }
 pub(super) fn purpose(key: &crypto::Key, context: &Value, meta: bool) -> Result<Secret> {
     let mut out = Zeroizing::new(*key);

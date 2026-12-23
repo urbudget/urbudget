@@ -40,6 +40,7 @@ struct SharingAction: Equatable {
         case "offer": return "key"
         case "consent": return "checkmark.circle"
         case "cancel": return "xmark.circle"
+        case "restore": return "arrow.uturn.backward"
         default: return "person.2"
         }
     }

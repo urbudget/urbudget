@@ -35,6 +35,7 @@ pub(super) fn told(error: String) -> String {
         Some("invitation_unavailable") => t!("Check the account and invitation. It may have expired or been withdrawn."),
         Some("access_changed" | "activation_disabled") => t!("Access changed. Refresh and try again."),
         Some("SHARING_KEY" | "SHARING_HOLD") => t!("This shared budget is waiting for its owner's device. It syncs again once they open UrBudget."),
+        Some("UNREADABLE") => t!("The last change to this shared budget can't be opened. Its owner can fix that in Shared budgets. Your changes are saved on this device."),
         Some("sync_key_changed") => t!("Sync was reset on another device. Unlock sync on this device again."),
         _ => {
             let text = i18n::translate(text);
@@ -71,13 +72,14 @@ mod tests {
     use i18n::Language;
 
     /// Everything sync can lead with a code, and some of what it can't explain.
-    const RAW: [&str; 14] = [
+    const RAW: [&str; 15] = [
         "OFFLINE: Sync will retry when a connection is available.",
         "UPDATE_REQUIRED: This budget uses a newer encrypted format.",
         "RECOVERY_REQUIRED: The account no longer recognizes this budget identity. Your local copy is preserved.",
         "PAYLOAD_TOO_LARGE: The recovery checkpoint exceeds the reader limit.",
         "EDIT_INTEGRITY: Cannot prove the previously accepted edit. Journal retained.",
         "SHARING_KEY: Unable to authenticate the resource key.",
+        "UNREADABLE: expected value at line 1 column 1",
         "personal_changed: Another of your devices saved first.",
         "ACTION_MISMATCH: Resolved page differs from saved projection.",
         "rate_limited: Saved changes will retry after 2026-12-22T10:00:00Z.",
