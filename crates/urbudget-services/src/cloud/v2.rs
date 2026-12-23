@@ -1,5 +1,7 @@
 //! Account-wide automatic snapshot sync. A durable installation delivery slot owns every
 //! request until a terminal server receipt has been acknowledged locally.
+#[cfg(feature = "history-qa")]
+mod history_qa;
 mod sharing;
 pub(crate) mod withdrawal;
 use super::{crypto, Cloud, Session};
@@ -661,10 +663,16 @@ fn replace_installation(transport: &Transport<'_>, db: &Database, library: &Libr
         // unsynced. The same receipt every time, so a crash before the next step repeats it.
         let receipt = json!({"sequence":slot.sequence,"digest":slot.digest,"operationId":slot.operation_id,"accountId":account,
             "kind":slot.manifest["kind"],"outcome":"cancelled","code":"installation_replaced"});
-        let settle = |store: &mut Store| store.acknowledge_upload(&slot.operation_id, &slot.digest, None, &receipt);
+        let settle = |store: &mut Store, _catalog: &mut budgets::Budgets| {
+            #[cfg(feature = "history-qa")]
+            if history_qa::active(store)? {
+                return store.settle_history(_catalog, account, None, &receipt);
+            }
+            store.acknowledge_upload(&slot.operation_id, &slot.digest, None, &receipt)
+        };
         let path = library.lock().database(local)?;
         if path.exists() {
-            library_api::with_store(db, library, local, settle)?;
+            library_api::with_catalog_store(db, library, local, settle)?;
         }
     }
     library.lock().replace_installation(account, &slot)?;
@@ -675,7 +683,13 @@ fn replace_installation(transport: &Transport<'_>, db: &Database, library: &Libr
         transport.auth.cloud.v2_keys.lock().unwrap_or_else(|e| e.into_inner()).remove(&(account.into(), pending));
     }
     if let Some(local) = slot.local_budget_id.as_deref() {
-        let _ = library_api::with_store(db, library, local, |s| s.forget_completed_upload(&slot.operation_id));
+        let _ = library_api::with_catalog_store(db, library, local, |s, _catalog| {
+            #[cfg(feature = "history-qa")]
+            if history_qa::active(s)? {
+                return s.cleanup_history(_catalog, &slot.operation_id);
+            }
+            s.forget_completed_upload(&slot.operation_id)
+        });
     }
     Ok(true)
 }
@@ -872,10 +886,19 @@ async fn deliver_inner(
         } else if let Some(until) = blocked.as_deref() {
             receipt_during_backoff(transport, library, &slot, until).await?
         } else {
+            #[cfg(feature = "history-qa")]
+            if let Some(answer) = history_qa::before_send(transport, db, library, &slot).await? {
+                answer
+            } else {
+                transport.prepare(&mutation, &super::device_name()).await?
+            }
+            #[cfg(not(feature = "history-qa"))]
             transport.prepare(&mutation, &super::device_name()).await?
         };
         transport.finish(&mutation,&prepared).await?
     };
+    #[cfg(feature = "history-qa")]
+    urbudget_core::sync_storage::history_qa::interrupt("published");
     mutation.verify(account,&receipt)?;
     drop(slot.payload);
     if receipt["outcome"] == "accepted" {
@@ -885,12 +908,18 @@ async fn deliver_inner(
         .lock()
         .record_delivery_receipt(account, &slot.sequence, &slot.digest, &receipt)?;
     if let Some(local) = slot.local_budget_id.as_deref() {
+        #[cfg(feature = "history-qa")]
+        urbudget_core::sync_storage::history_qa::interrupt("recorded");
         let accepted = if receipt["outcome"] == "accepted" {
             Some(accepted_version(&receipt)?)
         } else {
             None
         };
-        let acknowledge = |store: &mut Store| {
+        let acknowledge = |store: &mut Store, _catalog: &mut budgets::Budgets| {
+            #[cfg(feature = "history-qa")]
+            if history_qa::active(store)? {
+                return store.settle_history(_catalog, account, accepted.as_deref(), &receipt);
+            }
             store.acknowledge_upload(
                 &slot.operation_id,
                 &slot.digest,
@@ -899,7 +928,7 @@ async fn deliver_inner(
             )
         };
         // A second connection would advance data_version behind the open editor.
-        library_api::with_store(db, library, local, acknowledge)?;
+        library_api::with_catalog_store(db, library, local, acknowledge)?;
     }
     if receipt["outcome"] == "accepted"
         && matches!(
@@ -978,6 +1007,8 @@ async fn deliver_inner(
     library
         .lock()
         .complete_delivery(account, &slot.sequence, &slot.digest)?;
+    #[cfg(feature = "history-qa")]
+    urbudget_core::sync_storage::history_qa::interrupt("sequence");
     if slot.manifest.get("key").is_some() {
         // The durable receipt and installation sequence already acknowledge success.
         // Credential cleanup must not turn it into an apparent failed reset: a retry
@@ -995,7 +1026,11 @@ async fn deliver_inner(
             .remove(&(account.into(), format!("pending-{}", slot.operation_id)));
     }
     if let Some(local) = slot.local_budget_id.as_deref() {
-        library_api::with_store(db, library, local, |s| {
+        library_api::with_catalog_store(db, library, local, |s, _catalog| {
+            #[cfg(feature = "history-qa")]
+            if history_qa::active(s)? {
+                return s.cleanup_history(_catalog, &slot.operation_id);
+            }
             s.forget_completed_upload(&slot.operation_id)
         })?;
     }
@@ -2373,6 +2408,22 @@ enum Sealed {
     Upload(UploadIntent<()>),
 }
 
+fn reserve_upload(
+    _db: &Database, library: &Library, local: &str, account: &str,
+    _bootstrap: &Value, _key: Option<&crypto::Key>, _head: Option<&Head>,
+    intent: &UploadIntent<()>,
+) -> Result<()> {
+    #[cfg(feature = "history-qa")]
+    if history_qa::reserve(_db, library, local, account, _bootstrap, _key, _head, intent)? {
+        return Ok(());
+    }
+    library.lock().prepare_delivery(
+        account, &intent.operation_id, Some(local), &intent.manifest,
+        &intent.payload, &intent.metadata, &intent.digest,
+    )?;
+    Ok(())
+}
+
 async fn send_saved(
     transport: &Transport<'_>,
     db: &Database,
@@ -2507,8 +2558,20 @@ async fn send_saved(
                 return Ok(Sealed::Own(own, next));
             }
         }
+        #[cfg(feature = "history-qa")]
+        let trial = history_qa::Trial::plan(
+            store, account, bootstrap, key, parent_head, route.map(|(id,_)| id),
+            local_revision, &publication, plan.delta(),
+        )?;
         let (budget, writers) = publication.wire();
-        let (bytes,payload) = publish::encode(seals, &mut context, budget, writers, publication.page())?;
+        let page = publication.page();
+        #[cfg(feature = "history-qa")]
+        let page = trial.as_ref().and_then(|t| t.page()).or(page);
+        let (bytes,payload) = publish::encode(seals, &mut context, budget, writers, page)?;
+        #[cfg(feature = "history-qa")]
+        if let Some(t) = &trial {
+            t.compare(proves, seals, &context, &bytes, receipts.as_ref().map(|(_,p)|p))?;
+        }
         #[cfg(feature = "test-support")]
         if std::env::var_os("SYNC_QA_COMPARE_MEMO").is_some() && resource.is_none() {
             if let (Some((_, hint)), Some((_, proofs))) = (route, &receipts) {
@@ -2529,7 +2592,7 @@ async fn send_saved(
                     if let Some((kind, check)) = store.compare_posting(
                         &hint, local_revision, &publication, plan.delta(), access,
                     )? {
-                        memo_comparison::verify_for(proves, seals, &context, &bytes, &proofs[0], check, plan.delta())?;
+                        memo_comparison::verify_for(proves, seals, &context, &bytes, &proofs[0], &check, plan.delta())?;
                         eprintln!("posting audit passed for {kind}");
                     }
                 }
@@ -2557,6 +2620,10 @@ async fn send_saved(
             payload: bytes,
             metadata: payload.meta,
         };
+        #[cfg(feature = "history-qa")]
+        if let Some(trial) = trial {
+            return trial.freeze(store, intent, &status.token).map(Sealed::Upload);
+        }
         store.prepare_publication(intent, &status.token).map(|saved| Sealed::Upload(saved.into_request()))
     });
     // The person's own fields go first, to their own devices. If the budget's turn never comes,
@@ -2591,15 +2658,7 @@ async fn send_saved(
     };
     // SQLite now owns the frozen candidate. Delivery verifies the durable
     // request, then reads its own slot before touching the network.
-    library.lock().prepare_delivery(
-        account,
-        &intent.operation_id,
-        Some(&entry.id),
-        &intent.manifest,
-        &intent.payload,
-        &intent.metadata,
-        &intent.digest,
-    )?;
+    reserve_upload(db, library, &entry.id, account, bootstrap, Some(key), parent_head, &intent)?;
     drop(intent.payload);
     let receipt = deliver(transport, db, library, account)
         .await?
@@ -2791,7 +2850,11 @@ async fn process_budget(
         library.lock().enqueue_job(&job)?;
         std::fs::create_dir_all(path.parent().ok_or("Invalid budget path.")?)
             .map_err(|e| e.to_string())?;
-        let mut store = Store::open_budget(&path, &entry.id)?.with_backup_preferences(&root);
+        #[cfg(feature = "history-qa")]
+        let opened = urbudget_core::sync_storage::history_qa::download(&path, &entry.id)?;
+        #[cfg(not(feature = "history-qa"))]
+        let opened = Store::open_budget(&path, &entry.id)?;
+        let mut store = opened.with_backup_preferences(&root);
         if store.read_recovery()?.is_some() || !store.editor_checkpoints()?.is_empty() {
             return Err(t!("Save or discard what you're editing in this budget, so changes from your other devices can come in."));
         }
@@ -3541,10 +3604,17 @@ async fn run_inner(
                 continue;
             }
             Ok(SyncProbe::Changed) => continue,
+            #[cfg(feature = "history-qa")]
+            Ok(SyncProbe::Terminal) => {}
             // Normal open handles upgrades and reports unsupported or unreadable files.
             Ok(SyncProbe::Prepared) | Err(_) => {}
         }
-        let pending = match library_api::with_store(db, library, &entry.id, |s| s.pending_request()) {
+        let pending = match library_api::with_catalog_store(db, library, &entry.id, |s, _catalog| {
+            // The account sequence may have advanced just before exit.
+            #[cfg(feature = "history-qa")]
+            urbudget_core::sync_storage::history_qa::cleanup(s, _catalog)?;
+            s.pending_request()
+        }) {
             Ok(pending) => pending,
             Err(error) => { library.lock().set_entry_status(&entry.id,"error")?; entry_errors.insert(entry.id.clone(),error); report.state="attention"; continue; }
         };
@@ -3554,7 +3624,11 @@ async fn run_inner(
                 continue;
             }
             let recovered = async {
-                library.lock().prepare_delivery(&account, &intent.operation_id, Some(&entry.id), &intent.manifest, &intent.payload, &intent.metadata, &intent.digest)?;
+                #[cfg(feature = "history-qa")]
+                let current = head_for(library, &account, &intent.identity.budget_id)?;
+                #[cfg(not(feature = "history-qa"))]
+                let current: Option<Head> = None;
+                reserve_upload(db, library, &entry.id, &account, &bootstrap, key.as_ref(), current.as_ref(), &intent)?;
                 drop(intent.payload);
                 deliver(&transport, db, library, &account).await
             }.await;

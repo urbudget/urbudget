@@ -334,7 +334,7 @@ pub(crate) fn commit(
     revision: i64,
     mut edit: Entry,
     saved: &Budget,
-    #[cfg(test)] confirmed: Option<&Writers>,
+    #[cfg(any(test, feature = "history-qa"))] confirmed: Option<&Writers>,
 ) -> Result<()> {
     if let Some(HistoryWrite::Withdraw(id)) = &edit.history {
         // A request may have been sealed since the editor prepared this Undo.
@@ -396,7 +396,7 @@ pub(crate) fn commit(
                     |r| r.get(0),
                 )
                 .map_err(error)?;
-            #[cfg(test)]
+            #[cfg(any(test, feature = "history-qa"))]
             if let Some(owners) = confirmed.filter(|_| !pending) {
                 edit.action.bind_lifetimes(owners);
                 return append(c, revision, edit);
@@ -619,7 +619,7 @@ fn settle_if_empty(c: &rusqlite::Transaction<'_>, revision: i64, saved: &Budget)
                 && crate::sync_storage::confirmed::gap(c)?.is_none()
             {
                 binding.acknowledged_local_revision = revision;
-                #[cfg(test)]
+                #[cfg(any(test, feature = "history-qa"))]
                 if crate::sync_storage::confirmed::active(c)? {
                     use crate::sync_storage::confirmed;
                     let (_, proof) = confirmed::read(c)?;
@@ -627,7 +627,7 @@ fn settle_if_empty(c: &rusqlite::Transaction<'_>, revision: i64, saved: &Budget)
                 } else {
                     crate::sync_storage::write_binding(c, &binding)?;
                 }
-                #[cfg(not(test))]
+                #[cfg(not(any(test, feature = "history-qa")))]
                 crate::sync_storage::write_binding(c, &binding)?;
                 c.execute("UPDATE sync_local_state SET dirty=0 WHERE id=1", [])
                     .map_err(error)?;
@@ -986,6 +986,11 @@ pub(crate) struct Evidence<'a> {
 }
 
 impl<'a> Evidence<'a> {
+    #[cfg(feature = "history-qa")]
+    pub(crate) fn matches_execution(&self, other: &FrozenExecution) -> Result<bool> {
+        Ok(serde_json::to_vec(&self.frozen).map_err(error)?
+            == serde_json::to_vec(other).map_err(error)?)
+    }
     pub(crate) fn parent(&self) -> Option<&'a crate::sync_storage::Binding> {
         self.binding
     }
@@ -1004,7 +1009,7 @@ impl<'a> Publication<'a> {
             },
         }
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "history-qa"))]
     pub(crate) fn is_private(&self) -> bool { self.shared.is_none() }
     pub fn budget(&self) -> &Budget { &self.candidate }
     pub fn writers(&self) -> &Writers { &self.evidence.frozen.writers }

@@ -40,7 +40,7 @@ impl Window {
         self.offsets
             .binary_search_by(|&i| b.transactions[i].id.as_str().cmp(id))
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "history-qa"))]
     pub(super) fn index(&self, b: &Budget, id: &str) -> Option<usize> {
         self.find(b, id).ok().map(|i| self.offsets[i])
     }
@@ -306,11 +306,11 @@ impl Store {
         }
         // Even a future change to check_versions must not silently save
         // rows without a corresponding confirmed transition.
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "history-qa")))]
         if legacy.is_none() {
             return Err(format::update_required());
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "history-qa"))]
         let plan = base
             .window
             .as_ref()
@@ -342,7 +342,7 @@ impl Store {
         if let Some(body) = legacy {
             suffix::append(&tx, &parent.version, version, status.revision, &body)?;
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "history-qa"))]
         let next_proof = if let Some(plan) = plan {
             Some(plan.commit(&tx, &|_| {})?)
         } else {
@@ -350,7 +350,7 @@ impl Store {
         };
         tx.commit().map_err(error)?;
         // Nothing visible to any window advances before commit.
-        #[cfg(test)]
+        #[cfg(any(test, feature = "history-qa"))]
         if let (Some(w), Some(proof)) = (&mut base.window, next_proof) {
             w.proof = proof;
         }

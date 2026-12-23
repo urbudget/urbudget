@@ -333,19 +333,20 @@ fn freeze_collisions_and_reservation_are_exact() -> Check<()> {
 
 #[test]
 fn reject_cancel_or_replace_keeps_authored_identity() -> Check<()> {
-    for kind in ["rejected", "cancelled", "installation_replaced"] {
+    for kind in ["rejected", "cancelled", "expired", "installation_replaced"] {
         let (_dir, mut d, b) = Device::new(2)?;
         queue_memos(&mut d.store, &["pending"])?;
         let actions = d.store.ordered_publication()?;
         let req = d.freeze(&b, true)?;
         let slot = d.reserve(&req)?;
         let mut r = reply(&slot, None);
-        if kind != "rejected" {
-            r["outcome"] = json!("cancelled");
-        }
         if kind == "installation_replaced" {
+            r["outcome"] = json!("cancelled");
             r["code"] = json!(kind);
         } else {
+            r["outcome"] = json!(kind);
+            r["acceptedVersion"] = Value::Null;
+            r["budget"] = json!({"version":"4"});
             d.record(&slot, &r)?;
         }
         for _ in 0..2 {

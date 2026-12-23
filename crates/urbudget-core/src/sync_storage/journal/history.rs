@@ -4,7 +4,7 @@ use super::*;
 use crate::ordered_edits::effects::WriterChanges;
 use confirmed::{Head, Proof};
 
-#[cfg(test)]
+#[cfg(any(test, feature = "history-qa"))]
 pub(crate) mod delivery;
 pub(crate) mod visibility;
 

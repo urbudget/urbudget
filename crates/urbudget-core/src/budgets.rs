@@ -3362,8 +3362,8 @@ impl Budgets {
     pub fn pending_delivery(&self, account: &str) -> Result<Option<DeliverySlot>> {
         crate::sync_storage::frozen::slot(&self.connection, account)
     }
-    #[cfg(test)]
-    pub(crate) fn reserve_history(
+    #[cfg(any(test, feature = "history-qa"))]
+    pub fn reserve_history(
         &mut self,
         local: &str,
         request: &crate::sync_storage::UploadIntent<()>,
@@ -3384,7 +3384,7 @@ impl Budgets {
         )
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "history-qa"))]
     pub(crate) fn delivery_done(
         &self,
         account: &str,
@@ -3413,7 +3413,7 @@ impl Budgets {
             payload,
             metadata,
             digest,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "history-qa"))]
             None,
         )
     }
@@ -3427,7 +3427,7 @@ impl Budgets {
         payload: &[u8],
         metadata: &str,
         digest: &str,
-        #[cfg(test)] witness: Option<crate::sync_storage::journal::history::delivery::Witness>,
+        #[cfg(any(test, feature = "history-qa"))] witness: Option<crate::sync_storage::journal::history::delivery::Witness>,
     ) -> Result<DeliverySlot> {
         self.ensure_account(account)?;
         let tx = self
@@ -3448,9 +3448,9 @@ impl Budgets {
         }
         // A trial retry needs the same current authorization as a first
         // reservation. Ordinary slots can still outlive their budget file.
-        #[cfg(test)]
+        #[cfg(any(test, feature = "history-qa"))]
         let recheck = witness.is_some();
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "history-qa")))]
         let recheck = false;
         if !recheck {
             if let Some(slot) = saved {
@@ -3468,7 +3468,7 @@ impl Budgets {
                 let db = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)
                     .map_err(error)?;
                 if crate::sync_storage::confirmed::active(&db)?
-                    && (!cfg!(test) || manifest.get("resource").is_some())
+                    && (!cfg!(any(test, feature = "history-qa")) || manifest.get("resource").is_some())
                 {
                     return Err(crate::format::update_required());
                 }
@@ -3476,12 +3476,12 @@ impl Budgets {
                     "Persist the budget upload intent before allocating account delivery.".into()
                 })
             };
-            #[cfg(test)]
+            #[cfg(any(test, feature = "history-qa"))]
             let intent = match witness {
                 Some(proof) => proof.verify(&path, op, digest)?,
                 None => verified()?,
             };
-            #[cfg(not(test))]
+            #[cfg(not(any(test, feature = "history-qa")))]
             let intent = verified()?;
             if intent.identity.account_id != account
                 || intent.manifest != *manifest
@@ -3529,7 +3529,7 @@ impl Budgets {
             receipt: None,
         };
         crate::sync_storage::frozen::prepare(&tx, account, &slot)?;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "history-qa"))]
         crate::sync_storage::journal::history::delivery::interrupt("reserve");
         tx.commit().map_err(error)?;
         Ok(slot)
@@ -3556,7 +3556,7 @@ impl Budgets {
         slot.state = "received".into();
         slot.receipt = Some(receipt.clone());
         crate::sync_storage::frozen::receive(&tx, account, &slot)?;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "history-qa"))]
         crate::sync_storage::journal::history::delivery::interrupt("receipt");
         tx.commit().map_err(error)
     }
@@ -3686,7 +3686,7 @@ impl Budgets {
         tx.execute("DELETE FROM delivery_slot WHERE account_id=?1", [account])
             .map_err(error)?;
         bump(&tx)?;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "history-qa"))]
         crate::sync_storage::journal::history::delivery::interrupt("completed");
         tx.commit().map_err(error)
     }

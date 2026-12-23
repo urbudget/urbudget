@@ -10,7 +10,7 @@ use crate::{
 use sha2::{Digest, Sha256};
 
 mod guards;
-#[cfg(test)]
+#[cfg(any(test, feature = "history-qa"))]
 pub(crate) mod writer;
 
 pub(crate) const STORAGE: u32 = 6;
@@ -355,7 +355,7 @@ pub(crate) fn enrolled(c: &Connection) -> Result<bool> {
 }
 pub(crate) fn before_local_edit(c: &Connection) -> Result<()> {
     if active(c)? {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "history-qa"))]
         if writer::authorized(c)? {
             read(c)?;
             return Ok(());

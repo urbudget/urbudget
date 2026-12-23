@@ -50,6 +50,8 @@ Use one Rust implementation for desktop and mobile. The names below describe pro
 
 Each stage ends in a reviewable local change with its own stop condition. Keep the fast path disabled by default until its qualification passes. A can ship independently. B stays in the test harness until the comparison passes.
 
+[Stage 6.8](stage-6.8.md) follows these trials with a disposable service integration. It keeps file conversion disabled.
+
 ### 6.7A · Establish the baseline and remove duplicate reads
 
 1. Extend [register_memory](../../../crates/urbudget-core/tests/register_memory.rs) with separate counters for local authoring, suffix compaction, totals, binding reads, personal reads and settlement, resolution, encoding, verification, freeze, retry and acknowledgement. Count full ledger clones, scans, checkpoint serializations, bytes read and written, and fallback reasons. Capture process peaks and file growth separately. Record counts and durations only. Exclude text, paths, identifiers, personal fields, keys and payloads.

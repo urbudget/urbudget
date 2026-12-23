@@ -7,6 +7,8 @@ license = "AGPL-3.0-or-later"
 
 [features]
 test-support = []
+# Local synthetic service devices only. Never enables the file converter.
+history-qa = ["test-support"]
 # Only used by the isolated, ignored confirmed-history unit benchmark.
 history-allocations = []
 

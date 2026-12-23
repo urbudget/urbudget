@@ -215,10 +215,21 @@ pub(crate) fn with_store<T>(
     id: &str,
     f: impl FnOnce(&mut Store) -> Result<T, String>,
 ) -> Result<T, String> {
+    with_catalog_store(db, library, id, |store, _| f(store))
+}
+
+// Keep the existing catalog-before-store lock order for cross-file delivery.
+// The callback must not acquire either lock again or perform network I/O.
+pub(crate) fn with_catalog_store<T>(
+    db: &Database,
+    library: &Library,
+    id: &str,
+    f: impl FnOnce(&mut Store, &mut crate::budgets::Budgets) -> Result<T, String>,
+) -> Result<T, String> {
     let mut library = library.lock();
     if let Ok(mut store) = db.store() {
         if store.id() == id {
-            return f(&mut store);
+            return f(&mut store, &mut library);
         }
     }
     let path = library.database(id)?;
@@ -226,7 +237,7 @@ pub(crate) fn with_store<T>(
         return Err(t!("Download this budget before opening it."));
     }
     let mut store = open_store(&mut library, &path, id)?;
-    f(&mut store)
+    f(&mut store, &mut library)
 }
 
 pub fn checkpoint(

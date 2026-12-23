@@ -1,8 +1,8 @@
-//! Format-six writes for disposable core tests only. No app, CLI, service
-//! feature or environment variable can opt an installed budget into this.
+//! Writes for disposable core tests and newly downloaded QA fixtures only.
 use super::*;
 use rusqlite::Transaction;
 
+#[cfg(test)]
 pub(crate) use super::guards::tables;
 
 pub(crate) fn authorized(c: &Connection) -> Result<bool> {
@@ -75,12 +75,35 @@ fn install(c: &Transaction<'_>, previous: u32, b: &Binding, cut: &impl Fn(&str))
     Ok(h)
 }
 
+#[cfg(test)]
 pub(crate) fn upgrade(
     c: &Transaction<'_>,
     previous: u32,
     b: &Binding,
     cut: &impl Fn(&str),
 ) -> Result<()> {
+    initialize(c, previous, b, cut)
+}
+
+#[cfg(feature = "history-qa")]
+pub(crate) fn first_download(c: &Transaction<'_>, b: &Binding) -> Result<()> {
+    // Only a connection created exclusively for a new download gets this
+    // writer before a head exists. An existing binding can never enter here.
+    ensure(
+        b.acknowledged_local_revision == 1
+            && c.query_row(
+                "SELECT revision=1 AND NOT EXISTS(SELECT 1 FROM sync_binding_v2)
+         AND NOT EXISTS(SELECT 1 FROM sync_base) AND NOT EXISTS(SELECT 1 FROM sync_authored)
+         FROM metadata WHERE id=1",
+                [],
+                |r| r.get::<_, bool>(0),
+            )
+            .map_err(err)?,
+    )?;
+    initialize(c, crate::store::check_versions(c)?.0, b, &|_| {})
+}
+
+fn initialize(c: &Transaction<'_>, previous: u32, b: &Binding, cut: &impl Fn(&str)) -> Result<()> {
     writable(c)?;
     // Rename the one existing table. Legacy SQL prepared before conversion
     // must fail at reprepare, not decode a stale parent on a warm handle.
@@ -96,6 +119,7 @@ pub(crate) fn upgrade(
     c.pragma_update(None, "user_version", STORAGE).map_err(err)
 }
 
+#[cfg(test)]
 pub(crate) fn downgrade(
     c: &Transaction<'_>,
     h: &Head,
@@ -205,6 +229,7 @@ impl Plan {
 
     // Used by the byte-limit and disk-full fixtures. Whitespace is part of
     // the exact stored bytes and the checksum, never the decoded change.
+    #[cfg(test)]
     pub(crate) fn pad(&mut self, len: usize) {
         assert!(self.body.len() <= len);
         self.body.resize(len, b' ');

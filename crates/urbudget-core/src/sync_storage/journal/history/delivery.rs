@@ -50,7 +50,7 @@ fn persist(
 
 // An opaque result. The caller sees only the ordered action to prove and
 // the effects to seal. The caller cannot replace the local outcome.
-pub(crate) struct Posting {
+pub struct Posting {
     proof: Proof,
     journal: History,
     action: Value,
@@ -59,19 +59,33 @@ pub(crate) struct Posting {
 }
 
 impl Posting {
-    pub(crate) fn action(&self) -> &Value {
+    // Audit the exact local journal, including its serialized form. The
+    // encrypted page cannot prove what happens to hidden fields or Undo.
+    #[cfg(feature = "history-qa")]
+    pub(crate) fn compare_local(&self, reference: Publication<'_>) -> Result<()> {
+        require(reference.page() == Some(&self.page))?;
+        let (expected, evidence) = reference.into_parts();
+        let parent = evidence.parent().ok_or(BROKEN)?;
+        let bytes = serde_json::to_vec(&self.journal).map_err(err)?;
+        let decoded: History = serde_json::from_slice(&bytes).map_err(err)?;
+        let (actual, execution) = decoded.restore(parent.clone())?;
+        require(actual == expected && evidence.matches_execution(&execution)?)
+    }
+
+    pub fn action(&self) -> &Value {
         &self.action
     }
-    pub(crate) fn page(&self) -> &Value {
+    pub fn page(&self) -> &Value {
         &self.page
     }
 }
 
 impl Store {
+    #[cfg(test)]
     pub(crate) fn plan_posting(&mut self) -> Result<Option<Posting>> {
         self.plan_for(None)
     }
-    pub(crate) fn plan_for(&mut self, authority: Option<&Authority>) -> Result<Option<Posting>> {
+    pub fn plan_for(&mut self, authority: Option<&Authority>) -> Result<Option<Posting>> {
         self.check_sync_writable()?;
         if self.read_recovery()?.is_some() || !self.editor_checkpoints()?.is_empty() {
             return Ok(None);
@@ -141,6 +155,7 @@ impl Store {
         }))
     }
 
+    #[cfg(test)]
     pub(crate) fn freeze_posting(
         &mut self,
         upload: UploadIntent<Posting>,
@@ -148,7 +163,7 @@ impl Store {
     ) -> Result<UploadIntent<()>> {
         self.freeze_for(upload, token, None)
     }
-    pub(crate) fn freeze_for(
+    pub fn freeze_for(
         &mut self,
         upload: UploadIntent<Posting>,
         token: &str,
@@ -195,7 +210,7 @@ pub(crate) fn freeze_full(
     freeze_complete(s, upload, token, None)
 }
 
-pub(crate) fn freeze_complete(
+pub fn freeze_complete(
     s: &mut Store,
     upload: UploadIntent<Publication<'_>>,
     token: &str,
@@ -261,6 +276,8 @@ pub(crate) fn freeze_complete(
 
 thread_local! { pub(crate) static HOOK: std::cell::Cell<fn(&str)>=std::cell::Cell::new(|_|{}); }
 pub(crate) fn interrupt(phase: &str) {
+    #[cfg(feature = "history-qa")]
+    crate::sync_storage::history_qa::interrupt(phase);
     HOOK.with(|h| (h.get())(phase))
 }
 
@@ -284,7 +301,11 @@ fn outcome(request: &UploadIntent<()>, version: Option<&str>, receipt: &Value) -
             )?;
             Store::verify_edit_receipts(&request.manifest, receipt)
         }
-        (Some("rejected" | "cancelled"), None) => require(receipt.get("acceptedVersion").is_none()),
+        // The Worker emits JSON null for non-acceptances. A private
+        // rejection may also include the *current* remote head.
+        (Some("rejected" | "cancelled" | "expired"), None) => {
+            require(receipt["acceptedVersion"].is_null())
+        }
         _ => Err(BROKEN.into()),
     }
 }
@@ -462,7 +483,7 @@ enum Settlement {
 // Hand off an idle read-only connection, never a store lock. The two
 // data_version values belong to their own connections and are never
 // compared to each other. A restart loses the witness and takes full replay.
-pub(crate) struct Witness {
+pub struct Witness {
     observed: Option<(Connection, (u64, u64), Proof)>,
     authority: Option<Authority>,
     operation: String,
@@ -506,10 +527,11 @@ impl Witness {
 }
 
 impl Store {
+    #[cfg(test)]
     pub(crate) fn witness(&self, request: &UploadIntent<()>) -> Result<Option<Witness>> {
         self.witness_for(request, None)
     }
-    pub(crate) fn witness_for(
+    pub fn witness_for(
         &self,
         request: &UploadIntent<()>,
         authority: Option<&Authority>,
@@ -550,7 +572,7 @@ impl Store {
         Ok(Some((observer, file, proof)))
     }
 
-    pub(crate) fn settle_history(
+    pub fn settle_history(
         &mut self,
         library: &crate::budgets::Budgets,
         account: &str,
@@ -570,7 +592,7 @@ impl Store {
 
     // A crash after the account transaction can leave a terminal row.
     // Check completion before taking the financial write lock.
-    pub(crate) fn cleanup_history(
+    pub fn cleanup_history(
         &mut self,
         library: &crate::budgets::Budgets,
         op: &str,

@@ -295,13 +295,13 @@ impl Cache {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "history-qa"))]
 pub(crate) mod memo;
 
 pub struct Store {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "history-qa"))]
     pub(crate) memo: Option<Box<memo::Window>>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "history-qa"))]
     pub(crate) file_identity: Option<(u64, u64)>,
     pub(crate) connection: Connection,
     path: PathBuf,
@@ -416,7 +416,7 @@ pub(crate) fn check_versions(c: &Connection) -> Result<(u32, u32)> {
     let (storage, schema) = versions(c)?;
     use crate::sync_storage::confirmed;
     if storage == confirmed::STORAGE {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "history-qa"))]
         if matches!(confirmed::writer::authorized(c), Ok(true)) && confirmed::active(c)? {
             format::check_schema(schema)?;
             return Ok((storage, schema));
@@ -451,7 +451,7 @@ fn adopt(tx: &Connection, schema: u32) -> Result<()> {
     Ok(())
 }
 /// Validate the confirmed projection without including device-only extras.
-#[cfg(test)]
+#[cfg(any(test, feature = "history-qa"))]
 pub(crate) fn confirmed_projection(tx: &Connection, schema: u32) -> Result<Budget> {
     let mut saved = read_rows(tx, schema)?;
     for key in HEAVY_EXTRAS {
@@ -787,7 +787,7 @@ pub(crate) fn wake_sync(path: &Path, saved: bool) {
 
 /// The file a write goes to.
 struct Target<'a> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "history-qa"))]
     memo: &'a mut Option<Box<memo::Window>>,
     connection: &'a mut Connection,
     path: &'a Path,
@@ -803,7 +803,7 @@ struct Target<'a> {
 /// with nothing in it and no record writes nothing. The status is read inside the lock: read after
 /// the commit, it could acknowledge a competing writer's version.
 fn write_locked(
-    Target { connection, path, id, hold, request, #[cfg(test)] memo }: Target<'_>,
+    Target { connection, path, id, hold, request, #[cfg(any(test, feature = "history-qa"))] memo }: Target<'_>,
     expected: &str,
     cached: Option<&str>,
     conflict: impl Fn() -> String,
@@ -832,7 +832,7 @@ fn write_locked(
     // Only the writer can supply an edit. Enrollment can race preparation
     // through another connection, so recheck it under the revision lock.
     let local = matches!(record, Record::Local(_));
-    #[cfg(test)]
+    #[cfg(any(test, feature = "history-qa"))]
     let mut warm = match (&record, &rows) {
         (Record::Local(Some(_)), Rows::Changes { before, .. }) if schema.is_none() =>
             memo::Window::take(memo, &tx, before, current.revision)?,
@@ -848,9 +848,9 @@ fn write_locked(
                 Rows::Changes { before, .. } => *before,
                 Rows::Whole(_) => { loaded = read_rows(&tx, file_schema)?; &loaded }
             };
-            #[cfg(test)]
+            #[cfg(any(test, feature = "history-qa"))]
             let verified = warm.is_some();
-            #[cfg(not(test))]
+            #[cfg(not(any(test, feature = "history-qa")))]
             let verified = false;
             if !verified { crate::sync_storage::confirmed::before_local_edit(&tx)?; }
             crate::ordered_edits::bootstrap(&tx, current.revision, prior)?;
@@ -886,8 +886,8 @@ fn write_locked(
                 Rows::Whole(budget) => budget,
             };
             crate::ordered_edits::commit(&tx, status.revision, *edit, saved,
-                #[cfg(test)] warm.as_ref().map(|w| &w.writers))?;
-            #[cfg(test)]
+                #[cfg(any(test, feature = "history-qa"))] warm.as_ref().map(|w| &w.writers))?;
+            #[cfg(any(test, feature = "history-qa"))]
             if let (Some(w), Rows::Changes { before, patch, .. }) = (&mut warm, &rows) {
                 if !w.capture(&tx, before, patch, status.revision)? { warm = None; }
             }
@@ -932,7 +932,7 @@ fn write_locked(
         }
     }
     tx.commit().map_err(error)?;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "history-qa"))]
     { *memo = warm; }
     if local { wake_sync(path, true); }
     Ok(status)
@@ -986,7 +986,7 @@ fn write_binding(
     intent: Option<&crate::sync_storage::UploadIntent>,
     dirty: bool,
 ) -> Result<()> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "history-qa"))]
     if crate::sync_storage::confirmed::active(tx)? {
         use crate::sync_storage::confirmed;
         if intent.is_some() { return Err(crate::format::update_required()); }
@@ -996,6 +996,15 @@ fn write_binding(
         confirmed::writer::replace(tx, &proof, &next, None, &|_| {})?;
         tx.execute("UPDATE sync_local_state SET dirty=?1,blocked=0 WHERE id=1", [dirty])
             .map_err(error)?;
+        return Ok(());
+    }
+    #[cfg(feature = "history-qa")]
+    if crate::sync_storage::confirmed::writer::authorized(tx)? {
+        if dirty || intent.is_some() { return Err(crate::format::update_required()); }
+        let mut initial = binding.clone();
+        initial.acknowledged_local_revision = status.revision;
+        crate::sync_storage::confirmed::writer::first_download(tx, &initial)?;
+        tx.execute("UPDATE sync_local_state SET dirty=0,blocked=0 WHERE id=1", []).map_err(error)?;
         return Ok(());
     }
     let revision = if dirty { -1 } else { status.revision };
@@ -1095,6 +1104,10 @@ impl Store {
         connection
             .busy_timeout(Duration::from_secs(3))
             .map_err(error)?;
+        #[cfg(feature = "history-qa")]
+        if crate::sync_storage::history_qa::reopen(&connection, path)? {
+            return Ok(Self::from_connection(connection, path, id));
+        }
         // Access is decided before anything writes. A file a newer UrBudget made is never
         // migrated and gets no writer from this build: `read_only` is how it's shown.
         check_versions(&connection)?;
@@ -1148,9 +1161,9 @@ impl Store {
             approval: None,
             review_day: None,
             update_hold: None,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "history-qa"))]
             memo: None,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "history-qa"))]
             file_identity: memo::file_identity(path),
         }
     }
@@ -1774,7 +1787,7 @@ impl Store {
                 id,
                 request: self.request.as_ref(),
                 hold: update_hold,
-                #[cfg(test)]
+                #[cfg(any(test, feature = "history-qa"))]
                 memo: &mut self.memo,
             },
             expected_token,
@@ -1923,7 +1936,7 @@ impl Store {
             let edit = self.commit_prepared(expected, Origin::User, prepared)?;
             // A batch can collapse to one apparent scalar write. Only
             // the single posting editor above can retain a warm window.
-            #[cfg(test)]
+            #[cfg(any(test, feature = "history-qa"))]
             if edit.status.token != expected {
                 self.memo = None;
             }
@@ -2379,7 +2392,7 @@ impl Store {
                 id,
                 request: self.request.as_ref(),
                 hold: update_hold,
-                #[cfg(test)]
+                #[cfg(any(test, feature = "history-qa"))]
                 memo: &mut self.memo,
             },
             expected_token,
@@ -2587,7 +2600,7 @@ impl Store {
         let status = write_locked(
             Target {
                 connection, path, id, request: None, hold: update_hold,
-                #[cfg(test)]
+                #[cfg(any(test, feature = "history-qa"))]
                 memo: &mut self.memo,
             },
             expected_token,

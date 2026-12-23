@@ -13,6 +13,7 @@ keyring = ["dep:dbus-secret-service"]
 # urbudget.app and on a device, for the move to the new sync's end-to-end tests. Tests and
 # examples/sync_qa.rs get it through the dev-dependency on this crate below.
 test-support = ["urbudget-core/test-support"]
+history-qa = ["test-support", "urbudget-core/history-qa"]
 
 [dependencies]
 urbudget-sync-transport = { path = "../urbudget-sync-transport" }

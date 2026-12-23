@@ -1,5 +1,7 @@
 //! Durable, account-bound sync state. Network delivery belongs to services; these methods
 //! deliberately never advance a library delivery sequence or claim a cross-file transaction.
+#[cfg(feature = "history-qa")]
+pub mod history_qa;
 pub(crate) mod confirmed;
 pub(crate) mod frozen;
 pub(crate) mod journal;
@@ -1478,6 +1480,8 @@ pub struct PublicationHint {
 #[derive(Debug, PartialEq, Eq)]
 pub enum SyncProbe {
     Prepared,
+    #[cfg(feature = "history-qa")]
+    Terminal,
     Changed,
     /// With the position it is at ([`position`]).
     Clean(RemoteIdentity, String),
@@ -1615,6 +1619,10 @@ impl Store {
         Self::inspect_file(path, |tx| {
             if confirmed::active(tx)? {
                 journal::request(tx, None)?;
+                #[cfg(feature = "history-qa")]
+                if history_qa::allowed(path) && history_qa::terminal(tx)?.is_some() {
+                    return Ok(SyncProbe::Terminal);
+                }
             } else {
                 crate::store::check_versions(tx)?;
             }
@@ -1674,7 +1682,10 @@ impl Store {
              AND NOT EXISTS (SELECT 1 FROM sync_upload_v2 WHERE state='prepared')
              FROM sync_local_state WHERE id=1", [], |r| r.get(0)
         ).map_err(|e| e.to_string())?;
-        if !plain || !confirmed::can_prepare(&tx)? || version == "0" || !binding_header(&tx)?.is_some_and(|(id, v, ack)|
+        let ready = confirmed::can_prepare(&tx)?;
+        #[cfg(feature = "history-qa")]
+        let ready = ready || (history_qa::enabled(&tx)? && !confirmed::has_gap(&tx)?);
+        if !plain || !ready || version == "0" || !binding_header(&tx)?.is_some_and(|(id, v, ack)|
             id == *identity && v == version && ack >= 0)
         {
             return Ok(None);
@@ -1930,7 +1941,7 @@ impl Store {
         upload: UploadIntent<Publication<'_>>,
         expected_token: &str,
     ) -> Result<UploadIntent> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "history-qa"))]
         if confirmed::active(&self.connection)? {
             return journal::history::delivery::freeze_full(self, upload, expected_token);
         }
@@ -2045,7 +2056,7 @@ impl Store {
             digest,
             accepted_version,
             receipt,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "history-qa"))]
             None,
         )
     }
@@ -2056,7 +2067,7 @@ impl Store {
         digest: &str,
         accepted_version: Option<&str>,
         receipt: &Value,
-        #[cfg(test)] slot: Option<&crate::budgets::DeliverySlot>,
+        #[cfg(any(test, feature = "history-qa"))] slot: Option<&crate::budgets::DeliverySlot>,
     ) -> Result<()> {
         #[cfg(feature = "test-support")]
         let _profile = crate::test_support::sync_metrics::span("acknowledge");
@@ -2078,7 +2089,7 @@ impl Store {
             return Err("The receipt does not match the immutable request.".into());
         }
         if confirmed::active(&tx)? || matches!(intent.candidate, journal::Candidate::History(_)) {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "history-qa"))]
             if confirmed::writer::authorized(&tx)? {
                 return journal::history::delivery::confirm(
                     tx,

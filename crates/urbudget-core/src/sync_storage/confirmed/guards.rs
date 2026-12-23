@@ -68,7 +68,7 @@ pub(super) fn verify(c: &Connection) -> Result<()> {
     ensure(found == definitions(c)?)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "history-qa"))]
 pub(super) fn change(c: &Connection, install: bool) -> Result<()> {
     for (name, sql) in definitions(c)? {
         if install {

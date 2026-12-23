@@ -59,6 +59,12 @@ pub fn run(memory: Option<fn() -> Value>) {
 /// "id" runs on a thread of its own and its answer carries the id, as the phone's service calls
 /// run side by side (an edit while sync runs).
 fn device(dir: &Path, memory: Option<fn() -> Value>) {
+    #[cfg(feature = "history-qa")]
+    {
+        let url = reqwest::Url::parse(&urbudget_services::cloud::site()).expect("local QA origin");
+        assert!(url.scheme() == "http" && url.host_str() == Some("127.0.0.1"));
+        urbudget_core::sync_storage::history_qa::start(dir).expect("fresh local fixture");
+    }
     let runtime: &'static urbudget_services::runtime::Runtime =
         Box::leak(Box::new(urbudget_services::runtime::Runtime::new(dir).expect("the services must start")));
     let out = std::sync::Arc::new(std::sync::Mutex::new(std::io::stdout()));
@@ -66,6 +72,11 @@ fn device(dir: &Path, memory: Option<fn() -> Value>) {
         let method = request["method"].as_str().unwrap_or_default().to_owned();
         let params = request["params"].clone();
         let result = urbudget_services::block_on(async {
+            #[cfg(feature = "history-qa")]
+            if method == "qa_exit_at" {
+                urbudget_core::sync_storage::history_qa::arm_exit(params["phase"].as_str().unwrap_or_default())?;
+                return Ok(Value::Null);
+            }
             if method == "qa_memory" {
                 return memory.map(|snapshot| snapshot()).ok_or_else(|| "Use sync_memory_qa for memory profiling.".to_owned());
             }

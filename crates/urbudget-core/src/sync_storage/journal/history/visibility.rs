@@ -4,7 +4,7 @@ use super::*;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Permission {
+pub struct Permission {
     pub uid: String,
     pub grant: String,
     pub role: String,
@@ -63,7 +63,7 @@ pub(super) fn matches(
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "history-qa"))]
 pub(crate) mod trial {
     use super::*;
     use crate::audience::{self, View};
@@ -73,7 +73,7 @@ pub(crate) mod trial {
     // tests an independent fixture models that service boundary. Never
     // reconstruct the authorization from the prepared operation on restart.
     #[derive(Clone)]
-    pub(crate) struct Authority {
+    pub struct Authority {
         pub identity: RemoteIdentity,
         pub version: String,
         pub observed: Permission,

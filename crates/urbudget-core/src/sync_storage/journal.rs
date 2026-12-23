@@ -201,7 +201,7 @@ fn persist_pair(
     body: &[u8],
 ) -> Result<()> {
     super::write_record(tx, stored)?;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "history-qa"))]
     if stored.candidate.starts_with(history::FORMAT) {
         history::delivery::interrupt("prepared-request");
     }

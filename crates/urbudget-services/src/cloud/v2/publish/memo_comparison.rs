@@ -12,7 +12,7 @@ pub(in crate::cloud::v2) fn verify(
     check: MemoComparison,
     delta: bool,
 ) -> Result<()> {
-    verify_for(key, key, context, bytes, proof, check, delta)
+    verify_for(key, key, context, bytes, proof, &check, delta)
 }
 
 pub(in crate::cloud::v2) fn verify_for(
@@ -21,7 +21,7 @@ pub(in crate::cloud::v2) fn verify_for(
     context: &Value,
     bytes: &[u8],
     proof: &Value,
-    check: MemoComparison,
+    check: &MemoComparison,
     delta: bool,
 ) -> Result<()> {
     let _time = urbudget_core::test_support::sync_metrics::span("wire_comparison");
