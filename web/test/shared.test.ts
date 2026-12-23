@@ -137,6 +137,19 @@ it("distinguishes a missing envelope from a withdrawal", async () => {
   await owner("/sharing/membership", { uid, roster: 6, grant, action: "remove" });
   expect((await guest("/budgets/status", { ids: ["grant_" + grant] })).budgets[0].head).toBeNull();
 });
+it("tells a device a reset cut off what became of its budgets, and hands it no shared one", async () => {
+  const { grant } = await household();
+  const ids = ["grant_" + grant, "same_id", "from_before_the_reset"];
+  await env.DB.prepare("UPDATE sync_installations_v2 SET cut_off=1 WHERE user_id='guest'").run();
+  const [shared, own, gone] = (await guest("/budgets/status", { ids })).budgets;
+  expect(shared).toEqual({ budgetId: "grant_" + grant, hold: "key" });
+  expect(own.head.budgetId).toBe("same_id");
+  expect(gone).toEqual({ budgetId: "from_before_the_reset", head: null });
+  expect((await guest("/catalog/snapshot")).budgets.map((h: any) => h.budgetId)).toEqual(["same_id"]);
+  // One that was signed out isn't told that anything is gone.
+  await env.DB.prepare("UPDATE sync_installations_v2 SET status='retired' WHERE user_id='guest'").run();
+  await guest("/budgets/status", { ids }, 409);
+});
 it("settles a lost acknowledgment after removal without returning content", async () => {
   const { uid, grant } = await household();
   const retry = await publish("guest", 1, uid, 3);

@@ -1,4 +1,4 @@
-import { guestAccess, sponsoring, decline, claim, readable, visibleHead, unlocked, validSession, membership, needsMaintenance, needsUpdate, shareable } from "./resources";
+import { guestAccess, sponsoring, decline, claim, readable, visibleHead, unlocked, signedIn, validSession, membership, needsMaintenance, needsUpdate, shareable } from "./resources";
 import { MAX_CELLS_BODY, readCells, writeCells } from "./personal";
 import { enabled, fastSaves, notify, subscribe } from "./live";
 import { Hono, type Context } from "hono";
@@ -281,8 +281,9 @@ syncV2.post("/budgets/status", async c => {
   // envelope. A transient key failure must never retire a local download.
   const rows = await statement(c.env.DB, `SELECT q.value AS budget_id,
       CASE WHEN h.budget_id IS NOT NULL AND (r.key_epoch=0 OR CASE WHEN $capable=1 THEN r.sealed IS NOT NULL ELSE r.role='owner' END) THEN ${visibleHead()} END AS head,
-      CASE WHEN $capable=1 AND NOT (${validSession}) THEN 'session'
-       WHEN $capable=1 AND r.key_epoch>0 AND r.status='active' AND (r.role='owner' OR h.state='active') AND r.sealed IS NULL THEN 'key' END AS hold
+      CASE WHEN $capable=1 AND NOT (${signedIn}) THEN 'session'
+       WHEN $capable=1 AND r.key_epoch>0 AND r.status='active' AND (r.role='owner' OR h.state='active')
+         AND (r.sealed IS NULL OR NOT (${validSession})) THEN 'key' END AS hold
     FROM json_each($ids) q LEFT JOIN sync_access r ON r.user_id=$user AND r.alias=q.value
     LEFT JOIN sync_heads_v2 h ON h.user_id=r.owner_id AND h.budget_id=r.storage_id AND r.status='active'
       AND (r.role='owner' OR h.state='active')

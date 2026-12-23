@@ -26,8 +26,13 @@ export async function closure(db:D1Database,user:string) {
 
 type Params = Record<string, string | number | null>;
 
-export const validSession = `EXISTS(SELECT 1 FROM sessions WHERE id=$session AND user_id=$user AND expires_at>$at)
- AND EXISTS(SELECT 1 FROM sync_installations_v2 WHERE user_id=$user AND installation_id=$id AND status='active' AND cut_off=0)`;
+const installed = (rule = "") => `EXISTS(SELECT 1 FROM sessions WHERE id=$session AND user_id=$user AND expires_at>$at)
+ AND EXISTS(SELECT 1 FROM sync_installations_v2 WHERE user_id=$user AND installation_id=$id AND status='active'${rule})`;
+// Whether the device is signed in, and whether it may also be handed what only the account's
+// present key opens. A reset on another device cuts it off from the second alone: it still asks
+// what became of its budgets, which is how it learns of the reset.
+export const signedIn = installed();
+export const validSession = installed(" AND cut_off=0");
 // What a client may be told of. One that knows shared budgets ($capable) needs its envelope. One
 // from before them sees a budget it shares as an ordinary one, whose content it is refused
 // (`needsUpdate`), and nothing of the budgets others share with it.
