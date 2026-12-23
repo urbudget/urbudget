@@ -2,6 +2,7 @@
 // Each check has accounts and devices of its own, so they run side by side on one local Worker.
 // SYNC_QA_TAGGED is the shipped snapshot client (6353eee2). SYNC_QA_RELEASED is the
 // later pre-sharing build (58125b25) that can already read effects. These are different gates.
+import { continuityChecks } from "./sync-v2-continuity.mjs";
 import { historyChecks } from "./sync-v2-history.mjs";
 import { qualificationChecks, memoryProbe } from "./sync-v2-qualification.mjs";
 import { execFileSync } from "node:child_process";
@@ -219,6 +220,10 @@ export async function sharingChecks(kit) {
         for (const name of ["sms", "bank", "notes", "text"]) assert.equal(visible[name], undefined);
       }
     });
+  }
+
+  if (process.env.SYNC_QA_CONTINUITY === "1") {
+    continuityChecks(kit, { check, account, join, share, invite, member, clear, settled, row, uploads, secret });
   }
 
   historyChecks(kit, {

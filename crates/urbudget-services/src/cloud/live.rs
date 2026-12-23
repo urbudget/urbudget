@@ -133,18 +133,72 @@ impl Schedule {
     }
 }
 
+// A socket is a hint channel. Only a later authenticated HTTP pass can
+// retire an authorization failure. Keep no bearer token in this gate.
+struct Refusal {
+    scope: Scope,
+    until: Instant,
+    needs_refresh: bool,
+    attempts: u32,
+}
+
 #[derive(Default)]
 struct State {
     schedule: Schedule,
     scope: Option<Scope>,
     socket: Option<JoinHandle<()>>,
     serial: u64,
+    stopped: u64,
+    challenge: u64,
+    refusal: Option<Refusal>,
     until: Option<Instant>,
     observed: u64,
     hinted: u64,
     deferred: std::collections::HashSet<PathBuf>,
 }
 impl State {
+    fn can_connect(&self, scope: &Scope, now: Instant) -> bool {
+        self.refusal.as_ref().is_none_or(|gate|
+            gate.scope != *scope || (!gate.needs_refresh && now >= gate.until))
+    }
+
+    fn reject(&mut self, serial: u64, status: u16, retry_after: Option<u64>, now: Instant) -> bool {
+        if self.serial != serial { return false; }
+        let Some(scope) = self.scope.clone() else { return false };
+        // A successful upgrade may be followed immediately by a 4001
+        // close. Only a stable interval resets the backoff for this scope.
+        let attempts = self.refusal.as_ref()
+            .filter(|g| g.scope == scope && now.saturating_duration_since(g.until) < 60 * SECOND)
+            .map_or(0, |g| (g.attempts + 1).min(6));
+        let needs_refresh = status != 429;
+        let seconds = if status == 429 {
+            retry_after.unwrap_or(60).clamp(1, 86_400)
+        } else if status == 4001 && attempts == 0 {
+            0 // normal lease expiry
+        } else {
+            (1u64 << attempts).min(60)
+        };
+        self.challenge = self.challenge.wrapping_add(1);
+        self.refusal = Some(Refusal {
+            scope, until: now + Duration::from_secs(seconds), needs_refresh, attempts,
+        });
+        // Invalidate frames from this task before waking a waiter. Do not
+        // abort the task from inside itself or clear a pending file batch.
+        self.socket.take();
+        self.serial = self.serial.wrapping_add(1);
+        if needs_refresh { self.schedule.wake(now, false); }
+        needs_refresh
+    }
+
+    fn refreshed(&mut self, ticket: u64, recipient: &str, session_epoch: u64) {
+        if let Some(gate) = &mut self.refusal {
+            if ticket == self.challenge && gate.scope.recipient == recipient
+                && gate.scope.session_epoch == session_epoch {
+                gate.needs_refresh = false;
+            }
+        }
+    }
+
     fn disconnect(&mut self) {
         if let Some(task) = self.socket.take() {
             task.abort();
@@ -259,9 +313,17 @@ impl Coordinator {
         self.0.lock().schedule.start(Instant::now(), flush);
         Pass(self.0.clone())
     }
+    pub(super) fn refresh_ticket(&self) -> u64 {
+        self.0.lock().challenge
+    }
+    pub(super) fn refreshed(&self, ticket: u64, recipient: &str, session_epoch: u64) {
+        self.0.lock().refreshed(ticket, recipient, session_epoch);
+        self.0.signal.notify_one();
+    }
     pub(super) fn stop(&self) {
         let mut s = self.0.lock();
         s.disconnect();
+        s.stopped = s.stopped.wrapping_add(1);
         s.until = None;
         s.deferred.clear();
         s.schedule = Schedule {
@@ -310,6 +372,7 @@ impl Coordinator {
 /// actually starts. All windows share a socket and the existing installation operation lock.
 pub async fn wait(cloud: &Cloud, library: &crate::Library) -> Result<bool, String> {
     let inner = &cloud.live.0;
+    let stopped = inner.lock().stopped;
     let Some(recipient) = cloud.selected_account() else {
         return Err("Signed out".into());
     };
@@ -345,6 +408,10 @@ pub async fn wait(cloud: &Cloud, library: &crate::Library) -> Result<bool, Strin
     };
     let connect = {
         let mut s = inner.lock();
+        if s.stopped != stopped { return Ok(false); }
+        if s.until.is_none() && s.refusal.as_ref().is_some_and(|g| g.needs_refresh && g.scope == scope) {
+            s.schedule.wake(Instant::now(), false);
+        }
         if s.schedule.running == 0 && s.until.is_some_and(|t| t <= Instant::now()) {
             s.disconnect();
         }
@@ -356,16 +423,17 @@ pub async fn wait(cloud: &Cloud, library: &crate::Library) -> Result<bool, Strin
         {
             s.disconnect();
         }
-        eligible && s.socket.is_none()
+        (eligible && s.socket.is_none() && s.can_connect(&scope, Instant::now())).then_some(s.serial)
     };
     // No coordinator mutex during credential reads or network I/O.
-    if connect && super::v2::read_key(cloud, &scope.recipient, &scope.generation).is_some() {
+    if let Some(serial) = connect.filter(|_| super::v2::read_key(cloud, &scope.recipient, &scope.generation).is_some()) {
         let session = cloud.session().map_err(String::from)?;
         if cloud.selected_account().as_ref() != Some(&scope.recipient) {
             return Ok(false);
         }
         let mut s = inner.lock();
-        if s.socket.is_none()
+        if s.socket.is_none() && s.serial == serial && s.stopped == stopped
+            && s.can_connect(&scope, Instant::now())
             && session.epoch == scope.session_epoch
             && s.until.is_some()
             && session.epoch
@@ -374,7 +442,6 @@ pub async fn wait(cloud: &Cloud, library: &crate::Library) -> Result<bool, Strin
                     .load(std::sync::atomic::Ordering::SeqCst)
         {
             s.scope = Some(scope.clone());
-            let serial = s.serial;
             s.socket = Some(crate::executor().spawn(listen(inner.clone(), scope, session, serial)));
         }
     }
@@ -384,7 +451,7 @@ pub async fn wait(cloud: &Cloud, library: &crate::Library) -> Result<bool, Strin
         let now = Instant::now();
         let next = {
             let mut s = inner.lock();
-            if s.until.is_none() || now >= end {
+            if s.stopped != stopped || s.until.is_none() || now >= end {
                 return Ok(false);
             }
             let due = s.schedule.due(now).unwrap_or(end);
@@ -398,8 +465,13 @@ pub async fn wait(cloud: &Cloud, library: &crate::Library) -> Result<bool, Strin
     }
 }
 
-pub fn signal(cloud: &Cloud) {
+/// UI metadata changes coalesce like saves. Protocol continuations must
+/// reconcile promptly without claiming any other file's pending edits.
+pub fn saved(cloud: &Cloud) {
     cloud.live.0.wake(true);
+}
+pub fn signal(cloud: &Cloud) {
+    cloud.live.0.wake(false);
 }
 
 pub fn stop(cloud: &Cloud) {
@@ -466,14 +538,10 @@ async fn listen(inner: Arc<Inner>, scope: Scope, session: Session, serial: u64) 
                     Ok(Some(Ok(Message::Close(Some(reason)))))
                         if u16::from(reason.code) == 4001 =>
                     {
-                        // Expiry, reset or retirement. Refresh authoritative scope before
-                        // reconnecting, even if the old connection saw no catalog event.
-                        let mut s = inner.lock();
-                        if s.serial == serial {
-                            s.schedule.wake(Instant::now(), false);
+                        if inner.lock().reject(serial, 4001, None, Instant::now()) {
                             inner.signal.notify_one();
                         }
-                        break;
+                        return;
                     }
                     Ok(Some(Ok(Message::Ping(_) | Message::Pong(_)))) => {}
                     Err(_) if !ping => {
@@ -491,8 +559,14 @@ async fn listen(inner: Arc<Inner>, scope: Scope, session: Session, serial: u64) 
                 }
             }
         } else if let Ok(Err(tokio_tungstenite::tungstenite::Error::Http(ref res))) = connection {
-            if matches!(res.status().as_u16(), 401 | 403 | 404 | 409 | 429) {
-                delay = 60;
+            let status = res.status().as_u16();
+            if matches!(status, 401 | 403 | 404 | 409 | 429) {
+                let retry = res.headers().get("retry-after")
+                    .and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok());
+                if inner.lock().reject(serial, status, retry, Instant::now()) {
+                    inner.signal.notify_one();
+                }
+                return;
             }
         }
         if !active() {
@@ -656,6 +730,58 @@ mod tests {
         });
         coordinator.observed("account", "one", 5);
         coordinator
+    }
+
+    #[test]
+    fn a_rejected_socket_waits_for_a_new_matching_http_pass() {
+        for status in [401, 403, 404, 409, 4001] {
+            let c = connected();
+            let mut s = c.0.lock();
+            let scope = s.scope.clone().unwrap();
+            let old = s.challenge;
+            let now = Instant::now();
+            s.schedule.save(now, Path::new("pending"));
+            assert!(s.reject(0, status, None, now));
+            let later = now + 90 * SECOND;
+            assert_eq!(s.schedule.due(now), Some(now));
+            s.schedule.start(now, false);
+            assert!(s.schedule.pending(Path::new("pending")));
+            let ticket = s.challenge;
+            assert!(!s.reject(0, status, None, now));
+            s.refreshed(old, "account", 1);
+            s.refreshed(ticket, "someone else", 1);
+            s.refreshed(ticket, "account", 2);
+            assert!(!s.can_connect(&scope, later));
+            let mut other = scope.clone();
+            other.session_epoch += 1;
+            assert!(s.can_connect(&other, now));
+            s.refreshed(ticket, "account", 1);
+            assert!(s.can_connect(&scope, later));
+            let serial = s.serial;
+            assert!(s.reject(serial, status, None, now));
+            let ticket = s.challenge;
+            s.refreshed(ticket, "account", 1);
+            assert!(!s.can_connect(&scope, now));
+            // After sustained service a normal lease expiry is immediate.
+            let serial = s.serial;
+            assert!(s.reject(serial, 4001, None, later));
+            let ticket = s.challenge;
+            s.refreshed(ticket, "account", 1);
+            assert!(s.can_connect(&scope, later));
+        }
+    }
+
+    #[test]
+    fn socket_rate_limits_survive_disconnect_without_triggering_http() {
+        let c = connected();
+        let mut s = c.0.lock();
+        let scope = s.scope.clone().unwrap();
+        let now = Instant::now();
+        assert!(!s.reject(0, 429, Some(120), now));
+        s.disconnect();
+        assert_eq!(s.schedule.due(now), None);
+        assert!(!s.can_connect(&scope, now + 119 * SECOND));
+        assert!(s.can_connect(&scope, now + 120 * SECOND));
     }
 
     #[test]

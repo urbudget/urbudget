@@ -68,6 +68,8 @@ node web/scripts/sync-v2-checks.mjs --old "$SYNC_QA_TAGGED" \
   --only PAUSE,WIRE,LEGACY-NINE,FACTS,FACTS-REBASE,FACTS-UPGRADE,FIELD-MERGE,FIELD-UPGRADE
 ```
 
+See [Sync continuity](sync-continuity.md) for subsequent work on L1, E6 and the client parts of C8.
+
 ## Remaining decisions
 
 * Keep the history writer isolated. Measure allocations and disk use without the reference implementation. Rehearse file backup, interrupted conversion, downgrade refusal, disk exhaustion and power loss separately. The existing crash tests exercise process exits. Retain legacy readers and journals until their compatibility requirements are settled.

@@ -456,7 +456,21 @@ fn invalid_receipts_pin_both_files() -> Check<()> {
         let mut reply = reply(&slot, Some("3"));
         reply["budget"] = json!({"version":"3"});
         *reply.pointer_mut(field).unwrap() = json!("other");
-        d.record(&slot, &reply)?;
+        if field.starts_with("/edit") {
+            assert!(d.record(&slot, &reply).is_err());
+            assert!(d.lib.pending_delivery("test")?.unwrap().receipt.is_none());
+            // Exercise the independent settlement fence on a file written
+            // before the catalog validated the evidence itself.
+            let mut db = rusqlite::Connection::open(_dir.path().join("library.sqlite3"))?;
+            let tx = db.transaction()?;
+            let mut old = slot.clone();
+            old.receipt = Some(reply.clone());
+            old.state = "received".into();
+            crate::sync_storage::frozen::receive(&tx, "test", &old)?;
+            tx.commit()?;
+        } else {
+            d.record(&slot, &reply)?;
+        }
         assert!(
             d.store
                 .settle_history(&d.lib, "test", Some("3"), &reply)

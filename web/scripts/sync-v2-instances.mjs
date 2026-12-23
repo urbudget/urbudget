@@ -90,6 +90,14 @@ async function proxy() {
         result.budgets=result.budgets.map(row=>row.budgetId===state.deferKey ? {budgetId:row.budgetId,hold:"key"} : row);
         bytes=Buffer.from(JSON.stringify(result));
       }
+      if (state.badEvidence && request.url.endsWith("/receipt") && upstream.ok) {
+        const status = JSON.parse(bytes);
+        if (status.receipt?.edits?.length) {
+          state.badEvidence = false;
+          status.receipt.edits[0].ordinal = -1;
+          bytes = Buffer.from(JSON.stringify(status));
+        }
+      }
       const completed = performance.now();
       state.requests.push({ method: request.method, path: request.url, status: upstream.status,
         elapsedMs: Math.round(completed-started), completed, requestBytes: body.length, responseBytes: bytes.length });
@@ -101,6 +109,12 @@ async function proxy() {
       }
       if (state.dropCommit && /\/mutations\/\d+\/commit$/.test(request.url) && upstream.ok) { state.dropCommit = false; state.dropped++; return request.socket.destroy(); }
       const out = Object.fromEntries(upstream.headers); delete out["transfer-encoding"]; delete out["content-encoding"]; out["content-length"] = bytes.length;
+      if (state.truncateContent && request.url.includes("/content") && upstream.ok) {
+        state.truncateContent = false;
+        out.connection = "close";
+        response.writeHead(upstream.status, out);
+        return response.end(bytes.subarray(0, bytes.length - 1));
+      }
       response.writeHead(upstream.status, out); response.end(bytes);
     } catch (error) { response.writeHead(502); response.end(String(error)); }
   });
@@ -108,6 +122,12 @@ async function proxy() {
   let refuseUpgrade = false;
   server.on("upgrade", (req, downstream, head) => {
     if (state.offline || refuseUpgrade || req.url !== "/api/v2/sync/live") return downstream.destroy();
+    state.upgrades = (state.upgrades ?? 0) + 1;
+    if (state.denyLive) {
+      const status = state.denyLive;
+      state.denyLive = null;
+      return downstream.end(`HTTP/1.1 ${status} Refused\r\nRetry-After: 60\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`);
+    }
     channels.add(downstream);
     downstream.on("close", () => channels.delete(downstream));
     const target = new URL(local.url);
@@ -132,6 +152,12 @@ async function proxy() {
   return { ...state, get offline() { return state.offline; }, set offline(v) { state.offline = v; }, get dropCommit() { return state.dropCommit; }, set dropCommit(v) { state.dropCommit = v; }, get dropped() { return state.dropped; },
     set muteLive(value) { state.muteLive = value; state.mutedFrames=0; },
     get mutedFrames() { return state.mutedFrames; },
+    get upgrades() { return state.upgrades ?? 0; },
+    set denyLive(value) { state.denyLive = value; },
+    set truncateContent(value) { state.truncateContent = value; },
+    get truncateContent() { return state.truncateContent; },
+    set badEvidence(value) { state.badEvidence = value; },
+    get badEvidence() { return state.badEvidence; },
     get liveChannels() { return channels.size; },
     get switches() { return state.switches; },
     set deferKey(v) { state.deferKey=v; },

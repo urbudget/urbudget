@@ -259,7 +259,7 @@ pub(in super::super) async fn maintain(transport: &Transport<'_>, db: &Database,
 }
 
 async fn membership(transport: &Transport<'_>, b: &Value, body: &Value) -> Result<Value> {
-    transport.response(transport.scoped(Method::POST, "/sharing/membership", b)?.json(body)).await?.json().await.map_err(|e| e.to_string())
+    transport.read_json(transport.scoped(Method::POST, "/sharing/membership", b)?.json(body)).await
 }
 
 /// Something someone does to a shared budget, by the names the apps send. None of the apps ever

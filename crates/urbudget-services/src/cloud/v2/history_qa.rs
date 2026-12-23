@@ -239,15 +239,12 @@ pub(super) async fn before_send(
         return Err(CHANGED.into());
     }
     let fresh: Value = transport
-        .response(
+        .read_json(
             transport
                 .scoped(Method::POST, "/budgets/status", &bootstrap)?
                 .json(&json!({"ids":[request.identity.budget_id]})),
         )
-        .await?
-        .json()
-        .await
-        .map_err(|e| e.to_string())?;
+        .await?;
     let head: Head =
         serde_json::from_value(fresh["budgets"][0]["head"].clone()).map_err(|_| CHANGED)?;
     if request.identity != identity(account, &bootstrap, &head)? {

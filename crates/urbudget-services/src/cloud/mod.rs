@@ -69,6 +69,9 @@ fn offline(_: reqwest::Error) -> Failure {
 async fn failure(response: reqwest::Response) -> Failure {
     let status = response.status().as_u16();
     let body: Value = response.json().await.unwrap_or(Value::Null);
+    failure_body(status, body)
+}
+fn failure_body(status: u16, body: Value) -> Failure {
     Failure {
         status,
         code: body["error"].as_str().unwrap_or("error").to_owned(),

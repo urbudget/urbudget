@@ -23,8 +23,8 @@ pub(in super::super) fn changed_elsewhere(error: &str) -> bool {
     error.starts_with("personal_changed:")
 }
 pub(super) async fn post(transport: &Transport<'_>, b: &Value, uid: &str, after: u64, cells: Value) -> Result<u64> {
-    let answer: Value = transport.response(transport.scoped(Method::POST, "/sharing/personal", b)?
-        .json(&json!({"uid":uid,"after":after,"cells":cells}))).await?.json().await.map_err(|e| e.to_string())?;
+    let answer: Value = transport.read_json(transport.scoped(Method::POST, "/sharing/personal", b)?
+        .json(&json!({"uid":uid,"after":after,"cells":cells}))).await?;
     answer["stamp"].as_u64().filter(|stamp| *stamp == after + 1).ok_or_else(|| BAD_KEY.into())
 }
 
@@ -35,8 +35,8 @@ pub(in super::super) async fn pull(transport: &Transport<'_>, b: &Value, key: &c
     'again: for _ in 0..4 {
         let (mut from, mut stamp, mut cells) = (String::new(), None, BTreeMap::<String, Personal>::new());
         loop {
-            let page: Value = transport.response(transport.scoped(Method::GET, &format!("/sharing/personal/{uid}"), b)?
-                .query(&[("after", own.stamp.to_string()), ("from", from.clone())])).await?.json().await.map_err(|e| e.to_string())?;
+            let page: Value = transport.read_json(transport.scoped(Method::GET, &format!("/sharing/personal/{uid}"), b)?
+                .query(&[("after", own.stamp.to_string()), ("from", from.clone())])).await?;
             let now = page["stamp"].as_u64().filter(|now| *now >= own.stamp).ok_or("The server returned an earlier record of this budget.")?;
             if stamp.is_some_and(|before| before != now) {
                 last = "personal_changed: The record changed during download.".into();

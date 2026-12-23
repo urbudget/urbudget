@@ -38,8 +38,8 @@ const BAD_KEY: &str = "SHARING_KEY: Unable to authenticate the resource key.";
 pub(super) async fn ensure(transport: &Transport<'_>, library: &Library, b: &mut Value, key: &crypto::Key) -> Result<()> {
     if b["sharing"] == true && !b["sharingKey"].is_object() {
         let proposal = provision(key, b)?;
-        let response: Value = transport.response(transport.scoped(Method::POST, "/sharing/keys", b)?.json(&proposal))
-            .await?.json().await.map_err(|_| BAD_KEY)?;
+        let response: Value = transport.read_json(transport.scoped(Method::POST, "/sharing/keys", b)?.json(&proposal))
+            .await?;
         // A racing device can win provision-once. Always verify the committed bundle.
         b["sharingKey"] = response["key"].clone();
         Keys::open(key, b)?;
@@ -128,7 +128,7 @@ pub(super) fn matches(c: &Value, h: &Head, account: &str) -> bool {
         }
 }
 async fn query(transport: &Transport<'_>, b: &Value, path: &str) -> Result<Value> {
-    transport.response(transport.scoped(Method::GET, path, b)?).await?.json().await.map_err(|e| e.to_string())
+    transport.read_json(transport.scoped(Method::GET, path, b)?).await
 }
 
 #[cfg(test)]

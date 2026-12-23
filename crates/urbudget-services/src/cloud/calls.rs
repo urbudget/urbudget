@@ -86,7 +86,7 @@ async fn call(cloud: &Cloud, db: &Database, library: &Library, method: &str, p: 
             value(v2::enable(cloud, library, field(p, "enabled")?, &optional::<Vec<String>>(p, "ids")?.unwrap_or_default())?)
         }
         "sync_signal" => {
-            live::signal(cloud);
+            live::saved(cloud);
             Ok(Value::Null)
         }
         "sync_wait" => Ok(json!({ "wake": live::wait(cloud, library).await? })),

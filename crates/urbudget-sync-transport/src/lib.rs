@@ -113,10 +113,7 @@ pub fn held_value(held: bool) -> &'static str {
 pub trait Authentication {
     fn request(&self, method: Method, path: &str) -> Result<reqwest::RequestBuilder>;
     fn check(&self) -> Result<()>;
-    fn failure(
-        &self,
-        response: reqwest::Response,
-    ) -> impl std::future::Future<Output = String> + Send;
+    fn failure(&self, status: u16, body: Value) -> String;
 }
 
 pub struct Client<A> {
@@ -153,6 +150,34 @@ impl Mutation<'_> {
     }
 }
 
+// Never expose a request URL or the server's bytes in the sync report.
+// Decode JSON separately so a truncated body and a complete, malformed
+// document cannot share the same retry classification.
+fn network_error(error: reqwest::Error) -> String {
+    use std::error::Error;
+    use std::io::{self, ErrorKind};
+    let mut cause = error.source();
+    while let Some(e) = cause {
+        if let Some(io) = e.downcast_ref::<io::Error>() {
+            if matches!(io.kind(), ErrorKind::InvalidData | ErrorKind::InvalidInput | ErrorKind::PermissionDenied) {
+                return "Sync could not establish a valid connection.".into();
+            }
+            // Connectors may wrap a TLS InvalidData error in io::Error::other.
+            // io::Error::source skips the wrapped I/O error itself.
+            if let Some(inner) = io.get_ref() {
+                cause = Some(inner);
+                continue;
+            }
+        }
+        cause = e.source();
+    }
+    if error.is_builder() || error.is_redirect() {
+        return "Invalid sync request or redirect.".into();
+    }
+    // Called only while sending a built request or reading opaque bytes.
+    "OFFLINE: Sync will retry when a connection is available.".into()
+}
+
 impl<A: Authentication> Client<A> {
     pub fn request(&self, method: Method, path: &str) -> Result<reqwest::RequestBuilder> {
         Ok(self
@@ -161,30 +186,41 @@ impl<A: Authentication> Client<A> {
             .header("X-Sync-Resources", "1")
             .header("X-Sync-Installation", &self.installation))
     }
-    pub async fn response(&self, request: reqwest::RequestBuilder) -> Result<reqwest::Response> {
-        let response = request
-            .send()
-            .await
-            .map_err(|_| "OFFLINE: Sync will retry when a connection is available.".to_owned())?;
+    // Raw responses never leave this crate. Every await that consumes
+    // server state is fenced by the session that initiated the request.
+    async fn response(&self, request: reqwest::RequestBuilder) -> Result<reqwest::Response> {
         self.auth.check()?;
+        let sent = request.send().await;
+        self.auth.check()?;
+        let response = sent.map_err(network_error)?;
         if response.status().is_success() {
             return Ok(response);
         }
-        Err(self.auth.failure(response).await)
+        let status = response.status().as_u16();
+        let bytes = response.bytes().await;
+        self.auth.check()?;
+        // The HTTP challenge is authoritative even with no error document.
+        let body = match bytes {
+            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+            Err(_) if status == 401 => Value::Null,
+            Err(e) => return Err(network_error(e)),
+        };
+        Err(self.auth.failure(status, body))
+    }
+    pub async fn read_json(&self, request: reqwest::RequestBuilder) -> Result<Value> {
+        let bytes = self.response(request).await?.bytes().await;
+        self.auth.check()?;
+        let value = serde_json::from_slice(&bytes.map_err(network_error)?)
+            .map_err(|_| "Unreadable sync response.")?;
+        self.auth.check()?;
+        Ok(value)
     }
     pub async fn json(&self, method: Method, path: &str, body: Option<Value>) -> Result<Value> {
         let mut request = self.request(method, path)?;
         if let Some(body) = body {
             request = request.json(&body);
         }
-        let value = self
-            .response(request)
-            .await?
-            .json()
-            .await
-            .map_err(|e| format!("Unreadable sync response: {e}"))?;
-        self.auth.check()?;
-        Ok(value)
+        self.read_json(request).await
     }
     pub fn scoped(
         &self,
@@ -200,14 +236,11 @@ impl<A: Authentication> Client<A> {
     /// `held`: this device has the account's key, said to the server with each catalog request
     /// ([`HELD`]).
     pub async fn catalog(&self, bootstrap: &Value, held: bool) -> Result<Value> {
-        self.response(
+        self.read_json(
             self.scoped(Method::GET, "/catalog/snapshot", bootstrap)?
                 .header(HELD, held_value(held)),
         )
-        .await?
-        .json()
         .await
-        .map_err(|e| e.to_string())
     }
     pub async fn page(
         &self,
@@ -246,10 +279,14 @@ impl<A: Authentication> Client<A> {
         }
         let mut response = response;
         let mut bytes = Vec::with_capacity(descriptor.length.min(1024 * 1024) as usize);
-        while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
+        loop {
+            let next = response.chunk().await;
+            if !matches!(next, Ok(Some(_))) {
+                self.auth.check()?;
+            }
+            let Some(chunk) = next.map_err(network_error)? else { break };
             append_chunk(&mut bytes, descriptor.length as usize, &chunk)?;
         }
-        self.auth.check()?;
         if bytes.len() as u64 != descriptor.length {
             return Err("Incomplete encrypted sync payload.".into());
         }
@@ -337,14 +374,7 @@ impl<A: Authentication> Client<A> {
                 bootstrap,
             )?
             .json(&json!({"ids":ids, "incarnation":head.incarnation,"through":head.version}));
-        let result: Value = self
-            .response(request)
-            .await?
-            .json()
-            .await
-            .map_err(|e| e.to_string())?;
-        self.auth.check()?;
-        Ok(result)
+        self.read_json(request).await
     }
 }
 

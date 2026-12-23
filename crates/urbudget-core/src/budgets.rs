@@ -2829,6 +2829,9 @@ impl Budgets {
             let row:Option<(String,String)>=tx.query_row("SELECT id,folder FROM local_budgets WHERE account_id=?1 AND remote_id=?2",
                 params![account,remote],|row|Ok((row.get(0)?,row.get(1)?))).optional().map_err(error)?;
             if let Some((id,folder))=row {
+                if Self::delivery_uses(&tx, account, &id)? {
+                    return Err("Cannot retire the original file before settling its upload.".into());
+                }
                 gone.push(folder_path(&self.data_dir,&folder)?);
                 tx.execute("UPDATE app_state SET current_id=NULL WHERE current_id=?1",[&id]).map_err(error)?;
                 tx.execute("DELETE FROM lifecycle_jobs WHERE local_budget_id=?1",[&id]).map_err(error)?;
@@ -3378,6 +3381,19 @@ impl Budgets {
         tx.commit().map_err(error)
     }
 
+    // A delivery can be acknowledged only against its original file, even
+    // when access was withdrawn between the commit and the reply.
+    fn delivery_uses(db: &Connection, account: &str, local: &str) -> Result<bool> {
+        db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM delivery_slot WHERE account_id=?1 AND json_extract(data,'$.localBudgetId')=?2)",
+            params![account, local], |row| row.get(0),
+        ).map_err(error)
+    }
+
+    pub fn awaiting_delivery(&self, account: &str, local: &str) -> Result<bool> {
+        Self::delivery_uses(&self.connection, account, local)
+    }
+
     pub fn pending_delivery(&self, account: &str) -> Result<Option<DeliverySlot>> {
         crate::sync_storage::frozen::slot(&self.connection, account)
     }
@@ -3569,8 +3585,23 @@ impl Budgets {
         if slot.sequence != sequence || slot.digest != digest {
             return Err("Receipt identity does not match delivery.".into());
         }
-        if slot.receipt.as_ref().is_some_and(|r| r != receipt) {
-            return Err("A terminal delivery result cannot change.".into());
+        if receipt["outcome"] == "accepted" {
+            crate::store::Store::verify_edit_receipts(&slot.manifest, receipt)?;
+        }
+        if let Some(prior) = slot.receipt.as_ref().filter(|r| *r != receipt) {
+            // A pre-upgrade shared upload might already contain unverified
+            // evidence. Only that evidence can be replaced, and only once.
+            let mut corrected = prior.clone();
+            if slot.manifest["resource"].is_object() && prior["outcome"] == "accepted"
+                && crate::store::Store::verify_edit_receipts(&slot.manifest, prior).is_err()
+            {
+                for field in ["edits", "editProofs"] {
+                    if let Some(value) = receipt.get(field) { corrected[field] = value.clone(); }
+                }
+            }
+            if &corrected != receipt {
+                return Err("A terminal delivery result cannot change.".into());
+            }
         }
         slot.state = "received".into();
         slot.receipt = Some(receipt.clone());
