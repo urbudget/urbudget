@@ -22,7 +22,9 @@ if (process.env.URBUDGET_QA_URL) {
   assert.match(process.env.URBUDGET_QA_EMAIL ?? "", /^[A-Za-z0-9._+-]+@example\.test$/, "Use a synthetic @example.test account.");
 }
 const sharing = process.argv.includes("--sharing");
-if (sharing) assert.ok(!process.env.URBUDGET_QA_URL,"Use an isolated local Worker");
+const beforeTurns = process.env.SYNC_QA_BEFORE_TURNS;
+if (sharing || beforeTurns || process.argv.includes("--contention"))
+  assert.ok(!process.env.URBUDGET_QA_URL, "Use an isolated local Worker");
 const profile = process.argv.includes("--profile");
 if (profile) assert.ok(!process.env.URBUDGET_QA_URL, "Profile synthetic budgets on an isolated Worker only");
 const batch = process.argv.includes("--batch");
@@ -1004,10 +1006,123 @@ try {
     await local.execute(`UPDATE rate_limits SET window_start='1970-01-01T00:00:00.000Z' WHERE key='${key}'`);
     await settle(); assert.equal((await equalBudgets(a.remote)).transactions.filter(t => t.id === "throttle-survivor").length, 1);
   });
+  if (process.argv.includes("--contention")) await test("automatic retries stay bounded when the next writer goes to sleep", async () => {
+    await edit(a, budget => budget.transactions.push(transaction("asleep")));
+    const held = a.fault.hold("commit"), sending = wake(a);
+    try {
+      await Promise.race([held.reached, pause(10000).then(() => { throw Error("missing contested commit"); })]);
+      await edit(b, budget => budget.transactions.push(transaction("awake")));
+      await wake(b);
+    } finally { held.release(); }
+    await sending;
+    assert.equal((await entry(a, a.remote)).pending, true);
+    // Leave A asleep while B publishes through the actual host wake contract.
+    const start = performance.now(), offset = b.fault.requests.length;
+    await edit(b, budget => budget.transactions.push(transaction("after-sleep")));
+    while ((await entry(b, a.remote)).pending) {
+      assert.ok(performance.now() - start < 12000, "automatic publication stalled");
+      if ((await b.call("sync_wait")).wake) await wake(b, true);
+    }
+    const prepares = b.fault.requests.slice(offset).filter(r => r.path.endsWith("/prepare")).length;
+    console.log("SLEEPING", JSON.stringify({ms: Math.round(performance.now() - start), prepares}));
+    // Twelve half-second intervals plus the initial request and an intervening hint.
+    assert.ok(prepares > 0 && prepares <= 14);
+    await settle();
+    const rows = (await equalBudgets(a.remote)).transactions;
+    for (const id of ["asleep", "awake", "after-sleep"]) assert.equal(rows.filter(t => t.id === id).length, 1);
+  });
+  if (beforeTurns) await test("pending edits and lost receipts survive upgrade and rollback after a contested commit", async () => {
+    const switchClient = async program => {
+      await a.halt();
+      a.start(program);
+      await a.call("sync_unlock", { secret: passphrase });
+      await open(a, a.remote);
+    };
+    const previous = resolve(beforeTurns);
+    assert.notEqual(previous, binary);
+    for (const [direction, from, to] of [["upgrade", previous, binary], ["rollback", binary, previous]]) {
+      await switchClient(from);
+      const queued = direction + "-queued", winner = direction + "-winner";
+      await edit(a, budget => budget.transactions.push(transaction(queued)));
+      const held = a.fault.hold("commit"), sending = wake(a);
+      try {
+        await Promise.race([held.reached, pause(10000).then(() => { throw Error("missing contested commit"); })]);
+        await edit(b, budget => budget.transactions.push(transaction(winner)));
+        await wake(b);
+        assert.equal((await entry(b, a.remote)).pending, false);
+      } finally { held.release(); }
+      await sending;
+      assert.equal((await entry(a, a.remote)).pending, true);
+      const dropped = a.fault.dropped;
+      a.fault.dropCommit = true;
+      await switchClient(to);
+      if (a.fault.dropCommit) await wake(a);
+      assert.equal(a.fault.dropped, dropped + 1);
+      await switchClient(binary);
+      await settle();
+      const rows = (await equalBudgets(a.remote)).transactions;
+      for (const id of [queued, winner]) assert.equal(rows.filter(row => row.id === id).length, 1);
+      assert.equal((await entry(a, a.remote)).pending, false);
+    }
+  });
   await test(`${rounds * 3} deterministic independent device edits converge without loss`, async () => {
-    let state = 0x17015; const expected = new Set();
-    for (let i = 0; i < rounds * 3; i++) { state = (Math.imul(state, 1664525) + 1013904223) >>> 0; const d = devices[state % devices.length], id = `stress-${i}-${state}`; expected.add(id); await edit(d, budget => budget.transactions.push(transaction(id, String(10 + devices.indexOf(d))))); if (i % 7 === 0) await Promise.all(devices.map(wake)); }
-    await settle(6); const actual = new Set((await equalBudgets(a.remote)).transactions.map(t => t.id)); for (const id of expected) assert.ok(actual.has(id), `lost ${id}`);
+    const observe = process.argv.includes("--contention");
+    const cadence = observe ? positiveArgument("--race-interval-ms", 0) : 0;
+    const { DatabaseSync } = observe ? await import("node:sqlite") : {};
+    const paths = observe ? await Promise.all(devices.map(async d => (await entry(d, a.remote)).path)) : [];
+    const queues = () => paths.map(path => {
+      const db = new DatabaseSync(path, {readOnly: true});
+      try { return db.prepare("SELECT count(*) AS n FROM sync_authored").get().n; }
+      finally { db.close(); }
+    });
+    const peak = devices.map(() => 0), latency = [];
+    const waiting = devices.map(() => 0), longest = devices.map(() => 0);
+    let state = 0x17015, windows = 0, lastRace, maxIntervalMs = 0;
+    const expected = new Set();
+    for (let i = 0; i < rounds * 3; i++) {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      const d = devices[state % devices.length], id = `stress-${i}-${state}`;
+      expected.add(id);
+      await edit(d, budget => budget.transactions.push(transaction(id, String(10 + devices.indexOf(d)))));
+      if (i % 7 !== 0) continue;
+      if (cadence && lastRace !== undefined) {
+        const delay = lastRace + cadence - performance.now();
+        if (delay > 0) await pause(Math.ceil(delay));
+      }
+      const start = performance.now();
+      const reports = await Promise.all(devices.map(wake));
+      if (!observe) continue;
+      const intervalMs = lastRace === undefined ? 0 : Math.round(start - lastRace);
+      maxIntervalMs = Math.max(maxIntervalMs, intervalMs);
+      lastRace = start;
+      latency.push(Math.round(performance.now() - start));
+      const pending = queues();
+      pending.forEach((n, j) => {
+        peak[j] = Math.max(peak[j], n);
+        waiting[j] = n ? waiting[j] + 1 : 0;
+        longest[j] = Math.max(longest[j], waiting[j]);
+      });
+      console.log("RACE", JSON.stringify({saves: i + 1, ms: latency.at(-1), intervalMs, pending}));
+      if (reports.some(r => JSON.stringify(r).includes("Sync is busy right now"))) {
+        // Same clock transition as the throttle-survivor test above. Never
+        // drop edits, reset sequence numbers, or disable the actual limit.
+        windows++;
+        await local.execute(`UPDATE rate_limits SET window_start='1970-01-01T00:00:00.000Z' WHERE key='sync-v2:prepare:${local.accountId}'`);
+      }
+    }
+    await settle(6);
+    const rows = (await equalBudgets(a.remote)).transactions;
+    const actual = new Set(rows.map(t => t.id));
+    assert.equal(actual.size, rows.length, "duplicate transaction");
+    for (const id of expected) assert.ok(actual.has(id), `lost ${id}`);
+    if (observe) {
+      latency.sort((a,b) => a-b);
+      console.log("CONTENTION", JSON.stringify({peak, longest, windows, maxIntervalMs, maxMs: latency.at(-1), p95Ms: latency[Math.ceil(latency.length*.95)-1]}));
+      assert.deepEqual(queues(), devices.map(() => 0));
+      // Eventual convergence alone can hide a device that only ever publishes
+      // after the other writers stop. Allow three full rotations for retries.
+      assert.ok(longest.every(n => n <= 3 * devices.length), "a writer failed to drain while its peers were publishing");
+    }
   });
   await test("remote trash preserves dirty local work and restore fences old incarnation", async () => {
     const old = await entry(a, a.remote), priorC = await entry(c, a.remote); c.fault.offline = true; await edit(c, budget => budget.transactions.push(transaction("recover-me")));

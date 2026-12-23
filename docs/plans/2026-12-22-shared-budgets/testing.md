@@ -66,3 +66,18 @@ their unique cases to tests of the shipping implementation.
 
 These checks used local services and development builds. Hosted workflows, signed upgrades,
 Android instrumentation, physical devices and full cross-platform qualification remain open.
+
+## Concurrent edits after the December 23 cleanup
+
+The [local report](../../../reports/contention-20261223/README.md) covers repeated
+three-device races, a sleeping writer, app upgrades and rollback with pending work,
+and a lost reply after a near-limit upload. The updated platform checks include Android
+lifecycle instrumentation and exchanges with the native iPhone and iPad simulators.
+Windows coverage is limited to type-checking the core. The earlier endurance job uses
+the pre-change build.
+
+Run the [publication tests](../../../web/SYNC_V2.md#ordered-edit-regression-tests)
+at both accelerated and four-second intervals. Check each device's queue during editing
+as well as the final list of transaction IDs. The [turn policy](../../../web/SYNC_V2.md#concurrent-publication)
+needs migration 0034 on the server. It leaves local budget formats and file conversion
+settings unchanged.

@@ -1043,11 +1043,8 @@ pub(super) fn author(
 ) -> Result<(Budget, Option<Saved>)> {
     let mut page = Vec::new();
     let mut index = HashMap::new();
-    let scope = action.read_set(&budget, &mut index);
-    let parent = match scope {
-        recording::Scope::Ledger => result::fingerprint(&budget)?,
-        _ => result::fingerprint(&scope.snapshot(&budget))?,
-    };
+    let scope = action.read_set(&budget, &mut index, writers);
+    let parent = scope.parent(&budget)?;
     let whole = Attempt { aside: &BTreeSet::new(), check_each: false };
     let next = attempt(budget, std::slice::from_ref(action), writers, Some(trace), false,
         Some(super::effects::Wire { page: &mut page, view: None }), whole, &mut None)?;
@@ -1190,11 +1187,12 @@ fn attempt(
 
         let mut operations = vec![];
         for (ordinal, op) in action.operations().enumerate() {
-            let scope = recording::Scope::for_operation(&budget, op, &mut index);
+            let scope = recording::Scope::for_operation(&budget, op, &mut index, writers);
             // Multi-row operations may discover additional writes (e.g.
             // releasing a bank claim restores an earlier posting). Record
             // them during projection too, so page cuts cannot change owners.
-            let mechanical = !scope.is_local() || op.rows().is_some_and(|r| !r.legs.is_empty());
+            let mechanical = !matches!(scope, recording::Scope::Posting(_))
+                || op.rows().is_some_and(|r| !r.legs.is_empty());
             let before =
                 (mechanical || capture || resolved.is_some()).then(|| scope.snapshot(&budget));
             let mut effect = Effect {
@@ -1207,22 +1205,24 @@ fn attempt(
             } else if action.unproven_predecessor {
                 Some("unproven predecessor")
             } else if eligible[ordinal] {
-                if let Some(group) = recorded.as_ref().and_then(|groups| groups.get(ordinal)) {
-                    #[cfg(feature = "test-support")]
-                    crate::test_support::sync_metrics::count("stored_operation", 1);
-                    group.restore(&mut budget, &scope, &mut index, &mut effect.written)?;
-                    None
-                } else {
-                    execution_v6::apply(
-                        &mut budget,
-                        writers,
-                        op.clone(),
-                        &mut effect.written,
-                        &mut index,
-                        &mut displaced,
-                        &scope,
-                    )?
-                }
+                scope.execute(&mut budget, &mut index, op, |budget, index, scope| {
+                    if let Some(group) = recorded.as_ref().and_then(|groups| groups.get(ordinal)) {
+                        #[cfg(feature = "test-support")]
+                        crate::test_support::sync_metrics::count("stored_operation", 1);
+                        group.restore(budget, scope, index, &mut effect.written)?;
+                        Ok(None)
+                    } else {
+                        execution_v6::apply(
+                            budget,
+                            writers,
+                            op.clone(),
+                            &mut effect.written,
+                            index,
+                            &mut displaced,
+                            scope,
+                        )
+                    }
+                })?
             } else {
                 Some("later writer")
             };

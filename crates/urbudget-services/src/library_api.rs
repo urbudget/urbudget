@@ -103,7 +103,15 @@ pub fn repair_local_catalog(catalog: &mut crate::budgets::Budgets) -> Result<(),
                 let status = store.status()?;
                 if !status.saved_at.is_empty() {
                     crate::domain::validate(&store.saved()?.0)?;
-                    job.kind == "initialize" || store.sync_binding()?.is_some()
+                    if job.kind == "initialize" {
+                        // Before recovery had its own publication protocol the
+                        // budget could precede its drafts. Only the old sealed
+                        // handoff wrote drafts first. Preserve ambiguous files
+                        // for review, without publishing or erasing them.
+                        job.payload["completeOnSave"] == true || job.payload["withdrawn"].is_object()
+                    } else {
+                        store.sync_binding()?.is_some()
+                    }
                 } else {
                     false
                 }
@@ -406,50 +414,9 @@ pub async fn lifecycle(
         }
         "recover" => {
             let selected = cloud.selected_account();
-            let (mut budget, mut checkpoints, recovery, permit, device_only) =
-                with_catalog_store(db, library, id, |s, catalog| {
-                    let permit = s.permit()?;
-                    let device_only = match s.resource_access()? {
-                        Some((account, role)) if role == "editor" && selected.as_deref() == Some(&account) =>
-                            catalog.detached_edit_recovery(id, &account)?,
-                        _ => false,
-                    };
-                    if !device_only { s.require_resource_owner()?; }
-                    Ok((s.saved()?.0, s.editor_checkpoints()?, s.read_recovery()?, permit, device_only))
-                })?;
-            if let Some(recovery) = recovery {
-                checkpoints.push(urbudget_core::sync_storage::EditorCheckpoint {
-                    editor_id: "recovery-file".into(),
-                    epoch: crate::budgets::new_id(),
-                    process_owner: process_owner(),
-                    target: json!({"kind":"budget"}),
-                    baseline: json!({}),
-                    draft: recovery,
-                });
-            }
-            budget.name = format!("{} (Recovered)", budget.name);
-            let mut catalog = library.lock();
-            permit.check()?;
-            let new_id = if device_only {
-                // An editor can rescue this file's set-aside work. This
-                // grants no authority to copy a live resource or publish it.
-                if !catalog.detached_edit_recovery(id, selected.as_deref().unwrap_or_default())? {
-                    return Err(format!("ACCESS_CHANGED: {}", t!("The recovery source changed.")));
-                }
-                catalog.create_device_only()?
-            } else {
-                catalog.create_copy(id, cloud.selected_account().as_deref())?
-            };
-            let path = catalog.database(&new_id)?;
-            let mut store =
-                Store::open_budget(&path, &new_id)?.with_backup_preferences(catalog.data_dir());
-            let token = store.status()?.token;
-            store.save(&budget, &token)?;
-            for checkpoint in checkpoints {
-                store.checkpoint_editor(&checkpoint)?;
-            }
-            catalog.mark_available(&new_id)?;
-            recovered = Some(new_id);
+            recovered = Some(with_catalog_store(db, library, id, |store, catalog| {
+                catalog.recover_saved(store, selected.as_deref(), || cloud.selected_account() == selected)
+            })?);
         }
         "purge" => {
             // For good: the budget's folder goes with its database, backups and chats.
@@ -489,6 +456,42 @@ pub fn empty_trash(db: &Database, library: &Library) -> Result<Value, String> {
 #[cfg(test)]
 mod responsiveness_tests {
     use super::*;
+
+    #[test]
+    fn upgrade_preserves_unverified_old_initializations_without_reclassifying_published_budgets() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut catalog = crate::budgets::Budgets::load(folder.path()).unwrap();
+        let mut ids = Vec::new();
+        for _ in 0..3 {
+            let id = catalog.create_owned(Some("owner")).unwrap();
+            let mut store = Store::open_budget(&catalog.database(&id).unwrap(), &id).unwrap();
+            let token = store.status().unwrap().token;
+            store.save(&urbudget_core::test_support::sample(), &token).unwrap();
+            ids.push(id);
+        }
+        catalog.mark_available(&ids[0]).unwrap();
+        let db = rusqlite::Connection::open(folder.path().join("library.sqlite3")).unwrap();
+        db.execute("UPDATE lifecycle_jobs SET data=json_remove(data,'$.payload.completeOnSave')
+                   WHERE local_budget_id=?1", [&ids[1]]).unwrap();
+        drop(db);
+        drop(catalog);
+        for _ in 0..2 {
+            let mut catalog = crate::budgets::Budgets::load(folder.path()).unwrap();
+            repair_local_catalog(&mut catalog).unwrap();
+            for (i,id) in ids.iter().enumerate() {
+                let row = catalog.sync_entry(id).unwrap().unwrap();
+                if i == 1 {
+                    assert_eq!(row.lifecycle, "recovery");
+                    assert!(row.account_id.is_none() && row.remote_id.is_none());
+                    let mut store = Store::open_budget(&catalog.database(id).unwrap(), id).unwrap();
+                    assert_eq!(store.saved().unwrap().0.name, urbudget_core::test_support::sample().name);
+                } else {
+                    assert_eq!(row.lifecycle, "active");
+                    assert_eq!(row.account_id.as_deref(), Some("owner"));
+                }
+            }
+        }
+    }
     #[test]
     fn library_and_sync_views_keep_import_originals_only_in_the_file() {
         let folder = tempfile::tempdir().unwrap();

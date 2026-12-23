@@ -72,6 +72,7 @@ struct Schedule {
     batches: std::collections::HashMap<PathBuf, Batch>,
     immediate: bool,
     hint: Option<Instant>,
+    retry: Option<Instant>,
     offered: Option<Instant>,
     running: usize,
     fast: bool,
@@ -94,6 +95,11 @@ impl Schedule {
     fn incoming(&mut self, now: Instant) {
         self.hint.get_or_insert(now + INCOMING);
     }
+    fn contested(&mut self, now: Instant) {
+        // The next writer may be asleep. Pace the fallback read without
+        // postponing a live head notification or claiming other files.
+        self.retry.get_or_insert(now + SECOND / 2);
+    }
     fn due(&self, now: Instant) -> Option<Instant> {
         if self.running != 0 {
             return None;
@@ -105,6 +111,7 @@ impl Schedule {
                 .values()
                 .filter_map(|batch| batch.saved.map(|s| s.1))
                 .chain(self.hint)
+                .chain(self.retry)
                 .min()?
         };
         Some(self.offered.map_or(at, |offer| at.max(offer + SECOND)))
@@ -129,6 +136,7 @@ impl Schedule {
         });
         self.immediate = false;
         self.hint = None;
+        self.retry = None;
         self.offered = None;
     }
 }
@@ -474,6 +482,11 @@ pub fn signal(cloud: &Cloud) {
     cloud.live.0.wake(false);
 }
 
+pub(super) fn contested(cloud: &Cloud) {
+    cloud.live.0.lock().schedule.contested(Instant::now());
+    cloud.live.0.signal.notify_one();
+}
+
 pub fn stop(cloud: &Cloud) {
     cloud.live.stop()
 }
@@ -651,6 +664,26 @@ mod tests {
             assert!(schedule.pending(a));
             assert!(schedule.due(due).is_some());
         }
+    }
+
+    #[test]
+    fn a_contested_update_waits_for_a_hint_without_postponing_other_work() {
+        let t = Instant::now();
+        let mut s = Schedule::default();
+        s.start(t, false);
+        s.contested(t);
+        s.contested(t + SECOND / 4);
+        assert_eq!(s.due(t), None);
+        s.running -= 1;
+        assert_eq!(s.due(t), Some(t + SECOND / 2));
+        s.incoming(t + SECOND / 4);
+        s.contested(t + SECOND / 4);
+        assert_eq!(s.due(t), Some(t + SECOND / 4 + INCOMING));
+        s.wake(t, false);
+        assert_eq!(s.due(t), Some(t));
+        s.start(t, true);
+        s.running -= 1;
+        assert_eq!(s.due(t), None);
     }
 
     #[test]

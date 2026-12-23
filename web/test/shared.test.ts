@@ -123,6 +123,26 @@ async function household() {
   expect((await guest("/catalog/snapshot")).budgets).toHaveLength(2);
   return { uid, grant };
 }
+it("hands publication to a competing editor at the same budget under a different alias", async () => {
+  const { uid } = await household();
+  const guestCommit = await publish("guest", 1, uid, 3);
+  expect((await (await publish("owner", 3, uid, 3))()).code).toBe("accepted");
+  expect((await guestCommit()).code).toBe("conflict");
+  expect((await (await publish("owner", 4, uid, 4))()).code).toBe("conflict");
+  expect((await (await publish("guest", 2, uid, 4))()).code).toBe("accepted");
+  expect((await (await publish("owner", 5, uid, 5))()).code).toBe("accepted");
+});
+
+it("a demoted editor's turn neither authorizes a write nor holds up the owner", async () => {
+  const { uid, grant } = await household();
+  expect((await (await publish("owner", 3, uid, 3))()).code).toBe("accepted");
+  expect((await (await publish("guest", 1, uid, 3))()).code).toBe("conflict");
+  const pending = await publish("guest", 2, uid, 4);
+  await owner("/sharing/membership", { uid, roster: 5, grant, action: "role", role: "viewer" });
+  expect((await pending()).code).toBe("access_changed");
+  expect((await (await publish("owner", 4, uid, 4))()).code).toBe("accepted");
+});
+
 it("protects only the last two complete predecessor streams until an owner rotates", async () => {
   const { uid, grant } = await household();
   const checkpoint = async (n: number, seq: number) => {

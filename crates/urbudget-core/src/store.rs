@@ -740,6 +740,8 @@ enum Rows<'a> {
 /// The sync record received content is written with, in the same transaction.
 enum Record<'a> {
     Local(Option<Box<crate::ordered_edits::Entry>>),
+    /// A complete, unpublished first revision. No live editor owns its drafts.
+    Recovery(&'a [crate::sync_storage::EditorCheckpoint]),
     /// Protocol 1: the version this budget last synced as.
     Base { revision: u64, base: &'a Budget },
     /// Protocol 2: the binding and any frozen upload. `adopting`: another incarnation of the same
@@ -814,6 +816,13 @@ fn write_locked(
     // Only the writer can supply an edit. Enrollment can race preparation
     // through another connection, so recheck it under the revision lock.
     let local = matches!(record, Record::Local(_));
+    if matches!(record, Record::Recovery(_))
+        && (current.revision != 0 || !current.saved_at.is_empty()
+            || crate::ordered_edits::enrolled(&tx)?
+            || tx.query_row("SELECT EXISTS(SELECT 1 FROM editor_checkpoints)", [], |r| r.get::<_, bool>(0)).map_err(error)?)
+    {
+        return Err("Cannot replace an existing budget with a recovery copy.".into());
+    }
     if let Record::Local(edit) = &record {
         if crate::ordered_edits::enrolled(&tx)? != edit.is_some() {
             return Err("CONFLICT: Sync enrollment changed while preparing this edit.".into());
@@ -852,6 +861,17 @@ fn write_locked(
         tx.execute("DELETE FROM local_requests WHERE rowid <= (SELECT rowid FROM local_requests ORDER BY rowid DESC LIMIT 1 OFFSET 64)",[]).map_err(error)?;
     }
     match record {
+        Record::Recovery(drafts) => {
+            for draft in drafts {
+                if draft.editor_id.is_empty() || draft.epoch.is_empty() {
+                    return Err("An editor checkpoint requires its identity and epoch.".into());
+                }
+                // Duplicate IDs are an invalid snapshot, never last-write-wins.
+                tx.execute("INSERT INTO editor_checkpoints(editor_id,epoch,data) VALUES(?1,?2,?3)",
+                    params![draft.editor_id, draft.epoch, serde_json::to_string(draft).map_err(error)?])
+                    .map_err(error)?;
+            }
+        }
         Record::Local(authored) => if let Some(edit) = authored {
             let saved = match rows {
                 Rows::Changes { after, .. } => after,
@@ -2238,6 +2258,34 @@ impl Store {
     /// own edit goes through `save_reviewed`.
     pub fn save(&mut self, budget: &Budget, expected_token: &str) -> Result<Status> {
         self.save_at(budget, expected_token, 0, false, Origin::User)
+    }
+
+    /// Only the recovery publisher may use this on its reserved file. A nonempty
+    /// first revision proves that every checkpoint committed in the same WAL
+    /// transaction. Verify a prior commit before resuming a failed publication.
+    pub(crate) fn initialize_recovery(
+        &mut self, budget: &mut Budget, drafts: &[crate::sync_storage::EditorCheckpoint],
+    ) -> Result<()> {
+        self.check_sync_writable()?;
+        let status = self.status()?;
+        validate(budget)?;
+        let (file, schema) = self.floor_for(budget, 0)?;
+        budget.schema_version = schema.max(file);
+        if !status.saved_at.is_empty() {
+            if status.revision != 1 || self.saved()?.0 != *budget || self.editor_checkpoints()? != drafts {
+                return Err("The unfinished recovery copy changed.".into());
+            }
+            return Ok(());
+        }
+        write_locked(
+            Target {
+                connection: &mut self.connection, path: &self.path, id: &self.id,
+                request: None, hold: &self.update_hold,
+            },
+            &status.token, None, || "The recovery destination changed.".into(),
+            (schema > file).then_some(schema), Rows::Whole(budget), Record::Recovery(drafts),
+        )?;
+        Ok(())
     }
 
     /// `save` for an edit the person makes: refused without the approvals it needs, as every

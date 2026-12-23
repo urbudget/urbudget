@@ -6,6 +6,20 @@ Local branch `codex/shared-budgets-unified`, 23 December 2026. The starting poin
 
 An unlocked editor can use **Recover as a copy** on a budget set aside after local verification failed. The file must identify that editor's account. The catalog must record the same original account, a detached recovery entry and the projection mismatch. The service checks the file permit and catalog provenance again before creating a device-only budget with its own identity. It copies the saved rows, editor checkpoints and available recovery draft. The original remains available if interrupted. No invitation, resource binding or right to restore the shared original transfers to the copy. A live budget, a viewer and a locked or different account do not qualify. Membership withdrawal has its own protected recovery path.
 
+## Interrupted recovery and upgrades
+
+The [recovery publisher](../../../crates/urbudget-core/src/budgets/recovery.rs) serves owners, detached editors and former members. Each path must authorize the source. The catalog reserves a destination for the source snapshot and its access scope. Until publication, that destination is absent from both library and sync listings. The budget, any unfinished editors and any recovery journal commit together in the first SQLite revision. Copied drafts have no live editor.
+
+| When an interruption occurs | What happens on restart and retry |
+| --- | --- |
+| Before the first revision commits | SQLite rolls back the entire write. Retry from the original after freeing space or unlocking. |
+| After the file commits, including after the directory moves | The catalog reservation keeps the file hidden. An authorized retry checks the saved budget and every draft before reusing it. |
+| After publication, before the host receives the result | Repeating the request returns the same copy. Opening, trashing or moving the copy ends that retry period. |
+
+For a former member, publication and consumption of the encrypted source share a catalog transaction. The copy stays on the device. For an ordinary set-aside file, the original remains available. Permanently deleting a source also discards its unpublished files. Published copies are independent.
+
+The catalog change is additive. Existing published budgets keep their state. An older initialization still in progress may have saved the budget before its drafts. Startup preserves an ambiguous file for review and keeps it out of sync. The prior encrypted handoff wrote drafts first and retains its existing completion rule. An older copy already marked complete has no record of how many drafts were expected. Recover again from the original if fields are missing.
+
 ## An edit that crosses an upgrade
 
 The engine writes a versioned result beside the instruction and inverse in the same SQLite row and transaction. A result records accepted field and structural changes, binds them to the exact authored operation and fingerprints the input it read. Its checksum detects mismatched local records. Account authorization and encrypted delivery checks remain independent.

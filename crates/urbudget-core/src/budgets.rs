@@ -1,5 +1,6 @@
 //! Transactional local library. Only active selection is cached per application window;
 //! catalog mutations always operate on fresh SQLite rows instead of replacing a JSON snapshot.
+mod recovery;
 use crate::t;
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
@@ -133,7 +134,6 @@ pub struct DeliverySlot {
 enum Creation<'a> {
     New(Option<&'a str>),
     DeviceOnly,
-    Withdrawn { account: &'a str, source: &'a str },
     Copy { source: &'a str, selected: Option<&'a str> },
 }
 
@@ -227,7 +227,7 @@ fn file_hash(path: &Path) -> Result<String> {
     }
     Ok(format!("{:x}", hash.finalize()))
 }
-/// Publish a flushed file and its directory entry before recording the new path in SQLite.
+/// Publish a flushed file or directory and its parent directory entry before recording the new path in SQLite.
 fn publish_file(source: &Path, destination: &Path) -> Result<()> {
     #[cfg(windows)]
     {
@@ -1433,6 +1433,39 @@ fn read_json<T: serde::de::DeserializeOwned>(
     c.query_row(sql, [key], |r| Ok(crate::sync_storage::json_column(r)))
         .optional().map_err(error)?.transpose()
 }
+fn copy_eligible(db: &Connection, source: &str, selected: Option<&str>) -> Result<bool> {
+    // A reset or restore detaches the old file. Only an explicit
+    // recovery by its recorded owner may create a new account
+    // budget from it. Unknown origins stay private across sign-ins.
+    let eligible: bool = db.query_row(
+        "SELECT ?2 IS NOT NULL AND NOT EXISTS(
+                SELECT 1 FROM device_only WHERE local_budget_id=?1)
+            AND CASE WHEN b.lifecycle='recovery' AND b.account_id IS NULL THEN
+                json_extract(h.data,'$.quarantinedOrigin.accountId') IS ?2
+            ELSE b.lifecycle IN ('active','trashed') AND b.account_id IS ?2 END
+         FROM local_budgets b LEFT JOIN sync_hints h ON h.local_budget_id=b.id
+         WHERE b.id=?1",
+        params![source, selected], |r| r.get(0),
+    ).map_err(error)?;
+    Ok(eligible)
+}
+
+fn insert_local(db: &Connection, id: &str, folder: &str, account: Option<&str>, private: bool) -> Result<()> {
+    let remote = account.map(|_| new_id());
+    let incarnation = account.map(|_| new_id());
+    db.execute(
+        "INSERT INTO local_budgets(id,folder,account_id,remote_id,incarnation) VALUES(?1,?2,?3,?4,?5)",
+        params![id,folder,account,remote,incarnation],
+    ).map_err(|e| match e.sqlite_error_code() {
+        Some(rusqlite::ErrorCode::ConstraintViolation) => t!("That budget is already on this computer."),
+        _ => error(e),
+    })?;
+    if private {
+        db.execute("INSERT INTO device_only VALUES(?1)", [id]).map_err(error)?;
+    }
+    Ok(())
+}
+
 impl Budgets {
     fn claim_local_lease(&self, id: &str) -> Result<Option<std::fs::File>> {
         valid_id(id)?;
@@ -1874,13 +1907,13 @@ impl Budgets {
             {
                 continue;
             }
-            let prior: Option<String> = self
-                .connection
-                .query_row("SELECT folder FROM local_budgets WHERE id=?1", [&id], |r| {
-                    r.get(0)
-                })
-                .optional()
-                .map_err(error)?;
+            // Publication can be interrupted after the destination is durable.
+            // It is still owned by the recovery request, not a lost budget.
+            let (prior, reserved): (Option<String>, bool) = self.connection.query_row(
+                "SELECT (SELECT folder FROM local_budgets WHERE id=?1),
+                        EXISTS(SELECT 1 FROM recovery_copies WHERE destination=?1 AND published=0)",
+                [&id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(error)?;
+            if reserved { continue; }
             let folder = format!("v2/budgets/{id}");
             if prior.as_deref() == Some(&folder) || (prior.is_some() && !rebuilt) {
                 continue;
@@ -1970,6 +2003,16 @@ impl Budgets {
    CREATE TABLE IF NOT EXISTS delivery_completed(account_id TEXT NOT NULL,sequence TEXT NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(account_id,sequence));
    CREATE TABLE IF NOT EXISTS sync_hints(local_budget_id TEXT PRIMARY KEY,data TEXT NOT NULL CHECK(json_valid(data)));
    CREATE TABLE IF NOT EXISTS device_only(local_budget_id TEXT PRIMARY KEY);
+   CREATE TABLE IF NOT EXISTS recovery_copies(request TEXT PRIMARY KEY,destination TEXT NOT NULL UNIQUE,origin TEXT NOT NULL,
+       published INTEGER NOT NULL DEFAULT 0 CHECK(published IN (0,1)));
+   -- Opening, trashing or moving the result acknowledges publication.
+   -- Until then an interrupted response can be replayed.
+   CREATE TRIGGER IF NOT EXISTS acknowledge_recovery AFTER UPDATE OF last_opened,lifecycle,availability,account_id ON local_budgets
+       WHEN NEW.last_opened IS NOT OLD.last_opened OR NEW.lifecycle!='active' OR NEW.availability!='local'
+            OR NEW.account_id IS NOT OLD.account_id
+       BEGIN DELETE FROM recovery_copies WHERE destination=OLD.id AND published=1; END;
+   CREATE TRIGGER IF NOT EXISTS forget_recovery_receipt AFTER DELETE ON local_budgets
+       BEGIN DELETE FROM recovery_copies WHERE destination=OLD.id AND published=1; END;
    CREATE TABLE IF NOT EXISTS update_required(local_budget_id TEXT PRIMARY KEY);
    CREATE TABLE IF NOT EXISTS cloud_update_required(local_budget_id TEXT PRIMARY KEY);
   ").map_err(error)?;
@@ -2129,12 +2172,6 @@ impl Budgets {
         self.create_scoped(Creation::DeviceOnly)
     }
 
-    /// The initialization job records only the identity of the sealed source.
-    /// Startup can complete the same handoff after losing the process lease.
-    pub fn create_withdrawn_copy(&mut self, account: &str, source: &str) -> Result<String> {
-        self.create_scoped(Creation::Withdrawn { account, source })
-    }
-
     pub fn create_copy(&mut self, source: &str, selected: Option<&str>) -> Result<String> {
         self.create_scoped(Creation::Copy { source, selected })
     }
@@ -2158,44 +2195,16 @@ impl Budgets {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(error)?;
-        let mut initialization = json!({"folder":folder});
+        let initialization = json!({"folder":folder, "completeOnSave":true});
         let (account, private) = match scope {
             Creation::New(account) => (account, false),
             Creation::DeviceOnly => (None, true),
-            Creation::Withdrawn { account, source } => {
-                let available: bool = tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM withdrawn_work WHERE account_id=?1 AND id=?2)
-                     AND NOT EXISTS(SELECT 1 FROM lifecycle_jobs WHERE kind='initialize' AND state='pending'
-                       AND json_extract(data,'$.payload.withdrawn.account')=?1
-                       AND json_extract(data,'$.payload.withdrawn.source')=?2)",
-                    params![account,source], |row| row.get(0)).map_err(error)?;
-                if !available { return Err(format!("ACCESS_CHANGED: {}", t!("The recovery source is no longer available."))); }
-                initialization["withdrawn"] = json!({"account":account,"source":source});
-                (None, true)
-            }
             Creation::Copy { source, selected } => {
-                // A reset or restore detaches the old file. Only an explicit
-                // recovery by its recorded owner may create a new account
-                // budget from it. Unknown origins stay private across sign-ins.
-                let eligible: bool = tx.query_row(
-                    "SELECT ?2 IS NOT NULL AND NOT EXISTS(
-                            SELECT 1 FROM device_only WHERE local_budget_id=?1)
-                        AND CASE WHEN b.lifecycle='recovery' AND b.account_id IS NULL THEN
-                            json_extract(h.data,'$.quarantinedOrigin.accountId') IS ?2
-                        ELSE b.lifecycle IN ('active','trashed') AND b.account_id IS ?2 END
-                     FROM local_budgets b LEFT JOIN sync_hints h ON h.local_budget_id=b.id
-                     WHERE b.id=?1",
-                    params![source, selected], |r| r.get(0),
-                ).map_err(error)?;
+                let eligible = copy_eligible(&tx, source, selected)?;
                 (selected.filter(|_| eligible), !eligible)
             }
         };
-        let remote = account.map(|_| new_id());
-        let incarnation = account.map(|_| new_id());
-        tx.execute("INSERT INTO local_budgets(id,folder,account_id,remote_id,incarnation) VALUES(?1,?2,?3,?4,?5)",params![id,folder,account,remote,incarnation]).map_err(|_|t!("That budget is already on this computer."))?;
-        if private {
-            tx.execute("INSERT INTO device_only VALUES(?1)", [id]).map_err(error)?;
-        }
+        insert_local(&tx, id, &folder, account, private)?;
         let job = LifecycleJob {
             operation_id: format!("initialize-{id}"),
             local_budget_id: Some(id.into()),
@@ -2220,11 +2229,6 @@ impl Budgets {
         self.local_leases.insert(id.into(), lease);
         std::fs::create_dir_all(folder_path(&self.data_dir, &folder)?).map_err(error)
     }
-    /// Allow normal startup repair to resume an interrupted copy in this process.
-    pub fn release_initialization(&mut self, id: &str) {
-        self.local_leases.remove(id);
-    }
-
     pub fn mark_available(&mut self, id: &str) -> Result<()> {
         let db = Connection::open_with_flags(self.database(id)?, OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(error)?;
@@ -2519,9 +2523,7 @@ impl Budgets {
         if self.current == id {
             return Err("Close this budget before deleting it.".into());
         }
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)
+        let tx = rusqlite::Transaction::new_unchecked(&self.connection, TransactionBehavior::Immediate)
             .map_err(error)?;
         let row: Option<(Option<String>, String, String, bool)> = tx
             .query_row(
@@ -2560,6 +2562,7 @@ impl Budgets {
         if path == root || !path.starts_with(&root) {
             return Err("Migrate legacy storage before deleting this budget.".into());
         }
+        self.discard_unpublished(&tx, id, None)?;
         for table in ["lifecycle_jobs", "sync_hints", "device_only", "update_required", "cloud_update_required"] {
             tx.execute(
                 &format!("DELETE FROM {table} WHERE local_budget_id=?1"),
@@ -2831,7 +2834,10 @@ impl Budgets {
     /// Only a detached projection with recorded provenance belongs to the
     /// editor who saved it. Never infer recovery rights from a missing alias.
     pub fn detached_edit_recovery(&self, id: &str, account: &str) -> Result<bool> {
-        self.connection.query_row(
+        Self::detached_edit(&self.connection, id, account)
+    }
+    fn detached_edit(db: &Connection, id: &str, account: &str) -> Result<bool> {
+        db.query_row(
             "SELECT EXISTS(SELECT 1 FROM local_budgets b JOIN sync_hints h ON h.local_budget_id=b.id
              WHERE b.id=?1 AND b.lifecycle='recovery' AND b.account_id IS NULL AND b.remote_id IS NULL
                AND json_extract(h.data,'$.quarantinedOrigin.accountId')=?2
@@ -2885,8 +2891,12 @@ impl Budgets {
         self.connection.query_row("SELECT sealed FROM withdrawn_work WHERE account_id=?1 AND id=?2",params![account,id],|r|r.get(0)).map_err(error)
     }
     pub fn forget_withdrawn(&self,account:&str,id:&str)->Result<()> {
-        self.connection.execute("DELETE FROM withdrawn_work WHERE account_id=?1 AND id=?2",params![account,id]).map_err(error)?;
-        bump(&self.connection)
+        let tx = rusqlite::Transaction::new_unchecked(&self.connection, TransactionBehavior::Immediate)
+            .map_err(error)?;
+        self.discard_unpublished(&tx, id, Some(account))?;
+        tx.execute("DELETE FROM withdrawn_work WHERE account_id=?1 AND id=?2",params![account,id]).map_err(error)?;
+        bump(&tx)?;
+        tx.commit().map_err(error)
     }
     /// The cursor means all observations and revocations are durable. Financial
     /// application is resumed from the independent per-file binding.

@@ -53,6 +53,14 @@ export function recoveryChecks(kit, api) {
       const id = (await kit.snapshot(b)).activeId;
       await assert.rejects(b.call("library_recover", { id }), /OWNER_REQUIRED/);
       await save(b, { id: "existing-3", memo: "the member's edit" });
+      const epoch = (await b.call("database_status")).token;
+      const drafts = Array.from({ length: 4 }, (_, i) => ({ amount: "-", memo: "unfinished " + i }));
+      for (const [i, values] of drafts.entries()) {
+        await b.call("editor_checkpoint", {
+          budgetId: id, id: "member-" + i, epoch,
+          target: { kind: "transaction", id: "unsaved-" + i }, baseline: {}, values,
+        });
+      }
       await interruptWithMismatch(b);
       b.start();
       await b.call("sync_unlock", { secret });
@@ -67,7 +75,15 @@ export function recoveryChecks(kit, api) {
       const { recoveredId, library } = await b.call("library_recover", { id });
       const own = library.entries.find(e => e.id === recoveredId);
       assert.ok(own && !own.remoteId && !own.access, JSON.stringify(own));
+      // The catalog committed but the host never saw the response.
+      await b.restart();
+      await b.call("sync_unlock", { secret });
+      const retry = await b.call("library_recover", { id });
+      assert.equal(retry.recoveredId, recoveredId);
+      assert.equal(retry.library.entries.length, library.entries.length);
       await b.call("library_open", { id: recoveredId });
+      const restored = await b.call("editor_recovery", { budgetId: recoveredId });
+      assert.deepEqual(restored.map(e => e.draft), drafts);
       assert.equal((await row(b, "existing-3")).memo, "the member's edit");
       assert.equal((await row(b, "existing-2")).memo, "unrecorded value");
       await settled(b, a);

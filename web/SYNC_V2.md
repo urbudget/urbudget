@@ -14,7 +14,8 @@ At release apply migrations [0022](migrations/0022_sync_actions.sql),
 [0025](migrations/0025_legacy_conversion.sql), [0026](migrations/0026_budget_identity.sql),
 [0027](migrations/0027_shared_resources.sql), [0028](migrations/0028_invitation_recipient.sql),
 [0029](migrations/0029_invitation_lookup.sql), [0030](migrations/0030_updated_devices.sql), [0031](migrations/0031_sharing_lifetime.sql),
-[0032](migrations/0032_shared_recovery.sql) and [0033](migrations/0033_effect_writers.sql)
+[0032](migrations/0032_shared_recovery.sql), [0033](migrations/0033_effect_writers.sql)
+and [0034](migrations/0034_sync_update_turns.sql)
 in order before deploying this Worker. Apply only migrations that are outstanding.
 Migration 0026 assigns one resource ID to every existing head, including retained
 trash. Its insert trigger covers older Workers and legacy imports during rollout.
@@ -32,7 +33,10 @@ five minutes of clock skew for the dated proof. An offline owner can honor a tim
 verified answer later. Without that proof, the previous expiration rule applies.
 Rehearse the migration on an isolated copy before opening admissions.
 Migration 0032 retains references to superseded encrypted shared checkpoints.
-Migration 0033 updates the active stream and receipt triggers. Keep the prior
+Migration 0033 updates the active stream and receipt triggers.
+Migration 0034 adds an empty table for short-lived publication turns. Older Workers
+ignore it. Leave it in place during a rollback. No client database, upload journal,
+encrypted payload or enrollment setting changes with this migration. Keep the prior
 migration files for upgrades. Install the schema before starting a new Worker
 and update every object cleanup worker before opening sharing.
 No legacy budget content needs to be decrypted for these schema changes.
@@ -172,6 +176,27 @@ or transport error stops the operation. Retry the same delivery after an
 interruption. See [Stage 6.9](../docs/plans/2026-12-22-shared-budgets/stage-6.9.md)
 for the local fallback, reset behavior and release checks.
 
+## Concurrent publication
+
+After a version conflict, [the Worker](src/sync-v2/turns.ts) gives the oldest waiting
+writer the next opportunity to prepare an ordinary update to that ordered budget.
+The losing request gets a terminal conflict receipt and a turn in the same database
+transaction. Other writers can keep editing locally and use the existing retry path.
+A successful commit consumes its turn alongside the receipt. A request that already
+prepared still passes all the normal checks at commit, including the parent version.
+
+The Worker checks the budget identity, incarnation, roster, key epoch, device and
+current editing grant again when choosing a turn. An expired or ineligible turn
+stops counting immediately, even if maintenance has yet to delete it. A turn lasts
+six seconds, allowing for four-second batches on clients with fast saves disabled
+and two seconds for the next read and prepare. A new attempt that catches up to a newer parent can refresh that
+interval. Duplicate delivery and repeated attempts at the same version cannot.
+A client that goes to sleep or takes longer between retries can lose its place.
+After an update conflict the native coordinator schedules a fallback pass in
+half a second. A live notification or an explicit sync can run sooner. Restart
+reconstructs pending work from the durable queue without needing a timer or turn.
+Legacy writes, changes to access or keys, trash, restore and reset bypass this queue.
+
 ## What each encrypted update contains
 
 The shared [publication policy](../crates/urbudget-services/src/cloud/v2/publish.rs)
@@ -204,6 +229,16 @@ with several steps has one ID and one Undo boundary. A failed step rolls back
 the entire save. The Rust service takes a contiguous prefix of that queue,
 checks that applying it to the confirmed budget reproduces the saved revision,
 then freezes one immutable encrypted request for the entire prefix.
+
+For independent transaction inserts, the Rust engine indexes existing IDs once per
+replay and executes each insert against its referenced accounts, categories and
+schema floor. It verifies the exact appended rows before installing them. A reused
+ID, deletion marker, bank claim, missing definition or deferred work sends the
+operation through the full ledger rules. Structural writes invalidate the index.
+The local saved result binds the action and the dependency fingerprint together.
+Earlier clients treat the `append-1:` fingerprint as a cache miss and replay the
+same version 6 action. Newer clients verify older fingerprints against the full
+parent. The edit, its inverse and its saved result still commit together.
 
 A **save** owns one journal ID, one receipt and one local inverse. Each
 **operation** in it has a stable ordinal. The first operation uses the
@@ -597,6 +632,20 @@ From the project root, run the storage tests and the three-client scenarios
 with the web dependencies installed. Linux also needs the D-Bus development
 headers and pkg-config. On Ubuntu, install `libdbus-1-dev` and `pkg-config`.
 The scenarios start a local Worker and use synthetic accounts.
+
+To check sustained contention, run the following with the current `sync_qa`
+example built. The first run records each device's pending queue every seven
+saves and checks for progress while all three writers are active. It advances
+the disposable rate-limit window if the accelerated run exhausts it. The second
+checks progress at the slower four-second publication cadence. The third
+uses a pre-change binary that supports the existing upload journal, switches
+versions with a rejected commit pending, loses a retry reply and restarts.
+
+```sh
+node web/scripts/sync-v2-instances.mjs --rounds 1000 --contention --large-transactions 50000 --discard-fixture
+node web/scripts/sync-v2-instances.mjs --rounds 42 --contention --race-interval-ms 4000 --discard-fixture
+SYNC_QA_BEFORE_TURNS=/path/to/2aca5277/sync_qa node web/scripts/sync-v2-instances.mjs --rounds 10 --discard-fixture
+```
 
 ```sh
 cargo test --locked --manifest-path crates/Cargo.toml -p urbudget-core --test ordered_storage --test ordered_edits --test atomic_operations

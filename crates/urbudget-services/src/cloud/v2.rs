@@ -2764,16 +2764,19 @@ async fn send_saved(
         });
         return Ok(());
     }
-    // Another writer committed after the catalog read. Delivery has already
-    // retired this attempt and left the local revision dirty. Queue a fresh
-    // reconciliation even if its socket hint was lost. The next pass checks
-    // the head, incarnation and key again before attempting any merge.
+    // Another writer advanced the head or has the next turn. Delivery retired
+    // only this attempt. Keep the revision dirty and reconcile even if the
+    // socket hint is lost. The next pass checks the head, incarnation and key.
     if receipt["kind"] == "update"
         && receipt["outcome"] == "rejected"
         && matches!(receipt["code"].as_str(),Some("conflict"|"access_changed"|"rotation_required"|"shared_writes_paused"))
     {
         outcome.state = "queued";
-        super::live::signal(transport.auth.cloud);
+        if receipt["code"] == "conflict" {
+            super::live::contested(transport.auth.cloud);
+        } else {
+            super::live::signal(transport.auth.cloud);
+        }
         return Ok(());
     }
     // A device with an older app joined the account since this pass asked what it may upload. The

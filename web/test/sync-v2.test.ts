@@ -4,6 +4,7 @@ import { testEnv, type TestEnv } from "./fakes";
 import { hex, sha256 } from "../src/util";
 import { canonical, manifestDigest, type Manifest } from "../src/sync-v2/protocol";
 import { maintainSyncV2, reclaimObjects } from "../src/sync-v2/objects";
+import { queueTurn, yieldTurn } from "../src/sync-v2/turns";
 import { cleanupSyncObjects } from "../src/sync";
 
 let env: TestEnv;
@@ -631,6 +632,127 @@ describe("sync v2 account controls and retention", () => {
 });
 
 describe("sync v2 adversarial ordering and faults", () => {
+  it("looks up turns without scanning the global membership or identity tables", () => {
+    for (const m of [{}, { resource: {} }] as Manifest[]) {
+      for (const sql of [`SELECT CASE ${yieldTurn(m)} ELSE 0 END`, queueTurn(m, "1")]) {
+        const plan = env.DB.sqlite.prepare("EXPLAIN QUERY PLAN " + sql).all();
+        for (const row of plan) expect(row.detail).not.toMatch(/SCAN (sync_members|sync_budget_identities|sync_update_turns)\b/);
+      }
+    }
+  });
+
+  function page(m: Manifest) {
+    m.payload!.context.writer = "effects-1";
+    m.editIds = ["edit_" + m.operationId];
+    m.editProofs = ["x".repeat(43)];
+  }
+
+  async function race() {
+    await setup();
+    env.SYNC_EFFECTS_ENABLED = "1";
+    const base = await content("2");
+    base.m.payload!.context.writer = "effects-base-1";
+    await perform("2", base.m, base.bytes);
+    await registered("device_b");
+    await registered("device_c");
+    const update = async (device: string, seq: number, parent: number) => {
+      const { m, bytes } = await content(String(seq), { kind: "update", installationId: device,
+        operationId: device + "_" + seq, expectedVersion: String(parent), incarnation: "incarnation_2",
+        newIncarnation: undefined });
+      page(m);
+      return (await perform(String(seq), m, bytes)).receipt;
+    };
+    expect((await update(installationId, 3, 1)).code).toBe("accepted");
+    expect((await update("device_b", 1, 1)).code).toBe("conflict");
+    return update;
+  }
+
+  it("does not reserve an ordered budget for a stale legacy writer", async () => {
+    const update = await race();
+    const legacy = await content("1", { kind: "update", installationId: "device_c",
+      expectedVersion: "1", incarnation: "incarnation_2", newIncarnation: undefined });
+    expect((await perform("1", legacy.m, legacy.bytes)).receipt.code).toBe("conflict");
+    expect((await update("device_b", 2, 2)).code).toBe("accepted");
+    expect((await update(installationId, 4, 3)).code).toBe("accepted");
+  });
+
+  it("orders repeated conflicts without letting a duplicate request move or renew a turn", async () => {
+    const update = await race();
+    const turns = () => env.DB.sqlite.prepare("SELECT installation_id,ticket,expires_at FROM sync_update_turns ORDER BY ticket").all();
+    const oldest = turns()[0];
+    expect(oldest.installation_id).toBe("device_b");
+    expect((await update("device_c", 1, 1)).code).toBe("conflict");
+    expect((await update("device_b", 1, 1)).code).toBe("conflict");
+    expect((await update(installationId, 4, 2)).code).toBe("conflict");
+    expect(turns()[0]).toEqual(oldest);
+    expect(turns().map(r => r.installation_id)).toEqual(["device_b", "device_c", installationId]);
+    expect((await update("device_b", 2, 2)).budget.version).toBe("3");
+    expect((await update(installationId, 5, 3)).code).toBe("conflict");
+    expect((await update("device_c", 2, 3)).budget.version).toBe("4");
+    expect((await update(installationId, 6, 4)).budget.version).toBe("5");
+    expect(turns()).toEqual([]);
+  });
+
+  it("losing the turn holder never requires a cleanup job to resume publication", async () => {
+    const update = await race();
+    env.DB.sqlite.exec("UPDATE sync_update_turns SET expires_at='2000-01-01'");
+    expect((await update(installationId, 4, 2)).code).toBe("accepted");
+    expect((await update("device_c", 1, 2)).code).toBe("conflict");
+    env.DB.sqlite.exec("UPDATE sync_installations_v2 SET status='retired' WHERE installation_id='device_c'");
+    expect((await update(installationId, 5, 3)).code).toBe("accepted");
+    env.DB.sqlite.exec("UPDATE sync_update_turns SET expires_at='2000-01-01'");
+    await maintainSyncV2(env);
+    expect(env.DB.sqlite.prepare("SELECT * FROM sync_update_turns").get()).toBeUndefined();
+  });
+
+  it("cannot hold a stopped head by counting through obsolete parents", async () => {
+    const update = await race();
+    expect((await update("device_b", 2, 2)).code).toBe("accepted");
+    expect((await update("device_b", 3, 3)).code).toBe("accepted");
+    expect((await update("device_c", 1, 1)).code).toBe("conflict");
+    const row = () => env.DB.sqlite.prepare("SELECT * FROM sync_update_turns").get();
+    const first = row();
+    expect(first).toMatchObject({ parent: 3 });
+    expect((await update("device_c", 2, 2)).code).toBe("conflict");
+    expect((await update("device_c", 3, 3)).code).toBe("conflict");
+    expect(row()).toEqual(first);
+    expect((await update("device_c", 4, 4)).code).toBe("accepted");
+  });
+
+  it("keeps a live writer in line across newer parents without extending stale claims", async () => {
+    const update = await race();
+    const row = () => env.DB.sqlite.prepare("SELECT ticket,parent,expires_at FROM sync_update_turns WHERE installation_id='device_c'").get()!;
+    expect((await update("device_c", 1, 1)).code).toBe("conflict");
+    const soon = new Date(Date.now()+1_000).toISOString();
+    env.DB.sqlite.prepare("UPDATE sync_update_turns SET expires_at=? WHERE installation_id='device_c'").run(soon);
+    const first = row();
+    expect((await update("device_c", 2, 1)).code).toBe("conflict");
+    expect(row()).toEqual(first);
+    expect((await update("device_c", 3, 2)).code).toBe("conflict");
+    expect(row()).toMatchObject({ ticket: first.ticket, parent: 2 });
+    expect(String(row().expires_at) > soon).toBe(true);
+    expect((await update("device_b", 2, 2)).code).toBe("accepted");
+    expect((await update(installationId, 4, 3)).code).toBe("conflict");
+    expect((await update("device_c", 4, 3)).code).toBe("accepted");
+  });
+
+  it("losing the commit acknowledgement leaves the winning version and queue in the same transaction", async () => {
+    const update = await race();
+    const candidate = await content("2", { kind: "update", installationId: "device_b", operationId: "winner",
+      expectedVersion: "2", incarnation: "incarnation_2", newIncarnation: undefined });
+    page(candidate.m);
+    const path = "/mutations/2";
+    const { digest } = await (await post(path + "/prepare", candidate.m, "device_b")).json();
+    await call(path + "/blob", { method: "PUT", headers: { ...headers("device_b"), "X-Sync-Digest": digest }, body: candidate.bytes });
+    const batch = env.DB.batch.bind(env.DB);
+    env.DB.batch = (async commands => { await batch(commands); throw new Error("Lost acknowledgement"); }) as typeof env.DB.batch;
+    expect((await post(path + "/commit", { digest }, "device_b")).status).toBe(500);
+    env.DB.batch = batch;
+    const replay = await (await post(path + "/commit", { digest }, "device_b")).json();
+    expect(replay.receipt.budget.version).toBe("3");
+    expect((await update(installationId, 4, 3)).budget.version).toBe("4");
+  });
+
   it("decides racing prepared updates against the commit-time head", async () => {
     await setup(); const a = await content("2"); await perform("2", a.m, a.bytes); await registered("device_b");
     const edits = await Promise.all([

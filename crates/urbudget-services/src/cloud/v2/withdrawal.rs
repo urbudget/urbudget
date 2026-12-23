@@ -142,6 +142,11 @@ pub(crate) fn act(
     if !shared_unlocked(cloud, &account, library) || !matches!(kind, "recover" | "purge") {
         return Err(format!("ACCESS_CHANGED: {}", t!("Unlock this account to recover changes.")));
     }
+    if kind == "recover" {
+        if let Some(copy) = library.lock().withdrawn_receipt(&account, id)? {
+            return Ok(Some(copy));
+        }
+    }
     let sealed = library.lock().withdrawn(&account, id)?;
     let mut recovered = None;
     if kind == "recover" {
@@ -157,50 +162,27 @@ pub(crate) fn act(
             serde_json::from_slice(&crypto::decompress(&data)?).map_err(|e| e.to_string())?;
         let mut budget: Budget =
             serde_json::from_value(work["budget"].take()).map_err(|e| e.to_string())?;
-        let mut drafts: Vec<EditorCheckpoint> =
+        let drafts: Vec<EditorCheckpoint> =
             serde_json::from_value(work["drafts"].take()).map_err(|e| e.to_string())?;
         let mut journal = work["recovery"].take();
-        if !journal.is_null() {
-            if let Some(value) = journal.get_mut("patch") {
-                let patch: crate::patch::Patch =
-                    serde_json::from_value(value.take()).map_err(|e| e.to_string())?;
-                let mut draft = budget.clone();
-                patch.apply(&mut draft);
-                journal = json!({"budget":draft,"matches":false});
-            }
-            drafts.push(EditorCheckpoint {
-                editor_id: "recovery-file".into(),
-                epoch: budgets::new_id(),
-                process_owner: crate::library_api::process_owner(),
-                target: json!({"kind":"budget"}),
-                baseline: json!({}),
-                draft: journal,
-            });
+        if let Some(value) = journal.get_mut("patch") {
+            let patch: crate::patch::Patch =
+                serde_json::from_value(value.take()).map_err(|e| e.to_string())?;
+            let mut draft = budget.clone();
+            patch.apply(&mut draft);
+            journal = json!({"budget":draft,"matches":false});
         }
         budget.name = format!("{} ({})", budget.name, t!("Recovered local changes"));
         if !shared_unlocked(cloud, &account, library) {
             return Err(format!("ACCESS_CHANGED: {}", t!("Unlock this account to recover changes.")));
         }
         let mut catalog = library.lock();
-        let copy = catalog.create_withdrawn_copy(&account, id)?;
-        let saved = (|| -> Result<()> {
-            let mut store = Store::open_budget(&catalog.database(&copy)?, &copy)?;
-            let token = store.status()?.token;
-            // A saved budget is the durable completion marker for startup
-            // repair. Every draft must already be durable when it appears.
-            for draft in drafts {
-                store.checkpoint_editor(&draft)?;
-            }
-            store.save(&budget, &token)?;
-            catalog.mark_available(&copy)
-        })();
-        if let Err(error) = saved {
-            catalog.release_initialization(&copy);
-            // A failed save can be retried without first restarting the app.
-            let _ = library_api::repair_local_catalog(&mut catalog);
-            return Err(error);
-        }
-        recovered = Some(copy);
+        let bootstrap = &catalog.account_state(&account)?["bootstrap"];
+        recovered = Some(catalog.recover_withdrawn(
+            &account, id, &sealed, budget, drafts, (!journal.is_null()).then_some(journal),
+            || cloud.selected_account().as_deref() == Some(&account)
+                && cloud.token().is_some() && held_key(cloud, &account, bootstrap).is_some(),
+        )?);
     } else {
         library.lock().forget_withdrawn(&account, id)?;
     }
@@ -263,8 +245,12 @@ fn restart_publishes_only_a_complete_recovered_copy_and_consumes_its_source_once
         let dir = tempfile::tempdir().unwrap();
         let mut catalog = budgets::Budgets::load(dir.path()).unwrap();
         catalog.keep_withdrawn("guest","old",b"sealed",Some(&json!({"check":"old"}))).unwrap();
-        let copy = catalog.create_withdrawn_copy("guest","old").unwrap();
-        assert!(catalog.create_withdrawn_copy("guest","old").is_err());
+        // Upgrade fixture for the earlier draft-first initialization job.
+        let copy = catalog.create_device_only().unwrap();
+        let db = rusqlite::Connection::open(dir.path().join("library.sqlite3")).unwrap();
+        db.execute("UPDATE lifecycle_jobs SET data=json_set(json_remove(data,'$.payload.completeOnSave'),
+           '$.payload.withdrawn',json_object('account','guest','source','old')) WHERE local_budget_id=?1", [&copy]).unwrap();
+        drop(db);
         let mut store = Store::open_budget(&catalog.database(&copy).unwrap(), &copy).unwrap();
         let draft = EditorCheckpoint { editor_id:"note".into(),epoch:"first".into(),process_owner:String::new(),
             target:json!({}),baseline:json!({}),draft:json!({"memo":"unfinished"}) };
@@ -279,7 +265,7 @@ fn restart_publishes_only_a_complete_recovered_copy_and_consumes_its_source_once
         for _ in 0..2 { library_api::repair_local_catalog(&mut catalog).unwrap(); }
         assert_eq!(catalog.withdrawn_ids("guest").unwrap().is_empty(),saved);
         assert_eq!(catalog.withdrawn_unlock("guest","old").unwrap().is_none(),saved);
-        assert_eq!(catalog.create_withdrawn_copy("guest","old").is_err(),saved);
+        assert_eq!(catalog.lifecycle(&copy).unwrap().as_deref(),Some(if saved { "active" } else { "recovery" }));
         if saved {
             let store = Store::open_budget(&catalog.database(&copy).unwrap(),&copy).unwrap();
             assert_eq!(store.editor_checkpoints().unwrap(), [draft]);

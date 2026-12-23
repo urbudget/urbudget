@@ -42,6 +42,8 @@ export async function maintainSyncV2(env: Env) {
   await statement(env.DB, "DELETE FROM sync_conversion_backups WHERE expires_at<=$at", { at }).run();
   await statement(env.DB, "DELETE FROM sync_invitations WHERE expires_at<=$at", { at }).run();
   await statement(env.DB, "DELETE FROM sync_pairings_v2 WHERE expires_at<=$at", { at }).run();
+  await statement(env.DB, `DELETE FROM sync_update_turns WHERE ticket IN
+    (SELECT ticket FROM sync_update_turns WHERE expires_at<=$at ORDER BY expires_at LIMIT 1000)`, { at }).run();
   const pending = await statement(env.DB, "SELECT user_id,installation_id,sequence,digest FROM sync_staging_v2 WHERE expires_at<=$at LIMIT 100", { at }).all<{ user_id: string; installation_id: string; sequence: string; digest: string }>();
   for (const s of pending.results) {
     try { await finish(env, s.user_id, s.installation_id, s.sequence, s.digest, "expire"); } catch { /* Retry each durable reservation independently. */ }

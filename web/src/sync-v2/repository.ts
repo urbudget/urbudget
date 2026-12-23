@@ -2,6 +2,7 @@ import { ownedShares } from "./resources";
 import { isEffects, supportedWriter } from "./protocol";
 import { depart, address, authorize, published, addressed, capture, endSharing, fanout, rekey } from "./resources";
 import { dispatch } from "./live";
+import { competes, queueTurn, releaseTurn, TURN_MS, yieldTurn } from "./turns";
 import type { Env } from "../env";
 import { reclaimObjects } from "./objects";
 import { SYNC_STATUSES } from "../billing/provider";
@@ -121,6 +122,7 @@ const appliedAccount = `EXISTS(SELECT 1 FROM sync_accounts_v2 WHERE user_id=$use
 
 function parameters(env: Env, user: string, id: string, seq: string, digest: string, m: Manifest, claim: string): Params {
   return { user, id, seq, previous: (BigInt(seq) - 1n).toString(), digest, claim, marker: claim, at: now(),
+    turnUntil: new Date(Date.now() + TURN_MS).toISOString(),
     operationId: m.operationId, generation: m.keyGeneration, epoch: m.catalogEpoch, budget: m.budgetId ?? "", incarnation: m.incarnation ?? "",
     version: m.expectedVersion ?? "0", nextIncarnation: m.newIncarnation ?? m.incarnation ?? "", kind: m.kind,
     bytes: m.payload?.length ?? 0, payload: m.payload ? canonical(m.payload) : null, sha: m.payload?.sha256 ?? null,
@@ -219,6 +221,7 @@ function decision(m: Manifest, commit: boolean) {
       if (commit) checks += ` WHEN NOT EXISTS(SELECT 1 FROM sync_objects_v2 o WHERE o.object_key=s.object_key AND o.state='ready' AND o.expires_at>$at AND o.size=$bytes AND o.sha256=$sha AND o.digest=$digest) THEN 'blob_required'`;
     }
   }
+  if (!commit && competes(m)) checks += yieldTurn(m);
   return `UPDATE sync_staging_v2 AS s SET decision=(SELECT CASE ${checks} ELSE 'ok' END FROM sync_accounts_v2 a WHERE a.user_id=$user)
     WHERE s.user_id=$user AND s.installation_id=$id AND s.claim=$claim`;
 }
@@ -280,6 +283,7 @@ export async function prepare(env: Env, user: string, id: string, seq: string, d
       WHERE user_id=$user AND installation_id=$id AND last_sequence=$previous AND status='active'
       ON CONFLICT(user_id,installation_id) DO NOTHING`, p),
     statement(env.DB, decision(m, false), p),
+    ...(competes(m) ? [statement(env.DB, queueTurn(m, newFormat), p)] : []),
     ...(hasBlob(m.kind) ? [statement(env.DB, `INSERT INTO sync_objects_v2(object_key,user_id,installation_id,sequence,digest,sha256,size,state,created_at,expires_at)
       SELECT $object,$user,$id,$seq,$digest,$sha,$bytes,'uploading',$at,$expiry WHERE ${readyClaim}`, p),
       statement(env.DB, `UPDATE sync_staging_v2 SET object_key=$object WHERE user_id=$user AND installation_id=$id AND claim=$claim AND decision='ok'`, p)] : []),
@@ -405,6 +409,9 @@ export async function finish(env: Env, user: string, id: string, seq: string, di
     AND EXISTS(SELECT 1 FROM sync_installations_v2 WHERE user_id=$user AND installation_id=$id AND last_sequence=$previous AND status='active')`, p)];
   if (mode === "commit") commands.push(statement(env.DB, decision(m, true), p), ...(isControl(m.kind) ? controlWrites(env.DB, m, p) : budgetWrites(env.DB, m, p)));
   else commands.push(statement(env.DB, `UPDATE sync_staging_v2 SET decision='${mode === "cancel" ? "cancelled" : "expired"}' WHERE user_id=$user AND installation_id=$id AND claim=$claim${mode === "expire" ? " AND expires_at<=$at" : ""}`, p));
+  if (mode === "commit" && competes(m)) {
+    commands.push(statement(env.DB, queueTurn(m, newFormat), p), statement(env.DB, releaseTurn(m, applied), p));
+  }
   commands.push(...finalize(env.DB, p, applied));
   // Capture keys at the same serialized boundary as the mutation. Reclamation
   // checks fresh references again and cannot turn a committed receipt into failure.
