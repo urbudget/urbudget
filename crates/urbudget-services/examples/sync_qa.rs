@@ -18,6 +18,10 @@ use std::io::{BufRead, Write};
 use std::path::Path;
 
 fn main() {
+    run(None)
+}
+
+pub fn run(memory: Option<fn() -> Value>) {
     if let Ok(requested)=std::env::var("URBUDGET_API") {
         assert_eq!(urbudget_services::cloud::site(), requested.trim_end_matches('/'),
             "This build cannot honor the QA endpoint. Refusing to run against another service.");
@@ -34,7 +38,7 @@ fn main() {
                 }
             }
         }
-        (Some("device"), Some(folder)) => device(Path::new(folder)),
+        (Some("device"), Some(folder)) => device(Path::new(folder), memory),
         _ => {
             eprintln!("Usage: sync_qa device <folder> | prepare-downgrade <budget.sqlite3>");
             std::process::exit(2);
@@ -45,7 +49,7 @@ fn main() {
 /// One device: the services on a data folder, answering one request per line. A request with an
 /// "id" runs on a thread of its own and its answer carries the id, as the phone's service calls
 /// run side by side (an edit while sync runs).
-fn device(dir: &Path) {
+fn device(dir: &Path, memory: Option<fn() -> Value>) {
     let runtime: &'static urbudget_services::runtime::Runtime =
         Box::leak(Box::new(urbudget_services::runtime::Runtime::new(dir).expect("the services must start")));
     let out = std::sync::Arc::new(std::sync::Mutex::new(std::io::stdout()));
@@ -53,6 +57,9 @@ fn device(dir: &Path) {
         let method = request["method"].as_str().unwrap_or_default().to_owned();
         let params = request["params"].clone();
         let result = urbudget_services::block_on(async {
+            if method == "qa_memory" {
+                return memory.map(|snapshot| snapshot()).ok_or_else(|| "Use sync_memory_qa for memory profiling.".to_owned());
+            }
             let legacy = urbudget_services::cloud::legacy::dispatch(&runtime.cloud, &runtime.db, &runtime.library, &method, &params);
             match legacy.await {
                 Some(result) => result,

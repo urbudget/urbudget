@@ -30,7 +30,7 @@ impl RegisterParent {
 
 // The two projections contain only selected transactions and their reference
 // data. Compare every field, including future fields, except the memo.
-fn memo_only(mut before: Budget, after: &Budget) -> bool {
+pub(super) fn memo_only(mut before: Budget, after: &Budget) -> bool {
     for (old, new) in before.transactions.iter_mut().zip(&after.transactions) {
         old.memo.clone_from(&new.memo);
     }

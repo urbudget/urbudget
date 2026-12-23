@@ -301,6 +301,13 @@ impl Group {
     }
 }
 
+struct Recorded {
+    next: Budget,
+    frozen: FrozenExecution,
+    page: Option<Value>,
+    shared: Option<SharedProjection>,
+}
+
 impl Store {
     /// Bind pending decisions to this parent. Verify the receiver will get
     /// exactly the rows and ownership that were used to prepare the receipt.
@@ -310,7 +317,7 @@ impl Store {
         owners: &Writers,
     ) -> Result<(Budget, Writers, Value)> {
         let edits: Vec<Action> = serde_json::from_value(actions).map_err(error)?;
-        let (next, frozen, page) = Self::record_page(base, owners, &edits, true, None)?;
+        let Recorded { next, frozen, page, .. } = Self::record_page(base, owners, &edits, true, None)?;
         Ok((next, frozen.writers, page.ok_or("Missing effects")?))
     }
 
@@ -346,16 +353,10 @@ impl Store {
         // They may not describe every secondary effect. Publish the resulting
         // state as a checkpoint instead of minting a partial delta.
         let effects = effects && queue.iter().all(|edit| edit.version >= actions::DECISIONS);
-        let (next, frozen, page) =
+        let Recorded { next, frozen, page, shared } =
             Self::record_page(&binding.base, &binding.writers.confirmed, &queue, effects, view)?;
         Ok(Publication {
-            shared: view.map(|view| {
-                let filtered = match view.shared(&next) {
-                    std::borrow::Cow::Owned(b) => Some(b),
-                    std::borrow::Cow::Borrowed(_) => None,
-                };
-                (filtered, view.shared_writers(&frozen.writers))
-            }),
+            shared,
             candidate: next,
             page,
             evidence: Evidence { binding: Some(binding), queue, frozen },
@@ -368,7 +369,7 @@ impl Store {
         edits: &[Action],
         effects: bool,
         view: Option<&View>,
-    ) -> Result<(Budget, FrozenExecution, Option<Value>)> {
+    ) -> Result<Recorded> {
         if !(1..=512).contains(&edits.len()) {
             return Err("Invalid publication length".into());
         }
@@ -385,8 +386,17 @@ impl Store {
         )?
         .budget;
         let frozen = freeze_results(edits, writers, trace)?;
+        // Compute the recipient projection once. Reuse exactly what we
+        // compare during replay for encoding, including checkpoint fallback.
+        let shared = view.map(|view| {
+            let filtered = match view.shared(&next) {
+                std::borrow::Cow::Owned(b) => Some(b),
+                std::borrow::Cow::Borrowed(_) => None,
+            };
+            (filtered, view.shared_writers(&frozen.writers))
+        });
         if !effects {
-            return Ok((next, frozen, None));
+            return Ok(Recorded { next, frozen, shared, page: None });
         }
         let values = serde_json::to_value(page).map_err(error)?;
         // A reader checks the budget after every save. An edit a later one put right can leave it
@@ -396,12 +406,11 @@ impl Store {
         if view.is_none() {
             crate::test_support::sync_metrics::count("private_replay_clone_rows", base.transactions.len());
         }
-        let (parent, owners, end, ended) = match view {
-            Some(view) => (view.shared(base).into_owned(), view.shared_writers(owners),
-                view.shared(&next), std::borrow::Cow::Owned(view.shared_writers(&frozen.writers))),
-            None => (base.clone(), owners.clone(), std::borrow::Cow::Borrowed(&next),
-                std::borrow::Cow::Borrowed(&frozen.writers)),
+        let (parent, owners) = match view {
+            Some(view) => (view.shared(base).into_owned(), view.shared_writers(owners)),
+            None => (base.clone(), owners.clone()),
         };
+        let (end, ended) = publication_wire(&next, &frozen.writers, shared.as_ref());
         let page = match Self::install_page(parent, values.clone(), owners) {
             Ok((checked, observed)) if checked == *end && observed == *ended => Some(values),
             Ok(_) => {
@@ -410,7 +419,7 @@ impl Store {
             }
             Err(_) => None,
         };
-        Ok((next, frozen, page))
+        Ok(Recorded { next, frozen, page, shared })
     }
 
     pub fn install_page(

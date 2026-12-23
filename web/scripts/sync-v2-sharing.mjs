@@ -2,6 +2,7 @@
 // Each check has accounts and devices of its own, so they run side by side on one local Worker.
 // SYNC_QA_TAGGED is the shipped snapshot client (6353eee2). SYNC_QA_RELEASED is the
 // later pre-sharing build (58125b25) that can already read effects. These are different gates.
+import { qualificationChecks, memoryProbe } from "./sync-v2-qualification.mjs";
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
@@ -160,6 +161,11 @@ export async function sharingChecks(kit) {
     d.remote = r.budgetId;
     return grant;
   }
+
+  qualificationChecks(kit, {
+    account, check, join, settled, pass, share, invite, starting, mine, row,
+    clear, budget, only1, uploads, month, secret,
+  });
 
   // Opt in separately. Two devices, the two durable SQLite delivery records,
   // the Worker and the proxy all need room for a nearly full checkpoint.
@@ -452,8 +458,8 @@ export async function sharingChecks(kit) {
         devices.push(guest);
       }
       await settled(...devices);
-      const editor = devices[1];
-      return arrives("Timed", [editor, devices.filter(d => d !== editor)], devices);
+      const sender = process.env.SYNC_QA_OWNER_WRITES === "1" ? a : devices[1];
+      return arrives("Timed", [sender, devices.filter(d => d !== sender)], devices);
     });
   }
   /** Time for a save to reach the others through their own waiting connections. */
@@ -472,6 +478,8 @@ export async function sharingChecks(kit) {
         await pause(4200);
         assert.ok(size > kit.samples + 8, "Use a larger --sharing-size than the sample count");
         const status = async d => (await d.call("database_status")).token;
+        const memory = memoryProbe(from, to[0], pause);
+        await memory(-1, "setup");
         const times = [], savedIds = [];
         for (let i = 0; i < kit.samples; i++) {
           const [token, ...before] = await Promise.all([from, ...to].map(status));
@@ -509,6 +517,7 @@ export async function sharingChecks(kit) {
             if (i === 1) assert.ok(stats.count > 0, "the receiver should have used register replay");
           }
           console.log("observed", i, add ? "add" : "clear", JSON.stringify(sample));
+          await memory(i, sample.bytes > 256 * 1024 ? "checkpoint" : add ? "insert" : "clear");
           times.push(sample);
           savedIds.push({id, add});
         }
@@ -517,6 +526,7 @@ export async function sharingChecks(kit) {
           for (const {id, add} of savedIds)
             assert.equal(rows.get(id)?.status, add ? "uncleared" : "cleared", d.name + " " + id);
         }
+        await memory(times.length, "verification");
         const percentile = p => Object.fromEntries(Object.keys(times[0]).map(key =>
           [key,times.map(t => t[key]).sort((a,b) => a-b)[Math.ceil(times.length*p)-1]]));
         console.log("qualification", JSON.stringify({ accounts:kit.accounts, size, samples:times.length,

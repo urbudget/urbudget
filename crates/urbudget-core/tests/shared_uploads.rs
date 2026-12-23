@@ -43,7 +43,14 @@ fn send(edit: impl FnOnce(&mut Budget)) -> (Value, Budget, Writers) {
     edit(&mut next);
     save(&mut store, &next);
     let view = View::default();
-    let publication = Store::resolve_shared(&binding, store.ordered_publication().unwrap(), true, &view).unwrap();
+    let actions = store.ordered_publication().unwrap();
+    let publication = Store::resolve_shared(&binding, actions.clone(), true, &view).unwrap();
+    // Checkpoint-only peers skip replay. They still see precisely the
+    // same filtered ledger and writer identities as a peer applying a page.
+    let checkpoint = Store::resolve_shared(&binding, actions, false, &view).unwrap();
+    assert!(checkpoint.page().is_none());
+    assert_eq!(checkpoint.budget(), publication.budget());
+    assert_eq!(checkpoint.wire(), publication.wire());
     assert_eq!(publication.budget(), &store.saved().unwrap().0, "this device keeps everything it has");
     let page = publication.page().expect("a page, not a checkpoint").clone();
     let (theirs, writers) = Store::install_page(view.shared(&binding.base).into_owned(), page.clone(), Default::default()).unwrap();

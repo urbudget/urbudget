@@ -253,6 +253,8 @@ enum Candidate {
 }
 
 mod incoming;
+#[cfg(test)]
+mod confirmed_trial;
 mod register;
 pub use register::RegisterParent;
 pub(crate) use incoming::access_stamp;

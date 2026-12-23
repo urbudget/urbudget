@@ -930,14 +930,27 @@ fn freeze_results(
     Ok(FrozenExecution { writers, results })
 }
 
+// None inside the pair means the audience filter returned the candidate
+// unchanged. The writers always pass through their own filter.
+type SharedProjection = (Option<Budget>, Writers);
+
+fn publication_wire<'a>(
+    candidate: &'a Budget,
+    writers: &'a Writers,
+    shared: Option<&'a SharedProjection>,
+) -> (&'a Budget, &'a Writers) {
+    match shared {
+        Some((filtered, visible)) => (filtered.as_ref().unwrap_or(candidate), visible),
+        None => (candidate, writers),
+    }
+}
+
 /// Opaque short-lived evidence. A caller can seal the returned writes
 /// but cannot manufacture or modify their private execution record.
 pub struct Publication<'a> {
     candidate: Budget,
     /// In a shared budget, what the others get of the candidate and its writers.
-    // None inside the pair means the audience filter returned the
-    // candidate unchanged. The writers always pass through their own filter.
-    shared: Option<(Option<Budget>, Writers)>,
+    shared: Option<SharedProjection>,
     page: Option<Value>,
     evidence: Evidence<'a>,
 }
@@ -973,7 +986,7 @@ impl<'a> Publication<'a> {
     /// The budget and writers to upload: everything in a private budget, and in a shared one
     /// what everyone in it may see. The page always matches these.
     pub fn wire(&self) -> (&Budget, &Writers) {
-        self.shared.as_ref().map_or((&self.candidate, self.writers()), |(b, w)| (b.as_ref().unwrap_or(&self.candidate), w))
+        publication_wire(&self.candidate, self.writers(), self.shared.as_ref())
     }
 
     pub(crate) fn into_parts(self) -> (Budget, Evidence<'a>) {

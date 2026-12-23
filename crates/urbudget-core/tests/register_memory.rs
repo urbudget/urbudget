@@ -176,6 +176,9 @@ fn measure(rows: usize, edits: usize, shared: bool) -> (usize, usize) {
         .unwrap();
         assert!(candidate.page().is_some());
         if shared {
+            let (public, _) = candidate.wire();
+            assert!(public.transactions.iter().all(|t| !t.extra.contains_key("source")));
+            assert_eq!(candidate.budget().transactions[0].extra["source"], "personal");
             assert_eq!(
                 urbudget_core::audience::settle(
                     &own.view,
@@ -233,6 +236,11 @@ fn measure(rows: usize, edits: usize, shared: bool) -> (usize, usize) {
             .unwrap();
         let accepted = disk(dir.path());
         let report = sync_metrics::finish();
+        if shared {
+            // Exactly one redacted parent and one redacted result. Encoding
+            // must use the already verified projection.
+            assert_eq!(report["filtered_clone_rows"].units, 2 * rows);
+        }
         assert_eq!(report["route"].calls, if shared { 2 } else { 4 });
         assert_eq!(
             report.get("suffix_compaction").map_or(0, |v| v.calls),

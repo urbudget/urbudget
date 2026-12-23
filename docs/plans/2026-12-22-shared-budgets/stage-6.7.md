@@ -2,7 +2,7 @@
 
 **Implementation plan · 23 December 2026** · [6.7A and 6.7B local results](stage-6.7ab.md) · [Code review and measurements](stage-6.7-review.md) · [Stage 6.6 baseline](stage-6.6.md) · [Protocol rules](architecture.md)
 
-**Decision.** Start with 6.7A and 6.7B. Keep the current file format and delivery protocol through both. Decide whether to proceed with durable changes after measuring their remaining benefit. The first eligible edit is a single memo on an existing private transaction in an open budget. Shared editing is the final extension. Stages A and B are complete locally. The limited publisher remains test-only. Stages C onward are proposals.
+**Decision.** Start with 6.7A and 6.7B. Keep the current file format and delivery protocol through both. Decide whether to proceed with durable changes after measuring their remaining benefit. The first eligible edit is a single memo on an existing private transaction in an open budget. Shared editing is the final extension. Stages A and B are complete locally. The limited publisher remains test-only. The [pre-6.7C qualification](stage-6.7-qualification.md) showed why conversion must wait for a warm, verified reader and a way to invalidate old connections. Stage C and later remain proposals for the apps.
 
 Success means a repeated small edit can go from a verified parent through a confirmed receipt with memory and database writes bounded by the touched records and evidence. Cold reads, periodic checkpoints, recovery and complex edits may still use the whole ledger. Measure CPU separately. A scan of existing rows can allocate little and still take linear time.
 

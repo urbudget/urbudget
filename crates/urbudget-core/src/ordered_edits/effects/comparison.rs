@@ -96,7 +96,12 @@ impl Store {
         let dependencies = action.observed(owners);
         count("writer_dependencies", dependencies.len());
         let small = register::projection(base, vec![row.clone()]);
-        let (next, execution, page) = Self::record_page(&small, &dependencies, queue, true, None)?;
+        let Recorded {
+            next,
+            frozen: execution,
+            page,
+            ..
+        } = Self::record_page(&small, &dependencies, queue, true, None)?;
         let page = page.ok_or("Missing limited effects.")?;
         let replay = RegisterPage::parse(vec![page.clone()], base.schema_version)?
             .ok_or("Unexpected structural memo effect.")?;

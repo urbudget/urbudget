@@ -1,6 +1,6 @@
 # Stages 6.7A and 6.7B · Publication review
 
-**Local qualification · 23 December 2026** · [Plan](stage-6.7.md) · [Original cost review](stage-6.7-review.md) · [Stage 6.6 journal](stage-6.6.md)
+**Local qualification · 23 December 2026** · [Follow-up qualification](stage-6.7-qualification.md) · [Plan](stage-6.7.md) · [Original cost review](stage-6.7-review.md) · [Stage 6.6 journal](stage-6.6.md)
 
 **Decision.** Keep the duplicate-read removal and safe totals reuse. Keep the limited publisher in tests. The comparison found no differences in its eligible cases. A one-row calculation can be small, but loading its inputs, checking the parent, compacting received edits and replacing the checkpoint still cost work proportional to the budget. No file conversion, protocol change, public rollout or Stage 6.7C work is included.
 
