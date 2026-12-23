@@ -122,3 +122,16 @@ fn each_supported_code_selects_its_language_and_anything_else_english() {
     let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     assert_eq!(i18n::language(), Language::English, "switching back leaves English");
 }
+
+#[test]
+fn french_abbreviated_month_does_not_double_period() {
+    speaking("fr", || {
+        let dec29 = chrono::NaiveDate::from_ymd_opt(2026, 12, 29).unwrap();
+        let date = i18n::day_month(dec29);
+        assert_eq!(date, "29 déc.");
+        assert_eq!(
+            urbudget_core::t!("The invitation works until {date}.", date = date),
+            "L’invitation est valable jusqu’au 29 déc."
+        );
+    });
+}

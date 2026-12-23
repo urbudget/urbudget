@@ -1327,7 +1327,7 @@ fun flatCategoryView(data: ReportData, ctx: ReportBudget, today: LocalDate): Cat
         Tile(Words[R.string.report_spending], ctx.money(total), spanNote(data)),
         averageTile(data, ctx),
         Tile(Words[R.string.report_biggest_category], top?.label ?: "—", top?.let { "${ctx.money(it.value)} · ${share(it.value, total)}" }),
-        Tile(Words[R.string.report_categories_with_spending], f.categoriesWithSpending.toString()),
+        Tile(Words[R.string.report_categories_with_spending], Money.count(f.categoriesWithSpending.toLong())),
     )
     val deeper = opening(rows.map { it.key }, f)
     return CategoryView(null, tiles,
@@ -1381,7 +1381,7 @@ fun categoryView(data: ReportData, ctx: ReportBudget, group: String?, today: Loc
         averageTile(data, ctx, group),
         Tile(Words[if (group != null) R.string.report_biggest_category else R.string.report_biggest_group], top?.label ?: "—", top?.let { "${ctx.money(it.value)} · ${share(it.value, total)}" }),
         Tile(Words[if (group != null) R.string.report_categories_with_spending else R.string.report_groups_with_spending],
-            (if (group != null) rows.count { it.value > 0 } else f.groupsWithSpending).toString()),
+            Money.count((if (group != null) rows.count { it.value > 0 } else f.groupsWithSpending).toLong())),
     )
     val colors = rows.associate { it.key to it.color }
     val deeper = if (group != null) opening(rows.map { it.key }, f) else emptySet()
@@ -1433,7 +1433,7 @@ fun subcategoryView(data: ReportData, ctx: ReportBudget, category: String, group
         if (data.months.size == 1) Tile(Words[R.string.report_average_a_day], figures.averagePerDay?.let(ctx::money) ?: "—")
         else Tile(Words[R.string.report_monthly_average], ctx.money(f.averages.categories[category] ?: 0L)),
         Tile(Words[R.string.report_biggest_subcategory], top?.name ?: "—", top?.let { "${ctx.money(it.amount)} · ${share(it.amount, total)}" }),
-        Tile(Words[R.string.report_subcategories_with_spending], children.count { it.amount > 0 }.toString()),
+        Tile(Words[R.string.report_subcategories_with_spending], Money.count(children.count { it.amount > 0 }.toLong())),
     )
     val rows = barRows(figures.rows.map { Triple(it.key, it.name, it.amount) }, { key -> figures.rows.first { it.key == key }.color }, total, ctx, drill = true)
         .zip(figures.rows) { bar, row -> if (row.archived) bar.copy(note = Words[R.string.reports_subcategory_archived]) else bar }
@@ -1774,8 +1774,8 @@ fun cashFlowView(data: ReportData, ctx: ReportBudget, someCategories: Boolean = 
     val totalIn = f.inflow
     val totalOut = f.outflow
     val fmt: (Double) -> String = { ctx.money(it) }
-    val moneyIn = Words[R.string.report_money_in]
-    val moneyOut = Words[R.string.report_money_out]
+    val moneyIn = Words[R.string.report_cash_in]
+    val moneyOut = Words[R.string.report_cash_out]
     val netFlow = Words[R.string.report_net_flow]
     val chart = columnModel(Words[R.string.report_chart_cash_flow], keys, listOf(
         ColumnSeries("in", moneyIn, 0, inflow.map { it.toDouble() }),
@@ -1828,7 +1828,7 @@ fun netWorthView(data: ReportData, ctx: ReportBudget, accounts: Set<String>, por
     // With investments, each month's change is what markets did and everything else (saving, debt paid down).
     val split = data.months.any { it.market != 0L }
     val markets = f.market
-    val marketsName = Words[R.string.report_markets]
+    val marketsName = Words[R.string.report_from_markets]
     val restName = Words[R.string.report_everything_else]
     val signedMoney: (Double) -> String = { ctx.signed(Math.round(it)) }
     val monthRows = data.months.mapIndexed { i, month ->
@@ -1837,7 +1837,7 @@ fun netWorthView(data: ReportData, ctx: ReportBudget, accounts: Set<String>, por
             FigureRow("__opening", Words[R.string.report_start], ctx.money(month.netWorth - monthly[i])),
             FigureRow("__markets", marketsName, ctx.signed(month.market)),
             FigureRow("__rest", restName, ctx.signed(month.otherChange)),
-            FigureRow("__networth", netWorth, ctx.money(month.netWorth), style = RowStyle.Total),
+            FigureRow("__networth", Words[R.string.report_end], ctx.money(month.netWorth), style = RowStyle.Total),
         )
         month.month to changeRows + shownAccounts.map { a ->
             val start = previous[a.id] ?: 0L
@@ -2035,7 +2035,7 @@ fun balanceSheetView(sheet: BalanceSheetData, ctx: ReportBudget, today: LocalDat
             notes.forEachIndexed { i, text -> add(FigureRow("note:$key:$i", text, style = RowStyle.Note)) }
         }
         part("Assets", Words[R.string.report_assets], sheet.assetSections, sheet.assets, Words[R.string.report_total_assets], sheet.totalAssets, notes)
-        part("Liabilities", Words[R.string.report_liabilities_owed], sheet.debtSections, sheet.debts, Words[R.string.report_total_liabilities], sheet.totalDebts)
+        part("Liabilities", Words[R.string.report_debts], sheet.debtSections, sheet.debts, Words[R.string.report_total_liabilities], sheet.totalDebts)
         add(FigureRow("__net", netWorth, ctx.money(net.end), subtitle(net.start, net.end, null), if (net.end < 0) Tone.Negative else Tone.None, RowStyle.Net))
         if (sheet.apart.isNotEmpty()) {
             add(FigureRow("h:apart", Words[R.string.report_not_counted], style = RowStyle.Section))
@@ -2449,7 +2449,7 @@ internal fun holdingFacts(gain: Long?, cost: Long?, rate: Double?, shareLabel: S
     else if (rate != null || cost != null) add(FigureRow("rate", Words[R.string.report_return_on_cost], rate?.let { percentText(it, true) } ?: "—", onCost,
         rate?.let { toned(Math.round(it * 1e6)) } ?: Tone.None))
     // Its share of the whole, with the whole it's a share of under it.
-    if (shareLabel != null && share != null) add(FigureRow("share", Words[R.string.holdings_share_label], share, shareLabel))
+    if (shareLabel != null && share != null) add(FigureRow("share", Words[R.string.holdings_weight], share, shareLabel))
 }
 
 private fun securityDetails(p: Portfolio, ctx: ReportBudget, assets: Long? = null, color: (MergedHolding) -> Int = { 0 }): Map<String, SecurityInfo> {
@@ -2536,11 +2536,11 @@ fun performanceView(p: Portfolio, ctx: ReportBudget, today: LocalDate): Performa
     val stale = p.accounts.filter { current && Investments.stale(it.asOf, today) }
     val tiles = listOf(
         if (current) Tile(Words[R.string.report_value_now], ctx.money(p.total.end), p.allocation.asOf.takeIf { it.isNotEmpty() }?.let { Words[R.string.ibkr_prices_from_date, Money.date(it)] })
-        else Tile(Words[R.string.ibkr_value], ctx.money(p.total.end), Words[R.string.report_end_of, reportMonthName(p.to)]),
+        else Tile(Words[R.string.report_ending_value], ctx.money(p.total.end), Words[R.string.report_end_of, reportMonthName(p.to)]),
         // Where a statement lists its trades, the gain's note says how much of it was taken by selling.
         Tile(Words[R.string.ibkr_gain], ctx.signed(p.total.gain),
             p.total.realised?.let { Words[R.string.report_realised, ctx.signed(it)] } ?: Words.count(R.plurals.report_over_months, p.months.size.toLong()), toned(p.total.gain)),
-        Tile(Words[R.string.ibkr_return], p.total.rate?.let { percentText(it, true) } ?: "—", p.total.yearly?.let { Words[R.string.report_rate_a_year, percentText(it, true)] },
+        Tile(Words[R.string.report_total_return], p.total.rate?.let { percentText(it, true) } ?: "—", p.total.yearly?.let { Words[R.string.report_rate_a_year, percentText(it, true)] },
             p.total.rate?.let { toned(Math.round(it * 1e6)) } ?: Tone.None),
         Tile(putIn, ctx.signed(p.total.put)),
     )

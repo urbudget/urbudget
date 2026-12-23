@@ -45,7 +45,7 @@ impl Permit {
     pub fn check(&self) -> Result<(), String> {
         let Some((path, account)) = &self.0 else { return Ok(()) };
         let db = rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .map_err(|_| "ACCESS_CHANGED: The budget is unavailable.".to_string())?;
+            .map_err(|_| format!("ACCESS_CHANGED: {}", crate::t!("The budget is unavailable.")))?;
         let current = crate::sync_storage::access_row(&db)?.map(|(owner, _)| owner);
         if &current != account { return Answer::SignIn.check(); }
         crate::sync_storage::check_access(&db, path)

@@ -6,8 +6,8 @@ import { formatDate, money, monthName, percent } from "../format";
 import { holdingLine, kindName, ownAmount, sourceName } from "../holdings";
 import { lackOf, staleHoldings } from "../Investments";
 import { Held, PageProgress, Placeholder, Tabs, useChanged, useKeptRoom } from "../ui";
-import { list, ltr, msg, t, tn } from "../i18n";
-import type { Budget, Portfolio, PortfolioAccount } from "../types";
+import { formatCount, list, ltr, msg, t, tn } from "../i18n";
+import { today, type Budget, type Portfolio, type PortfolioAccount } from "../types";
 import { usePortfolio } from "./portfolio";
 import { OTHER, Panel, ReportTable, SERIES, Tiles, fmt, headingWidth, ranked, signed, sum, useReportColumns } from "./shared";
 
@@ -112,7 +112,7 @@ function Names({ ids, budget, onOpenAccount }: { ids: string[]; budget: Budget; 
  */
 export function Performance({ portfolio: p, budget, onOpenAccount, initialMonth }: Body) {
   // Its headings are longer than its amounts, so they set the columns' width.
-  const table = useReportColumns("performance", 5, 190, Math.max(112, headingWidth(t("Money put in"))));
+  const table = useReportColumns("performance", 5, 190, Math.max(112, headingWidth(t("Net Contributions"))));
   const name = nameIn(budget);
   const { total } = p;
   const months = p.months.map((m) => m.month);
@@ -151,29 +151,29 @@ export function Performance({ portfolio: p, budget, onOpenAccount, initialMonth 
     <>
       <Tiles
         items={[
-          { label: t("Value"), value: fmt(total.end), note: p.to ? t("end of {month}", { month: monthName(p.to) }) : undefined },
+          { label: p.to >= today().slice(0, 7) ? t("Current Value") : t("Ending Value"), value: fmt(total.end), note: p.to ? t("end of {month}", { month: monthName(p.to) }) : undefined },
           {
             label: t("Gain"),
             value: signed(total.gain),
             tone: toned(total.gain),
             note: [
               p.from ? t("since {month} began", { month: monthName(p.from) }) : "",
-              total.realised === null ? "" : t("Realised {amount}", { amount: signed(total.realised) }),
+              total.realised === null ? "" : t("Realized {amount}", { amount: signed(total.realised) }),
             ]
               .filter(Boolean)
               .join(" · "),
           },
           {
-            label: t("Return"),
+            label: t("Total Return"),
             value: rate(total.rate),
             tone: toned(total.rate ?? 0),
-            note: total.yearly === null ? undefined : t("{rate} a year", { rate: rate(total.yearly) }),
+            note: total.yearly === null ? undefined : t("{rate} annualized", { rate: rate(total.yearly) }),
           },
-          { label: t("Money put in"), value: signed(total.put) },
+          { label: t("Net Contributions"), value: signed(total.put) },
         ]}
       />
       <Panel title={t("Performance")} aside={<Tabs<"value" | "gain" | "rate"> label={t("Show")} value={measure} onChange={setMeasure}
-        tabs={[{id:"value", label:t("Value")},{id:"gain", label:t("Gain")},{id:"rate", label:t("Return") + " %"}]} />}>
+        tabs={[{id:"value", label:t("Value")},{id:"gain", label:t("Gain")},{id:"rate", label:t("Return")}]} />}>
         {/* Over the chart, as on the other reports. */}
         <PointControls point={point}>{m && <>{t("Cumulative")} · {t("Gain")} {signed(m.cumulativeGain)} · {t("Return")} {rate(m.rate ?? null)}</>}</PointControls>
         <div key={measure} className={swapped ? "chart-swap" : undefined}>
@@ -181,7 +181,7 @@ export function Performance({ portfolio: p, budget, onOpenAccount, initialMonth 
           selection={point}
           months={months}
           series={series}
-          line={showBaseline ? { label: t("Money put in"), color: "var(--text)", values: putIn, dashed: true } : undefined}
+          line={showBaseline ? { label: t("Net Contributions"), color: "var(--text)", values: putIn, dashed: true } : undefined}
           label={t("Value")}
           format={fmt}
           height={260}
@@ -189,7 +189,7 @@ export function Performance({ portfolio: p, budget, onOpenAccount, initialMonth 
         <Legend
           items={[
             ...series.map((s) => ({ key: s.key, label: s.label, color: s.color })),
-            { key: "baseline", label: t("Money put in"), color: "var(--text)", line: true,
+            { key: "baseline", label: t("Net Contributions"), color: "var(--text)", line: true,
               dashed: true, visible: showBaseline, toggle: () => setShowBaseline(v => !v) },
           ]}
         />
@@ -201,14 +201,14 @@ export function Performance({ portfolio: p, budget, onOpenAccount, initialMonth 
           format={measure === "rate" ? rate : signed} />}
         </div>
       </Panel>
-      <Panel title={t("Gain each month")}>
+      <Panel title={t("Monthly Gain")}>
         <ColumnChart selection={point}
           months={months}
           series={[
             { key: "gain", label: t("Gain"), color: "var(--positive)", values: p.months.map((m) => Math.max(0, m.gain)) },
             { key: "loss", label: t("Loss"), color: "var(--negative)", values: p.months.map((m) => Math.min(0, m.gain)) },
           ]}
-          label={t("Gain each month")}
+          label={t("Monthly Gain")}
           format={(v) => `${v > 0 ? "+" : ""}${fmt(v)}`}
           height={200}
           total={false}
@@ -219,7 +219,7 @@ export function Performance({ portfolio: p, budget, onOpenAccount, initialMonth 
           </p>
         )}
       </Panel>
-      <Panel title={t("By account")} aside={m && <span className="muted">{monthName(m.month)}</span>}>
+      <Panel title={t("By Account")} aside={m && <span className="muted">{monthName(m.month)}</span>}>
         <ReportTable wide>
           <table className="fixed" style={table.style}>
             {table.cols}
@@ -227,7 +227,7 @@ export function Performance({ portfolio: p, budget, onOpenAccount, initialMonth 
               <tr>
                 <th>{t("Account")}{table.grip("label", "Account")}</th>
                 <th className="num">{t("Start")}{table.grip("value", "amount")}</th>
-                <th className="num">{t("Money put in")}{table.grip("value", "amount")}</th>
+                <th className="num">{t("Net Contributions")}{table.grip("value", "amount")}</th>
                 <th className="num">{t("Gain")}{table.grip("value", "amount")}</th>
                 <th className="num">{t("Return")}{table.grip("value", "amount")}</th>
                 <th className="num">{t("End")}{table.grip("value", "amount")}</th>
@@ -316,7 +316,7 @@ export function Allocation({ portfolio: p, budget, onOpenAccount }: Body) {
   const [by, setBy] = useState<Split>("kind");
   const [all, setAll] = useState(false);
   // Its last headings are longer than its amounts, so they set the columns' width.
-  const table = useReportColumns("allocation", 5, 230, Math.max(112, headingWidth(t("Unrealised gain")), headingWidth(t("Return on cost"))));
+  const table = useReportColumns("allocation", 5, 230, Math.max(112, headingWidth(t("Unrealized Gain")), headingWidth(t("Return on Cost"))));
   const name = nameIn(budget);
   const a = p.allocation;
   const [chosen, setFilter] = useState<string | null>(null);
@@ -371,29 +371,29 @@ export function Allocation({ portfolio: p, budget, onOpenAccount }: Body) {
     <>
       <Tiles
         items={[
-          { label: t("Holdings"), value: a.count, note: fmt(net) },
-          { label: t("Largest holding"), value: part(positive > 0 ? a.largestShare : null), note: largest ? largest.name || largest.symbol : undefined },
-          { label: t("Top five holdings"), value: part(positive > 0 ? a.topFiveShare : null) },
+          { label: t("Holdings"), value: formatCount(a.count), note: fmt(net) },
+          { label: t("Top Holding"), value: part(positive > 0 ? a.largestShare : null), note: largest ? largest.name || largest.symbol : undefined },
+          { label: t("Top 5 Holdings"), value: part(positive > 0 ? a.topFiveShare : null) },
           { label: t("Cash"), value: part(a.cashShare), note: fmt(a.cash) },
         ]}
       />
       <Panel
-        title={t("What it holds")}
+        title={t("Holdings")}
         aside={
           <Tabs<Split>
             label={t("Show")}
             value={by}
             onChange={x => { setBy(x); setFilter(null); setPreview(null); }}
             tabs={[
-              { id: "kind", label: t("By kind") },
-              ...(a.byInstrument?.length ? [{id:"type" as const, label:t("Type")}] : []),
-              { id: "account", label: t("By account") },
-              { id: "currency", label: t("By currency") },
+              { id: "kind", label: t("By Asset Class") },
+              ...(a.byInstrument?.length ? [{id:"type" as const, label:t("By Security Type")}] : []),
+              { id: "account", label: t("By Account") },
+              { id: "currency", label: t("By Currency") },
             ]}
           />
         }
       >
-        {detail && <HoldingDetails h={detail} budget={budget} portfolio={p} basis={t("Positive balances")} denominator={positive} close={() => setInspect(null)} onOpenAccount={onOpenAccount} />}
+        {detail && <HoldingDetails h={detail} budget={budget} portfolio={p} basis={t("Long Holdings Total")} denominator={positive} close={() => setInspect(null)} onOpenAccount={onOpenAccount} />}
         {filter && <div className="report-points" role="status">
           <button className="link-button" onClick={() => setFilter(null)}>{t("All holdings")}</button>
           {filter === "__other" ? t("Other") : label(filter)} · {tn(matching.length, "{count} holding", "{count} holdings")} · {money(selectedTotal)}
@@ -402,14 +402,14 @@ export function Allocation({ portfolio: p, budget, onOpenAccount }: Body) {
               share: part(x.parentShare!), parent: label(filter), whole: part(x.share),
             })}</button>)}
         </div>}
-        {!ring.length && <p>{t("Net at statement dates")} {money(net)}</p>}
+        {!ring.length && <p>{t("Statement Value")} {money(net)}</p>}
         {coloured.length ? (
           <div className={ring.length ? "donut-layout" : undefined}>
             {ring.length > 0 && <Donut
               key={by} selected={filter} linked={preview} onPreview={setPreview} onSelect={select} slices={ring}
-              label={by === "kind" ? t("By kind") : by === "type" ? t("Type") : by === "account" ? t("By account") : t("By currency")}
+              label={by === "kind" ? t("By Asset Class") : by === "type" ? t("By Security Type") : by === "account" ? t("By Account") : t("By Currency")}
               format={fmt}
-              center={{ value: money(net), label: t("Net at statement dates") }}
+              center={{ value: money(net), label: t("Statement Value") }}
             />}
             <BarList selected={filter} linked={preview} onPreview={setPreview} signed={coloured.some(x => x.value < 0)}
               rows={coloured.map((x) => ({
@@ -424,7 +424,7 @@ export function Allocation({ portfolio: p, budget, onOpenAccount }: Body) {
               }))}
               color={SERIES(0)}
               format={fmt}
-              label={by === "kind" ? t("By kind") : by === "type" ? t("Type") : by === "account" ? t("By account") : t("By currency")}
+              label={by === "kind" ? t("By Asset Class") : by === "type" ? t("By Security Type") : by === "account" ? t("By Account") : t("By Currency")}
             />
           </div>
         ) : (
@@ -453,11 +453,11 @@ export function Allocation({ portfolio: p, budget, onOpenAccount }: Body) {
               </>}
             </p>;
           })}
-          <p>{t("Net at statement dates")} {money(net)} · {t("Difference")} {signed(a.difference)}</p>
+          <p>{t("Statement Value")} {money(net)} · {t("Difference")} {signed(a.difference)}</p>
         </details>}
       </Panel>
       {p.holdings.length > 0 && (
-        <Panel title={t("Largest holdings")} aside={<span className="muted">{tn(matching.length, "{count} holding", "{count} holdings")}</span>}>
+        <Panel title={t("Top Holdings")} aside={<span className="muted">{tn(matching.length, "{count} holding", "{count} holdings")}</span>}>
           <ReportTable wide>
             <table className="fixed" style={table.style}>
               {table.cols}
@@ -466,9 +466,9 @@ export function Allocation({ portfolio: p, budget, onOpenAccount }: Body) {
                   <th>{t("Holding")}{table.grip("label", "Holding")}</th>
                   <th>{t("Accounts")}{table.grip("value", "Accounts")}</th>
                   <th className="num">{t("Value")}{table.grip("value", "amount")}</th>
-                  <th className="num">{t("Share")}{table.grip("value", "amount")}</th>
-                  <th className="num">{t("Unrealised gain")}{table.grip("value", "amount")}</th>
-                  <th className="num">{t("Return on cost")}{table.grip("value", "amount")}</th>
+                  <th className="num">{t("Weight")}{table.grip("value", "amount")}</th>
+                  <th className="num">{t("Unrealized Gain")}{table.grip("value", "amount")}</th>
+                  <th className="num">{t("Return on Cost")}{table.grip("value", "amount")}</th>
                   <th aria-hidden />
                 </tr>
               </thead>
@@ -524,7 +524,7 @@ export function Earnings({ portfolio: p, budget, onOpenAccount }: Body) {
     "earnings-months",
     5 + (other ? 1 : 0) + (monthly ? 1 : 0),
     undefined,
-    monthly ? Math.max(112, headingWidth(t("Commissions on trades"))) : undefined,
+    monthly ? Math.max(112, headingWidth(t("Trade Commissions"))) : undefined,
   );
   const holdings = useReportColumns("earnings-holdings", 2, 230);
   const [all, setAll] = useState(false);
@@ -533,7 +533,7 @@ export function Earnings({ portfolio: p, budget, onOpenAccount }: Body) {
     "earnings-accounts",
     3,
     190,
-    Math.max(112, headingWidth(t("Dividends and interest")), headingWidth(t("Fees, tax and commissions"))),
+    Math.max(112, headingWidth(t("Dividends & Interest")), headingWidth(t("Fees, Tax & Commissions"))),
   );
   const name = nameIn(budget);
   // The months' commissions are among the costs; a statement's one figure, over its own period, isn't.
@@ -542,9 +542,9 @@ export function Earnings({ portfolio: p, budget, onOpenAccount }: Body) {
   const series: Series[] = [
     { key: "dividends", label: t("Dividends"), color: SERIES(0), values: inc.months.map((m) => m.dividends) },
     { key: "interest", label: t("Interest"), color: SERIES(1), values: inc.months.map((m) => m.interest) },
-    { key: "tax", label: t("Tax withheld"), color: SERIES(2), values: inc.months.map((m) => m.tax) },
-    { key: "fees", label: t("Fees"), color: SERIES(3), values: inc.months.map((m) => m.fees) },
-    ...(monthly ? [{ key: "commissions", label: t("Commissions on trades"), color: SERIES(4), values: inc.months.map((m) => m.commissions ?? 0) }] : []),
+    { key: "tax", label: t("Tax Withheld"), color: SERIES(2), values: inc.months.map((m) => m.tax) },
+    { key: "fees", label: t("Account Fees"), color: SERIES(3), values: inc.months.map((m) => m.fees) },
+    ...(monthly ? [{ key: "commissions", label: t("Trade Commissions"), color: SERIES(4), values: inc.months.map((m) => m.commissions ?? 0) }] : []),
     ...(other ? [{ key: "other", label: t("Other"), color: OTHER, values: inc.months.map((m) => m.other) }] : []),
   ].filter((s) => s.values.some((v) => v !== 0));
   // Each account over the range, or in the month picked, its months' commissions among its costs.
@@ -562,23 +562,23 @@ export function Earnings({ portfolio: p, budget, onOpenAccount }: Body) {
     <>
       <Tiles
         items={[
-          { label: t("Dividends and interest"), value: signed(earned), tone: toned(earned) },
+          { label: t("Dividends & Interest"), value: signed(earned), tone: toned(earned) },
           {
-            label: t("Fees, tax and commissions"),
+            label: t("Fees, Tax & Commissions"),
             value: signed(costs),
             tone: costs < 0 ? "negative" : undefined,
             // The ones in the months' table; a statement's own figure is under By account.
-            note: inc.commissionsByMonth === null ? undefined : `${t("Commissions on trades")} ${signed(inc.commissionsByMonth)}`,
+            note: inc.commissionsByMonth === null ? undefined : `${t("Trade Commissions")} ${signed(inc.commissionsByMonth)}`,
           },
           { label: t("Net"), value: signed(net), tone: toned(net) },
-          { label: t("Yield"), value: part(inc.yield), note: t("Income over the average value") },
+          { label: t("Income Yield"), value: part(inc.yield), note: t("Period income over average value (not annualized)") },
         ]}
       />
       {inc.months.length > 0 && (
-        <Panel title={t("By month")}>
-          {detail && <HoldingDetails h={detail} budget={budget} portfolio={p} basis={t("Positive balances")} denominator={p.allocation.positiveTotal ?? p.allocation.total} close={() => setInspect(null)} onOpenAccount={onOpenAccount} month={point.selected} />}
-          <PointControls point={point}>{pinned && <>{t("Dividends and interest")} {money(pinned.earned)} · {t("Fees, tax and commissions")} {money(pinned.costs)}</>}</PointControls>
-          <ColumnChart selection={point} months={keys} series={series} label={t("Income and costs")} format={(v) => `${v > 0 ? "+" : ""}${fmt(v)}`} height={220} />
+        <Panel title={t("By Month")}>
+          {detail && <HoldingDetails h={detail} budget={budget} portfolio={p} basis={t("Long Holdings Total")} denominator={p.allocation.positiveTotal ?? p.allocation.total} close={() => setInspect(null)} onOpenAccount={onOpenAccount} month={point.selected} />}
+          <PointControls point={point}>{pinned && <>{t("Dividends & Interest")} {money(pinned.earned)} · {t("Fees, Tax & Commissions")} {money(pinned.costs)}</>}</PointControls>
+          <ColumnChart selection={point} months={keys} series={series} label={t("Income & Fees")} format={(v) => `${v > 0 ? "+" : ""}${fmt(v)}`} height={220} />
           <Legend items={series.map((s) => ({ label: s.label, color: s.color }))} />
           <ReportTable>
             <table className="fixed" style={months.style}>
@@ -588,10 +588,10 @@ export function Earnings({ portfolio: p, budget, onOpenAccount }: Body) {
                   <th>{t("Month")}{months.grip("label", "Month")}</th>
                   <th className="num">{t("Dividends")}{months.grip("value", "amount")}</th>
                   <th className="num">{t("Interest")}{months.grip("value", "amount")}</th>
-                  <th className="num">{t("Tax withheld")}{months.grip("value", "amount")}</th>
-                  <th className="num">{t("Fees")}{months.grip("value", "amount")}</th>
+                  <th className="num">{t("Tax Withheld")}{months.grip("value", "amount")}</th>
+                  <th className="num">{t("Account Fees")}{months.grip("value", "amount")}</th>
                   {other && <th className="num">{t("Other")}{months.grip("value", "amount")}</th>}
-                  {monthly && <th className="num">{t("Commissions on trades")}{months.grip("value", "amount")}</th>}
+                  {monthly && <th className="num">{t("Trade Commissions")}{months.grip("value", "amount")}</th>}
                   <th className="num">{t("Net")}{months.grip("value", "amount")}</th>
                   <th aria-hidden />
                 </tr>
@@ -633,7 +633,7 @@ export function Earnings({ portfolio: p, budget, onOpenAccount }: Body) {
         </Panel>
       )}
       {rows.length + inc.commissions.length + inc.silent.length > 0 && (
-      <Panel title={t("By account")} aside={pinned && <span className="muted">{monthName(pinned.month)}</span>}>
+      <Panel title={t("By Account")} aside={pinned && <span className="muted">{monthName(pinned.month)}</span>}>
         {rows.length > 0 && (
           <ReportTable>
             <table className="fixed" style={accounts.style}>
@@ -641,8 +641,8 @@ export function Earnings({ portfolio: p, budget, onOpenAccount }: Body) {
               <thead>
                 <tr>
                   <th>{t("Account")}{accounts.grip("label", "Account")}</th>
-                  <th className="num">{t("Dividends and interest")}{accounts.grip("value", "amount")}</th>
-                  <th className="num">{t("Fees, tax and commissions")}{accounts.grip("value", "amount")}</th>
+                  <th className="num">{t("Dividends & Interest")}{accounts.grip("value", "amount")}</th>
+                  <th className="num">{t("Fees, Tax & Commissions")}{accounts.grip("value", "amount")}</th>
                   <th className="num">{t("Net")}{accounts.grip("value", "amount")}</th>
                   <th aria-hidden />
                 </tr>
@@ -670,10 +670,10 @@ export function Earnings({ portfolio: p, budget, onOpenAccount }: Body) {
             </table>
           </ReportTable>
         )}
-        {!pinned && inc.byAccount.filter(x => x.untied).map(x => <p key={x.accountId}>{name(x.accountId)} · {t("Unattributed dividends")} {money(x.untied!)}</p>)}
+        {!pinned && inc.byAccount.filter(x => x.untied).map(x => <p key={x.accountId}>{name(x.accountId)} · {t("Unattributed Dividends")} {money(x.untied!)}</p>)}
         {inc.commissions.map((c) => (
           <p className="help report-note" key={`${c.accountId}:${c.from}`}>
-            {name(c.accountId)} · {t("Commissions on trades")} {signed(c.amount)} ·{" "}
+            {name(c.accountId)} · {t("Trade Commissions")} {signed(c.amount)} ·{" "}
             {t("{from} to {to}", { from: formatDate(c.from), to: formatDate(c.to) })}
           </p>
         ))}
@@ -681,7 +681,7 @@ export function Earnings({ portfolio: p, budget, onOpenAccount }: Body) {
       </Panel>
       )}
       {inc.byHolding.length > 0 && (
-        <Panel title={t("By holding")} aside={pinned && <span className="muted">{monthName(pinned.month)}</span>}>
+        <Panel title={t("By Holding")} aside={pinned && <span className="muted">{monthName(pinned.month)}</span>}>
           <ReportTable>
             <table className="fixed" style={holdings.style}>
               {holdings.cols}
@@ -689,7 +689,7 @@ export function Earnings({ portfolio: p, budget, onOpenAccount }: Body) {
                 <tr>
                   <th>{t("Holding")}{holdings.grip("label", "Holding")}</th>
                   <th className="num">{t("Dividends")}{holdings.grip("value", "amount")}</th>
-                  <th className="num">{t("Tax withheld")}{holdings.grip("value", "amount")}</th>
+                  <th className="num">{t("Tax Withheld")}{holdings.grip("value", "amount")}</th>
                   <th aria-hidden />
                 </tr>
               </thead>

@@ -453,7 +453,7 @@ export function TransactionsPage({
   const balances = (
             <div className="register-summary" style={statWidth}>
               <div className="stat">
-                <span>{account ? t("Working balance") : t("Net worth")}</span>
+                <span>{account ? t("Working balance") : t("Net Worth")}</span>
                 <strong className={tone(balance)}>
                   {money(balance)}
                 </strong>

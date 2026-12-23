@@ -79,7 +79,7 @@ const shows = (show: Show) =>
         ? t("Each square shows what's assigned in the month.")
         : show === "spending"
           ? t("Each square shows the spending in the month.")
-          : t("Each square shows only how the month stands, by its colour.");
+          : t("Each square shows only how the month stands, by its color.");
 /**
  * What a square shows. A card's payment category takes money in as the card is spent on: in
  * Spending, its Activity, as the Budget page has it (`card`).
@@ -1124,12 +1124,12 @@ function MonthDays({
             tone: tone(start),
           },
           {
-            label: t("Known money in"),
+            label: t("Known Cash In"),
             value: money(knownIn),
             note: t("scheduled or entered"),
           },
           {
-            label: t("Known money out"),
+            label: t("Known Cash Out"),
             value: money(knownOut),
             note: t("scheduled or entered"),
           },
@@ -1153,7 +1153,7 @@ function MonthDays({
           ...(lowest
             ? [
                 {
-                  label: t("Lowest point"),
+                  label: t("Lowest Balance"),
                   value: money(balance(lowest)!),
                   note: lowest === day ? t("today") : formatDate(lowest),
                   tone: tone(balance(lowest)!),
@@ -1256,7 +1256,7 @@ function MonthDays({
                     {d === day && <em>{t("Today")}</em>}
                     {/* The lowest balance before the month's end: the figure above, marked here too. */}
                     {d === lowest && (
-                      <em className="lowest">{t("Lowest point")}</em>
+                      <em className="lowest">{t("Lowest Balance")}</em>
                     )}
                   </span>
                 )}

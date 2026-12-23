@@ -1363,7 +1363,7 @@ impl Store {
             "UPDATE resource_access SET role='removed' WHERE account_id=?1 AND grant_id=?2",
             rusqlite::params![account, grant],
         ).map_err(error)?;
-        if updated == 0 { return Err("ACCESS_CHANGED: Could not retire the previous grant.".into()); }
+        if updated == 0 { return Err(format!("ACCESS_CHANGED: {}", crate::t!("Access changed. Refresh and try again."))); }
         Ok(())
     }
 

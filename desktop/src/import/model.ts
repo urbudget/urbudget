@@ -5,7 +5,7 @@ import { getLanguage, list, localDate, msg, t } from "../i18n";
 /** What a line left out is, by why (in English: translate it with `t`). */
 export const LEFT_OUT: Record<LeftOutReason, string> = {
   pending: msg("Not booked yet"),
-  declined: msg("Declined or cancelled"),
+  declined: msg("Declined or canceled"),
   otherAccount: msg("Another account's"),
   otherCurrency: msg("In another currency"),
   ownBalances: msg("Between your own balances"),

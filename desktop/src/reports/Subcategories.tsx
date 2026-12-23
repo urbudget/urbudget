@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ArrowRight, ChevronLeft } from "lucide-react";
 import { BarList, ColumnChart, Donut, Legend, type Series } from "../charts/Charts";
 import { money } from "../format";
-import { t, tn } from "../i18n";
+import { formatCount, t, tn } from "../i18n";
 import { rowName, selectorOf } from "./subcategoryBreakdown";
 import { PointControls, usePoint } from "./Inspection";
 import { ChangesPanel } from "./Changes";
@@ -74,10 +74,10 @@ export function BySubcategory({
         items={[
           { label: t("Spent in {group}", { group: name }), value: fmt(total), note: t("{share} of all spending", { share: share(total, data.spending) }) },
           single
-            ? { label: t("Average a day"), value: figures?.averagePerDay == null ? "—" : fmt(figures.averagePerDay) }
-            : { label: t("Monthly average"), value: fmt(data.averages.categories[category] ?? 0) },
-          { label: t("Biggest subcategory"), value: top ? rowName(top) : "—", note: top && `${fmt(top.amount)} · ${share(top.amount, total)}` },
-          { label: t("Subcategories with spending"), value: children.filter((r) => r.amount > 0).length },
+            ? { label: t("Daily Average"), value: figures?.averagePerDay == null ? "—" : fmt(figures.averagePerDay) }
+            : { label: t("Monthly Average"), value: fmt(data.averages.categories[category] ?? 0) },
+          { label: t("Top Subcategory"), value: top ? rowName(top) : "—", note: top && `${fmt(top.amount)} · ${share(top.amount, total)}` },
+          { label: t("Subcategories With Spending"), value: formatCount(children.filter((r) => r.amount > 0).length) },
         ]}
       />
       <Panel
@@ -104,7 +104,7 @@ export function BySubcategory({
         {rows.length ? (
           <div className="donut-layout">
             <Donut linked={preview} onPreview={setPreview} slices={slices}
-              label={t("Spending by subcategory")} format={fmt}
+              label={t("Spending by Subcategory")} format={fmt}
               center={{ value: money(total), label: name }}
               onSelect={(key) => open(key)}
             />
@@ -122,7 +122,7 @@ export function BySubcategory({
                 }))}
                 color={SERIES(0)}
                 format={fmt}
-                label={t("Spending by subcategory")}
+                label={t("Spending by Subcategory")}
               />
             </div>
           </div>
@@ -168,12 +168,12 @@ function ByMonth({ scope, category, rows, other, onOpen }: {
   const picked = point.selected ? rows.map((r) => ({ row: r, value: r.months[point.index] })).filter((r) => r.value !== 0).sort((a, b) => b.value - a.value) : [];
   const hasRefund = picked.some((r) => r.value < 0);
   return (
-    <Panel title={t("Spending by month")}>
+    <Panel title={t("Spending by Month")}>
       <PointControls point={point}>{point.selected && <>{t("Spending")} {money(totals[point.index])}</>}</PointControls>
       {picked.length > 0 && (
         <div className="point-breakdown" key={point.selected}>
           <BarList
-            label={t("Spending by subcategory")}
+            label={t("Spending by Subcategory")}
             signed={hasRefund}
             color={SERIES(0)}
             format={fmt}
@@ -194,7 +194,7 @@ function ByMonth({ scope, category, rows, other, onOpen }: {
         months={months}
         series={series}
         average={{ label: t("Average"), value: data.averages.categories[category] ?? 0 }}
-        label={t("Spending by month")}
+        label={t("Spending by Month")}
         format={fmt}
       />
       <Legend items={series.map((s) => ({ label: s.label, color: s.color }))} />

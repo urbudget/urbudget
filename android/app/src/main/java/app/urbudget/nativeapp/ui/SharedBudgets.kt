@@ -332,7 +332,7 @@ private fun BudgetCard(budget: SharedBudget, account: String, busy: Boolean, mod
 @Composable
 private fun PersonMark(name: String) {
     Box(Modifier.size(38.dp).clip(CircleShape).background(ur.accentSoft).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
-        Text(name.take(1).uppercase(), color = ur.accent, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyLarge)
+        Text(name.take(1).uppercase(Money.interfaceLocale), color = ur.accent, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyLarge)
     }
 }
 

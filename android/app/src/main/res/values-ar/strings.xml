@@ -1041,16 +1041,16 @@
         <item quantity="many">من أصل \u2068%1$s\u2069 يومًا · \u2068%2$s\u2069</item>
         <item quantity="other">من أصل \u2068%1$s\u2069 يوم · \u2068%2$s\u2069</item>
     </plurals>
-    <string name="report_biggest_day">أكبر يوم إنفاقًا</string>
+    <string name="report_biggest_day">أعلى يوم إنفاقًا</string>
     <string name="report_busiest_weekday">أكثر أيام الأسبوع إنفاقًا</string>
     <string name="report_on_average">\u2068%1$s\u2069 في المتوسط</string>
     <string name="report_chart_weekdays">متوسط الإنفاق في كل يوم من أيام الأسبوع</string>
     <string name="report_income">الدخل</string>
     <string name="report_a_month">\u2068%1$s\u2069 شهريًا</string>
     <string name="report_budget_surplus">فائض الميزانية</string>
-    <string name="report_budget_surplus_rate">نسبة فائض الميزانية</string>
+    <string name="report_budget_surplus_rate">نسبة الفائض</string>
     <string name="report_surplus_share_of_income">الفائض نسبةً من الدخل</string>
-    <string name="report_positive_surplus_months">أشهر الفائض الموجب</string>
+    <string name="report_positive_surplus_months">أشهر الفائض</string>
     <!-- A part of a whole: "%1$s of %2$s", as in "3 of 12". -->
     <string name="report_x_of_y">\u2068%1$s\u2069 من \u2068%2$s\u2069</string>
     <string name="report_best_month">الأفضل: \u2068%1$s\u2069</string>
@@ -1059,7 +1059,7 @@
     <string name="report_chart_income_spending">الدخل والإنفاق جنبًا إلى جنب كل شهر، مع فائض الميزانية خطًّا</string>
     <string name="report_chart_surplus_rate">فائض الميزانية كل شهر، نسبةً مئوية من الدخل</string>
     <string name="report_chart_surplus_cumulative">فائض الميزانية متراكمًا شهرًا بعد شهر</string>
-    <string name="report_cumulative_surplus">فائض الميزانية التراكمي</string>
+    <string name="report_cumulative_surplus">الفائض التراكمي</string>
     <string name="report_avg_a_month">المتوسط \u2068%1$s\u2069 شهريًا</string>
     <string name="report_total_income">إجمالي الدخل</string>
     <string name="report_total_spending">إجمالي الإنفاق</string>
@@ -1074,7 +1074,7 @@
         <item quantity="many">من \u2068%1$s\u2069 مصدرًا</item>
         <item quantity="other">من \u2068%1$s\u2069 مصدر</item>
     </plurals>
-    <string name="report_largest_source">أكبر مصدر</string>
+    <string name="report_largest_source">أكبر مصدر دخل</string>
     <string name="report_months_with_income">أشهر فيها دخل</string>
     <string name="report_chart_income_by_source">الدخل كل شهر، مكدَّسًا حسب المصدر</string>
     <string name="report_source_detail">المتوسط \u2068%1$s\u2069 · الحصة \u2068%2$s\u2069 · الأشهر \u2068%3$s\u2069</string>
@@ -1082,13 +1082,13 @@
     <string name="report_income_sources_help">المصادر السالبة مبالغ سُحبت صراحةً من «غير المخصَّص»، مثل تعديل تسوية أو تحويل إلى حساب تتبُّع خُصِّص لـ«غير المخصَّص».</string>
     <string name="report_money_in">الأموال الواردة</string>
     <string name="report_money_out">الأموال الصادرة</string>
-    <string name="report_net_flow">صافي التدفق</string>
+    <string name="report_net_flow">صافي التدفق النقدي</string>
     <string name="report_chart_cash_flow">الأموال الواردة إلى حسابات الميزانية فوق الخط، والصادرة تحته، مع الصافي خطًّا</string>
-    <string name="report_cash_flow_month_detail">وارد \u2068%1$s\u2069 · صادر \u2068%2$s\u2069 · المجموع التراكمي \u2068%3$s\u2069</string>
+    <string name="report_cash_flow_month_detail">وارد \u2068%1$s\u2069 · صادر \u2068%2$s\u2069 · تراكمي \u2068%3$s\u2069</string>
     <string name="report_cash_flow_average_detail">وارد \u2068%1$s\u2069 · صادر \u2068%2$s\u2069</string>
-    <string name="report_months_in_black">أشهر بفائض</string>
-    <string name="report_chart_net_flow_cumulative">صافي التدفق متراكمًا شهرًا بعد شهر</string>
-    <string name="report_running_total">المجموع التراكمي</string>
+    <string name="report_months_in_black">أشهر التدفق النقدي الموجب</string>
+    <string name="report_chart_net_flow_cumulative">صافي التدفق النقدي متراكمًا شهرًا بعد شهر</string>
+    <string name="report_running_total">صافي التدفق التراكمي</string>
     <string name="report_assets">الأصول</string>
     <string name="report_debts">الديون</string>
     <string name="report_grew">نما</string>
@@ -1098,7 +1098,7 @@
     <string name="report_since_began">منذ بداية \u2068%1$s\u2069</string>
     <string name="report_since_began_percent">منذ بداية \u2068%1$s\u2069 · \u2068%2$s\u2069</string>
     <string name="report_of_assets">\u2068%1$s\u2069 من الأصول</string>
-    <string name="report_of_liabilities">\u2068%1$s\u2069 من الالتزامات</string>
+    <string name="report_of_liabilities">\u2068%1$s\u2069 من الديون</string>
     <string name="report_chart_net_worth">الأصول والديون حسب الشهر مع صافي الثروة</string>
     <string name="report_chart_net_worth_change">مقدار نمو صافي الثروة أو تراجعه كل شهر</string>
     <string name="report_balances_on">الأرصدة في \u2068%1$s\u2069 و\u2068%2$s\u2069</string>
@@ -1106,17 +1106,16 @@
     <string name="report_account_not_in_net_worth">\u2068%1$s\u2069 · خارج صافي الثروة</string>
     <string name="report_sheet_subtitle">من \u2068%1$s\u2069 · التغيُّر \u2068%2$s\u2069</string>
     <string name="report_sheet_subtitle_share">من \u2068%1$s\u2069 · التغيّر \u2068%2$s\u2069 · \u2068%3$s\u2069</string>
-    <string name="report_liabilities_owed">الالتزامات (المستحقة عليك)</string>
     <string name="report_total_assets">إجمالي الأصول</string>
-    <string name="report_total_liabilities">إجمالي الالتزامات</string>
+    <string name="report_total_liabilities">إجمالي الديون</string>
     <string name="report_not_counted">غير محتسبة في صافي الثروة</string>
     <string name="report_in_this_period">\u2068%1$s\u2069 في هذه الفترة</string>
     <string name="report_sheet_help">الأرصدة في بداية \u2068%1$s\u2069 ونهاية \u2068%2$s\u2069. يمكنك تعيين نوع الحساب، أو استبعاده من صافي الثروة، من إعداداته.</string>
     <string name="report_sheet_help_sides">تُحتسب الحسابات التي تقل عن الصفر ديونًا، والقروض أو البطاقات التي تزيد عليه أصولًا، أيًّا كان نوعها.</string>
     <string name="report_chart_balances">رصيد كل حساب مختار في نهاية كل شهر</string>
-    <string name="report_on_the_chart">في الرسم البياني</string>
+    <string name="report_on_the_chart">الحسابات المعروضة</string>
     <string name="report_up_to_8">حتى 8 في المرة الواحدة</string>
-    <string name="report_their_balance_now">رصيدها الآن</string>
+    <string name="report_their_balance_now">الرصيد الإجمالي</string>
     <string name="report_biggest_change">أكبر تغيّر</string>
     <string name="report_change_since_began">\u2068%1$s\u2069 منذ بداية \u2068%2$s\u2069</string>
     <string name="report_balance_stats">البداية \u2068%1$s\u2069 · التغيُّر \u2068%2$s\u2069 · الأدنى \u2068%3$s\u2069 · الأعلى \u2068%4$s\u2069</string>
@@ -1150,7 +1149,7 @@
         <item quantity="many">في \u2068%1$s\u2069 حسابًا للميزانية</item>
         <item quantity="other">في \u2068%1$s\u2069 حساب ميزانية</item>
     </plurals>
-    <string name="report_lowest_point">أدنى نقطة</string>
+    <string name="report_lowest_point">أدنى رصيد</string>
     <plurals name="report_in_months">
         <item quantity="zero">بعد \u2068%1$s\u2069 شهر</item>
         <item quantity="one">بعد شهر</item>
@@ -1160,8 +1159,8 @@
         <item quantity="other">بعد \u2068%1$s\u2069 شهر</item>
     </plurals>
     <string name="report_from_today">\u2068%1$s\u2069 مقارنةً باليوم</string>
-    <string name="report_known_money_in">الأموال الواردة المعروفة</string>
-    <string name="report_known_money_out">الأموال الصادرة المعروفة</string>
+    <string name="report_known_money_in">النقد الوارد المعروف</string>
+    <string name="report_known_money_out">النقد الصادر المعروف</string>
     <string name="report_scheduled_or_entered">مجدولة أو مُدخَلة</string>
     <string name="report_use_suggested">استخدام المبلغ المقترح \u2068%1$s\u2069</string>
     <string name="report_forecast_typed">كتبته أنت، ويُحفظ مع الميزانية.</string>
@@ -1239,7 +1238,7 @@
     <string name="reports_everyday">الإنفاق اليومي</string>
     <string name="reports_everyday_help">الإنفاق غير المجدول موزَّعًا بالتساوي على الأيام. اتركه فارغًا لاستخدام المبلغ المقترح.</string>
     <string name="reports_everyday_field">الإنفاق اليومي شهريًا (\u2068%1$s\u2069)</string>
-    <string name="reports_everyday_a_month">الإنفاق اليومي شهريًا</string>
+    <string name="reports_everyday_a_month">الإنفاق اليومي الشهري</string>
     <string name="reports_change_everyday">تغيير الإنفاق اليومي</string>
     <string name="reports_open_in_register">فتح في سجل المعاملات</string>
     <string name="reports_no_transactions">لا معاملات.</string>
@@ -1260,7 +1259,7 @@
     <string name="reports_not_started">لم تبدأ هذه الأشهر بعد.</string>
     <string name="reports_by_weekday">حسب يوم الأسبوع</string>
     <string name="reports_average_spent">متوسط المُنفَق</string>
-    <string name="reports_biggest_days">أكبر أيام الإنفاق</string>
+    <string name="reports_biggest_days">أعلى أيام الإنفاق</string>
     <string name="reports_income_spending_by_month">الدخل والإنفاق حسب الشهر</string>
     <string name="reports_surplus_share">الفائض نسبةً من الدخل</string>
     <string name="reports_surplus_added_up">الفائض متراكمًا</string>
@@ -1268,15 +1267,15 @@
     <string name="reports_select_group">اختر مجموعة لعرض فئاتها</string>
     <string name="reports_by_month">حسب الشهر</string>
     <string name="reports_surplus_each_month">فائض الميزانية كل شهر</string>
-    <string name="reports_income_from">من أين يأتي دخلك</string>
-    <string name="reports_positive_sources">المصادر الموجبة</string>
+    <string name="reports_income_from">الدخل حسب المصدر</string>
+    <string name="reports_positive_sources">الدخل المستلَم</string>
     <string name="reports_no_income">لا دخل في هذه الأشهر.</string>
     <string name="reports_income_by_month">الدخل حسب الشهر</string>
     <string name="reports_sources">المصادر</string>
-    <string name="reports_money_in_out_by_month">الأموال الواردة والصادرة حسب الشهر</string>
+    <string name="reports_money_in_out_by_month">التدفق النقدي حسب الشهر</string>
     <string name="reports_cash_flow_help">حركة الحسابات عبر حدود ميزانيتك، بما فيها المشتريات ببطاقات الائتمان والتحويلات إلى حسابات التتبُّع. وتُستبعد دفعات البطاقات والتحويلات الأخرى بين حسابات الميزانية والأرصدة الافتتاحية. وقد تُحتسب الواردات والصادرات المقسَّمة بصافيها؛ فهذه حركة حسابات لا تقسيمات فئات إجمالية.</string>
-    <string name="reports_net_flow_added_up">صافي التدفق متراكمًا</string>
-    <string name="reports_net_flow_each_month">صافي التدفق كل شهر</string>
+    <string name="reports_net_flow_added_up">صافي التدفق النقدي متراكمًا</string>
+    <string name="reports_net_flow_each_month">صافي التدفق النقدي كل شهر</string>
     <string name="reports_assets_debts_net_worth">الأصول والديون وصافي الثروة</string>
     <string name="reports_change_each_month">التغيّر كل شهر</string>
     <string name="reports_by_account">حسب الحساب</string>
@@ -1301,7 +1300,7 @@
     <string name="reports_schedule_more">جدوِل دخلك وفواتيرك لتصبح هذه التوقعات أدق.</string>
     <string name="reports_known_balances">تحتسب الأرصدة هنا المعاملات المعروفة فقط.</string>
     <string name="reports_planned_balances">تحتسب الأرصدة هنا المعاملات المعروفة، والفواتير والدخل من خطتك؛ لا الإنفاق اليومي.</string>
-    <string name="reports_income_a_month">الدخل شهريًا</string>
+    <string name="reports_income_a_month">الدخل الشهري المتوقع</string>
     <string name="reports_change_income">تغيير الدخل ويوم الراتب</string>
     <string name="reports_income_title">الدخل</string>
     <string name="reports_income_help">الدخل الذي تتوقعه كل شهر. اتركه فارغًا ليُحتسب مما دخل مؤخرًا.</string>
@@ -3348,21 +3347,19 @@
     <string name="ibkr_loss">الخسارة</string>
     <string name="ibkr_return">العائد</string>
     <string name="ibkr_holding">الحيازة</string>
-    <string name="ibkr_value_before_gains">القيمة قبل الأرباح</string>
+    <string name="ibkr_value_before_gains">خط أساس المساهمات</string>
     <string name="ibkr_chart_value">قيمة الحساب من \u2068%1$s\u2069 إلى \u2068%2$s\u2069</string>
     <string name="ibkr_chart_gain">ربح الحساب من \u2068%1$s\u2069 إلى \u2068%2$s\u2069</string>
     <string name="ibkr_chart_months">ربح الحساب في كل شهر</string>
     <string name="ibkr_change_on">التغيّر في \u2068%1$s\u2069</string>
-    <string name="ibkr_money_put_in">المال المودَع</string>
+    <string name="ibkr_money_put_in">صافي المساهمات</string>
     <string name="ibkr_since">منذ \u2068%1$s\u2069</string>
     <string name="ibkr_best_day">أفضل يوم</string>
     <string name="ibkr_worst_day">أسوأ يوم</string>
     <string name="ibkr_largest_drop">أكبر تراجع</string>
     <string name="ibkr_from_to">من \u2068%1$s\u2069 إلى \u2068%2$s\u2069</string>
     <string name="ibkr_days_up">أيام الارتفاع</string>
-    <string name="ibkr_what_it_holds">ما يحتويه</string>
-    <string name="ibkr_by_kind">مكوّنات الحساب بحسب النوع</string>
-    <string name="ibkr_gain_on_held">الربح على ما تملكه</string>
+    <string name="ibkr_by_kind">مكوّنات الحساب حسب فئة الأصل</string>
     <string name="ibkr_rate_on_cost">\u2068%1$s\u2069 على تكلفة \u2068%2$s\u2069</string>
     <string name="ibkr_share_of_account">\u2068%1$s\u2069 من الحساب</string>
     <string name="ibkr_largest_holding">أكبر حيازة</string>
@@ -3387,14 +3384,13 @@
     <string name="ibkr_one_commodity">سلعة</string>
     <string name="ibkr_one_cfd">عقد فروقات</string>
     <string name="ibkr_one_other">أخرى</string>
-    <string name="ibkr_month_by_month">شهرًا بشهر</string>
-    <string name="ibkr_income_costs">الدخل والتكاليف</string>
+    <string name="ibkr_income_costs">الدخل والرسوم</string>
     <string name="ibkr_dividends_interest">التوزيعات والفوائد</string>
     <string name="ibkr_fees_tax_commissions">الرسوم والضريبة والعمولات</string>
     <string name="ibkr_dividends">التوزيعات</string>
     <string name="ibkr_interest">الفائدة</string>
     <string name="ibkr_tax_withheld">الضريبة المقتطعة</string>
-    <string name="ibkr_fees">الرسوم</string>
+    <string name="ibkr_fees">رسوم الحساب</string>
     <string name="ibkr_fees_note">بيانات السوق والمستشارون ورسوم أخرى غير رسوم الصفقات</string>
     <string name="ibkr_commissions">عمولات الصفقات</string>
     <string name="ibkr_income_note">كل هذه محتسبة أصلًا في الربح أعلاه. تصل التوزيعات والفوائد والضريبة والرسوم نقدًا؛ أما عمولة الصفقة فجزء من تكلفتها.</string>
@@ -3557,24 +3553,23 @@
     <!-- The Investments group of reports, the split of net worth's change, and the Balance sheet by what the money is in. -->
     <string name="reports_performance">الأداء</string>
     <string name="reports_allocation">التوزيع</string>
-    <string name="report_markets">الأسواق</string>
-    <string name="report_everything_else">كل ما عدا ذلك</string>
-    <string name="report_from_markets">من الأسواق</string>
+    <string name="report_everything_else">تغيّرات أخرى</string>
+    <string name="report_from_markets">تغيّر السوق</string>
     <string name="report_share_of_change">أي \u2068%1$s\u2069 من التغيّر</string>
     <string name="report_value_now">القيمة الآن</string>
-    <string name="report_rate_a_year">بمعدل \u2068%1$s\u2069 سنويًا</string>
+    <string name="report_rate_a_year">\u2068%1$s\u2069 سنويًا</string>
     <string name="reports_gain_each_month">الربح كل شهر</string>
-    <string name="reports_by_kind">حسب النوع</string>
+    <string name="reports_by_kind">حسب فئة الأصل</string>
     <string name="reports_by_currency">حسب العملة</string>
     <string name="report_start">البداية</string>
-    <string name="report_top_five_holdings">أكبر خمس حيازات</string>
+    <string name="report_top_five_holdings">أكبر 5 حيازات</string>
     <string name="reports_largest_holdings">أكبر الحيازات</string>
     <string name="report_unrealised_gain">الربح غير المحقق</string>
     <string name="report_return_on_cost">العائد على التكلفة</string>
     <string name="reports_todays_holdings">حيازات اليوم. لا يُحتفظ بما كان في الحسابات في أيام سابقة.</string>
     <string name="report_net">الصافي</string>
-    <string name="report_yield">نسبة العائد</string>
-    <string name="report_yield_note">الدخل مقسومًا على متوسط القيمة</string>
+    <string name="report_yield">عائد الدخل</string>
+    <string name="report_yield_note">دخل الفترة مقسومًا على متوسط القيمة (غير سنوي)</string>
     <string name="report_sparse_note">تُقيَّم عند التحديث فقط، لذا يظهر الربح في شهر التحديث التالي: \u2068%1$s\u2069.</string>
     <string name="report_unfilled_note">غير محتسبة هنا لأن لا شيء يحدّثها: \u2068%1$s\u2069.</string>
     <string name="report_silent_note">لا بيانات عن الدخل أو التكاليف: \u2068%1$s\u2069.</string>
@@ -3582,7 +3577,7 @@
     <string name="report_cash_at">نقد لدى \u2068%1$s\u2069</string>
     <string name="report_margin_at">قرض بالهامش لدى \u2068%1$s\u2069</string>
     <string name="report_accrued_at">دخل مستحق لدى \u2068%1$s\u2069</string>
-    <string name="report_since_prices">منذ أسعار \u2068%1$s\u2069</string>
+    <string name="report_since_prices">النشاط منذ \u2068%1$s\u2069</string>
     <string name="report_sheet_start_unknown">البداية والتغيّر لا يظهران حسب النوع لأن ما كان في الحساب حينها لا يُحتفظ به: \u2068%1$s\u2069.</string>
     <string name="report_sheet_unsplit">غير مفصّلة لأن ما كان في الحساب حينها لا يُحتفظ به: \u2068%1$s\u2069.</string>
     <string name="report_realised">المحقق \u2068%1$s\u2069</string>
@@ -3594,10 +3589,10 @@
     <string name="reports_ask_balance">ماذا أملك وبماذا أدين؟</string>
     <string name="reports_ask_investments">كيف حال استثماراتي؟</string>
     <string name="reports_ask_forecast">ما القادم؟</string>
-    <string name="reports_view_vs_spending">مقابل الإنفاق</string>
-    <string name="reports_view_in_out">الداخل والخارج</string>
-    <string name="reports_view_balances">الأرصدة</string>
-    <string name="report_lowest_ahead">أدنى رصيد قادم</string>
+    <string name="reports_view_vs_spending">الدخل مقابل الإنفاق</string>
+    <string name="reports_view_in_out">التدفق النقدي</string>
+    <string name="reports_view_balances">الأرصدة المتوقعة</string>
+    <string name="report_lowest_ahead">أدنى رصيد متوقع</string>
     <!-- Spending and Income leave out money moved into or out of investment accounts, and say how much. -->
     <string name="report_invested_in">لا يُحتسب هنا \u2068%1$s\u2069 نُقلت إلى الاستثمارات.</string>
     <string name="report_invested_out">لا يُحتسب هنا \u2068%1$s\u2069 سُحبت من الاستثمارات.</string>
@@ -4035,8 +4030,8 @@
     <string name="inspect_all_holdings">كل الحيازات</string>
     <string name="inspect_whole_range">الفترة كاملة</string>
     <string name="inspect_cumulative">تراكمي</string>
-    <string name="inspect_positive_balances">الأرصدة الموجبة</string>
-    <string name="inspect_net_at_statement_dates">الصافي في تواريخ الكشوف</string>
+    <string name="inspect_positive_balances">إجمالي المراكز الطويلة</string>
+    <string name="inspect_net_at_statement_dates">قيمة الكشف</string>
     <string name="inspect_account_balance">رصيد الحساب</string>
     <string name="inspect_difference">الفرق</string>
     <string name="inspect_unattributed_dividends">أرباح موزعة غير منسوبة لأوراق مالية</string>
@@ -4064,10 +4059,10 @@
     </plurals>
     <string name="report_cash_covers_part">عدد أشهر إنفاق الميزانية التي يغطيها النقد ضمن الميزانية: \u2068%1$s\u2069.</string>
     <string name="report_cash_covers_years">يغطي النقد ضمن الميزانية أكثر من 10 سنوات من إنفاق الميزانية.</string>
-    <string name="report_change_first_tracked">قُيّمت أول مرة في هذه الفترة، فاحتُسبت قيمتها حينها مالًا مودَعًا: \u2068%1$s\u2069.</string>
+    <string name="report_change_first_tracked">قُيّمت أول مرة في هذه الفترة، واحتُسبت قيمتها حينها كصافي المساهمات: \u2068%1$s\u2069.</string>
     <string name="report_account_on_date">\u2068%1$s\u2069 (\u2068%2$s\u2069)</string>
     <string name="report_change_ledger">في القائمة تغيّرت أرصدتها بمقدار \u2068%1$s\u2069، بفارق \u2068%2$s\u2069.</string>
-    <string name="report_cost_incomplete">لا تظهر التكلفة والمكسب والعائد لأن أحد الحسابات لا يعرف ما دفعه.</string>
+    <string name="report_cost_incomplete">تكلفة الشراء غير متوفرة لكل حساب يحتفظ بهذا الأصل، لذا لا يُعرض الربح ولا العائد.</string>
     <string name="report_costs_only">تكاليف التداول فقط</string>
     <string name="report_share_of_group">\u2068%1$s\u2069 من \u2068%2$s\u2069</string>
     <string name="section_balance_only">رصيد فقط</string>
@@ -5272,7 +5267,7 @@
     <string name="extra_payment_snoozed_until_month">الدفعة الإضافية مؤجَّلة، وتعود في \u2068%1$s\u2069</string>
     <string name="name_is_no_longer_snoozed_for_month">انتهى تأجيل «\u2068%1$s\u2069» في \u2068%2$s\u2069.</string>
     <string name="name_is_snoozed_for_month">أُجِّل هدف «\u2068%1$s\u2069» في \u2068%2$s\u2069.</string>
-    <string name="only_the_minimum_payment_is_asked_for_until_then">حتى ذلك الحين، يُطلب الحد الأدنى للدفع فقط.</string>
+    <string name="only_the_minimum_payment_is_asked_for_until_then">حتى ذلك الحين، يُطلب الحد الأدنى للدفعة فقط.</string>
     <string name="only_what_s_scheduled_still_needs_money">لا يحتاج إلى المال إلا ما هو مجدول.</string>
     <string name="snooze">تأجيل</string>
     <string name="snooze_extra_payment">تأجيل الدفعة الإضافية</string>
@@ -5284,7 +5279,7 @@
     <string name="cloud_close_shared">سيؤدي هذا أيضًا إلى إغلاق كل الميزانيات المشتركة التي تملكها. سيفقد الجميع إمكانية الوصول إليها. انقل الملكية أولًا لإبقاء الميزانية مشتركة.</string>
     <string name="cloud_household">الميزانيات المشتركة</string>
     <string name="cloud_household_detail">أدِر ميزانية مشتركة مع من تثق بهم. تبقى الميزانيات المشتركة مشفرة تشفيرًا تامًا بين الطرفين، والمالك وحده يحتاج إلى اشتراك المزامنة.</string>
-    <string name="cloud_household_encrypted">تُشفَّر الميزانيات قبل رفعها. لا يمكن فتحها إلا على أجهزتك ولمن تشاركهم ميزانية.</string>
+    <string name="cloud_household_encrypted">تُشفَّر الميزانيات قبل رفعها، ولا يفتحها إلا أجهزتك ومن تشاركهم ميزانية.</string>
     <string name="household_change_role">\u2068%1$s\u2069: \u2068%2$s\u2069. تغيير الدور</string>
     <string name="household_copy">نسخ الدعوة</string>
     <string name="household_create">إنشاء دعوة</string>
@@ -5346,4 +5341,10 @@
     <string name="cloud_remove_device">هل تريد إزالة هذا الجهاز؟</string>
     <string name="cloud_remove_device_detail">أزل التثبيت القديم فقط لتستمر المزامنة من دون انتظار تحديثه. يحتفظ الجهاز بميزانياته المحلية ومفتاحه. يمكن للتطبيق المحدّث التسجيل مجددًا.</string>
     <string name="cloud_reset_recovery_warning">استردّ أولًا التعديلات المشتركة غير المرسلة على أجهزتك الأخرى. بعد إعادة الضبط، قد تحتاج إلى عبارة المرور السابقة أو رمز الاسترداد لفتح نسخة محلية.</string>
+    <string name="holdings_weight">الوزن</string>
+    <string name="report_cash_in">النقد الوارد</string>
+    <string name="report_cash_out">النقد الصادر</string>
+    <string name="report_ending_value">القيمة الختامية</string>
+    <string name="report_total_return">إجمالي العائد</string>
+    <string name="reports_by_security_type">حسب نوع الورقة المالية</string>
 </resources>

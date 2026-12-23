@@ -908,7 +908,7 @@ export function Donut({
 }
 
 const WEEKDAY = (d: number) =>
-  weekdayNames()?.[d] ?? new Date(2026, 1, 1 + d, 12).toLocaleDateString("en-GB", { weekday: "short" });
+  weekdayNames("short")?.[d] ?? new Date(2026, 1, 1 + d, 12).toLocaleDateString("en-GB", { weekday: "short" });
 const addDays = (iso: string, n: number) => {
   const d = new Date(`${iso}T12:00:00`);
   d.setDate(d.getDate() + n);
@@ -964,7 +964,7 @@ function MonthDays({ from, to, values, format, formatDay, weekStart, label, onSe
       <ol aria-label={label}>
         {days.map((d, i) => {
           const value = spent(d);
-          const text = `${formatDay(d)}: ${value ? format(value) : t("nothing spent")}`;
+          const text = t("{label}: {value}", { label: formatDay(d), value: value ? format(value) : t("nothing spent") });
           const face = (
             <>
               <span>{i + 1}</span>

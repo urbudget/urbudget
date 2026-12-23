@@ -210,8 +210,8 @@ it("opens Reports where a result says once: Reports opened again later doesn't g
     </ToastProvider>,
   );
   shortcut();
-  fireEvent.change(field()!, { target: { value: "Spending by category" } });
-  await waitFor(() => expect(screen.getAllByText("Spending by category").length).toBeGreaterThan(0), { timeout: 10_000 });
+  fireEvent.change(field()!, { target: { value: "Spending by Category" } });
+  await waitFor(() => expect(screen.getAllByText("Spending by Category").length).toBeGreaterThan(0), { timeout: 10_000 });
   fireEvent.keyDown(field()!, { key: "Enter" });
   await waitFor(() => expect(shown.mounts).toBe(1), { timeout: 10_000 });
   expect(shown.opens[0]).toMatchObject({ place: "spending", view: "categories" });

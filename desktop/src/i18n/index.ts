@@ -280,7 +280,8 @@ export const stripIsolates = (text: string) => text.replace(/[\u2066-\u2069\u200
 /** Month names, January first, in the language in use (null for English, which uses Intl). */
 export const monthNames = (): readonly string[] | null => MONTHS[current] ?? null;
 /** Weekday names, Sunday first, in the language in use (null for English, which uses Intl). */
-export const weekdayNames = (): readonly string[] | null => WEEKDAYS[current] ?? null;
+export const weekdayNames = (style: "long" | "short" = "long"): readonly string[] | null =>
+  (style === "short" ? SHORT_WEEKDAYS[current] : WEEKDAYS[current]) ?? null;
 
 const MONTHS: Partial<Record<Language, readonly string[]>> = {
   ar: ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"],
@@ -312,4 +313,21 @@ const WEEKDAYS: Partial<Record<Language, readonly string[]>> = {
   ru: ["воскресенье", "понедельник", "вторник", "среда", "четверг", "пятница", "суббота"],
   "zh-Hans": ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"],
   "zh-Hant": ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"],
+};
+
+// Arabic weekday names have no short forms; keep full names there.
+const SHORT_WEEKDAYS: Partial<Record<Language, readonly string[]>> = {
+  ar: ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"],
+  es: ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"],
+  de: ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"],
+  fr: ["dim", "lun", "mar", "mer", "jeu", "ven", "sam"],
+  "pt-BR": ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"],
+  ja: ["日", "月", "火", "水", "木", "金", "土"],
+  ko: ["일", "월", "화", "수", "목", "금", "토"],
+  it: ["dom", "lun", "mar", "mer", "gio", "ven", "sab"],
+  tr: ["Paz", "Pzt", "Sal", "Çar", "Per", "Cum", "Cmt"],
+  pl: ["ndz", "pon", "wt", "śr", "czw", "pt", "sob"],
+  ru: ["вс", "пн", "вт", "ср", "чт", "пт", "сб"],
+  "zh-Hans": ["周日", "周一", "周二", "周三", "周四", "周五", "周六"],
+  "zh-Hant": ["週日", "週一", "週二", "週三", "週四", "週五", "週六"],
 };

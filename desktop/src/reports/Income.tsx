@@ -73,18 +73,18 @@ export function IncomeExpense({ scope }: { scope: Scope }) {
           { label: t("Income"), value: fmt(data.income), note: t("{amount} a month", { amount: fmt(data.incomePerMonth) }) },
           { label: t("Spending"), value: fmt(data.spending), note: t("{amount} a month", { amount: fmt(data.spendingPerMonth) }) },
           {
-            label: t("Budget surplus"),
+            label: t("Budget Surplus"),
             value: fmt(kept),
             tone: kept < 0 ? "negative" : "positive",
             note: t("{amount} a month", { amount: signed(data.surplusPerMonth) }),
           },
           {
-            label: t("Budget surplus rate"),
+            label: t("Surplus Rate"),
             value: data.surplusRate === null ? "—" : rateText(data.surplusRate),
             note: t("surplus as a share of income"),
           },
           {
-            label: t("Positive-surplus months"),
+            label: t("Surplus Months"),
             value: t("{count} of {total}", { count: data.surplusMonths, total: data.months.length }),
             note: data.bestMonth ? t("best: {month}", { month: monthName(data.bestMonth) }) : undefined,
           },
@@ -94,8 +94,8 @@ export function IncomeExpense({ scope }: { scope: Scope }) {
         {t("Transfers to investment accounts leave budget surplus unchanged. Categorized loan payments can reduce it.")}
         {scope.someCategories && ` ${t("Income stays included; spending reflects the chosen categories.")}`}
       </p>
-      <Panel title={t("Income and spending by month")}>
-        <PointControls point={point}>{month && <>{t("Income")} {money(month.income)} · {t("Spending")} {money(month.spending)} · {t("Budget surplus")} {signed(month.netIncome)}</>}</PointControls>
+      <Panel title={t("Income and Spending by Month")}>
+        <PointControls point={point}>{month && <>{t("Income")} {money(month.income)} · {t("Spending")} {money(month.spending)} · {t("Budget Surplus")} {signed(month.netIncome)}</>}</PointControls>
         <ColumnChart selection={point}
           months={months}
           grouped
@@ -103,7 +103,7 @@ export function IncomeExpense({ scope }: { scope: Scope }) {
             { key: "income", label: t("Income"), color: SERIES(0), values: data.months.map((m) => m.income) },
             { key: "spending", label: t("Spending"), color: SERIES(1), values: data.months.map((m) => m.spending) },
           ]}
-          line={{ label: t("Budget surplus"), color: "var(--text)", values: net }}
+          line={{ label: t("Budget Surplus"), color: "var(--text)", values: net }}
           label={t("Income and spending side by side each month, with budget surplus as a line")}
           format={fmt}
         />
@@ -111,32 +111,32 @@ export function IncomeExpense({ scope }: { scope: Scope }) {
           items={[
             { label: t("Income"), color: SERIES(0) },
             { label: t("Spending"), color: SERIES(1) },
-            { label: t("Budget surplus"), color: "var(--text)", line: true },
+            { label: t("Budget Surplus"), color: "var(--text)", line: true },
           ]}
         />
       </Panel>
       <div className="report-pair">
-        <Panel title={t("Budget surplus rate")} aside={<span className="muted">{t("Surplus as a share of income")}</span>}>
+        <Panel title={t("Surplus Rate")} aside={<span className="muted">{t("Surplus as a share of income")}</span>}>
           <LinesChart selection={point}
             keys={months}
-            series={[{ key: "rate", label: t("Budget surplus rate"), color: SERIES(0), values: rates }]}
+            series={[{ key: "rate", label: t("Surplus Rate"), color: SERIES(0), values: rates }]}
             label={t("Budget surplus each month, as a percentage of income")}
             format={percent}
             axisFormat={percent}
             height={200}
           />
         </Panel>
-        <Panel title={t("Cumulative budget surplus")} aside={<span className="muted">{t("Surplus added up")}</span>}>
+        <Panel title={t("Cumulative Surplus")} aside={<span className="muted">{t("Surplus added up")}</span>}>
           <LinesChart selection={point}
             keys={months}
-            series={[{ key: "surplus", label: t("Cumulative budget surplus"), color: SERIES(2), values: cumulative }]}
+            series={[{ key: "surplus", label: t("Cumulative Surplus"), color: SERIES(2), values: cumulative }]}
             label={t("Budget surplus added up month by month")}
             format={fmt}
             height={200}
           />
         </Panel>
       </div>
-      <Panel title={t("Income and spending")} aside={<span className="muted">{t("Select a group to see its categories")}</span>}>
+      <Panel title={t("Income and Spending")} aside={<span className="muted">{t("Select a group to see its categories")}</span>}>
         <ReportTable wide>
           <table className="fixed" style={table.style}>
             {table.cols}
@@ -163,7 +163,7 @@ export function IncomeExpense({ scope }: { scope: Scope }) {
                 </tr>
               ))}
               <tr className="total-row">
-                <td>{t("Total income")}</td>
+                <td>{t("Total Income")}</td>
                 {cells(
                   data.months.map((m) => m.income),
                   data.incomePerMonth,
@@ -203,7 +203,7 @@ export function IncomeExpense({ scope }: { scope: Scope }) {
                 ];
               })}
               <tr className="total-row">
-                <td>{t("Total spending")}</td>
+                <td>{t("Total Spending")}</td>
                 {cells(
                   data.months.map((m) => m.spending),
                   data.spendingPerMonth,
@@ -211,11 +211,11 @@ export function IncomeExpense({ scope }: { scope: Scope }) {
                 )}
               </tr>
               <tr className="net-row">
-                <td>{t("Budget surplus")}</td>
+                <td>{t("Budget Surplus")}</td>
                 {cells(net, data.surplusPerMonth, true)}
               </tr>
               <tr className="net-row">
-                <td>{t("Budget surplus rate")}</td>
+                <td>{t("Surplus Rate")}</td>
                 {rates.map((r, i) => (
                   <td key={months[i]} data-picked={months[i] === point.selected} className={`num${r !== null && r < 0 ? " negative" : ""}`}>
                     {r === null ? "—" : percent(r)}
@@ -275,23 +275,23 @@ export function IncomeBreakdown({ scope }: { scope: Scope }) {
               ? t("after {amount} taken out", { amount: fmt(data.incomeTakenOut) })
               : tn(positive.length, "from {count} source", "from {count} sources"),
           },
-          { label: t("Monthly average"), value: fmt(data.incomePerMonth) },
+          { label: t("Monthly Average"), value: fmt(data.incomePerMonth) },
           {
-            label: t("Largest source"),
+            label: t("Top Income Source"),
             value: top?.label ?? "—",
             note: top ? `${fmt(top.value)} · ${share(top.value, total)}` : undefined,
           },
-          { label: t("Months with income"), value: t("{count} of {total}", { count: data.incomeMonths, total: data.months.length }) },
+          { label: t("Months With Income"), value: t("{count} of {total}", { count: data.incomeMonths, total: data.months.length }) },
         ]}
       />
-      <Panel title={t("Where your income comes from")}>
+      <Panel title={t("Income by Source")}>
         {positive.length ? (
           <div className="donut-layout">
             <Donut
               slices={positive} linked={preview} onPreview={setPreview} onSelect={openSource}
               label={t("Income by source")}
               format={fmt}
-              center={{ value: money(total), label: t("Positive sources") }}
+              center={{ value: money(total), label: t("Income Received") }}
             />
             <BarList
               linked={preview} onPreview={setPreview} rows={positive.map((s) => ({ ...s, onSelect:() => openSource(s.key), detail: share(s.value, total) }))}
@@ -308,7 +308,7 @@ export function IncomeBreakdown({ scope }: { scope: Scope }) {
         )}
       </Panel>
       {positive.length > 0 && (
-        <Panel title={t("Income by month")}>
+        <Panel title={t("Income by Month")}>
           <PointControls point={point}>{month && <>{t("Income")} {money(month.income)}</>}</PointControls>
           <ColumnChart selection={point} months={months} series={series} label={t("Income each month, stacked by source")} format={fmt} />
           <Legend items={series.map((s) => ({ label: s.label, color: s.color }))} />
@@ -322,7 +322,7 @@ export function IncomeBreakdown({ scope }: { scope: Scope }) {
               <tr>
                 <th>{t("Source")}{table.grip("label", "Source")}</th>
                 <th className="num">{t("Total")}{table.grip("value", "amount")}</th>
-                <th className="num">{t("Monthly average")}{table.grip("value", "amount")}</th>
+                <th className="num">{t("Monthly Average")}{table.grip("value", "amount")}</th>
                 <th className="num">{t("Share")}{table.grip("value", "amount")}</th>
                 <th className="num">{t("Months")}{table.grip("value", "amount")}</th>
                 <th aria-hidden />
@@ -381,29 +381,29 @@ export function CashFlow({ scope }: { scope: Scope }) {
     <>
       <Tiles
         items={[
-          { label: t("Money in"), value: fmt(totalIn), note: t("{amount} a month", { amount: fmt(data.inflowPerMonth) }) },
-          { label: t("Money out"), value: fmt(totalOut), note: t("{amount} a month", { amount: fmt(data.outflowPerMonth) }) },
-          { label: t("Net flow"), value: fmt(data.netFlow), tone: data.netFlow < 0 ? "negative" : "positive" },
-          { label: t("Months in the black"), value: t("{count} of {total}", { count: data.flowMonths, total: months.length }) },
+          { label: t("Cash In"), value: fmt(totalIn), note: t("{amount} a month", { amount: fmt(data.inflowPerMonth) }) },
+          { label: t("Cash Out"), value: fmt(totalOut), note: t("{amount} a month", { amount: fmt(data.outflowPerMonth) }) },
+          { label: t("Net Cash Flow"), value: fmt(data.netFlow), tone: data.netFlow < 0 ? "negative" : "positive" },
+          { label: t("Cash-Positive Months"), value: t("{count} of {total}", { count: data.flowMonths, total: months.length }) },
         ]}
       />
-      <Panel title={t("Money in and out by month")}>
+      <Panel title={t("Cash Flow by Month")}>
         <PointControls point={point}>{month && <>{t("Net")} {signed(net[point.index])}</>}</PointControls>
         <ColumnChart selection={point}
           months={months}
           series={[
-            { key: "in", label: t("Money in"), color: SERIES(0), values: inflow },
-            { key: "out", label: t("Money out"), color: SERIES(1), values: outflow.map((v) => -v) },
+            { key: "in", label: t("Cash In"), color: SERIES(0), values: inflow },
+            { key: "out", label: t("Cash Out"), color: SERIES(1), values: outflow.map((v) => -v) },
           ]}
-          line={{ label: t("Net flow"), color: "var(--text)", values: net }}
+          line={{ label: t("Net Cash Flow"), color: "var(--text)", values: net }}
           label={t("Money into budget accounts above the line, money out below, with the net as a line")}
           format={fmt}
         />
         <Legend
           items={[
-            { label: t("Money in"), color: SERIES(0) },
-            { label: t("Money out"), color: SERIES(1) },
-            { label: t("Net flow"), color: "var(--text)", line: true },
+            { label: t("Cash In"), color: SERIES(0) },
+            { label: t("Cash Out"), color: SERIES(1) },
+            { label: t("Net Cash Flow"), color: "var(--text)", line: true },
           ]}
         />
         <p className="help">
@@ -411,16 +411,16 @@ export function CashFlow({ scope }: { scope: Scope }) {
           {scope.someCategories && ` ${t("Income stays included; spending reflects the chosen categories.")}`}
         </p>
       </Panel>
-      <Panel title={t("Running total")} aside={<span className="muted">{t("Net flow added up")}</span>}>
+      <Panel title={t("Cumulative Net Flow")} aside={<span className="muted">{t("Net cash flow added up")}</span>}>
         <LinesChart selection={point}
           keys={months}
-          series={[{ key: "running", label: t("Running total"), color: SERIES(2), values: cumulative }]}
-          label={t("Net flow added up month by month")}
+          series={[{ key: "running", label: t("Cumulative Net Flow"), color: SERIES(2), values: cumulative }]}
+          label={t("Net cash flow added up month by month")}
           format={fmt}
           height={200}
         />
       </Panel>
-      <Panel title={t("By month")}>
+      <Panel title={t("By Month")}>
         <ReportTable>
           <table className="fixed" style={table.style}>
             {table.cols}
@@ -430,7 +430,7 @@ export function CashFlow({ scope }: { scope: Scope }) {
                 <th className="num">{t("In")}{table.grip("value", "amount")}</th>
                 <th className="num">{t("Out")}{table.grip("value", "amount")}</th>
                 <th className="num">{t("Net")}{table.grip("value", "amount")}</th>
-                <th className="num">{t("Running total")}{table.grip("value", "amount")}</th>
+                <th className="num">{t("Cumulative Net Flow")}{table.grip("value", "amount")}</th>
                 <th aria-hidden />
               </tr>
             </thead>

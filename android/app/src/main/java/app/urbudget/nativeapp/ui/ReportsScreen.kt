@@ -214,7 +214,7 @@ internal data class ReportRequest(val key: Int, val view: String?, val from: Str
 
 /** What each view is called on its report's switch: short, since the report's name says the rest. */
 private val ViewLabels = mapOf(
-    "categories" to R.string.category_label, "payees" to R.string.payee_label, "trends" to R.string.reports_trends_short, "calendar" to R.string.reports_calendar_short,
+    "categories" to R.string.reports_categories_filter, "payees" to R.string.payees_title, "trends" to R.string.reports_trends_short, "calendar" to R.string.reports_calendar_short,
     "incomeExpense" to R.string.reports_view_vs_spending, "income" to R.string.reports_sources, "cashflow" to R.string.reports_view_in_out,
     "networth" to R.string.reports_trends_short, "balances" to R.string.reports_by_account,
     "performance" to R.string.reports_performance, "allocation" to R.string.reports_allocation, "investIncome" to R.string.ibkr_income_costs,

@@ -58,7 +58,7 @@ struct WidgetSettingsView: View {
             }
             Section {
                 row($hideWhileLocked, "Hide amounts while locked", "On the Lock Screen and in StandBy, until you unlock your device")
-                row($noAmounts, "Show colours without amounts", "Widgets show how each category is doing, with no figures")
+                row($noAmounts, "Show colors without amounts", "Widgets show how each category is doing, with no figures")
             } header: {
                 Text("Privacy")
             }

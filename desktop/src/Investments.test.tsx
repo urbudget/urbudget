@@ -206,11 +206,11 @@ it("shows how the account did over a period, with the money put in left out of t
   // be worth with no gain since the period began: the gap at the end is the period's gain.
   const worth = within(section).getByRole("figure", { name: /The account's value from/ });
   expect(worth.getAttribute("data-zero")).toBe("false");
-  expect([...worth.querySelectorAll("[data-line]")].map((l) => l.getAttribute("data-line"))).toEqual(["Value", "Value before gains"]);
+  expect([...worth.querySelectorAll("[data-line]")].map((l) => l.getAttribute("data-line"))).toEqual(["Value", "Contributions Baseline"]);
   const last = (line: string) => Number(worth.querySelector(`[data-line="${line}"]`)!.textContent!.split(" ").pop());
   expect(last("Value")).toBe(held.total);
-  expect(last("Value") - last("Value before gains")).toBe(139250);
-  expect(within(section).getByRole("list", { name: "legend" }).textContent).toBe("ValueValue before gains");
+  expect(last("Value") - last("Contributions Baseline")).toBe(139250);
+  expect(within(section).getByRole("list", { name: "legend" }).textContent).toBe("ValueContributions Baseline");
   // The two figures at the top are the chart's tabs: the value is chosen to begin with, and
   // choosing the gain draws it alone and is kept for next time.
   const figures = within(within(section).getByRole("tablist", { name: "Chart" })).getAllByRole("tab");
@@ -247,25 +247,25 @@ it("adds up what it holds, earned and was charged", async () => {
   // Under the chart, how the period went: the last day's change, the money put in, the best
   // and worst days, the furthest fall from a high, and how many of the days it moved it rose.
   expect(within(tile(/^Change on /)).getByText("+$112.50")).toBeTruthy();
-  expect(within(tile("Money put in")).getByText("+$1,400.00")).toBeTruthy();
-  expect(tile("Best day").textContent).toMatch(/^Best day\+\$/);
-  expect(tile("Worst day").textContent).toMatch(/^Worst day-\$/);
-  expect(tile("Largest drop").textContent).toMatch(/^Largest drop-\$[\d,.]+-\d+\.\d% · .+ to .+$/);
-  expect(tile("Days up").textContent).toMatch(/^Days up\d+%\d+ of \d+ days$/);
+  expect(within(tile("Net Contributions")).getByText("+$1,400.00")).toBeTruthy();
+  expect(tile("Best Day").textContent).toMatch(/^Best Day\+\$/);
+  expect(tile("Worst Day").textContent).toMatch(/^Worst Day-\$/);
+  expect(tile("Largest Drop").textContent).toMatch(/^Largest Drop-\$[\d,.]+-\d+\.\d% · .+ to .+$/);
+  expect(tile("Days Up").textContent).toMatch(/^Days Up\d+%\d+ of \d+ days$/);
   // Beside the ring, what is held: the gain against the cost, the cash, the largest holding,
   // and the best and worst of them.
-  expect(within(tile("Gain on what you hold")).getByText("+$1,805.00")).toBeTruthy();
-  expect(tile("Gain on what you hold").textContent).toContain("+7.8% on a cost of $23,100.00");
+  expect(within(tile("Unrealized Gain")).getByText("+$1,805.00")).toBeTruthy();
+  expect(tile("Unrealized Gain").textContent).toContain("+7.8% on a cost of $23,100.00");
   expect(tile("Cash").textContent).toContain("$820.00");
   expect(tile("Cash").textContent).toContain("3% of the account");
-  expect(tile("Largest holding").textContent).toBe("Largest holding63%VANG FTSE AW USDA");
-  expect(tile("Best performer").textContent).toBe("Best performer+14.0%VANG FTSE AW USDA");
-  expect(tile("Worst performer").textContent).toContain("SAUDI ARABIAN OIL CO");
-  expect(within(section).getByRole("figure", { name: "What the account is made of, by kind" }).textContent).toBe("78% Stocks");
+  expect(tile("Top Holding").textContent).toBe("Top Holding63%VANG FTSE AW USDA");
+  expect(tile("Best Performer").textContent).toBe("Best Performer+14.0%VANG FTSE AW USDA");
+  expect(tile("Worst Performer").textContent).toContain("SAUDI ARABIAN OIL CO");
+  expect(within(section).getByRole("figure", { name: "What the account is made of, by asset class" }).textContent).toBe("78% Stocks");
   // Over their lines, what it earned and was charged, each as a share of the account.
-  expect(within(tile("Dividends and interest")).getByText("+$7.70")).toBeTruthy();
-  expect(within(tile("Fees, tax and commissions")).getByText("-$14.48")).toBeTruthy();
-  expect(tile("Fees, tax and commissions").textContent).toContain("0.1% of the account");
+  expect(within(tile("Dividends & Interest")).getByText("+$7.70")).toBeTruthy();
+  expect(within(tile("Fees, Tax & Commissions")).getByText("-$14.48")).toBeTruthy();
+  expect(tile("Fees, Tax & Commissions").textContent).toContain("0.1% of the account");
   // And the gain month by month, which adds up to the gain since the first valued day.
   const months = within(section).getByRole("figure", { name: "The account's gain in each month" }).textContent!.split(" ");
   expect(months.length).toBeGreaterThan(1);
@@ -273,9 +273,9 @@ it("adds up what it holds, earned and was charged", async () => {
   // What it's made of, and each line of income and cost.
   expect(within(section).getByText("Stocks").closest("li")!.textContent).toContain("78%");
   expect(within(section).getByText("Bonds").closest("li")!.textContent).toContain("19%");
-  fireEvent.click(within(section).getByText("Income and costs"));
-  expect(within(section).getByText("Commissions on trades").closest("tr")!.textContent).toContain("-$3.50");
-  expect(within(section).getByText("Tax withheld").closest("tr")!.textContent).toContain("-$0.98");
+  fireEvent.click(within(section).getByText("Income & Fees"));
+  expect(within(section).getByText("Trade Commissions").closest("tr")!.textContent).toContain("-$3.50");
+  expect(within(section).getByText("Tax Withheld").closest("tr")!.textContent).toContain("-$0.98");
 });
 
 it("says what a statement that leaves sections out costs the page", async () => {
@@ -295,7 +295,7 @@ it("filters the cash and accrued rows along with positions, with one list per gr
   vi.mocked(ibkr.status).mockResolvedValue(status());
   render(<Header start={budget()} />);
   const section = within(screen.getByRole("region", { name: "Holdings" }));
-  const kinds = within(await section.findByRole("list", { name: "By kind" }));
+  const kinds = within(await section.findByRole("list", { name: "By Asset Class" }));
   const names = () => Array.from(section.getAllByRole("table")[0].querySelectorAll(".holdings-name"), n => n.textContent);
   fireEvent.click(kinds.getByRole("button", { name: "Bonds" }));
   expect(names()).toEqual(["US TREASURY NOTE"]);
@@ -304,8 +304,8 @@ it("filters the cash and accrued rows along with positions, with one list per gr
   expect(names()).toEqual(["Cash"]);
   fireEvent.click(kinds.getByRole("button", { name: "Accrued" }));
   expect(names()).toEqual(["Accrued"]);
-  fireEvent.click(section.getByRole("tab", { name: "By currency" }));
-  const currencies = within(section.getByRole("list", { name: "By currency" }));
+  fireEvent.click(section.getByRole("tab", { name: "By Currency" }));
+  const currencies = within(section.getByRole("list", { name: "By Currency" }));
   fireEvent.click(currencies.getByRole("button", { name: "SAR" }));
   expect(names()).toEqual(["SAUDI ARABIAN OIL CO"]);
   fireEvent.click(currencies.getByRole("button", { name: "USD" }));
@@ -316,7 +316,7 @@ it("lists the holdings, sorted by what's asked, with each one's kind, share and 
   vi.mocked(ibkr.status).mockResolvedValue(status());
   render(<Header start={budget()} />);
   const section = screen.getByRole("region", { name: "Holdings" });
-  await within(section).findByText("What it holds");
+  await within(section).findByText("Holdings");
   const table = within(section).getAllByRole("table")[0];
   const names = () => within(table).getAllByRole("row").slice(1, 4).map((r) => r.querySelector(".holdings-name")!.textContent);
   expect(names()).toEqual(["VANG FTSE AW USDA", "US TREASURY NOTE", "SAUDI ARABIAN OIL CO"]);
@@ -577,12 +577,12 @@ it("waits for the page, says when it can't be read, and shows an account never v
   engine.page = { ...brokerPage(), days: [], values: [], gains: [], periods: [], dayChange: null, monthly: [] };
   render(<Header start={budget()} />);
   const empty = screen.getByRole("region", { name: "Holdings" });
-  expect(await within(empty).findByText("What it holds")).toBeTruthy();
+  expect(await within(empty).findByText("Holdings")).toBeTruthy();
   expect(within(empty).getByText("$27,012.50")).toBeTruthy();
   expect(within(empty).queryByText(/^Gain over/)).toBeNull();
   expect(within(empty).queryByRole("tablist", { name: "Chart" })).toBeNull();
   expect(within(empty).queryByRole("figure", { name: /The account's value from/ })).toBeNull();
-  expect(within(empty).queryByText("Money put in")).toBeNull();
+  expect(within(empty).queryByText("Net Contributions")).toBeNull();
 });
 
 it("offers the connection on an investment account nothing fills, until it's turned down", () => {

@@ -375,7 +375,7 @@ it("shows Spending by subcategory in a category's Activity, and the register ope
   const { onOpenRegister } = setup(marketBudget());
   fireEvent.click(screen.getByRole("button", { name: /activity in Groceries/ }));
   const popover = screen.getByRole("dialog", { name: "Groceries activity" });
-  const rows = await within(popover).findByRole("group", { name: "Spending by subcategory" });
+  const rows = await within(popover).findByRole("group", { name: "Spending by Subcategory" });
   expect(engineRead).toHaveBeenCalledWith(expect.anything(), "subcategoryActivity", { month }, expect.anything());
   // The Activity total and lines are as before; Spending is its own, narrower subtotal.
   expect(await within(popover).findAllByText("The neighborhood market")).toHaveLength(2);
@@ -401,7 +401,7 @@ it("reads no breakdown for a category without subcategories", async () => {
   fireEvent.click(screen.getByRole("button", { name: /activity in Groceries/ }));
   const popover = screen.getByRole("dialog", { name: "Groceries activity" });
   await within(popover).findAllByText("The neighborhood market");
-  expect(within(popover).queryByRole("group", { name: "Spending by subcategory" })).toBeNull();
+  expect(within(popover).queryByRole("group", { name: "Spending by Subcategory" })).toBeNull();
   expect(vi.mocked(engineRead).mock.calls.map((c) => c[1])).toEqual(["categoryActivity"]);
 });
 

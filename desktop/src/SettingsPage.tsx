@@ -440,7 +440,7 @@ export function SettingsPage({
                 )
               }
             />
-            <p className="help">{t("The currency only changes how amounts are labelled. Amounts are never converted.")}</p>
+            <p className="help">{t("The currency only changes how amounts are labeled. Amounts are never converted.")}</p>
           </section>
           <section className="panel">
             <h2>{t("App")}</h2>

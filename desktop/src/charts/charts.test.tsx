@@ -135,7 +135,7 @@ it("breaks spending down by group, then by category, then opens the register", a
   );
   const onInspect = vi.fn();
   render(<Reports budget={b} budgetId="test" month="2026-10" onInspect={onInspect} />);
-  const groups = await screen.findByRole("list", { name: "Spending by group" });
+  const groups = await screen.findByRole("list", { name: "Spending by Group" });
   expect(within(groups).getAllByRole("listitem")[0].textContent).toContain(rent.group);
   fireEvent.click(within(groups).getByRole("button", { name: new RegExp(`^${rent.group}`) }));
   const inGroup = screen.getByRole("list", { name: `Spending in ${rent.group}` });
@@ -226,7 +226,7 @@ it("puts grouped columns side by side, without a stacked total", () => {
         { key: "i", label: "Income", color: "green", values: [5000, 6000] },
         { key: "s", label: "Spending", color: "red", values: [4000, 7000] },
       ]}
-      label="Income and spending"
+      label="Income and Spending"
       format={money}
     />,
   );
@@ -247,8 +247,8 @@ it("opens a payee's transactions from the payee treemap", async () => {
   mocked.read.mockImplementation(async (_b: unknown, method: string) => (method === "reportDrill" ? drillOf([lulu]) : data));
   const onInspect = vi.fn();
   render(<Reports budget={demoBudget()} budgetId="test" month="2026-10" onInspect={onInspect} />);
-  fireEvent.click(screen.getByRole("tab", { name: "Payee" }));
-  const map = await screen.findByRole("list", { name: "Spending by payee" });
+  fireEvent.click(screen.getByRole("tab", { name: "Payees" }));
+  const map = await screen.findByRole("list", { name: "Spending by Payee" });
   const [first] = within(map).getAllByRole("listitem");
   expect(first.getAttribute("aria-label")).toContain("Lulu");
   expect(first.getAttribute("aria-label")).toContain("3 transactions · avg 10.00");
@@ -264,7 +264,7 @@ it("opens a payee's transactions from the payee treemap", async () => {
     reportQuery: expect.objectContaining({ payee: "Lulu" }),
   }), "Lulu");
   // The engine's 40.00 over 7 transactions.
-  expect(screen.getByText("Average per transaction").parentElement!.textContent).toContain("5.71");
+  expect(screen.getByText("Average per Transaction").parentElement!.textContent).toContain("5.71");
 });
 
 it("forecasts from today's balance, known money and everyday spending", async () => {
@@ -320,7 +320,7 @@ it("forecasts from today's balance, known money and everyday spending", async ()
   expect(screen.queryByText("Card payment")).toBeNull();
   expect(screen.getByText("Today", { selector: "dt" }).parentElement!.textContent).toContain("800.00");
   // The engine's everyday spending: 600.00 a month on average, less 500.00 rent spread over six months.
-  expect((screen.getByLabelText("Everyday spending a month") as HTMLInputElement).value).toBe("516.67 SAR");
+  expect((screen.getByLabelText("Monthly Everyday Spending") as HTMLInputElement).value).toBe("516.67 SAR");
 });
 
 it("opens every report without errors", async () => {
@@ -361,7 +361,7 @@ it("opens every report without errors", async () => {
   );
   render(<Reports budget={b} budgetId="test" month="2026-10" onInspect={vi.fn()} />);
   const reports = within(screen.getByRole("tablist", { name: "Reports" })).getAllByRole("tab");
-  expect(reports.map((r) => r.textContent)).toEqual(["Overview", "Spending", "Income", "Net worth", "Balance sheet", "Forecast"]);
+  expect(reports.map((r) => r.textContent)).toEqual(["Overview", "Spending", "Income", "Net Worth", "Balance Sheet", "Forecast"]);
   let opened = 0;
   for (const report of reports.slice(1)) {
     fireEvent.click(report);
@@ -381,20 +381,20 @@ it("reopens the last view in each report", () => {
   mocked.read.mockResolvedValue(reportData());
   const { unmount } = render(<Reports budget={demoBudget()} budgetId="test" month="2026-10" onInspect={vi.fn()} />);
   const tab = (name: string) => screen.getByRole("tab", { name });
-  fireEvent.click(tab("Over time"));
+  fireEvent.click(tab("Over Time"));
   fireEvent.click(tab("Income"));
   // A report not opened before starts on its first view.
-  expect(tab("Vs. spending").getAttribute("aria-selected")).toBe("true");
-  fireEvent.click(tab("In and out"));
+  expect(tab("Income vs. Spending").getAttribute("aria-selected")).toBe("true");
+  fireEvent.click(tab("Cash Flow"));
   fireEvent.click(tab("Spending"));
-  expect(tab("Over time").getAttribute("aria-selected")).toBe("true");
+  expect(tab("Over Time").getAttribute("aria-selected")).toBe("true");
   expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Spending");
   // And the next visit remembers the same.
   unmount();
   render(<Reports budget={demoBudget()} budgetId="test" month="2026-10" onInspect={vi.fn()} />);
-  expect(tab("Over time").getAttribute("aria-selected")).toBe("true");
+  expect(tab("Over Time").getAttribute("aria-selected")).toBe("true");
   fireEvent.click(tab("Income"));
-  expect(tab("In and out").getAttribute("aria-selected")).toBe("true");
+  expect(tab("Cash Flow").getAttribute("aria-selected")).toBe("true");
 });
 
 it("names the sections the engine puts an overdrawn account and a card in credit in", async () => {
@@ -408,12 +408,12 @@ it("names the sections the engine puts an overdrawn account and a card in credit
   mocked.read.mockImplementation(async (_b: unknown, command: string) => (command === "balanceSheet" ? sheet : reportData()));
   sessionStorage.setItem("lb:reports:place", "balance");
   render(<Reports budget={demoBudget()} budgetId="test" month="2026-10" onInspect={vi.fn()} />);
-  const owe = await screen.findByRole("list", { name: "Liabilities by type" });
+  const owe = await screen.findByRole("list", { name: "Debts by type" });
   expect(owe.textContent).toContain("Overdrawn accounts");
   expect(owe.textContent).toContain("50.00");
   expect(screen.getByRole("list", { name: "Assets by type" }).textContent).toContain("Accounts in credit");
-  expect(screen.getByText("Total assets", { selector: "dt" }).parentElement!.textContent).toContain("1,020.00");
-  expect(screen.getByText("Net worth", { selector: "dt" }).parentElement!.textContent).toContain("970.00");
+  expect(screen.getByText("Total Assets", { selector: "dt" }).parentElement!.textContent).toContain("1,020.00");
+  expect(screen.getByText("Net Worth", { selector: "dt" }).parentElement!.textContent).toContain("970.00");
   expect(screen.getByText(/Accounts below zero count as owed/)).toBeTruthy();
 });
 
@@ -437,7 +437,7 @@ it("maps the top payees and points to the rest in the table", async () => {
   mocked.read.mockResolvedValue(reportData({ payees, spending: 102_000, payeeSpending: 102_000 }));
   sessionStorage.setItem("lb:reports:place", "payees");
   render(<Reports budget={demoBudget()} budgetId="test" month="2026-10" onInspect={vi.fn()} />);
-  const map = await screen.findByRole("list", { name: "Spending by payee" });
+  const map = await screen.findByRole("list", { name: "Spending by Payee" });
   // Only the ten payees big enough to read get tiles; no tile stands for the rest.
   expect(within(map).getAllByRole("listitem")).toHaveLength(10);
   expect(screen.getByText("Top 10 payees")).toBeTruthy();

@@ -95,12 +95,12 @@ const REPORTS: ReportInfo[] = [
     views: [
       {
         id: "categories",
-        label: msg("Category"),
+        label: msg("Categories"),
         blurb: msg("Where your money went, by group and category, and how last month compares."),
         categories: true,
       },
-      { id: "payees", label: msg("Payee"), blurb: msg("Who you pay most, and how often."), categories: true },
-      { id: "trends", label: msg("Over time"), blurb: msg("Spending month by month, by group or in total."), categories: true },
+      { id: "payees", label: msg("Payees"), blurb: msg("Who you pay most, and how often."), categories: true },
+      { id: "trends", label: msg("Over Time"), blurb: msg("Spending month by month, by group or in total."), categories: true },
       {
         id: "calendar",
         label: msg("Calendar"),
@@ -117,14 +117,14 @@ const REPORTS: ReportInfo[] = [
     views: [
       {
         id: "incomeExpense",
-        label: msg("Vs. spending"),
+        label: msg("Income vs. Spending"),
         blurb: msg("Income, spending and the surplus left in your budget."),
         categories: true,
       },
       { id: "sources", label: msg("Sources"), blurb: msg("Where your income comes from, and how steady it is.") },
       {
         id: "cashflow",
-        label: msg("In and out"),
+        label: msg("Cash Flow"),
         blurb: msg("Account movements across your budget boundary, including credit purchases."),
         categories: true,
       },
@@ -132,20 +132,20 @@ const REPORTS: ReportInfo[] = [
   },
   {
     id: "networth",
-    label: msg("Net worth"),
+    label: msg("Net Worth"),
     question: msg("What am I worth, and why did it change?"),
     icon: TrendingUp,
     views: [
-      { id: "networth", label: msg("Over time"), blurb: msg("What you own minus what you owe, month by month.") },
-      { id: "balances", label: msg("By account"), blurb: msg("Each account's balance at the end of every month.") },
+      { id: "networth", label: msg("Over Time"), blurb: msg("What you own minus what you owe, month by month.") },
+      { id: "balances", label: msg("By Account"), blurb: msg("Each account's balance at the end of every month.") },
     ],
   },
   {
     id: "balance",
-    label: msg("Balance sheet"),
+    label: msg("Balance Sheet"),
     question: msg("What do I own and owe?"),
     icon: Landmark,
-    views: [{ id: "balance", label: msg("Balance sheet"), blurb: msg("Assets and liabilities by type, with the ratios that matter.") }],
+    views: [{ id: "balance", label: msg("Balance Sheet"), blurb: msg("Assets and debts by type, with the ratios that matter.") }],
   },
   {
     id: "investments",
@@ -168,7 +168,7 @@ const REPORTS: ReportInfo[] = [
       },
       {
         id: "earnings",
-        label: msg("Income and costs"),
+        label: msg("Income & Fees"),
         blurb: msg("Dividends and interest earned, and the tax and fees paid."),
         own: true,
       },
@@ -182,12 +182,12 @@ const REPORTS: ReportInfo[] = [
     views: [
       {
         id: "forecast",
-        label: msg("Balances"),
+        label: msg("Projected Balances"),
         blurb: msg("Where your cash and card balances are heading, from what's scheduled."),
         own: true,
         dateless: true,
       },
-      { id: "age", label: msg("Cash age"), blurb: msg("How long money waits in your accounts before you spend it.") },
+      { id: "age", label: msg("Cash Age"), blurb: msg("How long money waits in your accounts before you spend it.") },
     ],
   },
 ];
@@ -942,7 +942,7 @@ export function Reports({
               {stripShown && (
                 <MonthStrip
                   months={stripShown}
-                  label={stripOf !== undefined ? t("Spending in {group}", { group: stripOf }) : t("Spending by month")}
+                  label={stripOf !== undefined ? t("Spending in {group}", { group: stripOf }) : t("Spending by Month")}
                   from={filter.from}
                   to={filter.to}
                   today={thisMonth}

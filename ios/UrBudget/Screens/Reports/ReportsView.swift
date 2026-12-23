@@ -15,35 +15,35 @@ struct ReportInfo: Identifiable, Hashable {
 
     /// Every view, each report's in the order of its switch: a report opens on its first.
     static let all: [ReportInfo] = [
-        ReportInfo(id: "categories", label: String(localized: "Category"), report: "spending",
+        ReportInfo(id: "categories", label: String(localized: "Categories"), report: "spending",
                    blurb: String(localized: "Where your money went, by group and category, and how last month compares."), categories: true),
-        ReportInfo(id: "payees", label: String(localized: "Payee"), report: "spending",
+        ReportInfo(id: "payees", label: String(localized: "Payees"), report: "spending",
                    blurb: String(localized: "Who you pay most, and how often."), categories: true),
-        ReportInfo(id: "trends", label: String(localized: "Over time"), report: "spending",
+        ReportInfo(id: "trends", label: String(localized: "Over Time"), report: "spending",
                    blurb: String(localized: "Spending month by month, by group or in total."), categories: true),
         ReportInfo(id: "calendar", label: String(localized: "Calendar"), report: "spending",
                    blurb: String(localized: "Spending day by day: busy days, quiet days and weekdays."), categories: true),
-        ReportInfo(id: "incomeExpense", label: String(localized: "Vs. spending"), report: "income",
+        ReportInfo(id: "incomeExpense", label: String(localized: "Income vs. Spending"), report: "income",
                    blurb: String(localized: "Income, spending and the surplus left in your budget."), categories: true),
         ReportInfo(id: "income", label: String(localized: "Sources"), report: "income",
                    blurb: String(localized: "Where your income comes from, and how steady it is.")),
-        ReportInfo(id: "cashflow", label: String(localized: "In and out"), report: "income",
+        ReportInfo(id: "cashflow", label: String(localized: "Cash Flow"), report: "income",
                    blurb: String(localized: "Account movements across your budget boundary, including credit purchases."), categories: true),
-        ReportInfo(id: "networth", label: String(localized: "Over time"), report: "networth",
+        ReportInfo(id: "networth", label: String(localized: "Over Time"), report: "networth",
                    blurb: String(localized: "What you own minus what you owe, month by month.")),
-        ReportInfo(id: "balances", label: String(localized: "By account"), report: "networth",
+        ReportInfo(id: "balances", label: String(localized: "By Account"), report: "networth",
                    blurb: String(localized: "Each account's balance at the end of every month.")),
-        ReportInfo(id: "balance", label: String(localized: "Balance sheet"), report: "balance",
-                   blurb: String(localized: "Assets and liabilities by type, with the ratios that matter.")),
+        ReportInfo(id: "balance", label: String(localized: "Balance Sheet"), report: "balance",
+                   blurb: String(localized: "Assets and debts by type, with the ratios that matter.")),
         ReportInfo(id: "performance", label: String(localized: "Performance"), report: ReportTopic.investments,
                    blurb: String(localized: "How your investments did: their value, what you put in, and what they gained.")),
         ReportInfo(id: "allocation", label: String(localized: "Allocation"), report: ReportTopic.investments,
                    blurb: String(localized: "What your investments are in today, across all your accounts.")),
-        ReportInfo(id: "investmentIncome", label: String(localized: "Income and costs"), report: ReportTopic.investments,
+        ReportInfo(id: "investmentIncome", label: String(localized: "Income & Fees"), report: ReportTopic.investments,
                    blurb: String(localized: "Dividends and interest earned, and the tax and fees paid.")),
-        ReportInfo(id: "forecast", label: String(localized: "Balances"), report: "forecast",
+        ReportInfo(id: "forecast", label: String(localized: "Projected Balances"), report: "forecast",
                    blurb: String(localized: "Where your cash and card balances are heading, from what's scheduled.")),
-        ReportInfo(id: "age", label: String(localized: "Cash age"), report: "forecast",
+        ReportInfo(id: "age", label: String(localized: "Cash Age"), report: "forecast",
                    blurb: String(localized: "How long money waits in your accounts before you spend it.")),
     ]
 
@@ -68,9 +68,9 @@ struct ReportTopic: Identifiable, Hashable {
         ReportTopic(id: "spending", label: String(localized: "Spending"), question: String(localized: "Where did my money go?"), icon: "chart.pie"),
         ReportTopic(id: "income", label: String(localized: "Income"), question: String(localized: "Am I spending less than I earn?"),
                     icon: "arrow.left.arrow.right"),
-        ReportTopic(id: "networth", label: String(localized: "Net worth"), question: String(localized: "What am I worth, and why did it change?"),
+        ReportTopic(id: "networth", label: String(localized: "Net Worth"), question: String(localized: "What am I worth, and why did it change?"),
                     icon: "chart.line.uptrend.xyaxis"),
-        ReportTopic(id: "balance", label: String(localized: "Balance sheet"), question: String(localized: "What do I own and owe?"),
+        ReportTopic(id: "balance", label: String(localized: "Balance Sheet"), question: String(localized: "What do I own and owe?"),
                     icon: "building.columns"),
         ReportTopic(id: investments, label: String(localized: "Investments"), question: String(localized: "How are my investments doing?"), icon: "percent"),
         ReportTopic(id: "forecast", label: String(localized: "Forecast"), question: String(localized: "What's coming up?"),
@@ -2221,7 +2221,7 @@ private struct ReportEverydaySheet: View {
         NavigationStack {
             CompactForm {
                 Section {
-                    AmountField(title: String(localized: "Everyday spending a month"), text: $text)
+                    AmountField(title: String(localized: "Monthly Everyday Spending"), text: $text)
                     FormErrorView(message: error)
                 } footer: {
                     Text("Spending that isn't scheduled, spread evenly over each day. Leave it empty to use the suggestion.")
@@ -2277,7 +2277,7 @@ private struct ReportIncomeSheet: View {
         NavigationStack {
             CompactForm {
                 Section {
-                    AmountField(title: String(localized: "Income a month"), text: $text)
+                    AmountField(title: String(localized: "Expected Monthly Income"), text: $text)
                     Picker("Payday", selection: $payday) {
                         Text("Spread over the month").tag(0)
                         ForEach(1...31, id: \.self) { Text(verbatim: Dates.ordinal($0)).tag($0) }

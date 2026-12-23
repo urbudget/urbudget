@@ -360,7 +360,7 @@ struct UnassignedSheet: View {
                 ValueRow(title: String(localized: "Assigned"), value: money(summary.long("assigned"), currency))
                 ValueRow(title: String(localized: "Activity"), value: money(activity, currency))
                 ValueRow(title: String(localized: "Available"), value: money(available, currency), color: available < 0 ? .urNegative : .primary)
-                ValueRow(title: String(localized: "Cash age"), value: cashAgeText, subtitle: String(localized: "How long money waits before you spend it"))
+                ValueRow(title: String(localized: "Cash Age"), value: cashAgeText, subtitle: String(localized: "How long money waits before you spend it"))
             } label: {
                 line(spacing: 2) {
                     Text("How Available adds up").fontWeight(.medium)

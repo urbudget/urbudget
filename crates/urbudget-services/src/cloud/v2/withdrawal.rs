@@ -16,7 +16,7 @@ fn aad_for(account: &str, id: &str) -> Vec<u8> {
 }
 fn local_key(account: &str, id: &str) -> Result<Zeroizing<crypto::Key>> {
     let raw = crate::vault::read(&service(account, id))
-        .ok_or("Unlock this device to recover local changes.")?;
+        .ok_or_else(|| t!("Unlock this device to recover local changes."))?;
     let bytes = BASE64.decode(raw).map_err(|e| e.to_string())?;
     Ok(Zeroizing::new(
         bytes.try_into().map_err(|_| "Invalid recovery key.")?,
@@ -78,11 +78,13 @@ fn original_key(account: &str, info: &Value, typed: &str) -> Result<Zeroizing<cr
             return Ok(Zeroizing::new(key));
         }
     }
-    let salt = BASE64.decode(info["salt"].as_str().ok_or(BAD_RECOVERY)?).map_err(|_| BAD_RECOVERY)?;
+    let salt = BASE64.decode(info["salt"].as_str().ok_or_else(bad_recovery)?).map_err(|_| bad_recovery())?;
     verified_key(Some(crypto::derive(typed, &salt)?), info).map(Zeroizing::new)
         .ok_or_else(|| t!("That isn't the sync passphrase for this account."))
 }
-const BAD_RECOVERY: &str = "The original sync key is required to recover these changes.";
+fn bad_recovery() -> String {
+    t!("The original sync key is required to recover these changes.")
+}
 
 /// False leaves the fenced original in place until there is a usable key.
 pub(super) fn keep(library: &Library, account: &str, id: &str, work: &Value, key: Option<&crypto::Key>) -> Result<bool> {
@@ -97,8 +99,8 @@ pub(super) fn keep(library: &Library, account: &str, id: &str, work: &Value, key
     let info = if vault { None } else {
         let state = catalog.account_state(account)?;
         let b = &state["bootstrap"];
-        verified_key(key.copied(), b).ok_or(BAD_RECOVERY)?;
-        Some(parameters(b).ok_or(BAD_RECOVERY)?)
+        verified_key(key.copied(), b).ok_or_else(bad_recovery)?;
+        Some(parameters(b).ok_or_else(bad_recovery)?)
     };
     catalog.keep_withdrawn(account, id, &sealed, info.as_ref())?;
     Ok(true)
@@ -136,18 +138,18 @@ pub(crate) fn act(
 ) -> Result<Option<String>> {
     let account = cloud
         .selected_account()
-        .ok_or("Sign in to recover your changes.")?;
+        .ok_or_else(|| t!("Sign in to recover your changes."))?;
     if !shared_unlocked(cloud, &account, library) || !matches!(kind, "recover" | "purge") {
-        return Err("ACCESS_CHANGED: Unlock this account to recover changes.".into());
+        return Err(format!("ACCESS_CHANGED: {}", t!("Unlock this account to recover changes.")));
     }
     let sealed = library.lock().withdrawn(&account, id)?;
     let mut recovered = None;
     if kind == "recover" {
         let state = library.lock().account_state(&account)?;
-        let key = Zeroizing::new(held_key(cloud, &account, &state["bootstrap"]).ok_or("Unlock sync to recover your changes.")?);
+        let key = Zeroizing::new(held_key(cloud, &account, &state["bootstrap"]).ok_or_else(|| t!("Unlock sync to recover your changes."))?);
         let info = library.lock().withdrawn_unlock(&account, id)?;
         let key = match info.filter(|info| info["check"] != state["bootstrap"]["check"]) {
-            Some(info) => original_key(&account, &info, secret.ok_or(BAD_RECOVERY)?)?,
+            Some(info) => original_key(&account, &info, secret.ok_or_else(bad_recovery)?)?,
             None => key,
         };
         let data = open_work(&account, id, &sealed, &key)?;
@@ -177,7 +179,7 @@ pub(crate) fn act(
         }
         budget.name = format!("{} ({})", budget.name, t!("Recovered local changes"));
         if !shared_unlocked(cloud, &account, library) {
-            return Err("ACCESS_CHANGED: Unlock this account to recover changes.".into());
+            return Err(format!("ACCESS_CHANGED: {}", t!("Unlock this account to recover changes.")));
         }
         let mut catalog = library.lock();
         let copy = catalog.create_withdrawn_copy(&account, id)?;

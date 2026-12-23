@@ -425,6 +425,9 @@ fn fill_in(lang: Language, text: &str, args: &[(&str, &dyn Display)]) -> String 
             }
         }
         rest = &tail[end + 1..];
+        if out.ends_with('.') && rest.starts_with('.') && !rest.starts_with("..") {
+            rest = &rest[1..];
+        }
     }
     out.push_str(rest);
     out

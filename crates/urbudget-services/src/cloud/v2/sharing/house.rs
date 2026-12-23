@@ -56,7 +56,7 @@ async fn owned(transport: &Transport<'_>, library: &Library, b: &Value, key: &cr
         return Ok(record);
     }
     let (keys, account) = (Keys::open(key, b)?, string(b, "accountId")?);
-    let a = head.access.as_ref().filter(|a| a.role == "owner").ok_or("OWNER_REQUIRED: Only the owner can do that with a shared budget.")?;
+    let a = head.access.as_ref().filter(|a| a.role == "owner").ok_or_else(|| format!("OWNER_REQUIRED: {}", t!("Only the owner can do that with a shared budget.")))?;
     let owners = owners(&keys, &record, uid, &account, a)?;
     let me = owners.last().filter(|o| o.contact == keys.contact()).ok_or(BAD_KEY)?;
     let epoch = me.from - 1;
@@ -371,7 +371,7 @@ pub(in super::super) async fn command(cloud: &Cloud, db: &Database, library: &Li
                     record.offers.insert(grant.clone(), Offer { secret: secret.clone(), expires });
                 }
                 "offer" => {
-                    if !record.members.contains_key(&grant) { return Err("That person isn't in this budget.".into()); }
+                    if !record.members.contains_key(&grant) { return Err(t!("That person isn't in this budget.")); }
                     record.successor = Some(grant.clone());
                 }
                 // Either ends an offer to hand the budget over, on the server as here.
