@@ -33,7 +33,7 @@ it.each([
   read.mockResolvedValue(engineForecast({ balances: { checking: 1000000 }, ahead: ahead() }));
   const save = vi.fn();
   render(<Forecast budget={budget} accounts={new Set(["checking"])} inspect={vi.fn()} edit={save} />);
-  const input = await screen.findByLabelText<HTMLInputElement>("Everyday spending a month");
+  const input = await screen.findByLabelText<HTMLInputElement>("Monthly Everyday Spending");
   expect(input.value).toBe(display);
 
   fireEvent.focus(input);
@@ -57,7 +57,7 @@ it("keeps keyboard commits editable and cancels a later draft without changing t
   configureFormat(budget);
   read.mockResolvedValue(engineForecast({ balances: { checking: 1000000 }, ahead: ahead() }));
   render(<Forecast budget={budget} accounts={new Set(["checking"])} inspect={vi.fn()} />);
-  const input = await screen.findByLabelText<HTMLInputElement>("Everyday spending a month");
+  const input = await screen.findByLabelText<HTMLInputElement>("Monthly Everyday Spending");
 
   fireEvent.focus(input);
   fireEvent.change(input, { target: { value: `${input.value} + 10` } });
@@ -92,10 +92,10 @@ it("goes back to the suggestion, and saves income and payday to the budget", asy
   const kept = { ...budget };
   save.mock.calls[0][0](kept);
   expect(kept.forecastEveryday).toBeUndefined();
-  expect((screen.getByLabelText("Everyday spending a month") as HTMLInputElement).value).toBe("$633.33");
+  expect((screen.getByLabelText("Monthly Everyday Spending") as HTMLInputElement).value).toBe("$633.33");
   expect(screen.getByText(/From your monthly targets, spread evenly over each day/)).toBeTruthy();
 
-  const income = screen.getByLabelText<HTMLInputElement>("Income a month");
+  const income = screen.getByLabelText<HTMLInputElement>("Expected Monthly Income");
   expect(income.value).toBe("$4,000.00");
   fireEvent.focus(income);
   fireEvent.change(income, { target: { value: "4500" } });
@@ -125,8 +125,8 @@ it("says where everyday spending comes from, and what some accounts leave out", 
   expect(await screen.findByText("From your monthly targets and your last 2 months of spending ($400.00 a month). Each month you record counts for more, until three.")).toBeTruthy();
   expect(screen.getByText("What came in over your last 2 months, less what's already scheduled. It arrives on the 14th.")).toBeTruthy();
   expect(screen.getByText("What you type here, expected income and targets count only when the forecast shows all budget accounts.")).toBeTruthy();
-  expect((screen.getByLabelText("Everyday spending a month") as HTMLInputElement).disabled).toBe(true);
-  expect((screen.getByLabelText("Income a month") as HTMLInputElement).disabled).toBe(true);
+  expect((screen.getByLabelText("Monthly Everyday Spending") as HTMLInputElement).disabled).toBe(true);
+  expect((screen.getByLabelText("Expected Monthly Income") as HTMLInputElement).disabled).toBe(true);
   expect((screen.getByLabelText("Payday") as HTMLSelectElement).value).toBe("14");
 });
 
@@ -177,8 +177,8 @@ it("lists bills and income from the plan among the known transactions, with the 
   expect(row("Rent · target")).toContain("-$200.00");
   expect(row("Broker")).toContain("$670.00");
   const tile = (label: string) => screen.getByText(label, { selector: "dt" }).parentElement!.textContent;
-  expect(tile("Lowest point")).toContain("$634.00");
-  expect(tile("Known money out")).toContain("$630.00");
+  expect(tile("Lowest Balance")).toContain("$634.00");
+  expect(tile("Known Cash Out")).toContain("$630.00");
   expect(tile("In 6 months")).toContain("$634.00");
   // The note from today is the engine's end less its opening.
   expect(tile("In 6 months")).toContain("-$366.00 from today");
@@ -218,7 +218,7 @@ it("lists what is due now with its original due date and where it's counted", as
   configureFormat(budget);
   read.mockResolvedValue((dueNowFixture as unknown as { forecast: object }).forecast);
   render(<Forecast budget={budget} accounts={new Set(["cash", "savings"])} inspect={vi.fn()} />);
-  expect(await screen.findByRole("heading", { name: "Due now" })).toBeTruthy();
+  expect(await screen.findByRole("heading", { name: "Due Now" })).toBeTruthy();
   const item = (payee: string) => screen.getByText(payee, { selector: ".due-now-list strong" }).closest("li")!.textContent ?? "";
   expect(item("Phone Co")).toMatch(/3 due since/);
   expect(item("Phone Co")).toContain("-$150.00");

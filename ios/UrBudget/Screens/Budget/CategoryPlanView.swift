@@ -193,7 +193,7 @@ struct CategoryPlanView: View {
                 }
             }
         } header: {
-            Text("Month by month")
+            Text("By Month")
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
                 if TargetChanges.ordinary(category) { Text("Tap a later month to change its target or snooze it. You can snooze this month too.") }

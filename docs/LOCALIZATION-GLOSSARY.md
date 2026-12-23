@@ -118,7 +118,7 @@ This companion to [LOCALIZATION.md](LOCALIZATION.md) defines the style rules and
 | report / reports | informe / informes | Bericht / Berichte | rapport / rapports | relatório / relatórios | レポート |
 | cash age | edad del dinero | Alter des Geldes | âge de l'argent | idade do dinheiro | 資金の滞留日数 |
 | budget surplus | superávit del presupuesto | Budgetüberschuss | excédent budgétaire | superávit do orçamento | 予算余剰 |
-| money in / money out | dinero entrante / dinero saliente | Einnahmen / Ausgaben | entrées d'argent / sorties d'argent | dinheiro recebido / dinheiro gasto | 入金額 / 出金額 |
+| money in / money out | dinero entrante / dinero saliente | Eingänge / Ausgänge | entrées d'argent / sorties d'argent | entrada de dinheiro / saída de dinheiro | 入金額 / 出金額 |
 | sync | sincronización | Synchronisierung | synchronisation | sincronização | 同期 |
 | sync passphrase | frase de acceso de sincronización | Sync-Passphrase | phrase secrète de synchronisation | frase secreta de sincronização | 同期パスフレーズ |
 | end-to-end encrypted | cifrado de extremo a extremo | Ende-zu-Ende-verschlüsselt | chiffré de bout en bout | criptografado de ponta a ponta | エンドツーエンド暗号化 |
@@ -263,7 +263,7 @@ This companion to [LOCALIZATION.md](LOCALIZATION.md) defines the style rules and
 | report / reports | 보고서 / 보고서 | report / report | rapor / raporlar | raport / raporty | отчёт / отчёты | 報表 / 報表 |
 | cash age | 자금 체류 기간 | età del denaro | paranın yaşı | wiek gotówki | возраст денег | 資金留存天數 |
 | budget surplus | 예산 흑자 | avanzo di budget | bütçe fazlası | nadwyżka budżetowa | профицит бюджета | 預算盈餘 |
-| money in / money out | 유입 금액 / 유출 금액 | entrate / uscite | gelen para / giden para | wpływy / wydatki | поступления / списания | 資金流入 / 資金流出 |
+| money in / money out | 유입 금액 / 유출 금액 | entrate / uscite | gelen para / giden para | wpływy / wypływy | поступления / списания | 資金流入 / 資金流出 |
 | sync | 동기화 | sincronizzazione | eşitleme | synchronizacja | синхронизация | 同步 |
 | sync passphrase | 동기화 암호 문구 | frase segreta di sincronizzazione | eşitleme parolası | hasło synchronizacji | парольная фраза синхронизации | 同步密碼短語 |
 | end-to-end encrypted | 종단 간 암호화 | crittografia end-to-end | uçtan uca şifreli | szyfrowane end-to-end | сквозное шифрование | 端對端加密 |
@@ -393,7 +393,7 @@ This companion to [LOCALIZATION.md](LOCALIZATION.md) defines the style rules and
 | underfunded / overfunded | 资金不足 / 资金超额 | |
 | cover overspending / move money | 补足超支 / 转移资金 | |
 | quick assign | 快速分配 | |
-| target / needed / snooze | 目标 / 尚需 / 暂缓 | |
+| target / needed / snooze | 目标 / 尚需 / 暂停提醒 | |
 | set aside / carried over / refill up to | 预留 / 结转 / 补足至 | |
 | funded / fully spent | 资金充足 / 已全额支出 | |
 | account / checking / savings | 账户 / 活期账户 / 储蓄账户 | |
@@ -419,3 +419,52 @@ This companion to [LOCALIZATION.md](LOCALIZATION.md) defines the style rules and
 | Imports to review / Saved views to repair | 待审核的导入 / 待修复的已保存视图 | |
 | needs attention | 需要留意 | |
 | change from a later month / changes ahead | 从之后月份起变更 / 后续变更 | |
+
+---
+
+## Reporting & Financial Metric Standards (US English, Title Case)
+
+- **US English**: Always use American spelling (`Unrealized`, `Realized`, `Color`, `Canceled`, `Labeled`, `Categorized`, `Installment`).
+- **Title Case**: Use Title Case for report names, sub-view tabs, section headings, KPI tile labels, table column headers, and matching Search report titles (`Income vs. Spending`, `Cash Flow`, `Net Worth`, `Balance Sheet`, `Projected Balances`, `Cash Age`, `Surplus Rate`, `Monthly Average`, `Total Assets`, `Total Debts`, `Unrealized Gain`, `Highest-Spending Weekday`). Keep sentences, subtitles, chart notes, and dialog messages in sentence case.
+- **Disambiguated pairs** (never collapse into one word in any language):
+  - **Income / Spending** (budget income & categorized spending) ≠ **Cash In / Cash Out / Net Cash Flow** (gross budget-boundary account movements).
+  - **Surplus Rate** (`Budget Surplus` / `Income`, never bare `"Savings rate"`) & **Surplus Months** ≠ **Cash-Positive Months** (Cash Flow).
+  - **By Asset Class** (broad class: Stocks, Funds, Bonds, Cash) ≠ **By Security Type** (instrument type: ETF, Stock, REIT, Bond, Option).
+  - **Total Return** (Modified Dietz period return) ≠ **Return on Cost** (unrealized gain / cost) ≠ **Income Yield** (period dividends + interest / average value, non-annualized).
+  - **Account Fees** (`ibkr_fees`, brokerage account fees) ≠ **Trade Commissions** (`ibkr_commissions`) ≠ **Fees** (`loan_fee_fees`, loan fees).
+  - **Weight** (`holdings_weight`, portfolio allocation weight) ≠ **Share** (`reports_share`, spending/income share) ≠ **Share** (sharing action).
+  - **Assets / Debts** (`Total Assets`, `Total Debts`, `Debts`) unified across Net Worth, Balance Sheet, Overview, and CSV (avoid mixing `Liabilities` and `Debts`).
+  - **Highest-Spending Day** / **Highest-Spending Weekday** + **Weekday** column (amount-based, never frequency/"busiest" or calendar date).
+  - **Cash Age** is UrBudget's metric name (keep `"Age of Money"` only when explicitly quoting YNAB's term).
+
+### Standardized Reporting Metrics — Tier 1 (`es`, `de`, `fr`, `pt-BR`, `ja`)
+
+| English | Spanish (`es`) | German (`de`) | French (`fr`) | Portuguese BR (`pt-BR`) | Japanese (`ja`) |
+| --- | --- | --- | --- | --- | --- |
+| Surplus Rate | Tasa de superávit | Überschussquote | Taux d’excédent | Taxa de superávit | 余剰率 |
+| Cash Flow | Flujo de efectivo | Cashflow | Flux de trésorerie | Fluxo de caixa | キャッシュフロー |
+| Cash In / Cash Out | Entradas de efectivo / Salidas de efectivo | Geldzufluss / Geldabfluss | Entrées de trésorerie / Sorties de trésorerie | Entradas de caixa / Saídas de caixa | 現金流入 / 現金流出 |
+| Cash-Positive Months | Meses con flujo positivo | Monate mit positivem Cashflow | Mois à trésorerie positive | Meses com caixa positivo | 純キャッシュフロー黒字月 |
+| By Asset Class | Por clase de activo | Nach Anlageklasse | Par classe d’actifs | Por classe de ativo | 資産クラス別 |
+| By Security Type | Por tipo de valor | Nach Wertpapiertyp | Par type de titre | Por tipo de título | 証券種別 |
+| Total Return | Rendimiento total | Gesamtrendite | Rendement total | Retorno total | トータルリターン |
+| Income Yield | Rentabilidad por ingresos | Ertragsrendite | Rendement des revenus | Rendimento de proventos | インカム利回り |
+| Weight | Peso | Gewichtung | Poids | Peso | 構成比 |
+| Account Fees / Trade Commissions | Cargos de cuenta / Comisiones por operaciones | Kontogebühren / Handelsprovisionen | Frais de compte / Commissions sur les ordres | Taxas da conta / Corretagem em operações | 口座手数料 / 売買手数料 |
+| Net Contributions | Aportes netos | Nettoeinzahlungen | Apports nets | Aportes líquidos | 純入金額 |
+
+### Standardized Reporting Metrics — Tier 2 & Others (`ko`, `it`, `tr`, `pl`, `ru`, `ar`, `zh-Hans`, `zh-Hant`)
+
+| English | Korean (`ko`) | Italian (`it`) | Turkish (`tr`) | Polish (`pl`) | Russian (`ru`) | Arabic (`ar`) | Simplified Chinese (`zh-Hans`) | Traditional Chinese (`zh-Hant`) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Surplus Rate | 흑자율 | Tasso di avanzo | Fazla oranı | Stopa nadwyżki | Норма профицита | نسبة الفائض | 盈余率 | 盈餘率 |
+| Cash Flow | 현금 흐름 | Flusso di cassa | Nakit akışı | Przepływy gotówki | Денежный поток | التدفق النقدي | 现金流 | 現金流 |
+| Cash In / Cash Out | 현금 유입 / 현금 유출 | Entrate di cassa / Uscite di cassa | Nakit girişi / Nakit çıkışı | Wpływy gotówki / Wypływy gotówki | Приток средств / Отток средств | النقد الوارد / النقد الصادر | 现金流入 / 现金流出 | 現金流入 / 現金流出 |
+| Cash-Positive Months | 현금 흐름 흑자 월 | Mesi con flusso positivo | Pozitif nakit akışlı aylar | Miesiące z dodatnim przepływem | Месяцев с положительным потоком | أشهر التدفق النقدي الموجب | 正现金流月份 | 正現金流月份 |
+| By Asset Class | 자산군별 | Per classe di attivo | Varlık sınıfına göre | Według klasy aktywów | По классу активов | حسب فئة الأصل | 按资产类别 | 依資產類別 |
+| By Security Type | 증권 유형별 | Per tipo di titolo | Menkul kıymet türüne göre | Według typu instrumentu | По типу инструмента | حسب نوع الورقة المالية | 按证券类型 | 依證券類型 |
+| Total Return | 총 수익률 | Rendimento totale | Toplam getiri | Całkowita stopa zwrotu | Общая доходность | إجمالي العائد | 总收益率 | 總報酬率 |
+| Income Yield | 배당·이자 수익률 | Rendimento da proventi | Gelir verimi | Stopa dochodu | Доходность от выплат | عائد الدخل | 股息与利息收益率 | 收益殖利率 |
+| Weight | 비중 | Peso | Ağırlık | Waga | Вес | الوزن | 权重 | 權重 |
+| Account Fees / Trade Commissions | 계좌 수수료 / 거래 수수료 | Spese del conto / Commissioni sulle operazioni | Hesap ücretleri / İşlem komisyonları | Opłaty za konto / Prowizje od transakcji | Сборы по счёту / Комиссии по сделкам | رسوم الحساب / عمولات الصفقات | 账户费用 / 交易佣金 | 帳戶費用 / 交易手續費 |
+| Net Contributions | 순 납입금 | Versamenti netti | Net katkılar | Wpłaty netto | Чистые пополнения | صافي المساهمات | 净投入 | 淨投入 |

@@ -84,7 +84,7 @@ export function Overview<K extends string>({
         return data && last
           ? {
               figure: fmt(last.spending),
-              note: `${t("This month")} · ${t("Monthly average")} ${fmt(data.spendingPerMonth)}`,
+              note: `${t("This month")} · ${t("Monthly Average")} ${fmt(data.spendingPerMonth)}`,
               points: months.map(m => ({ key: m.month, text: fmt(m.spending) })),
               chart: <Spark selected={index} kind="columns" series={[{ color: SERIES(0), values: months.map((m) => m.spending) }]} />,
             }
@@ -127,7 +127,7 @@ export function Overview<K extends string>({
         return {
           figure: fmt(assets),
           // The figure is what is owned, which the note says, with what is owed beside it.
-          note: `${t("Total assets")} · ${t("Total liabilities")} ${fmt(debt)}`,
+          note: `${t("Total Assets")} · ${t("Total Debts")} ${fmt(debt)}`,
           // One bar, split into what is owned and what is owed.
           chart: (
             <div className="split-bar" aria-hidden>
@@ -152,7 +152,7 @@ export function Overview<K extends string>({
         return {
           figure: fmt(lowest.balance),
           tone: lowest.balance < 0 ? "negative" : undefined,
-          note: `${t("Lowest balance ahead")} · ${lowest.date === start ? t("today") : formatDate(lowest.date)}`,
+          note: `${t("Lowest Projected Balance")} · ${lowest.date === start ? t("today") : formatDate(lowest.date)}`,
           points: ahead.days.map((day, i) => ({ key: day, text: fmt(line[i]) })),
           chart: lines(line, active ? ahead.days.indexOf(active) : -1),
         };

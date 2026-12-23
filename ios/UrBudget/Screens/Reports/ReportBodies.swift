@@ -289,8 +289,8 @@ private struct ReportCategoryBody: View {
     }
 
     private var title: String {
-        if model.category != nil { return String(localized: "Spending by subcategory") }
-        return model.group.map(ReportMath.groupLabel) ?? (model.flat ? String(localized: "Spending by category") : String(localized: "Spending by group"))
+        if model.category != nil { return String(localized: "Spending by Subcategory") }
+        return model.group.map(ReportMath.groupLabel) ?? (model.flat ? String(localized: "Spending by Category") : String(localized: "Spending by Group"))
     }
 
     /// What the picked slice opens.
@@ -330,7 +330,7 @@ private struct ReportSubcategoryMonthsSection: View {
                 ReportFigureList(rows: rows, link: { $0.drill.map(actions.drill) })
             }
         } header: {
-            ReportSectionHeader(title: String(localized: "Spending by month"))
+            ReportSectionHeader(title: String(localized: "Spending by Month"))
         }
     }
 }
@@ -409,7 +409,7 @@ private struct ReportPayeeBody: View {
                 }
             }
         } header: {
-            ReportSectionHeader(title: String(localized: "All payees"))
+            ReportSectionHeader(title: String(localized: "All Payees"))
         }
     }
 
@@ -469,7 +469,7 @@ private struct ReportOverTimeBody: View {
         ReportTilesSection(tiles: model.tiles)
         Section {
             Picker("Show", selection: $byGroup) {
-                Text("By group").tag(true)
+                Text("By Group").tag(true)
                 Text("Total").tag(false)
             }
             .pickerStyle(.segmented)
@@ -483,7 +483,7 @@ private struct ReportOverTimeBody: View {
                 .padding(.vertical, 6)
             }
         } header: {
-            ReportSectionHeader(title: String(localized: "Spending by month"))
+            ReportSectionHeader(title: String(localized: "Spending by Month"))
         }
         // Each month as a bar in the chart's colours. A tap picks it on the chart and writes its groups out.
         if !model.chart.empty {
@@ -497,7 +497,7 @@ private struct ReportOverTimeBody: View {
                 }
                 ForEach(model.rows.filter { ReportMath.staysInView($0.style) }) { ReportFigureRowView(row: $0, split: model.splits[$0.key], open: true) }
             } header: {
-                ReportSectionHeader(title: String(localized: "Month by month"))
+                ReportSectionHeader(title: String(localized: "By Month"))
             }
         }
         // The pinned month's categories, largest first, each opening its transactions that month (as
@@ -506,7 +506,7 @@ private struct ReportOverTimeBody: View {
             Section {
                 ReportFigureList(rows: picked, link: { $0.drill.map(actions.drill) })
             } header: {
-                ReportSectionHeader(title: String(localized: "Spending by category"),
+                ReportSectionHeader(title: String(localized: "Spending by Category"),
                                     aside: model.chart.keys.firstIndex(of: pin).flatMap { model.chart.titles.indices.contains($0) ? model.chart.titles[$0] : nil } ?? ReportMath.monthName(pin))
             }
         }
@@ -584,18 +584,18 @@ private struct ReportCalendarBody: View {
                 ContentUnavailableView("Not started yet", systemImage: "calendar", description: Text("These months haven't started yet."))
             }
         } header: {
-            ReportSectionHeader(title: String(localized: "Spending by day"))
+            ReportSectionHeader(title: String(localized: "Spending by Day"))
         }
         Section {
             ReportColumnChart(model: model.weekdays, height: 200).padding(.vertical, 6)
         } header: {
-            ReportSectionHeader(title: String(localized: "By day of the week"), aside: String(localized: "Average spent"))
+            ReportSectionHeader(title: String(localized: "By Day of the Week"), aside: String(localized: "Average spent"))
         }
         Section {
             if model.biggest.isEmpty { Text("No spending in these months.").foregroundStyle(Color.secondary) }
             ReportFigureList(rows: model.biggest, link: { $0.drill.map(actions.drill) })
         } header: {
-            ReportSectionHeader(title: String(localized: "Biggest days"))
+            ReportSectionHeader(title: String(localized: "Highest-Spending Days"))
         }
     }
 }
@@ -693,26 +693,26 @@ private struct ReportIncomeExpenseBody: View {
             }
             .padding(.vertical, 6)
         } header: {
-            ReportSectionHeader(title: String(localized: "Income and spending by month"))
+            ReportSectionHeader(title: String(localized: "Income and Spending by Month"))
         } footer: {
             Text(model.help).hiddenWhileUnseen()
         }
         Section {
             ReportLinesChart(model: model.rate, height: 200, pin: $pin).padding(.vertical, 6)
         } header: {
-            ReportSectionHeader(title: String(localized: "Budget surplus rate"), aside: String(localized: "Surplus as a share of income"))
+            ReportSectionHeader(title: String(localized: "Surplus Rate"), aside: String(localized: "Surplus as a share of income"))
         }
         Section {
             ReportLinesChart(model: model.cumulative, height: 200, pin: $pin).padding(.vertical, 6)
         } header: {
-            ReportSectionHeader(title: String(localized: "Cumulative budget surplus"), aside: String(localized: "Surplus added up"))
+            ReportSectionHeader(title: String(localized: "Cumulative Surplus"), aside: String(localized: "Surplus added up"))
         }
-        ReportTableSections(key: "table", rows: model.table, children: model.children, header: String(localized: "Income and spending"),
+        ReportTableSections(key: "table", rows: model.table, children: model.children, header: String(localized: "Income and Spending"),
                             aside: String(localized: "Open a group to see its categories"), folds: true)
         Section {
             ReportFigureList(rows: model.months)
         } header: {
-            ReportSectionHeader(title: String(localized: "By month"), aside: String(localized: "Budget surplus each month"))
+            ReportSectionHeader(title: String(localized: "By Month"), aside: String(localized: "Budget surplus each month"))
         }
     }
 }
@@ -731,7 +731,7 @@ private struct ReportIncomeBody: View {
             } else {
                 // One source is the whole ring: the list says it all.
                 if model.slices.filter({ $0.value > 0 }).count > 1 {
-                    ReportDonut(slices: model.slices, centerValue: model.centerValue, centerLabel: String(localized: "Positive sources"),
+                    ReportDonut(slices: model.slices, centerValue: model.centerValue, centerLabel: String(localized: "Income Received"),
                                 picked: picked, onPick: { picked = $0 })
                         .padding(.vertical, 8)
                         .onChange(of: model.slices) { picked = nil }
@@ -739,7 +739,7 @@ private struct ReportIncomeBody: View {
                 ReportFold(rows: model.bars) { row in ReportBarRowView(row: row, picked: picked.map { $0 == row.key }) }
             }
         } header: {
-            ReportSectionHeader(title: String(localized: "Where your income comes from"))
+            ReportSectionHeader(title: String(localized: "Income by Source"))
         } footer: {
             if let help = model.chartHelp { Text(help).hiddenWhileUnseen() }
         }
@@ -750,7 +750,7 @@ private struct ReportIncomeBody: View {
                 }
                 .padding(.vertical, 6)
             } header: {
-                ReportSectionHeader(title: String(localized: "Income by month"))
+                ReportSectionHeader(title: String(localized: "Income by Month"))
             }
         }
         Section {
@@ -778,19 +778,19 @@ private struct ReportCashFlowBody: View {
             }
             .padding(.vertical, 6)
         } header: {
-            ReportSectionHeader(title: String(localized: "Money in and out by month"))
+            ReportSectionHeader(title: String(localized: "Cash Flow by Month"))
         } footer: {
             Text(model.help).hiddenWhileUnseen()
         }
         Section {
             ReportLinesChart(model: model.running, height: 200, pin: $pin).padding(.vertical, 6)
         } header: {
-            ReportSectionHeader(title: String(localized: "Running total"), aside: String(localized: "Net flow added up"))
+            ReportSectionHeader(title: String(localized: "Cumulative Net Flow"), aside: String(localized: "Net cash flow added up"))
         }
         Section {
             ReportFigureList(rows: model.months)
         } header: {
-            ReportSectionHeader(title: String(localized: "By month"), aside: String(localized: "Net flow each month"))
+            ReportSectionHeader(title: String(localized: "By Month"), aside: String(localized: "Net cash flow each month"))
         }
     }
 }
@@ -812,7 +812,7 @@ private struct ReportNetWorthBody: View {
             }
             .padding(.vertical, 6)
         } header: {
-            ReportSectionHeader(title: String(localized: "Assets, debts and net worth"))
+            ReportSectionHeader(title: String(localized: "Assets, Debts, and Net Worth"))
         }
         Section {
             VStack(alignment: .leading, spacing: 10) {
@@ -820,7 +820,7 @@ private struct ReportNetWorthBody: View {
             }
             .padding(.vertical, 6)
         } header: {
-            ReportSectionHeader(title: String(localized: "Change each month"))
+            ReportSectionHeader(title: String(localized: "Monthly Change"))
         }
         Section {
             if let pinned, let rows = model.monthRows(pinned) {
@@ -829,7 +829,7 @@ private struct ReportNetWorthBody: View {
             } else { ReportFigureList(rows: model.accounts) }
             if let scope = model.performance {
                 // Its own key, as Android's inspect_from_net_worth and "From Balance sheet" below: "From %@" is a date filter.
-                let origin = String(localized: "From Net worth", comment: "Over the Performance page opened from the Net worth report: where it came from, before its months.")
+                let origin = String(localized: "From Net Worth", comment: "Over the Performance page opened from the Net worth report: where it came from, before its months.")
                 NavigationLink(value: ReportNav.performance(ReportPerformanceLink(scope: scope, pin: pinned, origin: origin))) {
                     Text("View performance")
                 }
@@ -838,7 +838,7 @@ private struct ReportNetWorthBody: View {
                 NavigationLink(value: actions.statement(pinned)) { Text("View balance sheet") }
             }
         } header: {
-            ReportSectionHeader(title: String(localized: "By account"), aside: pinTitle(pinned, keys: model.chart.keys, titles: model.chart.titles) ?? model.dates)
+            ReportSectionHeader(title: String(localized: "By Account"), aside: pinTitle(pinned, keys: model.chart.keys, titles: model.chart.titles) ?? model.dates)
         }
     }
 }
@@ -893,7 +893,7 @@ struct MonthlyStatement: View {
         }
         .groupedList()
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: statement == nil)
-        .navigationTitle("Balance sheet")
+        .navigationTitle("Balance Sheet")
         .inlineTitle()
         .whenSlow(waiting, $slow)
         .task(id: ReportPageLoad(version: store.version, attempt: attempt)) { await load() }
@@ -1117,7 +1117,7 @@ struct SecurityPage: View {
                     ForEach(positions) { row in
                         NavigationLink(value: ReportNav.holdings(row.key)) { ReportFigureRowView(row: row) }
                     }
-                } header: { ReportSectionHeader(title: String(localized: "By account")) }
+                } header: { ReportSectionHeader(title: String(localized: "By Account")) }
             }
             if !payments.isEmpty {
                 Section {
@@ -1145,8 +1145,8 @@ private struct ReportBalanceSheetBody: View {
             Section {
                 if index == 0 {
                     Picker("Show", selection: $byAccount) {
-                        Text("Asset class").tag(false)
-                        Text("By account").tag(true)
+                        Text("By Asset Class").tag(false)
+                        Text("By Account").tag(true)
                     }
                     .pickerStyle(.segmented)
                     .listRowSeparator(.hidden)
@@ -1193,7 +1193,7 @@ private struct ReportBalanceSheetBody: View {
         if let change = model.investmentChange {
             ReportFigureCardSection(card: change) {
                 if let scope = model.performance {
-                    NavigationLink(value: ReportNav.performance(ReportPerformanceLink(scope: scope, pin: nil, origin: String(localized: "From Balance sheet")))) {
+                    NavigationLink(value: ReportNav.performance(ReportPerformanceLink(scope: scope, pin: nil, origin: String(localized: "From Balance Sheet")))) {
                         Text("View performance")
                     }
                 }
@@ -1346,7 +1346,7 @@ private struct ReportAgeBody: View {
                 }
             }
         } header: {
-            ReportSectionHeader(title: String(localized: "By month"))
+            ReportSectionHeader(title: String(localized: "By Month"))
         }
     }
 }
@@ -1408,7 +1408,7 @@ private struct ReportPerformanceBody: View {
                 .transition(.opacity)
             }
             PointStepper(keys: model.value.keys, titles: model.value.titles, pin: $pin)
-            DisclosureGroup("Gain each month") {
+            DisclosureGroup("Monthly Gain") {
                 ReportColumnChart(model: model.gain, height: 200, pin: $pin)
                 if let note = model.gainNote { Text(note).font(.footnote) }
             }
@@ -1431,7 +1431,7 @@ private struct ReportPerformanceBody: View {
                 }
             }
         } header: {
-            ReportSectionHeader(title: String(localized: "By account"), aside: pinTitle(pinned, keys: model.value.keys, titles: model.value.titles) ?? model.dates)
+            ReportSectionHeader(title: String(localized: "By Account"), aside: pinTitle(pinned, keys: model.value.keys, titles: model.value.titles) ?? model.dates)
         } footer: {
             ReportNotes(notes: model.notes).hiddenWhileUnseen()
         }
@@ -1453,7 +1453,7 @@ private struct ReportAllocationBody: View {
         // Another way of splitting, or new figures, starts with nothing picked: a pick counts on
         // the slices it was made among.
         let picked = pick?.slice(on: ring.slices)
-        let title = by == "type" ? String(localized: "Type") : by == "account" ? String(localized: "By account") : by == "currency" ? String(localized: "By currency") : String(localized: "By kind")
+        let title = by == "type" ? String(localized: "By Security Type") : by == "account" ? String(localized: "By Account") : by == "currency" ? String(localized: "By Currency") : String(localized: "By Asset Class")
         // A row in the "Other" slice is picked with it.
         let others = Set(ring.rows.filter { $0.color == ReportColors.other }.map(\.key))
         let chosen = picked == "__other" ? others : Set([picked].compactMap { $0 })
@@ -1467,14 +1467,14 @@ private struct ReportAllocationBody: View {
         ReportTilesSection(tiles: model.tiles)
         Section {
             Picker("Show", selection: $by) {
-                Text("By kind").tag("kind")
-                if model.byType != nil { Text("Type").tag("type") }
-                Text("By account").tag("account")
-                Text("By currency").tag("currency")
+                Text("By Asset Class").tag("kind")
+                if model.byType != nil { Text("By Security Type").tag("type") }
+                Text("By Account").tag("account")
+                Text("By Currency").tag("currency")
             }
             .pickerStyle(.menu).onChange(of: by) { pick = nil }
             if ring.slices.count > 1 {
-                ReportDonut(slices: ring.slices, centerValue: model.total, centerLabel: String(localized: "Net at statement dates"), picked: picked,
+                ReportDonut(slices: ring.slices, centerValue: model.total, centerLabel: String(localized: "Statement Value"), picked: picked,
                             onPick: { key in choose(key.map { ReportRingPick(key: $0, among: ring.slices) }) }, clearOnTapAway: false, fixedCenter: true)
                     .padding(.vertical, 8)
             }
@@ -1513,7 +1513,7 @@ private struct ReportAllocationBody: View {
                     } else { ReportFigureRowView(row: row) }
                 }
             } header: {
-                ReportSectionHeader(title: String(localized: "Largest holdings"))
+                ReportSectionHeader(title: String(localized: "Top Holdings"))
             } footer: {
                 // What to know about these figures, as the other reports say it: under the last card.
                 if model.reconciliation.isEmpty { ReportNotes(notes: model.notes).hiddenWhileUnseen() }
@@ -1525,7 +1525,7 @@ private struct ReportAllocationBody: View {
                     ForEach(Array(model.reconciliation.dropFirst().enumerated()), id: \.offset) { _, line in
                         Text(amounts: line).font(.footnote).monospacedDigit()
                     }
-                    LabeledContent { Text(amounts: model.total) } label: { Text("Net at statement dates") }
+                    LabeledContent { Text(amounts: model.total) } label: { Text("Statement Value") }
                 } label: { Text(amounts: summary).monospacedDigit() }
             } footer: {
                 ReportNotes(notes: model.notes).hiddenWhileUnseen()
@@ -1573,13 +1573,13 @@ private struct ReportInvestmentIncomeBody: View {
                     }
                     .padding(.vertical, 6)
                 } header: {
-                    ReportSectionHeader(title: String(localized: "By month"))
+                    ReportSectionHeader(title: String(localized: "By Month"))
                 }
             }
             Section {
                 ReportFigureList(rows: pinned.flatMap { model.monthRows[$0] } ?? model.lines)
             } header: {
-                ReportSectionHeader(title: String(localized: "Income and costs"), aside: model.chart.flatMap { pinTitle(pinned, keys: $0.keys, titles: $0.titles) })
+                ReportSectionHeader(title: String(localized: "Income & Fees"), aside: model.chart.flatMap { pinTitle(pinned, keys: $0.keys, titles: $0.titles) })
             } footer: {
                 if let note = model.note { Text(note).hiddenWhileUnseen() }
             }
@@ -1587,7 +1587,7 @@ private struct ReportInvestmentIncomeBody: View {
                 Section {
                     ReportFigureList(rows: model.accounts)
                 } header: {
-                    ReportSectionHeader(title: String(localized: "By account"))
+                    ReportSectionHeader(title: String(localized: "By Account"))
                 }
             }
             if !model.holdings.isEmpty {
@@ -1605,13 +1605,13 @@ private struct ReportInvestmentIncomeBody: View {
                         }
                     }
                 } header: {
-                    ReportSectionHeader(title: String(localized: "By holding"), aside: String(localized: "Dividends"))
+                    ReportSectionHeader(title: String(localized: "By Holding"), aside: String(localized: "Dividends"))
                 }
             }
             Section {
                 ReportFigureList(rows: model.months)
             } header: {
-                ReportSectionHeader(title: String(localized: "Month by month"))
+                ReportSectionHeader(title: String(localized: "By Month"))
             }
         } else {
             Section {
@@ -1673,7 +1673,7 @@ struct ReportForecastBody: View {
                     Button(action: editEveryday) {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("Everyday spending a month").font(.footnote).foregroundStyle(Color.secondary)
+                                Text("Monthly Everyday Spending").font(.footnote).foregroundStyle(Color.secondary)
                                 Text(amounts: model.everydayText).font(.headline).monospacedDigit().foregroundStyle(Color.primary)
                             }
                             Spacer()
@@ -1688,7 +1688,7 @@ struct ReportForecastBody: View {
                     Button(action: editIncome) {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("Income a month").font(.footnote).foregroundStyle(Color.secondary)
+                                Text("Expected Monthly Income").font(.footnote).foregroundStyle(Color.secondary)
                                 Text(amounts: model.incomeText).font(.headline).monospacedDigit().foregroundStyle(Color.primary)
                             }
                             Spacer()
@@ -1715,7 +1715,7 @@ struct ReportForecastBody: View {
                     .overlay { if slow { ProgressRow() } }
             }
         } header: {
-            ReportSectionHeader(title: String(localized: "Balance ahead"))
+            ReportSectionHeader(title: String(localized: "Projected Balance"))
         } footer: {
             if let model {
                 Text([model.incomeHelp, model.wholeBudget ? "" : String(localized: "What you type here, expected income and targets count only when the forecast shows all budget accounts.")]
@@ -1739,7 +1739,7 @@ struct ReportForecastBody: View {
                     .accessibilityElement(children: .combine)
                 }
             } header: {
-                ReportSectionHeader(title: String(localized: "Due now"), aside: String(localized: "Not entered yet"))
+                ReportSectionHeader(title: String(localized: "Due Now"), aside: String(localized: "Not entered yet"))
             } footer: {
                 if model.incomplete { Text("A planned loan couldn't be projected, so its payments are missing here.") }
             }
@@ -1768,7 +1768,7 @@ struct ReportForecastBody: View {
                     }
                 }
             } header: {
-                ReportSectionHeader(title: String(localized: "Coming up"), aside: pinTitle(pinned, keys: model.chart.keys, titles: model.chart.titles) ?? model.count)
+                ReportSectionHeader(title: String(localized: "Coming Up"), aside: pinTitle(pinned, keys: model.chart.keys, titles: model.chart.titles) ?? model.count)
             } footer: {
                 Text(amounts: model.footnote).hiddenWhileUnseen()
             }

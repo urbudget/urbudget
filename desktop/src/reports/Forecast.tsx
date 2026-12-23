@@ -365,7 +365,7 @@ export function Forecast({
   if (!view || !data)
     return (
       <div className="report-body" ref={room.ref} style={room.style}>
-        <Panel title={t("Balance ahead")} aside={rangeControl}>
+        <Panel title={t("Projected Balance")} aside={rangeControl}>
           {error ? <p className="form-error" role="alert">{error} <button className="link-button" onClick={retry}>{t("Retry forecast")}</button></p>
             : <Placeholder height={280} />}
         </Panel>
@@ -430,7 +430,7 @@ export function Forecast({
             note: tn(view.accountCount, "in {count} budget account", "in {count} budget accounts"),
           },
           {
-            label: t("Lowest point"),
+            label: t("Lowest Balance"),
             value: <button className="link-button" onClick={() => point.onSelect(lowest.date)}>{fmt(lowest.balance)}</button>,
             tone: lowest.balance < 0 ? "negative" : undefined,
             note: lowest.date === start ? t("today") : formatDate(lowest.date),
@@ -441,22 +441,22 @@ export function Forecast({
             tone: end < 0 ? "negative" : undefined,
             note: t("{amount} from today", { amount: signed(end - view.opening) }),
           },
-          { label: t("Known money in"), value: fmt(view.knownIn), note: t("scheduled or entered") },
-          { label: t("Known money out"), value: fmt(view.knownOut), note: t("scheduled or entered") },
+          { label: t("Known Cash In"), value: fmt(view.knownIn), note: t("scheduled or entered") },
+          { label: t("Known Cash Out"), value: fmt(view.knownOut), note: t("scheduled or entered") },
         ]}
       />
       </Held>
       <Panel
-        title={t("Balance ahead")}
+        title={t("Projected Balance")}
         aside={rangeControl}
       >
         <Held when={held}>
-        <PointControls point={point} daily>{point.index >= 0 && <>{t("Forecast")} {money(forecast[point.index])} · {t("Known transactions only")} {money(view.known[point.index])}</>}</PointControls>
+        <PointControls point={point} daily>{point.index >= 0 && <>{t("Forecast")} {money(forecast[point.index])} · {t("Known Transactions Only")} {money(view.known[point.index])}</>}</PointControls>
         <LinesChart selection={point}
           keys={view.days}
           series={[
             { key: "forecast", label: t("Forecast"), color: SERIES(0), values: forecast },
-            ...(showKnown ? [{ key: "known", label: t("Known transactions only"), color: SERIES(1), values: view.known, dashed: true }] : []),
+            ...(showKnown ? [{ key: "known", label: t("Known Transactions Only"), color: SERIES(1), values: view.known, dashed: true }] : []),
           ]}
           label={tn(
             Number(ahead),
@@ -478,14 +478,14 @@ export function Forecast({
         <Legend
           items={[
             { label: t("Forecast"), color: SERIES(0), line: true },
-            { key: "known", label: t("Known transactions only"), color: SERIES(1), line: true, dashed: true,
+            { key: "known", label: t("Known Transactions Only"), color: SERIES(1), line: true, dashed: true,
               visible: showKnown, toggle: () => setShowKnown(v => !v) },
           ]}
         />
         <div className="forecast-assumption">
           <div>
             <div className="forecast-assumed">
-              <AssumedAmount label={t("Everyday spending a month")} amount={monthly} disabled={!assumed.wholeBudget} onSave={saveEveryday} />
+              <AssumedAmount label={t("Monthly Everyday Spending")} amount={monthly} disabled={!assumed.wholeBudget} onSave={saveEveryday} />
               {typed && monthly !== assumed.suggested && (
                 <button className="link-button" onClick={() => saveEveryday(null)}>
                   {t("Use the suggested {amount}", { amount: money(assumed.suggested) })}
@@ -496,7 +496,7 @@ export function Forecast({
           </div>
           <div>
             <div className="forecast-assumed">
-              <AssumedAmount label={t("Income a month")} amount={incomeShown} disabled={!assumed.wholeBudget} onSave={saveIncome} />
+              <AssumedAmount label={t("Expected Monthly Income")} amount={incomeShown} disabled={!assumed.wholeBudget} onSave={saveIncome} />
               <label className="field inline">
                 <span>{t("Payday")}</span>
                 <select aria-label={t("Payday")} value={assumed.payday ?? 0} disabled={!assumed.wholeBudget}
@@ -515,7 +515,7 @@ export function Forecast({
         </Held>
       </Panel>
       {(view.dueNow.length > 0 || view.incomplete) && (
-        <Panel title={t("Due now")} aside={<span className="muted">{t("Not entered yet")}</span>}>
+        <Panel title={t("Due Now")} aside={<span className="muted">{t("Not entered yet")}</span>}>
           <Held when={held}>
             <DueNowList items={view.dueNow} name={name} category={category} transferName={transferName} />
             {view.incomplete && <p className="notice warning" role="status">{t("A planned loan couldn't be projected, so its payments are missing here.")}</p>}
@@ -523,7 +523,7 @@ export function Forecast({
         </Panel>
       )}
       <Panel
-        title={t("Coming up")}
+        title={t("Coming Up")}
         aside={<span className="muted">{tn(view.rows.length, "{count} transaction", "{count} transactions")}</span>}
       >
         <Held when={held}>

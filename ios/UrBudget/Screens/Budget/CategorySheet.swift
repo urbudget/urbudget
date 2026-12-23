@@ -1847,7 +1847,7 @@ private struct ActivitySpendingSection: View {
                 ProgressRow(text: nil)
             }
         } header: {
-            Text("Spending by subcategory")
+            Text("Spending by Subcategory")
         } footer: {
             if let shown = spending.value, spending.current, shown.excluded != 0 {
                 Text(amounts: String(localized: "Activity also counts \(money(shown.excluded, currency)) moved to or from investments, which Spending leaves out."))

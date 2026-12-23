@@ -202,7 +202,7 @@ it("says what the squares show under the switch that picks it", async () => {
   await screen.findByRole("table");
   expect(screen.getByText("Each square shows the month's target.")).toBeTruthy();
   fireEvent.click(screen.getByRole("tab", { name: "Status" }));
-  expect(screen.getByText("Each square shows only how the month stands, by its colour.")).toBeTruthy();
+  expect(screen.getByText("Each square shows only how the month stands, by its color.")).toBeTruthy();
   expect(screen.queryByText("Each square shows the month's target.")).toBeNull();
 });
 

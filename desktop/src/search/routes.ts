@@ -153,7 +153,7 @@ const LEARN = msg("Learn");
 const LIBRARY = msg("Budgets");
 const SPENDING = msg("Spending");
 const INCOME = msg("Income");
-const NET_WORTH = msg("Net worth");
+const NET_WORTH = msg("Net Worth");
 const INVESTMENTS = msg("Investments");
 const FORECAST = msg("Forecast");
 const ATTENTION = msg("What needs attention");
@@ -220,21 +220,21 @@ export const ANCHORS: Record<string, string> = {
 export const HANDLERS: Record<string, Handler> = {
   // Reports: the report and view, with the period when one was named.
   "reports.overview": { title: msg("Reports"), open: report("overview") },
-  "report.spending.categories": { title: msg("Spending by category"), breadcrumb: [REPORTS, SPENDING], open: report("spending", "categories") },
-  "report.spending.payees": { title: msg("Spending by payee"), breadcrumb: [REPORTS, SPENDING], open: report("spending", "payees") },
-  "report.spending.trends": { title: msg("Spending over time"), breadcrumb: [REPORTS, SPENDING], open: report("spending", "trends") },
-  "report.spending.calendar": { title: msg("Spending calendar"), breadcrumb: [REPORTS, SPENDING], open: report("spending", "calendar") },
-  "report.income.incomeExpense": { title: msg("Income vs. spending"), breadcrumb: [REPORTS, INCOME], open: report("income", "incomeExpense") },
-  "report.income.sources": { title: msg("Income sources"), breadcrumb: [REPORTS, INCOME], open: report("income", "sources") },
-  "report.income.cashflow": { title: msg("In and out"), breadcrumb: [REPORTS, INCOME], open: report("income", "cashflow") },
-  "report.networth.networth": { title: msg("Net worth over time"), breadcrumb: [REPORTS, NET_WORTH], open: report("networth", "networth") },
-  "report.networth.balances": { title: msg("Net worth by account"), breadcrumb: [REPORTS, NET_WORTH], open: report("networth", "balances") },
-  "report.balance.balance": { title: msg("Balance sheet"), breadcrumb: [REPORTS], open: report("balance", "balance") },
-  "report.investments.performance": { title: msg("Investment performance"), breadcrumb: [REPORTS, INVESTMENTS], open: report("investments", "performance") },
-  "report.investments.allocation": { title: msg("Investment allocation"), breadcrumb: [REPORTS, INVESTMENTS], open: report("investments", "allocation") },
-  "report.investments.earnings": { title: msg("Investment income and costs"), breadcrumb: [REPORTS, INVESTMENTS], open: report("investments", "earnings") },
-  "report.forecast.forecast": { title: msg("Forecast balances"), breadcrumb: [REPORTS, FORECAST], open: report("forecast", "forecast") },
-  "report.forecast.age": { title: msg("Cash age"), breadcrumb: [REPORTS, FORECAST], open: report("forecast", "age") },
+  "report.spending.categories": { title: msg("Spending by Category"), breadcrumb: [REPORTS, SPENDING], open: report("spending", "categories") },
+  "report.spending.payees": { title: msg("Spending by Payee"), breadcrumb: [REPORTS, SPENDING], open: report("spending", "payees") },
+  "report.spending.trends": { title: msg("Spending Over Time"), breadcrumb: [REPORTS, SPENDING], open: report("spending", "trends") },
+  "report.spending.calendar": { title: msg("Spending Calendar"), breadcrumb: [REPORTS, SPENDING], open: report("spending", "calendar") },
+  "report.income.incomeExpense": { title: msg("Income vs. Spending"), breadcrumb: [REPORTS, INCOME], open: report("income", "incomeExpense") },
+  "report.income.sources": { title: msg("Income Sources"), breadcrumb: [REPORTS, INCOME], open: report("income", "sources") },
+  "report.income.cashflow": { title: msg("Cash Flow"), breadcrumb: [REPORTS, INCOME], open: report("income", "cashflow") },
+  "report.networth.networth": { title: msg("Net Worth Over Time"), breadcrumb: [REPORTS, NET_WORTH], open: report("networth", "networth") },
+  "report.networth.balances": { title: msg("Net Worth by Account"), breadcrumb: [REPORTS, NET_WORTH], open: report("networth", "balances") },
+  "report.balance.balance": { title: msg("Balance Sheet"), breadcrumb: [REPORTS], open: report("balance", "balance") },
+  "report.investments.performance": { title: msg("Investment Performance"), breadcrumb: [REPORTS, INVESTMENTS], open: report("investments", "performance") },
+  "report.investments.allocation": { title: msg("Investment Allocation"), breadcrumb: [REPORTS, INVESTMENTS], open: report("investments", "allocation") },
+  "report.investments.earnings": { title: msg("Investment Income & Fees"), breadcrumb: [REPORTS, INVESTMENTS], open: report("investments", "earnings") },
+  "report.forecast.forecast": { title: msg("Projected Balances"), breadcrumb: [REPORTS, FORECAST], open: report("forecast", "forecast") },
+  "report.forecast.age": { title: msg("Cash Age"), breadcrumb: [REPORTS, FORECAST], open: report("forecast", "age") },
 
   // Budget.
   "budget.month": { title: msg("Budget"), open: (a, nav) => nav.budget({ month: monthOf(a) }) },

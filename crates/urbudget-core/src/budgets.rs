@@ -2169,7 +2169,7 @@ impl Budgets {
                        AND json_extract(data,'$.payload.withdrawn.account')=?1
                        AND json_extract(data,'$.payload.withdrawn.source')=?2)",
                     params![account,source], |row| row.get(0)).map_err(error)?;
-                if !available { return Err("ACCESS_CHANGED: Recovery source is no longer available.".into()); }
+                if !available { return Err(format!("ACCESS_CHANGED: {}", t!("The recovery source is no longer available."))); }
                 initialization["withdrawn"] = json!({"account":account,"source":source});
                 (None, true)
             }
@@ -2395,7 +2395,7 @@ impl Budgets {
             .map_err(error)?;
         if tx.query_row("SELECT EXISTS(SELECT 1 FROM local_budgets l JOIN account_catalog c USING(account_id,remote_id)
             WHERE l.id=?1 AND json_extract(c.data,'$.metadata.access.role') IN ('viewer','editor'))",[id],|r|r.get::<_,bool>(0)).map_err(error)?{
-            return Err("OWNER_REQUIRED: Only the owner can move a shared budget to Trash.".into())
+            return Err(format!("OWNER_REQUIRED: {}", t!("Only the owner can move a shared budget to Trash.")))
         }
         let (account, old) = row.ok_or_else(|| t!("That budget no longer exists."))?;
         tx.execute(

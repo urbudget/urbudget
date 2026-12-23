@@ -227,7 +227,7 @@ function ActivitySpending({
     </button>
   );
   return (
-    <div className="activity-spending" role="group" aria-label={t("Spending by subcategory")} aria-busy={!current || undefined}>
+    <div className="activity-spending" role="group" aria-label={t("Spending by Subcategory")} aria-busy={!current || undefined}>
       {option("all", t("Spending"), data.total, !selected, () => onSelect(undefined))}
       {data.rows.map((row) =>
         option(row.subcategoryId ?? "", rowName(row), row.amount, same(selected, row.subcategoryId), () => onSelect(same(selected, row.subcategoryId) ? undefined : selectorOf(row)), row.archived),

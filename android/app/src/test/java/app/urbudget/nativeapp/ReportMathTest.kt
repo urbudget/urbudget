@@ -213,7 +213,7 @@ class ReportMathTest {
         assertEquals(listOf(0f, .2f, -.15f, .4f, -.3f), (0..4).map { categoryTint(it, 5) })
         assertEquals(0f, categoryTint(0, 1))
         assertEquals("27.00", view.centerValue)
-        assertEquals(listOf("Spending", "Monthly average", "Biggest category", "Categories with spending"), view.tiles.map { it.label })
+        assertEquals(listOf("Spending", "Monthly Average", "Top Category", "Categories With Spending"), view.tiles.map { it.label })
         assertEquals("13.50", view.tiles[1].value)
         assertEquals("Rent" to "18.00 · 66.7%", view.tiles[2].value to view.tiles[2].note)
         assertEquals("3", view.tiles[3].value)
@@ -317,7 +317,7 @@ class ReportMathTest {
         val scope = ReportScope("2026-09", "2026-10", emptySet(), false, today, 1)
         val view = reportView("categories", report, ctx, scope, ReportOptions(group = "Food", category = "c1")) as CategoryView
         assertEquals("c1" to "Food", view.category to view.groupLabel)
-        assertEquals(listOf("Spent in Groceries", "Monthly average", "Biggest subcategory", "Subcategories with spending"), view.tiles.map { it.label })
+        assertEquals(listOf("Spent in Groceries", "Monthly Average", "Top Subcategory", "Subcategories With Spending"), view.tiles.map { it.label })
         assertEquals(listOf("8.00", "4.00", "Fresh food", "3"), view.tiles.map { it.value })
         assertEquals("44.4% of all spending", view.tiles[0].note)
         // The list ranks them, No subcategory last; the ring keeps their own order, a refund's net left out.
@@ -359,7 +359,7 @@ class ReportMathTest {
         assertEquals("2", view.tiles[3].value)
         // One month's average is a day's: the engine's, September's 15.00 over its 30 days. Its total says nothing of how many months.
         assertNull(view.tiles[0].note)
-        assertEquals("Average a day" to "0.50", view.tiles[1].label to view.tiles[1].value)
+        assertEquals("Daily Average" to "0.50", view.tiles[1].label to view.tiles[1].value)
         // A month with no days yet has no average a day.
         assertEquals("—", categoryView(data(listOf(september)), ctx, null, today).tiles[1].value)
         val trends = overTimeView(data(listOf(september), folds = folds), ctx, byGroup = true)
@@ -468,11 +468,11 @@ class ReportMathTest {
         val ctx = parseReportBudget(budget(accounts = sideAccounts), today)
         val view = balanceSheetView(sides(), ctx, today)
         // Net worth leads, its change its note; what's owed says its share of what's owned.
-        assertEquals(listOf("Net worth", "Total assets", "Total liabilities"), view.tiles.map { it.label })
+        assertEquals(listOf("Net Worth", "Total Assets", "Total Debts"), view.tiles.map { it.label })
         assertEquals(listOf("36.00", "53.00", "17.00"), view.tiles.map { it.value })
         assertEquals(listOf("+5.00 in this period", null, "32.1% of assets"), view.tiles.map { it.note })
         // The cash, part by part: nothing at a broker without investments, and no other cash where there's none.
-        assertEquals(SheetCash("50.00", listOf(FigureRow("cash:budget", "Budget cash", "50.00")), "Budget cash covers 2.5 months of budget spending."), view.cash)
+        assertEquals(SheetCash("50.00", listOf(FigureRow("cash:budget", "Budget Cash", "50.00")), "Budget cash covers 2.5 months of budget spending."), view.cash)
         assertTrue(view.statement.any { it.title == "Invest · other investments" })
         assertTrue(view.help.endsWith("whatever their type."))
         assertTrue(view.help.startsWith("Balances at the start of October 2026 and the end of October 2026."))
@@ -611,7 +611,7 @@ class ReportMathTest {
         assertEquals("Income 1,000.00 · Spending 800.00 · Rate 20%", view.months[0].subtitle)
         assertEquals("Income 0.00 · Spending 300.00 · Rate —", view.months[1].subtitle)
         assertEquals(Tone.Negative, view.months[1].tone)
-        assertEquals(listOf("Income", "Employer", "Total income", "Spending", "Food", "Total spending", "Budget surplus", "Budget surplus rate"), view.table.map { it.title })
+        assertEquals(listOf("Income", "Employer", "Total Income", "Spending", "Food", "Total Spending", "Budget Surplus", "Surplus Rate"), view.table.map { it.title })
         assertEquals(listOf("Groceries"), view.children["Food"]?.map { it.title })
         assertEquals("1,100.00" to "avg 550.00 a month", view.table.single { it.key == "g:Food" }.let { it.value to it.subtitle })
     }
@@ -861,7 +861,7 @@ class ReportMathTest {
         assertTrue(model.cards.all { card -> ReportPlaces.any { it.id == card.report } })
         val (spending, income, worth, sheet, ahead) = model.cards
         // Spending: this month's, with the monthly average as its note, over spending by month.
-        assertEquals("90.00" to "October 2026 · Monthly average 45.50", spending.figure to spending.note)
+        assertEquals("90.00" to "October 2026 · Monthly Average 45.50", spending.figure to spending.note)
         assertEquals(listOf("1.00", "90.00"), spending.bars!!.texts[0])
         // Income: income less spending over the months, against the two month by month.
         assertEquals(listOf("-89.00", Tone.Negative, "On average, you're spending more than you make."), listOf(income.figure, income.tone, income.note))
@@ -871,16 +871,16 @@ class ReportMathTest {
         assertEquals("5.00" to "+1.00 in this period", worth.figure to worth.note)
         assertEquals("5", worth.bars!!.short[0][1])
         // The Balance sheet: what is owned, with what is owed as the note and beside it in one bar.
-        assertEquals("10.00" to "Total assets · Total liabilities 5.00", sheet.figure to sheet.note)
+        assertEquals("10.00" to "Total Assets · Total Debts 5.00", sheet.figure to sheet.note)
         assertEquals(listOf("Assets" to 1000L, "Debts" to 500L), sheet.split.map { it.label to it.weight })
         assertNull(sheet.bars)
         // The forecast: the lowest the balance gets ahead and when, over the balance at each month's end.
-        assertEquals(listOf("-500.00", Tone.Negative, "Lowest balance ahead · 2026-11-05"), listOf(ahead.figure, ahead.tone, ahead.note))
+        assertEquals(listOf("-500.00", Tone.Negative, "Lowest Projected Balance · 2026-11-05"), listOf(ahead.figure, ahead.tone, ahead.note))
         assertEquals(listOf("1,000.00", "-500.00", "1,500.00"), ahead.bars!!.texts[0].take(3))
         assertEquals(7, ahead.bars!!.labels.size)
         assertEquals("2026-10-31", ahead.bars!!.titles[0])
         // Today is the lowest point when nothing ahead takes the balance lower; with no forecast read there is no card for it.
-        assertEquals("Lowest balance ahead · today", forecastCard(ForecastData(mapOf("b1" to 100L), emptyList()), ctx, today)!!.note)
+        assertEquals("Lowest Projected Balance · today", forecastCard(ForecastData(mapOf("b1" to 100L), emptyList()), ctx, today)!!.note)
         assertEquals(listOf("spending", "income", "networth", "balance"), overviewModel(report, ctx)!!.cards.map { it.report })
         assertNull(overviewModel(data(emptyList()), ctx))
         assertEquals("Nothing earned or spent in these months.", incomeLead("nothing"))

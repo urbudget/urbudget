@@ -255,7 +255,7 @@ final class Planner {
             case .available: String(localized: "Each square shows Available at the end of the month.")
             case .assigned: String(localized: "Each square shows what's assigned in the month.")
             case .spending: String(localized: "Each square shows the spending in the month.")
-            case .status: String(localized: "Each square shows only how the month stands, by its colour.")
+            case .status: String(localized: "Each square shows only how the month stands, by its color.")
             }
         }
     }

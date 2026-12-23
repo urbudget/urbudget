@@ -879,7 +879,7 @@ private fun LazyListScope.overTimeBody(v: OverTimeView, a: ReportActions, folds:
     }
     if (v.chart.empty) return
     // A month's row pins it on the chart, as a tap on the chart does; again, it lets go.
-    card("trends:months", v.rows, { it.key }, "month", fold = folds.of("trends:months"), head = { PanelTitle(stringResource(R.string.ibkr_month_by_month)) }) { row, divider ->
+    card("trends:months", v.rows, { it.key }, "month", fold = folds.of("trends:months"), head = { PanelTitle(stringResource(R.string.reports_by_month)) }) { row, divider ->
         val month = row.style != RowStyle.Total
         FigureRowView(row, if (month) ({ pick.month = row.key.takeUnless { pick.month == it } }) else null, divider,
             pinned = if (month) pick.month == row.key else null, split = v.splits[row.key])
@@ -1073,7 +1073,7 @@ internal fun LazyListScope.balanceSheetBody(v: BalanceSheetView, folds: Folds, p
         SortedTitle(stringResource(R.string.reports_statement), v.dates, if (grouping.open) accountOrders() else listOf(
             RowOrder.LISTED to stringResource(R.string.inspect_asset_class), RowOrder.VALUE to stringResource(R.string.ibkr_value),
             RowOrder.CHANGE to stringResource(R.string.report_change), RowOrder.NAME to stringResource(R.string.name_label)), order, nameDefault = false)
-        Segmented(listOf("kind" to stringResource(R.string.inspect_asset_class), "account" to stringResource(R.string.reports_by_account)),
+        Segmented(listOf("kind" to stringResource(R.string.reports_by_kind), "account" to stringResource(R.string.reports_by_account)),
             if (grouping.open) "account" else "kind", { if ((it == "account") != grouping.open) grouping.toggle() })
     },
         foot = { HelpText(v.help) }) { row, divider ->
@@ -1228,7 +1228,7 @@ private fun LazyListScope.allocationBody(v: AllocationView, a: ReportActions, pi
     val matches = orderedHoldings(v.holdingsIn(selected), order.value)
     card("allocation:parts", v.bars, { it.key }, "bar", fold = folds.of("allocation:parts"), head = {
         PanelTitle(stringResource(R.string.ibkr_holdings_title), v.asOf)
-        Segmented(listOfNotNull("kind" to stringResource(R.string.reports_by_kind), if (v.hasType) "type" to stringResource(R.string.inspect_type) else null, "account" to stringResource(R.string.reports_by_account),
+        Segmented(listOfNotNull("kind" to stringResource(R.string.reports_by_kind), if (v.hasType) "type" to stringResource(R.string.reports_by_security_type) else null, "account" to stringResource(R.string.reports_by_account),
             "currency" to stringResource(R.string.reports_by_currency)), v.by, a.setBy)
         // One part is the whole of it: its row says so, without a full ring.
         if (v.slices.size > 1) Donut(v.slices, v.centerValue, v.centerLabel, selected, { pick.key = it }, null, Modifier.align(Alignment.CenterHorizontally), fixedCenter = true)
@@ -1242,7 +1242,7 @@ private fun LazyListScope.allocationBody(v: AllocationView, a: ReportActions, pi
     if (matches.isNotEmpty()) card("allocation:holdings", matches, { it.key }, "holding", fold = folds.of("allocation:holdings"), head = {
         SortedTitle(stringResource(if (order.value == RowOrder.VALUE) R.string.reports_largest_holdings else R.string.ibkr_holdings_title),
             if (selected == null) v.holdingsAside else null, listOf(RowOrder.VALUE to stringResource(R.string.ibkr_value), RowOrder.GAIN to stringResource(R.string.ibkr_gain),
-                RowOrder.RATE to stringResource(R.string.ibkr_return), RowOrder.NAME to stringResource(R.string.ibkr_holding)), order)
+                RowOrder.RATE to stringResource(R.string.report_return_on_cost), RowOrder.NAME to stringResource(R.string.ibkr_holding)), order)
         if (selected == null) v.onCost?.let { HelpText(it) }
     }) { row, divider -> HoldingRow(row, divider, grow = false, Modifier, onClick = live { pick.security = row.key.substringAfter(":") }) }
     if (v.prices.isNotEmpty()) card("allocation:prices", v.prices, { it.key }, "figure", fold = folds.of("allocation:prices"), head = { PanelTitle(stringResource(R.string.holdings_prices_from)) }) { row, divider ->

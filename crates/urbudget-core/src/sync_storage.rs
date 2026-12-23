@@ -1842,7 +1842,7 @@ impl Store {
               AND (revision,role)<>(?3,?4)", params![account, grant, revision, role]).map_err(|e| e.to_string())?;
         if updated == 0 && !self.connection.query_row("SELECT (account_id,grant_id,revision,role)=(?1,?2,?3,?4) FROM resource_access WHERE id=1",
             params![account,grant,revision,role], |r| r.get::<_, bool>(0)).map_err(|e| e.to_string())? {
-            return Err("ACCESS_CHANGED: The grant changed.".into());
+            return Err(format!("ACCESS_CHANGED: {}", crate::t!("Access changed. Refresh and try again.")));
         }
         Ok(())
     }
@@ -1866,7 +1866,7 @@ impl Store {
         self.require_resource_reader()?;
         match self.resource_access()? {
             Some((_, role)) if role != "owner" =>
-                Err("OWNER_REQUIRED: Only the owner can do that with a shared budget.".into()),
+                Err(format!("OWNER_REQUIRED: {}", crate::t!("Only the owner can do that with a shared budget."))),
             _ => Ok(()),
         }
     }

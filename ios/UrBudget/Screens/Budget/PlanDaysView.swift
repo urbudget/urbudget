@@ -84,14 +84,14 @@ struct PlanDays: Equatable {
             let spread = change(end) - change(first - 1) - dated
             let entered = String(localized: "scheduled or entered")
             tiles.append(ReportTile(label: month == current ? String(localized: "Today") : String(localized: "Balance at the start"), value: say(start), tone: tone(start)))
-            tiles.append(ReportTile(label: String(localized: "Known money in"), value: say(known.reduce(0) { $0 + max(0, $1) }), note: entered))
-            tiles.append(ReportTile(label: String(localized: "Known money out"), value: say(known.reduce(0) { $0 - min(0, $1) }), note: entered))
+            tiles.append(ReportTile(label: String(localized: "Known Cash In"), value: say(known.reduce(0) { $0 + max(0, $1) }), note: entered))
+            tiles.append(ReportTile(label: String(localized: "Known Cash Out"), value: say(known.reduce(0) { $0 - min(0, $1) }), note: entered))
             if dated != 0 { tiles.append(ReportTile(label: String(localized: "Bills and income from your plan"), value: say(dated))) }
             if spread != 0 {
                 tiles.append(ReportTile(label: String(localized: "Expected income less everyday spending"), value: say(spread), note: String(localized: "spread evenly over the days")))
             }
             if let lowest = days.first(where: \.lowest), let balance = lowest.balance {
-                tiles.append(ReportTile(label: String(localized: "Lowest point"), value: say(balance), note: lowest.today ? String(localized: "today") : Money.date(lowest.date), tone: tone(balance)))
+                tiles.append(ReportTile(label: String(localized: "Lowest Balance"), value: say(balance), note: lowest.today ? String(localized: "today") : Money.date(lowest.date), tone: tone(balance)))
             }
             tiles.append(ReportTile(label: String(localized: "Balance at the end"), value: say(data.line[end]), tone: tone(data.line[end])))
         }
@@ -299,7 +299,7 @@ private struct DayRow: View {
             HStack(spacing: 8) {
                 Text(Money.date(day.date)).font(.subheadline.weight(.semibold))
                 if day.today { tag("Today", .urAccent) }
-                if day.lowest { tag("Lowest point", .urWarning) }
+                if day.lowest { tag("Lowest Balance", .urWarning) }
                 Spacer(minLength: 0)
             }
             if day.moneyIn > 0 { line(String(localized: "Money in"), Money.plus(day.moneyIn, currency: currency), .urPositive) }
@@ -331,7 +331,7 @@ private struct DayRow: View {
     /// A day for VoiceOver in the calendar: its date, and its balance or what it came to.
     static func words(_ day: PlanDays.Day, _ currency: String) -> String {
         let value = day.balance ?? (day.moneyIn - day.moneyOut)
-        return [Money.date(day.date), day.today ? String(localized: "Today") : nil, day.lowest ? String(localized: "Lowest point") : nil,
+        return [Money.date(day.date), day.today ? String(localized: "Today") : nil, day.lowest ? String(localized: "Lowest Balance") : nil,
                 day.balance == nil && value == 0 ? nil : "\(day.balance == nil ? "" : String(localized: "Balance") + " ")\(AmountPrivacy.spoken(Money.plain(value, currency: currency)))"]
             .compactMap { $0 }.joined(separator: ", ")
     }

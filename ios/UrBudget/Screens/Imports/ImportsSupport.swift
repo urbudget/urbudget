@@ -63,7 +63,7 @@ struct DecodedStatement: Equatable, Sendable {
 enum BankStatementText {
     /// What a line left out is, by why.
     static let leftOut: [String: String] = [
-        "pending": String(localized: "Not booked yet"), "declined": String(localized: "Declined or cancelled"),
+        "pending": String(localized: "Not booked yet"), "declined": String(localized: "Declined or canceled"),
         "otherAccount": String(localized: "Another account's"), "otherCurrency": String(localized: "In another currency"),
         "ownBalances": String(localized: "Between your own balances"), "balance": String(localized: "A balance or a total"),
         "aboveHeader": String(localized: "Above the header"), "noDate": String(localized: "No date"), "noAmount": String(localized: "No amount"),

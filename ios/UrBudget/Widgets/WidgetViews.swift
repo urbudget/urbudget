@@ -751,7 +751,7 @@ struct ComingUpView: View {
             // The heading goes to Scheduled, where the bills it has no room for are too.
             Link(destination: WidgetLink.scheduled) {
                 HStack {
-                    WidgetCaption(text: c.t("Coming up"), symbol: nil)
+                    WidgetCaption(text: c.t("Coming Up"), symbol: nil)
                     Spacer()
                     Text(more > 0 ? c.t("Next 14 days") + " · " + c.t("\(more) more") : c.t("Next 14 days"))
                         .font(.system(size: 12.5)).foregroundStyle(Color.wgMuted).lineLimit(1).minimumScaleFactor(0.8)

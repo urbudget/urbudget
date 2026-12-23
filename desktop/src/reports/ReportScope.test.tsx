@@ -92,10 +92,10 @@ it("requests the selected accounts' spending history again when forecast account
     });
   });
   const view = render(<Forecast budget={b} accounts={new Set(["checking"])} inspect={vi.fn()} />);
-  await waitFor(() => expect(screen.getByLabelText("Everyday spending a month")).toHaveProperty("value", "$3,000.00"));
+  await waitFor(() => expect(screen.getByLabelText("Monthly Everyday Spending")).toHaveProperty("value", "$3,000.00"));
   const previousRead = read.mock.calls.at(-1)![3] as AbortSignal;
   view.rerender(<Forecast budget={b} accounts={new Set(["savings"])} inspect={vi.fn()} />);
-  await waitFor(() => expect(screen.getByLabelText("Everyday spending a month")).toHaveProperty("value", "$0.00"));
+  await waitFor(() => expect(screen.getByLabelText("Monthly Everyday Spending")).toHaveProperty("value", "$0.00"));
   expect(read).toHaveBeenLastCalledWith(b, "forecast", expect.objectContaining({ accountIds: ["savings"] }), expect.any(AbortSignal), undefined);
   expect(previousRead.aborted).toBe(true);
   expect(screen.getByText("In 6 months").closest("div")!.textContent).toContain("$10,000.00");
@@ -188,20 +188,20 @@ it("keeps a forecast's last figures held when reading them again fails, says so,
   const data = engineForecast({ balances: { checking: 1000000, savings: 1000000 } });
   read.mockResolvedValueOnce(data);
   const view = render(<Forecast budget={b} accounts={new Set(["checking"])} inspect={vi.fn()} />);
-  await screen.findByLabelText("Everyday spending a month");
+  await screen.findByLabelText("Monthly Everyday Spending");
   // An edit: the same accounts and span, a new snapshot, whose figures can't be read.
   read.mockRejectedValue(new Error("The engine is busy."));
   view.rerender(<Forecast budget={{ ...b }} accounts={new Set(["checking"])} inspect={vi.fn()} />);
   expect((await screen.findByRole("alert")).textContent).toContain("The engine is busy.");
   // The last figures stay, held; how far ahead to look can still be chosen.
-  const field = screen.getByLabelText("Everyday spending a month");
+  const field = screen.getByLabelText("Monthly Everyday Spending");
   expect(field.closest("[inert]")).toBeTruthy();
   expect(screen.getByRole("tab", { name: "3 months" }).closest("[inert]")).toBeNull();
   read.mockReset();
   read.mockResolvedValue(data);
   fireEvent.click(screen.getByRole("button", { name: "Retry forecast" }));
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
-  await waitFor(() => expect(screen.getByLabelText("Everyday spending a month").closest("[inert]")).toBeNull());
+  await waitFor(() => expect(screen.getByLabelText("Monthly Everyday Spending").closest("[inert]")).toBeNull());
 });
 
 it("keeps forecast range controls available after failure and clears old errors while recalculating", async () => {
@@ -209,16 +209,16 @@ it("keeps forecast range controls available after failure and clears old errors 
   const data = engineForecast({ balances: { checking: 1000000, savings: 1000000 } });
   read.mockResolvedValueOnce(data).mockRejectedValueOnce(new Error("Forecast exceeds supported range"));
   const view = render(<Forecast budget={b} accounts={new Set(["checking"])} inspect={vi.fn()} />);
-  await screen.findByLabelText("Everyday spending a month");
+  await screen.findByLabelText("Monthly Everyday Spending");
   view.rerender(<Forecast budget={b} accounts={new Set(["savings"])} inspect={vi.fn()} />);
-  expect(screen.queryByLabelText("Everyday spending a month")).toBeNull();
+  expect(screen.queryByLabelText("Monthly Everyday Spending")).toBeNull();
   await screen.findByRole("button", { name: "Retry forecast" });
   read.mockImplementationOnce(() => new Promise(() => {}));
   fireEvent.click(screen.getByRole("button", { name: "Retry forecast" }));
   expect(screen.queryByRole("alert")).toBeNull();
   read.mockResolvedValueOnce(data);
   fireEvent.click(screen.getByRole("tab", { name: "3 months" }));
-  await screen.findByLabelText("Everyday spending a month");
+  await screen.findByLabelText("Monthly Everyday Spending");
   expect(screen.queryByRole("alert")).toBeNull();
 });
 

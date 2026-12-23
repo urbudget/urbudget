@@ -48,28 +48,28 @@ it("opens on the overview, then a report from its card, with its views under its
   open();
   expect(selected("Overview")).toBe(true);
   expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
-  fireEvent.click(await screen.findByRole("button", { name: "Net worth" }));
-  expect(selected("Net worth")).toBe(true);
-  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Net worth");
+  fireEvent.click(await screen.findByRole("button", { name: "Net Worth" }));
+  expect(selected("Net Worth")).toBe(true);
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Net Worth");
   expect(screen.getByText("What am I worth, and why did it change?")).toBeTruthy();
-  expect(views()).toEqual(["Over time", "By account"]);
-  expect(selected("Over time")).toBe(true);
+  expect(views()).toEqual(["Over Time", "By Account"]);
+  expect(selected("Over Time")).toBe(true);
   expect(screen.getByText("What you own minus what you owe, month by month.")).toBeTruthy();
   // A view keeps its own words under the switch.
-  fireEvent.click(tab("By account"));
+  fireEvent.click(tab("By Account"));
   expect(screen.getByText("Each account's balance at the end of every month.")).toBeTruthy();
   await screen.findByRole("heading", { level: 2, name: "All accounts" });
   // A report with one view has no switch.
-  fireEvent.click(tab("Balance sheet"));
-  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Balance sheet");
+  fireEvent.click(tab("Balance Sheet"));
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Balance Sheet");
   expect(screen.queryByRole("tablist", { name: "View" })).toBeNull();
-  expect(screen.getByText("Assets and liabilities by type, with the ratios that matter.")).toBeTruthy();
+  expect(screen.getByText("Assets and debts by type, with the ratios that matter.")).toBeTruthy();
 });
 
 it("returns to where the person was, and to the overview when the app starts again", () => {
   const first = open();
   fireEvent.click(tab("Income"));
-  expect(views()).toEqual(["Vs. spending", "Sources", "In and out"]);
+  expect(views()).toEqual(["Income vs. Spending", "Sources", "Cash Flow"]);
   fireEvent.click(tab("Sources"));
   first.unmount();
 
@@ -86,10 +86,10 @@ it("returns to where the person was, and to the overview when the app starts aga
   fireEvent.click(tab("Income"));
   expect(selected("Sources")).toBe(true);
   fireEvent.click(tab("Spending"));
-  expect(views()).toEqual(["Category", "Payee", "Over time", "Calendar"]);
-  expect(selected("Category")).toBe(true);
+  expect(views()).toEqual(["Categories", "Payees", "Over Time", "Calendar"]);
+  expect(selected("Categories")).toBe(true);
   fireEvent.click(tab("Forecast"));
-  expect(views()).toEqual(["Balances", "Cash age"]);
+  expect(views()).toEqual(["Projected Balances", "Cash Age"]);
 });
 
 it("opens a report at the view an old report id names", () => {
@@ -112,20 +112,20 @@ it("opens a report at the view an old report id names", () => {
   expect(localStorage.getItem("lb:reports:view")).toBeNull();
   expect(localStorage.getItem("lb:reports:groupViews")).toBeNull();
   fireEvent.click(tab("Spending"));
-  expect(selected("Payee")).toBe(true);
+  expect(selected("Payees")).toBe(true);
   fireEvent.click(tab("Income"));
   expect(selected("Sources")).toBe(true);
   fireEvent.click(tab("Investments"));
   expect(selected("Allocation")).toBe(true);
   fireEvent.click(tab("Forecast"));
-  expect(selected("Cash age")).toBe(true);
+  expect(selected("Cash Age")).toBe(true);
   first.unmount();
 
   // A place that names a view opens its report there.
   sessionStorage.setItem("lb:reports:place", "trends");
   open();
   expect(selected("Spending")).toBe(true);
-  expect(selected("Over time")).toBe(true);
+  expect(selected("Over Time")).toBe(true);
   expect(JSON.parse(localStorage.getItem("lb:reports:views")!).spending).toBe("payees");
 });
 
@@ -134,26 +134,26 @@ it("shows a card for each report over the last six months", async () => {
   open(budget);
   const month = today().slice(0, 7);
   const six = { from: shiftMonth(month, -5), to: month, accountIds: [], categoryIds: [] };
-  await waitFor(() => expect(card("Forecast").textContent).toContain("Lowest balance ahead"));
+  await waitFor(() => expect(card("Forecast").textContent).toContain("Lowest Projected Balance"));
   expect(read).toHaveBeenCalledWith(budget, "reports", { ...six, today: today() }, expect.any(AbortSignal));
   expect(read).toHaveBeenCalledWith(budget, "investmentsReport", { today: today(), ...six }, expect.any(AbortSignal));
   expect(read).toHaveBeenCalledWith(budget, "forecast", { today: today(), through: shiftDate(today(), 0, 6), accountIds: [] }, expect.any(AbortSignal), undefined);
   expect([...document.querySelectorAll(".report-card h2")].map((h) => h.textContent)).toEqual([
-    "Spending", "Income", "Net worth", "Balance sheet", "Investments", "Forecast",
+    "Spending", "Income", "Net Worth", "Balance Sheet", "Investments", "Forecast",
   ]);
   const text = (name: string) => [...card(name).querySelectorAll("p")].map((p) => p.textContent);
-  expect(text("Spending")).toEqual(["Where did my money go?", "$30.00", "This month · Monthly average $20.00"]);
+  expect(text("Spending")).toEqual(["Where did my money go?", "$30.00", "This month · Monthly Average $20.00"]);
   expect(text("Income")).toEqual(["Am I spending less than I earn?", "+$1,140.00", "Last 6 months"]);
-  expect(text("Net worth")).toEqual(["What am I worth, and why did it change?", "$47,500.00", "+$3,200.00 · Last 6 months"]);
-  expect(text("Balance sheet")).toEqual(["What do I own and owe?", "$47,800.00", "Total assets · Total liabilities $300.00"]);
+  expect(text("Net Worth")).toEqual(["What am I worth, and why did it change?", "$47,500.00", "+$3,200.00 · Last 6 months"]);
+  expect(text("Balance Sheet")).toEqual(["What do I own and owe?", "$47,800.00", "Total Assets · Total Debts $300.00"]);
   expect(text("Investments")).toEqual(["How are my investments doing?", "$12,100.00", "Gain +$700.00 · Last 6 months"]);
   // 4,900.00 today in the budget accounts, less the 1,000.00 bill in ten days.
-  expect(text("Forecast")).toEqual(["What's coming up?", "$3,900.00", `Lowest balance ahead · ${shiftDate(today(), 10)}`]);
+  expect(text("Forecast")).toEqual(["What's coming up?", "$3,900.00", `Lowest Projected Balance · ${shiftDate(today(), 10)}`]);
   // Each has its small chart: columns, lines, or the one bar of owned and owed.
   expect(card("Spending").querySelectorAll(".spark path")).toHaveLength(3);
   expect(card("Income").querySelectorAll(".spark path")).toHaveLength(6);
-  expect(card("Net worth").querySelectorAll(".spark path")).toHaveLength(1);
-  expect(card("Balance sheet").querySelectorAll(".split-bar i")).toHaveLength(2);
+  expect(card("Net Worth").querySelectorAll(".spark path")).toHaveLength(1);
+  expect(card("Balance Sheet").querySelectorAll(".split-bar i")).toHaveLength(2);
   const preview = card("Spending").querySelector("output")!;
   const period = preview.textContent;
   expect(period).toContain(" – ");
@@ -164,8 +164,8 @@ it("shows a card for each report over the last six months", async () => {
   fireEvent.keyDown(button, { key: "Escape" });
   expect(preview.textContent).toBe(period);
   // A card opens its report.
-  fireEvent.click(screen.getByRole("button", { name: "Balance sheet" }));
-  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Balance sheet");
+  fireEvent.click(screen.getByRole("button", { name: "Balance Sheet" }));
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Balance Sheet");
 });
 
 it("opens the overview on its figures worked out ahead, asking for none of them again", async () => {
@@ -184,7 +184,7 @@ it("opens the overview on its figures worked out ahead, asking for none of them 
   // At once: no spinner, no room waiting, and nothing asked again.
   expect(document.querySelector(".report-card-waiting")).toBeNull();
   expect(card("Spending").textContent).toContain("$30.00");
-  expect(card("Forecast").textContent).toContain("Lowest balance ahead");
+  expect(card("Forecast").textContent).toContain("Lowest Projected Balance");
   expect(read).toHaveBeenCalledTimes(3);
 });
 
@@ -192,7 +192,7 @@ it("leaves the investments card out without holdings, and says what the overview
   localStorage.setItem("lb:reports:hidden:test", JSON.stringify({ accounts: ["card"], categories: [] }));
   const budget = { ...investingBudget(), investments: [] };
   open(budget);
-  await waitFor(() => expect(card("Net worth").textContent).toContain("Last 6 months"));
+  await waitFor(() => expect(card("Net Worth").textContent).toContain("Last 6 months"));
   expect(screen.queryByRole("button", { name: "Investments" })).toBeNull();
   expect(read.mock.calls.some((call) => call[1] === "investmentsReport")).toBe(false);
   // The cards cover what the reports cover: the account left out is left out here, and named.
@@ -231,7 +231,7 @@ it("says what is in force on the one filter control", async () => {
   };
   sessionStorage.setItem("lb:reports:place", "categories");
   open(budget);
-  await screen.findByRole("heading", { level: 2, name: "Spending by group" });
+  await screen.findByRole("heading", { level: 2, name: "Spending by Group" });
   // The months are on the page; the control is for the accounts and categories, changed from inside it.
   expect(filters()).toBe("Filters: All accounts");
   fireEvent.click(screen.getByRole("button", { name: /^Filters:/ }));
@@ -263,7 +263,7 @@ it("says what is in force on the one filter control", async () => {
   fireEvent.click(screen.getByRole("checkbox", { name: "Card" }));
   fireEvent.keyDown(document, { key: "Escape" });
   expect(filters()).toBe("Filters: Checking");
-  fireEvent.click(tab("Cash age"));
+  fireEvent.click(tab("Cash Age"));
   expect(filters()).toBe("Filters: Checking");
   expect(screen.getByRole("button", { name: "Export CSV" })).toBeTruthy();
 });
@@ -282,11 +282,11 @@ it("opens the views that say where a month went on the budget's month, and steps
   const old = { id: "old", accountId: "checking", date: `${shiftMonth(now, -36)}-10`, amount: -1000, payee: "Shop", memo: "", approved: true,
     status: "cleared", transferAccountId: null, transferStatus: null, splits: [{ categoryId: null, amount: -1000 }] };
   open({ ...investingBudget(), transactions: [old] } as unknown as Budget);
-  await screen.findByRole("heading", { level: 2, name: "Spending by group" });
+  await screen.findByRole("heading", { level: 2, name: "Spending by Group" });
   const name = () => screen.getByRole("button", { name: "Choose period" }).textContent!.trim();
   expect(name()).toBe(monthName(now));
-  await waitFor(() => expect(screen.getByRole("group", { name: "Spending by month" })).toBeTruthy());
-  const strip = () => within(screen.getByRole("group", { name: "Spending by month" })).getAllByRole("button");
+  await waitFor(() => expect(screen.getByRole("group", { name: "Spending by Month" })).toBeTruthy());
+  const strip = () => within(screen.getByRole("group", { name: "Spending by Month" })).getAllByRole("button");
   expect(strip()).toHaveLength(12);
   expect(strip().map((column) => column.getAttribute("aria-pressed"))).toEqual([...Array(11).fill("false"), "true"]);
   // This month, 12.00 against last month's 11.00.
@@ -311,8 +311,8 @@ it("opens the views that say where a month went on the budget's month, and steps
   expect(name()).toBe(shiftMonth(now, -6).slice(0, 4));
   // Twelve months carry to a report that draws months, where there is no strip.
   fireEvent.click(within(screen.getByRole("tablist", { name: "Period length" })).getByRole("tab", { name: "12 months" }));
-  fireEvent.click(tab("Over time"));
-  expect(screen.queryByRole("group", { name: "Spending by month" })).toBeNull();
+  fireEvent.click(tab("Over Time"));
+  expect(screen.queryByRole("group", { name: "Spending by Month" })).toBeNull();
   expect(name()).toMatch(/^\w{3} \d{4} – \w{3} \d{4}$/);
   // Its figures are the strip's twelve months, already in: they aren't asked for again.
   expect(asked().filter((f) => f.from === shiftMonth(now, -11) && f.to === now)).toHaveLength(1);
@@ -338,18 +338,18 @@ it("says how much money moved into or out of investments Spending and Income lea
   expect(row.querySelector(".chip")).toBeNull();
   expect(row.textContent).toBe("$2,500.00 moved into investments isn't counted here.");
   // Every view of Spending and of Income says it; the other reports don't.
-  fireEvent.click(tab("Payee"));
+  fireEvent.click(tab("Payees"));
   expect(await screen.findByText(/moved into investments/)).toBeTruthy();
   fireEvent.click(tab("Income"));
-  for (const view of ["Vs. spending", "Sources", "In and out"]) {
+  for (const view of ["Income vs. Spending", "Sources", "Cash Flow"]) {
     fireEvent.click(tab(view));
     expect(await screen.findByText("$2,500.00 moved into investments isn't counted here.")).toBeTruthy();
   }
-  fireEvent.click(tab("Net worth"));
-  await screen.findByRole("heading", { level: 2, name: "Change each month" });
+  fireEvent.click(tab("Net Worth"));
+  await screen.findByRole("heading", { level: 2, name: "Monthly Change" });
   expect(screen.queryByText(/into investments/)).toBeNull();
   fireEvent.click(tab("Overview"));
-  await waitFor(() => expect(card("Net worth").textContent).toContain("Last 6 months"));
+  await waitFor(() => expect(card("Net Worth").textContent).toContain("Last 6 months"));
   expect(screen.queryByText(/into investments/)).toBeNull();
   first.unmount();
 
@@ -371,14 +371,14 @@ it("says how much money moved into or out of investments Spending and Income lea
 
 it("goes back from a report opened on the overview to the overview, with Alt+Left", async () => {
   open();
-  fireEvent.click(await screen.findByRole("button", { name: "Net worth" }));
-  expect(selected("Net worth")).toBe(true);
+  fireEvent.click(await screen.findByRole("button", { name: "Net Worth" }));
+  expect(selected("Net Worth")).toBe(true);
   fireEvent.keyDown(window, { key: "ArrowLeft", altKey: true });
   expect(selected("Overview")).toBe(true);
   // Back only follows a card: a report chosen from the tabs has nowhere to go back to.
-  fireEvent.click(tab("Balance sheet"));
+  fireEvent.click(tab("Balance Sheet"));
   fireEvent.keyDown(window, { key: "ArrowLeft", altKey: true });
-  expect(selected("Balance sheet")).toBe(true);
+  expect(selected("Balance Sheet")).toBe(true);
 });
 
 it("names the report and the dialog an account is opened from, and keeps them while it is away", async () => {

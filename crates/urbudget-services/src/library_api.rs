@@ -365,7 +365,7 @@ pub async fn lifecycle(
     }
     if kind != "evict" && !(kind == "recover" && entry.lifecycle == "recovery")
         && entry.access.as_ref().is_some_and(|access| !access.can_manage) {
-        return Err("OWNER_REQUIRED: Only the owner can manage this shared budget.".into());
+        return Err(format!("OWNER_REQUIRED: {}", t!("Only the owner can manage this shared budget.")));
     }
     let mut recovered = None;
     match kind {
@@ -434,7 +434,7 @@ pub async fn lifecycle(
                 // An editor can rescue this file's set-aside work. This
                 // grants no authority to copy a live resource or publish it.
                 if !catalog.detached_edit_recovery(id, selected.as_deref().unwrap_or_default())? {
-                    return Err("ACCESS_CHANGED: The recovery source changed.".into());
+                    return Err(format!("ACCESS_CHANGED: {}", t!("The recovery source changed.")));
                 }
                 catalog.create_device_only()?
             } else {

@@ -957,10 +957,10 @@ export function BudgetPage({
               </div>
               {showAgeOfMoney && (
                 <div title={t("How long your money waits before you spend it: the average age, in days, of the money in your last 10 payments from cash accounts, spending the oldest money first. Until there are 10, the missing ones count as 0 days. An estimate.")}>
-                  <dt>{t("Cash age")}</dt>
+                  <dt>{t("Cash Age")}</dt>
                   <dd>
                     {ageOfMoney.data === undefined ? (
-                      ageOfMoney.error ? "—" : <SlowSpinner size={12} label={t("Cash age")} />
+                      ageOfMoney.error ? "—" : <SlowSpinner size={12} label={t("Cash Age")} />
                     ) : ageOfMoney.data === null ? (
                       "—"
                     ) : (

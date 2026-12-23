@@ -233,7 +233,7 @@ struct AccountsView: View {
                     NavigationLink(value: AccountsPage.netWorth) {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("Net worth").font(.subheadline).foregroundStyle(Color.secondary)
+                                Text("Net Worth").font(.subheadline).foregroundStyle(Color.secondary)
                                 Text(amounts: money(netWorth, currency))
                                     .font(.system(.title, weight: .heavy)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
                                     .foregroundStyle(netWorth < 0 ? Color.urNegative : .primary)

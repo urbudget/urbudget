@@ -253,7 +253,7 @@ private fun buildView(page: JSONObject, period: String, sort: String, currency: 
 
     val holdStats = buildList {
         HoldingsPage.amount(sums, "unrealised")?.let { unrealised ->
-            add(Stat(Words[R.string.ibkr_gain_on_held], signed(unrealised),
+            add(Stat(Words[R.string.report_unrealised_gain], signed(unrealised),
                 Words[R.string.ibkr_rate_on_cost, HoldingsPage.rate(sums, "unrealisedRate")?.let { percent(it, true) } ?: "—", money(sums.optLong("cost"))], toned(unrealised)))
         }
         val cash = sums.optLong("cash")
@@ -535,7 +535,7 @@ private fun LazyListScope.stats(view: PageView) {
 private fun LazyListScope.holds(view: PageView, choices: PageChoices) {
     if (view.holdings.isEmpty() && view.others.isEmpty()) return
     item(key = "holdings:holds-title") {
-        Text(stringResource(R.string.ibkr_what_it_holds), Modifier.animateItem().padding(start = 4.dp, top = 8.dp), style = MaterialTheme.typography.titleMedium, color = ur.text)
+        Text(stringResource(R.string.ibkr_holdings_title), Modifier.animateItem().padding(start = 4.dp, top = 8.dp), style = MaterialTheme.typography.titleMedium, color = ur.text)
     }
     item(key = "holdings:made-of") { MadeOf(view, choices, Modifier.animateItem()) }
     item(key = "holdings:list") { HoldingsList(view, choices, Modifier.animateItem()) }
@@ -546,7 +546,7 @@ private fun LazyListScope.months(view: PageView) {
     item(key = "holdings:months") {
         ListCard(Modifier.animateItem()) {
             Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(stringResource(R.string.ibkr_month_by_month), Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.titleSmall, color = ur.text)
+                Text(stringResource(R.string.reports_by_month), Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.titleSmall, color = ur.text)
                 ColumnChart(model, height = 180.dp, readout = false)
             }
         }
@@ -696,7 +696,7 @@ private fun MadeOf(view: PageView, choices: PageChoices, modifier: Modifier = Mo
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
             Segmented(buildList {
                 add("kind" to stringResource(R.string.reports_by_kind))
-                if (view.types.isNotEmpty()) add("type" to stringResource(R.string.inspect_type))
+                if (view.types.isNotEmpty()) add("type" to stringResource(R.string.reports_by_security_type))
                 add("currency" to stringResource(R.string.reports_by_currency))
             }, choices.grouping, { choices.kind = null; choices.grouping = it })
             // Another grouping's ring and key give way to it rather than morphing one set of parts into another.
@@ -786,7 +786,7 @@ private fun HoldingsList(view: PageView, choices: PageChoices, modifier: Modifie
 /** The order the holdings are listed in, as a small menu by their count. */
 @Composable
 private fun SortMenu(sort: String, onSort: (String) -> Unit) = SortMenu(listOf("value" to stringResource(R.string.ibkr_value), "gain" to stringResource(R.string.ibkr_gain),
-    "rate" to stringResource(R.string.ibkr_return), "name" to stringResource(R.string.ibkr_holding)), sort, onSort)
+    "rate" to stringResource(R.string.report_return_on_cost), "name" to stringResource(R.string.ibkr_holding)), sort, onSort)
 
 /**
  * The order a list is in, as a small menu at its heading's end: the order's name in the accent beside

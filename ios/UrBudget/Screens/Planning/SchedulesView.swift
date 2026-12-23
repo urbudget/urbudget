@@ -141,7 +141,7 @@ struct SchedulesView: View {
                 }
             }
             if !model.coming.isEmpty {
-                Section("Coming up") { ForEach(model.coming) { row($0, currency, marked: marked) } }
+                Section("Coming Up") { ForEach(model.coming) { row($0, currency, marked: marked) } }
             }
             if !model.paused.isEmpty {
                 Section("Paused") { ForEach(model.paused) { row($0, currency, marked: marked) } }
