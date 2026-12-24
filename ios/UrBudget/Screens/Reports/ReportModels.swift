@@ -2609,17 +2609,19 @@ extension ReportMath {
     /// The overview's Investments card: what the holdings are worth, the gain over its months as
     /// the note, and their value by month. Nil when no account has holdings in these months.
     static func investmentsCard(_ portfolio: Portfolio, _ ctx: ReportBudget, current: String? = Dates.currentMonth) -> ReportOverviewCard? {
-        guard !portfolio.accounts.isEmpty, !portfolio.months.isEmpty else { return nil }
+        guard !portfolio.accounts.isEmpty || portfolio.depositGain != nil, !portfolio.months.isEmpty else { return nil }
         let keys = portfolio.months.map(\.month)
         let partial = partialIndex(keys, current: current)
-        let values = portfolio.months.map(\.value)
+        let values = portfolio.months.map { $0.value + (portfolio.depositValues[$0.month] ?? 0) }
+        let closing = portfolio.total.end + (portfolio.depositValues[portfolio.to] ?? 0)
         let gain = ctx.signed(portfolio.total.gain)
         let gainText = portfolio.total.rate.map { "\(gain) · \(rateText($0))" } ?? gain
         let gainLabel = String(localized: "Gain")
         let titles = keys.enumerated().map { $0.offset == partial ? soFar(monthName($0.element)) : monthName($0.element) }
         let series = ReportMiniSeries(label: String(localized: "Value"), color: 0, values: values, texts: values.map { ctx.money($0) })
-        return ReportOverviewCard(id: "investments", figure: ctx.money(portfolio.total.end), negative: portfolio.total.end < 0,
-                                  note: "\(gainLabel) \(gainText)", noteTone: HoldingsPage.tone(portfolio.total.gain),
+        let note = portfolio.depositGain.map { String(localized: "Term deposits") + " · " + gainLabel + " " + ctx.signed($0) } ?? "\(gainLabel) \(gainText)"
+        return ReportOverviewCard(id: "investments", figure: ctx.money(closing), negative: closing < 0,
+                                  note: note, noteTone: HoldingsPage.tone(portfolio.depositGain ?? portfolio.total.gain),
                                   bars: ReportMiniBarsModel(labels: keys.map { monthAbbrev($0) }, series: [series], titles: titles,
                                                             short: [values.map { compactMoney(Double($0)) }], partial: partial))
     }

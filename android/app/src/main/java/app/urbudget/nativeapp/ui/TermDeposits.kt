@@ -19,11 +19,13 @@ internal fun TermDepositEntry(budget: JSONObject, vm: BudgetViewModel, modifier:
                               account: String = "", month: String = "") {
     val today = LocalDate.now().toString()
     var open by remember(account) { mutableStateOf(false) }
-    val due = remember(budget, account, today) { budget.rows("termDeposits").count {
-        (account.isEmpty() || account == it.text("accountId")) && it.isNull("closed") && it.text("maturity") <= today
-    } }
+    val alerts = rememberPage(vm, "termDepositAlerts", listOf(account, today), budget) {
+        vm.await("termDepositAlerts", JSONObject().put("accountId", account).put("today", today)).getOrThrow()
+    }
+    val due = alerts.value?.optInt("due") ?: 0
+    val next = alerts.value?.rows("reminders")?.firstOrNull()?.text("date")
     val title = stringResource(R.string.account_type_term_deposit)
-    SecondaryButton(if (due == 0) title else "$title · " + stringResource(R.string.term_deposits_due, due.toString()), { open = true }, modifier)
+    SecondaryButton(if (due == 0) next?.let { "$title · $it" } ?: title else "$title · " + stringResource(R.string.term_deposits_due, due.toString()), { open = true }, modifier)
     if (open) TermDepositSheet(budget, vm, account, month, today, title) { open = false }
 }
 
@@ -79,7 +81,7 @@ private fun TermDepositSheet(budget: JSONObject, vm: BudgetViewModel, account: S
                         val value = money(line.optLong("amount"), budget.text("currency"))
                         Text(value, Modifier.spokenAmounts(value), style = Tabular, fontWeight = FontWeight.SemiBold, color = ur.text)
                     }
-                    if (line.text("detail").isNotEmpty()) Text(line.text("detail"), color = ur.muted, style = MaterialTheme.typography.bodySmall)
+                    if (line.text("detail").isNotEmpty()) Text(if (amountsMasked()) "•••" else line.text("detail"), color = ur.muted, style = MaterialTheme.typography.bodySmall)
                     if (account.isNotEmpty()) line.rows("actions").chunked(2).forEach { actions ->
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             actions.forEach { item ->
@@ -111,12 +113,16 @@ private fun TermForm(form: JSONObject, vm: BudgetViewModel, close: () -> Unit) {
     }) {
         fields.forEach { field ->
             val key = field.text("name")
-            val label = field.text("label")
+            val masked = amountsMasked()
+            val label = if (masked && key.startsWith("profit_")) field.text("label").substringBefore(" · ") else field.text("label")
             val value = inputs[key].orEmpty()
             when (field.text("kind")) {
                 "choice" -> {
                     val options = field.rows("options")
-                    Choice(label, value, options.map { it.text("id") to it.text("name") }) { id ->
+                    Choice(label, value, options.map {
+                        val hide = masked && key.endsWith("transactionId", ignoreCase = true) && it.text("id").isNotEmpty()
+                        it.text("id") to if (hide) it.text("name").substringBeforeLast(" · ") else it.text("name")
+                    }) { id ->
                         inputs[key] = id
                         options.firstOrNull { it.text("id") == id }?.optJSONObject("defaults")?.let { defaults ->
                             defaults.keys().forEach { inputs[it] = defaults.text(it) }
@@ -124,7 +130,8 @@ private fun TermForm(form: JSONObject, vm: BudgetViewModel, close: () -> Unit) {
                     }
                 }
                 "date" -> DateField(value, { inputs[key] = it }, label)
-                else -> Field(value, { inputs[key] = it }, label, numeric = field.text("kind") == "money")
+                "money" -> PrivateAmountField(value, { inputs[key] = it }, label)
+                else -> Field(value, { inputs[key] = it }, label)
             }
         }
     }

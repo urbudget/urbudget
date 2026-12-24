@@ -210,6 +210,7 @@ type Views = Partial<Record<ReportKey, ViewId>>;
  */
 export function placeOf(id: unknown, old = false): { report: ReportKey; view?: ViewId } | null {
   if (typeof id !== "string") return null;
+  if (id === "deposits") return { report: "investments", view: "deposits" };
   const report = old ? undefined : REPORTS.find((r) => r.id === id);
   if (report) return { report: report.id };
   const view = (old && OLD_IDS[id]) || id;

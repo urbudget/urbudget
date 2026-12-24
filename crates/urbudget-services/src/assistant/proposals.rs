@@ -165,6 +165,7 @@ pub fn type_label(account_type: &str) -> String {
         "creditCard" => t!("credit card"),
         "lineOfCredit" => t!("line of credit"),
         "investment" => t!("investment account"),
+        "termDeposit" => t!("Term deposits"),
         "retirement" => t!("retirement account"),
         "property" => t!("property"),
         "vehicle" => t!("vehicle"),

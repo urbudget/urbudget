@@ -927,5 +927,13 @@ class InvestmentReportsTest {
         assertEquals("1,500.00" to "Gain +200.00 · +16.0%", card.figure to card.note)
         assertEquals(listOf("1,100.00", "1,350.00", "1,500.00"), card.bars!!.texts[0])
         assertNull(investmentsCard(portfolio { it.put("accounts", JSONArray()) }, ctx))
+        val mixed = portfolio { it.put("termDeposits", JSONObject()
+            .put("totals", JSONObject().put("gain", 2500))
+            .put("months", JSONArray().put(JSONObject().put("month", "2026-10").put("balance", 500000)))) }
+        val combined = investmentsCard(mixed, ctx)!!
+        assertEquals("6,500.00", combined.figure)
+        assertEquals(listOf("1,100.00", "1,350.00", "6,500.00"), combined.bars!!.texts[0])
+        assertEquals(portfolio().total.gain, mixed.total.gain)
+        assertTrue(investmentsCard(mixed.copy(accounts = emptyList()), ctx) != null)
     }
 }

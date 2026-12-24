@@ -6,11 +6,8 @@ struct TermDepositEntry: View {
     @Environment(BudgetStore.self) private var store
     var account = ""
     @State private var open = false
-    private var due: Int {
-        store.budget?.rows("termDeposits").filter {
-            (account.isEmpty || $0.text("accountId") == account) && $0["closed"].isNull && $0.text("maturity") <= Dates.today
-        }.count ?? 0
-    }
+    @State private var alerts = Loaded<JSON>()
+    private var due: Int64 { alerts.value?.long("due") ?? 0 }
 
     var body: some View {
         Button { open = true } label: {
@@ -18,8 +15,12 @@ struct TermDepositEntry: View {
                 Label("Term deposits", systemImage: "calendar.badge.clock")
                 Spacer()
                 if due > 0 { Text("\(String(due)) due").foregroundStyle(.secondary) }
+                else if let date = alerts.value?.rows("reminders").first?.text("date") { Text(date).foregroundStyle(.secondary) }
                 Image(systemName: "chevron.forward").font(.caption)
             }
+        }
+        .loadPage("termDepositAlerts", scope: [account, Dates.today], version: store.version, into: $alerts) {
+            try await store.query("termDepositAlerts", ["accountId": .string(account), "today": .string(Dates.today)])
         }
         .sheet(isPresented: $open) {
             NavigationStack { DepositList(account: account, month: store.month) }
@@ -100,7 +101,7 @@ private struct DepositList: View {
                 Text(amounts: money(row.long("amount"), store.currency)).monospacedDigit()
             }
             if !row.text("detail").isEmpty {
-                Text(amounts: row.text("detail")).font(.footnote).foregroundStyle(.secondary)
+                Text(AmountPrivacy.shared.hidden ? AmountPrivacy.mask : row.text("detail")).font(.footnote).foregroundStyle(.secondary)
             }
             if !account.isEmpty {
                 let actions = row.rows("actions")
@@ -176,7 +177,7 @@ private struct DepositEditor: View {
 
     @ViewBuilder private func control(_ field: JSON) -> some View {
         let name = field.text("name")
-        let label = field.text("label")
+        let label = AmountPrivacy.shared.hidden && name.hasPrefix("profit_") ? field.text("label").components(separatedBy: " · ").first ?? "" : field.text("label")
         let values = field.rows("options")
         let binding = Binding<String>(get: { params.text(name) }, set: { value in
             params[name] = .string(value)
@@ -187,7 +188,11 @@ private struct DepositEditor: View {
         switch field.text("kind") {
         case "choice":
             Picker(label, selection: binding) {
-                ForEach(values.indices, id: \.self) { i in Text(values[i].text("name")).tag(values[i].text("id")) }
+                ForEach(values.indices, id: \.self) { i in
+                    let text = values[i].text("name")
+                    let hide = AmountPrivacy.shared.hidden && name.lowercased().hasSuffix("transactionid") && !values[i].text("id").isEmpty
+                    Text(hide ? text.components(separatedBy: " · ").dropLast().joined(separator: " · ") : text).tag(values[i].text("id"))
+                }
             }
         case "date": DayPicker(title: label, iso: binding)
         case "money": AmountField(title: label, text: binding)

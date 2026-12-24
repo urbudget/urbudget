@@ -2333,6 +2333,16 @@ final class ReportsTests: XCTestCase {
         none.accounts = []
         XCTAssertNil(ReportMath.investmentsView("performance", none, ctx, today: today))
         XCTAssertNil(ReportMath.investmentsCard(none, ctx))
+        var mixed = held
+        mixed.depositValues = [held.to: 500_000]
+        mixed.depositGain = 2_500
+        let combined = try XCTUnwrap(ReportMath.investmentsCard(mixed, ctx))
+        XCTAssertEqual(combined.figure, "16,000.00")
+        XCTAssertEqual(combined.bars?.series.first?.values, [1_000_000, 1_600_000])
+        XCTAssertEqual(mixed.total.gain, held.total.gain)
+        none.depositValues = [none.to: 500_000]
+        none.depositGain = 2_500
+        XCTAssertNotNil(ReportMath.investmentsCard(none, ctx))
         XCTAssertNil(ReportMath.investmentsView("networth", held, ctx, today: today))
     }
 

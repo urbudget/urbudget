@@ -1532,3 +1532,24 @@ pub(crate) fn prepare_links(before: &Budget, after: &mut Budget) {
         }
     }
 }
+
+#[cfg(test)]
+#[test]
+fn simultaneous_term_deposit_renewals_never_double_credit_profit(){
+    use crate::commands::{Step, execute_save};
+    use serde_json::json;
+    let sample:Budget=serde_json::from_value(json!({"name":"CD","currency":"USD","schemaVersion":5,"accounts":[
+        {"id":"bank","name":"Checking","kind":"cash","openingBalance":100000,"archived":false},
+        {"id":"cd","name":"CD","kind":"tracking","accountType":"termDeposit","openingBalance":0,"archived":false}],
+        "categories":[],"assignments":[],"transactions":[]})).unwrap();
+    let step=|params|Step::Command{method:"termDeposit".into(),params};
+    let opened=execute_save(&sample,vec![step(json!({"mode":"open","accountId":"cd","date":"2026-01-01","reference":"012","maturity":"2026-02-01","principal":"800","destination":"bank"}))],true).unwrap();
+    let before=actions::execute(sample,vec![opened.action.unwrap()]).unwrap().budget;
+    let renew=||execute_save(&before,vec![step(json!({"mode":"renewAll","accountId":"cd","id":before.extra["termDeposits"][0]["id"],"date":"2026-02-01",
+        "reference":"013","maturity":"2026-03-01","profit":"9","destination":"bank"}))],true).unwrap().action.unwrap();
+    let merged=actions::execute(before.clone(),vec![renew(),renew()]).unwrap();
+    let data=crate::deposits::report(&merged.budget,&json!({"today":"2026-02-10"})).unwrap();
+    assert_eq!(data["totals"]["balance"],80900);
+    assert_eq!(data["totals"]["gain"],900);
+    assert_eq!(data["certificates"].as_array().unwrap().len(),2);
+}

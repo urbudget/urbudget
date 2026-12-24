@@ -6,7 +6,7 @@ import { Modal } from "./forms";
 import { step } from "./steps";
 import type { Transform } from "./useBudget";
 import { Placeholder, usePageData } from "./ui";
-import { PrivateAmountInput } from "./ui/privacy";
+import { PrivateAmountInput, useMasked } from "./ui/privacy";
 import "./term-deposits.css";
 
 type Values = Record<string, string>;
@@ -23,6 +23,7 @@ export function TermDeposits({ budget, transform, accountId, filter, focus }: {
   budget: Budget; transform?: Transform; accountId?: string;
   focus?: string; filter?: { from: string; to: string; accountIds: string[] };
 }) {
+  const masked = useMasked();
   const params = { ...filter, accountId, focus, today: today() };
   const page = usePageData<Page>("termDepositPage", JSON.stringify(params),
     signal => engineRead(budget, "termDepositPage", params, signal), [budget]);
@@ -56,10 +57,10 @@ export function TermDeposits({ budget, transform, accountId, filter, focus }: {
     {page.data.sections.map(section => <section key={section.title}>
       <h3>{section.title}</h3>
       {section.rows.map((row, i) => <div className="td-row" key={i}>
-        <div><strong>{row.title}</strong>{row.detail && <div className="muted">{row.detail}</div>}</div>
+        <div><strong>{row.title}</strong>{row.detail && <div className="muted">{masked ? "••••" : row.detail}</div>}</div>
         <strong className="td-value">{money(row.amount)}</strong>
         {transform && row.actions.length > 0 && <div className="td-actions">
-          {row.actions.map(action => <button type="button" key={action.params.mode} disabled={busy || !page.current}
+          {row.actions.map(action => <button type="button" key={`${action.params.mode}-${action.params.id}`} disabled={busy || !page.current}
             className={action.params.mode === "open" ? "primary" : "secondary"} onClick={() => void begin(action)}>
             {action.label}
           </button>)}
@@ -76,8 +77,8 @@ export function TermDeposits({ budget, transform, accountId, filter, focus }: {
               const defaults = f.options.find(o => o.id === value)?.defaults;
               setValues(old => ({ ...old, [f.name]: value, ...defaults }));
             }};
-            return <label key={f.name}>{f.label}
-              {f.kind === "choice" ? <select {...bind}>{f.options.map(o => <option value={o.id} key={o.id}>{o.name}</option>)}</select>
+            return <label key={f.name}>{masked && f.name.startsWith("profit_") ? f.label.split(" · ")[0] : f.label}
+              {f.kind === "choice" ? <select {...bind}>{f.options.map(o => <option value={o.id} key={o.id}>{masked && f.name.toLowerCase().endsWith("transactionid") && o.id ? o.name.split(" · ").slice(0, -1).join(" · ") : o.name}</option>)}</select>
                 : f.kind === "money" ? <PrivateAmountInput {...bind} inputMode="decimal" />
                 : <input {...bind} type={f.kind === "date" ? "date" : "text"} />}
             </label>;

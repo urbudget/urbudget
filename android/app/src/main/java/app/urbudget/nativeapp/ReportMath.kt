@@ -2313,6 +2313,8 @@ data class Portfolio(
     val allocation: Allocation, val holdings: List<MergedHolding>, val income: PortfolioIncome,
     /** Open investment accounts nothing fills: they have a balance, and no known gain. */
     val unfilled: List<String>,
+    val depositValues: Map<String, Long> = emptyMap(),
+    val depositGain: Long? = null,
 )
 
 private fun JSONObject.amount(key: String): Long? = if (isNull(key)) null else optLong(key)
@@ -2368,6 +2370,8 @@ fun parsePortfolio(json: JSONObject): Portfolio {
                 it.list("byMonth").map { r -> HoldingMonth(r.str("month"), r.optLong("dividends"), r.optLong("tax"), r.fraction("yield")) }) },
             income.optLong("earned"), income.optLong("costs"), income.optLong("net"), income.amount("commissionsByMonth")),
         json.strings("unfilled"),
+        json.optJSONObject("termDeposits")?.list("months")?.associate { it.str("month") to it.optLong("balance") }.orEmpty(),
+        json.optJSONObject("termDeposits")?.optJSONObject("totals")?.optLong("gain"),
     )
 }
 
@@ -2813,12 +2817,12 @@ data class OverviewCard(val report: String, val figure: String, val tone: Tone, 
 
 /** The Investments card: what they're worth now, their gain over the months shown, and their value each month. */
 fun investmentsCard(p: Portfolio, ctx: ReportMoney): OverviewCard? {
-    if (p.accounts.isEmpty() || p.months.isEmpty()) return null
+    if ((p.accounts.isEmpty() && p.depositGain == null) || p.months.isEmpty()) return null
     val keys = p.months.map { it.month }
     val partial = partialIndex(keys, YearMonth.now().toString())
-    val values = p.months.map { it.value }
-    return OverviewCard(INVESTMENTS_REPORT, ctx.money(p.total.end), Tone.None,
-        Money.joined(listOfNotNull("${Words[R.string.ibkr_gain]} ${ctx.signed(p.total.gain)}", p.total.rate?.let { percentText(it, true) })),
+    val values = p.months.map { it.value + (p.depositValues[it.month] ?: 0L) }
+    return OverviewCard(INVESTMENTS_REPORT, ctx.money(p.total.end + (p.depositValues[p.to] ?: 0L)), Tone.None,
+        p.depositGain?.let { Words[R.string.account_type_term_deposit] + " · " + Words[R.string.ibkr_gain] + " " + ctx.signed(it) } ?: Money.joined(listOfNotNull("${Words[R.string.ibkr_gain]} ${ctx.signed(p.total.gain)}", p.total.rate?.let { percentText(it, true) })),
         MiniBarsModel(keys.map(::monthAbbrev), listOf(MiniSeries(Words[R.string.ibkr_value], 0, values)),
             keys.mapIndexed { i, m -> if (i == partial) soFar(reportMonthName(m)) else reportMonthName(m) },
             listOf(values.map { ctx.money(it) }), listOf(values.map { compactMoney(it.toDouble()) }), partial))

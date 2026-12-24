@@ -308,6 +308,9 @@ fn record(mut budget: Budget, method: &str, p: &Value, writes: &mut CommandWrite
         && budget.transactions.iter().any(|t| t.extra.contains_key(crate::posting_facts::KEY)) {
         budget.schema_version = 4;
     }
+    if method=="termDeposit" || matches!(method,"accountCreate"|"accountUpdate") && p["accountType"]=="termDeposit" {
+        budget.schema_version=budget.schema_version.max(5);
+    }
     if matches!(owner, Writer::Workflow | Writer::Account) {
         writes.capture_controls(&budget,method,p)?;
     }

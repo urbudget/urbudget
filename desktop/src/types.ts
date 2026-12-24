@@ -514,7 +514,7 @@ export type PortfolioHolding = {
  * the budget's currency; rates and shares are fractions; a figure that can't be known is null.
  */
 export type Portfolio = {
-  termDeposits?: { totals: { gain: number; closing: number }; months: { month: string; balance: number }[] };
+  termDeposits?: { upcoming: { date: string; due: boolean }[]; totals: { gain: number; closing: number }; months: { month: string; balance: number }[] };
   from: string;
   to: string;
   total: { start: number; end: number; put: number; gain: number; rate: number | null; yearly: number | null; days: number; realised: number | null };

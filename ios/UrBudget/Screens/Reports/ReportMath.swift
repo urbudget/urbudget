@@ -563,7 +563,9 @@ enum ReportMath {
             reporting: paid["reporting"].array.map(\.string), silent: paid["silent"].array.map(\.string),
             earned: paid.long("earned"), commissionsByMonth: optionalAmount(paid, "commissionsByMonth"), costs: paid.long("costs"), net: paid.long("net"))
         return Portfolio(from: json.text("from"), to: json.text("to"), total: total, months: months, accounts: accounts, allocation: allocation,
-                         holdings: holdings, income: income, unfilled: json["unfilled"].array.map(\.string))
+                         holdings: holdings, income: income, unfilled: json["unfilled"].array.map(\.string),
+                         depositValues: Dictionary(uniqueKeysWithValues: json["termDeposits"].rows("months").map { ($0.text("month"), $0.long("balance")) }),
+                         depositGain: json["termDeposits"].isNull ? nil : json["termDeposits"]["totals"].long("gain"))
     }
 
     /// The engine's balance sheet (`balanceSheet`).
@@ -1610,6 +1612,8 @@ struct Portfolio: Equatable, Sendable {
     var income: PortfolioIncome
     /// Open investment accounts nothing keeps holdings for.
     var unfilled: [String]
+    var depositValues: [String: Int64] = [:]
+    var depositGain: Int64? = nil
 }
 
 struct ReportPayeeSpend: Equatable, Sendable {

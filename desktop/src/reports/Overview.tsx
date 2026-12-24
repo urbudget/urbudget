@@ -142,8 +142,9 @@ export function Overview<K extends string>({
         if (p?.termDeposits) {
           const deposits = p.termDeposits;
           const values = p.months.map((m, i) => m.value + (deposits.months[i]?.balance ?? 0));
+          const next = deposits.upcoming[0];
           return { figure: fmt(p.total.end + deposits.totals.closing),
-            note: `${t("Term deposits")} ${fmt(deposits.totals.closing)} · ${t("Gain")} ${signed(deposits.totals.gain)}`,
+            note: `${t("Term deposits")} ${fmt(deposits.totals.closing)} · ${t("Gain")} ${signed(deposits.totals.gain)}${next ? ` · ${formatDate(next.date)}` : ""}`,
             points: p.months.map((m, i) => ({ key: m.month, text: fmt(values[i]) })),
             chart: lines(values, p.months.findIndex(m => m.month === active)) };
         }

@@ -19,6 +19,26 @@ final class AccountRulesTests: XCTestCase {
         try NativeCore.engine("accountView", budget: budget, params: purchase.map { ["purchase": $0] } ?? [:])
     }
 
+    func testTermDepositCashAndProfitUseTheCorrectCheckingAccounts() throws {
+        var budget = bare([["id": "principal", "kind": "cash"], ["id": "profit", "kind": "cash"],
+                           ["id": "cd", "kind": "tracking", "accountType": "termDeposit", "openingBalance": 250_000]])
+        budget["schemaVersion"] = 5
+        budget["termDeposits"] = [["id": "t", "accountId": "cd", "reference": "0007", "start": "2026-01-02",
+                                   "maturity": "2026-10-20", "principal": 250_000, "quoted": 8_325, "interval": 0,
+                                   "destination": "principal", "profitDestination": "profit", "plan": "redeem"]]
+        let params: JSON = ["from": "2026-10", "to": "2026-10", "today": "2026-10-16"]
+        let data = try NativeCore.engine("termDepositReport", budget: budget, params: params)
+        let receipts = data["upcoming"][0].rows("receipts")
+        XCTAssertEqual(receipts.map { $0.text("accountId") }, ["principal", "profit"])
+        XCTAssertEqual(receipts.map { $0.long("amount") }, [250_000, 8_325])
+        XCTAssertEqual(data["totals"].long("earned"), 0)
+        let alerts = try NativeCore.engine("termDepositAlerts", budget: budget, params: params)
+        XCTAssertEqual(alerts.rows("reminders").count, 1)
+        XCTAssertEqual(alerts.long("due"), 0)
+        let form = try NativeCore.engine("termDepositForm", budget: budget, params: ["accountId": "cd", "id": "t", "mode": "redeem"])
+        XCTAssertEqual(form.rows("fields").first { $0.text("name") == "profitDestination" }?.text("value"), "profit")
+    }
+
     func testC01SectionsMembershipAndTotalsMatchTheSharedFixture() throws {
         let c01 = try fixture()["c01"]
         let seen = try view(c01["budget"]), expected = c01["expected"]
