@@ -517,6 +517,9 @@ private fun ReportsOverview(budget: JSONObject, month: String, onMonth: (String)
                     item(key = "month", contentType = "month") {
                         Row(Modifier.fillMaxWidth()) { Box(Modifier.tourTarget(pageTarget(PageHelp.REPORTS, "range"))) { MonthSelector(month, onMonth) } }
                     }
+                    if (budget.rows("accounts").any { it.text("accountType") == "termDeposit" || it.isSavingsAccount() }) item(key = "savings") {
+                        TermDepositEntry(budget, vm, Modifier.fillMaxWidth().padding(vertical = 6.dp), month = month, savings = true)
+                    }
                     if (budget.rows("accounts").any { it.text("accountType") == "termDeposit" }) item(key = "deposits") {
                         TermDepositEntry(budget, vm, Modifier.fillMaxWidth().padding(vertical = 6.dp), month = month)
                     }
@@ -961,7 +964,7 @@ private fun ReportPage(
     }
     val accountView = rememberAccountView(vm, budget)
     val accountGroups = remember(context, accountView, forecast, investing) {
-        context?.takeIf { accountView != null }?.let { ctx -> accountFilterGroups(ctx, { accountView?.get(it)?.reportGroup }, forecast, investing) }.orEmpty()
+        context?.takeIf { accountView != null }?.let { ctx -> accountFilterGroups(ctx, { id -> accountView?.get(id)?.let { if (forecast && it.type == "termDeposit") "tracking" else it.reportGroup } }, forecast, investing) }.orEmpty()
     }
     val categoryGroups = remember(context) { context?.let { categoryFilterGroups(it) }.orEmpty() }
     val accountLabel = filterSummary(accountGroups, accounts, stringResource(if (forecast) R.string.reports_all_budget_accounts else R.string.reports_all_accounts)) {

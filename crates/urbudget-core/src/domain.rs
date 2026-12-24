@@ -208,6 +208,7 @@ pub(crate) fn valid_posting_text(row:&Transaction) -> bool {
 
 pub fn validate(b: &Budget) -> Result<(), String> {
     validate_part(b, Usage::default())?;
+    crate::savings::validate(b)?;
     crate::deposits::validate(b)
 }
 
@@ -923,12 +924,14 @@ impl Account {
             .unwrap_or(true)
     }
     pub fn on_budget(&self) -> bool {
-        self.kind != AccountKind::Tracking
-            && self
-                .extra
-                .get("onBudget")
-                .and_then(Value::as_bool)
-                .unwrap_or(true)
+        if self.kind == AccountKind::Tracking {
+            return crate::deposits::is_account(self) && self.extra.get("onBudget") == Some(&Value::Bool(true));
+        }
+        self.extra.get("onBudget").and_then(Value::as_bool).unwrap_or(true)
+    }
+    /// A CD can back envelopes, but only its cash receipts enter the spending forecast.
+    pub fn in_cash_forecast(&self) -> bool {
+        self.kind != AccountKind::Tracking && self.on_budget()
     }
 }
 /// The id of the placeholder category bank imports make, and the names a budget's own placeholder

@@ -1691,6 +1691,7 @@ export default function App() {
                     balanceMode: opening?.balanceMode ?? "signed",
                     note: account.note || null,
                     netWorth: account.netWorth,
+                    ...(account.accountType === "termDeposit" ? { onBudget: account.onBudget === true } : {}),
                     creditLimit: account.creditLimit ?? null,
                   })];
               // A loan's details (loan_writes.rs): saved with its plan kept, or (null) taken away with

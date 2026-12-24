@@ -111,7 +111,7 @@ class SubcategoryIndex(budget: JSONObject) {
         }
         for (a in budget.optJSONArray("accounts").objectList()) {
             val id = a.stringAt("id") ?: continue
-            onBudget[id] = a.stringAt("kind") != "tracking" && a.optBoolean("onBudget", true)
+            onBudget[id] = AccountTypes.onBudget(a)
         }
     }
 

@@ -130,6 +130,7 @@ fn a_fresh_start_keeps_an_explicit_type_and_leaves_an_account_without_evidence_a
 
 fn created(type_: &str, balance: i64, mode: Option<BalanceMode>) -> Result<Budget, String> {
     create(Budget::default(), NewAccount {
+        on_budget: false,
         id: "new".into(), name: "New".into(), account_type: type_.into(), balance, balance_mode: mode,
         note: None, net_worth: None, credit_limit: None, payment_category_id: Some("pay-new".into()),
     })
@@ -167,6 +168,7 @@ fn c02_opening_balances_follow_the_mode_on_every_route() {
     assert!(signed_opening(i64::MIN, None, true).is_err());
     assert!(created("somethingElse", 0, None).is_err());
     assert!(created("creditCard", 100, Some(BalanceMode::Owed)).and_then(|b| create(b, NewAccount {
+        on_budget: false,
         id: "new".into(), name: "Again".into(), account_type: "checking".into(), balance: 0, balance_mode: None,
         note: None, net_worth: None, credit_limit: None, payment_category_id: None,
     })).is_err(), "an id in use");

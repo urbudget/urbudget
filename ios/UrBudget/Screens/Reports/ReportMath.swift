@@ -651,7 +651,7 @@ enum ReportMath {
         let accounts = budget.rows("accounts").map { a -> ReportAccount in
             let kind = a.text("kind")
             return ReportAccount(id: a.text("id"), name: a.text("name"), kind: kind, archived: a.flag("archived"),
-                                 onBudget: kind != "tracking" && a.flag("onBudget", true), inNetWorth: a.flag("netWorth", true))
+                                 onBudget: AccountTypes.onBudget(a), inNetWorth: a.flag("netWorth", true))
         }
         let categories = budget.rows("categories").map {
             ReportCategory(id: $0.text("id"), name: $0.text("name"), group: $0.text("group"),

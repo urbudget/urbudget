@@ -562,7 +562,8 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
         // What's assigned to later months, as a note under Unassigned. While the "Assigned ahead" tip says the same
         // above it, the note steps aside, unless a later month is short (a warning the tip doesn't give).
         val futureNote = (shown.futureAssigned != 0L || shown.shortfalls.isNotEmpty()) && (shownTip?.id != "ahead" || shown.shortfalls.isNotEmpty())
-        val leading = listOf(viewOnly, shownMonth != current, !noAccounts || shown.rta != 0L, futureNote,
+        val budgetCD = budget.rows("accounts").any { it.text("accountType") == "termDeposit" && it.optBoolean("onBudget") }
+        val leading = listOf(viewOnly, shownMonth != current, !noAccounts || shown.rta != 0L, budgetCD, futureNote,
             (shown.needsCategory?.total ?: 0) > 0, (counts["overspent"] ?: 0) > 0 && filter == "all", shown.monthNote != null && filter == "all", uncategorizedShown, shownTip != null,
             shownJourney != null, practicing, shownSetup != null)
         KeepAtTop(budgetList, leading)
@@ -618,6 +619,9 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
                 // Its sheet is for the month asked for: not to be opened from the figure of the month being left.
                 UnassignedBanner(shown.rta, shownMonth, currency, pageItem().padding(horizontal = cardInset).padding(top = 4.dp, bottom = 12.dp).heldBack(leaving, page.slow)
                     .tourTarget(TourStops.UNASSIGNED)) { assigning = true }
+            }
+            if (budgetCD) item(key = "liquidity", contentType = "notice") {
+                LiquidityEntry(budget, vm, pageItem().padding(horizontal = cardInset).padding(bottom = 12.dp))
             }
             if (futureNote) item(key = "future", contentType = "notice") {
                 val text = buildList {

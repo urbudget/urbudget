@@ -305,6 +305,7 @@ internal fun AccountDialog(original: JSONObject?, budget: JSONObject, vm: Budget
     var limit by remember { mutableStateOf(smsCreditLimit(original)?.let(::amountText) ?: "") }
     var note by remember { mutableStateOf(original?.text("note") ?: "") }
     var archived by remember { mutableStateOf(original?.optBoolean("archived") ?: false) }
+    var includeCD by remember { mutableStateOf(false) }
     var netWorth by remember { mutableStateOf(original?.let(AccountTypes::inNetWorth) ?: true) }
     // F05 (brief 01): changes to its reconciled entries are reviewed first.
     val protecting = original?.optBoolean("confirmReconciledChanges") ?: false
@@ -354,6 +355,7 @@ internal fun AccountDialog(original: JSONObject?, budget: JSONObject, vm: Budget
                 val params = JSONObject().put("id", accountId).put("name", name.trim()).put("accountType", type)
                     .put("balance", if (sized) kotlin.math.abs(typed) else typed).put("balanceMode", if (sized) mode else "signed")
                     .put("note", note).put("netWorth", counted)
+                if (type == "termDeposit") params.put("onBudget", includeCD)
                 creditLimit?.let { params.put("creditLimit", it) }
                 vm.saveAccountChange("accountCreate", params, terms)
             } else {
@@ -392,7 +394,12 @@ internal fun AccountDialog(original: JSONObject?, budget: JSONObject, vm: Budget
     }, tour = formTour) {
         Field(name, { name = it }, stringResource(R.string.account_name))
         Box(Modifier.tourTarget(formTarget(FormTours.ACCOUNT, "type"))) { Choice(stringResource(R.string.account_type), type, typeChoices, { type = it }) }
-        Notice(when (kind) { "cash" -> stringResource(R.string.account_kind_cash_help); "credit" -> stringResource(R.string.account_kind_credit_help); else -> stringResource(R.string.account_kind_tracking_help) },
+        Notice(when {
+            type == "termDeposit" -> stringResource(R.string.deposit_budget_help)
+            kind == "cash" -> stringResource(R.string.account_kind_cash_help)
+            kind == "credit" -> stringResource(R.string.account_kind_credit_help)
+            else -> stringResource(R.string.account_kind_tracking_help)
+        },
             tone = "info", icon = iconForType(type, kind))
         // An existing account's opening balance is a figure of the budget's: masked until shown (Hide amounts).
         PrivateAmountField(balance, { typedNow ->
@@ -427,6 +434,9 @@ internal fun AccountDialog(original: JSONObject?, budget: JSONObject, vm: Budget
         }
         Field(note, { note = it }, stringResource(R.string.note_label), lines = 3)
         if (kind == "tracking" || original != null) ListCard {
+            if (original == null && type == "termDeposit") {
+                SwitchRow(stringResource(R.string.deposit_in_budget), includeCD, { includeCD = it }, divider = true)
+            }
             if (kind == "tracking") Box(Modifier.tourTarget(formTarget(FormTours.ACCOUNT, "netWorth"))) {
                 SwitchRow(stringResource(R.string.account_count_in_net_worth), netWorth, { netWorth = it }, divider = original != null,
                     subtitle = if (netWorth) null else stringResource(R.string.account_count_in_net_worth_off))

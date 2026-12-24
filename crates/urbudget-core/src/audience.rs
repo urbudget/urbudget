@@ -43,7 +43,7 @@ pub fn audience(name: &str) -> Option<Audience> {
         | "payday" | "flagNames" | "numberFormat" | "dateFormat" | "currencyFormat" | "forecastEveryday"
         | "confirmReconciledChanges" | "calculationAsOfMonth" | "calculationAsOfDate" | "freshStartHistory"
         | "loans" | "loanPeriods" | "payoffPlan" | "periodAdjustments" | "investments"
-        | crate::deposits::KEY | "pendingBankClaims"
+        | crate::deposits::KEY | crate::savings::KEY | "pendingBankClaims"
         // Accounts and categories.
         | "accountType" | "onBudget" | "closed" | "creditLimit" | "netWorth" | "lastReconciliation"
         | "note" | "goal" | "hidden" | "hiddenUntil" | "subcategories" | "paymentAccountId"

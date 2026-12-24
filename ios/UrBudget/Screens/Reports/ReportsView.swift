@@ -422,6 +422,9 @@ private struct ReportsOverview: View {
     var body: some View {
         AppList {
             monthSection
+            if store.budget?.rows("accounts").contains(where: { $0.isSavingsAccount || $0.text("accountType") == "termDeposit" }) == true {
+                Section { TermDepositEntry(savings: true) }
+            }
             if store.budget?.rows("accounts").contains(where: { $0.text("accountType") == "termDeposit" }) == true {
                 Section { TermDepositEntry() }
             }
@@ -1017,7 +1020,7 @@ private struct ReportPage: View {
         guard let context else { return [] }
         if isInvestments { return ReportMath.holdingsFilterGroups(context) }
         let read = AccountsKeep.shared.latest(store)?.accounts ?? []
-        let groups = Dictionary(read.map { ($0.id, $0.reportGroup) }, uniquingKeysWith: { first, _ in first })
+        let groups = Dictionary(read.map { ($0.id, isForecast && $0.type == "termDeposit" ? "tracking" : $0.reportGroup) }, uniquingKeysWith: { first, _ in first })
         return ReportMath.accountFilterGroups(context, groups: groups, budgetOnly: isForecast)
     }
 

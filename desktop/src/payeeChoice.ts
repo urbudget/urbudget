@@ -1,3 +1,4 @@
+import { onBudget } from "./accounts";
 import type { Budget } from "./types";
 
 /**
@@ -66,7 +67,7 @@ export const BUDGET_CONTEXT = "budget";
 export const contextOf = (b: Pick<Budget, "accounts">, accountId: string | null | undefined, transfer?: string | null) => {
   if (transfer) return "transfer";
   const account = b.accounts.find((a) => a.id === accountId);
-  return account && (account.kind === "tracking" || account.onBudget === false) ? "offBudget" : BUDGET_CONTEXT;
+  return account && !onBudget(account) ? "offBudget" : BUDGET_CONTEXT;
 };
 export const lookupKey = (context: string, direction: Direction, payee: string) =>
   `${context}|${direction}|${normalizePayee(payee)}`;

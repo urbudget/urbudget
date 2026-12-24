@@ -40,6 +40,7 @@ pub(super) const SERVER: &[(&str, &str)] = &[
 ];
 
 pub(super) const MESSAGES: &[(&str, &str)] = &[
+    ("Liquidity", "Liquidità"),
     ("Term deposits", "Depositi vincolati"),
     ("Owner", "Proprietario"),
     ("Editor", "Editor"),

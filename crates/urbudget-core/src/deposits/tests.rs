@@ -325,3 +325,275 @@ fn imported_credit_to_an_unexpected_account_requires_review() {
     assert_eq!(crate::accounts::balances(&b).unwrap()["other"], 50190000);
     assert_eq!(query(&b)["totals"]["gain"], 190000);
 }
+
+fn switch(b: Budget, mode: &str) -> Budget {
+    let preview = form(
+        &b,
+        &json!({"accountId":"cd","mode":mode,"today":"2026-12-01"}),
+    )
+    .unwrap();
+    assert!(preview["review"].as_array().unwrap().len() >= 3);
+    write(b, preview["params"].clone())
+}
+fn with_link(b: Budget, category: &str, amount: &str) -> Budget {
+    let t = terms(&b).unwrap().into_iter().find(Term::pending).unwrap();
+    write(
+        b,
+        json!({"accountId":"cd","mode":"link","id":t.id,"revision":revision(&t),"categoryId":category,"amount":amount}),
+    )
+}
+#[test]
+fn budgeted_cds_keep_category_assignments_and_forecast_only_real_cash() {
+    let mut b = sample();
+    b.assignments.push(Assignment {
+        category_id: "park".into(),
+        amount: 50000000,
+        month: "2026-11".into(),
+        extra: Default::default(),
+    });
+    let mut p = open();
+    p["categoryId"] = json!("park");
+    let off = write(b, p);
+    let b = switch(off, "includeBudget");
+    assert!(!crate::accounts::purchase_eligible(&b.accounts[1]));
+    let b = with_link(b, "park", "400000");
+    let s = calculate(&b, "2026-12").unwrap();
+    assert_eq!(
+        (s.available, s.ready_to_assign, s.income, s.net_worth),
+        (50000000, 10000000, 0, 60000000)
+    );
+    let q = liquidity::report(&b, &json!({"today":"2026-12-01","through":"2026-12-31"})).unwrap();
+    assert_eq!(q["budgetFunds"], 60000000);
+    assert_eq!(q["liquid"], 10000000);
+    assert_eq!(q["locked"], 50000000);
+    assert_eq!(q["categories"][0]["accessible"], 10000000);
+    let f = reports::forecast(&b, "2026-12-01", "2026-12-31").unwrap();
+    assert!(!f.balances.contains_key("cd"));
+    assert_eq!(f.closing_balances["bank"], 60190000);
+    assert_eq!(query(&b)["totals"]["onBudgetBalance"], 50000000);
+    let off = switch(b.clone(), "excludeBudget");
+    assert_eq!(calculate(&off, "2026-12").unwrap().available, 0);
+    assert_eq!(
+        liquidity::report(&off, &json!({"today":"2026-12-01"})).unwrap()["linked"],
+        0
+    );
+    for (mode, cash, locked, inflow) in [
+        ("redeem", 60190000, 0, 50190000),
+        ("renewAll", 10000000, 50190000, 0),
+        ("renewPrincipal", 10190000, 50000000, 190000),
+    ] {
+        let next = write(b.clone(), pay(&b, mode));
+        let r = reports::calculate(
+            &next,
+            &reports::Filter {
+                from: "2026-11".into(),
+                to: "2026-12".into(),
+                account_ids: vec![],
+                category_ids: vec![],
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            (r.income, r.spending, r.months[1].net_worth),
+            (190000, 0, 60190000)
+        );
+        assert_eq!(
+            (r.months[0].outflow, r.months[1].inflow),
+            (50000000, inflow)
+        );
+        let s = calculate(&next, "2026-12").unwrap();
+        assert_eq!(
+            (s.ready_to_assign, s.available, s.income),
+            (10190000, 50000000, 190000)
+        );
+        let data = liquidity::report(&next, &json!({"today":"2026-12-31"})).unwrap();
+        assert_eq!(data["locked"], locked);
+        assert_eq!(data["liquid"], cash);
+        assert_eq!(data["linked"], if locked == 0 { 0 } else { 40000000 });
+        assert_eq!(
+            reports::forecast(&next, "2027-01-01", "2027-01-31")
+                .unwrap()
+                .ahead
+                .income_monthly,
+            0
+        );
+    }
+}
+#[test]
+fn budget_cd_creation_partial_withdrawal_fees_and_links() {
+    let mut b = sample();
+    b.accounts.pop();
+    let mut b = commands::apply(
+        b,
+        "accountCreate",
+        &json!({"id":"cd","name":"CD","accountType":"termDeposit","onBudget":true}),
+    )
+    .unwrap()
+    .budget;
+    b.categories.push(
+        serde_json::from_value(json!({"id":"home","name":"Home","group":"Saving","target":0}))
+            .unwrap(),
+    );
+    assert!(b.accounts[1].on_budget());
+    let b = with_link(
+        with_link(write(b, open()), "park", "300000"),
+        "home",
+        "200000",
+    );
+    let t = terms(&b).unwrap().remove(0);
+    assert!(commands::apply(b.clone(),"termDeposit",&json!({"accountId":"cd","mode":"link","id":t.id,"revision":revision(&t),"categoryId":"home","amount":"200001"})).is_err());
+    let mut partial = pay(&b, "partial");
+    partial["principal"] = json!("100000");
+    partial["profit"] = json!("0");
+    partial["fee"] = json!("20");
+    partial["feeCategoryId"] = json!("home");
+    let b = write(b, partial);
+    let q = liquidity::report(&b, &json!({"today":"2026-12-31"})).unwrap();
+    assert_eq!(q["linked"], 40000000);
+    assert_eq!(q["categories"][0]["locked"], 16000000);
+    assert_eq!(q["categories"][1]["locked"], 24000000);
+    assert_eq!(q["liquid"], 19998000);
+    let s = calculate(&b, "2026-12").unwrap();
+    assert_eq!((s.income, s.activity), (0, -2000));
+}
+#[test]
+fn liquidity_warns_before_a_later_maturity_and_stale_reviews_fail() {
+    let mut b = switch(write(sample(), open()), "includeBudget");
+    let form = form(
+        &b,
+        &json!({"mode":"excludeBudget","accountId":"cd","today":"2026-12-01"}),
+    )
+    .unwrap();
+    b.transactions.push(serde_json::from_value(json!({"id":"bill","accountId":"bank","date":"2026-12-09","payee":"Bill","memo":"","amount":-15000000,"status":"uncleared",
+        "splits":[{"categoryId":"park","amount":-15000000}]})).unwrap());
+    assert!(commands::apply(b.clone(), "termDeposit", &form["params"]).is_err());
+    let q = liquidity::report(&b, &json!({"today":"2026-12-01","through":"2026-12-31"})).unwrap();
+    assert_eq!(q["scheduledShortfall"], 5000000);
+    assert_eq!(q["firstScheduledShortfall"], "2026-12-09");
+    assert_eq!(q["nextReceipt"], "2026-12-24");
+    assert_eq!(q["liquid"], 10000000);
+}
+
+#[test]
+fn membership_and_link_undo_survive_reopening_the_budget() {
+    use crate::{commands::Step, store::Store};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("on-budget.sqlite3");
+    let mut store = Store::open_budget(&path, "cds").unwrap();
+    let token = store.status().unwrap().token;
+    let base = write(sample(), open());
+    let token = store.save(&base, &token).unwrap().token;
+    let preview = form(
+        &base,
+        &json!({"mode":"includeBudget","accountId":"cd","today":"2026-12-01"}),
+    )
+    .unwrap();
+    let t = terms(&base).unwrap().remove(0);
+    let steps = vec![preview["params"].clone(),json!({"mode":"link","accountId":"cd","id":t.id,"revision":revision(&t),"categoryId":"park","amount":"200"})]
+        .into_iter().map(|params|Step::Command{method:"termDeposit".into(),params}).collect();
+    let (edit, _) = store
+        .edit_steps(&token, steps, "2026-12", None, None)
+        .unwrap();
+    drop(store);
+    let mut store = Store::open_budget(&path, "cds").unwrap();
+    let (after, status) = store.saved().unwrap();
+    assert!(after.accounts[1].on_budget());
+    assert_eq!(
+        liquidity::report(&after, &json!({"today":"2026-12-01"})).unwrap()["linked"],
+        20000
+    );
+    let fresh = crate::fresh_start::create(&after, "New", "2026-12-01").unwrap();
+    assert_eq!(
+        liquidity::report(&fresh, &json!({"today":"2026-12-01"})).unwrap()["linked"],
+        20000
+    );
+    store.edit_patch(&status.token, edit.inverse).unwrap();
+    let (restored, _) = store.saved().unwrap();
+    assert!(!restored.accounts[1].on_budget());
+    assert!(terms(&restored).unwrap()[0].links.is_empty());
+}
+
+#[test]
+fn retained_income_is_gross_and_its_fee_is_spending_once() {
+    let b = with_link(
+        switch(write(sample(), open()), "includeBudget"),
+        "park",
+        "500000",
+    );
+    let mut action = pay(&b, "renewAll");
+    action["fee"] = json!("20");
+    assert!(commands::apply(b.clone(), "termDeposit", &action).is_err());
+    action["feeCategoryId"] = json!("park");
+    let b = write(b, action);
+    let s = calculate(&b, "2026-12").unwrap();
+    assert_eq!(
+        (s.income, s.activity, s.net_worth),
+        (190000, -2000, 60188000)
+    );
+    let r = reports::calculate(
+        &b,
+        &reports::Filter {
+            from: "2026-12".into(),
+            to: "2026-12".into(),
+            account_ids: vec![],
+            category_ids: vec![],
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        (
+            r.income,
+            r.spending,
+            r.months[0].inflow,
+            r.months[0].outflow
+        ),
+        (190000, 2000, 0, 0)
+    );
+    let q = liquidity::report(&b, &json!({"today":"2026-12-31"})).unwrap();
+    assert_eq!(q["linked"], 50000000);
+    assert_eq!(q["unlinked"], 188000);
+    assert_eq!(q["categories"][0]["fundingGap"], 50000000);
+    let t = terms(&b).unwrap().into_iter().find(Term::pending).unwrap();
+    let remove = form(
+        &b,
+        &json!({"accountId":"cd","mode":"unlink","id":t.id,"categoryId":"park"}),
+    )
+    .unwrap();
+    let updated = write(b, remove["params"].clone());
+    assert_eq!(
+        liquidity::report(&updated, &json!({"today":"2026-12-31"})).unwrap()["linked"],
+        0
+    );
+    assert_eq!(
+        calculate(&updated, "2026-12").unwrap().ready_to_assign,
+        s.ready_to_assign
+    );
+}
+
+#[test]
+fn replacing_a_linked_category_merges_reservations_even_while_off_budget() {
+    let mut b = sample();
+    b.categories.push(
+        serde_json::from_value(json!({"id":"other","name":"Other","group":"Savings","target":0}))
+            .unwrap(),
+    );
+    let b = switch(write(b, open()), "includeBudget");
+    let b = with_link(with_link(b, "park", "300"), "other", "200");
+    let mut b = switch(b, "excludeBudget");
+    let mut request = json!({"id":"park","replacement":"other"});
+    let view = crate::category_replace::preview(&b, &request).unwrap();
+    assert_eq!(view["usage"]["termDeposits"], 1);
+    assert_eq!(view["used"], true);
+    request["confirmedPreviewKey"] = view["previewKey"].clone();
+    crate::category_replace::delete(&mut b, &request).unwrap();
+    let mut b = switch(b, "includeBudget");
+    let state = liquidity::report(&b, &json!({"today":"2026-12-01"})).unwrap();
+    assert_eq!(state["linked"], 50000);
+    assert_eq!(state["categories"][0]["categoryId"], "other");
+    assert_eq!(state["categories"][0]["locked"], 50000);
+    let mut request = json!({"id":"other","replacement":null});
+    request["confirmedPreviewKey"] =
+        crate::category_replace::preview(&b, &request).unwrap()["previewKey"].clone();
+    crate::category_replace::delete(&mut b, &request).unwrap();
+    assert!(terms(&b).unwrap()[0].links.is_empty());
+}

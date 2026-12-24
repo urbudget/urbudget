@@ -18,6 +18,13 @@ enum AccountTypes {
     static func label(_ type: String) -> String { all.first { $0.id == type }?.label ?? type }
 
     /// Tracking accounts can opt out of net worth; nothing else does.
+    static func onBudget(_ account: JSON) -> Bool {
+        if account.text("kind") == "tracking" {
+            return account.text("accountType") == "termDeposit" && account.flag("onBudget")
+        }
+        return account.flag("onBudget", true)
+    }
+
     static func inNetWorth(_ account: JSON) -> Bool { account["netWorth"] != .bool(false) }
 
     /// A credit account's limit in cents, or nil when it has none. Android and the desktop keep it

@@ -102,7 +102,7 @@ struct SubcategoryIndex: Sendable {
         var onBudget: [String: Bool] = [:]
         for a in budget.rows("accounts") {
             guard let id = stringAt(a, "id") else { continue }
-            onBudget[id] = stringAt(a, "kind") != "tracking" && a.flag("onBudget", true)
+            onBudget[id] = AccountTypes.onBudget(a)
         }
         self.onBudget = onBudget
         let valued = Set(budget.rows("investments").filter { !$0["values"].array.isEmpty }.compactMap { stringAt($0, "accountId") })

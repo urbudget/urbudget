@@ -4386,4 +4386,8 @@
     <string name="term_deposits_due">%1$s à échéance</string>
     <string name="term_deposits_from">Mois de début</string>
     <string name="term_deposits_to">Mois de fin</string>
+    <string name="deposit_budget_help">Les dépôts inclus dans le budget peuvent financer des catégories. Le solde reste bloqué jusqu’à sa libération par la banque.</string>
+    <string name="deposit_in_budget">Inclure le dépôt dans le budget</string>
+    <string name="deposit_liquidity">Liquidités</string>
+    <string name="savings_deposits">Épargne et dépôts</string>
 </resources>

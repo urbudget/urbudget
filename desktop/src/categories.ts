@@ -1,3 +1,4 @@
+import { onBudget as inBudget } from "./accounts";
 import type { Budget, Split, Subcategory, Transaction } from "./types";
 import { getDirection, msg, t } from "./i18n";
 
@@ -140,13 +141,13 @@ export function subcategoryIndex(b: IndexedBudget): SubcategoryIndex {
   const accounts = new Map(b.accounts.map((a) => [a.id, a]));
   const onBudget = (id: string) => {
     const a = accounts.get(id);
-    return a ? a.kind !== "tracking" && a.onBudget !== false : undefined;
+    return a ? inBudget(a) : undefined;
   };
   let invested: Set<string> | undefined;
   const isInvested = (id: string) => {
     invested ??= new Set(
       b.accounts
-        .filter((a) => a.kind === "tracking" || a.onBudget === false)
+        .filter((a) => !inBudget(a))
         .filter((a) => {
           const own = typeof a.accountType === "string" && STATED_TYPES.has(a.accountType) ? a.accountType : undefined;
           const source = typeof a.source?.type === "string" && STATED_TYPES.has(a.source.type) ? a.source.type : undefined;

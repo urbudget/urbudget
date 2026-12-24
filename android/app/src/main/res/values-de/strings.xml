@@ -4339,4 +4339,8 @@
     <string name="term_deposits_due">%1$s fällig</string>
     <string name="term_deposits_from">Ab Monat</string>
     <string name="term_deposits_to">Bis Monat</string>
+    <string name="deposit_budget_help">Einlagen im Budget können Kategorien finanzieren. Das Guthaben bleibt gebunden, bis die Bank es freigibt.</string>
+    <string name="deposit_in_budget">Festgeld im Budget berücksichtigen</string>
+    <string name="deposit_liquidity">Liquidität</string>
+    <string name="savings_deposits">Sparen &amp; Festgeld</string>
 </resources>

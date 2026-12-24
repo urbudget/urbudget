@@ -443,7 +443,7 @@ pub fn plan_with(b: &Budget, today: &str, from: &str, to: &str, spending: Spendi
         copy.transactions.extend(scheduled);
         copy.extra.insert("calculationAsOfMonth".into(), json!(current));
         copy.extra.insert("calculationAsOfDate".into(), json!(today));
-        let account = b.accounts.iter().filter(|a| !a.archived && a.on_budget())
+        let account = b.accounts.iter().filter(|a| !a.archived && a.in_cash_forecast())
             .min_by_key(|a| a.kind != AccountKind::Cash).map(|a| a.id.clone());
         // Everyday spending by each planned month's end, then everything in date order.
         for month in &simulation {

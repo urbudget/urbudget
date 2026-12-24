@@ -109,8 +109,17 @@ impl<'a> Scope<'a> {
     }
     /// The money an entry moves into (positive) or out of (negative) the budget's chosen
     /// categories, for Money in and Money out. Starting balances move none.
-    pub(crate) fn cash_flow(&self, t: &Transaction, side: &Side) -> i64 {
-        if ledger::starting_balance(t) {
+    pub(crate) fn liquid_flow(&self, t: &Transaction, side: Option<&Side>) -> i64 {
+        let here = self.accounts[t.account_id.as_str()];
+        if let Some(peer) = t.transfer_account_id.as_deref() {
+            let other = self.accounts[peer];
+            if here.on_budget() && other.on_budget() && here.in_cash_forecast() != other.in_cash_forecast() {
+                let (id, amount) = if here.in_cash_forecast() { (t.account_id.as_str(), t.amount) } else { (peer, -t.amount) };
+                return if self.includes(id) && self.categories.is_empty() { amount } else { 0 };
+            }
+        }
+        let Some(side) = side else { return 0 };
+        if !self.accounts[side.account_id].in_cash_forecast() || ledger::starting_balance(t) {
             0
         } else if self.categories.is_empty() {
             t.amount * side.direction

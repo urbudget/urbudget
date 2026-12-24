@@ -108,7 +108,7 @@ struct TransactionEditor: View {
     private var scheduled: Bool { date > today && status == "uncleared" && (transfer.isEmpty || peerStatus == "uncleared") }
     /// A transfer between two budget accounts (or two tracking ones) moves money without a category.
     private var needsCategory: Bool {
-        transfer.isEmpty || (budget.row("accounts", id: account)?.text("kind") == "tracking") != (budget.row("accounts", id: transfer)?.text("kind") == "tracking")
+        transfer.isEmpty || budget.row("accounts", id: account).map(AccountTypes.onBudget) != budget.row("accounts", id: transfer).map(AccountTypes.onBudget)
     }
     /// A new transaction's status: cleared when Settings says so, unless it's in the future.
     private var newStatus: String { date <= today && newCleared ? "cleared" : "uncleared" }
@@ -709,7 +709,7 @@ struct TransactionEditor: View {
     /// with a category is a refund to it, and money leaving the budget for a tracking account is
     /// spending.
     private var categoryNote: String? {
-        let tracking = { (id: String) in budget.row("accounts", id: id)?.text("kind") == "tracking" }
+        let tracking = { (id: String) in budget.row("accounts", id: id).map(AccountTypes.onBudget) == false }
         if !transfer.isEmpty {
             // Out of a budget account into a tracking one, from whichever side it's entered.
             let leaves = direction == "out" ? !tracking(account) && tracking(transfer) : tracking(account) && !tracking(transfer)

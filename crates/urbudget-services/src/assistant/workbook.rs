@@ -87,6 +87,7 @@ pub enum Source {
     Months { from: String, to: String, account_ids: Vec<String> },
     /// The investment accounts by month, and what they hold today (`investment_stats::portfolio`).
     #[serde(rename_all = "camelCase")]
+    Savings { from: String, to: String, account_ids: Vec<String> },
     Investments { from: String, to: String, account_ids: Vec<String> },
     #[serde(rename_all = "camelCase")]
     Holdings { account_ids: Vec<String> },
@@ -99,6 +100,7 @@ impl Source {
             Source::Budget { .. } => "budget",
             Source::Spending { .. } => "spending",
             Source::Months { .. } => "months",
+            Source::Savings { .. } => "savings",
             Source::Investments { .. } => "investments",
             Source::Holdings { .. } => "holdings",
         }
@@ -200,13 +202,17 @@ fn source_from(s: &Value, names: &Names, month: &str) -> Result<Source, String> 
         kind @ ("investments" | "holdings") if crate::investments::read(names.budget).is_empty() && (kind == "holdings" || !names.budget.accounts.iter().any(urbudget_core::deposits::is_account)) => {
             Err("No investment account has holdings, so there is nothing for this sheet. Use get_holdings to see what there is.".into())
         }
+        "savings" => {
+            let (from, to) = range(s, month)?;
+            Ok(Source::Savings { from, to, account_ids: accounts()? })
+        }
         "investments" => {
             let (from, to) = range(s, month)?;
             Ok(Source::Investments { from, to, account_ids: accounts()? })
         }
         "holdings" => Ok(Source::Holdings { account_ids: accounts()? }),
-        "" => Err("Give the sheet a type: transactions, budget, spending, months, investments, holdings or table.".into()),
-        other => Err(format!("There is no sheet type \"{other}\". Use transactions, budget, spending, months, investments, holdings or table.")),
+        "" => Err("Give the sheet a type: transactions, budget, spending, months, savings, investments, holdings or table.".into()),
+        other => Err(format!("There is no sheet type \"{other}\". Use transactions, budget, spending, months, savings, investments, holdings or table.")),
     }
 }
 
@@ -356,6 +362,19 @@ pub fn fill(sheet: &Sheet, b: &Budget) -> Result<Grid, String> {
         Source::Budget { month } => budget(month, b)?,
         Source::Spending { from, to, account_ids, category_ids } => spending(from, to, account_ids, category_ids, b)?,
         Source::Months { from, to, account_ids } => months(from, to, account_ids, b)?,
+        Source::Savings { from, to, account_ids } => {
+            let report = urbudget_core::savings::report(b,&json!({"from":from,"to":to,"accountIds":account_ids}))?;
+            let columns = vec![col("Month",Kind::Month,false),col("Liquid savings",Kind::Money,false),
+                col("Term deposits",Kind::Money,false),col("Combined balance",Kind::Money,false),
+                col("Savings growth",Kind::Money,true),col("Savings interest",Kind::Money,true),
+                col("Deposit gain",Kind::Money,true),col("Net earnings",Kind::Money,true)];
+            let rows = report["months"].as_array().into_iter().flatten().map(|m|{
+                let mut row=vec![Cell::Month(m["month"].as_str().unwrap_or_default().into())];
+                row.extend(["liquid","locked","combined","growth","interest","depositGain","netEarnings"].map(|k|Cell::Money(m[k].as_i64().unwrap_or(0))));
+                row
+            }).collect();
+            (columns,rows,true)
+        }
         Source::Investments { from, to, account_ids } => investments(from, to, account_ids, b)?,
         Source::Holdings { account_ids } => holdings(account_ids, b)?,
     };
@@ -776,6 +795,7 @@ fn describe(source: &Source, names: &Names) -> (String, fn(usize) -> String) {
         Source::Budget { month } => (t!("Budget for {month}", month = month_label(month)), categories_badge),
         Source::Spending { from, to, .. } => (t!("Spending by category, {range}", range = range_label(from, to)), categories_badge),
         Source::Months { from, to, .. } => (t!("Income and spending, {range}", range = range_label(from, to)), months_badge),
+        Source::Savings { from, to, .. } => (format!("{} · {}",t!("savings account"),range_label(from,to)),months_badge),
         Source::Investments { from, to, .. } => (t!("Investments by month, {range}", range = range_label(from, to)), months_badge),
         Source::Holdings { .. } => (t!("What your investments hold today"), rows_badge),
     }

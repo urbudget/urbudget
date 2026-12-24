@@ -994,8 +994,8 @@ struct TransactionsList: View {
                 .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 10, trailing: 16))
                 .listRowBackground(Color.groupedBackground)
             }
-            if let account, !selecting, account.text("accountType") == "termDeposit" {
-                Section { TermDepositEntry(account: account.text("id")) }
+            if let account, !selecting, account.text("accountType") == "termDeposit" || account.isSavingsAccount {
+                Section { TermDepositEntry(account: account.text("id"), savings: account.isSavingsAccount) }
             }
             // What an investment account holds, as its broker reports it (Holdings.swift).
             if let account, !selecting, let held = Investments.holdings(store.budget, account: target.account) {

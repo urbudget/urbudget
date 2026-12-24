@@ -135,6 +135,8 @@ pub enum AccountOp {
     Add {
         id: String,
         payment_category: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        on_budget: bool,
         name: String,
         account_type: String,
         /// Its balance before any transaction, negative when owed.
@@ -275,6 +277,7 @@ pub enum Change {
     /// Money moved into or out of an investment account, as its broker listed it
     /// (`investments::pending`), brought into the budget.
     Deposits { account: String, picks: Vec<Pick> },
+    Savings { params: Value },
     TermDeposit { params: Value, seed: String },
     /// What an investment account holds on a day, read from a file the user gave or told in
     /// words (`investments::record`).
@@ -693,7 +696,7 @@ impl Change {
             Change::Categories { .. } => "categories",
             Change::Schedules { .. } => "schedules",
             Change::Delete { .. } => "delete",
-            Change::TermDeposit { .. } | Change::Deposits { .. } => "transactions",
+            Change::Savings { .. } | Change::TermDeposit { .. } | Change::Deposits { .. } => "transactions",
             Change::Holdings { .. } => "transactions",
         }
     }
@@ -852,11 +855,12 @@ impl Change {
                 use urbudget_core::accounts::{self, AccountUpdate, NewAccount};
                 for op in ops {
                     let edit = match op {
-                        AccountOp::Add { id, payment_category, name, account_type, opening_balance, credit_limit, note } => {
+                        AccountOp::Add { id, payment_category, name, account_type, opening_balance, credit_limit, note, on_budget } => {
                             if b.accounts.iter().any(|a| !a.archived && a.name.to_lowercase() == name.to_lowercase()) {
                                 return Err(t!("You already have an account named {name}.", name));
                             }
                             b = accounts::create(b, NewAccount {
+                                on_budget: *on_budget,
                                 id: id.clone(), name: name.clone(), account_type: account_type.clone(),
                                 balance: *opening_balance, balance_mode: None, net_worth: Some(true),
                                 note: Some(note.clone()), credit_limit: credit_limit.filter(|n| *n > 0),
@@ -1006,6 +1010,7 @@ impl Change {
                 }
                 b = workflows::apply(b, &json!({ "type": "bulk", "operation": "delete", "ids": ids }))?;
             }
+            Change::Savings { params } => urbudget_core::savings::apply(&mut b, params)?,
             Change::TermDeposit { params, seed } => urbudget_core::deposits::apply_seeded(&mut b, params, seed)?,
             Change::Deposits { account, picks } => {
                 let rows = waiting(&b, account)?;
@@ -1380,7 +1385,7 @@ impl Change {
             Change::Categories { ops } => ops.is_empty(),
             Change::Schedules { ops } => ops.is_empty(),
             Change::Delete { ids } => ids.is_empty(),
-            Change::TermDeposit { .. } => false,
+            Change::Savings { .. } | Change::TermDeposit { .. } => false,
             Change::Deposits { picks, .. } => picks.is_empty(),
             Change::Holdings { snapshot, .. } => snapshot.positions.is_empty() && snapshot.total.trim().is_empty() && snapshot.cash.trim().is_empty(),
         }
@@ -1566,7 +1571,7 @@ impl Change {
             }
             Change::Schedules { ops } => Change::Schedules { ops: ops.iter().enumerate().filter(|(i, _)| !r.skips(&format!("h:{i}"))).map(|(_, op)| op.clone()).collect() },
             Change::Delete { ids } => Change::Delete { ids: ids.iter().filter(|id| !r.skips(&format!("t:{id}"))).cloned().collect() },
-            Change::TermDeposit { .. } => self.clone(),
+            Change::Savings { .. } | Change::TermDeposit { .. } => self.clone(),
             Change::Deposits { account, picks } => Change::Deposits { account: account.clone(), picks: picks.iter().filter(|p| !r.skips(&format!("d:{}", p.row))).cloned().collect() },
             Change::Holdings { account, snapshot } => {
                 let mut kept = snapshot.clone();
@@ -1927,8 +1932,9 @@ fn card_as(change: &Change, before: &Budget, after: &Budget, single: Option<bool
             for (i, op) in ops.iter().enumerate() {
                 let key = Some(format!("a:{i}"));
                 rows.push(match op {
-                    AccountOp::Add { name, account_type, opening_balance, credit_limit, .. } => {
+                    AccountOp::Add { name, account_type, opening_balance, credit_limit, on_budget, .. } => {
                         let mut parts = vec![type_label(account_type)];
+                        if account_type == "termDeposit" { parts.push(urbudget_core::deposits::budget_label(*on_budget).to_owned()); }
                         if let Some(limit) = credit_limit.filter(|limit| *limit > 0) {
                             parts.push(t!("limit {amount}", amount = money(limit)));
                         }
@@ -2111,6 +2117,7 @@ fn card_as(change: &Change, before: &Budget, after: &Budget, single: Option<bool
                 ..Card::default()
             })
         }
+        Change::Savings { params } => super::tools::term_deposits::deposit_card(params,before,after,true),
         Change::TermDeposit { params, .. } => super::tools::term_deposits::card(params, before, after),
         Change::Deposits { account, picks } => {
             let was = Names::new(before);

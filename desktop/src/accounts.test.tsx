@@ -53,7 +53,19 @@ it("sets a tracking account's type and can leave it out of net worth", () => {
   );
 });
 
-it("budget accounts always count in net worth", () => {
+it.each([false, true])("creates a CD with explicit budget membership %s and independent net worth", (included) => {
+  const save = vi.fn();
+  render(<Form close={() => {}} save={save} />);
+  fireEvent.change(screen.getByLabelText("Account name"), { target: { value: "Fixed term" } });
+  fireEvent.change(screen.getByLabelText("Account type"), { target: { value: "termDeposit" } });
+  const toggle = screen.getByLabelText("Include term deposit in budget") as HTMLInputElement;
+  expect(toggle.checked).toBe(false);
+  if (included) fireEvent.click(toggle);
+  fireEvent.click(screen.getByRole("button", { name: "Add account" }));
+  expect(save.mock.calls[0][0]).toMatchObject({ accountType: "termDeposit", kind: "tracking", onBudget: included, netWorth: true });
+});
+
+it("cash accounts always count in net worth", () => {
   const save = vi.fn();
   render(<Form close={() => {}} save={save} />);
   fireEvent.change(screen.getByLabelText("Account name"), { target: { value: "Savings" } });

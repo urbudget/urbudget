@@ -1,5 +1,7 @@
 package app.urbudget.nativeapp.ui
 
+import app.urbudget.nativeapp.AccountTypes
+
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -769,8 +771,8 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
                         { reconcile(account) }, { editAccount(account) }, if (accountsView?.get(accountFilter)?.cardDestination == true) ({ payCard(account.text("id")) }) else null,
                         pageItem().padding(horizontal = cardInset).padding(bottom = 14.dp))
                 }
-                if (account?.text("accountType") == "termDeposit" && !selecting) item(key = "deposits") {
-                    TermDepositEntry(budget, vm, pageItem().padding(horizontal = cardInset).padding(bottom = 12.dp), accountFilter)
+                if (account != null && (account.text("accountType") == "termDeposit" || account.isSavingsAccount()) && !selecting) item(key = "deposits") {
+                    TermDepositEntry(budget, vm, pageItem().padding(horizontal = cardInset).padding(bottom = 12.dp), accountFilter, savings = account.isSavingsAccount())
                 }
                 // A loan's figures and payoff planner (LoanHeader.kt), or a debt's prompt to add them.
                 if (account != null && summary != null && loanShown) item(key = "loan", contentType = "loan") {
@@ -1421,10 +1423,10 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
     val repeatable = original == null && saveOverride == null
     // A transfer between two budget accounts (or two tracking ones) moves money without a category.
     val needsCategory = remember(budget, account, transfer) {
-        transfer.isBlank() || categorizeTransfers && (budget.row("accounts", account)?.text("kind") == "tracking") != (budget.row("accounts", transfer)?.text("kind") == "tracking")
+        transfer.isBlank() || categorizeTransfers && budget.row("accounts", account)?.let(AccountTypes::onBudget) != budget.row("accounts", transfer)?.let(AccountTypes::onBudget)
     }
     // Money in with a category is a refund to it; a transfer out to a tracking account is spending, so it takes one.
-    val tracking = { id: String -> budget.row("accounts", id)?.text("kind") == "tracking" }
+    val tracking = { id: String -> budget.row("accounts", id)?.let(AccountTypes::onBudget) == false }
     val refunds = refundLine(direction, category.isNotBlank() && category != Unassigned, transfer.isNotBlank(), splitMode)
     val leaves = transfer.isNotBlank() && needsCategory && leavesBudget(direction, tracking(account), tracking(transfer))
     // A new transaction's category comes from the engine's suggestions for this budget (payee_choice.rs), looked up when a

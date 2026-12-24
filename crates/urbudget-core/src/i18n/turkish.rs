@@ -40,6 +40,7 @@ pub(super) const SERVER: &[(&str, &str)] = &[
 ];
 
 pub(super) const MESSAGES: &[(&str, &str)] = &[
+    ("Liquidity", "Likidite"),
     ("Term deposits", "Vadeli mevduatlar"),
     ("Owner", "Sahip"),
     ("Editor", "Düzenleyici"),

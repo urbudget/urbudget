@@ -45,7 +45,7 @@ struct Uncategorized {
 
     init(budget: JSON) {
         for account in budget.rows("accounts") {
-            onBudget[account.text("id")] = account.text("kind") != "tracking" && account.flag("onBudget", true)
+            onBudget[account.text("id")] = AccountTypes.onBudget(account)
         }
     }
 

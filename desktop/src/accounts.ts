@@ -2,6 +2,8 @@ import type { Account } from "./types";
 import type { BalanceMode } from "./accountView";
 import { msg, t } from "./i18n";
 
+export const isSavingsAccount = (a: Account) => a.kind === "cash" && a.onBudget !== false && (a.accountType || a.source?.type) === "savings";
+
 /** Account types: cash and credit accounts, then tracking assets and liabilities. The type sets the
  * kind; the first two groups are named as the sidebar's sections are. */
 export const ACCOUNT_TYPES: { group: string; kind: Account["kind"]; types: [string, string][] }[] = [
@@ -61,7 +63,9 @@ export const creditLimitOf = (a: Account) =>
 // ---------- What an account is for (brief 02; accounts.rs is the reference) ----------
 
 /** Whether the account's money is in the budget: cash or credit, unless set outside it. */
-export const onBudget = (a: Account) => a.kind !== "tracking" && a.onBudget !== false;
+export const onBudget = (a: Account) => a.kind === "tracking"
+  ? a.accountType === "termDeposit" && a.onBudget === true
+  : a.onBudget !== false;
 
 /**
  * Report filters' account groups, apart from the sidebar's sections: Budget (open accounts whose

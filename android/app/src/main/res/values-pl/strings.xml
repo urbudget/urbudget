@@ -4805,4 +4805,8 @@
     <string name="term_deposits_due">Do wypłaty %1$s</string>
     <string name="term_deposits_from">Od miesiąca</string>
     <string name="term_deposits_to">Do miesiąca</string>
+    <string name="deposit_budget_help">Lokaty uwzględnione w budżecie mogą finansować kategorie. Środki pozostają zablokowane do czasu ich uwolnienia przez bank.</string>
+    <string name="deposit_in_budget">Uwzględnij lokatę w budżecie</string>
+    <string name="deposit_liquidity">Płynność</string>
+    <string name="savings_deposits">Oszczędności i lokaty</string>
 </resources>

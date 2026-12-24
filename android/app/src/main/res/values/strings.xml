@@ -4811,4 +4811,8 @@
     <string name="your_targets_cover_every_bill_ahead">Your targets cover every bill ahead.</string>
     <string name="youre_covered_through_month">You\'re covered through %1$s</string>
     <string name="until_you_add_your_income_the_days_only_show_what_goes_out">Until you add your income, the days only show what goes out.</string>
+    <string name="deposit_budget_help">On-budget deposits can fund categories. The balance stays locked until the bank releases it.</string>
+    <string name="deposit_in_budget">Include term deposit in budget</string>
+    <string name="deposit_liquidity">Liquidity</string>
+    <string name="savings_deposits">Savings &amp; Deposits</string>
 </resources>

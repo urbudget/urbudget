@@ -125,7 +125,7 @@ pub fn report_group(a: &Account) -> ReportGroup {
 
 /// An open account whose money is in the budget: where an ordinary purchase can start.
 pub fn purchase_eligible(a: &Account) -> bool {
-    !a.archived && a.on_budget()
+    !a.archived && a.in_cash_forecast()
 }
 /// An account a card can be paid from: open, cash and in the budget.
 pub fn payment_source(a: &Account) -> bool {
@@ -314,6 +314,8 @@ pub fn signed_opening(entered: i64, mode: Option<BalanceMode>, legacy_negates: b
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NewAccount {
+    #[serde(default)]
+    pub on_budget: bool,
     pub id: String,
     pub name: String,
     pub account_type: String,
@@ -345,7 +347,7 @@ pub fn create(mut b: Budget, new: NewAccount) -> Result<Budget, String> {
     let opening = signed_opening(new.balance, new.balance_mode, false)?;
     let mut extra = Map::from_iter([
         ("accountType".to_owned(), json!(known(&new.account_type))),
-        ("onBudget".to_owned(), json!(kind != AccountKind::Tracking)),
+        ("onBudget".to_owned(), json!(kind != AccountKind::Tracking || (new.account_type == "termDeposit" && new.on_budget))),
         ("netWorth".to_owned(), json!(kind != AccountKind::Tracking || new.net_worth.unwrap_or(true))),
     ]);
     if let Some(note) = new.note.filter(|n| !n.is_empty()) {
@@ -503,6 +505,9 @@ fn update_account(mut b: Budget, change: AccountUpdate) -> Result<Budget, String
             let kind = kind_for_type(type_).ok_or_else(|| t!("Choose an account type."))?;
             if kind != account.kind {
                 return Err(t!("Create a new account to change how {name} affects your budget.", name = old_name));
+            }
+            if kind == AccountKind::Tracking && (type_ == "termDeposit" || crate::deposits::is_account(account)) {
+                account.extra.insert("onBudget".into(), json!(false));
             }
             account.extra.insert("accountType".into(), json!(type_));
         }

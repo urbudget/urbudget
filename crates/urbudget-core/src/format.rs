@@ -7,7 +7,7 @@
 //! - The **SQLite storage protocol** is `PRAGMA user_version` of a budget's file. Protocol 4 is a
 //!   protocol-3 file with a schema and writer fences. Schema 4 needs protocol 5 so older
 //!   writers cannot overwrite the evidence behind a displayed status. Schema 5 requires
-//!   protocol 7 for term deposits. Protocol 6 was an incompatible, retired local experiment.
+//!   protocol 7 for term deposits and savings plans. Protocol 6 was a retired local experiment.
 //!
 //! A budget's schema is its *floor*: the largest of what the file already says, what an incoming
 //! copy says and what its content requires. It never goes down, through a patch, a merge, a
@@ -73,6 +73,8 @@ pub enum Reason {
     PostingFacts,
     /// Linked certificates require a writer that protects their ledger entries.
     TermDeposits,
+    /// Savings plans link goals and interest credits to their savings account.
+    SavingsPlans,
 }
 
 /// The schema some content needs, and why.
@@ -89,7 +91,7 @@ impl Default for Requirement {
 }
 impl Requirement {
     fn add(&mut self, reason: Reason) {
-        self.schema = self.schema.max(match reason { Reason::TermDeposits => 5, Reason::PostingFacts => 4, _ => 3 });
+        self.schema = self.schema.max(match reason { Reason::TermDeposits | Reason::SavingsPlans => 5, Reason::PostingFacts => 4, _ => 3 });
         self.reasons.insert(reason);
     }
     /// Both requirements at once.
@@ -149,6 +151,7 @@ fn transaction(t: &Transaction, r: &mut Requirement) {
 }
 /// The budget-level extras, read through `get`. Only the keys below can raise the schema.
 fn extras_in<'a>(get: impl Fn(&str) -> Option<&'a Value>, r: &mut Requirement) {
+    if present(get(crate::savings::KEY)) { r.add(Reason::SavingsPlans); }
     if present(get(crate::deposits::KEY)) { r.add(Reason::TermDeposits); }
     // Archived subcategories count: a reference to one must still resolve.
     if present(get("subcategories")) {
@@ -257,7 +260,7 @@ pub fn raise_to_floor(budget: &mut Budget, current: u32) {
 /// rendered by the register. A down-level envelope must never hide new facts.
 pub fn check_checkpoint(budget: &Budget, envelope: u64) -> Result<(), String> {
     if budget.schema_version >= 4 && envelope < 4 { return Err(update_required()); }
-    if (budget.extra.contains_key(crate::deposits::KEY) || budget.accounts.iter().any(crate::deposits::is_account))
+    if (budget.extra.contains_key(crate::savings::KEY) || budget.extra.contains_key(crate::deposits::KEY) || budget.accounts.iter().any(crate::deposits::is_account))
         && (budget.schema_version < 5 || envelope < 5) {return Err(update_required())}
     for t in &budget.transactions {
         if t.extra.contains_key(crate::posting_facts::KEY) {
@@ -463,6 +466,40 @@ mod storage {
         assert_eq!(snapshot.budget.schema_version, 2);
         assert_eq!((file(&path), layout(&path)), (before, shape), "no column, no trigger, same versions");
         assert!(backups(&path).is_empty());
+    }
+
+    #[test]
+    fn first_savings_plan_without_a_cd_backs_up_and_protects_the_budget() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("budget.sqlite3");
+        let mut budget = sample();
+        let cash = budget.accounts.iter_mut().find(|a| a.id == "cash").unwrap();
+        cash.extra.insert("accountType".into(), json!("savings"));
+        let (mut store, token) = saved(&path, &budget);
+        let before = file(&path);
+        assert_eq!(before.0, 3);
+        let steps = vec![Step::Command {
+            method: "savings".into(),
+            params: json!({"accountId":"cash", "mode":"configure", "rate":"1", "date":"2026-10-01"}),
+        }];
+        let upgrade = store.preview_steps(&token, steps.clone(), None).unwrap().upgrade.unwrap();
+        assert_eq!(upgrade.reasons, vec![Reason::SavingsPlans]);
+        assert_eq!((upgrade.to, upgrade.storage_to), (5, 7));
+        assert_eq!(file(&path), before);
+        assert!(backups(&path).is_empty());
+        let adopted = edit(&mut store, &token, steps, None).unwrap();
+        assert_eq!(adopted.patch.schema_version, Some(5));
+        assert_eq!(adopted.inverse.schema_version, None);
+        drop(store);
+        let [backup] = backups(&path).try_into().unwrap();
+        assert_eq!(file(&backup), before);
+        let original = Store::read_only(&backup, "b", true).unwrap().budget.unwrap();
+        assert!(!original.extra.contains_key(crate::savings::KEY));
+        assert_eq!(file(&path).0, 7);
+        let reopened = Store::open_budget(&path, "b").unwrap().saved().unwrap().0;
+        assert!(reopened.extra.contains_key(crate::savings::KEY));
+        assert!(check_checkpoint(&reopened, 4).is_err());
+        check_checkpoint(&reopened, 5).unwrap();
     }
 
     #[test]

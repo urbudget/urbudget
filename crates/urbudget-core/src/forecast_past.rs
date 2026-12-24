@@ -26,7 +26,7 @@ pub fn past_days(b: &Budget, from: &str, today: &str, through: &str, account_ids
     }
     let last = today.min(through);
     let chosen: HashSet<&str> = b.accounts.iter()
-        .filter(|a| a.on_budget() && (account_ids.is_empty() || account_ids.contains(&a.id)))
+        .filter(|a| a.in_cash_forecast() && (account_ids.is_empty() || account_ids.contains(&a.id)))
         .map(|a| a.id.as_str()).collect();
     let mut days: BTreeMap<String, (i128, i128)> = BTreeMap::new();
     for t in ledger::transactions(b) {

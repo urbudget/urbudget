@@ -4385,4 +4385,8 @@
     <string name="term_deposits_due">%1$s in scadenza</string>
     <string name="term_deposits_from">Dal mese</string>
     <string name="term_deposits_to">Al mese</string>
+    <string name="deposit_budget_help">I depositi inclusi nel budget possono finanziare le categorie. Il saldo resta vincolato finché la banca non lo sblocca.</string>
+    <string name="deposit_in_budget">Includi il deposito nel budget</string>
+    <string name="deposit_liquidity">Liquidità</string>
+    <string name="savings_deposits">Risparmi e depositi</string>
 </resources>

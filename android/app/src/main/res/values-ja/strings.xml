@@ -4106,4 +4106,8 @@
     <string name="term_deposits_due">期日到来 %1$s 件</string>
     <string name="term_deposits_from">開始月</string>
     <string name="term_deposits_to">終了月</string>
+    <string name="deposit_budget_help">予算に含めた定期預金はカテゴリーに割り当てられます。銀行が払い戻すまで残高は使えません。</string>
+    <string name="deposit_in_budget">定期預金を予算に含める</string>
+    <string name="deposit_liquidity">流動性</string>
+    <string name="savings_deposits">貯蓄と定期預金</string>
 </resources>

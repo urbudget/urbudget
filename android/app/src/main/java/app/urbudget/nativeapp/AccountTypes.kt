@@ -10,6 +10,9 @@ private fun JSONObject.str(key: String) = if (isNull(key)) "" else optString(key
 
 /** What an account's own record says, where nothing else needs working out. */
 internal object AccountTypes {
+    fun onBudget(account: JSONObject): Boolean = if (account.str("kind") == "tracking")
+        account.str("accountType") == "termDeposit" && account.optBoolean("onBudget")
+    else account.optBoolean("onBudget", true)
     /** Tracking accounts can opt out of net worth; nothing else does. */
     fun inNetWorth(account: JSONObject) = account.opt("netWorth") != false
 }

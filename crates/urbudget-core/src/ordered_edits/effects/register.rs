@@ -111,7 +111,7 @@ impl RegisterPage {
         own: Option<&OwnRecord>,
     ) -> Result<Option<Applied>> {
         // A linked transaction must be validated with its certificate.
-        if saved.extra.contains_key(crate::deposits::KEY) { return Ok(None); }
+        if saved.extra.contains_key(crate::savings::KEY) || saved.extra.contains_key(crate::deposits::KEY) { return Ok(None); }
         let before = projection(saved, selected);
         let Some(rest) = usage.excluding(validate_part(&before, Usage::default())?) else {
             return Ok(None);

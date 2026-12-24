@@ -6,15 +6,25 @@ use chrono::{Months, NaiveDate};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
-mod views;
+pub(crate) mod views;
 pub use views::{alerts, form, page, reclassification};
-mod report;
+pub(crate) mod report;
 pub(crate) use report::forecast_events;
 pub use report::report;
 #[cfg(test)]
 mod tests;
 
+mod budgeting;
+pub(crate) use budgeting::{category_usage, replace_category};
+pub mod liquidity;
 pub const KEY: &str = "termDeposits";
+pub fn budget_label(included: bool) -> &'static str {
+    if included {
+        views::l("On budget · Locked", "ضمن الميزانية · مربوط")
+    } else {
+        views::l("Off budget · Locked", "خارج الميزانية · مربوط")
+    }
+}
 pub fn is_account(a: &Account) -> bool {
     a.kind == AccountKind::Tracking
         && a.extra.get("accountType").and_then(Value::as_str) == Some("termDeposit")
@@ -40,6 +50,8 @@ struct Term {
     profit_destination: Option<String>,
     destination: String,
     category_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    links: Vec<budgeting::Link>,
     plan: String,
     // A quoted amount for the term, or simple annual rate in basis points (actual/365).
     quoted: Option<i64>,
@@ -155,7 +167,7 @@ impl Term {
         rows
     }
 }
-fn day(s: &str) -> Result<NaiveDate, String> {
+pub(crate) fn day(s: &str) -> Result<NaiveDate, String> {
     NaiveDate::parse_from_str(s, "%Y-%m-%d")
         .ok()
         .filter(|_| valid_date(s))
@@ -183,15 +195,15 @@ pub(crate) fn profit_ids(b: &Budget) -> HashSet<String> {
         .filter_map(|p| p["transactionId"].as_str().map(str::to_owned))
         .collect()
 }
-fn text<'a>(p: &'a Value, k: &str) -> &'a str {
+pub(crate) fn text<'a>(p: &'a Value, k: &str) -> &'a str {
     p[k].as_str().unwrap_or_default().trim()
 }
-fn optional(p: &Value, k: &str) -> Option<String> {
+pub(crate) fn optional(p: &Value, k: &str) -> Option<String> {
     Some(text(p, k))
         .filter(|s| !s.is_empty())
         .map(str::to_string)
 }
-fn money(p: &Value, key: &str) -> Result<Option<i64>, String> {
+pub(crate) fn money(p: &Value, key: &str) -> Result<Option<i64>, String> {
     if p[key].is_null() || p[key] == "" {
         return Ok(None);
     }
@@ -223,12 +235,12 @@ fn money(p: &Value, key: &str) -> Result<Option<i64>, String> {
         .map(Some)
         .ok_or_else(|| format!("Invalid {key}."))
 }
-fn cash(b: &Budget, id: &str) -> bool {
+pub(crate) fn cash(b: &Budget, id: &str) -> bool {
     b.accounts
         .iter()
         .any(|a| a.id == id && a.kind == AccountKind::Cash && a.on_budget() && !a.archived)
 }
-fn category(b: &Budget, id: &Option<String>) -> bool {
+pub(crate) fn category(b: &Budget, id: &Option<String>) -> bool {
     id.as_ref().is_none_or(|id| {
         b.categories
             .iter()
@@ -311,6 +323,7 @@ pub(crate) fn validate(b: &Budget) -> Result<(), String> {
     let mut projections = 0;
     for t in &rows {
         validate_terms(t)?;
+        budgeting::validate_links(t)?;
         if t.pending() {
             projections += if t.interval > 0 {
                 1 + (day(&t.maturity)? - day(&t.start)?).num_days() / (28 * t.interval as i64)
@@ -456,6 +469,11 @@ pub(crate) fn fresh_start(source: &Budget, next: &mut Budget) -> Result<(), Stri
     });
     let retained: HashSet<_> = rows.iter().map(|t| t.id.clone()).collect();
     for t in &mut rows {
+        // A closed certificate may survive Fresh Start solely for a retained
+        // payment. Its links now belong to the successor, if any.
+        if !t.pending() {
+            t.links.clear();
+        }
         t.previous_id = t.previous_id.take().filter(|id| retained.contains(id));
         t.funding_id = t.funding_id.take().filter(|id| kept.contains(id.as_str()));
         let mut events = vec![];
@@ -490,7 +508,13 @@ fn configure(t: &mut Term, p: &Value) -> Result<(), String> {
         .map_err(|_| "Invalid interval")?;
     validate_terms(t)
 }
-fn split(seed: &str, amount: i64, cat: Option<&str>, peer: Option<&str>, name: &str) -> Split {
+pub(crate) fn split(
+    seed: &str,
+    amount: i64,
+    cat: Option<&str>,
+    peer: Option<&str>,
+    name: &str,
+) -> Split {
     let mut s = json!({"amount":amount,"categoryId":cat,"unassigned":cat.is_none(),"legId":format!("lg-{seed}"),"memo":name,"payee":name});
     if let Some(a) = peer {
         s["transferAccountId"] = json!(a);
@@ -613,7 +637,12 @@ fn open(seed: &str, b: &mut Budget, rows: &mut Vec<Term>, p: &Value) -> Result<(
         principal,
         destination: String::new(),
         profit_destination: None,
-        category_id: optional(p, "categoryId"),
+        category_id: if budgeting::included(b, text(p, "accountId")) {
+            None
+        } else {
+            optional(p, "categoryId")
+        },
+        links: vec![],
         plan: String::new(),
         quoted: None,
         rate: None,
@@ -715,7 +744,10 @@ fn settle(seed: &str, b: &mut Budget, t: &mut Term, p: &Value) -> Result<Option<
             return settle(seed, b, t, &principal_only);
         }
     }
-    let cat = if p.get("categoryId").is_some() {
+    let on_budget = budgeting::included(b, &t.account_id);
+    let cat = if on_budget {
+        None
+    } else if p.get("categoryId").is_some() {
         optional(p, "categoryId")
     } else {
         t.category_id.clone()
@@ -727,7 +759,7 @@ fn settle(seed: &str, b: &mut Budget, t: &mut Term, p: &Value) -> Result<Option<
     if !cash(b, &destination)
         || !category(b, &cat)
         || !category(b, &fee_cat)
-        || (fee > 0 && mode != "renewAll" && fee_cat.is_none())
+        || (fee > 0 && (mode != "renewAll" || on_budget) && fee_cat.is_none())
     {
         return Err("Choose the receiving account and a category for any fee.".into());
     }
@@ -769,7 +801,7 @@ fn settle(seed: &str, b: &mut Budget, t: &mut Term, p: &Value) -> Result<Option<
             parts.push(split(
                 &format!("{seed}-f"),
                 -fee,
-                if mode == "renewAll" {
+                if mode == "renewAll" && !on_budget {
                     None
                 } else {
                     fee_cat.as_deref()
@@ -809,6 +841,9 @@ fn settle(seed: &str, b: &mut Budget, t: &mut Term, p: &Value) -> Result<Option<
         t.rate = None;
     }
     t.payments.push(payment);
+    if mode == "partial" {
+        budgeting::resize(t);
+    }
     if !matches!(mode, "partial" | "payout") {
         t.closed = Some(date.into())
     }
@@ -824,6 +859,7 @@ fn settle(seed: &str, b: &mut Budget, t: &mut Term, p: &Value) -> Result<Option<
     next.closed = None;
     next.payments.clear();
     next.paid_before = 0;
+    budgeting::resize(&mut next);
     configure(&mut next, p)?;
     Ok(Some(next))
 }
@@ -857,6 +893,14 @@ pub fn apply_seeded(b: &mut Budget, p: &Value, seed: &str) -> Result<(), String>
     {
         return Err("Choose an open term deposit account.".into());
     }
+    if matches!(mode, "includeBudget" | "excludeBudget") {
+        return budgeting::change(b, p);
+    }
+    if let Some(v) = optional(p, "budgetStatus") {
+        if (v == "on") != budgeting::included(b, text(p, "accountId")) {
+            return Err(budgeting::STALE.into());
+        }
+    }
     if mode == "batch" {
         batch(seed, b, &mut rows, p)?
     } else if matches!(mode, "open" | "existing") {
@@ -871,7 +915,9 @@ pub fn apply_seeded(b: &mut Budget, p: &Value, seed: &str) -> Result<(), String>
                 return Err("This certificate changed. Review it again.".into());
             }
         }
-        if mode == "edit" {
+        if matches!(mode, "link" | "unlink") {
+            budgeting::link(b, t, p)?;
+        } else if mode == "edit" {
             configure(t, p)?;
             if !cash(b, &t.destination) {
                 return Err("Choose an open destination.".into());
@@ -920,14 +966,20 @@ fn batch(seed: &str, b: &mut Budget, rows: &mut [Term], p: &Value) -> Result<(),
         let Some(profit) = money(p, &format!("profit_{}", t.id))? else {
             continue;
         };
-        if p["revisions"][&t.id] != revision(t) || !category(b, &t.category_id) {
+        if p["revisions"][&t.id] != revision(t)
+            || (!budgeting::included(b, &t.account_id) && !category(b, &t.category_id))
+        {
             return Err(LINK_ERROR.into());
         }
         let start = parts.len();
         parts.push(split(
             &format!("{seed}-{i}-p"),
             t.remaining(),
-            t.category_id.as_deref(),
+            if budgeting::included(b, &t.account_id) {
+                None
+            } else {
+                t.category_id.as_deref()
+            },
             Some(&t.account_id),
             "Principal",
         ));
