@@ -22,7 +22,7 @@ import { dispatch as dispatchSync,notify } from "./sync-v2/live";
 import { syncV1 } from "./sync-v1";
 import { syncV2 } from "./sync-v2";
 import { maintainSyncV2, reclaimObjects } from "./sync-v2/objects";
-import { ApiError, countEvent, jsonBody, now, randomId } from "./util";
+import { ApiError, countEvent, jsonBody, now, randomId, writeQuotaExceeded } from "./util";
 
 const api = new Hono<AppEnv>();
 
@@ -161,6 +161,11 @@ app.use("*", async (c, next) => {
 app.onError((error, c) => {
   if (error instanceof ApiError)
     return c.json({ error: error.code, message: error.message, ...error.extra }, error.status as ContentfulStatusCode);
+  if (writeQuotaExceeded(error)) {
+    c.header("Retry-After", "300");
+    c.header("Cache-Control", "no-store");
+    return c.json({ error: "temporarily_unavailable", message: "The service can't save changes right now. Please try again later." }, 503);
+  }
   console.error(error);
   return c.json({ error: "server_error", message: "Something went wrong on our side. Try again in a minute." }, 500);
 });

@@ -6,7 +6,7 @@ import { requireUser } from "../auth";
 import type { AppEnv } from "../env";
 import { refreshGooglePurchases } from "../billing/google";
 import { syncActive } from "../sync";
-import { ApiError, now, rateLimit } from "../util";
+import { ApiError, now, rateLimit, writeQuotaExceeded } from "../util";
 import { counter, hasBlob, manifestDigest, parseCancellationManifest, parseManifest, sealedKey, validId, validRecovery, type Head, type Manifest } from "./protocol";
 import { account, bootstrapAccount, cancelUnprepared, effects, receiptFor, finish, headJson, installation, mutationState, prepare, register, requireProtocolAccess, requirePublication, staged, statement } from "./repository";
 import { uploadCiphertext } from "./upload";
@@ -238,9 +238,19 @@ syncV2.get("/installations/:id/receipt", async c => {
 async function seen(c: Context<AppEnv>) {
   const id = c.req.header("X-Sync-Installation"), held = c.req.header("X-Sync-Unlocked");
   if (!validId(id) || held === "0") return;
-  await statement(c.env.DB, `UPDATE sync_installations_v2 SET last_seen_at=$at,cut_off=0,updated=$capable WHERE user_id=$user AND installation_id=$id AND status='active'
-    AND CASE WHEN cut_off=1 THEN $held=1 ELSE last_seen_at IS NULL OR last_seen_at<$before OR updated<>$capable END`,
-    { user: user(c), id, at: now(), capable: capable(c), held: held === "1" ? 1 : 0, before: new Date(Date.now() - 120_000).toISOString() }).run();
+  const identity = { user: user(c), id, capable: capable(c) };
+  try {
+    await statement(c.env.DB, `UPDATE sync_installations_v2 SET last_seen_at=$at,cut_off=0,updated=$capable WHERE user_id=$user AND installation_id=$id AND status='active'
+      AND CASE WHEN cut_off=1 THEN $held=1 ELSE last_seen_at IS NULL OR last_seen_at<$before OR updated<>$capable END`,
+      { ...identity, at: now(), held: held === "1" ? 1 : 0, before: new Date(Date.now() - 120_000).toISOString() }).run();
+  } catch (error) {
+    // Presence is optional. A change in capability or return after a key
+    // reset is not. Read the durable registration before skipping a touch.
+    if (!writeQuotaExceeded(error)) throw error;
+    const unchanged = await statement(c.env.DB, `SELECT 1 FROM sync_installations_v2
+      WHERE user_id=$user AND installation_id=$id AND status='active' AND cut_off=0 AND updated=$capable`, identity).first();
+    if (!unchanged) throw error;
+  }
 }
 syncV2.get("/catalog/snapshot", async c => {
   await scope(c);

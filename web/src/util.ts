@@ -14,6 +14,12 @@ export const now = () => new Date().toISOString();
 export const inSeconds = (seconds: number) => new Date(Date.now() + seconds * 1000).toISOString();
 export const DAY = 86_400;
 
+// D1 can deny writes account-wide while ordinary reads still work. Match only
+// that explicit refusal. Unknown failures must remain visible to the caller.
+export function writeQuotaExceeded(error: unknown): boolean {
+  return error instanceof Error && /\bD1_ERROR: [^\n]*\bdaily write limit\b/i.test(error.message);
+}
+
 /** The Monday (UTC) of the week a YYYY-MM-DD day falls in. */
 export function mondayOf(date: string) {
   const d = new Date(`${date}T00:00:00Z`);
