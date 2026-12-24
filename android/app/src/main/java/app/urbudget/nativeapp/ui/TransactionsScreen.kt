@@ -93,8 +93,6 @@ import app.urbudget.nativeapp.refundLine
 import app.urbudget.nativeapp.Words
 import app.urbudget.nativeapp.SavedViews
 import app.urbudget.nativeapp.GuideMemory
-import app.urbudget.nativeapp.NativeServices
-import app.urbudget.nativeapp.openForViewing
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -411,6 +409,7 @@ private val datePresets = listOf("thisMonth" to R.string.range_this_month, "last
  */
 @Composable
 internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accountFilter: String, categoryFilter: String, subcategoryFilter: String = "", onBack: (() -> Unit)?,
+                                budgetIdentity: String?, revision: String, savedProfile: String?, viewOnly: Boolean,
                                 edit: (JSONObject) -> Unit, add: () -> Unit, editAccount: (JSONObject) -> Unit,
                                 reconcile: (JSONObject) -> Unit, editSchedule: (JSONObject?) -> Unit, vm: BudgetViewModel,
                                 bar: @Composable RowScope.() -> Unit, setDockHidden: (Boolean) -> Unit,
@@ -419,11 +418,9 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
     val currency = budget.text("currency")
     val monthFirst = budget.text("dateFormat") == "mdy"
     // Saved views are this budget's for the signed-in profile; one opened from another account's register starts this one on it.
-    val budgetKey = remember(vm) { GuideMemory.budgetKey(vm.state.value.budgetIdentity) }
-    val syncStatus by NativeServices.syncStatus.collectAsStateWithLifecycle()
-    val viewOnly = openForViewing(syncStatus, vm.state.value.budgetIdentity)
+    val budgetKey = remember(budgetIdentity) { GuideMemory.budgetKey(budgetIdentity) }
     val viewerRows = if (viewOnly) 1 else 0
-    val savedViews = rememberSavedViews(SavedViews.profileOf(syncStatus)?.let { SavedViews.Scope(it, budgetKey) })
+    val savedViews = rememberSavedViews(savedProfile?.let { SavedViews.Scope(it, budgetKey) })
     val opening = remember { SavedViews.take(budgetKey, accountFilter) }
     // A view search chose that can't open as saved: the views list opens on what it says of it.
     val asking = remember { SavedViews.takeAsking(budgetKey) }
@@ -542,12 +539,11 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
     // choices never show when the register opens, though within a visit the last lines stay, held,
     // while a new search or filter is worked out.
     // The shared matcher's query for what's chosen (Request 57): none for the whole register.
-    val revision = remember(budget) { vm.state.value.budgetRevision.orEmpty() }
-    val ask = remember(filter, carried, handoff, revision, datePreset) {
+    val ask = remember(filter, carried, handoff, budgetIdentity, revision, datePreset) {
         val state = SavedViews.State(accountFilter, filter.search, status, flagFilter, category, datePreset, from, through, minimumAmount, maximumAmount, order, subcategory, carried)
         val whole = filter.copy(order = "newest") == RegisterIndex.Filter(account = accountFilter) && carried.isEmpty()
         val query = if (whole || filter.invalidAmount) null else RegisterQueries.live(state).toString()
-        RegisterAsk(query = query, revision = revision, budgetKey = vm.state.value.budgetIdentity,
+        RegisterAsk(query = query, revision = revision, budgetKey = budgetIdentity,
             ids = handoff?.ids?.toSet(), focus = handoff?.focus, lineKeys = handoff?.lineKeys.orEmpty(),
             empty = handoff?.empty == true)
     }
