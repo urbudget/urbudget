@@ -139,6 +139,36 @@ fn own_fields_wait_for_their_record_and_leave_with_it() {
     assert!(!next.contains_key("b/assistantNotes") && !next.keys().any(|k| k.starts_with("a/")));
 }
 
+// A separate `mod tests;` has no inline fixtures. Keep scanning the code after
+// that declaration. Match lines independently of checkout EOLs and indentation.
+fn before_inline_tests(source: &str) -> &str {
+    let mut lines = source.split_inclusive('\n').peekable();
+    let mut offset = 0;
+    while let Some(line) = lines.next() {
+        if line.trim() == "#[cfg(test)]"
+            && lines.peek().is_some_and(|next| {
+                let declaration = next.trim_start();
+                declaration.starts_with("mod ") && !declaration.contains(';')
+            })
+        {
+            return &source[..offset];
+        }
+        offset += line.len();
+    }
+    source
+}
+
+#[test]
+fn audience_scan_keeps_production_fields_on_both_checkout_line_endings() {
+    for newline in ["\n", "\r\n"] {
+        let production = ["#[cfg(test)]", "mod tests;", "item.extra.get(\"field\");", ""].join(newline);
+        for indent in ["", "    "] {
+            let source = format!("{production}{indent}#[cfg(test)]{newline}{indent}mod fixtures {{{newline}    item.extra.get(\"fake\");{newline}}}");
+            assert_eq!(before_inline_tests(&source), production);
+        }
+    }
+}
+
 /// Reads the engine's source for the names of record fields. A field that isn't in the table
 /// would be kept from the others without anyone having decided so.
 #[test]
@@ -158,8 +188,7 @@ fn every_field_the_engine_names_has_an_audience() {
     let mut found = 0;
     for path in files {
         let text = std::fs::read_to_string(&path).unwrap();
-        let text = text.split("#[cfg(test)]\nmod ").next().unwrap();
-        let text = text.split("#[cfg(test)]\n    mod ").next().unwrap();
+        let text = before_inline_tests(&text);
         for part in text.split(".extra").skip(1) {
             let part = part.trim_start();
             let rest = [".get(\"", ".get_mut(\"", ".insert(\"", ".remove(\"", ".contains_key(\"", ".entry(\"", "[\""]
@@ -175,7 +204,7 @@ fn every_field_the_engine_names_has_an_audience() {
     // The ones named through a constant.
     use crate::*;
     for name in [ahead::INCOME_CHANGES, reconciled::SETTING, split_identity::LEG, target_changes::KEY, snooze::KEY, subcategories::KEY,
-        subcategories::REFERENCE, forecast_treatment::KEY, investments::KEY, reimburse::LINK, reimburse::NEW_DEPOSIT,
+        subcategories::REFERENCE, forecast_treatment::KEY, investments::KEY, deposits::KEY, reimburse::LINK, reimburse::NEW_DEPOSIT,
         posting_facts::KEY, posting_facts::WAITING, posting_facts::SOURCE_GENERATION, posting_facts::DESTINATION_GENERATION,
         payee_rules::KEEP_CATEGORY, loan_records::keys::LOANS, loan_records::keys::PAYOFF_PLAN, loan_records::keys::PERIOD_ADJUSTMENTS,
         loan_records::keys::LOAN_ALLOCATIONS, loan_records::keys::LOAN_CHARGE, loan_records::keys::LOAN_PERIODS,
