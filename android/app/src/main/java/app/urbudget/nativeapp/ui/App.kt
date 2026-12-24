@@ -728,7 +728,9 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState, setup: Setu
     val searchConfiguration = LocalConfiguration.current
     val searchTitles = remember(searchConfiguration, context) { app.urbudget.nativeapp.search.SearchTitles.of(context.resources) }
     val searchLanguage = stringResource(R.string.language_code)
-    val searchProfile = SavedViews.profileOf(NativeServices.syncStatus.collectAsStateWithLifecycle().value) ?: "local"
+    val cloudStatus by NativeServices.syncStatus.collectAsStateWithLifecycle()
+    val savedProfile = SavedViews.profileOf(cloudStatus)
+    val searchProfile = savedProfile ?: "local"
     val searchPlace = SearchPlace(
         budgetId = state.budgetIdentity, revision = state.budgetRevision, month = state.month,
         page = when { state.budget == null -> "welcome"; tab == 4 && morePage.isNotEmpty() -> morePage; else -> listOf("budget", "transactions", "accounts", "reports").getOrElse(tab) { "budget" } },
@@ -837,7 +839,7 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState, setup: Setu
         }
     }
     // Captures only stable holders, so it stays the same lambda across state emissions.
-    val cloudStatus by NativeServices.syncStatus.collectAsStateWithLifecycle()
+    val viewOnly = openForViewing(cloudStatus, state.budgetIdentity)
     val hasSavedWork = cloudStatus?.optBoolean("hasSavedWork") == true
     val memberEntry = openShared(cloudStatus, state.budgetIdentity)?.optString("id").orEmpty()
     val memberEmail = cloudStatus?.optString("email", "").orEmpty()
@@ -853,12 +855,11 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState, setup: Setu
         OverflowMenu(vm, if (cloudStatus?.isNull("email") == false) syncMenuLabel(cloudStatus) else null, { openPage("Account & sync") },
             library = { openPage("Budget library") },
             sharing = if (memberEntry.isNotEmpty() && memberEmail.isNotEmpty()) ({ manageShared = true }) else null,
-            viewOnly = openForViewing(cloudStatus, state.budgetIdentity)) { openPage("Settings & data") }
+            viewOnly = viewOnly) { openPage("Settings & data") }
     }
     val budget = state.budget
     // A transaction needs an account to go in: until there's an open one, "+ Transaction" would open a
     // form that can't be saved, so it isn't offered (Budget and Accounts ask for an account instead).
-    val viewOnly = openForViewing(cloudStatus, state.budgetIdentity)
     LaunchedEffect(viewOnly, hasSavedWork, state.budgetIdentity) {
         if (viewOnly && editor != null) {
             editor = null
@@ -1077,6 +1078,8 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState, setup: Setu
                     onPayCard = { card -> openEditor("cardPayment", JSONObject().put("id", card)) }, addAccount = { openEditor("account") }, showing = showing,
                     request = budgetRequest)
                 1 -> TransactionsScreen(budget, state.summary, accountFilter, categoryFilter, subcategoryFilter = subcategoryFilter,
+                    budgetIdentity = state.budgetIdentity, revision = state.budgetRevision.orEmpty(),
+                    savedProfile = savedProfile, viewOnly = viewOnly,
                     onBack = when {
                         returnTab >= 0 -> ({ leaveForm { closeRegister() } })
                         accountFilter.isNotEmpty() -> ({ leaveForm { accountFilter = ""; tab = 2 } })
