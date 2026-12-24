@@ -36,6 +36,8 @@ struct LibraryView: View {
     /// `read_recovery`'s reply ({ budget, matches }) when a save didn't finish.
     private struct LibraryState {
         var budgets: [JSON] = []
+        var canManage = false
+        var backupError: String?
         var backups: [LibraryBackup] = []
         var keep = 0
         var recovery: JSON?
@@ -71,10 +73,16 @@ struct LibraryView: View {
             budgetsSection(busy: busy)
             if budgets.contains(where: LibraryTrash.holds) { trashSection(busy: busy) }
             if !drafts.isEmpty { draftsSection }
-            freshStartSection(busy: busy)
-            if let recovery { recoverySection(recovery, busy: busy) }
-            backupSettingsSection(busy: busy)
-            backupsSection(busy: busy, name: name, excess: excess)
+            if library.value?.canManage == true {
+                freshStartSection(busy: busy)
+                if let recovery { recoverySection(recovery, busy: busy) }
+                if let error = library.value?.backupError {
+                    Section { FormErrorView(message: error) }
+                } else {
+                    backupSettingsSection(busy: busy)
+                    backupsSection(busy: busy, name: name, excess: excess)
+                }
+            }
             if let loadError = library.error { Section { FormErrorView(message: loadError) } }
         }
         .groupedList()
@@ -414,12 +422,21 @@ struct LibraryView: View {
         var state = LibraryState()
         state.budgets = try await store.listBudgets()
         SavedViews.forgetPurged(.standard, entries: state.budgets)
-        if store.budget != nil {
+        guard store.budget != nil, LibraryAccess.canManageOpenBudget(state.budgets) else { return state }
+        state.canManage = true
+        do {
             state.backups = try await store.service("list_backups").array.filter(\.isObject).map(LibraryBackup.init)
             state.keep = Int(try await store.service("backup_retention").int)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as AppError where error.code == "OWNER_REQUIRED" {
+            // A permission change between reads must not hide the rest of the catalog.
+            state.canManage = false
+            return state
+        } catch {
+            state.backupError = error.localizedDescription
         }
-        // A recovery file that can't be read is left alone, as the desktop does after reporting it.
-        if store.budget != nil, let value = try? await store.service("read_recovery"), value["budget"].isObject { state.recovery = value }
+        if let value = try? await store.service("read_recovery"), value["budget"].isObject { state.recovery = value }
         return state
     }
 

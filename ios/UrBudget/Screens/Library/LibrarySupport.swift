@@ -306,6 +306,14 @@ private struct LibraryCurrencyList: View {
     }
 }
 
+/// The library remains accessible for every role. Only the open budget controls its own backups.
+enum LibraryAccess {
+    static func canManageOpenBudget(_ entries: [JSON]) -> Bool {
+        guard let current = entries.first(where: { $0.flag("current") }) else { return false }
+        return current["access"].flag("canManage", true)
+    }
+}
+
 /// Which library entries are in Trash, as Android's library tells them apart.
 enum LibraryTrash {
     /// A budget in Trash: listed under Trash, apart from the others.

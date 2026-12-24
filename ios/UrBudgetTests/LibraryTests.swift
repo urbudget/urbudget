@@ -2,6 +2,19 @@ import XCTest
 @testable import UrBudget
 
 final class LibraryTests: XCTestCase {
+    func testOnlyTheOpenBudgetControlsBackupAvailability() {
+        let personal: JSON = ["current": true]
+        let owner: JSON = ["current": true, "access": ["canManage": true]]
+        let other: JSON = ["current": false, "access": ["canManage": true]]
+        XCTAssertFalse(LibraryAccess.canManageOpenBudget([]))
+        XCTAssertTrue(LibraryAccess.canManageOpenBudget([personal]))
+        XCTAssertTrue(LibraryAccess.canManageOpenBudget([owner]))
+        for role in ["viewer", "editor"] {
+            let shared: JSON = ["current": true, "access": ["role": .string(role), "canManage": false]]
+            XCTAssertFalse(LibraryAccess.canManageOpenBudget([other, shared]))
+        }
+    }
+
     /// Account & sync offers the move to the new sync from sync.rs's status (`sync_upgrade`).
     func testOnlyASignedInV1AccountTheServerWillMoveIsOffered() throws {
         var status = try JSON.parse(#"{"email":"qa@example.test","sync":{"protocol":1,"unlocked":true,"upgradeAvailable":true,"upgradeNeedsPassphrase":false}}"#)
