@@ -4110,4 +4110,10 @@
     <string name="deposit_in_budget">定期預金を予算に含める</string>
     <string name="deposit_liquidity">流動性</string>
     <string name="savings_deposits">貯蓄と定期預金</string>
+    <string name="household_free_join">招待からの参加は無料です。予算を提供するにはプランが必要です。</string>
+    <string name="household_plan_link">同期プランを表示</string>
+    <string name="library_open_copy">復元したコピーを開く</string>
+    <string name="library_previous_secret">以前の同期パスフレーズまたは復旧コード</string>
+    <string name="library_resume_purchase">非公開のコピーに購入を保存</string>
+    <string name="library_saved_private">購入を非公開のコピーに保存しました。</string>
 </resources>

@@ -90,6 +90,17 @@
   margin: 0;
   line-height: 1.45;
 }
+.saved-work { overflow-wrap: anywhere; }
+.saved-work > small { color: var(--muted); }
+.saved-work > div { padding: 12px 0; border-bottom: 1px solid var(--border); }
+.saved-work-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.budget-list li > div:first-child > label {
+  display: flex;
+  align-items: center;
+  flex-direction: row;
+  gap: 8px;
+  margin-top: 6px;
+}
 .budget-list {
   margin: 0;
   padding: 0;

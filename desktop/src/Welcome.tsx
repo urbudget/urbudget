@@ -383,6 +383,9 @@ export function FirstRunWelcome({
         <button className="link-button" disabled={busy} onClick={() => run(() => openSample(blank, "", openBudget))}>
           {t("Look around a sample")}
         </button>
+        <button className="link-button" disabled={busy} onClick={() => { setExisting(true); setWay("sync"); }}>
+          {t("Sign in or join with an invitation")}
+        </button>
         <button className="link-button" disabled={busy} onClick={() => setExisting(true)}>
           {t("I already have a budget")}
         </button>

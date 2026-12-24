@@ -115,7 +115,7 @@ struct AccountSyncView: View {
                                 Label {
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text("Shared budgets").foregroundStyle(Color.primary)
-                                        Text("Invite people, and join budgets shared with you.").font(.footnote).foregroundStyle(Color.secondary)
+                                        Text("Joining an invited budget is free. A plan is needed to sponsor a budget.").font(.footnote).foregroundStyle(Color.secondary)
                                     }
                                 } icon: {
                                     Image(systemName: "person.2").foregroundStyle(Color.urAccent)

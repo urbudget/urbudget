@@ -73,6 +73,21 @@ class SyncApprovalTest {
     }
 
     /** Only the open budget's own access decides, found by the file it's open from: its library id is another name. */
+    @Test fun aRoleOnlyRefreshMovesTheOpenBudgetWithoutRestrictingAPersonalOne() {
+        fun refresh(role: String, revision: Int) = JSONObject().put("shared", sharedEntries(org.json.JSONArray()
+            .put(JSONObject().put("id", "own").put("path", "/personal"))
+            .put(JSONObject().put("id", "member").put("path", "/family").put("access", JSONObject()
+                .put("role", role).put("accessRevision", revision.toString()).put("canWrite", role == "editor")))))
+        for ((index, role) in listOf("viewer", "editor", "viewer").withIndex()) {
+            val status = refresh(role, index)
+            val current = openShared(status, "/family")!!
+            assertEquals(index.toString(), current.getString("revision"))
+            assertEquals(role == "viewer", openForViewing(status, "/family"))
+            assertFalse(current.getBoolean("canManage"))
+            assertFalse(openForViewing(status, "/personal"))
+        }
+    }
+
     @Test fun aBudgetSharedForViewingSaysSoWhileItIsOpen() {
         val entries = org.json.JSONArray("""[{"id":"e1","path":"/b/1"},{"id":"e2","path":"/b/2","access":{"role":"viewer","canWrite":false}},{"id":"e3","path":"/b/3","access":{"role":"editor","canWrite":true}}]""")
         val status = JSONObject().put("shared", sharedEntries(entries))

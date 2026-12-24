@@ -97,3 +97,13 @@ it("keeps where an open editor's category came from beside its fields, and drops
   expect(invoke.mock.calls.filter(c => c[0] === "editor_checkpoint").at(-1)![1].values).not.toHaveProperty("categoryChoices");
   unmount();
 });
+
+it("retains a complete purchase on forced editor teardown", async () => {
+  invoke.mockReset().mockResolvedValue(undefined);
+  const {unmount} = renderHook(() => useEditorCheckpoint("a","inline",{},vi.fn()));
+  const purchase = { draftVersion:1, purchaseId:"coffee", cents:8 };
+  await act(async () => { publishEditorChoice("inline", {purchase}); await flushAllEditorDrafts(); });
+  await act(async () => { publishEditorChoice("inline", null); await flushAllEditorDrafts(); });
+  expect(invoke.mock.calls.filter(c => c[0] === "editor_checkpoint").at(-1)![1].values.purchase).toEqual(purchase);
+  unmount();
+});

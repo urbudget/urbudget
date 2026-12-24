@@ -275,6 +275,7 @@ final class EditorDraftCheckpoint {
 
     init(store: BudgetStore, target: String, baseline: JSON) {
         self.store = store; self.identity = store.identity; self.target = target; self.baseline = baseline
+        self.budgetID = store.openAccess?.id
     }
     private func owner() async throws -> String {
         if let budgetID { return budgetID }
@@ -302,6 +303,7 @@ final class EditorDraftCheckpoint {
         }
     }
     func discard(onlyIfActive: Bool = false) {
+        guard epoch > 0 else { return }
         let savedEpoch = epoch, before = tail
         tail = Task {
             await before?.value

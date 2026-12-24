@@ -41,6 +41,8 @@ struct TransactionEditor: View {
     var host: EditorPane?
 
     @State private var checkpoint: EditorDraftCheckpoint?
+    @State private var nextPurchaseID: String?
+    private var purchaseID: String { nextPurchaseID ?? request.id.uuidString.lowercased() }
     /// The form as it opened, to tell the pane when something has been typed since.
     @State private var opening: JSON?
     // Save & add another defers the review until this editor actually closes.
@@ -221,6 +223,13 @@ struct TransactionEditor: View {
     private var rawDraft: JSON {
         var draft = fields
         draft["amountExpression"] = .string(pad.text)
+        if original == nil {
+            draft["draftVersion"] = .int(1)
+            draft["purchaseId"] = .string(purchaseID)
+            draft["cents"] = pad.cents.map(JSON.int) ?? .null
+            draft["child"] = .string(choice.subcategory ?? "")
+            draft["unassigned"] = .bool(category == Unassigned)
+        }
         return draft
     }
 
@@ -505,11 +514,15 @@ struct TransactionEditor: View {
                     addedTransaction = false
                     if host?.request == nil { AppRating.shared.editorClosed() }
                 }
-                checkpoint?.discard(onlyIfActive: true)
+                if !store.viewOnly { checkpoint?.discard(onlyIfActive: true) }
                 checkpoint = nil
             }
         }
+        .onChange(of: store.viewOnly, initial: true) { _, readOnly in
+            if readOnly { store.showToast(store.accessExplanation); close() }
+        }
         .onAppear {
+            guard !store.viewOnly else { return }
             // A form carrying on from another place has been seen already.
             let first = !loaded && host?.carried(for: request.id) == nil
             load()
@@ -866,7 +879,7 @@ struct TransactionEditor: View {
             guard transfer != account else { throw AppError(String(localized: "Choose a different transfer account.")) }
             let sign: Int64 = direction == "out" ? -1 : 1
             let cents = parsed * sign
-            var record = original ?? ["id": .string(UUID().uuidString.lowercased())]
+            var record = original ?? ["id": .string(purchaseID)]
             record["date"] = .string(date)
             record["accountId"] = .string(account)
             record["payee"] = .string(payee)
@@ -959,6 +972,7 @@ struct TransactionEditor: View {
 
     /// After Save & add another: a fresh transaction in the same account on the same date, as the desktop's.
     private func startAnother(saved: String) {
+        nextPurchaseID = UUID().uuidString.lowercased()
         payee = ""; memo = ""; transfer = ""; flag = ""
         choice = PayeeChoices.reset(); committedPayee = ""
         pad = PadState(nil)

@@ -1,3 +1,4 @@
+import { useBudgetAccess } from "./budgetAccess";
 import { useEffect, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { ArrowDownLeft, Check, Database, Download, FileUp, FolderOpen, RefreshCw, RotateCcw } from "lucide-react";
@@ -322,6 +323,7 @@ export function SettingsPage({
   setTheme,
   onResetLayout,
   initialTab,
+  sharingId,
   cloud,
   updates,
   onInstallUpdate,
@@ -338,6 +340,7 @@ export function SettingsPage({
   isClean: () => boolean;
   /** The section to open on, such as "assistant" from the assistant's panel. */
   initialTab?: Tab;
+  sharingId?: string;
   /** Puts column widths, collapsed groups and the sidebar back to their defaults. */
   onResetLayout: () => void;
   budget: Budget;
@@ -369,6 +372,7 @@ export function SettingsPage({
   theme: Theme;
   setTheme: (theme: Theme) => void;
 }) {
+  const { canManage } = useBudgetAccess();
   const toast = useToast();
   const [tab, setTab] = useState<Tab>(initialTab ?? "general");
   const importRef = useRef<HTMLInputElement>(null);
@@ -399,7 +403,7 @@ export function SettingsPage({
         ]}
       />
 
-      {tab === "sync" && <SyncSettings cloud={cloud} budgetId={budgetId} isClean={isClean} manageBudgets={onManageBudgets} openBudget={openBudget} />}
+      {tab === "sync" && <SyncSettings sharingId={sharingId} cloud={cloud} budgetId={budgetId} isClean={isClean} manageBudgets={onManageBudgets} openBudget={openBudget} />}
 
       {tab === "general" && (
         <>
@@ -615,7 +619,8 @@ export function SettingsPage({
         </>
       )}
 
-      {tab === "backup" && (
+      {tab === "backup" && !canManage && <p className="help">{t("Only the owner can back up or export this shared budget.")}</p>}
+      {tab === "backup" && canManage && (
         <>
           <section className="panel">
             <h2 data-search-anchor="settings.backups">{t("Back up")}</h2>

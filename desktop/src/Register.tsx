@@ -612,6 +612,8 @@ function indexFor(rows: Entry[]) {
   return index;
 }
 
+import { useBudgetAccess } from "./budgetAccess";
+
 export function Register({
   budget,
   accountId,
@@ -673,8 +675,9 @@ export function Register({
   const [scheduleMenu, setScheduleMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   // The Scheduled button's list, and the editor for one schedule (`schedule` left out: a new one).
   const [schedulesOpen, setSchedulesOpen] = useState(false);
+  const { readOnly, canManage } = useBudgetAccess();
   const [scheduleEditor, setScheduleEditor] = useState<{ schedule?: Schedule } | null>(null);
-  const onEditSchedule = (schedule?: Schedule) => setScheduleEditor({ schedule });
+  const onEditSchedule = (schedule?: Schedule) => { if (!readOnly) setScheduleEditor({ schedule }); };
   const [namingFlags, setNamingFlags] = useState(false);
   // The expense whose Reimburse dialog is open, and a row's right-click menu.
   const [reimbursing, setReimbursing] = useState<string | null>(null);
@@ -689,6 +692,13 @@ export function Register({
   const anchor = useRef<string | null>(null);
   const [editing, setEditing] = useState<{ key: string; focus?: EditorField } | null>(null);
   const [adding, setAdding] = useState(false);
+  useLayoutEffect(() => {
+    if (readOnly) {
+      setEditing(null); setAdding(false); setScheduleEditor(null);
+      setFlagMenu(null); setScheduleMenu(null); setRowMenu(null);
+      setReimbursing(null); setNamingFlags(false);
+    }
+  }, [readOnly]);
   const [editLines, setEditLines] = useState(0);
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = usePinned();
@@ -1075,6 +1085,7 @@ export function Register({
   const undoable = (message: string) =>
     toast({ message, action: undo ? { label: t("Undo"), onClick: undo } : undefined });
   const run = async (operation: string, value: string | null, message: string, subcategoryId?: string | null) => {
+    if (readOnly) return;
     try {
       await transform([workflow({ type: "bulk", ids: chosen, operation, value, accountId, ...(subcategoryId ? { subcategoryId } : {}) })]);
       undoable(message);
@@ -1084,6 +1095,7 @@ export function Register({
     }
   };
   const exportListed = async () => {
+    if (!canManage) return;
     if (stale) return;
     try {
       // Filtered, or search's list of transactions: just what's listed.
@@ -1104,6 +1116,7 @@ export function Register({
     }
   };
   const remove = async (list: string[]) => {
+    if (readOnly) return;
     if (!list.length) return;
     // One planned loan's estimated charge asks first, and is waived when still needed (brief 06).
     const only = list.length === 1 ? budget.transactions.find((x) => x.id === list[0]) : undefined;
@@ -1176,6 +1189,7 @@ export function Register({
 
   const focusGrid = () => requestAnimationFrame(() => scroller.current?.focus({ preventScroll: true }));
   const startEdit = (r: Entry, focus?: EditorField) => {
+    if (readOnly) return;
     if (!inlineEditable(r.t, r.reverse, r.part) || !r.t.id) return onEdit(r.t);
     setAdding(false);
     setEditLines(0);
@@ -1466,16 +1480,17 @@ export function Register({
   const start = Math.max(0, Math.floor(shifted / rowHeight) - OVERSCAN);
   const end = Math.min(items.length, Math.ceil((shifted + viewport) / rowHeight) + OVERSCAN);
 
-  const canAdd = budget.accounts.some((a) => !a.archived);
+  const canAdd = !readOnly && budget.accounts.some((a) => !a.archived);
   const empty = !entries.length && !upcoming.length;
   const add = () => {
+    if (readOnly) return;
     setEditing(null);
     setAdding(true);
   };
   // Once approved, the dot shrinks away (.approve.gone) rather than vanishing: the same element
   // stays, out of reach and out of the accessibility tree, so its change can be animated.
   const approveButton = (r: Row) => {
-    const waiting = r.t.approved === false;
+    const waiting = !readOnly && r.t.approved === false;
     return (
       <button
         className={`approve${waiting ? "" : " gone"}`}
@@ -1498,7 +1513,7 @@ export function Register({
   const clearButton = (r: Row) => (
     <button
       className={`clear-button ${r.status}`}
-      disabled={r.status === "reconciled"}
+      disabled={readOnly || r.status === "reconciled"}
       title={r.status === "reconciled" ? t("Reconciled") : t("{status} (C)", { status: t(STATUS_NAMES[r.status]) })}
       aria-label={t("{status}: {payee} {date}", { status: t(STATUS_NAMES[r.status]), payee: r.payee, date: r.t.date })}
       onClick={() =>
@@ -1570,6 +1585,7 @@ export function Register({
   // Beside the category: what has come back for an expense (opens Reimburse), or that a deposit
   // is money back for one (opens that).
   const reimbursePill = (r: Row) => {
+    if (readOnly) return null;
     if (r.reimbursed) {
       const { full, reimbursed, spent } = r.reimbursed;
       return (
@@ -2134,7 +2150,7 @@ export function Register({
           onCreateCategory={categories.create}
         />
       )}
-      {scheduleMenu &&
+      {!readOnly && scheduleMenu &&
         (() => {
           const u = upcoming.find((x) => x.s.id === scheduleMenu.id);
           if (!u) return null;
@@ -2159,7 +2175,7 @@ export function Register({
             />
           );
         })()}
-      {flagMenu &&
+      {!readOnly && flagMenu &&
         (() => {
           const entry = entries.find((x) => x.key === flagMenu.key);
           if (!entry) return null;
@@ -2194,7 +2210,7 @@ export function Register({
             />
           );
         })()}
-      {rowMenu &&
+      {!readOnly && rowMenu &&
         (() => {
           const entry = entries.find((x) => x.key === rowMenu.key);
           if (!entry) return null;
@@ -2258,7 +2274,7 @@ export function Register({
           save={(flagNames) => void transform([workflow({ type: "setBudgetSettings", flagNames })]).catch(fail)}
         />
       )}
-      {barShown && (chosen.length > 0 && !stale ? bulkBar : lastBar.current && cloneElement(lastBar.current, { leaving: true }))}
+      {!readOnly && barShown && (chosen.length > 0 && !stale ? bulkBar : lastBar.current && cloneElement(lastBar.current, { leaving: true }))}
       {categories.dialog}
     </section>
   );

@@ -1,6 +1,7 @@
 //! Host-neutral library and editor commands. UI adapters must not invent lifecycle semantics.
 use crate::{cloud::{self, Cloud}, edit_history::{window_reply, Histories}, store::Store, t, Database, Library};
 use serde_json::{json, Value};
+mod saved_work;
 
 /// One of the library's methods (`library_*`) or the open editors' recovery copies (`editor_*`),
 /// by the name the apps send, for every host. A budget it opens or leaves open comes back with
@@ -41,6 +42,7 @@ pub async fn dispatch(cloud: &Cloud, db: &Database, library: &Library, histories
             return Ok(Value::Null);
         }
         "editor_recovery" => return editor_recovery(db, library, &budget()),
+        "editor_resume" => return saved_work::resume(db, library, &text("budgetId")?, &text("id")?, &text("epoch")?, &text("revision")?),
         _ => return Err(format!("Unknown library method: {method}")),
     };
     if let Some(view) = reply.get_mut("library") {
@@ -291,7 +293,9 @@ pub fn discard_checkpoint_if_active(db: &Database, library: &Library, budget_id:
     let catalog = library.lock();
     if catalog.lifecycle(budget_id)?.as_deref() != Some("active") { return Ok(()); }
     if let Ok(store) = db.store() {
-        if store.id() == budget_id { store.clear_editor_checkpoint(id, epoch)?; }
+        if store.id() == budget_id && store.resource_access()?.is_none_or(|(_, role)| matches!(role.as_str(), "owner" | "editor")) {
+            store.clear_editor_checkpoint(id, epoch)?;
+        }
     }
     Ok(())
 }
@@ -299,9 +303,16 @@ pub fn editor_recovery(db: &Database, library: &Library, budget_id: &str) -> Res
     if budget_id.is_empty() {
         return Ok(json!([]));
     }
-    let mut result = with_store(db, library, budget_id, |s| {
-        s.require_resource_reader()?;
-        serde_json::to_value(s.editor_checkpoints()?).map_err(|e| e.to_string())
+    let mut result = with_catalog_store(db, library, budget_id, |store, catalog| {
+        store.require_resource_reader()?;
+        let private = saved_work::private_copy(catalog, budget_id)?;
+        let mut entries = Vec::new();
+        for checkpoint in store.editor_checkpoints()? {
+            let mut row = serde_json::to_value(&checkpoint).map_err(|e| e.to_string())?;
+            row["review"] = saved_work::review(store, private, &checkpoint)?;
+            entries.push(row);
+        }
+        Ok(Value::Array(entries))
     })?;
     for entry in result.as_array_mut().ok_or("Invalid checkpoint list.")? {
         entry["budgetId"] = json!(budget_id);
@@ -330,9 +341,34 @@ pub fn open_local(db: &Database, library: &Library, id: &str) -> Result<Value, S
 /// Leaves out the budgets someone shared with an account that isn't signed in here. One that only
 /// needs the sync key stays, and says so.
 fn leave_out_others(view: &mut Value) {
+    let mut has_work = false;
     if let Some(rows) = view["entries"].as_array_mut() {
         rows.retain(|e| e["closed"] != "signIn");
+        for row in rows {
+            let group = if row["lifecycle"] == "recovery" {
+                has_work = true;
+                "attention"
+            } else if row["lifecycle"] == "trashed" {
+                "trash"
+            } else if matches!(row["access"]["role"].as_str(), Some("editor" | "viewer")) {
+                "guest"
+            } else {
+                "mine"
+            };
+            row["group"] = json!(group);
+            row["groupTitle"] = json!(match group {
+                "attention" => t!("Saved work"),
+                "guest" => t!("Shared with me"),
+                "trash" => t!("Trash"),
+                _ => t!("My budgets"),
+            });
+            if row["access"]["role"] == "owner" {
+                row["access"]["roleLabel"] = json!(t!("Shared by you"));
+            }
+        }
     }
+    view["hasSavedWork"] = json!(has_work);
+    if has_work { view["firstRun"] = json!(false); }
     if !view["entries"].as_array().is_some_and(|rows| rows.iter().any(|e| e["id"] == view["activeId"])) {
         view["activeId"] = Value::Null;
     }
@@ -341,7 +377,17 @@ fn leave_out_others(view: &mut Value) {
 pub fn snapshot(db: &Database, library: &Library) -> Result<Value, String> {
     let library = library.lock();
     let active = db.store().ok().map(|s| s.id().to_owned());
-    Ok(json!({"version":library.version()?,"firstRun":library.first_run()?,"activeId":active,"entries":library.try_list_all()?}))
+    let copies = library.recovered_destinations()?;
+    let mut entries = serde_json::to_value(library.try_list_all()?).map_err(|e| e.to_string())?;
+    if let Some(rows) = entries.as_array_mut() {
+        for row in rows {
+            if let Some(number) = row["id"].as_str().and_then(|id| copies.get(id)) {
+                row["recoveryCopy"] = json!(true);
+                row["copyLabel"] = json!(t!("Recovered copy {number}", number = *number));
+            }
+        }
+    }
+    Ok(json!({"version":library.version()?,"firstRun":library.first_run()?,"activeId":active,"entries":entries}))
 }
 fn active_snapshot(db: &Database) -> Result<Value, String> {
     if !db.is_open() {

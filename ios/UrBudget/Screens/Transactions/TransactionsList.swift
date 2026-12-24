@@ -1204,6 +1204,7 @@ struct TransactionsList: View {
 
     /// Opens a transaction's form: beside the list where there's room, else over the screen.
     private func edit(_ request: TransactionEditorRequest) {
+        guard store.requireEditAccess() else { return }
         if let pane { pane.open(request) } else { editing = request }
     }
 
@@ -1276,6 +1277,7 @@ struct TransactionsList: View {
     /// From the transaction as it is now, not as its row last showed it. A row narrowed to some of
     /// a movement's legs clears those legs alone: "Reserve" in Savings never clears the 20 leg.
     fileprivate static func toggleCleared(_ line: TransactionLine, account: String, in store: BudgetStore) {
+        guard store.requireEditAccess() else { return }
         if !line.legs.isEmpty, let t = store.budget?.row("transactions", id: line.id) {
             // Saved as an editor saves it, refused if it changed since; with no day to save
             // through, so a mark on a later day's transaction makes nothing a schedule.

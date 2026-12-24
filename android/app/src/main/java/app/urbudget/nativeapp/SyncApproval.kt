@@ -144,9 +144,12 @@ internal fun scannableSyncCode(text: String): Boolean = text.trim().let { it.sta
 
 /** The library's shared budgets, kept with the sync status for the open budget's pages: a budget is open under its path (`budgetIdentity`), never its library id. */
 internal fun sharedEntries(entries: JSONArray): JSONArray = JSONArray((0 until entries.length()).map(entries::getJSONObject).filter { it.optJSONObject("access") != null }
-    .map { JSONObject().put("id", it.optString("id")).put("path", it.optString("path")).put("canWrite", it.getJSONObject("access").optBoolean("canWrite", true)) })
+    .map { JSONObject().put("id", it.optString("id")).put("path", it.optString("path")).put("canWrite", it.getJSONObject("access").optBoolean("canWrite"))
+        .put("canManage", it.getJSONObject("access").optBoolean("canManage"))
+        .put("role", it.getJSONObject("access").optString("role"))
+        .put("revision", it.getJSONObject("access").optString("accessRevision")) })
 
-private fun openShared(status: JSONObject?, identity: String?): JSONObject? {
+internal fun openShared(status: JSONObject?, identity: String?): JSONObject? {
     val shared = status?.optJSONArray("shared") ?: return null
     return (0 until shared.length()).map(shared::getJSONObject).firstOrNull { !identity.isNullOrEmpty() && it.optString("path") == identity }
 }

@@ -481,8 +481,14 @@ class BudgetViewModel internal constructor(application: Application, private val
         }
     }
     // Each moves what Undo would take back next, as a change does.
-    fun undo() = change { publish(repository.undo()) }
-    fun redo() = change { publish(repository.redo()) }
+    fun requireEditAccess(): Boolean {
+        if (!openForViewing(NativeServices.syncStatus.value, state.value.budgetIdentity)) return true
+        notifyError(Words[R.string.household_view_only_detail])
+        return false
+    }
+
+    fun undo() { if (requireEditAccess()) change { publish(repository.undo()) } }
+    fun redo() { if (requireEditAccess()) change { publish(repository.redo()) } }
     /**
      * Puts back the changes an edit couldn't save (the recovery file) as one change Undo takes back,
      * reviewed first when it touches reconciled entries (BudgetRepository.restoreRecovery).
@@ -576,6 +582,7 @@ class BudgetViewModel internal constructor(application: Application, private val
     }
 
     fun runCommand(method: String, params: JSONObject = JSONObject(), onFailure: (() -> Unit)? = null, onSuccess: () -> Unit = {}) {
+        if (!requireEditAccess()) { onFailure?.invoke(); return }
         val shown = state.value
         // Command parameters are read-only after submission; guards are built from the captured
         // snapshot on the worker so large bulk selections cannot stall Compose input handling.
@@ -591,6 +598,7 @@ class BudgetViewModel internal constructor(application: Application, private val
      * repair's answer that takes several typed writes (brief 06's loanRepairChoices).
      */
     fun runCommands(commands: List<Pair<String, JSONObject>>, onFailure: (() -> Unit)? = null, onSuccess: () -> Unit = {}) {
+        if (!requireEditAccess()) { onFailure?.invoke(); return }
         if (commands.isEmpty()) return
         if (commands.size == 1) return runCommand(commands[0].first, commands[0].second, onFailure, onSuccess)
         val shown = state.value

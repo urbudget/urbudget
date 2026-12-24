@@ -11,7 +11,7 @@ import { BusySpinner, Menu, SlowSpinner, useToast, usePageData, type MenuItem } 
  *  once; with one it is asked about first, `detail` saying what follows from it. */
 type Action = { label: string; detail?: string; confirm?: string; destructive?: boolean; request: { action: string; role?: string; grant?: string } };
 type Row = { title: string; role?: string; info: string; about?: string | null; tag?: string | null; note?: string | null; actions: Action[] };
-type Shared = Row & { uid?: string; id?: string | null; shared: boolean; summary?: string; people: Row[] };
+type Shared = Row & { needsPlan?: boolean; uid?: string; id?: string | null; shared: boolean; summary?: string; people: Row[] };
 type Panel = { rows: Shared[]; notice?: string; join?: string | null; setup: string };
 /** An invitation to pass on. It holds a secret, so it is only ever in this component's state. */
 type Issued = { invitation: string; message: string; notice: string; person: string; qr: Qr };
@@ -30,6 +30,7 @@ type Props = {
   passAt?: string;
   /** The budget open now, and opening another: a budget someone shared starts here. */
   budgetId?: string;
+  sharingId?: string;
   open?: (id: string) => Promise<void>;
   /** Reads the account again, and syncs when `sync`. */
   changed: (sync: boolean) => Promise<void>;
@@ -42,7 +43,7 @@ const ROLES = ["viewer", "editor"] as const;
  * Budgets shared with other people: who is in each, inviting them, and joining someone else's.
  * The caller keys this by signed-in email.
  */
-export function Household({ email, unlocked, passAt, budgetId, open, changed }: Props) {
+export function Household({ email, unlocked, passAt, budgetId, sharingId, open, changed }: Props) {
   const toast = useToast();
   const read = usePageData<Panel>("household", `${email} ${unlocked}`, () => engineCall<Panel>("sync_household", { forEmail: email }), [passAt], { service: true });
   const panel = read.data;
@@ -171,7 +172,19 @@ export function Household({ email, unlocked, passAt, budgetId, open, changed }: 
     if (held && unlocked) finish();
   }, [unlocked]);
 
-  const shared = panel?.rows.filter((r) => r.shared) ?? [];
+  // Target the chosen library entry without opening it or changing the active ledger.
+  const selected = sharingId ?? budgetId;
+  const focusRow = useRef<HTMLElement>(null);
+  const focused = useRef(false);
+  useEffect(() => {
+    if (sharingId && focusRow.current && !focused.current) {
+      focused.current = true;
+      focusRow.current.focus({ preventScroll: true });
+      focusRow.current.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [panel, sharingId]);
+  const shared = panel?.rows.filter((r) => r.shared)
+    .sort((a,b) => Number(b.id === selected) - Number(a.id === selected)) ?? [];
   const shareable = panel?.rows.filter((r) => !r.shared) ?? [];
 
   const personRow = (person: Row) => {
@@ -194,13 +207,15 @@ export function Household({ email, unlocked, passAt, budgetId, open, changed }: 
     const mine = budget.role === "owner";
     const canInvite = !!find(budget, "invite");
     return (
-      <article className="household-budget" key={budget.uid ?? budget.title} aria-label={budget.title}>
+      <article className="household-budget" ref={sharingId && budget.id === sharingId ? focusRow : undefined}
+        tabIndex={sharingId && budget.id === sharingId ? -1 : undefined} key={budget.uid ?? budget.title} aria-label={budget.title}>
         <div className="setting-row">
           <span>
             <strong><bdi>{budget.title}</bdi></strong>
             <small>{[budget.info, budget.summary].filter(Boolean).join(" · ")}</small>
             {budget.about && <small>{budget.about}</small>}
             {budget.note && <small className="warning-text">{budget.note}</small>}
+            {budget.needsPlan && <button className="link-button" onClick={() => document.querySelector('[data-search-anchor="settings.billing"]')?.scrollIntoView({block: "center"})}>{t("View Sync plans")}</button>}
           </span>
           <span className="sync-actions">
             {!mine && open && budget.id && budget.id !== budgetId && (
@@ -314,7 +329,7 @@ export function Household({ email, unlocked, passAt, budgetId, open, changed }: 
       {step?.kind === "answer" && (
         <Modal title={t("{person} invited you", { person: step.preview.title })} close={() => { if (!busy) close(); }}>
           <p><strong>{step.preview.info}</strong><br />{step.preview.about}</p>
-          <p className="help">{step.preview.note}</p>
+          <p className="help" style={{whiteSpace:"pre-line",overflowWrap:"anywhere"}}>{step.preview.note}</p>
           {failed}
           <div className="modal-actions">
             {[...step.preview.actions].reverse().map((a) => (

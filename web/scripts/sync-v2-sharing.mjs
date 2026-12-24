@@ -877,6 +877,77 @@ export async function sharingChecks(kit) {
     });
   }
   {
+    const [owner, editor] = [account("draft_owner", true), account("draft_editor")];
+    check("saved work distinguishes an unfinished purchase from an offline commit across two incidents", async () => {
+      const a = await join(owner, "draft-owner"), b = await join(editor, "draft-editor");
+      const uid = await share(a, 2);
+      const grant = await invite(a, uid, b, "viewer");
+      const current = async () => (await snapshot(b)).entries.find(row => row.access && row.lifecycle === "active");
+      assert.equal((await current()).access.canWrite, false);
+      await member(a, uid, "role", { grant, role: "editor" });
+      await settled(a, b);
+      const source = await current();
+      assert.equal(source.access.canWrite, true);
+      const values = {draftVersion:1, purchaseId:"private-coffee", account:"checking", category:"food",
+        date:"2026-01-01", amountExpression:"8", cents:8, direction:"out", status:"uncleared",
+        unassigned:false, payee:"Coffee", memo:"", flag:"", child:"", repeat:"never", splitMode:false,
+        transfer:"", approved:true};
+      await b.call("editor_checkpoint", {budgetId:source.id, id:"draft", epoch:"1", target:"transaction", baseline:{}, values});
+      await member(a, uid, "role", { grant, role:"viewer" });
+      await settled(a, b);
+      await b.restart();
+      await settled(b);
+      assert.equal((await current()).access.canWrite, false);
+      const incident = async () => {
+        const library = await snapshot(b);
+        assert.equal(library.hasSavedWork, true);
+        const row = library.entries.find(x => x.group === "attention");
+        assert.equal(row.lifecycle, "recovery");
+        return row.id;
+      };
+      const first = await incident();
+      const recover = async id => (await b.call("library_recover", {id})).recoveredId;
+      const copy = await recover(first);
+      assert.ok(copy && copy !== source.id);
+      const drafts = async budgetId => b.call("editor_recovery", {budgetId});
+      assert.equal((await drafts(copy))[0].review.canResume, true);
+      await b.restart();
+      const [draft] = await drafts(copy);
+      assert.match(draft.review.summary, /-0\.08/);
+      const params = {budgetId:copy, id:draft.editorId, epoch:draft.epoch, revision:draft.review.revision};
+      await b.call("editor_resume", params);
+      await b.restart();
+      await assert.rejects(b.call("editor_resume", params));
+      await b.call("library_open", {id:copy});
+      assert.equal((await row(b, "private-coffee")).amount, -8);
+      assert.equal((await budget(b)).transactions.length, 3);
+      assert.equal((await budget(a)).transactions.length, 2);
+      await member(a, uid, "role", {grant, role:"editor"});
+      await settled(a, b);
+      await b.call("library_open", {id:(await current()).id});
+      b.fault.offline = true;
+      const saved = transaction("offline-purchase");
+      saved.amount = saved.splits[0].amount = -962;
+      await edit(b, ledger => { ledger.transactions.push(saved); });
+      await member(a, uid, "remove", {grant});
+      b.fault.offline = false;
+      await settled(a, b);
+      await b.restart();
+      const second = await incident();
+      assert.notEqual(first, second);
+      const other = await recover(second);
+      assert.ok(other && other !== copy);
+      assert.deepEqual(await drafts(other), []);
+      await b.restart();
+      await b.call("library_open", {id:other});
+      assert.equal((await row(b, "offline-purchase")).amount, -962);
+      assert.equal((await budget(b)).transactions.length, 3);
+      assert.equal((await budget(a)).transactions.length, 2);
+      const owned = (await snapshot(b)).entries.filter(x => x.recoveryCopy);
+      assert.equal(new Set(owned.map(x => x.copyLabel)).size, 2);
+    });
+  }
+  {
     const [o, e] = [account("role_owner", true), account("role_editor")];
     check("a changed role holds at once and a missing key only waits", async () => {
       const a = await join(o, "role-owner"), b = await join(e, "role-editor");
@@ -969,6 +1040,43 @@ export async function sharingChecks(kit) {
       assert.equal((await row(b, "existing-3")).importedPayee, undefined);
       assert.deepEqual(await budget(a), await budget(a2));
       for (const d of [a, a2, b]) assert.equal((await only1(d)).pending, false, d.name);
+    });
+  }
+  {
+    const [owner, viewer] = [account("refs_owner", true), account("refs_viewer")];
+    check("simultaneous invitations can be matched in reverse order without names or secrets", async () => {
+      const a = await join(owner, "refs-owner"), b = await join(viewer, "refs-viewer", {setup:false});
+      const panel = d => d.call("sync_household", {forEmail:d.who.email});
+      const run = (d, request, params = {}) => d.call("sync_membership", {...request, ...params, forEmail:d.who.email});
+      const action = (row, name) => row.actions.find(x => x.request.action === name &&
+        (name !== "invite" || x.request.role === "viewer")).request;
+      const offers = [];
+      for (const name of ["First private name", "Second private name"]) {
+        const id = await a.call("create_budget", {budget:{...starting(2), name}});
+        await a.call("library_open", {id});
+        await settled(a);
+        const target = async () => (await panel(a)).rows.find(r => r.id === id);
+        await run(a, action(await target(), "promote"));
+        await settled(a);
+        await assert.rejects(run(a, action(await target(), "invite"), {email:owner.email}), /own address/);
+        const offer = await run(a, action(await target(), "invite"), {email:viewer.email});
+        await assert.rejects(run(a, action(await target(), "invite"), {email:viewer.email}), /Already invited/);
+        const label = offer.message.split("\n")[0];
+        assert.match(label, /^Invitation [A-Z0-9_-]{4}-[A-Z0-9_-]{4}$/);
+        assert.ok(!offer.message.includes(name));
+        assert.ok(offer.notice.startsWith(label));
+        offers.push({label, offer});
+      }
+      assert.notEqual(offers[0].label, offers[1].label);
+      for (const {label, offer} of offers.reverse()) {
+        for (const invitation of [offer.message, offer.invitation]) {
+          const {preview} = await run(b, {action:"preview", invitation});
+          assert.equal(preview.title, owner.email);
+          assert.equal(preview.note.split("\n")[0], label);
+          assert.ok(!JSON.stringify(preview).includes("private name"));
+        }
+      }
+      assert.equal((await snapshot(b)).entries.length, 0);
     });
   }
   {

@@ -132,6 +132,20 @@ final class SyncKeyTests: XCTestCase {
         XCTAssertNil(made?.qr)
     }
 
+    func testRoleOnlyUpdatesAreScopedToTheSharedBudget() {
+        for (index, role) in ["viewer", "editor", "viewer"].enumerated() {
+            let access: JSON = ["canWrite": .bool(role == "editor"), "role": .string(role),
+                                "accessRevision": .string(String(index)), "canManage": false]
+            let library: JSON = ["entries": [["id": "mine", "path": "/personal"],
+                                             ["id": "guest", "path": "/family", "access": access]]]
+            let entries = SharedEntry.all(library)
+            XCTAssertNil(entries.open("/personal"))
+            XCTAssertEqual(entries.open("/family")?.canManage, false)
+            XCTAssertEqual(entries.open("/family")?.canWrite, role == "editor")
+            XCTAssertEqual(entries.open("/family")?.accessRevision, String(index))
+        }
+    }
+
     /// Only the open budget's own access decides, found by the file it's open from: its library id
     /// is another name for it.
     func testABudgetSharedForViewingIsKnownWhileItIsOpen() throws {

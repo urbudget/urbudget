@@ -4110,4 +4110,10 @@
     <string name="deposit_in_budget">정기 예금을 예산에 포함</string>
     <string name="deposit_liquidity">유동성</string>
     <string name="savings_deposits">저축 및 예금</string>
+    <string name="household_free_join">초대받은 예산에는 무료로 참여할 수 있습니다. 예산을 제공하려면 요금제가 필요합니다.</string>
+    <string name="household_plan_link">동기화 요금제 보기</string>
+    <string name="library_open_copy">복구한 사본 열기</string>
+    <string name="library_previous_secret">이전 동기화 암호 문구 또는 복구 코드</string>
+    <string name="library_resume_purchase">비공개 사본에 구매 저장</string>
+    <string name="library_saved_private">비공개 사본에 구매를 저장했습니다.</string>
 </resources>

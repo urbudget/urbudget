@@ -132,3 +132,15 @@ it("says what a guest may do, and why an action failed", async () => {
   inDialog("Leave budget");
   expect((await within(screen.getByRole("dialog")).findByRole("alert")).textContent).toContain("Access changed");
 });
+
+it("targets the budget selected in the library without switching the open ledger", async () => {
+  const second = { ...family, uid:"u2", id:"other", title:"Trip" };
+  engine(() => ({ rows:[family, second], setup:"" }));
+  const open = vi.fn();
+  render(<ToastProvider><Household email={email} budgetId="b" sharingId="other"
+    unlocked changed={changed} open={open} /></ToastProvider>);
+  const card = await screen.findByRole("article", {name:"Trip"});
+  await waitFor(() => expect(document.activeElement).toBe(card));
+  expect(screen.getAllByRole("article")[0]).toBe(card);
+  expect(open).not.toHaveBeenCalled();
+});

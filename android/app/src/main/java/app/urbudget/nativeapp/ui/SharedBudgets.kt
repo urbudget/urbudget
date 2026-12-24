@@ -104,6 +104,7 @@ internal class SharedBudget(value: JSONObject) {
     val entry = value.words("id")
     val id = value.words("uid").ifEmpty { entry }
     val title = value.words("title")
+    val needsPlan = value.optBoolean("needsPlan")
     val shared = value.optBoolean("shared")
     val mine = value.words("role") == "owner"
     val info = value.words("info")
@@ -163,7 +164,7 @@ private sealed interface SharingStep {
  * [justJoined]: they come from joining one, which may still be on its way here.
  */
 @Composable
-internal fun SharedBudgetsScreen(vm: BudgetViewModel, account: String, unlocked: Boolean, justJoined: Boolean = false, close: () -> Unit) {
+internal fun SharedBudgetsScreen(vm: BudgetViewModel, account: String, unlocked: Boolean, justJoined: Boolean = false, focus: String = "", close: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val status by NativeServices.syncStatus.collectAsStateWithLifecycle()
@@ -179,7 +180,7 @@ internal fun SharedBudgetsScreen(vm: BudgetViewModel, account: String, unlocked:
     var choosing by remember { mutableStateOf(false) }
     val panel = page.value
     val rows = remember(panel) { panel?.items("rows").orEmpty().map(::SharedBudget) }
-    val shared = rows.filter { it.shared }
+    val shared = rows.filter { it.shared }.sortedByDescending { focus.isNotBlank() && it.entry == focus }
     val shareable = rows.filterNot { it.shared }
 
     /** After a change: sync carries it to everyone, then who is in is read again. */
@@ -240,7 +241,10 @@ internal fun SharedBudgetsScreen(vm: BudgetViewModel, account: String, unlocked:
                 panel?.words("notice")?.takeIf(String::isNotEmpty)?.let { item(key = "held") { Notice(it, tone = "info") } }
                 shared.forEach { budget ->
                     item(key = budget.id) {
-                        BudgetCard(budget, account, busy, Modifier.animateItem(), start = ::start, invite = { error = null; step = SharingStep.Invite(budget) },
+                        BudgetCard(budget, account, busy, Modifier.animateItem(), plan = {
+                            close()
+                            PageRequests.page.value = "Account & sync"
+                        }, start = ::start, invite = { error = null; step = SharingStep.Invite(budget) },
                             // Someone else's starts here once it's on this device.
                             open = if (budget.mine || budget.entry.isEmpty() || sharedIsOpen(status, budget.entry, state.budgetIdentity)) null else ({
                                 vm.service("library_open", JSONObject().put("id", budget.entry), onError = { error = it }) { close(); PageRequests.page.value = PageRequests.BUDGET }
@@ -304,7 +308,7 @@ private fun MenuWords(title: String, detail: String) {
 
 /** One shared budget: what it is, its people when it's yours, and what can be done with it. */
 @Composable
-private fun BudgetCard(budget: SharedBudget, account: String, busy: Boolean, modifier: Modifier, start: (SharingAction) -> Unit, invite: () -> Unit, open: (() -> Unit)?) {
+private fun BudgetCard(budget: SharedBudget, account: String, busy: Boolean, modifier: Modifier, plan: () -> Unit, start: (SharingAction) -> Unit, invite: () -> Unit, open: (() -> Unit)?) {
     ListCard(modifier.animateContentSize()) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp).semantics(mergeDescendants = true) { heading() }, verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(Money.own(budget.title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = ur.text)
@@ -313,6 +317,7 @@ private fun BudgetCard(budget: SharedBudget, account: String, busy: Boolean, mod
             if (budget.note.isNotEmpty()) Text(budget.note, style = MaterialTheme.typography.bodySmall, color = ur.warning)
         }
         Hairline(start = 16.dp)
+        if (budget.needsPlan) ListRow(stringResource(R.string.household_plan_link), onClick = plan)
         if (budget.mine && budget.people.isNotEmpty()) {
             PersonRow(account, "${stringResource(R.string.household_you)} · ${budget.info}")
             budget.people.forEach { person -> key(person.email) { PersonRow(person, busy, start) } }

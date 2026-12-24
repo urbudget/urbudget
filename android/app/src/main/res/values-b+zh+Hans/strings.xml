@@ -4110,4 +4110,10 @@
     <string name="deposit_in_budget">将定期存款计入预算</string>
     <string name="deposit_liquidity">流动性</string>
     <string name="savings_deposits">储蓄与定期存款</string>
+    <string name="household_free_join">受邀加入预算免费。提供共享预算需要订阅套餐。</string>
+    <string name="household_plan_link">查看同步套餐</string>
+    <string name="library_open_copy">打开已恢复的副本</string>
+    <string name="library_previous_secret">上一个同步密码短语或恢复码</string>
+    <string name="library_resume_purchase">将消费保存到私人副本</string>
+    <string name="library_saved_private">消费已保存到私人副本。</string>
 </resources>

@@ -81,6 +81,8 @@ function AmountBound({
   );
 }
 
+import { useBudgetAccess } from "./budgetAccess";
+
 export function RegisterToolbar({
   budget,
   filters,
@@ -149,12 +151,13 @@ export function RegisterToolbar({
         : flagTerm.value === "none"
           ? "unflagged"
           : flagTerm.value;
+  const { readOnly, canManage } = useBudgetAccess();
   const chips = terms.filter((t) => t.field !== "text").length;
   return (
     <div className="register-toolbar">
-      <button className="primary add-button" data-tour="transactions-add" disabled={!canAdd} onClick={onAdd}>
+      {!readOnly && <button className="primary add-button" data-tour="transactions-add" disabled={!canAdd} onClick={onAdd}>
         <Plus size={15} aria-hidden /> <span className="toolbar-label">{t("Add transaction")}</span>
-      </button>
+      </button>}
       <button
         className="secondary schedules-button"
         onClick={onSchedules}
@@ -165,22 +168,22 @@ export function RegisterToolbar({
       </button>
       {/* What brings transactions in or takes them out sits up in the page header, by undo and redo. */}
       <HeaderSlot actions>
-        {onSync && (
+        {!readOnly && onSync && (
           <button className="header-button" onClick={onSync} title={t("Get new transactions from the bank")}>
             <RefreshCw size={15} aria-hidden />
             <span className="header-label">{tc("command", "Sync")}</span>
           </button>
         )}
-        {onImport && (
+        {!readOnly && onImport && (
           <button className="header-button" onClick={onImport} title={t("Bring in a file your bank exported")}>
             <Upload size={15} aria-hidden />
             <span className="header-label">{t("Import")}</span>
           </button>
         )}
-        <button className="header-button" data-search-anchor="export" onClick={onExport} disabled={!exportable} title={t("Save these transactions as a CSV file")}>
+        {canManage && <button className="header-button" data-search-anchor="export" onClick={onExport} disabled={!exportable} title={t("Save these transactions as a CSV file")}>
           <Download size={15} aria-hidden />
           <span className="header-label">{t("Export")}</span>
-        </button>
+        </button>}
       </HeaderSlot>
       <SearchBox
         budget={budget}

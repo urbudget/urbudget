@@ -883,11 +883,13 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
                                     else budget.row("transactions", line.id)?.let(edit)
                                 },
                                 select = {
+                                    if (vm.requireEditAccess()) {
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     selected = if (line.id in selected) selected - line.id else selected + line.id
+                                    }
                                 },
                                 toggleCleared = {
-                                    if (line.cleared != "reconciled") withCurrentBudget(budget, vm) {
+                                    if (vm.requireEditAccess() && line.cleared != "reconciled") withCurrentBudget(budget, vm) {
                                         vm.runCommand("workflow", bulkAction(setOf(line.id), "status", if (line.cleared == "cleared") "uncleared" else "cleared", accountFilter))
                                     }
                                 },
@@ -1458,6 +1460,10 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
                 .put("transfer", it.transfer).put("payee", it.payee).put("transferStatus", it.transferStatus)
                 .also { line -> it.original.text("id").takeIf(String::isNotBlank)?.let { id -> line.put("line", id) } }
         }))
+    if (original == null && saveOverride == null) {
+        rawDraft.put("draftVersion", 1).put("purchaseId", newId).put("cents", pad.cents ?: JSONObject.NULL)
+            .put("child", choice.subcategory.orEmpty()).put("unassigned", category == Unassigned)
+    }
     SideEffect { checkpoint.save(rawDraft) }
     // Beside the register, the app asks before dropping changes when another row or tab is chosen. What
     // it opened with is kept wherever the form is, so folding and unfolding the phone doesn't forget it.

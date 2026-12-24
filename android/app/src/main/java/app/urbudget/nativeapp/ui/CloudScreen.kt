@@ -304,6 +304,9 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
                 }) }
             } }
             // 2. The plan, only when there's something to do or to know. One in good standing is under More.
+            if (household && plan == PlanNotice.Subscribe) item(key = "guest-free") {
+                Notice(stringResource(R.string.household_free_join), pageItem(), tone = "info", icon = Icons.Outlined.Group)
+            }
             if (plan != PlanNotice.None) {
                 item(key = "plan:title") { Box(pageItem()) { SectionTitle(stringResource(R.string.cloud_subscription)) } }
                 item(key = "plan") { Box(pageItem().heldBack(overviewPage).then(heldStatus)) {

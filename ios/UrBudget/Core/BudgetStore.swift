@@ -797,6 +797,14 @@ final class BudgetStore {
     }
 
     /// Called after every change this app commits; sync hooks in here.
+    @ObservationIgnored weak var accessCoordinator: SyncCoordinator?
+    var openAccess: SharedEntry? { accessCoordinator?.shared.open(identity) }
+    var viewOnly: Bool { openAccess?.canWrite == false }
+    var accessExplanation: String { String(localized: "You can view this budget, but not change it. Its owner can make you an editor.") }
+    @discardableResult func requireEditAccess() -> Bool {
+        if viewOnly { showToast(accessExplanation); return false }
+        return true
+    }
     @ObservationIgnored var onChange: (@MainActor () -> Void)?
     private func changed() { onChange?() }
 
@@ -912,12 +920,14 @@ final class BudgetStore {
 
     /// An engine command; with `original`, refused when that record changed since an editor opened it.
     func committing(_ method: String, _ params: JSON, original: (collection: String, record: JSON)? = nil) async throws {
+        guard !viewOnly else { throw AppError(accessExplanation) }
         try await perform { ((), try await $0.command(method, params, original: original)) }
     }
 
     /// Engine commands each on the last one's result, saved as one change (one undo). With
     /// `original`, refused when that record changed since an editor opened it.
     func committing(_ commands: [(String, JSON)], original: (collection: String, record: JSON)? = nil) async throws {
+        guard !viewOnly else { throw AppError(accessExplanation) }
         guard !commands.isEmpty else { return }
         try await perform { ((), try await $0.commands(commands, original: original)) }
     }

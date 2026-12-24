@@ -5414,4 +5414,10 @@
     <string name="deposit_in_budget">تضمين الوديعة في الميزانية</string>
     <string name="deposit_liquidity">السيولة</string>
     <string name="savings_deposits">المدخرات والودائع</string>
+    <string name="household_free_join">الانضمام بدعوة مجاني. تتطلب استضافة ميزانية اشتراكًا.</string>
+    <string name="household_plan_link">عرض خطط المزامنة</string>
+    <string name="library_open_copy">فتح النسخة المستردة</string>
+    <string name="library_previous_secret">عبارة مرور المزامنة السابقة أو رمز الاسترداد</string>
+    <string name="library_resume_purchase">حفظ عملية الشراء في النسخة الخاصة</string>
+    <string name="library_saved_private">تم حفظ عملية الشراء في النسخة الخاصة.</string>
 </resources>

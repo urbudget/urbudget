@@ -4809,4 +4809,10 @@
     <string name="deposit_in_budget">Uwzględnij lokatę w budżecie</string>
     <string name="deposit_liquidity">Płynność</string>
     <string name="savings_deposits">Oszczędności i lokaty</string>
+    <string name="household_free_join">Dołączanie z zaproszenia jest bezpłatne. Do udostępnienia budżetu potrzebny jest plan.</string>
+    <string name="household_plan_link">Zobacz plany synchronizacji</string>
+    <string name="library_open_copy">Otwórz odzyskaną kopię</string>
+    <string name="library_previous_secret">Poprzednie hasło synchronizacji lub kod odzyskiwania</string>
+    <string name="library_resume_purchase">Zapisz zakup w prywatnej kopii</string>
+    <string name="library_saved_private">Zakup zapisano w prywatnej kopii.</string>
 </resources>

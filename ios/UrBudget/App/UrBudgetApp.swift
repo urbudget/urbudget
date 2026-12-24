@@ -160,6 +160,8 @@ struct RootView: View {
         Group {
             if store.loading {
                 Color.clear.pageProgress(updating: false, starting: slowStart).whenSlow(store.loading, $slowStart)
+            } else if store.budget == nil && sync.hasLibrary {
+                NavigationStack { LibraryView() }
             } else if store.budget == nil {
                 WelcomeView(openLibrary: { showingLibrary = true })
             } else {
@@ -399,6 +401,7 @@ struct RootView: View {
         // A widget's payee comes with its category and account, where they're still in the budget.
         let asked = AppActions.shared.newTransaction
         AppActions.shared.newTransaction = .init()
+        guard store.requireEditAccess() else { return }
         newTransaction = TransactionEditorRequest(account: budget.row("accounts", id: asked.account) != nil ? asked.account : "",
                                                   payee: asked.payee,
                                                   category: budget.row("categories", id: asked.category) != nil ? asked.category : "",
@@ -897,6 +900,7 @@ struct AddTransactionButton: View {
     /// points and the 12 under it, the home indicator's 20 (the button keeps above it; a list's
     /// end can reach under it, as the budget's did beside an inspector on the 13-inch iPad, where
     /// the button covered "Category group") and 12 between.
+    @Environment(BudgetStore.self) private var store
     static let listClearance: CGFloat = 12 + 48 + 20 + 12
 
     var account = ""
@@ -918,7 +922,9 @@ struct AddTransactionButton: View {
 
     var body: some View {
         let compact = shrink?.compact ?? false
+        if !store.viewOnly {
         Button {
+            guard store.requireEditAccess() else { return }
             let request = TransactionEditorRequest(account: account)
             if let pane { pane.open(request) } else { editing = request }
         } label: {
@@ -952,6 +958,7 @@ struct AddTransactionButton: View {
         .keyboardShortcut("n", modifiers: .command)
         .sensoryFeedback(.impact(weight: .light), trigger: editing != nil)
         .cover(item: $editing) { TransactionEditor(request: $0) }
+        }
     }
 }
 
@@ -1014,7 +1021,7 @@ struct BudgetActionsMenu: View {
     @State private var asking: AssistantRequest?
 
     enum Page: String, Identifiable {
-        case library, settings, sync, assistant, help
+        case library, settings, sync, sharing, assistant, help
         var id: String { rawValue }
     }
 
@@ -1042,6 +1049,12 @@ struct BudgetActionsMenu: View {
                 AmountPrivacy.shared.hidden ? Label("Show amounts", systemImage: "eye") : Label("Hide amounts", systemImage: "eye.slash")
             }
             Divider()
+            if store.openAccess != nil {
+                Button { page = .sharing } label: { Label("Shared budgets", systemImage: "person.2") }
+            }
+            if sync.hasSavedWork {
+                Button { page = .library } label: { Label("Review saved work", systemImage: "tray.full") }
+            }
             Button { page = .library } label: { Label("Budgets", systemImage: "books.vertical") }
             // Also a button on the bar; here too, for a bar too crowded to show it (an iPad's, with its tabs).
             Button {
@@ -1073,11 +1086,12 @@ struct BudgetActionsMenu: View {
                 AssistantView(request: asking)
             case .help:
                 GuidePageHelp(page: help ?? "")
-            case .library, .settings, .sync:
+            case .library, .settings, .sync, .sharing:
                 NavigationStack {
                     Group {
                         switch page {
                         case .library: LibraryView()
+                        case .sharing: SharedBudgetsView(focus: store.openAccess?.id ?? "")
                         case .settings: SettingsView()
                         default: AccountSyncView()
                         }

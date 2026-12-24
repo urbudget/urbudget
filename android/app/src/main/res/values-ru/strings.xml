@@ -4810,4 +4810,10 @@
     <string name="deposit_in_budget">Включить вклад в бюджет</string>
     <string name="deposit_liquidity">Ликвидность</string>
     <string name="savings_deposits">Сбережения и вклады</string>
+    <string name="household_free_join">Присоединение по приглашению бесплатно. Для предоставления доступа нужна подписка.</string>
+    <string name="household_plan_link">Тарифы синхронизации</string>
+    <string name="library_open_copy">Открыть восстановленную копию</string>
+    <string name="library_previous_secret">Прежняя парольная фраза синхронизации или код восстановления</string>
+    <string name="library_resume_purchase">Сохранить покупку в личной копии</string>
+    <string name="library_saved_private">Покупка сохранена в личной копии.</string>
 </resources>

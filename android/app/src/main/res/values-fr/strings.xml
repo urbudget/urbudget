@@ -4390,4 +4390,10 @@
     <string name="deposit_in_budget">Inclure le dépôt dans le budget</string>
     <string name="deposit_liquidity">Liquidités</string>
     <string name="savings_deposits">Épargne et dépôts</string>
+    <string name="household_free_join">Rejoindre un budget sur invitation est gratuit. Un abonnement est requis pour héberger un budget.</string>
+    <string name="household_plan_link">Voir les offres de synchronisation</string>
+    <string name="library_open_copy">Ouvrir la copie récupérée</string>
+    <string name="library_previous_secret">Ancienne phrase secrète de synchronisation ou code de récupération</string>
+    <string name="library_resume_purchase">Enregistrer l’achat dans la copie privée</string>
+    <string name="library_saved_private">Achat enregistré dans la copie privée.</string>
 </resources>

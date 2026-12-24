@@ -2005,6 +2005,27 @@ impl Budgets {
    CREATE TABLE IF NOT EXISTS device_only(local_budget_id TEXT PRIMARY KEY);
    CREATE TABLE IF NOT EXISTS recovery_copies(request TEXT PRIMARY KEY,destination TEXT NOT NULL UNIQUE,origin TEXT NOT NULL,
        published INTEGER NOT NULL DEFAULT 0 CHECK(published IN (0,1)));
+   -- Opening a budget consumes its retry receipt. Its local identity must
+   -- survive that acknowledgement so a draft can be reviewed after restart.
+   CREATE TABLE IF NOT EXISTS recovered_local_copies(
+       number INTEGER PRIMARY KEY AUTOINCREMENT, destination TEXT NOT NULL UNIQUE);
+   CREATE TRIGGER IF NOT EXISTS remember_local_copy AFTER UPDATE OF published ON recovery_copies
+       WHEN NEW.published=1 AND OLD.published=0
+       AND EXISTS(SELECT 1 FROM device_only WHERE local_budget_id=NEW.destination)
+       BEGIN INSERT INTO recovered_local_copies(destination) VALUES(NEW.destination); END;
+   CREATE TRIGGER IF NOT EXISTS forget_local_copy AFTER DELETE ON local_budgets
+       BEGIN DELETE FROM recovered_local_copies WHERE destination=OLD.id; END;
+   CREATE TRIGGER IF NOT EXISTS stop_local_copy AFTER UPDATE OF account_id ON local_budgets
+       WHEN NEW.account_id IS NOT NULL
+       BEGIN DELETE FROM recovered_local_copies WHERE destination=OLD.id; END;
+   -- On upgrade only the still-published, device-only results are provable.
+   INSERT INTO recovered_local_copies(destination)
+       SELECT r.destination FROM recovery_copies r
+       JOIN device_only d ON d.local_budget_id=r.destination
+       JOIN local_budgets b ON b.id=r.destination
+       WHERE r.published=1 AND b.account_id IS NULL AND NOT EXISTS(
+           SELECT 1 FROM recovered_local_copies c WHERE c.destination=r.destination)
+       ORDER BY r.rowid;
    -- Opening, trashing or moving the result acknowledges publication.
    -- Until then an interrupted response can be replayed.
    CREATE TRIGGER IF NOT EXISTS acknowledge_recovery AFTER UPDATE OF last_opened,lifecycle,availability,account_id ON local_budgets

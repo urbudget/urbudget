@@ -4390,4 +4390,10 @@
     <string name="deposit_in_budget">Incluir o depósito no orçamento</string>
     <string name="deposit_liquidity">Liquidez</string>
     <string name="savings_deposits">Poupança e depósitos</string>
+    <string name="household_free_join">Entrar por convite é grátis. É preciso ter um plano para oferecer um orçamento compartilhado.</string>
+    <string name="household_plan_link">Ver planos de sincronização</string>
+    <string name="library_open_copy">Abrir cópia recuperada</string>
+    <string name="library_previous_secret">Frase secreta de sincronização anterior ou código de recuperação</string>
+    <string name="library_resume_purchase">Salvar compra na cópia privada</string>
+    <string name="library_saved_private">Compra salva na cópia privada.</string>
 </resources>

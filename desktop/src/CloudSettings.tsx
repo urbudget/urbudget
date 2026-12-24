@@ -616,11 +616,13 @@ const SHELVED: readonly string[] = ["trashed", "purged", "evicted"];
 export function SyncSettings({
   cloud: state,
   budgetId,
+  sharingId,
   manageBudgets,
   openBudget,
 }: {
   cloud: Cloud;
   budgetId: string;
+  sharingId?: string;
   /** The open budget has no unsaved edits. */
   isClean: () => boolean;
   /** Opens the budget library, where every budget is listed. */
@@ -896,7 +898,7 @@ export function SyncSettings({
       </section>
 
       {email && overview?.sync.household && overview.user.email === email && (
-        <Household key={email} email={email} unlocked={!!status.sync.unlocked} passAt={passAt} budgetId={budgetId} open={openBudget} changed={async (sync) => {
+        <Household key={email} email={email} unlocked={!!status.sync.unlocked} passAt={passAt} budgetId={budgetId} sharingId={sharingId} open={openBudget} changed={async (sync) => {
           loadOverview();
           if (sync) await state.syncNow();
         }} />
@@ -906,6 +908,7 @@ export function SyncSettings({
       {phase === "plan" ? (
         <section className="panel" data-search-anchor="settings.billing">
           <h2>{tc("subscription", "Plan")}</h2>
+          {overview?.sync.household && <p className="help">{t("Joining an invited budget is free. A plan is needed to sponsor a budget.")}</p>}
           <div className="plan-offer">
             <div>
               <strong className="plan-price">{t("$3 a month")}</strong>
