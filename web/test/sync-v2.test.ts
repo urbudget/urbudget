@@ -56,7 +56,7 @@ beforeEach(async () => {
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); env.DB.sqlite.close(); });
 
 describe("catalog reads while D1 refuses writes", () => {
-  const quota = "D1_ERROR: Your account has exceeded D1''s free tier daily write limit.";
+  const quota = "D1_ERROR: Your account has exceeded D1''s free tier daily row write limit. Upgrade to a paid plan or wait until tomorrow (midnight UTC) to continue.";
   const fail = (name: string, target: string, message = quota) =>
     env.DB.sqlite.exec(`CREATE TRIGGER ${name} BEFORE UPDATE ON ${target} BEGIN SELECT RAISE(ABORT,'${message}'); END`);
   it.each([false,true])("serves the existing catalog without renewing or changing the device, updated=%s", async updated => {
