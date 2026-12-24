@@ -812,6 +812,7 @@ export function SyncSettings({
       <span>
         <strong>{deviceTitle(d)}</strong>
         {d.current ? d.name && <small>{t("This computer")}</small> : d.lastSeenAt && <small>{t("Last synced {time}", { time: ago(d.lastSeenAt) })}</small>}
+        {!d.current && d.updateNote && <small>{d.updateNote}</small>}
       </span>
       {!d.current && (
         <button type="button" className="link-button danger-text" disabled={!!busyId || state.syncing}

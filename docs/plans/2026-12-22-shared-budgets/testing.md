@@ -9,7 +9,10 @@ and use synthetic accounts on the local Worker. Sharing stays closed outside tho
 | Run | What must survive |
 | --- | --- |
 | Install a tagged app, edit offline, then update in place | The edit, the local budget identity and private history. Check a second budget during the rollout wait. Repeat with the December effects client. |
-| Reinstall one client while another stays signed in | Remove the obsolete installation from the surviving device. The remaining clients must upgrade without waiting 14 days. |
+| Run an updated client with the released server, then migrate and switch the server | Confirm that the client explains why the edit is queued. Restart before the server switch. Verify delivery exactly once after the switch, with conversion off. |
+| Alternate ordinary edits on a private schema 2 budget between released and updated clients | Compare edits and import history on both. Race saves, return after 100 days, and lose an acknowledgement during the last update. An already converted budget must leave other private budgets compatible. |
+| Use a newer feature or create a new schema 3 budget with an older installation still registered | Preserve its schema and unsent work through restart. Confirm it syncs after the last update or explicit retirement. |
+| Reinstall one client while another stays signed in | Remove the obsolete installation from the surviving device. Confirm that elapsed time alone never releases the hold and the remaining clients can upgrade after removal. |
 | Kill the process during save, after server commit and before the receipt is saved | Reopen twice. Check that each accepted edit appears once, queued work remains and the next edit can sync. |
 | Disconnect an editor, edit, then remove access | Exercise locked and unlocked devices. Recover pending work as a device-only copy. Confirm the original stops receiving updates. |
 | Interrupt recovery while copying, then reset sync | A restart must leave either a usable copy or the source available for another attempt. Confirm the copy stays local. |

@@ -3,7 +3,7 @@ import { app } from "../src/index";
 import { testEnv, type TestEnv } from "./fakes";
 import { hex, sha256 } from "../src/util";
 import { canonical, manifestDigest, type Manifest } from "../src/sync-v2/protocol";
-import { maintainSyncV2, reclaimObjects } from "../src/sync-v2/objects";
+import { expireRecoveryFiles, maintainSyncV2, reclaimObjects } from "../src/sync-v2/objects";
 import { queueTurn, yieldTurn } from "../src/sync-v2/turns";
 import { cleanupSyncObjects } from "../src/sync";
 
@@ -55,6 +55,149 @@ beforeEach(async () => {
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); env.DB.sqlite.close(); });
 
+describe("catalog snapshot reads during private saves", () => {
+  async function save(n: number) {
+    const next = await content(String(n+1), n === 1 ? {} : {
+      kind: "update", newIncarnation: undefined, incarnation: "incarnation_2", expectedVersion: String(n-1),
+    }, "encrypted " + n);
+    expect((await perform(String(n+1), next.m, next.bytes)).receipt.code).toBe("accepted");
+    return next.m.payload;
+  }
+  const read = async (n: number, suffix = "", capable = false) =>
+    call(`/budgets/budget_a/content?version=${n}&incarnation=incarnation_2${suffix}`,
+      {headers: {...await scope(), ...(capable ? {"X-Sync-Resources":"1"} : {})}});
+  const count = () => env.DB.prepare("SELECT COUNT(*) AS n FROM sync_snapshot_reads").first<number>("n");
+  const expire = () => env.DB.sqlite.exec("UPDATE sync_snapshot_reads SET expires_at=unixepoch()");
+  const duringGet = (change: () => Promise<unknown>) => {
+    const get = env.SYNC.get.bind(env.SYNC);
+    vi.spyOn(env.SYNC, "get").mockImplementationOnce(async key => {
+      const object = await get(key);
+      await change();
+      return object;
+    });
+  };
+  it("serves the exact version and descriptor across saves before and during the R2 read", async () => {
+    await setup();
+    const payload = await save(1);
+    for (const capable of [false,true]) {
+      duringGet(() => save(capable ? 3 : 2));
+      const response = await read(1,"",capable);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("X-Sync-Version")).toBe("1");
+      expect(JSON.parse(response.headers.get("X-Sync-Payload")!)).toEqual(payload);
+      expect(await response.text()).toBe("encrypted 1");
+    }
+    expect(await (await read(3)).text()).toBe("encrypted 3");
+    expect((await read(1,"&at=1")).status).toBe(409);
+    expect((await read(1,"&at=1&recovery=1")).status).toBe(409);
+    const stale = await content("5", {kind:"update",newIncarnation:undefined,incarnation:"incarnation_2",expectedVersion:"1"});
+    expect((await perform("5",stale.m)).receipt.code).toBe("conflict");
+  });
+  it("bounds the read window without expiring recovery or renewing access on read", async () => {
+    await setup();
+    for (let n=1;n<=10;n++) await save(n);
+    expect(await count()).toBe(8);
+    expect((await read(1)).status).toBe(409);
+    expect((await read(2)).status).toBe(200);
+    duringGet(async () => expire());
+    expect((await read(2)).status).toBe(409);
+    expect((await read(9)).status).toBe(409);
+    await maintainSyncV2(env);
+    await cleanupSyncObjects(env);
+    expect(await count()).toBe(0);
+    expect(env.SYNC.objects.size).toBe(10);
+    expect((await read(10)).status).toBe(200);
+  });
+  it("rejects a pinned read if the budget moves to trash while R2 responds", async () => {
+    await setup(); await save(1); await save(2);
+    const b = await boot();
+    duringGet(() => perform("4", {kind:"trash", operationId:"trash-read", accountId, installationId,
+      keyGeneration:b.keyGeneration, catalogEpoch:b.catalogEpoch, budgetId:"budget_a",
+      incarnation:"incarnation_2", expectedVersion:"2"}));
+    expect((await read(1)).status).toBe(409);
+    expect(await count()).toBe(0);
+    expect((await read(2)).status).toBe(409);
+  });
+  it("drops private versions at an access boundary and fences mismatched incarnations", async () => {
+    await setup(); await save(1); await save(2);
+    const bad = await call("/budgets/budget_a/content?version=1&incarnation=wrong", {headers:await scope()});
+    expect(bad.status).toBe(409);
+    duringGet(async () => env.DB.sqlite.exec("UPDATE sync_budget_identities SET key_epoch=1"));
+    expect((await read(1)).status).toBe(409);
+    expect(await count()).toBe(0);
+    expect((await read(1,"",true)).status).toBe(404);
+  });
+  it("rolls back descriptors with an interrupted save and exposes missing retained bytes", async () => {
+    await setup(); await save(1);
+    env.DB.sqlite.exec("BEGIN; UPDATE sync_heads_v2 SET version='2',object_key=NULL; ROLLBACK");
+    expect(await count()).toBe(0);
+    await save(2);
+    const key = await env.DB.prepare("SELECT object_key FROM sync_snapshot_reads").first<string>("object_key");
+    env.SYNC.objects.delete(key!);
+    expect((await read(1)).status).toBe(503);
+    expect((await read(2)).status).toBe(200);
+  });
+});
+
+describe("mixed-version private publication", () => {
+  const peer = "older_app";
+  async function writers() {
+    await setup();
+    const first = await content("2");
+    await perform("2",first.m,first.bytes);
+    await registered(peer);
+    env.DB.sqlite.exec("UPDATE sync_installations_v2 SET updated=1 WHERE installation_id='device_a'");
+    const parent = { kind:"update", newIncarnation:undefined, incarnation:"incarnation_2", expectedVersion:"1" } as const;
+    const older = await content("1",{ ...parent, installationId:peer },"older app");
+    const current = await content("3",parent,"updated app");
+    return {older,current};
+  }
+  const reserve = async (sequence: string, save: Awaited<ReturnType<typeof content>>) => {
+    const url = "/mutations/"+sequence;
+    const device = save.m.installationId;
+    const p = await (await post(url+"/prepare",save.m,device)).json();
+    expect(p.state).toBe("prepared");
+    expect((await call(url+"/blob",{method:"PUT",headers:{...headers(device),"X-Sync-Digest":p.digest},body:save.bytes})).status).toBe(200);
+    return async () => (await (await post(url+"/commit",{digest:p.digest},device)).json()).receipt;
+  };
+  it("yields at prepare, remembers the rejection and admits a fresh retry", async () => {
+    const {older,current} = await writers();
+    const commitOld = await reserve("1",older);
+    const rejection = await perform("3",current.m,current.bytes);
+    expect(rejection.receipt.code).toBe("conflict");
+    expect((await commitOld()).code).toBe("accepted");
+    expect(await perform("3",current.m)).toEqual(rejection);
+    const merged = await content("4",{kind:"update",incarnation:"incarnation_2",newIncarnation:undefined,expectedVersion:"2"});
+    expect((await perform("4",merged.m,merged.bytes)).receipt.code).toBe("accepted");
+  });
+  it("checks the peer at commit even when the updated app prepared first", async () => {
+    const {older,current} = await writers();
+    const commitNew = await reserve("3",current);
+    const commitOld = await reserve("1",older);
+    const rejected = await commitNew();
+    expect(rejected.code).toBe("conflict");
+    expect((await commitOld()).code).toBe("accepted");
+    expect(await commitNew()).toEqual(rejected);
+  });
+  it.each(["expired turn","both updated","other budget"])("does not block on %s", async scenario => {
+    const {older,current} = await writers();
+    const commitOld = await reserve("1",older);
+    const sql = env.DB.sqlite;
+    if (scenario === "expired turn") sql.exec("UPDATE sync_objects_v2 SET created_at='2001-01-01' WHERE installation_id='older_app'");
+    if (scenario === "both updated") sql.exec("UPDATE sync_installations_v2 SET updated=1");
+    if (scenario === "other budget") {
+      const other = await content("3",{budgetId:"budget_b"});
+      expect((await perform("3",other.m,other.bytes)).receipt.code).toBe("accepted");
+      const next = await content("4",{budgetId:"budget_b",kind:"update",incarnation:"incarnation_3",newIncarnation:undefined,expectedVersion:"1"});
+      expect((await perform("4",next.m,next.bytes)).receipt.code).toBe("accepted");
+      expect((await commitOld()).code).toBe("accepted");
+    } else {
+      expect((await perform("3",current.m,current.bytes)).receipt.code).toBe("accepted");
+      expect((await commitOld()).code).toBe("conflict");
+    }
+  });
+});
+
 describe("sync v2 publication", () => {
   it("retains effect parents, checks receipts and fences earlier writers through rotation", async () => {
     await setup();
@@ -75,9 +218,24 @@ describe("sync v2 publication", () => {
     expect((await update(6,2,"effects-1")).budget.version).toBe("3");
     const count = async () => (await env.DB.prepare("SELECT COUNT(*) AS n FROM sync_action_history").first<{n:number}>())?.n;
     expect(await count()).toBe(1);
+    const page = await env.DB.prepare("SELECT object_key FROM sync_action_history").first<string>("object_key");
+    expect(page).toBeTruthy();
+    const held = () => env.DB.prepare("SELECT released_at FROM sync_recovery_files WHERE object_key=?1")
+      .bind(page).first<string>("released_at");
+    expect(await held()).toBeTruthy();
+    await env.DB.prepare("UPDATE sync_recovery_files SET released_at='2000-01-01' WHERE object_key=?1").bind(page).run();
+    await expireRecoveryFiles(env.DB);
+    await cleanupSyncObjects(env);
+    expect(await held()).toBeNull();
+    expect(env.SYNC.objects.has(page!)).toBe(true);
     expect((await update(7,3,"")).code).toBe("upgrade_required");
     expect((await update(8,3,"effects-base-1")).budget.version).toBe("4");
     expect(await count()).toBe(0);
+    // Releasing the page at checkpoint starts its own recovery window.
+    await expireRecoveryFiles(env.DB);
+    await cleanupSyncObjects(env);
+    expect(await held()).toBeTruthy();
+    expect(env.SYNC.objects.has(page!)).toBe(true);
     const read = await call("/budgets/budget_a/receipts", {method:"POST",headers:await scope(),
       body:JSON.stringify({ids:["save_5","save_6","save_8"],through:"4",incarnation:"incarnation_2"})});
     expect((await read.json()).receipts).toHaveLength(3);
@@ -457,7 +615,7 @@ describe("sync v2 account controls and retention", () => {
       expect((await app.request("/api/v1/sync/budgets/budget_a",{method,headers:auth},env)).status).toBe(426);
     }
   });
-  it("moves an account's budgets once every device it uses has an updated app", async () => {
+  it("requires every active installation to update before converting another budget", async () => {
     env.SYNC_EFFECTS_ENABLED = "updated";
     const updated = { "X-Sync-Resources": "1" };
     const as = async (device: string, extra: Record<string, string> = {}) => (await call("/bootstrap", { headers: { "X-Sync-Installation": device, ...extra } })).json();
@@ -472,7 +630,7 @@ describe("sync v2 account controls and retention", () => {
       return (await perform(sequence, next.m, next.bytes)).receipt;
     };
     // One device's app is updated: its first question says so. The other one still holds the budget back.
-    expect(await as(installationId, updated)).toMatchObject({ effects: false, waitsForUpdates: true, convertLegacy: false });
+    expect(await as(installationId, updated)).toMatchObject({ effects: false, waitsForUpdates: true, convertLegacy: false, snapshotEdits: 1 });
     expect([await flag(installationId), await flag("device_b")]).toEqual([1, 0]);
     expect((await move("3", "1")).code).toBe("activation_disabled");
     // Released apps go on syncing meanwhile.
@@ -483,12 +641,36 @@ describe("sync v2 account controls and retention", () => {
     expect((await move("5", "2")).outcome).toBe("accepted");
     // Once moved, stays moved: a device still on a released app that turns up later is told to update.
     await registered("device_c");
-    expect(await as(installationId, updated)).toMatchObject({ effects: true, waitsForUpdates: false });
+    expect(await as(installationId, updated)).toMatchObject({ effects: false, waitsForUpdates: true });
     expect((await move("6", "3")).outcome).toBe("accepted");
     const late = await content("7", { kind: "update", incarnation: "incarnation_2", newIncarnation: undefined, expectedVersion: "4" });
     expect((await perform("7", late.m, late.bytes)).receipt.code).toBe("upgrade_required");
   });
-  it("isn't held back by an old app on a device that is out of use, removed or cut off", async () => {
+  it("rechecks a first conversion at commit and receipts survive a private snapshot retry", async () => {
+    env.SYNC_EFFECTS_ENABLED = "updated";
+    await setup();
+    await call("/bootstrap", { headers: { ...headers(), "X-Sync-Resources": "1" } });
+    const first = await content("2");
+    expect((await perform("2", first.m, first.bytes)).receipt.outcome).toBe("accepted");
+    const update = { kind: "update" as const, incarnation: "incarnation_2", newIncarnation: undefined,
+      expectedVersion: "1", editIds: ["edit_private"], editProofs: ["S".repeat(43)] };
+    const move = await content("3", update);
+    move.m.payload!.context.writer = "effects-base-1";
+    const prepared = await (await post("/mutations/3/prepare", move.m, installationId)).json();
+    expect((await call("/mutations/3/blob", { method: "PUT", headers: { ...headers(), "X-Sync-Digest": prepared.digest }, body: move.bytes })).status).toBe(200);
+    await registered("returning");
+    const result = await (await post("/mutations/3/commit", { digest: prepared.digest }, installationId)).json();
+    expect(result.receipt.code).toBe("activation_disabled");
+    const snapshot = await content("4", update);
+    const sent = await perform("4", snapshot.m, snapshot.bytes);
+    expect(sent.receipt).toMatchObject({outcome:"accepted", acceptedVersion:"2", edits:[{id:"edit_private", ordinal:0}], editProofs:update.editProofs});
+    expect((await perform("4", snapshot.m, snapshot.bytes)).receipt).toEqual(sent.receipt);
+    const duplicate = await content("5", {...update, expectedVersion:"2"});
+    expect((await perform("5", duplicate.m, duplicate.bytes)).receipt.code).toBe("edit_reused");
+    const shipped = await content("6", {kind:"update",incarnation:"incarnation_2",newIncarnation:undefined,expectedVersion:"2"});
+    expect((await perform("6", shipped.m, shipped.bytes)).receipt.outcome).toBe("accepted");
+  });
+  it("waits for a dormant installation until it updates, is removed or is cut off", async () => {
     env.SYNC_EFFECTS_ENABLED = "updated";
     const updated = { "X-Sync-Resources": "1", "X-Sync-Installation": installationId };
     const waits = async () => (await (await call("/bootstrap", { headers: updated })).json()).waitsForUpdates;
@@ -500,10 +682,10 @@ describe("sync v2 account controls and retention", () => {
     const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString();
     expect(await waits()).toBe(true);
     await seen(daysAgo(13), daysAgo(90)); expect(await waits()).toBe(true);
-    await seen(daysAgo(15), daysAgo(90)); expect(await waits()).toBe(false);
+    await seen(daysAgo(15), daysAgo(90)); expect(await waits()).toBe(true);
     await seen(null, daysAgo(1)); expect(await waits()).toBe(true);
-    // Opened again after a month, it counts again until it's updated.
-    await seen(daysAgo(30), daysAgo(90)); expect(await waits()).toBe(false);
+    // The returning installation is still a reader of the original format.
+    await seen(daysAgo(30), daysAgo(90)); expect(await waits()).toBe(true);
     expect((await call("/catalog/changes?after=0", { headers: { ...(await scope()), "X-Sync-Installation": "device_b" } })).status).toBe(200);
     expect(await waits()).toBe(true);
     await env.DB.prepare("UPDATE sync_installations_v2 SET cut_off=1 WHERE installation_id='device_b'").run();
@@ -577,6 +759,11 @@ describe("sync v2 account controls and retention", () => {
     expect(env.SYNC.objects.has("source_"+purged.budgetId.slice(2))).toBe(false);
     await env.DB.prepare("UPDATE sync_conversion_backups SET expires_at='2000-01-01'").run();
     await maintainSyncV2(env); await cleanupSyncObjects(env);
+    // The conversion backup expires independently of disaster recovery.
+    expect(env.DB.sqlite.prepare("SELECT * FROM sync_conversion_backups").all()).toHaveLength(0);
+    expect(env.DB.sqlite.prepare("SELECT * FROM sync_recovery_files WHERE object_key LIKE 'source_%'").all()).toHaveLength(8);
+    env.DB.sqlite.exec("UPDATE sync_recovery_files SET released_at='2000-01-01'");
+    await expireRecoveryFiles(env.DB); await cleanupSyncObjects(env);
     for(let i=0;i<9;i++) expect(env.SYNC.objects.has(`source_${i}`)).toBe(false);
   });
   it("keeps a migrated head's v1 origin through updates, and a restore stops matching it", async () => {
@@ -856,11 +1043,14 @@ describe("sync v2 adversarial ordering and faults", () => {
     expect(env.SYNC.objects.size).toBe(0);
     expect((await call("/bootstrap")).status).toBe(401);
   });
-  it("inventory reclaims an unreferenced late upload while keeping live content", async () => {
+  it("inventory quarantines unknown post-restore objects once before collecting them", async () => {
     await setup(); const a = await content("2"); await perform("2", a.m, a.bytes);
     // Direct insertion models an R2 write completing after its old handler/lease
     // was already cleaned; no active staging reference can adopt this object.
     env.SYNC.objects.set(`sync-v2/${accountId}/late-object`, new Uint8Array([1, 2, 3]));
+    await maintainSyncV2(env); await cleanupSyncObjects(env);
+    expect(env.SYNC.objects.size).toBe(2);
+    env.DB.sqlite.exec("UPDATE sync_recovery_files SET released_at='2000-01-01'");
     await maintainSyncV2(env); await cleanupSyncObjects(env);
     expect(env.SYNC.objects.has(`sync-v2/${accountId}/late-object`)).toBe(false);
     expect(env.SYNC.objects.size).toBe(1);
@@ -873,6 +1063,9 @@ describe("sync v2 adversarial ordering and faults", () => {
     expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM sync_objects_v2 WHERE object_key=?1").bind(key).first("n")).toBe(0);
     expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM sync_staging_v2").first("n")).toBe(1);
     env.SYNC.objects.set(key, new Uint8Array([1, 2, 3]));
+    await maintainSyncV2(env); await cleanupSyncObjects(env);
+    expect(env.SYNC.objects.has(key)).toBe(true);
+    env.DB.sqlite.exec("UPDATE sync_recovery_files SET released_at='2000-01-01'");
     await maintainSyncV2(env); await cleanupSyncObjects(env);
     expect(env.SYNC.objects.has(key)).toBe(false);
     expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM sync_objects_v2 WHERE state='uploading'").first("n")).toBe(1);
@@ -1007,13 +1200,18 @@ describe("release review server fences and cleanup", () => {
     expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM sync_objects_v2").first("n")).toBe(4);
     expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM sync_object_garbage").first("n")).toBe(0);
   });
-  it("reclaims replacements and cancelled uploads inline without deleting the accepted head", async () => {
+  it("protects superseded snapshots and verified staging bytes while serving only the latest head", async () => {
     await setup(); const a=await content("2"); await perform("2",a.m,a.bytes);
     const b=await content("3",{kind:"update",incarnation:"incarnation_2",newIncarnation:undefined,expectedVersion:"1"},"replacement");
-    await perform("3",b.m,b.bytes); expect(env.SYNC.objects.size).toBe(1);
+    await perform("3",b.m,b.bytes); expect(env.SYNC.objects.size).toBe(2);
     const c=await content("4",{budgetId:"cancelled"}); const p=await (await post("/mutations/4/prepare",c.m)).json();
     await call("/mutations/4/blob",{method:"PUT",headers:{...headers(),"X-Sync-Digest":p.digest},body:c.bytes});
-    expect(env.SYNC.objects.size).toBe(2); await post("/mutations/4/cancel",{digest:p.digest});
+    expect(env.SYNC.objects.size).toBe(3); await post("/mutations/4/cancel",{digest:p.digest});
+    expect(env.SYNC.objects.size).toBe(3);
+    expect(env.DB.sqlite.prepare("SELECT budget_id FROM sync_recovery_files ORDER BY budget_id").all())
+      .toEqual([{budget_id:"budget_a"},{budget_id:"cancelled"}]);
+    env.DB.sqlite.exec("UPDATE sync_recovery_files SET released_at='2000-01-01'");
+    await expireRecoveryFiles(env.DB); await cleanupSyncObjects(env);
     expect(env.SYNC.objects.size).toBe(1);
     expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM sync_object_garbage").first("n")).toBe(0);
     const download=await call("/budgets/budget_a/content?version=2&incarnation=incarnation_2",{headers:await scope()});

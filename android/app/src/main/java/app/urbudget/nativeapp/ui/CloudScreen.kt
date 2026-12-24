@@ -400,7 +400,9 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
                 item(key = "devices") {
                     ListCard(pageItem().animateContentSize().heldBack(devicesPage)) {
                         devices.forEach { device ->
-                            ListRow(deviceTitle(device), subtitle = deviceDetail(device, now), icon = if (device.current) Icons.Outlined.Smartphone else Icons.Outlined.Devices,
+                            ListRow(deviceTitle(device), subtitle = deviceDetail(device, now),
+                                stackable = true, subtitleLines = if (device.updateNote != null) Int.MAX_VALUE else 3,
+                                icon = if (device.current) Icons.Outlined.Smartphone else Icons.Outlined.Devices,
                                 iconTint = ur.text2, iconFill = ur.zeroSoft, chevron = false, divider = true,
                                 trailing = if (device.current) null else ({
                                     TextButton({ removingDevice = device }, enabled = !busy) {

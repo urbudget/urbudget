@@ -117,6 +117,7 @@ pub(super) const MESSAGES: &[(&str, &str)] = &[
     ("Access changed. Refresh and try again.", "Der Zugriff hat sich geändert. Aktualisiere die Ansicht und versuche es erneut."),
     ("Only join if you trust the sender. The owner can see your email address.", "Tritt nur bei, wenn du dem Absender vertraust. Der Eigentümer sieht deine E-Mail-Adresse."),
     ("It's removed from your devices, and you need a new invitation to come back.", "Es wird von deinen Geräten entfernt, und für einen erneuten Beitritt brauchst du eine neue Einladung."),
+    ("Open the latest version of UrBudget on this device.", "Öffne auf diesem Gerät die neueste Version von UrBudget."),
     ("Update all devices, then save a change and sync this budget before sharing.", "Aktualisiere alle Geräte, speichere eine Änderung und synchronisiere das Budget vor dem Teilen."),
     ("Update all devices first. Older apps will stop syncing this budget. Members can see its full transaction history.", "Aktualisiere zuerst alle Geräte. Ältere Apps synchronisieren dieses Budget dann nicht mehr. Mitglieder sehen alle bisherigen Buchungen."),
     ("Check the account and invitation. It may have expired or been withdrawn.", "Prüfe Konto und Einladung. Sie könnte abgelaufen oder zurückgezogen worden sein."),

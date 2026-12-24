@@ -107,7 +107,7 @@ export type SyncKeyInfo = { exists: boolean; secret: "code" | "passphrase" | nul
 /** Sync was set up, unlocked or reset here. `recoveryCode` when that made a recovery code for the person to keep. */
 export type SyncUnlocked = { created: boolean; protocol?: number; recoveryCode?: string };
 /** A device that syncs with the account. `name` is null for one that registered before devices sent theirs, and `lastSeenAt` until it has synced. */
-export type SyncDevice = { id: string; name: string | null; addedAt: string; lastSeenAt: string | null; current: boolean };
+export type SyncDevice = { id: string; name: string | null; addedAt: string; lastSeenAt: string | null; current: boolean; updateNote?: string | null };
 /** A one-time code: its 24 characters, and the same as a QR code's squares row by row ("1" is dark). */
 export type PairingCode = { id: string; code: string; qr: { size: number; modules: string }; expiresAt: string };
 

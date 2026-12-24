@@ -9,13 +9,15 @@ deletion and recovery of already stored content remain available without it.
 
 ## Deployment boundary
 
-At release apply migrations [0022](migrations/0022_sync_actions.sql),
+First deploy the [retention bridge](#encrypted-file-recovery) on the released
+Worker and drain old deletion jobs. Then apply migrations [0022](migrations/0022_sync_actions.sql),
 [0023](migrations/0023_sync_edit_receipts.sql), [0024](migrations/0024_sync_effects.sql),
 [0025](migrations/0025_legacy_conversion.sql), [0026](migrations/0026_budget_identity.sql),
 [0027](migrations/0027_shared_resources.sql), [0028](migrations/0028_invitation_recipient.sql),
 [0029](migrations/0029_invitation_lookup.sql), [0030](migrations/0030_updated_devices.sql), [0031](migrations/0031_sharing_lifetime.sql),
-[0032](migrations/0032_shared_recovery.sql), [0033](migrations/0033_effect_writers.sql)
-and [0034](migrations/0034_sync_update_turns.sql)
+[0032](migrations/0032_shared_recovery.sql), [0033](migrations/0033_effect_writers.sql),
+[0034](migrations/0034_sync_update_turns.sql), [0035](migrations/0035_sync_recovery_files.sql)
+and [0036](migrations/0036_sync_snapshot_reads.sql)
 in order before deploying this Worker. Apply only migrations that are outstanding.
 Migration 0026 assigns one resource ID to every existing head, including retained
 trash. Its insert trigger covers older Workers and legacy imports during rollout.
@@ -39,23 +41,32 @@ ignore it. Leave it in place during a rollback. No client database, upload journ
 encrypted payload or enrollment setting changes with this migration. Keep the prior
 migration files for upgrades. Install the schema before starting a new Worker
 and update every object cleanup worker before opening sharing.
+Migration 0035 imports the bridge's outstanding deletion queue and adds recovery
+holds in the same transaction that replaces each reference. It requires no client update.
+Migration 0036 starts an empty, bounded index of recently superseded private
+snapshots. It can coexist with the retention-aware Worker during a rollback.
+Keep the schema in place. Only the new Worker serves the indexed versions.
 No legacy budget content needs to be decrypted for these schema changes.
 `SYNC_EFFECTS_ENABLED` decides which budgets move to format 10, which released apps can't open.
 A budget moves when an updated app first saves to it, and never moves back.
 
 | Value | What moves |
 | --- | --- |
-| `updated` | The budgets of an account whose devices in use all have an updated app. This is how the release goes out: before any app that reads format 10, and with the stores in any order. |
-| `1` | Any budget. A released app is then refused there: it keeps its own edits, says to update, and sends them after it does. |
-| `0` | Nothing more. What has moved goes on syncing. |
+| `updated` | The normal rollout. Allow the first format 10 save on a budget when every active installation with access has advertised support. |
+| `1` | Force eligibility, even with older readers. Reserve this for an isolated test of a returning old client. |
+| `0` | Block further conversions. Existing format 10 streams continue to sync. Ordinary compatible snapshots can still be saved. |
 
-A device is in use when it was seen in the last 14 days, and updated when it sends
-`X-Sync-Resources: 1` (`updated` in `sync_installations_v2`, migration 0030). An app installed
-again gets its own identity. An older installation with the same name still counts until removed or inactive. While an account
-waits, its released apps go on syncing among themselves, and an updated app receives their
-changes, keeps its own and says it waits for the other devices. Once one budget has moved the
-account never waits again, so an old app that turns up later is told to update. Nobody has to
-turn a switch. The live notification switch is independent.
+Each installation identifies its capability with `X-Sync-Resources: 1`. Migration 0030
+starts existing registrations as unconfirmed. A device that has been offline for months
+can hold unsent edits. Neither its last contact time nor the name of another device
+proves an update. A user can remove a stale installation from the device list. A
+retired installation or one cut off by a key reset no longer holds up conversion.
+Removing an installation does not sign it out or erase its data.
+
+Bootstrap, prepare and commit check eligibility. A returning older installation
+protects the remaining unconverted budgets even after one budget has moved. It
+needs an update for the converted budget. Switching off enrollment cannot downgrade
+that budget. Live delivery and sharing eligibility are independent decisions.
 
 ### Local sharing and upgrades
 
@@ -66,11 +77,11 @@ unlock sync and accept again. A claim never supplies a content key.
 
 The [local Stage 6 harness](../docs/plans/2026-12-22-shared-budgets/stage-6.md) enables
 sharing and admissions with a 100% cohort only on its isolated loopback Worker.
-For local upgrade tests the default is `updated`. The tagged-client tests age only
-inactive legacy fixtures past the 14-day window and verify their return. The approval
-suite also covers a recent installation which must still block promotion. Set
-`SYNC_QA_PROMOTED=1` only for a separate rehearsal of unconditional activation on a
-local Worker. Leave it unset when testing the waiting rule.
+For local upgrade tests the default is `updated`. The mixed-client tests age a registered reader by years and verify two-way
+sync continues through a competing save and interrupted delivery. Downgrade fixtures
+separately simulate an installation that had already advertised the new capability.
+Set `SYNC_QA_PROMOTED=1` only for a separate rehearsal of unconditional activation
+on a local Worker. Leave it unset for mixed-version checks.
 Production configuration stays unchanged.
 
 | Control | Effect |
@@ -200,10 +211,17 @@ Legacy writes, changes to access or keys, trash, restore and reset bypass this q
 ## What each encrypted update contains
 
 The shared [publication policy](../crates/urbudget-services/src/cloud/v2/publish.rs)
-writes only format 10. Enrollment needs `SYNC_EFFECTS_ENABLED` to allow the account and server
-support for edit proofs and receipts.
-While enrollment is off, new and unconverted budgets keep pending edits locally.
-Existing effects streams continue without downgrade. A small delta can skip
+selects one representation for a given budget and confirmed version.
+An eligible first format 10 save always sends a full checkpoint. Existing effects
+streams continue without downgrade. When enrollment is closed or an installation
+is waiting to update, a private budget can use the released format 2 checkpoint if
+the server advertises `snapshotEdits: 1`, `editProofs: 1` and `editReceipts: 1`.
+The encrypted budget must still be schema 2, including the minimum schema required
+by its content. A save that needs a newer schema stays local until promotion is
+possible. The same rules apply to creates and restores. No fields are stripped
+to make a save appear compatible. Shared resources always require effects.
+
+A small delta can skip
 checkpoint compression if the serialized recovery image fits a conservative
 bound. Otherwise the encoder checks its compressed size. Individual deltas
 are capped at 256 KiB, limiting a new stream to under 8 MiB of trailing deltas.
@@ -339,9 +357,28 @@ counts toward the account size limit.
 
 ### Mixed app versions
 
-With enrollment enabled the Worker rejects new content from older writers.
-Already prepared uploads can finish against the original parent. Terminal
-receipts stay replayable. Trash and purge carry a capability marker for the
+A compatible checkpoint uses the existing private v2 account key and envelope
+without a writer marker. Updated readers can also use the encrypted writer guards.
+A released client may omit those guards when it next saves. The existing checkpoint
+comparison then reconstructs the guards needed by pending conditional edits.
+An ordinary edit can replace an imported `legacy-v1` head already in the v2 catalog.
+This never resumes protocol 1 writes or background conversion.
+
+A server from before migration 0022 cannot record individual receipts. Applying
+SQL alone leaves its API unchanged. A current app can receive compatible content
+on that server, but queues outgoing saves until a compatible Worker is running.
+Deploy and verify that Worker before distributing the apps. New budgets start at
+schema 3 even when empty. They wait for enrollment, as do older files whose
+schema was raised by a new feature.
+
+An update uses the same ordered journal, prefix limit, individual proofs,
+parent version, local freeze and receipt checks as effects. The server chooses
+one winning parent. If an older installation registers between prepare and commit,
+a rejected conversion keeps edits pending for a new attempt. A committed request
+whose response was lost keeps its original bytes even if eligibility changes.
+Replay the receipt before choosing the next representation. Never publish a second
+version of an unacknowledged edit. After promotion, the Worker refuses older writes.
+Trash and purge carry a capability marker for the
 current stream and no encrypted content. Keep readers for offline journals,
 older checkpoints, backups and immutable requests until they have a verified
 upgrade path. A rollback build must still read all promoted streams and files.
@@ -624,8 +661,10 @@ both enter this same path.
 
 Run `node web/scripts/sync-v2-checks.mjs --structural --execution` after
 building the native QA client. Add `--live-off` to disable notifications and
-fast saves for a repair-only run. The current writer uses effects.
-`PAUSE` exercises disabled effects enrollment. The matrix covers a disconnect
+fast saves for a repair-only run. With the tagged QA executable supplied via
+`--old`, run `--only MIXED,MIXED-LIFECYCLE,MIXED-IMPORT,PAUSE,WIRE` to check ordinary
+edits, a lost reply, upgrade, restore, imported budgets, deferred incompatible
+saves and the one-way switch to effects. The matrix covers a disconnect
 before commit and a lost successful response.
 
 From the project root, run the storage tests and the three-client scenarios
@@ -946,17 +985,90 @@ Rejected prepares do not allocate object or garbage rows. Accepted prepares
 reserve their bytes atomically, including the new reservation in the 200 MiB
 staging limit.
 
-Finishing a mutation immediately attempts to reclaim its replaced or cancelled
-objects. Cleanup checks both legacy and v2 heads plus live staging, atomically
-retires unreferenced objects, and retries through the durable garbage queue.
-Storage failures do not undo an accepted receipt. R2 deletion uses batches of up
-to 1,000 keys; a sweep processes at most 20 batches and checks a ten-second budget
-between batches. Account deletion selects that owner's keys directly so unrelated
-garbage cannot delay its first cleanup attempt; failures remain queued for retry.
-Paged R2 inventory catches late orphan puts even after a prior delete or ledger
-pruning, with one reference query for each inventory page. Event compaction only
-updates accounts whose minimum cursor advances. Compaction racing a page read
-produces 410 rather than skipping events.
+Event compaction only updates accounts whose minimum cursor advances.
+Compaction racing a page read returns 410 to prevent skipped events.
+
+## Concurrent private edits
+
+The catalog names immutable bytes. An ordinary whole-budget save keeps the
+displaced descriptor and key available to its private owner for up to 120
+seconds, limited to eight versions per budget. The database records this in
+the same transaction as the replacement. Requests recheck the live session,
+generation, epoch, owner, incarnation and exact version after reading R2.
+The response describes the requested version even when a newer save won
+during the read. No cursor advances past an unseen event.
+
+Trash, restoration, generation changes, ownership changes and promotion end
+the window. Stream pages and shared or explicit recovery reads keep their
+current-head checks. Maintenance prunes expired descriptors, and a delayed
+sweep cannot extend access. The 31-day disaster recovery table grants no
+application reads. Both features reference the original bytes.
+
+On HTTP 409 `version_changed` from an ordinary content GET, the updated
+client requests scoped status for that budget. A strictly newer active version
+under the same identity and access can restart the entire read and merge up
+to twice. A third advance queues the budget for the normal contention timer.
+The verified base and local edits survive a restart. Stable-head errors,
+authentication changes, mismatched descriptors and missing bytes remain
+visible. An older client can still show a warning outside the read window.
+
+When a released client already has an active private upload reservation for
+the same parent, the updated writer yields for up to six seconds from its
+creation. Both prepare and commit check the reservation. The updated writer
+uses the ordinary conflict receipt and rebase path. A crash cannot renew a
+reservation by replaying it. Writes still require the exact parent. Two
+released clients can still report write conflicts, as can a released client
+that starts from a stale parent after the other save has committed.
+
+## Encrypted file recovery
+
+D1 bookmarks contain references to immutable ciphertext in R2. Keep superseded
+files for **31 days** after the last reference is released. This covers the
+[maximum D1 Time Travel window](https://developers.cloudflare.com/d1/platform/limits/)
+plus one day of margin. The database clock determines eligibility. A recovery
+record grants no download rights and makes no second copy of the file.
+
+- Replacing a legacy or current snapshot, dropping a verified upload, or removing
+  a history page, conversion backup or shared checkpoint records its key in
+  `sync_recovery_files`. Later release from history restarts the clock. Listing
+  files and retrying cleanup leave the clock alone. Staging protects its files
+  until the reservation is resolved, even when expiry processing falls behind.
+- Permanent purge (including trash expiry), key reset and account deletion
+  release matching holds for erasure. A restore spanning erasure may have missing
+  files. Preserve erasures during disaster recovery. Older v2 queue entries may
+  have only an owner, so individual budget purges cannot identify those keys.
+  Unknown inventory may have no owner after a rewind. Those keys age out normally.
+- Maintenance releases up to 10,000 expired holds per run into the durable
+  deletion queue. Both inline and scheduled cleanup check all references before
+  retirement. R2 failures leave work queued. Each sweep handles up to 20 batches
+  of 1,000 keys with a ten-second budget between batches. Inventory scans pages
+  of v2 keys. Files absent from the restored ledger and queue receive a full
+  window from discovery. This protects later recovery points during a rewind.
+- Before rollout estimate storage from the total bytes replaced over 31 days,
+  including whole private snapshots. Monitor bucket size, the oldest overdue
+  hold and deletion backlog separately from active budget usage. Check bucket
+  lifecycle rules and every other writer for independent deletion paths.
+
+### Rollout and restore
+
+1. Copy [sync-retention-bridge.ts](scripts/sync-retention-bridge.ts) into
+   `web/scripts/` of the pinned released source and use it as the temporary
+   Worker entry point. It defers R2 deletion so the released retry queue survives
+   migration. Drain earlier fetch and scheduled handlers, verify the queue and
+   file bytes, then take the first protected bookmark. The bridge cannot recreate
+   files deleted before it took effect.
+2. Apply outstanding migrations through 0036. Verify queue coverage, then replace
+   the bridge with the compatible Worker on all request and maintenance paths.
+   Check held keys and hashes after cleanup. Never roll back to a deleter that
+   ignores recovery holds.
+3. For a disaster restore, stop writes and cleanup, drain in-flight work and
+   record the current bookmark before rewinding D1. Keep R2 intact. Use the
+   bridge if the restored schema predates 0035. Reapply outstanding migrations
+   before starting the compatible Worker. Reconcile erasures and verify every
+   referenced file, including trash, history and ready uploads, before serving.
+   Check both client versions, pending receipts and new writes before resuming
+   cleanup. A rewind discards later database changes and requires reconciliation.
+   Use a compatible Worker fix for an ordinary deployment rollback.
 
 ## Local verification
 

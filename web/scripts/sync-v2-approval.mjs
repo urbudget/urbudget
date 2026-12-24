@@ -386,7 +386,7 @@ try {
     assert.equal((await sync(g)).unlocked, true);
   });
 
-  await test("a reinstall removes just the old registration without waiting fourteen days", async () => {
+  await test("a reinstall removes just the old registration, even if it never returns", async () => {
     const [, email] = await account();
     const a = await signedIn("new-phone", email), b = await signedIn("old-phone", email);
     await a.call("sync_setup");
@@ -399,6 +399,8 @@ try {
     const [mine, stale] = (await a.call("sync_devices")).devices;
     assert.equal(mine.current, true);
     assert.equal(stale.current, false);
+    assert.equal(mine.updateNote, null);
+    assert.match(stale.updateNote, /latest version/);
     const remove = id => a.call("sync_remove_device", { id });
     await assert.rejects(remove(mine.id), /this device/);
     await assert.rejects(remove("../another"), /Invalid sync device/);
@@ -436,13 +438,13 @@ try {
     await a.call("sync_remove_device", { id: peer.id });
   });
 
-  await test("budgets wait for a device with an older app, say so, and move by themselves once it's updated", async () => {
+  await test("budgets requiring a newer schema wait until the other device updates", async () => {
     const [, waitingEmail] = await account(); const updated = await signedIn("updated-app", waitingEmail), older = await signedIn("older-app", waitingEmail);
     older.fault.older = true;
     await updated.call("sync_setup"); await updated.call("sync_recovery_saved");
     const offered = await updated.call("sync_pair_offer"); await older.call("sync_unlock", { secret: offered.code }); await wake(older);
     assert.equal((await bootstrap(updated)).waitsForUpdates, true);
-    const id = await updated.call("create_budget", { budget: initial("Waits for the other device") }); await updated.call("library_open", { id });
+    const id = await updated.call("create_budget", { budget: { ...initial("Waits for the other device"), schemaVersion: 3 } }); await updated.call("library_open", { id });
     await wake(updated); await wake(older); assert.deepEqual(await names(older), []);
     let last = (await sync(updated)).last;
     assert.equal(last.state, "waiting", JSON.stringify(last)); assert.match(last.message, /They sync once UrBudget is updated on your other devices/);
@@ -454,8 +456,8 @@ try {
     await wake(updated); await wake(older);
     last = (await sync(updated)).last; assert.equal(last.state, "ok", JSON.stringify(last)); assert.equal(last.message ?? null, null);
     assert.deepEqual(await names(older), ["Waits for the other device"]);
-    // Once moved, stays moved, whatever turns up later.
-    older.fault.older = true; await wake(older); assert.equal((await bootstrap(updated)).waitsForUpdates, false);
+    // Returning older devices hold back the next conversion.
+    older.fault.older = true; await wake(older); assert.equal((await bootstrap(updated)).waitsForUpdates, true);
   });
 
   if (released) await test("an app released before this work joins, syncs and resets, and this one follows", async () => {

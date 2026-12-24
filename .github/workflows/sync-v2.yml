@@ -205,7 +205,7 @@ jobs:
               --target-dir "$RUNNER_TEMP/qa-build" -p urbudget-services --example sync_qa --features keyring
             cp "$RUNNER_TEMP/qa-build/debug/examples/sync_qa" "$RUNNER_TEMP/$client"
           done
-          node web/scripts/sync-v2-checks.mjs --only X02,FIELD-UPGRADE --old "$RUNNER_TEMP/tagged"
+          node web/scripts/sync-v2-checks.mjs --only X02,FIELD-UPGRADE,MIXED,MIXED-LIFECYCLE,MIXED-IMPORT --old "$RUNNER_TEMP/tagged"
           echo "SYNC_QA_TAGGED=$RUNNER_TEMP/tagged" >> "$GITHUB_ENV"
           echo "SYNC_QA_RELEASED=$RUNNER_TEMP/december" >> "$GITHUB_ENV"
           echo "URBUDGET_OLD_QA=$RUNNER_TEMP/tagged" >> "$GITHUB_ENV"

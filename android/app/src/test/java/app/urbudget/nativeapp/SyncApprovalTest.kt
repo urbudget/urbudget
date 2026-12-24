@@ -265,12 +265,12 @@ class SyncApprovalTest {
     @Test fun aDevicesRowSaysWhichItIsAndWhenItLastSynced() {
         val devices = syncDevices(JSONObject("""{"devices":[
             {"id":"a","name":"Pixel 9","addedAt":"2026-10-01T08:00:00.000Z","lastSeenAt":"2026-11-24T11:59:30.000Z","current":true},
-            {"id":"b","name":"Ahmad’s MacBook","addedAt":"2026-10-02T08:00:00.000Z","lastSeenAt":"2026-11-24T11:55:00.000Z","current":false},
+            {"id":"b","name":"Ahmad’s MacBook","updateNote":"Open UrBudget.","addedAt":"2026-10-02T08:00:00.000Z","lastSeenAt":"2026-11-24T11:55:00.000Z","current":false},
             {"id":"c","name":null,"addedAt":"2026-11-03T08:00:00.000Z","lastSeenAt":null,"current":false},
             {"id":"d","name":"  ","addedAt":null,"lastSeenAt":"2026-11-21T12:00:00.000Z","current":false}]}"""))
         assertEquals("in the engine's order, this phone first", listOf("a", "b", "c", "d"), devices.map { it.id })
         assertEquals(listOf("Pixel 9", "Ahmad’s MacBook", "A device added on 3 November", "A device with no name"), devices.map { deviceTitle(it, utc) })
-        assertEquals(listOf("This phone", "Last synced 5 minutes ago", null, "Last synced 3 days ago"), devices.map { deviceDetail(it, now) })
+        assertEquals(listOf("This phone", "Last synced 5 minutes ago · Open UrBudget.", null, "Last synced 3 days ago"), devices.map { deviceDetail(it, now) })
         // Before this phone has a name in the account, it is just "This phone".
         val unnamed = SyncDevice("a", null, null, null, current = true)
         assertEquals("This phone", deviceTitle(unnamed, utc))

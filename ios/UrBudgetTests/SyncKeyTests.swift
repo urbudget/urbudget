@@ -440,7 +440,7 @@ final class SyncKeyTests: XCTestCase {
         let now = try XCTUnwrap(SyncKey.date("2026-11-24T10:00:00.000Z"))
         let answer = try JSON.parse(#"""
         {"devices":[
-          {"id":"b","name":"Ahmad's MacBook","addedAt":"2026-11-01T08:00:00.000Z","lastSeenAt":"2026-11-24T09:55:00.000Z","current":false},
+          {"id":"b","name":"Ahmad's MacBook","updateNote":"Open UrBudget.","addedAt":"2026-11-01T08:00:00.000Z","lastSeenAt":"2026-11-24T09:55:00.000Z","current":false},
           {"id":"a","name":"iPhone","addedAt":"2026-10-01T08:00:00.000Z","lastSeenAt":"2026-11-24T09:59:50.000Z","current":true},
           {"id":"c","name":null,"addedAt":"2026-11-03T08:00:00Z","lastSeenAt":null,"current":false},
           {"id":"d","name":"  ","addedAt":null,"lastSeenAt":"2026-11-24T09:59:30.000Z","current":false},
@@ -450,6 +450,8 @@ final class SyncKeyTests: XCTestCase {
         let devices = SyncDevice.list(answer)
         XCTAssertEqual(devices.map(\.id), ["a", "b", "c", "d"], "this device first, the engine's order after it")
 
+        XCTAssertTrue(devices[0].updateNote.isEmpty)
+        XCTAssertEqual(devices[1].updateNote, "Open UrBudget.")
         XCTAssertEqual(devices[0].title, .named("iPhone"))
         XCTAssertEqual(devices[0].detail(now: now), .thisDevice, "the device in hand says so, not when it synced")
         XCTAssertEqual(devices[1].title, .named("Ahmad's MacBook"))

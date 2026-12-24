@@ -1309,13 +1309,18 @@ export async function sharingChecks(kit) {
       assert.ok(ids.changing);
       was.fault.offline=true;
       await clear(was,"existing-1");
-      await local.ageOldInstallations(o.id);
+      await local.simulateUpdateBeforeDowngrade(o.id);
       await clear(a,"existing-2");
       await settled(a);
       const {uid}= (await a.call("sync_resources")).resources.find(r=>r.budgetId===ids.changing);
       await member(a,uid,"promote",{budgetId:ids.changing});
       await settled(a);
       assert.equal((await resource(a,uid)).epoch,1);
+      // With only updated installations, a newly created private budget is
+      // already on effects. A returning old reader must be refused there.
+      const modern = await a.call("create_budget",{budget:{...starting(),name:"modern"}});
+      await settled(a);
+      const modernRemote = (await snapshot(a)).entries.find(r=>r.id===modern).remoteId;
       was.fault.offline=false;
       const report = await wake(was);
       assert.equal(report.state,"attention");
@@ -1326,11 +1331,17 @@ export async function sharingChecks(kit) {
       await settled(was,a);
       await open(a,ids.private);
       assert.equal((await row(a,"existing-3")).status,"cleared");
-      // A new-format private budget alone also requires an upgrade on the shipped client.
+      await assert.rejects(open(was,modernRemote),/UPDATE_REQUIRED/);
+      // Once a released reader is back, keep another compatible budget
+      // readable even though this account also has promoted streams.
       const fresh = await a.call("create_budget",{budget:{...starting(),name:"fresh"}});
       await settled(a,was);
       const remote = (await snapshot(a)).entries.find(r=>r.id===fresh).remoteId;
-      await assert.rejects(open(was,remote),/UPDATE_REQUIRED/);
+      await open(was,remote);
+      await clear(was,"existing-3");
+      await settled(was,a);
+      await open(a,remote);
+      assert.equal((await row(a,"existing-3")).status,"cleared");
       await was.halt();
       was.start(binary);
       await settled(was,a);

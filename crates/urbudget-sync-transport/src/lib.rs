@@ -6,6 +6,10 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 type Result<T> = std::result::Result<T, String>;
 
+/// Only a 409 version_changed on an ordinary content read may restart a
+/// download. Never infer it from the server's human-readable message.
+pub const READ_VERSION_CHANGED: &str = "The budget changed during download. Sync again.";
+
 /// Recursive key sorting matches the Worker protocol fixture. Integer counters are strings.
 pub fn canonical(value: &Value) -> String {
     match value {
@@ -189,6 +193,9 @@ impl<A: Authentication> Client<A> {
     // Raw responses never leave this crate. Every await that consumes
     // server state is fenced by the session that initiated the request.
     async fn response(&self, request: reqwest::RequestBuilder) -> Result<reqwest::Response> {
+        self.checked_response(request, false).await
+    }
+    async fn checked_response(&self, request: reqwest::RequestBuilder, content_read: bool) -> Result<reqwest::Response> {
         self.auth.check()?;
         let sent = request.send().await;
         self.auth.check()?;
@@ -205,6 +212,9 @@ impl<A: Authentication> Client<A> {
             Err(_) if status == 401 => Value::Null,
             Err(e) => return Err(network_error(e)),
         };
+        if content_read && status == 409 && body["error"] == "version_changed" {
+            return Err(READ_VERSION_CHANGED.into());
+        }
         Err(self.auth.failure(status, body))
     }
     pub async fn read_json(&self, request: reqwest::RequestBuilder) -> Result<Value> {
@@ -273,7 +283,7 @@ impl<A: Authentication> Client<A> {
         } else {
             request
         };
-        let response = self.response(request).await?;
+        let response = self.checked_response(request, !recovery).await?;
         let described = response
             .headers()
             .get("X-Sync-Payload")

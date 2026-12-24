@@ -207,14 +207,14 @@ internal fun lastSynced(then: Instant?, now: Instant): String? {
 }
 
 /** A device that syncs with the account (`sync_devices`). */
-internal class SyncDevice(val id: String, val name: String?, val added: Instant?, val lastSeen: Instant?, val current: Boolean)
+internal class SyncDevice(val id: String, val name: String?, val added: Instant?, val lastSeen: Instant?, val current: Boolean, val updateNote: String? = null)
 
 /** Reads `{devices: [{id, name, addedAt, lastSeenAt, current}]}` in the engine's order: this phone first, then the most recently seen. */
 internal fun syncDevices(answer: Any?): List<SyncDevice> {
     val rows = (answer as? JSONObject)?.optJSONArray("devices") ?: return emptyList()
     return (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }.map { row ->
         fun words(key: String) = if (row.isNull(key)) null else row.optString(key).trim().ifEmpty { null }
-        SyncDevice(row.optString("id"), words("name"), syncInstant(words("addedAt")), syncInstant(words("lastSeenAt")), row.optBoolean("current"))
+        SyncDevice(row.optString("id"), words("name"), syncInstant(words("addedAt")), syncInstant(words("lastSeenAt")), row.optBoolean("current"), words("updateNote"))
     }
 }
 
@@ -232,7 +232,8 @@ internal fun deviceTitle(device: SyncDevice, zone: java.time.ZoneId = java.time.
 
 /** The line under a device's name: "This phone" for the one in hand, when another last synced. */
 internal fun deviceDetail(device: SyncDevice, now: Instant): String? =
-    if (device.current) Words[R.string.sync_device_this].takeIf { device.name != null } else lastSynced(device.lastSeen, now)
+    if (device.current) Words[R.string.sync_device_this].takeIf { device.name != null } else
+        listOfNotNull(lastSynced(device.lastSeen, now), device.updateNote).joinToString(" · ").ifEmpty { null }
 
 /** What the plan part of the screen has to say. A plan in good standing says nothing there. */
 internal enum class PlanNotice {

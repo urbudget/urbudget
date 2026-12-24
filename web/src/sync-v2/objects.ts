@@ -8,16 +8,17 @@ import { MAX_COUNTER, RETENTION_MS } from "./protocol";
 /** All publishers are fenced before a negative reference check can retire a key. */
 export const objectReferences = (key: string) => `(EXISTS(SELECT 1 FROM sync_budgets WHERE object_key=${key})
  OR EXISTS(SELECT 1 FROM sync_heads_v2 WHERE object_key=${key})
+ OR EXISTS(SELECT 1 FROM sync_recovery_files WHERE object_key=${key})
  OR EXISTS(SELECT 1 FROM sync_conversion_backups WHERE object_key=${key})
  OR EXISTS(SELECT 1 FROM sync_shared_recovery WHERE object_key=${key})
  OR EXISTS(SELECT 1 FROM sync_action_history WHERE object_key=${key})
  OR EXISTS(SELECT 1 FROM sync_staging_v2 s JOIN sync_objects_v2 reserved_object ON reserved_object.object_key=s.object_key
-   WHERE s.object_key=${key} AND s.expires_at>$at AND reserved_object.state IN ('uploading','ready')))`;
+   WHERE s.object_key=${key} AND reserved_object.state IN ('uploading','ready')))`;
 
 export async function reclaimObjects(env: Env, keys: string[]) {
   const unique = [...new Set(keys)];
   for (let offset = 0; offset < unique.length; offset += 1000) {
-    const p = { keys: JSON.stringify(unique.slice(offset, offset + 1000)), at: now() };
+    const p = { keys: JSON.stringify(unique.slice(offset, offset + 1000)) };
     try {
       const result = await env.DB.batch([
         statement(env.DB, `UPDATE sync_objects_v2 SET state='retired' WHERE object_key IN (SELECT value FROM json_each($keys))
@@ -37,7 +38,22 @@ export async function reclaimObjects(env: Env, keys: string[]) {
   }
 }
 
+// Use the database clock for both retirement and expiry. The grace day
+// covers the commit boundary and a restore begun at the end of day 30.
+// An overdue row stays protected until this transaction queues it for GC.
+export async function expireRecoveryFiles(db: D1Database) {
+  await db.prepare(`DELETE FROM sync_recovery_files WHERE object_key IN (
+    SELECT object_key FROM sync_recovery_files
+    WHERE released_at < strftime('%Y-%m-%dT%H:%M:%fZ','now','-31 days')
+    ORDER BY released_at,object_key LIMIT 10000)`).run();
+}
+
 export async function maintainSyncV2(env: Env) {
+  await expireRecoveryFiles(env.DB);
+  // Reads check the deadline themselves, even if maintenance is behind.
+  await env.DB.prepare(`DELETE FROM sync_snapshot_reads WHERE (budget_uid,version) IN (
+    SELECT budget_uid,version FROM sync_snapshot_reads WHERE expires_at<=unixepoch()
+    ORDER BY expires_at LIMIT 10000)`).run();
   const at = now();
   await statement(env.DB, "DELETE FROM sync_conversion_backups WHERE expires_at<=$at", { at }).run();
   await statement(env.DB, "DELETE FROM sync_invitations WHERE expires_at<=$at", { at }).run();
@@ -91,7 +107,7 @@ export async function maintainSyncV2(env: Env) {
     // tombstone retain that fence. No retry can recreate this random object key;
     // inventory still catches any very late R2 completion after ledger pruning.
     statement(env.DB, `DELETE FROM sync_objects_v2 WHERE object_key IN (SELECT object_key FROM sync_objects_v2 o
-      WHERE state='retired' AND created_at<$before AND NOT ${objectReferences("o.object_key")} LIMIT 1000)`, { before, at }),
+      WHERE state='retired' AND created_at<$before AND NOT ${objectReferences("o.object_key")} LIMIT 1000)`, { before }),
   ]);
   // R2 listing is paged; persist the position so a large bucket is eventually
   // scanned completely instead of rechecking only its first thousand objects.
@@ -99,8 +115,22 @@ export async function maintainSyncV2(env: Env) {
   const page = await env.SYNC.list({ prefix: "sync-v2/", limit: 1000, ...(cursor ? { cursor } : {}) });
   const cutoff = Date.now() - 2 * 60 * 60_000;
   const candidates = page.objects.filter(object => object.uploaded.getTime() <= cutoff).map(object => object.key);
-  if (candidates.length) await statement(env.DB, `INSERT OR IGNORE INTO sync_object_garbage(object_key)
-    SELECT value FROM json_each($keys) WHERE NOT ${objectReferences("value")}`, { keys: JSON.stringify(candidates), at }).run();
+  if (candidates.length) {
+    const p = { keys: JSON.stringify(candidates) };
+    // After a point-in-time restore, a newer branch's files can be absent
+    // from the restored ledger. Give unknown keys one recovery window from
+    // discovery. An expired hold is already queued, even during an R2 outage.
+    await env.DB.batch([
+      statement(env.DB, `INSERT OR IGNORE INTO sync_recovery_files(object_key,user_id)
+        SELECT j.value,u.id FROM json_each($keys) j
+        LEFT JOIN users u ON u.id=substr(j.value,9,instr(substr(j.value,9),'/')-1)
+        WHERE NOT EXISTS(SELECT 1 FROM sync_objects_v2 o WHERE o.object_key=j.value)
+          AND NOT EXISTS(SELECT 1 FROM sync_object_garbage g WHERE g.object_key=j.value)
+          AND NOT ${objectReferences("j.value")}`, p),
+      statement(env.DB, `INSERT OR IGNORE INTO sync_object_garbage(object_key)
+        SELECT value FROM json_each($keys) WHERE NOT ${objectReferences("value")}`, p),
+    ]);
+  }
   await statement(env.DB, `INSERT INTO sync_maintenance_v2(name,value) VALUES('inventory_cursor',$cursor)
     ON CONFLICT(name) DO UPDATE SET value=$cursor`, { cursor: page.truncated ? page.cursor : "" }).run();
 }

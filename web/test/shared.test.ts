@@ -3,6 +3,7 @@ import { app } from "../src/index";
 import { testEnv, type TestEnv } from "./fakes";
 import { sha256 } from "../src/util";
 import { maintainSyncV2 } from "../src/sync-v2/objects";
+import { cleanupSyncObjects } from "../src/sync";
 import { committed } from "../src/sync-v2/live";
 import { parseManifest } from "../src/sync-v2/protocol";
 
@@ -48,6 +49,62 @@ beforeEach(async () => {
   ).run();
 });
 afterEach(() => env.DB.sqlite.close());
+
+it("uses the existing review code checks for synthetic fixtures without overriding customer login", async () => {
+  const email = "sync-isolated-test@example.test", code = "q".repeat(40);
+  const hash = await sha256("review:"+email+":"+code);
+  env.SYNC_REVIEW_FIXTURES = JSON.stringify({[email]:{hash}, "owner@example.test":{hash}});
+  const verify = (address:string, supplied:string) => app.request("/api/v1/auth/verify", {
+    method:"POST", headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({email:address,code:supplied,client:"desktop"}),
+  },env);
+  expect((await verify(email,"z".repeat(40))).status).toBe(400);
+  expect((await verify("owner@example.test",code)).status).toBe(400);
+  expect((await verify(email,code)).status).toBe(200);
+});
+
+it("isolates paired store reviewers from public accounts, including simultaneous requests", async () => {
+  const first = "sync-first-fixture@example.test", second = "sync-other-fixture@example.test";
+  env.SYNC_EFFECTS_ENABLED = env.SYNC_ADMISSIONS_ENABLED = env.SYNC_SHARING_ENABLED = env.SYNC_SHARING_PERCENT = "0";
+  env.SYNC_SHARED_WRITES_PAUSED = "1";
+  const hash = "a".repeat(64);
+  env.SYNC_REVIEW_FIXTURES = JSON.stringify({[first]:{hash,peer:second},[second]:{hash,peer:first}});
+  await env.DB.prepare("UPDATE users SET email=?1 WHERE id='owner'").bind(first).run();
+  await env.DB.prepare("UPDATE users SET email=?1 WHERE id='guest'").bind(second).run();
+  const closed = { admissions:false, canSponsor:false, effects:false, sharedWritesPaused:true };
+  expect(await owner("/bootstrap")).toMatchObject(closed);
+  env.SYNC_REVIEW_ENABLED = "1";
+  const [pilot, publicAccount] = await Promise.all([owner("/bootstrap"),client("viewer")("/bootstrap")]);
+  expect(publicAccount).toMatchObject(closed);
+  expect(pilot).toMatchObject({ admissions:true, canSponsor:true, effects:true, sharedWritesPaused:false });
+  expect(env.SYNC_SHARING_ENABLED).toBe("0");
+  const {uid} = (await owner("/sharing/resources")).resources[0];
+  expect((await (await publish("owner",1,uid,1,true))()).code).toBe("accepted");
+  const invitation = {uid, grant:"pair-grant", roster:2, action:"invite", role:"editor"};
+  await owner("/sharing/membership",{...invitation,email:"viewer@example.test"},403);
+  expect(env.DB.sqlite.prepare("SELECT * FROM sync_invitations").get()).toBeUndefined();
+  await owner("/sharing/membership",{...invitation,email:second});
+  expect(await guest("/sharing/claim",{grant:invitation.grant})).toMatchObject({uid,role:"editor"});
+  env.SYNC_REVIEW_ENABLED = "0";
+  expect(await owner("/bootstrap")).toMatchObject(closed);
+});
+
+it("rejects incomplete fixture pairs and never grants a normal address review access", async () => {
+  const first="sync-owner-fixture@example.test", other="sync-other-fixture@example.test";
+  env.SYNC_REVIEW_ENABLED = "1";
+  env.SYNC_SHARING_ENABLED = env.SYNC_ADMISSIONS_ENABLED = env.SYNC_EFFECTS_ENABLED = "0";
+  const hash="a".repeat(64);
+  for (const [address, config] of [
+    ["owner@example.test",{"owner@example.test":{hash,peer:other},[other]:{hash,peer:"owner@example.test"}}],
+    [first,{[first]:{hash,peer:other},[other]:{hash}}],
+    [first,{[first]:{hash,peer:first}}],
+    [first,{[first]:{hash,peer:other},[other]:{hash:"bad",peer:first}}],
+  ] as const) {
+    await env.DB.prepare("UPDATE users SET email=?1 WHERE id='owner'").bind(address).run();
+    env.SYNC_REVIEW_FIXTURES=JSON.stringify(config);
+    expect(await owner("/bootstrap")).toMatchObject({ admissions:false, canSponsor:false, effects:false });
+  }
+});
 
 /** A key change (`rotation`) gives a key to everyone the server lists, or to those `only` picks. */
 async function publish(user: string, seq: number, uid: string, version: number, rotation = false,
@@ -189,7 +246,7 @@ it("rolls back a failed archive pin with the checkpoint and allows one exact ret
   expect(db.prepare("SELECT version FROM sync_shared_recovery ORDER BY version").all()).toEqual([{version:"3"},{version:"4"}]);
 });
 
-it("expires owner recovery even before maintenance, and frees its objects", async () => {
+it("expires owner access immediately and preserves the checkpoint for database recovery", async () => {
   const { uid } = await household();
   expect((await (await publish("guest", 1, uid, 3, false, {checkpoint:true}))()).code).toBe("accepted");
   const row = env.DB.sqlite.prepare("SELECT object_key,budget_id FROM sync_shared_recovery").get()!;
@@ -198,6 +255,10 @@ it("expires owner recovery even before maintenance, and frees its objects", asyn
   await maintainSyncV2(env);
   expect(env.DB.sqlite.prepare("SELECT * FROM sync_shared_recovery").get()).toBeUndefined();
   expect(env.DB.sqlite.prepare("SELECT 1 FROM sync_object_garbage WHERE object_key=?").get(row.object_key)).toBeTruthy();
+  await cleanupSyncObjects(env);
+  expect(env.DB.sqlite.prepare("SELECT 1 FROM sync_recovery_files WHERE object_key=?").get(row.object_key)).toBeTruthy();
+  expect(env.SYNC.objects.has(String(row.object_key))).toBe(true);
+  await owner("/budgets/"+row.budget_id+"/content?version=4&incarnation=inc&recovery=1&at=3", undefined, 409);
 });
 
 it("distinguishes a missing envelope from a withdrawal", async () => {

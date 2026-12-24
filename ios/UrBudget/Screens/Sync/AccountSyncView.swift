@@ -457,6 +457,9 @@ struct AccountSyncView: View {
                     Label {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(deviceTitle(device))
+                            if !device.current && !device.updateNote.isEmpty {
+                                Text(device.updateNote).font(.footnote).foregroundStyle(Color.secondary)
+                            }
                             TimelineView(.periodic(from: .now, by: 30)) { clock in
                                 if let detail = deviceDetail(device, now: clock.date) {
                                     Text(detail).font(.footnote).foregroundStyle(Color.secondary)

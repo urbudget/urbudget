@@ -27,6 +27,23 @@ const CODE_ATTEMPTS = 5;
 const LIFETIME = { web: 30 * DAY, desktop: 365 * DAY, link: 5 * 60 };
 
 const codeHash = (email: string, code: string) => sha256(`login:${email}:${code}`);
+
+// The additional store fixtures cannot claim a customer's email. An unpaired
+// fixture exercises the normal rollout (including the public feature gates).
+function syncFixture(env: Env, email: string) {
+  const synthetic = /^sync-[a-z0-9-]{12,48}@example\.test$/;
+  if (!env.SYNC_REVIEW_FIXTURES || !synthetic.test(email)) return null;
+  try {
+    const fixtures = JSON.parse(env.SYNC_REVIEW_FIXTURES);
+    const item = fixtures[email];
+    const valid = (hash: unknown) => typeof hash === "string" && /^[a-f0-9]{64}$/.test(hash);
+    if (!valid(item?.hash)) return null;
+    const peer = item.peer;
+    const paired = typeof peer === "string" && peer !== email && synthetic.test(peer)
+      && valid(fixtures[peer]?.hash) && fixtures[peer].peer === email;
+    return { hash: String(item.hash), recipient: paired ? peer as string : undefined };
+  } catch { return null; }
+}
 /**
  * The access-code hash of a store reviewer's account, or null for every other address. The first is
  * `PLAY_REVIEW_EMAIL` with `PLAY_REVIEW_CODE_HASH` (named before there was more than one; it's App
@@ -45,7 +62,7 @@ function reviewHash(env: Env, email: string): string | null {
   } catch {
     // Not JSON: no extra review accounts.
   }
-  return hashes.get(email) ?? null;
+  return hashes.get(email) ?? syncFixture(env, email)?.hash ?? null;
 }
 
 /** The account for `email`, created on first sign-in. */
@@ -144,6 +161,16 @@ export const requireUser: MiddlewareHandler<AppEnv> = async (c, next) => {
   c.set("user", found.user);
   c.set("session", found.session);
   c.set("viaCookie", found.viaCookie);
+  if (c.env.SYNC_REVIEW_ENABLED === "1") {
+    const recipient = syncFixture(c.env, found.user.email)?.recipient;
+    // Never mutate a Worker's shared bindings. Only these two fresh accounts
+    // can create a modern test stream, and only with compatible devices.
+    if (recipient) c.env = {
+      ...c.env, reviewRecipient: recipient, SYNC_EFFECTS_ENABLED: "updated",
+      SYNC_SHARING_ENABLED: "1", SYNC_SHARING_PERCENT: "100",
+      SYNC_ADMISSIONS_ENABLED: "1", SYNC_SHARED_WRITES_PAUSED: "0",
+    };
+  }
   await next();
 };
 

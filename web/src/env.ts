@@ -29,6 +29,12 @@ export interface Env {
    * `review:<email>:<code>`. The PLAY_REVIEW_* pair is App Review's; Google Play's reviewer has its own here.
    */
   REVIEW_ACCOUNTS?: string;
+  /** Synthetic QA identities only. Same access-code hashes as REVIEW_ACCOUNTS.
+   * Optional reciprocal pairs keep each store's test budgets isolated. */
+  SYNC_REVIEW_FIXTURES?: string;
+  SYNC_REVIEW_ENABLED?: string;
+  /** Request-local constraint set after authentication, never a deployment binding. */
+  reviewRecipient?: string;
   /** "1" in local development: sign-in responses include the code, and emails are only logged. */
   DEV_LOGIN_CODES?: string;
   /** Durable Object binding for live sync notifications. */
