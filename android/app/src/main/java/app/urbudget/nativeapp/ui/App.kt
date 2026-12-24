@@ -115,7 +115,7 @@ fun UrBudgetApp(vm: BudgetViewModel = viewModel()) {
     // Every form, picker and report belongs to one library entry, even when two budgets are identical.
     CompositionLocalProvider(LocalPreferences provides preferences, LocalSearch provides search, LocalSetup provides setup) {
         ProvideFold {
-            key(state.budgetIdentity) { BudgetContent(vm, state, setup) }
+            key(state.budgetIdentity) { RatingHost(vm, setup) { BudgetContent(vm, state, setup) } }
             SetupHost(setup, vm)
             SearchHost(search, state.budgetIdentity, profile)
         }

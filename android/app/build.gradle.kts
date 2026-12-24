@@ -158,6 +158,7 @@ tasks.named("preBuild").configure { dependsOn(buildRust) }
 
 dependencies {
     implementation("com.android.billingclient:billing:9.1.0")
+    implementation("com.google.android.play:review:2.0.2")
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("androidx.core:core-ktx:1.16.0")
     // Custom Tabs: pages the services open show over the app, and their close button comes back to it.

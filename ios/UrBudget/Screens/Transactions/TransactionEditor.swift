@@ -43,6 +43,8 @@ struct TransactionEditor: View {
     @State private var checkpoint: EditorDraftCheckpoint?
     /// The form as it opened, to tell the pane when something has been typed since.
     @State private var opening: JSON?
+    // Save & add another defers the review until this editor actually closes.
+    @State private var addedTransaction = false
     @State private var loaded = false
     @State private var account = ""
     @State private var payee = ""
@@ -499,6 +501,10 @@ struct TransactionEditor: View {
             // whose pane still has it open: the window's split went or came back, and the form
             // made in the other place carries on with this draft.
             if host?.request?.id != request.id {
+                if addedTransaction {
+                    addedTransaction = false
+                    if host?.request == nil { AppRating.shared.editorClosed() }
+                }
                 checkpoint?.discard(onlyIfActive: true)
                 checkpoint = nil
             }
@@ -926,6 +932,7 @@ struct TransactionEditor: View {
                 let schedule: JSON = ["id": record["id"], "transaction": record, "nextDate": .string(date), "anchorDate": .string(date),
                                       "frequency": .string(repeatEvery), "paused": false]
                 try await store.saveRepeating(schedule: schedule, entered: date <= today ? record : nil)
+                if date <= today { addedTransaction = true }
                 let often = frequencies.first { $0.id == repeatEvery }?.label.lowercased() ?? repeatEvery
                 store.showToast(date <= today ? String(localized: "Saved. It repeats \(often).")
                                 : String(localized: "Scheduled \(often) from \(Money.date(date))."))
@@ -933,8 +940,7 @@ struct TransactionEditor: View {
                 // A new entry's category cleared on purpose stays cleared: no payee rule fills it in (brief 03b).
                 if needsCategory && !splitMode && PayeeChoices.clearedOnPurpose(final, isNew: original == nil) { record[PayeeChoices.keepCategory] = true }
                 try await store.saveTransaction(record, original: original)
-                // A new transaction saved by hand counts toward asking for a rating, which waits for the form to close.
-                if original == nil { AppRating.shared.saved(closing: !another) }
+                if original == nil && !scheduled { addedTransaction = true }
                 // A bank payee renamed by hand: offer to name that bank text the same way from now on.
                 if let bankText = BankNames.renamed(original: original, payee: payee, transfer: !transfer.isEmpty) {
                     await store.offerPayeeRule(payee: payee, bankText: bankText)

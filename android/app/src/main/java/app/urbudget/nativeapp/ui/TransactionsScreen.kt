@@ -1339,6 +1339,11 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
     val checkpoint = remember { EditorCheckpoint(openedIdentity, "transaction", original ?: JSONObject(), vm::notifyError) }
     val cancel = { checkpoint.discard(); close() }
     val saved = { checkpoint.discard(); close() }
+    val requestRating = LocalRating.current
+    val posted = {
+        saved()
+        if (original == null && !fromGuide) requestRating()
+    }
     // A new transaction's id, made once for the form: saving it again saves the same one, never a second.
     val newId = remember { UUID.randomUUID().toString() }
     // Read once: the form doesn't follow every state emission while it's open.
@@ -1504,7 +1509,7 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
                     // One schedule from this date: entered now when it's due, and repeating from there.
                     val id = record.text("id")
                     vm.saveRepeating(JSONObject().put("id", id).put("transaction", record).put("nextDate", date).put("anchorDate", date)
-                        .put("frequency", repeat).put("paused", false), entered = record.takeIf { date <= today }, editorGuard = BudgetEditGuard.record(openedBudget, openedIdentity, "schedules", id), onSuccess = saved)
+                        .put("frequency", repeat).put("paused", false), entered = record.takeIf { date <= today }, editorGuard = BudgetEditGuard.record(openedBudget, openedIdentity, "schedules", id), onSuccess = if (date <= today) posted else saved)
                     toast(if (date <= today) Words[R.string.transaction_saved_repeats, often] else Words[R.string.transaction_scheduled_repeating, often, Money.date(date)], false)
                 }
                 else -> {
@@ -1513,7 +1518,7 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
                     // A bank payee renamed by hand: offer to name that bank text the same way from now on.
                     val bankText = BankNames.renamed(original, record.text("payee"), transfer.isNotBlank())
                     vm.saveTransaction(record, BudgetEditGuard.record(openedBudget, openedIdentity, "transactions", record.getString("id"))) {
-                        saved()
+                        if (schedule) saved() else posted()
                         if (bankText != null && toasts != null) BankNames.offerRule(vm, toasts, toast, record.text("payee"), bankText)
                     }
                     if (schedule) toast(Words[R.string.transaction_scheduled_for, Money.date(date)], false)
