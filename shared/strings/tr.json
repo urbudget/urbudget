@@ -2552,7 +2552,6 @@
   "library_keep_backups": "Otomatik yedekleri sakla",
   "library_keep_local": "Bu bütçeyi yalnızca bu cihazda tut",
   "library_keep_newest": "En yeni {arg1}",
-  "library_kept_copy": "Korunan kopya. Kurtarmak için basılı tutun.",
   "library_load_failed": "Bütçeler yüklenemedi.",
   "library_move_trash": "Çöp Kutusu'na taşı",
   "library_new_budget": "Yeni bütçe",

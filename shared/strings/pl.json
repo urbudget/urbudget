@@ -2552,7 +2552,6 @@
   "library_keep_backups": "Zachowuj automatyczne kopie zapasowe",
   "library_keep_local": "Przechowuj ten budżet tylko na tym urządzeniu",
   "library_keep_newest": "Najnowsze {arg1}",
-  "library_kept_copy": "Zachowana kopia. Przytrzymaj, aby ją odzyskać.",
   "library_load_failed": "Nie udało się wczytać budżetów.",
   "library_move_trash": "Przenieś do Kosza",
   "library_new_budget": "Nowy budżet",

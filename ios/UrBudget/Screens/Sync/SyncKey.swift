@@ -297,6 +297,10 @@ enum SyncPlan {
         return canSync(overview) != true || overview["subscription"].text("provider") == "comp"
     }
 
+    static func showStatus(_ overview: JSON?) -> Bool {
+        active(overview) || unpaid(overview) || overview?["sync"].flag("household") != true
+    }
+
     /// The App Store couldn't take the payment.
     static func unpaid(_ overview: JSON?) -> Bool {
         overview?["subscription"].text("status") == "unpaid"

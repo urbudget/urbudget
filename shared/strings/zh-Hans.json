@@ -2552,7 +2552,6 @@
   "library_keep_backups": "保留自动备份",
   "library_keep_local": "仅在此设备保留此预算",
   "library_keep_newest": "最新 {arg1} 份",
-  "library_kept_copy": "已保留副本。长按即可恢复。",
   "library_load_failed": "无法加载预算。",
   "library_move_trash": "移至回收站",
   "library_new_budget": "新建预算",

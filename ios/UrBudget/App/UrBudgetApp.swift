@@ -85,7 +85,6 @@ struct RootView: View {
     /// Ends a covered search left in the background past its minute.
     @State private var searchExpiry: Task<Void, Never>?
 
-    /// Opens the budget this device used last when none is open and the library has one.
     /// What search needs of the scene: read each time it's asked.
     private func setUpSearch() {
         search.environment = { [store, sync] in
@@ -130,10 +129,16 @@ struct RootView: View {
         }
     }
 
-    private func openAnotherBudget() async {
+    /// Restore a budget only at startup. If sync closes the active file while
+    /// editing, the library must stay visible until the user chooses a budget.
+    private func restoreLastBudget() async {
         guard !store.loading, store.budget == nil, !welcomePreview,
-              let library = try? await store.service("library_snapshot") else { return }
-        let usable = library.rows("entries").filter { ["", "active"].contains($0.text("lifecycle")) }
+              let library = try? await store.service("library_snapshot"),
+              !Task.isCancelled, store.budget == nil, !library.flag("hasSavedWork") else { return }
+        let usable = library.rows("entries").filter {
+            ["", "active"].contains($0.text("lifecycle")) && $0.text("closed").isEmpty
+                && !$0.flag("updateRequired") && !$0.flag("missing")
+        }
         #if DEBUG
         // `-sample` on a fresh Simulator starts on the sample budget, so a `-open` route has a budget to show.
         if usable.isEmpty, ProcessInfo.processInfo.arguments.contains("-sample") {
@@ -328,9 +333,7 @@ struct RootView: View {
         // The quick action and the Add a transaction shortcut, once a budget is open.
         .onChange(of: AppActions.shared.pending, initial: true) { _, _ in takeAction() }
         .onChange(of: store.budget == nil) { _, _ in takeAction() }
-        // The open budget can go away under the app: a reset or a deletion on another device closes
-        // it. With other budgets in the library, the first-run screen is the wrong place to land.
-        .task(id: store.loading || store.budget != nil) { await openAnotherBudget() }
+        .task(id: store.loading) { await restoreLastBudget() }
         .cover(item: $newTransaction) { TransactionEditor(request: $0) }
         .sheet(item: $opened) { file in
             if file.kind == .ynab { YnabImportView(files: [file.url]) } else { BankFileImportView(file: file.url) }

@@ -1125,7 +1125,6 @@
     <string name="library_open_now">Şimdi aç</string>
     <string name="library_file_missing">Dosya eksik</string>
     <string name="library_on_device">Bu cihazda</string>
-    <string name="library_kept_copy">Korunan kopya. Kurtarmak için basılı tutun.</string>
     <string name="library_open_chip">Açık</string>
     <string name="common_open">Aç</string>
     <string name="library_new_budget">Yeni bütçe</string>
@@ -4349,4 +4348,7 @@
     <string name="library_previous_secret">Önceki eşzamanlama parolası veya kurtarma kodu</string>
     <string name="library_resume_purchase">Satın almayı özel kopyaya kaydet</string>
     <string name="library_saved_private">Satın alma özel kopyaya kaydedildi.</string>
+    <string name="library_recover_by_tapping">Kaydedilen çalışmayı ayrı bir kopyada kurtarmak için dokunun.</string>
+    <string name="library_review_saved_work">Kaydedilen çalışmayı incele</string>
+    <string name="no_unfinished_edits">Tamamlanmamış düzenleme yok.</string>
 </resources>

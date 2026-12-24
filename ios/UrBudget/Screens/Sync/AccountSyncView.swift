@@ -105,7 +105,7 @@ struct AccountSyncView: View {
                     .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
             }
             if let error { FormErrorView(message: error) }
-            if held?.failed == true && sync.unlocked { Button("Finish joining") { finishJoining(asked: true) }.disabled(looksBusy) }
+            if held?.failed == true && readyToJoin { Button("Finish joining") { finishJoining(asked: true) }.disabled(looksBusy) }
             accountSection
             if !signedIn.isEmpty {
                 if household {
@@ -158,7 +158,7 @@ struct AccountSyncView: View {
             if opened == .shared { opened = nil }
             if held == nil { sync.heldInvitation = nil }
         }
-        .task(id: "\(held != nil)|\(sync.unlocked)|\(busy)") { finishJoining() }
+        .task(id: "\(held != nil)|\(readyToJoin)|\(busy)") { finishJoining() }
         // Not over a recovery code: that is saved first.
         .onChange(of: joined && recoveryCode == nil) { if joined && recoveryCode == nil { opened = .shared } }
         .onChange(of: opened) { if opened != .shared { joined = false } }
@@ -746,10 +746,16 @@ struct AccountSyncView: View {
         }
     }
 
+    // Joining can replace the empty library and dismiss this entire screen.
+    // Wait for both the sheet and the durable acknowledgement before doing so.
+    private var readyToJoin: Bool {
+        sync.unlocked && recoveryCode == nil && !SyncKey.recoveryUnsaved(status)
+    }
+
     /// Sync was set up for an invitation already accepted: that finishes joining. It tries once by
     /// itself, and again when asked.
     private func finishJoining(asked: Bool = false) {
-        guard let held, sync.unlocked, !busy, asked || !held.failed else { return }
+        guard let held, readyToJoin, !busy, asked || !held.failed else { return }
         run {
             do {
                 _ = try await store.service("sync_membership", householdRequest(["action": "accept"], account: held.account, code: held.code))

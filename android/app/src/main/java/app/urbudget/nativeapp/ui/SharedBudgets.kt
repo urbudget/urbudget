@@ -506,7 +506,12 @@ internal fun JoinBudgetSheet(account: String, given: String, close: () -> Unit, 
         scope.launch {
             try { done(membership(params)) }
             catch (cancel: CancellationException) { throw cancel }
-            catch (failure: Exception) { error = failure.message ?: context.getString(R.string.common_try_again) }
+            catch (failure: Exception) {
+                // An invitation can be withdrawn after preview. Recheck it
+                // before showing actions again, retaining the input for retry.
+                preview = null
+                error = failure.message ?: context.getString(R.string.common_try_again)
+            }
             finally { busy = false }
         }
     }
@@ -525,7 +530,7 @@ internal fun JoinBudgetSheet(account: String, given: String, close: () -> Unit, 
         val offer = preview
         if (offer == null) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Field(code, { code = it }, stringResource(R.string.household_paste), lines = 5)
+                Field(code, { if (!busy) { code = it; error = null } }, stringResource(R.string.household_paste), lines = 5)
                 Text(stringResource(R.string.household_paste_help), Modifier.padding(horizontal = 4.dp), color = ur.muted, style = MaterialTheme.typography.bodySmall)
             }
             SecondaryButton(stringResource(R.string.cloud_scan_code), { error = null; scanning = true }, Modifier.fillMaxWidth(), enabled = !busy, icon = Icons.Outlined.QrCodeScanner)

@@ -159,8 +159,14 @@ export function Household({ email, unlocked, passAt, budgetId, sharingId, open, 
     if (reply?.preview) setStep({ kind: "answer", preview: reply.preview });
   };
   const answer = async (action: Action, invitation: string) => {
+    const current = version.current;
     const reply = await send(action.request, { invitation });
-    if (!reply) return;
+    if (!reply) {
+      // A failed answer invalidates the preview. A pending setup has its
+      // own retry flow, and a replaced session must not reopen the dialog.
+      if (version.current === current && step?.kind === "answer") setStep({ kind: "join" });
+      return;
+    }
     close();
     setHeld(reply.needsSync ? invitation : "");
     if (action.request.action === "accept" && !reply.needsSync) toast({ message: t("You've joined. The budget opens here once its owner's device has synced."), tone: "success" });
@@ -315,7 +321,7 @@ export function Household({ email, unlocked, passAt, budgetId, sharingId, open, 
           <form className="household-form" onSubmit={(e) => { e.preventDefault(); void review(); }}>
             <label>
               {t("Paste the invitation you were sent")}
-              <textarea rows={5} autoFocus spellCheck={false} autoComplete="off" maxLength={8192} value={code} onChange={(e) => setCode(e.target.value)} disabled={!!busy} />
+              <textarea rows={5} autoFocus spellCheck={false} autoComplete="off" maxLength={8192} value={code} onChange={(e) => { setCode(e.target.value); setError(""); }} disabled={!!busy} />
               <small className="help">{t("The whole message is fine. You'll see who it's from before you join.")}</small>
             </label>
             {failed}

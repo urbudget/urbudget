@@ -559,6 +559,13 @@ final class SyncKeyTests: XCTestCase {
         let none = try overview(#"{"active":false}"#, "null")
         XCTAssertTrue(SyncPlan.needsAttention(none))
         XCTAssertTrue(SyncPlan.offered(none))
+        XCTAssertTrue(SyncPlan.showStatus(none), "older servers still require a subscription")
+        let joining = try overview(#"{"active":false,"available":false,"household":true}"#, "null")
+        XCTAssertTrue(SyncPlan.offered(joining))
+        XCTAssertFalse(SyncPlan.showStatus(joining), "joining a shared budget does not require a plan")
+        let paymentDue = try overview(#"{"active":false,"household":true}"#, #"{"provider":"apple","status":"unpaid"}"#)
+        XCTAssertTrue(SyncPlan.showStatus(paymentDue))
+        XCTAssertTrue(SyncPlan.showStatus(renewing))
         // In a budget someone else shares: it syncs on its owner's plan.
         let guest = try overview(#"{"active":false,"available":true}"#, "null")
         XCTAssertFalse(SyncPlan.needsAttention(guest))

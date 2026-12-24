@@ -2552,7 +2552,6 @@
   "library_keep_backups": "Manter backups automáticos",
   "library_keep_local": "Manter este orçamento apenas neste dispositivo",
   "library_keep_newest": "{arg1} mais recentes",
-  "library_kept_copy": "Cópia mantida. Mantenha pressionado para recuperá-la.",
   "library_load_failed": "Não foi possível carregar os orçamentos.",
   "library_move_trash": "Mover para a Lixeira",
   "library_new_budget": "Novo orçamento",

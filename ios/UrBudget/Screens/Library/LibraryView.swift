@@ -82,9 +82,9 @@ struct LibraryView: View {
                     }
                 }
             }
+            if !drafts.isEmpty { draftsSection }
             budgetsSection(busy: busy)
             if budgets.contains(where: LibraryTrash.holds) { trashSection(busy: busy) }
-            if !drafts.isEmpty { draftsSection }
             if library.value?.canManage == true {
                 freshStartSection(busy: busy)
                 if let recovery { recoverySection(recovery, busy: busy) }
@@ -201,6 +201,17 @@ struct LibraryView: View {
         }
     }
 
+    private func review(_ entry: JSON) {
+        let email = sync.status?.text("email")
+        run {
+            let saved = try await store.service("editor_recovery", ["budgetId": entry["id"]])
+            guard email == sync.status?.text("email") else { return }
+            drafts = saved.array
+            destination = ""
+            if drafts.isEmpty { store.showToast(String(localized: "No unfinished edits.")) }
+        }
+    }
+
     private func resume(_ draft: JSON) {
         let request: JSON = ["budgetId": draft["budgetId"], "id": draft["editorId"],
                              "epoch": draft["epoch"], "revision": draft["review"]["revision"]]
@@ -228,9 +239,7 @@ struct LibraryView: View {
                     ForEach(rows, id: \.idText) { (entry: JSON) in
                         budgetRow(entry)
                         if entry.flag("recoveryCopy") && entry.text("closed").isEmpty {
-                            Button("Recover unfinished edits") {
-                                run { drafts = try await store.service("editor_recovery", ["budgetId": entry["id"]]).array }
-                            }
+                            Button("Review saved work") { review(entry) }
                         }
                     }
                 }
@@ -356,9 +365,7 @@ struct LibraryView: View {
         }
         .contextMenu {
             if !recovery && !remote && !entry.flag("missing") && entry["access"].flag("canWrite", true) {
-                Button("Recover unfinished edits") {
-                    run { drafts = try await store.service("editor_recovery", ["budgetId": entry["id"]]).array }
-                }
+                Button("Recover unfinished edits") { review(entry) }
             }
             if !trashed && !recovery {
                 if readable && !entry.flag("updateRequired") {

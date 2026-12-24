@@ -2552,7 +2552,6 @@
   "library_keep_backups": "Хранить автоматические копии",
   "library_keep_local": "Хранить этот бюджет только на этом устройстве",
   "library_keep_newest": "Последние {arg1}",
-  "library_kept_copy": "Сохранённая копия. Нажмите и удерживайте для восстановления.",
   "library_load_failed": "Не удалось загрузить бюджеты.",
   "library_move_trash": "Переместить в корзину",
   "library_new_budget": "Новый бюджет",

@@ -16,7 +16,7 @@ pub async fn dispatch(cloud: &Cloud, db: &Database, library: &Library, histories
             cloud::v2::close_unreadable(db, library)?;
             let mut view = snapshot(db, library)?;
             cloud::v2::withdrawal::list(cloud, library, &mut view)?;
-            leave_out_others(&mut view);
+            prepare_library_view(&mut view, || cloud.token().is_some());
             return Ok(view);
         }
         "library_open" => {
@@ -47,7 +47,7 @@ pub async fn dispatch(cloud: &Cloud, db: &Database, library: &Library, histories
     };
     if let Some(view) = reply.get_mut("library") {
         cloud::v2::withdrawal::list(cloud, library, view)?;
-        leave_out_others(view);
+        prepare_library_view(view, || cloud.token().is_some());
     }
     if let Some(active) = reply.get_mut("active") { histories.mark(db, active); }
     Ok(reply)
@@ -340,7 +340,7 @@ pub fn open_local(db: &Database, library: &Library, id: &str) -> Result<Value, S
 
 /// Leaves out the budgets someone shared with an account that isn't signed in here. One that only
 /// needs the sync key stays, and says so.
-fn leave_out_others(view: &mut Value) {
+fn prepare_library_view(view: &mut Value, signed_in: impl FnOnce() -> bool) {
     let mut has_work = false;
     if let Some(rows) = view["entries"].as_array_mut() {
         rows.retain(|e| e["closed"] != "signIn");
@@ -368,7 +368,9 @@ fn leave_out_others(view: &mut Value) {
         }
     }
     view["hasSavedWork"] = json!(has_work);
-    if has_work { view["firstRun"] = json!(false); }
+    // Handing off or leaving the last budget can empty the catalog. A signed-in
+    // person still needs the library, including Join, New budget and Sign out.
+    if has_work || (view["firstRun"] == true && signed_in()) { view["firstRun"] = json!(false); }
     if !view["entries"].as_array().is_some_and(|rows| rows.iter().any(|e| e["id"] == view["activeId"])) {
         view["activeId"] = Value::Null;
     }
@@ -502,6 +504,21 @@ pub fn empty_trash(db: &Database, library: &Library) -> Result<Value, String> {
 #[cfg(test)]
 mod responsiveness_tests {
     use super::*;
+
+    #[test]
+    fn an_empty_library_only_welcomes_a_new_signed_out_user() {
+        for (signed_in, first_run, expected) in [(true, true, false), (false, true, true), (false, false, false)] {
+            let mut view = json!({"firstRun": first_run, "entries": [], "activeId": "former"});
+            prepare_library_view(&mut view, || signed_in);
+            assert_eq!(view["firstRun"], expected);
+            assert!(view["activeId"].is_null());
+            assert_eq!(view["hasSavedWork"], false);
+        }
+        let mut view = json!({"firstRun": true, "entries": [{"lifecycle":"recovery"}]});
+        prepare_library_view(&mut view, || false);
+        assert_eq!(view["firstRun"], false);
+        assert_eq!(view["hasSavedWork"], true);
+    }
 
     #[test]
     fn upgrade_preserves_unverified_old_initializations_without_reclassifying_published_budgets() {

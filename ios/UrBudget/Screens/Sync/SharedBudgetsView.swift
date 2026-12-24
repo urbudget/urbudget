@@ -672,6 +672,7 @@ struct JoinBudgetSheet: View {
             TextField("Invitation", text: $code, prompt: Text("Paste the invitation you were sent"), axis: .vertical)
                 .lineLimit(3...6)
                 .plainTextEntry()
+                .onChange(of: code) { error = nil }
             // Side by side, or a line each at the text sizes where the two don't fit one.
             if typeSize.isAccessibilitySize {
                 pasteButton
@@ -744,7 +745,13 @@ struct JoinBudgetSheet: View {
         let params = householdRequest(request(), account: account, code: code)
         Task {
             defer { busy = false }
-            do { done(try await store.service("sync_membership", params)) } catch { self.error = error.localizedDescription }
+            do { done(try await store.service("sync_membership", params)) }
+            catch {
+                // An invitation may have been withdrawn since preview. Keep
+                // the input for retry, but require a fresh preview to answer.
+                preview = nil
+                self.error = error.localizedDescription
+            }
         }
     }
 }

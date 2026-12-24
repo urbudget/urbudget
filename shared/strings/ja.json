@@ -2552,7 +2552,6 @@
   "library_keep_backups": "自動バックアップの保持数",
   "library_keep_local": "この予算をこのデバイスのみに保存",
   "library_keep_newest": "最新 {arg1} 件",
-  "library_kept_copy": "保持されたコピーです。長押しして復元できます。",
   "library_load_failed": "予算を読み込めませんでした。",
   "library_move_trash": "ゴミ箱に移動",
   "library_new_budget": "新しい予算",

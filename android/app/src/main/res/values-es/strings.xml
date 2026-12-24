@@ -1125,7 +1125,6 @@
     <string name="library_open_now">Abrir ahora</string>
     <string name="library_file_missing">Falta el archivo</string>
     <string name="library_on_device">En este dispositivo</string>
-    <string name="library_kept_copy">Copia conservada. Mantén pulsado para recuperarla.</string>
     <string name="library_open_chip">Abierto</string>
     <string name="common_open">Abrir</string>
     <string name="library_new_budget">Nuevo presupuesto</string>
@@ -4395,4 +4394,7 @@
     <string name="library_previous_secret">Frase de sincronización anterior o código de recuperación</string>
     <string name="library_resume_purchase">Guardar compra en la copia privada</string>
     <string name="library_saved_private">Compra guardada en la copia privada.</string>
+    <string name="library_recover_by_tapping">Toca para recuperar el trabajo guardado en una copia independiente.</string>
+    <string name="library_review_saved_work">Revisar trabajo guardado</string>
+    <string name="no_unfinished_edits">No hay ediciones sin terminar.</string>
 </resources>

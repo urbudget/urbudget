@@ -2552,7 +2552,6 @@
   "library_keep_backups": "الاحتفاظ بالنسخ التلقائية",
   "library_keep_local": "الاحتفاظ بهذه الميزانية على هذا الجهاز فقط",
   "library_keep_newest": "أحدث {arg1}",
-  "library_kept_copy": "نسخة محفوظة. اضغط مطولًا لاستعادتها.",
   "library_load_failed": "تعذّر تحميل الميزانيات.",
   "library_move_trash": "نقل إلى المهملات",
   "library_new_budget": "ميزانية جديدة",

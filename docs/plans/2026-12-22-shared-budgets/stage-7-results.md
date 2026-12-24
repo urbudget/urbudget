@@ -4,6 +4,8 @@
 
 **Keep admissions and public sharing closed.** The combined local candidate passes the checks below. The implementation covers the main journeys in 7A–7E. Parts of the interaction design and the physical-device qualification remain open. File conversion stays disabled.
 
+See the [subsequent physical walkthrough](stage-7-physical.md) for device results, fixes and remaining release checks.
+
 ## What changed
 
 | Area | Outcome | Remaining work |

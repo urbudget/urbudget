@@ -1125,7 +1125,6 @@
     <string name="library_open_now">지금 열기</string>
     <string name="library_file_missing">파일 없음</string>
     <string name="library_on_device">이 기기</string>
-    <string name="library_kept_copy">보관된 사본이에요. 길게 눌러 복구할 수 있어요.</string>
     <string name="library_open_chip">열림</string>
     <string name="common_open">열기</string>
     <string name="library_new_budget">새 예산</string>
@@ -4116,4 +4115,7 @@
     <string name="library_previous_secret">이전 동기화 암호 문구 또는 복구 코드</string>
     <string name="library_resume_purchase">비공개 사본에 구매 저장</string>
     <string name="library_saved_private">비공개 사본에 구매를 저장했습니다.</string>
+    <string name="library_recover_by_tapping">탭하여 저장한 작업을 별도 사본으로 복구하세요.</string>
+    <string name="library_review_saved_work">저장한 작업 확인</string>
+    <string name="no_unfinished_edits">완료되지 않은 편집 내용이 없어요.</string>
 </resources>

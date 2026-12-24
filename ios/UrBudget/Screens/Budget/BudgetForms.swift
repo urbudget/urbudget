@@ -263,7 +263,7 @@ struct MoveToGroupForm: View {
 @MainActor
 final class EditorDraftCheckpoint {
     let id = UUID().uuidString
-    private let identity: String?
+    private let identity: String
     private let target: String
     private let baseline: JSON
     private weak var store: BudgetStore?
@@ -273,8 +273,11 @@ final class EditorDraftCheckpoint {
     private var checkpointFailed = false
     private var tail: Task<Void, Never>?
 
-    init(store: BudgetStore, target: String, baseline: JSON) {
-        self.store = store; self.identity = store.identity; self.target = target; self.baseline = baseline
+    init?(store: BudgetStore, target: String, baseline: JSON) {
+        // SwiftUI can mount an outgoing form again as a sync pass closes a budget.
+        // Such a form has no draft of its own and must not bind to the next budget.
+        guard let identity = store.identity, !identity.isEmpty, !store.viewOnly else { return nil }
+        self.store = store; self.identity = identity; self.target = target; self.baseline = baseline
         self.budgetID = store.openAccess?.id
     }
     private func owner() async throws -> String {
@@ -307,9 +310,10 @@ final class EditorDraftCheckpoint {
         let savedEpoch = epoch, before = tail
         tail = Task {
             await before?.value
+            // The save resolves the budget before it writes. If that never happened
+            // there is nothing to discard, even if another budget has since opened.
+            guard let budget = budgetID, !onlyIfActive || !checkpointFailed else { return }
             do {
-                let budget = try await owner()
-                if onlyIfActive && checkpointFailed { return }
                 let params: JSON = ["budgetId": .string(budget), "id": .string(id), "epoch": .string(String(savedEpoch)), "onlyIfActive": .bool(onlyIfActive)]
                 _ = try await Task.detached { try NativeCore.service("editor_discard", params) }.value
             } catch { store?.error = error.localizedDescription }

@@ -2552,7 +2552,6 @@
   "library_keep_backups": "Conserva backup automatici",
   "library_keep_local": "Mantieni questo budget solo su questo dispositivo",
   "library_keep_newest": "Ultimi {arg1}",
-  "library_kept_copy": "Copia conservata. Tieni premuto per recuperarla.",
   "library_load_failed": "Impossibile caricare i budget.",
   "library_move_trash": "Sposta nel Cestino",
   "library_new_budget": "Nuovo budget",

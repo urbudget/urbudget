@@ -98,11 +98,12 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
     if (sharing && account.isNotEmpty()) SharedBudgetsScreen(vm, account, syncStatus?.optJSONObject("sync")?.optBoolean("unlocked") == true, focus = focusedBudget) { sharing = false }
     var recoveredId by remember(account) { mutableStateOf("") }
     var previous by remember { mutableStateOf("") }
-    fun review(id: String) {
+    fun review(id: String, recovered: Boolean = false) {
         vm.service("editor_recovery", JSONObject().put("budgetId", id)) { reply ->
             if (NativeServices.syncStatus.value?.text("email").orEmpty() == account) {
                 drafts = (reply as? JSONArray)?.objects().orEmpty()
-                recoveredId = id
+                recoveredId = if (recovered) id else ""
+                notice = if (!recovered && drafts.isEmpty()) context.getString(R.string.no_unfinished_edits) else null
             }
         }
     }
@@ -114,7 +115,7 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
         }
         vm.service("library_recover", JSONObject().put("id", entry.text("id")).put("previousSecret", secret)) { result ->
             revision++
-            (result as? JSONObject)?.text("recoveredId")?.takeIf { it.isNotEmpty() }?.let { review(it) }
+            (result as? JSONObject)?.text("recoveredId")?.takeIf { it.isNotEmpty() }?.let { review(it, recovered = true) }
         }
     }
     LaunchedEffect(account) { drafts = emptyList(); previous = ""; selected = null; dialog = "" }
@@ -141,7 +142,25 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
         var menu by remember { mutableStateOf(false) }
         Box {
             val role = access?.optString("roleLabel")?.takeIf { readable && it.isNotBlank() }
-            ListRow(listOf(entry.text("name"), entry.text("copyLabel")).filter(String::isNotBlank).joinToString(" · "), subtitle = (role?.let { "$it · " } ?: "") + (if (practice) stringResource(R.string.guide_practice_budget) + " · " else "") + if (updateRequired) stringResource(R.string.library_update_required) else "${entry.text("currency")} · ${stringResource(if (resuming) R.string.sync_state_waiting else if (trashed) R.string.library_trash else if (!readable) R.string.sync_status_paused else if (recovery) R.string.library_kept_copy else if (entry.optBoolean("pending")) R.string.sync_state_waiting else if (remote) R.string.library_available_online else if (current) R.string.library_open_now else if (missing) R.string.library_file_missing else R.string.library_on_device)}",
+            val status = when {
+                updateRequired -> R.string.library_update_required
+                resuming -> R.string.sync_state_waiting
+                trashed -> R.string.library_trash
+                !readable -> R.string.sync_status_paused
+                recovery -> R.string.library_recover_by_tapping
+                entry.optBoolean("pending") -> R.string.sync_state_waiting
+                remote -> R.string.library_available_online
+                current -> R.string.library_open_now
+                missing -> R.string.library_file_missing
+                else -> R.string.library_on_device
+            }
+            val subtitle = listOfNotNull(
+                role,
+                if (practice) stringResource(R.string.guide_practice_budget) else null,
+                entry.text("currency").takeUnless { updateRequired || it.isBlank() },
+                stringResource(status)
+            ).joinToString(" · ")
+            ListRow(listOf(entry.text("name"), entry.text("copyLabel")).filter(String::isNotBlank).joinToString(" · "), subtitle = subtitle,
                 icon = Icons.Outlined.AccountBalanceWallet, iconTint = if (current) ur.accent else ur.text2, iconFill = if (current) ur.accentSoft else ur.zeroSoft,
                 onClick = { if (recovery && readable && !state.busy) recover(entry) else if (current && readable && manageable) dialog = "settings" else if (current && role != null) { focusedBudget = entry.text("id"); sharing = true } else if (readable && !state.busy && !missing && !trashed && !recovery && !updateRequired) vm.service("library_open", JSONObject().put("id", entry.text("id"))) },
                 onLongClick = { menu = true }, chevron = !current,
@@ -151,7 +170,7 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
                     onClick = { menu = false; vm.service("library_open", JSONObject().put("id", entry.text("id"))) })
                 if (role != null && !trashed) UrMenuItem(text = { Text(stringResource(R.string.household_sharing)) }, leadingIcon = { Icon(Icons.Outlined.Group, null) }, onClick = { menu = false; focusedBudget = entry.text("id"); sharing = true })
                 if (!recovery && !missing && !remote && access?.optBoolean("canWrite", true) != false) UrMenuItem(text = { Text(stringResource(R.string.library_unfinished_edits)) }, onClick = {
-                    menu = false; vm.service("editor_recovery", JSONObject().put("budgetId", entry.text("id"))) { drafts = (it as? JSONArray)?.objects().orEmpty() }
+                    menu = false; review(entry.text("id"))
                 })
                 if (readable && manageable && entry.text("lifecycle") == "trashed" && !resuming) UrMenuItem(text = { Text(stringResource(R.string.common_restore)) }, onClick = {
                     menu = false; vm.service("library_restore", JSONObject().put("id", entry.text("id"))) { revision++ }
@@ -222,7 +241,7 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
                         rows.forEach { entry -> key(entry.text("id")) {
                             Box(Modifier.heldBack(page)) { BudgetRow(entry) }
                             if (entry.optBoolean("recoveryCopy") && entry.text("closed").isBlank()) {
-                                TextButton({ review(entry.text("id")) }) { Text(stringResource(R.string.library_unfinished_edits)) }
+                                TextButton({ review(entry.text("id")) }) { Text(stringResource(R.string.library_review_saved_work)) }
                             }
                         } }
                     }

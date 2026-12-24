@@ -1125,7 +1125,6 @@
     <string name="library_open_now">立即打开</string>
     <string name="library_file_missing">找不到文件</string>
     <string name="library_on_device">在此设备上</string>
-    <string name="library_kept_copy">已保留副本。长按即可恢复。</string>
     <string name="library_open_chip">使用中</string>
     <string name="common_open">打开</string>
     <string name="library_new_budget">新建预算</string>
@@ -4116,4 +4115,7 @@
     <string name="library_previous_secret">上一个同步密码短语或恢复码</string>
     <string name="library_resume_purchase">将消费保存到私人副本</string>
     <string name="library_saved_private">消费已保存到私人副本。</string>
+    <string name="library_recover_by_tapping">轻点以将已保存的工作恢复为单独的副本。</string>
+    <string name="library_review_saved_work">核对已保存的工作</string>
+    <string name="no_unfinished_edits">没有未完成的编辑。</string>
 </resources>

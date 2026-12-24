@@ -2552,7 +2552,6 @@
   "library_keep_backups": "자동 백업 보관",
   "library_keep_local": "이 기기에만 예산 보관",
   "library_keep_newest": "최신 {arg1}개",
-  "library_kept_copy": "보관된 사본이에요. 길게 눌러 복구할 수 있어요.",
   "library_load_failed": "예산을 불러오지 못했어요.",
   "library_move_trash": "휴지통으로 이동",
   "library_new_budget": "새 예산",

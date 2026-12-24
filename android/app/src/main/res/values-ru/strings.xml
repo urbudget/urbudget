@@ -1125,7 +1125,6 @@
     <string name="library_open_now">Открыть сейчас</string>
     <string name="library_file_missing">Файл отсутствует</string>
     <string name="library_on_device">На этом устройстве</string>
-    <string name="library_kept_copy">Сохранённая копия. Нажмите и удерживайте для восстановления.</string>
     <string name="library_open_chip">Открыт</string>
     <string name="common_open">Открыть</string>
     <string name="library_new_budget">Новый бюджет</string>
@@ -4816,4 +4815,7 @@
     <string name="library_previous_secret">Прежняя парольная фраза синхронизации или код восстановления</string>
     <string name="library_resume_purchase">Сохранить покупку в личной копии</string>
     <string name="library_saved_private">Покупка сохранена в личной копии.</string>
+    <string name="library_recover_by_tapping">Нажмите, чтобы восстановить сохранённую работу в отдельной копии.</string>
+    <string name="library_review_saved_work">Проверить сохранённую работу</string>
+    <string name="no_unfinished_edits">Нет незавершённых правок.</string>
 </resources>

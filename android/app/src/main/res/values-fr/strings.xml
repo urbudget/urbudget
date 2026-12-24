@@ -1125,7 +1125,6 @@
     <string name="library_open_now">Ouvrir maintenant</string>
     <string name="library_file_missing">Fichier manquant</string>
     <string name="library_on_device">Sur cet appareil</string>
-    <string name="library_kept_copy">Copie conservée. Maintenez appuyé pour la récupérer.</string>
     <string name="library_open_chip">Ouvert</string>
     <string name="common_open">Ouvrir</string>
     <string name="library_new_budget">Nouveau budget</string>
@@ -4396,4 +4395,7 @@
     <string name="library_previous_secret">Ancienne phrase secrète de synchronisation ou code de récupération</string>
     <string name="library_resume_purchase">Enregistrer l’achat dans la copie privée</string>
     <string name="library_saved_private">Achat enregistré dans la copie privée.</string>
+    <string name="library_recover_by_tapping">Touchez pour récupérer le travail enregistré dans une copie distincte.</string>
+    <string name="library_review_saved_work">Vérifier le travail enregistré</string>
+    <string name="no_unfinished_edits">Aucune modification non terminée.</string>
 </resources>

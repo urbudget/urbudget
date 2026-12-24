@@ -1560,7 +1560,6 @@
     <string name="library_open_now">مفتوحة الآن</string>
     <string name="library_file_missing">الملف مفقود</string>
     <string name="library_on_device">على هذا الجهاز</string>
-    <string name="library_kept_copy">نسخة محفوظة. اضغط مطولًا لاستعادتها.</string>
     <string name="library_open_chip">مفتوحة</string>
     <string name="common_open">فتح</string>
     <string name="library_new_budget">ميزانية جديدة</string>
@@ -5420,4 +5419,7 @@
     <string name="library_previous_secret">عبارة مرور المزامنة السابقة أو رمز الاسترداد</string>
     <string name="library_resume_purchase">حفظ عملية الشراء في النسخة الخاصة</string>
     <string name="library_saved_private">تم حفظ عملية الشراء في النسخة الخاصة.</string>
+    <string name="library_recover_by_tapping">اضغط لاسترداد العمل المحفوظ في نسخة منفصلة.</string>
+    <string name="library_review_saved_work">مراجعة العمل المحفوظ</string>
+    <string name="no_unfinished_edits">لا توجد تعديلات غير مكتملة.</string>
 </resources>
