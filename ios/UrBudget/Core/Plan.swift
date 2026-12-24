@@ -18,10 +18,15 @@ enum PlanEdit: Hashable, Sendable {
     case snooze(category: String, from: String, through: String, on: Bool)
     /// How the Forecast counts the target: "automatic", "everyday" or "setAside".
     case treatment(category: String, String)
+    /// Expects `amount` of income in `month`, `only` then or from it on; nil takes that month's
+    /// change away. Income is saved at once, so it's tried in the plan but never kept in a draft.
+    case income(month: String, amount: Int64?, only: Bool)
 
-    var category: String {
+    /// The category it changes; nil for income.
+    var category: String? {
         switch self {
         case .target(let id, _, _, _), .raise(let id, _, _, _, _), .remove(let id, _), .snooze(let id, _, _, _), .treatment(let id, _): id
+        case .income: nil
         }
     }
 
@@ -29,7 +34,7 @@ enum PlanEdit: Hashable, Sendable {
     var from: String? {
         switch self {
         case .target(_, let from, _, _), .raise(_, let from, _, _, _): from
-        case .remove, .snooze, .treatment: nil
+        case .remove, .snooze, .treatment, .income: nil
         }
     }
 
@@ -47,13 +52,26 @@ enum PlanEdit: Hashable, Sendable {
             return ["type": "snooze", "categoryId": .string(id), "from": .string(from), "through": .string(through), "on": .bool(on)]
         case .treatment(let id, let treatment):
             return ["type": "treatment", "categoryId": .string(id), "treatment": .string(treatment)]
+        case .income(let month, let amount, let only):
+            return ["type": "income", "month": .string(month), "amount": amount.map(JSON.int) ?? .null, "only": .bool(only)]
         }
     }
 
-    /// The edit that expects `amount` of income in `month`, `only` then or from it on; nil takes
-    /// that month's change away. Income is saved at once, so it's never among a page's edits.
-    static func income(month: String, amount: Int64?, only: Bool) -> JSON {
-        ["type": "income", "month": .string(month), "amount": amount.map(JSON.int) ?? .null, "only": .bool(only)]
+    /// What it does, once saved: "Rent · From Jul 2027 on · $3,300.00". `name` is a category's.
+    func words(_ currency: String, name: (String) -> String) -> String {
+        func when(_ from: String, _ through: String?) -> String {
+            guard let through else { return String(localized: "From \(Dates.shortMonthLabel(from)) on") }
+            return through == from ? Plan.only(Dates.shortMonthLabel(from)) : Plan.span(from, through)
+        }
+        let parts: [String] = switch self {
+        case .target(let id, let from, let through, let amount): [name(id), when(from, through), money(amount, currency)]
+        case .raise(let id, let from, let through, let extra, _): [name(id), when(from, through), Money.plus(extra, currency: currency)]
+        case .remove(let id, let from): [name(id), Dates.shortMonthLabel(from), String(localized: "Removed")]
+        case .snooze(let id, let from, let through, let on): [name(id), when(from, through), on ? String(localized: "Snoozed") : String(localized: "Not snoozed any more")]
+        case .treatment(let id, let treatment): [name(id), treatment == "automatic" ? String(localized: "Automatic") : forecastTreatmentName(treatment)]
+        case .income: [String(localized: "Expected income saved")]
+        }
+        return parts.joined(separator: " · ")
     }
 }
 
@@ -240,6 +258,96 @@ struct PlanSnooze: Equatable, Sendable {
     var when: String { through == from ? Plan.only(Dates.monthLabel(from)) : Plan.span(from, through) }
 }
 
+/// What the months ahead come to, as a phone says it on one screen (plan/outlook.rs): how they
+/// stand, what each leaves, and only what's different from month to month.
+struct PlanOutlook: Equatable, Sendable {
+    enum Verdict: String, Sendable { case nothing, short, runsOut, over, noIncome, covered }
+
+    /// One thing that's different in a month.
+    struct Note: Hashable, Sendable {
+        enum Kind: String, Sendable { case short, snoozed, onward, due, once, done }
+        var kind: Kind
+        /// Nil for the income.
+        var category: String?
+        var amount: Int64
+        var was: Int64?
+        /// The last of the months it runs over, where that's more than this one.
+        var through: String?
+        /// It started in an earlier month, which has told it.
+        var told: Bool
+        var date: String?
+        var payee: String
+
+        init?(_ json: JSON) {
+            guard let kind = Kind(rawValue: json.text("kind")) else { return nil }
+            self.kind = kind
+            category = json["categoryId"].isNull ? nil : json.text("categoryId")
+            amount = json.long("amount")
+            was = json["was"].isNull ? nil : json.long("was")
+            through = json["through"].isNull ? nil : json.text("through")
+            told = json.flag("told")
+            date = json["date"].isNull ? nil : json.text("date")
+            payee = json.text("payee")
+        }
+    }
+
+    struct Month: Equatable, Sendable {
+        var month: String
+        var verdict: Verdict
+        /// What its categories are given.
+        var planned: Int64
+        var income: Int64?
+        /// The income less what's planned.
+        var left: Int64?
+        var notes: [Note]
+    }
+
+    /// A category that runs short, and the bill that takes it there.
+    struct Short: Hashable, Sendable {
+        var category: String
+        var month: String
+        var amount: Int64
+        /// This much more a month from `from` through `month` covers it; 0 where nothing even does.
+        var from: String
+        var perMonth: Int64
+        var bill: Bill?
+    }
+
+    struct Bill: Hashable, Sendable {
+        var date: String
+        var amount: Int64
+    }
+
+    /// A month like most of the others.
+    struct Usual: Equatable, Sendable {
+        var planned: Int64
+        var income: Int64?
+        var left: Int64?
+    }
+
+    var verdict: Verdict
+    /// The month the money runs out, or the first category runs short.
+    var month: String?
+    var shorts: [Short]
+    var usual: Usual
+    var months: [Month]
+
+    init(_ json: JSON) {
+        func amount(_ json: JSON, _ key: String) -> Int64? { json[key].isNull ? nil : json.long(key) }
+        verdict = Verdict(rawValue: json.text("verdict")) ?? .nothing
+        month = json["month"].isNull ? nil : json.text("month")
+        shorts = json.rows("shorts").map {
+            Short(category: $0.text("categoryId"), month: $0.text("month"), amount: $0.long("amount"), from: $0.text("from"), perMonth: $0.long("perMonth"),
+                  bill: $0["bill"].isObject ? Bill(date: $0["bill"].text("date"), amount: $0["bill"].long("amount")) : nil)
+        }
+        usual = Usual(planned: json["usual"].long("planned"), income: amount(json["usual"], "income"), left: amount(json["usual"], "left"))
+        months = json.rows("months").map {
+            Month(month: $0.text("month"), verdict: Verdict(rawValue: $0.text("verdict")) ?? .nothing, planned: $0.long("planned"),
+                  income: amount($0, "income"), left: amount($0, "left"), notes: $0.rows("notes").compactMap(Note.init))
+        }
+    }
+}
+
 /// The plan `budget_plan` answers, with the steps that save the edits it was asked with.
 struct Plan: Sendable {
     /// This answer, apart from any other: what's worked out from it is worked out again for another.
@@ -254,8 +362,10 @@ struct Plan: Sendable {
     var changes: [String: [PlanChange]]
     var snoozes: [String: [PlanSnooze]]
     var incomeChanges: [PlanChange]
+    var outlook: PlanOutlook
 
     init(_ json: JSON) {
+        outlook = PlanOutlook(json["outlook"])
         current = json.text("currentMonth")
         months = json.rows("months").map { m in
             func amount(_ key: String) -> Int64? { m[key].isNull ? nil : m.long(key) }
@@ -440,7 +550,7 @@ struct PlanDraft: Equatable, Sendable {
     /// The categories they change, in the order they were first changed.
     var categories: [String] {
         var seen = Set<String>()
-        return edits.map(\.category).filter { seen.insert($0).inserted }
+        return edits.compactMap(\.category).filter { seen.insert($0).inserted }
     }
 
     mutating func add(_ step: [PlanEdit]) { if !step.isEmpty { steps.append(step) } }

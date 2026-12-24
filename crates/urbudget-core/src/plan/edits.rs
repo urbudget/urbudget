@@ -83,6 +83,8 @@ pub struct EditedPlan {
     pub changes: BTreeMap<String, Vec<Entry>>,
     pub snoozes: BTreeMap<String, Vec<Snoozed>>,
     pub income_changes: Vec<Entry>,
+    /// The later months in one look (`outlook.rs`).
+    pub outlook: super::outlook::Outlook,
 }
 
 /// `saved`'s plan with `edits` made in turn, and what the planner shows of them.
@@ -99,7 +101,9 @@ pub fn edited(saved: &Budget, edits: &[Edit], today: &str, from: &str, to: &str,
         let months = snoozed(c, was, &current)?;
         if !months.is_empty() { snoozes.insert(c.id.clone(), months); }
     }
-    Ok(EditedPlan { plan, steps, changes, snoozes, income_changes: income_entries(&budget) })
+    let income_changes = income_entries(&budget);
+    let outlook = super::outlook::outlook(&budget, &plan, &changes, &snoozes, &income_changes);
+    Ok(EditedPlan { plan, steps, changes, snoozes, income_changes, outlook })
 }
 
 /// The workflow actions that make `edits` on `saved`, in turn, and the budget they leave.

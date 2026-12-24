@@ -41,6 +41,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// The changes a planner tries on the plan, and the steps that save them.
 pub mod edits;
+/// What the months ahead come to: the phones' one-screen summary.
+pub mod outlook;
 
 /// The longest period a plan covers: three years.
 pub const MAX_MONTHS: usize = 36;

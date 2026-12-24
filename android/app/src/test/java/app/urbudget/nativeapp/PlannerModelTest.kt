@@ -282,7 +282,7 @@ class PlannerModelTest {
 
     @Test fun aMonthDayByDayAddsUp() {
         val forecast = parseForecast(JSONObject().put("opening", 100000).put("line", JSONArray((0..41).map { i -> if (i >= 10) 90000 - i * 100 else 100000 - i * 100 }))
-            .put("ahead", JSONObject().put("change", JSONArray((0..41).map { -it * 100 })).put("planned", JSONArray()))
+            .put("ahead", JSONObject().put("change", JSONArray((0..41).map { -it * 100 })).put("planned", JSONArray()).put("incomeSource", "expected"))
             .put("events", JSONArray().put(JSONObject().put("date", "2027-01-01").put("amount", -10000).put("payee", "Rent").put("accountId", "a")))
             .put("comingUp", JSONArray().put(JSONObject().put("date", "2027-01-01").put("amount", -10000).put("event", 0).put("balance", 89000)))
             .put("pastDays", JSONArray().put(JSONObject().put("date", "2026-12-03").put("moneyIn", 5000).put("moneyOut", 2000))))
@@ -296,12 +296,42 @@ class PlannerModelTest {
         val of = january.figures.associate { it.label to it.amount }
         // What it starts with, less what's known, and what the plan spreads over the days, is what it ends with.
         assertEquals(of.getValue(R.string.balance_at_the_end),
-            of.getValue(R.string.balance_at_the_start) + of.getValue(R.string.report_known_money_in) - of.getValue(R.string.report_known_money_out) + of.getValue(R.string.expected_income_less_everyday_spending))
+            of.getValue(R.string.balance_at_the_start) + of.getValue(R.string.report_known_money_in) - of.getValue(R.string.report_known_money_out) + of.getValue(R.string.reports_everyday))
         assertEquals("2027-01-31", january.days.last().date)
         // The lowest day is the last: nothing lower to point at before it.
         assertNull(january.lowest)
         val asked = PlanDays.params("2026-12", "2026-12-22")
         assertEquals(listOf("2026-12-22", "2026-12-31", "2026-12-01"), listOf("today", "through", "from").map { asked.getString(it) })
         assertFalse(PlanDays.params("2027-01", "2026-12-22").has("from"))
+    }
+
+    @Test fun aMonthNothingComesInToHasNoBalanceToFall() {
+        fun days(month: String, ahead: JSONObject = JSONObject(), pay: Boolean = false) = PlanDays.of(month, "2026-12-22", parseForecast(JSONObject().put("opening", 100000).put("line", JSONArray((0..41).map { 100000 - it * 5000 }))
+            .put("ahead", ahead.put("change", JSONArray((0..41).map { -it * 5000 })).put("planned", JSONArray()))
+            .put("events", JSONArray().put(JSONObject().put("date", "2027-01-05").put("amount", -10000).put("payee", "Rent").put("accountId", "a")).put(JSONObject().put("date", "2026-12-28").put("amount", 300000).put("payee", "Work").put("accountId", "a")))
+            .put("comingUp", JSONArray().put(JSONObject().put("date", "2027-01-05").put("amount", -10000).put("event", 0).put("balance", 0)).apply { if (pay) put(JSONObject().put("date", "2026-12-28").put("amount", 300000).put("event", 1).put("balance", 0)) }))) { null }
+        val january = days("2027-01")
+        assertTrue(january.noIncome)
+        assertTrue(january.days.all { it.balance == null })
+        assertEquals(0, january.below)
+        assertNull(january.lowest)
+        // What goes out is still there, and nothing says what's left of it.
+        assertEquals("Rent", january.days[4].items.single().name)
+        assertEquals(listOf(R.string.report_known_money_in, R.string.report_known_money_out, R.string.reports_everyday), january.figures.map { it.label })
+        // This month starts from what's in the accounts.
+        val december = days("2026-12")
+        assertTrue(december.noIncome)
+        assertEquals(100000L, december.days[21].balance)
+        assertEquals(55000L, december.days[30].balance)
+        // A figure typed (0 too), what came in lately or something scheduled is income to count on.
+        listOf(days("2027-01", JSONObject().put("incomeSource", "expected")), days("2027-01", JSONObject().put("incomeSource", "history").put("incomeMonthly", 300000)),
+            days("2027-01", JSONObject().put("income", 300000)), days("2027-01", pay = true)).forEach {
+            assertFalse(it.noIncome)
+            assertEquals(50000L, it.days[0].balance)
+        }
+        // None came in over the last months either.
+        assertTrue(days("2027-01", JSONObject().put("incomeSource", "history")).noIncome)
+        // Income with no payday is in what's spread over the days, and said to be.
+        assertTrue(days("2027-01", JSONObject().put("income", 300000)).figures.any { it.label == R.string.expected_income_less_everyday_spending })
     }
 }

@@ -225,11 +225,8 @@ struct BudgetCalendarView: View {
                                                 keeping: keeping, hidden: AmountPrivacy.shared.hidden)) {
                     CalendarModel(plan: plan, original: planner.original, budget: budget, show: planner.show, only: planner.only, keeping: keeping)
                 }
-                // A phone's room goes to the squares while one is being changed under them.
-                if planner.beside || planner.panel == nil {
-                    PlannerChips(planner: planner, counts: model.counts, usual: !plan.usual.isEmpty).transition(.opacity)
-                    Hairline()
-                }
+                PlannerChips(planner: planner, counts: model.counts, usual: !plan.usual.isEmpty)
+                Hairline()
                 grid(model, plan)
             } else if let problem = planner.problem {
                 PlannerFailure(problem: problem) { planner.attempts += 1 }

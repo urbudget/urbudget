@@ -175,7 +175,7 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
     var moving by remember { mutableStateOf<MoveRequest?>(null) }
     var assigning by remember { mutableStateOf(false) }
     var planning by remember { mutableStateOf(false) }
-    // The Budget calendar or a category's plan, over this page (Requests 72 and 73): what's open there and
+    // The months ahead or a category's plan, over this page (Requests 72 and 73): what's open there and
     // the changes not applied yet are kept through a rotation, a fold and the app being closed behind another.
     var planner by rememberSaveable(stateSaver = PlannerState.Saver) { mutableStateOf<PlannerState?>(null) }
     var adding by remember { mutableStateOf<String?>(null) }
@@ -1012,7 +1012,7 @@ private fun ViewsMenu(open: Boolean, close: () -> Unit, filter: String, setFilte
         UrMenuItem(text = { Text(stringResource(R.string.category_new)) }, leadingIcon = { Icon(Icons.Outlined.Add, null) }, onClick = { addCategory(); close() })
         UrMenuItem(text = { Text(stringResource(R.string.group_new)) }, leadingIcon = { Icon(Icons.Outlined.CreateNewFolder, null) }, onClick = { addGroup(); close() })
         UrMenuItem(text = { Text(stringResource(R.string.arrange_title)) }, leadingIcon = { Icon(Icons.Outlined.SwapVert, null) }, onClick = { arrange(); close() })
-        UrMenuItem(text = { Text(stringResource(R.string.budget_calendar)) }, leadingIcon = { Icon(Icons.Outlined.CalendarMonth, null) }, onClick = { calendar(); close() })
+        UrMenuItem(text = { Text(stringResource(R.string.plan_ahead)) }, leadingIcon = { Icon(Icons.Outlined.CalendarMonth, null) }, onClick = { calendar(); close() })
         UrMenuItem(text = { Text(stringResource(R.string.month_note_income)) }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Notes, null) }, onClick = { planMonth(); close() })
         // The weekly routine, a step away from the page it's mostly about.
         if (checkin != null) {

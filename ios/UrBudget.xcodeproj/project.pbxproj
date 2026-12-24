@@ -188,6 +188,9 @@
 		EAF1D57D4B0A810BFA1D5C97 /* DebugSyncQA.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2CC0739B25418A2337965E5D /* DebugSyncQA.swift */; };
 		EAF79FB82FE55F4B41CD7CA9 /* PlanPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D4A62319749BC474109120E /* PlanPanel.swift */; };
 		EB4F20AA41DA80C11A842046 /* CodeScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF41621D1ADB585589992D5C /* CodeScanner.swift */; };
+		8D99325BC0B3B1E08CA5F34D /* PlanAheadEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4624D5690C4D11BE09C3A9F /* PlanAheadEditor.swift */; };
+		EADA3682FC2BD4DEB55ECE56 /* PlanAheadParts.swift in Sources */ = {isa = PBXBuildFile; fileRef = EDE245BB1C033481D962A3A8 /* PlanAheadParts.swift */; };
+		459BB03565200E72EB18D185 /* PlanAheadView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 511AD3EE88C70175143836D2 /* PlanAheadView.swift */; };
 		ED081EB2357DDBCFE078BCB1 /* PlanDaysView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1D689B365E2D218956CE054 /* PlanDaysView.swift */; };
 		ED92809ECFDA86FD27605827 /* TransactionsList.swift in Sources */ = {isa = PBXBuildFile; fileRef = A07201A4CC0AFC5E489E91F3 /* TransactionsList.swift */; };
 		EECF11EBBE31DEE960E80CEF /* AssistantSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30ED1026F9F6F68ECC987F33 /* AssistantSettingsView.swift */; };
@@ -385,6 +388,9 @@
 		AE41779963DD98FDE2415FBF /* SyncCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncCoordinator.swift; sourceTree = "<group>"; };
 		AEB6C117E53A81408854B2BD /* SubcategoryPath.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubcategoryPath.swift; sourceTree = "<group>"; };
 		B13D5E63FF0C57FD76896A3D /* UnassignedSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnassignedSheet.swift; sourceTree = "<group>"; };
+		E4624D5690C4D11BE09C3A9F /* PlanAheadEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanAheadEditor.swift; sourceTree = "<group>"; };
+		EDE245BB1C033481D962A3A8 /* PlanAheadParts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanAheadParts.swift; sourceTree = "<group>"; };
+		511AD3EE88C70175143836D2 /* PlanAheadView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanAheadView.swift; sourceTree = "<group>"; };
 		B1D689B365E2D218956CE054 /* PlanDaysView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanDaysView.swift; sourceTree = "<group>"; };
 		B22E07F4CDAFCFEC688AD3EC /* PlannerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlannerTests.swift; sourceTree = "<group>"; };
 		B3D634BF8C5D070CAC2AB37D /* BudgetPatch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BudgetPatch.swift; sourceTree = "<group>"; };
@@ -645,6 +651,9 @@
 				47E7FA8D114A0853A521C2E4 /* GuideOnBudget.swift */,
 				0AA6442B237FC6D4C5503219 /* GuidePractice.swift */,
 				EE84C1E0A913660AE476CE4B /* MoveMoneySheet.swift */,
+				E4624D5690C4D11BE09C3A9F /* PlanAheadEditor.swift */,
+				EDE245BB1C033481D962A3A8 /* PlanAheadParts.swift */,
+				511AD3EE88C70175143836D2 /* PlanAheadView.swift */,
 				B1D689B365E2D218956CE054 /* PlanDaysView.swift */,
 				6B96D5CBE0614941FDE51CC3 /* Planner.swift */,
 				D8C09312EE71F60249105973 /* PlannerView.swift */,
@@ -1187,6 +1196,9 @@
 				8E445B5D186D808968EA4C7F /* PayeesView.swift in Sources */,
 				E7063078B94564F7C0761A53 /* Pickers.swift in Sources */,
 				4DE4B4D8C612CB28F5C0F63C /* Plan.swift in Sources */,
+				8D99325BC0B3B1E08CA5F34D /* PlanAheadEditor.swift in Sources */,
+				EADA3682FC2BD4DEB55ECE56 /* PlanAheadParts.swift in Sources */,
+				459BB03565200E72EB18D185 /* PlanAheadView.swift in Sources */,
 				ED081EB2357DDBCFE078BCB1 /* PlanDaysView.swift in Sources */,
 				EAF79FB82FE55F4B41CD7CA9 /* PlanPanel.swift in Sources */,
 				FD76B5A6714738CAF97D2711 /* Planner.swift in Sources */,

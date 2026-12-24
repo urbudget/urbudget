@@ -8,6 +8,8 @@ import UIKit
 /// and its neighbours in Platform.swift), not iOS's black. Type follows iOS.
 extension Color {
     static let urAccent = Color(light: 0x0068DA, dark: 0x5B93FF)
+    /// Behind the amount keypad's keys.
+    static let keypadBackground = Color(light: 0xD1D3D9, dark: 0x1D2133)
     static let urPositive = Color(light: 0x197A35, dark: 0x56C67F)
     static let urNegative = Color(light: 0xCC2229, dark: 0xFF8077)
     static let urWarning = Color(light: 0xAD4F00, dark: 0xE2B44A)

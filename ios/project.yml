@@ -34,6 +34,8 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         ITSAppUsesNonExemptEncryption: false
         LSRequiresIPhoneOS: true
+        # The app's own animations run as fast as its scrolling does on a 120 Hz iPhone, not at 60.
+        CADisableMinimumFrameDurationOnPhone: true
         # Sync in the background, and the widgets' refresh just after midnight (Widgets/WidgetSync.swift).
         BGTaskSchedulerPermittedIdentifiers: [app.urbudget.account-sync, app.urbudget.widgets]
         # The App Group the widgets read the budget's figures from (APP_GROUP, below).

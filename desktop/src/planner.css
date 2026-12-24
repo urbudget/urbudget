@@ -869,6 +869,27 @@ td.negative .cell-edit {
   display: inline-flex;
   gap: 4px;
 }
+/* The income a month's days have none of, asked for where the balance would be. */
+.month-days-ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+.month-days-ask h4 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+}
+.month-days-ask p {
+  margin: 3px 0 0;
+  color: var(--text-2);
+}
 .days-grid {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));

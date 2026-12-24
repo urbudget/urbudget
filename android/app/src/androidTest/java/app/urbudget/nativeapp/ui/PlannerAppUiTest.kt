@@ -1,6 +1,8 @@
 package app.urbudget.nativeapp.ui
 
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
@@ -32,9 +34,9 @@ import org.junit.runner.RunWith
 import java.time.YearMonth
 
 /**
- * Requests 72 and 73 in the real app, tapped as a person taps it: a later month's target changed on the
- * Budget calendar is a change not applied yet, kept when the activity is made again (a rotation, the
- * app closed behind another), and saved by Apply as one edit that one Undo takes back.
+ * Requests 72 and 73 in the real app, tapped as a person taps it: a later month opened from its bar, a
+ * target in it stepped up, kept as it's typed when the activity is made again (a rotation, the app
+ * closed behind another), and saved by its own button as one edit that one Undo takes back.
  */
 @RunWith(AndroidJUnit4::class)
 class PlannerAppUiTest {
@@ -95,42 +97,69 @@ class PlannerAppUiTest {
     private fun press(matcher: SemanticsMatcher) {
         val button = matcher and hasClickAction() and isEnabled()
         waitFor(button)
-        val node = compose.onAllNodes(button).onLast()
-        runCatching { node.performScrollTo() }
+        // The one on screen, if one is: the month after the open one is made ready beside it, out of sight.
+        val all = compose.onAllNodes(button)
+        val seen = all.fetchSemanticsNodes().indices.lastOrNull { runCatching { all[it].assertIsDisplayed() }.isSuccess }
+        val node = if (seen != null) all[seen] else all.onLast()
+        if (seen == null) runCatching { node.performScrollTo() }
         node.performClick()
         compose.waitForIdle()
     }
 
     private fun changes(): JSONArray? = vm.state.value.budget!!.rows("categories").first { it.text("id") == "rent" }.optJSONArray("targetChanges")?.takeIf { it.length() > 0 }
 
-    @Test fun aLaterMonthsTargetIsTriedKeptAndAppliedAsOneEdit() {
+    /** The planner, on next month, picked on the bars. */
+    private fun openNextMonth() {
         assumeTrue("The app's language isn't English", session.context.resources.configuration.locales[0].language == "en")
         scenario = ActivityScenario.launch(MainActivity::class.java)
         attach()
         press(hasContentDescription(words(R.string.budget_views)))
-        press(hasText(words(R.string.budget_calendar)))
-        // Next month's Rent, opened on its own editor and stepped up once: 1,500.00 to 1,600.00.
-        press(hasContentDescription("Rent, ${monthLabel(next.toString())}", substring = true))
-        press(hasContentDescription(words(R.string.chart_more)) and !hasText(words(R.string.chart_more)))
-        compose.waitUntil(20_000) { compose.onAllNodes(hasText(words(R.string.keep_this_change))).fetchSemanticsNodes().isNotEmpty() }
-        press(hasText(words(R.string.keep_this_change)))
-        waitFor(hasTestTag("planner-drafts"))
-        assertEquals("Nothing is saved before Apply", null, changes())
+        press(hasText(words(R.string.plan_ahead)))
+        waitFor(hasTestTag("planner"))
+        assumeTrue("A window as wide as this has the grid", compose.onAllNodes(hasTestTag("planner-grid")).fetchSemanticsNodes().isEmpty())
+        press(hasContentDescription(monthLabel(next.toString()), substring = true) and hasAnyAncestor(hasTestTag("plan-bars")))
+    }
 
-        // Made again, the page and the change are still there.
+    @Test fun aLaterMonthsTargetIsTriedThenSavedByItsOwnButton() {
+        openNextMonth()
+        // Its Rent, stepped up once: 1,500.00 to 1,600.00.
+        press(hasText("Rent", substring = true) and hasAnyAncestor(hasTestTag("plan-month")))
+        waitFor(hasTestTag("planner-panel"))
+        press(hasContentDescription(words(R.string.chart_more)) and !hasText(words(R.string.chart_more)))
+        val save = hasText(words(R.string.common_save)) and hasClickAction() and isEnabled()
+        waitFor(save)
+        assertEquals("Nothing is saved before Save", null, changes())
+
+        // Made again, the month and what's typed are still there.
         scenario!!.recreate()
         attach()
-        waitFor(hasTestTag("planner-drafts"))
-
-        Thread.sleep(700) // The bar takes no tap just as it comes up: it may be the second of a double tap on Done.
-        press(hasText(words(R.string.common_apply)))
+        waitFor(save)
+        press(hasText(words(R.string.common_save)))
         compose.waitUntil(20_000) { vm.settle(); changes() != null }
         val saved = changes()!!
         assertEquals("Only that month: the target goes back after it", listOf(next.toString() to 160000L, next.plusMonths(1).toString() to 150000L),
             List(saved.length()) { saved.getJSONObject(it).getString("from") to saved.getJSONObject(it).getLong("target") })
-        compose.waitUntil(20_000) { compose.onAllNodes(hasTestTag("planner-drafts")).fetchSemanticsNodes().isEmpty() }
+        compose.waitUntil(20_000) { compose.onAllNodes(hasTestTag("planner-panel")).fetchSemanticsNodes().isEmpty() }
+        assertEquals("A phone's change never waits for Apply", 0, compose.onAllNodes(hasTestTag("planner-drafts")).fetchSemanticsNodes().size)
         vm.undo()
         vm.settle()
         compose.waitUntil(20_000) { changes() == null }
+    }
+
+    @Test fun daysWithNothingComingInAskForIncomeThenShowTheBalance() {
+        openNextMonth()
+        press(hasText(words(R.string.day_by_day)))
+        waitFor(hasTestTag("planner-days-income"))
+        val balance = hasText(words(R.string.balance_at_the_end))
+        assertEquals("No balance that could only fall", 0, compose.onAllNodes(balance).fetchSemanticsNodes().size)
+        press(hasText(words(R.string.add_income)) and hasAnyAncestor(hasTestTag("planner-days-income")))
+        waitFor(hasTestTag("planner-panel"))
+        // 4,000.00, on the keypad it opens with.
+        "400000".forEach { press(hasText(it.toString())) }
+        press(hasText(words(R.string.common_done)))
+        press(hasText(words(R.string.common_save)))
+        compose.waitUntil(20_000) { vm.settle(); vm.state.value.budget!!.optLong("expectedIncome") == 400000L }
+        waitFor(balance)
+        compose.waitUntil(20_000) { compose.onAllNodes(hasTestTag("planner-days-income")).fetchSemanticsNodes().isEmpty() }
     }
 }

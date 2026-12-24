@@ -4,7 +4,7 @@ import { configureFormat, monthName, shiftMonth } from "./format";
 import { setAmountsHidden } from "./privacy";
 import { today, type Budget, type Category } from "./types";
 import { engineRow } from "./summary.fixture";
-import { engineForecast } from "./reports/forecast.fixture";
+import { assumed, engineForecast } from "./reports/forecast.fixture";
 import { lastDay } from "./reports/shared";
 import type { Plan, PlanMonth } from "./Planner";
 
@@ -687,6 +687,65 @@ it("shows the day view's money in and out so far from the month's first day, tod
     { today: day, through: lastDay(NOW), accountIds: [], from: `${NOW}-01` }, expect.anything(), expect.anything());
 });
 
+/** A forecast that falls by $50 a day through next month, with rent on its 5th, and what `over` assumes. */
+const falling = (over: Parameters<typeof assumed>[0] = {}, pay = false) => {
+  const line = Array.from({ length: 70 }, (_, i) => 100000 - i * 5000);
+  const rent = { date: `${at(1)}-05`, amount: -10000, payee: "Landlord", accountId: "a" };
+  const wage = { date: `${at(1)}-01`, amount: 300000, payee: "Work", accountId: "a" };
+  return engineForecast({
+    opening: 100000, line, events: [rent, wage] as unknown as ReturnType<typeof engineForecast>["events"],
+    comingUp: [...(pay ? [{ date: wage.date, amount: wage.amount, event: 1, balance: 0 }] : []), { date: rent.date, amount: rent.amount, event: 0, balance: 0 }],
+    ahead: assumed({ change: line.map((_, i) => -i * 5000), ...over }),
+  });
+};
+const daysOf = async (month: string) => {
+  await screen.findByRole("table");
+  fireEvent.click(screen.getByTitle(`Show ${monthName(month)} day by day`));
+  const days = await screen.findByRole("region", { name: `${monthName(month)} day by day` });
+  await within(days).findByText("Known Cash Out");
+  return days;
+};
+
+it("asks for income where a later month's days would have none, rather than a balance that could only fall", async () => {
+  engineRead.mockResolvedValue(falling());
+  const { transform } = open({});
+  const days = await daysOf(at(1));
+  expect(within(days).getByRole("heading", { name: "What do you expect to earn?" })).toBeTruthy();
+  // What goes out is still there, and nothing says what's left of it.
+  expect(within(days).getByText("Landlord")).toBeTruthy();
+  expect([...days.querySelectorAll("dt")].map((d) => d.textContent)).toEqual(["Known Cash In", "Known Cash Out", "Everyday spending"]);
+  expect(days.querySelector(".below, .lowest, .day-left, .plan-hint")).toBeNull();
+  // The budget's own is what's asked for, saved at once.
+  fireEvent.click(within(days).getByRole("button", { name: "Add income" }));
+  const editor = await screen.findByRole("dialog", { name: "Expected income" });
+  fireEvent.change(within(editor).getByRole("textbox", { name: "Expected income" }), { target: { value: "4000" } });
+  fireEvent.click(within(editor).getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(transform).toHaveBeenCalled());
+  expect(actions()).toEqual([{ type: "setExpectedIncome", amount: 400000 }]);
+});
+
+it("keeps this month's balance with no income: it starts from what's in the accounts", async () => {
+  engineRead.mockResolvedValue(falling());
+  open({});
+  const days = await daysOf(NOW);
+  expect(within(days).getByRole("heading", { name: "What do you expect to earn?" })).toBeTruthy();
+  expect(within(days).getByText("Balance at the end")).toBeTruthy();
+  expect(days.querySelector(".day.today .day-left")!.textContent).toContain("1,000.00");
+});
+
+it.each([
+  ["a figure typed, 0 too", falling({ incomeSource: "expected" }), "Everyday spending"],
+  ["what came in lately", falling({ incomeSource: "history", incomeMonthly: 300000 }), "Everyday spending"],
+  ["income with no payday", falling({ income: 300000 }), "Expected income less everyday spending"],
+  ["something scheduled", falling({}, true), "Everyday spending"],
+])("counts on %s as a later month's income", async (_, forecast, spread) => {
+  engineRead.mockResolvedValue(forecast);
+  open({});
+  const days = await daysOf(at(1));
+  expect(within(days).queryByRole("heading", { name: "What do you expect to earn?" })).toBeNull();
+  expect(within(days).getByText("Balance at the end")).toBeTruthy();
+  expect(within(days).getByText(spread)).toBeTruthy();
+});
 
 // The calendar system made one (Request 73's review): saving up spends what it saved for, income
 // changes from the calendar, and recent months say what a category usually spends.

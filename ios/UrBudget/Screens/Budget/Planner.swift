@@ -1,21 +1,21 @@
 import SwiftUI
 
-// The Budget calendar and a category's plan page (Requests 72 and 73, the desktop's Planner.tsx):
-// a budget's months over any period, category by category. Months up to this one are what happened;
-// later ones are rolled forward by the engine from the targets. What's changed here stays a draft,
-// shown in the plan, until Apply saves it all in one step with one Undo.
+// The months ahead and a category's plan page (Requests 72 and 73). Months up to this one are what
+// happened; later ones are rolled forward by the engine from the targets. A phone has them on one
+// screen made for it (PlanAheadView.swift), where a change is saved by its own button, with Undo.
+// A wide window has the desktop's grid (BudgetCalendarView.swift), any period category by category,
+// where what's changed stays a draft, shown in the plan, until Apply saves it all in one step.
 
-/// What the planner opens on: the calendar, or a category's plan.
+/// What the planner opens on: the months ahead, or a category's plan.
 struct PlannerRequest: Identifiable, Hashable {
     let id = UUID()
     var category: String?
     var month: String?
 }
 
-/// A page over the calendar: a category's plan, or on a phone the picked month day by day.
+/// A page over the months: a category's plan.
 enum PlannerPage: Hashable {
     case category(String)
-    case days
 }
 
 /// Later months of one category, marked across its row.
@@ -160,6 +160,12 @@ final class PlanIncomeEdit: PlanAmount, Identifiable {
         only = later && (change.map { $0.through != nil } ?? true)
         super.init(was)
     }
+
+    /// What's typed, tried in the plan; it's saved on its own, never kept in a draft.
+    var edits: [PlanEdit] {
+        guard let value, value != was else { return [] }
+        return [.income(month: month, amount: value, only: only)]
+    }
 }
 
 /// One of the plan page's three tools (the desktop's PlanTools).
@@ -168,7 +174,8 @@ final class PlanToolEdit: PlanAmount, Identifiable {
     enum Kind: Hashable { case change, oneOff, save }
 
     let kind: Kind
-    let category: String
+    /// Empty while it's still to be chosen: saving up for something that began with no category.
+    var category: String
     let before: Plan
     var month: String {
         didSet {
@@ -192,7 +199,7 @@ final class PlanToolEdit: PlanAmount, Identifiable {
     var perMonth: Int64 { kind == .save ? value.map { Plan.perMonth($0, from: next, by: month) } ?? 0 : 0 }
 
     var edits: [PlanEdit] {
-        guard let value, value > 0, refusal == nil else { return [] }
+        guard !category.isEmpty, let value, value > 0, refusal == nil else { return [] }
         switch kind {
         case .change: return value == target ? [] : [.target(category: category, from: month, through: nil, amount: value)]
         case .oneOff: return [.raise(category: category, from: month, through: month, extra: value)]
@@ -202,12 +209,12 @@ final class PlanToolEdit: PlanAmount, Identifiable {
 
     /// Why what's typed can't be done in the month picked.
     var refusal: String? {
-        guard kind != .change, before.target(category, kind == .save ? next : month)?.addsUp != true else { return nil }
+        guard kind != .change, !category.isEmpty, before.target(category, kind == .save ? next : month)?.addsUp != true else { return nil }
         return String(localized: "A one-off adds to a target that asks for an amount each month.")
     }
 }
 
-/// What's open for changing: under the page on a phone, beside it on a wide window or a fold.
+/// What's open for changing: over the page's foot on a phone, beside it on a wide window or a fold.
 enum PlannerPanel: Identifiable {
     case month(PlanMonthEdit)
     case income(PlanIncomeEdit)
@@ -283,16 +290,26 @@ final class Planner {
     var show = Show.target
     var only = Only.all
     var folded: Set<String> = []
-    var path: [PlannerPage] = [] {
-        // Going back from a phone's day by day is being done with it.
-        didSet { if !beside, oldValue.contains(.days), !path.contains(.days) { days = nil } }
-    }
-    /// The month shown day by day: beside the calendar where there's room, else a page over it.
+    var path: [PlannerPage] = []
+    /// The month shown day by day, beside the grid.
     private(set) var days: String?
-    /// There's a pane beside the page: a wide window, or a fold's far side.
-    private(set) var beside = false
     /// The month picked on a plan page, lit in its chart and its months.
     var picked: String?
+
+    /// It's laid out for a phone: the next twelve months on one screen, each change saved at once.
+    private(set) var pocket = false
+    /// The month a phone is on; nil for all of them.
+    var at: String?
+    /// The month beside the year, on both sides of a fold, until one is picked; nil on one page.
+    var beside: String?
+    /// A finger is sliding along the bars: what's over the page follows it, the page only where it rests.
+    private(set) var sliding = false
+    /// A phone's month pages show the days, rather than the categories.
+    var byDay = false
+    /// A phone's month pages show the categories with no target too.
+    var untargeted = false
+    /// The draft is a phone's one change, to save as soon as the plan with it is worked out.
+    private(set) var hasty = false
 
     private(set) var draft = PlanDraft()
     private(set) var panel: PlannerPanel?
@@ -310,6 +327,10 @@ final class Planner {
     private(set) var saved: Plan?
     /// The plan with the draft and nothing being tried.
     private(set) var steady: Plan?
+    /// What the reads had last.
+    @ObservationIgnored private var reads: (saved: Loaded<Plan>, tried: Loaded<TriedPlan>)?
+    /// The changes `steady` has in it: those made since aren't worked out yet.
+    private var steadyEdits: [PlanEdit] = []
     /// `plan` is for the very edits and budget on screen.
     private(set) var fresh = false
     /// Working it out has lasted long enough to say so.
@@ -330,25 +351,36 @@ final class Planner {
         picked = month
     }
 
-    /// The window has room beside the page, or hasn't any more: a month open day by day carries on
-    /// where there's room for it.
-    func lay(beside now: Bool) {
-        guard now != beside else { return }
-        beside = now
-        if now { path.removeAll { $0 == .days } } else if days != nil, page == nil { path.append(.days) }
+    /// The window became a phone's, or a wide one: a month open day by day stays open.
+    func lay(pocket now: Bool) {
+        guard now != pocket else { return }
+        pocket = now
+        if now {
+            if let days { (at, byDay) = (days > current ? days : nil, true) }
+            days = nil
+        } else if byDay, let at {
+            days = at
+        }
     }
+
+    /// The months asked for: a phone's are the next twelve.
+    var asked: PlanPeriod { pocket ? PlanPeriod(.next12, current: current, start: start) : period }
+
+    /// A phone's change is worked out and can be saved.
+    var ready: Bool { hasty && applicable }
 
     /// Every edit in the plan shown.
     var edits: [PlanEdit] { draft.edits + trial }
     /// Whether the draft can be applied now: the plan with it is worked out, and nothing else is in it.
-    var applicable: Bool { fresh && trial.isEmpty && !draft.isEmpty && problem == nil }
+    var applicable: Bool { fresh && trial.isEmpty && !draft.isEmpty && steadyEdits == draft.edits && problem == nil }
 
     /// What the open panel asks of the plan.
     var wanted: [PlanEdit] {
         switch panel {
         case .month(let edit): edit.edits
         case .tool(let edit): edit.edits
-        case .income, nil: []
+        case .income(let edit): edit.edits
+        case nil: []
         }
     }
 
@@ -365,12 +397,16 @@ final class Planner {
         changed()
     }
 
+    /// What's tried or kept is another. What's typed often has its plan worked out before it's kept, and
+    /// then nothing is read again: what the reads have is taken as it is.
     private func changed() {
         if edits.isEmpty { round = UUID() }
+        if let reads { take(saved: reads.saved, tried: reads.tried) }
     }
 
     /// Takes what the reads have, so a page draws again only when the plan it shows is another.
     func take(saved now: Loaded<Plan>, tried: Loaded<TriedPlan>) {
+        reads = (now, tried)
         let previewing = !edits.isEmpty
         let result = tried.value.flatMap { $0.round == round ? $0 : nil }
         if let outdated, now.value?.stamp != outdated || now.error != nil { self.outdated = nil }
@@ -382,6 +418,7 @@ final class Planner {
         if saved?.stamp != now.value?.stamp { saved = now.value }
         let settled = draft.isEmpty ? (holding ? plan : now.value) : result?.edits == draft.edits ? result?.plan : steady
         if steady?.stamp != settled?.stamp { steady = settled }
+        if draft.isEmpty || result?.edits == draft.edits, steadyEdits != draft.edits { steadyEdits = draft.edits }
         let isFresh = !holding && (previewing ? tried.current && result?.edits == edits : now.current)
         if fresh != isFresh { fresh = isFresh }
         let isSlow = previewing ? tried.slow : now.slow
@@ -396,35 +433,82 @@ final class Planner {
     /// closes; another keeps what's typed, as moving on does on the desktop.
     func open(_ category: JSON, from: String, through: String) {
         if case .month(let edit) = panel, edit.category == category.text("id"), edit.from == from, edit.span.through == through {
-            keep()
-            return
+            return moveOn()
         }
-        keep()
+        moveOn()
         guard let before = steady ?? plan else { return }
+        // Folded up, a phone is on the month being changed.
+        if pocket, page == nil { at = from }
         panel = .month(PlanMonthEdit(category: category, from: from, through: through, before: before))
+    }
+
+    /// On to a month, from its bar or from what's different in it. What's being changed goes along, if it's
+    /// a category's; anything else is done with. Beside the year, it takes the place of a category's own page.
+    func go(to month: String, sliding: Bool = false, category: (String) -> JSON?) {
+        let moves = at != month || page != nil
+        guard moves || sliding != self.sliding else { return }
+        let going: JSON? = if page == nil, case .month(let edit) = panel { category(edit.category) } else { nil }
+        // All in one transaction: from a touch of UIKit's (the bars), a change made in a second one has
+        // SwiftUI draw the first before the second's value is there, and the page would stay on the month before.
+        withAnimation(sliding ? nil : turn(month)) {
+            self.sliding = sliding
+            guard moves else { return }
+            if going == nil, panel != nil { cancel() }
+            path = []
+            at = month
+            if let going { open(going, from: month, through: month) }
+        }
+    }
+
+    /// To a month's page, or to the year's.
+    func turn(to month: String?) { withAnimation(turn(month)) { at = month } }
+
+    /// The page next to this one slides in; one further along just shows, as sliding there would go through every page between.
+    private func turn(_ month: String?) -> Animation? {
+        let months = plan?.outlook.months.map(\.month) ?? []
+        let place: (String?) -> Int = { $0.flatMap(months.firstIndex).map { $0 + 1 } ?? 0 }
+        return abs(place(month) - place(at ?? beside)) == 1 ? .snappy(duration: 0.3) : nil
     }
 
     func openIncome(_ month: String) {
         if case .income(let edit) = panel, edit.month == month { return cancel() }
-        keep()
+        moveOn()
         guard let saved else { return }
-        panel = .income(PlanIncomeEdit(month: month, plan: saved))
+        let edit = PlanIncomeEdit(month: month, plan: saved)
+        // A phone's editor rises with the keypad already up where there's nothing typed yet to look at.
+        if pocket, edit.was == nil { edit.keypad = true }
+        panel = .income(edit)
     }
 
     func open(_ kind: PlanToolEdit.Kind, category: String) {
         if case .tool(let edit) = panel, edit.kind == kind { return cancel() }
-        keep()
+        moveOn()
         guard let before = steady ?? plan else { return }
-        panel = .tool(PlanToolEdit(kind, category: category, before: before))
+        let edit = PlanToolEdit(kind, category: category, before: before)
+        if pocket { edit.keypad = true }
+        panel = .tool(edit)
     }
 
-    /// Closes the panel, keeping what it's trying among the changes not applied yet.
+    /// Closes the panel, keeping what it's trying among the changes not applied yet (income isn't
+    /// one of them: it's saved on its own). On a phone, that saves it.
     func keep() {
-        let kept = wanted
+        let kept: [PlanEdit] = if case .income = panel { [] } else { wanted }
         panel = nil
         marking = nil
         trial = []
-        draft.add(kept)
+        redraft { $0.add(kept) }
+    }
+
+    /// Goes on from what's open to something else: what's typed joins the changes not applied yet,
+    /// as moving on does on the desktop. On a phone only its own button saves it.
+    private func moveOn() { pocket ? cancel() : keep() }
+
+    /// Changes the draft. A phone's first one is saved as soon as it's worked out; one made on top
+    /// of a wide window's draft (the window became narrow) joins it, to be applied together.
+    private func redraft(_ make: (inout PlanDraft) -> Void) {
+        let first = draft.isEmpty
+        make(&draft)
+        if draft.isEmpty { hasty = false } else if first, pocket { hasty = true }
         changed()
     }
 
@@ -438,59 +522,51 @@ final class Planner {
 
     func add(_ step: [PlanEdit]) {
         cancel()
-        draft.add(step)
-        changed()
+        redraft { $0.add(step) }
     }
 
     func remove(_ change: PlanChange, category: String) {
         cancel()
-        draft.remove(change, category: category)
-        changed()
+        redraft { $0.remove(change, category: category) }
     }
 
-    /// Snoozes months, or ends their snoozes, keeping what's typed in the panel.
+    /// Snoozes months, or ends their snoozes.
     func snooze(_ category: String, from: String, through: String, on: Bool) {
-        keep()
-        draft.snooze(category, from: from, through: through, on: on,
-                     saved: Set((saved?.snoozes[category] ?? []).flatMap { Plan.each($0.from, $0.through) }))
-        changed()
+        moveOn()
+        let asleep = Set((saved?.snoozes[category] ?? []).flatMap { Plan.each($0.from, $0.through) })
+        redraft { $0.snooze(category, from: from, through: through, on: on, saved: asleep) }
     }
 
     func choose(_ treatment: String, category: String, saved: String) {
-        draft.choose(treatment, category: category, saved: saved)
-        changed()
+        redraft { $0.choose(treatment, category: category, saved: saved) }
     }
 
-    func takeBack() {
-        draft.takeBack()
-        changed()
-    }
+    func takeBack() { redraft { $0.takeBack() } }
 
     func discard() {
         cancel()
-        draft = PlanDraft()
-        changed()
+        redraft { $0 = PlanDraft() }
     }
 
     /// The draft is saved: it's done with, and what it made goes on showing until the budget's
     /// plan is read again.
     func applied() {
         outdated = saved?.stamp
-        draft = PlanDraft()
-        changed()
+        redraft { $0 = PlanDraft() }
+    }
+
+    /// What the panel was trying is saved on its own (income): it goes on showing the same way.
+    func settled() {
+        outdated = saved?.stamp
+        cancel()
     }
 
     // MARK: Pages
 
-    /// A month day by day; the one that's open beside the calendar, asked for again, closes.
+    /// A month day by day beside the grid; the one that's open, asked for again, closes.
     func show(days month: String?) {
         keep()
-        if let month, days != month || !beside {
-            days = month
-            if !beside, !path.contains(.days) { path.append(.days) }
-        } else {
-            days = nil
-        }
+        days = days == month ? nil : month
     }
 
     /// Another month day by day, within the period.
@@ -501,7 +577,7 @@ final class Planner {
 
     /// A category's plan, at the month picked on the calendar or the one being changed there.
     func open(page category: String, month: String? = nil) {
-        keep()
+        moveOn()
         picked = month ?? days
         path.append(.category(category))
     }
@@ -550,7 +626,7 @@ struct PlannerReads: View {
     }
 
     var body: some View {
-        let ask = Ask(version: DayVersion(store.version), from: planner.period.from, to: planner.period.to, spending: planner.spending)
+        let ask = Ask(version: DayVersion(store.version), from: planner.asked.from, to: planner.asked.to, spending: planner.spending)
         let trial = TrialAsk(ask: ask, edits: planner.edits, round: planner.round)
         Color.clear
             .accessibilityHidden(true)

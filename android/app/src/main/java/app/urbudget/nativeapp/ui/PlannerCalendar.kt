@@ -339,7 +339,7 @@ private val SquareWidth = 58.dp
 private val RowHeight = 46.dp
 
 @Composable
-internal fun BudgetCalendar(view: PlannerView, list: LazyListState, scroll: GridScroll, page: PageState<BudgetPlan>, foot: Dp, crowded: Boolean, docked: Boolean, back: () -> Unit) {
+internal fun BudgetCalendar(view: PlannerView, list: LazyListState, scroll: GridScroll, page: PageState<BudgetPlan>, foot: Dp, back: () -> Unit) {
     val state = view.state
     val editor = state.editor
     val editing = editor?.categoryId?.ifEmpty { null }
@@ -361,8 +361,6 @@ internal fun BudgetCalendar(view: PlannerView, list: LazyListState, scroll: Grid
     val direction = LocalLayoutDirection.current
     var mark by remember { mutableStateOf<Mark?>(null) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val low = maxHeight < ShortRoom
-        val wide = maxWidth
         val scale = density.fontScale.coerceIn(1f, 1.6f)
         val names = (maxWidth * .3f).coerceIn(104.dp, 220.dp) * scale.coerceAtMost(1.25f)
         val months = (maxWidth - names - GridEdge).coerceAtLeast(SquareWidth)
@@ -379,15 +377,11 @@ internal fun BudgetCalendar(view: PlannerView, list: LazyListState, scroll: Grid
             val through = calendar.months.indexOfLast { it.month <= editor.end }
             if (from >= 0) scroll.reveal(from, maxOf(from, through))
         }
-        // The row being changed stays in view over the panel at the page's foot.
-        val target = if (editor?.kind == PlanEditing.Income) "total:${PlanTotal.Kind.Income}" else editing?.let { "category:$it" }
-        LaunchedEffect(target, foot) { if (target != null && !docked) list.reveal(target, lines.indexOfFirst { it.key == target }) }
         val fit = count * scroll.cell
         CompositionLocalProvider(LocalFigures provides rememberTextMeasurer(256)) { GlassTop(Modifier.fillMaxSize().scrollable(scroll.state, Orientation.Horizontal, reverseDirection = ScrollableDefaults.reverseDirection(direction, Orientation.Horizontal, false))
             .semantics { horizontalScrollAxisRange = scroll.range }, soft = false, top = { // The months stand on the grid's own edge.
-            // A phone on its side has no height to spare: the choices stand on the title's line.
-            PhoneTopBar(stringResource(R.string.budget_calendar), onBack = back) { if (low && !crowded) Box(Modifier.width(wide * .64f)) { CalendarChoices(view, calendar) } }
-            AnimatedVisibility(!low && !crowded, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) { CalendarChoices(view, calendar) }
+            PhoneTopBar(stringResource(R.string.plan_ahead), onBack = back)
+            CalendarChoices(view, calendar)
             Row(Modifier.fillMaxWidth().height(44.dp).padding(end = GridEdge), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.width(names).padding(start = 8.dp)) { FoldAll(calendar, state) }
                 MonthStrip(scroll, calendar.current, Modifier.weight(1f).fillMaxHeight()) { i ->
@@ -461,19 +455,6 @@ private object GridDrag {
 
 /** The room kept at the grid's end edge. */
 private val GridEdge = 6.dp
-
-/** Scrolls so the item [key] is whole between the page's top and what stands over its foot. */
-private suspend fun LazyListState.reveal(key: String, index: Int) {
-    if (index < 0) return
-    val info = layoutInfo
-    val item = info.visibleItemsInfo.firstOrNull { it.key == key }
-    val end = info.viewportEndOffset - info.afterContentPadding
-    when {
-        item == null -> animateScrollToItem(index, -end / 3)
-        item.offset < 0 -> animateScrollBy(item.offset.toFloat())
-        item.offset + item.size > end -> animateScrollBy((item.offset + item.size - end).toFloat())
-    }
-}
 
 // ---------- What the calendar shows ----------
 

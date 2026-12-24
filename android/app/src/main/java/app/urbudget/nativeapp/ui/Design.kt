@@ -944,10 +944,11 @@ internal fun FullScreenDialog(onDismiss: () -> Unit, content: @Composable () -> 
  * its own, so it covers the whole app (the app's side beside the assistant), drawn under the system
  * bars in the app's theme. Back calls [onDismiss]; its own sheets and dialogs still rise over it.
  * It keeps the pages' readable width, centred, unless it's [wide]: a page that lays itself out for a
- * large screen (an account's Holdings page, in two columns or either side of a hinge).
+ * large screen (an account's Holdings page, in two columns or either side of a hinge). [under]: its
+ * lists run on under the navigation bar, and it keeps what stands at its foot clear of that itself.
  */
 @Composable
-internal fun ScreenWindow(onDismiss: () -> Unit, wide: Boolean = false, content: @Composable () -> Unit) {
+internal fun ScreenWindow(onDismiss: () -> Unit, wide: Boolean = false, under: Boolean = false, content: @Composable () -> Unit) {
     val dark = ur.dark
     PanelWindow(LocalAppArea.current) {
         val view = androidx.compose.ui.platform.LocalView.current
@@ -960,7 +961,7 @@ internal fun ScreenWindow(onDismiss: () -> Unit, wide: Boolean = false, content:
             val shown = remember { androidx.compose.animation.core.MutableTransitionState(false).apply { targetState = true } }
             androidx.compose.animation.AnimatedVisibility(shown, enter = androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(240)) { it / 6 } +
                 androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(200))) {
-                Box(Modifier.fillMaxSize().background(ur.bg).windowInsetsPadding(RailInsets), contentAlignment = Alignment.TopCenter) {
+                Box(Modifier.fillMaxSize().background(ur.bg).windowInsetsPadding(if (under) RailInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal) else RailInsets), contentAlignment = Alignment.TopCenter) {
                     Box(Modifier.then(if (wide) Modifier else Modifier.widthIn(max = ReadableWidth)).fillMaxSize()) { content() }
                 }
             }

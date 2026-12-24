@@ -71,6 +71,23 @@ enum Money {
         AmountPrivacy.shared.hidden ? AmountPrivacy.mask : exact(amount, currency: currency)
     }
 
+    /// `format` without the cents of a round amount ("$4,050"), for a sentence or the figure over a bar.
+    static func trimmed(_ amount: Int64, currency: String) -> String { AppLanguage.leftToRight(trim(plain(amount, currency: currency), amount)) }
+
+    /// `text`, whose lines don't break between a plus sign and its amount.
+    static func unbroken(_ text: String) -> String { text.replacingOccurrences(of: "+", with: "+\u{2060}") }
+
+    /// An amount to whole units with no symbol ("4,050"), for a bar's figure; the mask as `format`.
+    static func units(_ amount: Int64, currency: String) -> String {
+        let round = (amount + (amount < 0 ? -50 : 50)) / 100 * 100
+        return AppLanguage.leftToRight(trim(bare(round, currency: currency), round))
+    }
+
+    private static func trim(_ text: String, _ amount: Int64) -> String {
+        guard amount % 100 == 0, let cents = text.range(of: format.decimal + "00", options: .backwards) else { return text }
+        return text.replacingCharacters(in: cents, with: "")
+    }
+
     /// `format` without the direction marks, for text that's built on further (a sign added in front).
     static func plain(_ amount: Int64, currency: String) -> String {
         AmountPrivacy.shared.hidden ? AmountPrivacy.mask : plainExact(amount, currency: currency)
@@ -96,9 +113,11 @@ enum Money {
     }
 
     /// A gain with its "+" ("+12.00"), as `format` writes everything else; the mask has no sign.
-    static func plus(_ amount: Int64, currency: String) -> String {
-        AmountPrivacy.shared.hidden ? AmountPrivacy.mask
-            : amount > 0 ? AppLanguage.leftToRight("+" + plainExact(amount, currency: currency)) : exact(amount, currency: currency)
+    /// `trimmed`: without a round amount's cents, as `Money.trimmed`.
+    static func plus(_ amount: Int64, currency: String, trimmed: Bool = false) -> String {
+        if AmountPrivacy.shared.hidden { return AmountPrivacy.mask }
+        let text = trimmed ? trim(plainExact(amount, currency: currency), amount) : plainExact(amount, currency: currency)
+        return AppLanguage.leftToRight(amount > 0 ? "+" + text : text)
     }
 
     static func normalizedDigits(_ normalized: String) -> String {

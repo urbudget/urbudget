@@ -1021,7 +1021,7 @@ struct BudgetActionsMenu: View {
     var category = ""
     /// Budget's weekly check-in, in its menu.
     var checkin: (() -> Void)?
-    /// The Budget calendar, in Budget's menu.
+    /// Plan ahead, in Budget's menu.
     var calendar: (() -> Void)?
     /// The page whose help the menu offers, where the bar has no room for its own ? (Transactions).
     var help: String?
@@ -1043,7 +1043,7 @@ struct BudgetActionsMenu: View {
                 .disabled(!store.redoAvailable || store.busy)
             Divider()
             if checkin != nil || calendar != nil {
-                if let calendar { Button(action: calendar) { Label("Budget calendar", systemImage: "calendar") } }
+                if let calendar { Button(action: calendar) { Label("Plan ahead", systemImage: "calendar") } }
                 if let checkin { Button(action: checkin) { Label("Weekly check-in", systemImage: "checklist") } }
                 Divider()
             }

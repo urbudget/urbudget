@@ -872,16 +872,6 @@ export function BudgetCalendar({
               </tfoot>
             </table>
           </div>
-          {incomeAt && onIncome && (
-            <IncomeEditor
-              budget={budget}
-              month={incomeAt.month}
-              current={current}
-              anchor={incomeAt.anchor}
-              onSave={onIncome}
-              onClose={() => setIncomeAt(null)}
-            />
-          )}
           {/* One colour for each state, as the squares, group bars and a category's chart have it;
               then the marks every page of the calendar uses. */}
           <div className="plan-legend" aria-hidden>
@@ -945,6 +935,19 @@ export function BudgetCalendar({
           plan={plan}
           month={picked}
           onMonth={pickDays}
+          onIncome={
+            onIncome && ((anchor) => setIncomeAt({ month: current, anchor }))
+          }
+        />
+      )}
+      {incomeAt && onIncome && (
+        <IncomeEditor
+          budget={budget}
+          month={incomeAt.month}
+          current={current}
+          anchor={incomeAt.anchor}
+          onSave={onIncome}
+          onClose={() => setIncomeAt(null)}
         />
       )}
       {editing && editingCategory && (
@@ -1002,6 +1005,11 @@ export function BudgetCalendar({
  * money out, what the plan adds (bills and income on their dates, expected income less everyday
  * spending spread over the days), make the balance at the end. With changes not applied yet it's
  * of the budget with them, as the rest of the calendar is.
+ *
+ * With nothing expected to come in by the month's end (no expected income, none in the last months
+ * and nothing scheduled) it asks for the income. A later month's balance could then only fall,
+ * whatever the budget earns, so its days have none; this month's still starts from what's in the
+ * accounts.
  */
 function MonthDays({
   budget,
@@ -1009,12 +1017,15 @@ function MonthDays({
   plan,
   month,
   onMonth,
+  onIncome,
 }: {
   budget: Budget;
   drafts: Draft[];
   plan: Plan;
   month: string;
   onMonth: (month: string | undefined) => void;
+  /** Opens the budget's expected income at the button that asked for it. */
+  onIncome?: (anchor: HTMLElement) => void;
 }) {
   const money = useMoney();
   // In a day's box the currency's code would push the figure out; the totals above carry it.
@@ -1060,13 +1071,23 @@ function MonthDays({
   );
   const lead = (new Date(`${month}-01T12:00:00`).getDay() - first + 7) % 7;
   const weekdays = Array.from({ length: 7 }, (_, i) => weekdayShort(first + i));
-  const balance = (d: string) =>
+  const noIncome =
+    !!view &&
+    view.ahead.incomeSource !== "expected" &&
+    view.ahead.incomeMonthly === 0 &&
+    view.ahead.income === 0 &&
+    !view.rows.some((r) => r.amount > 0);
+  const balanced = !noIncome || month === current;
+  const expected = (d: string) =>
     view ? line[view.days.indexOf(d)] : undefined;
-  const inMonth = days.filter((d) => balance(d) !== undefined);
-  const low = inMonth.reduce<string | null>(
-    (low, d) => (low === null || balance(d)! < balance(low)! ? d : low),
-    null,
-  );
+  const balance = (d: string) => (balanced ? expected(d) : undefined);
+  const inMonth = days.filter((d) => expected(d) !== undefined);
+  const low = balanced
+    ? inMonth.reduce<string | null>(
+        (low, d) => (low === null || balance(d)! < balance(low)! ? d : low),
+        null,
+      )
+    : null;
   // The lowest day is worth its own figure, and its mark, only before the month's end: on its last day it's the balance at the end.
   const lowest = low !== through ? low : null;
   const pastIn = [...past.values()].reduce((n, d) => n + d.moneyIn, 0);
@@ -1095,7 +1116,7 @@ function MonthDays({
       dated
     );
   })();
-  const below = inMonth.filter((d) => balance(d)! < 0).length;
+  const below = inMonth.filter((d) => (balance(d) ?? 0) < 0).length;
   const tone = (n: number): "negative" | undefined =>
     n < 0 ? "negative" : undefined;
   const figures: {
@@ -1118,11 +1139,16 @@ function MonthDays({
       : []),
     ...(ahead && view
       ? [
-          {
-            label: month === current ? t("Today") : t("Balance at the start"),
-            value: money(start),
-            tone: tone(start),
-          },
+          ...(balanced
+            ? [
+                {
+                  label:
+                    month === current ? t("Today") : t("Balance at the start"),
+                  value: money(start),
+                  tone: tone(start),
+                },
+              ]
+            : []),
           {
             label: t("Known Cash In"),
             value: money(knownIn),
@@ -1144,7 +1170,11 @@ function MonthDays({
           ...(spread
             ? [
                 {
-                  label: t("Expected income less everyday spending"),
+                  // Income with a payday is among the dated ones.
+                  label:
+                    view.ahead.payday === null && view.ahead.income > 0
+                      ? t("Expected income less everyday spending")
+                      : t("Everyday spending"),
                   value: money(spread),
                   note: t("spread evenly over the days"),
                 },
@@ -1160,11 +1190,15 @@ function MonthDays({
                 },
               ]
             : []),
-          {
-            label: t("Balance at the end"),
-            value: money(end),
-            tone: tone(end),
-          },
+          ...(balanced
+            ? [
+                {
+                  label: t("Balance at the end"),
+                  value: money(end),
+                  tone: tone(end),
+                },
+              ]
+            : []),
         ]
       : []),
   ];
@@ -1203,6 +1237,27 @@ function MonthDays({
           </button>
         </span>
       </div>
+      {noIncome && (
+        <div className="month-days-ask">
+          <div>
+            <h4>{t("What do you expect to earn?")}</h4>
+            <p>
+              {t(
+                "Until you add your income, the days only show what goes out.",
+              )}
+            </p>
+          </div>
+          {onIncome && (
+            <button
+              type="button"
+              className="primary"
+              onClick={(e) => onIncome(e.currentTarget)}
+            >
+              {t("Add income")}
+            </button>
+          )}
+        </div>
+      )}
       {figures.length > 0 && (
         <dl className={`plan-figures columns-${figureColumns(figures.length)}`}>
           {figures.map((f) => (
@@ -1216,19 +1271,22 @@ function MonthDays({
           ))}
         </dl>
       )}
-      <p className="plan-hint">
-        {ahead
-          ? below
-            ? tn(
-                below,
-                "Your budget accounts' balance would be below zero on {count} day.",
-                "Your budget accounts' balance would be below zero on {count} days.",
-              )
-            : t(
-                "From today: what's scheduled, bills from targets, paydays and your budget accounts' balance at the end of each day.",
-              )
-          : t("What came in and went out each day.")}
-      </p>
+      {/* With no income, what's missing is said above, where it can be added. */}
+      {!noIncome && (
+        <p className="plan-hint">
+          {ahead
+            ? below
+              ? tn(
+                  below,
+                  "Your budget accounts' balance would be below zero on {count} day.",
+                  "Your budget accounts' balance would be below zero on {count} days.",
+                )
+              : t(
+                  "From today: what's scheduled, bills from targets, paydays and your budget accounts' balance at the end of each day.",
+                )
+            : t("What came in and went out each day.")}
+        </p>
+      )}
       {!forecast.data && <Placeholder height={120} />}
       <div className="days-grid" role="list">
         {weekdays.map((w) => (

@@ -8,22 +8,25 @@ final class ToastFloor {
     static let shared = ToastFloor()
 
     private var feet: [UUID: CGFloat] = [:]
+    /// The feet of a screen over the tabs, whose bar it hides.
+    private var covers: [UUID: CGFloat] = [:]
     /// The top of the screen's foot, in the window; nil where no screen says (the welcome screen).
-    var y: CGFloat? { feet.values.min() }
+    var y: CGFloat? { covers.values.min() ?? feet.values.min() }
     /// The height of the messages showing, or 0.
     var stackHeight: CGFloat = 0
 
-    fileprivate func report(_ id: UUID, _ y: CGFloat?) {
-        if feet[id] != y { feet[id] = y }
+    fileprivate func report(_ id: UUID, _ y: CGFloat?, cover: Bool) {
+        if cover { if covers[id] != y { covers[id] = y } } else if feet[id] != y { feet[id] = y }
     }
 }
 
 extension View {
-    /// Tells the messages over the tabs where this screen's foot begins: they stand just above it.
-    func toastFloor() -> some View { modifier(ToastFloorReporter()) }
+    /// Tells the messages over the tabs where this screen's foot begins: they stand just above it. `cover`: the screen is over the tabs, and has the messages over itself.
+    func toastFloor(cover: Bool = false) -> some View { modifier(ToastFloorReporter(cover: cover)) }
 }
 
 private struct ToastFloorReporter: ViewModifier {
+    let cover: Bool
     @State private var id = UUID()
 
     func body(content: Content) -> some View {
@@ -34,11 +37,11 @@ private struct ToastFloorReporter: ViewModifier {
                     // the tab bar, a selection's actions or the keyboard.
                     let foot = proxy.frame(in: .global).maxY
                     Color.clear
-                        .onAppear { ToastFloor.shared.report(id, foot) }
-                        .onChange(of: foot) { _, foot in ToastFloor.shared.report(id, foot) }
+                        .onAppear { ToastFloor.shared.report(id, foot, cover: cover) }
+                        .onChange(of: foot) { _, foot in ToastFloor.shared.report(id, foot, cover: cover) }
                 }
             }
-            .onDisappear { ToastFloor.shared.report(id, nil) }
+            .onDisappear { ToastFloor.shared.report(id, nil, cover: cover) }
     }
 }
 
