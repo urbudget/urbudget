@@ -17,7 +17,7 @@ export const DAY = 86_400;
 // D1 can deny writes account-wide while ordinary reads still work. Match only
 // that explicit refusal. Unknown failures must remain visible to the caller.
 export function writeQuotaExceeded(error: unknown): boolean {
-  return error instanceof Error && /\bD1_ERROR: [^\n]*\bdaily write limit\b/i.test(error.message);
+  return error instanceof Error && /\bD1_ERROR: [^\n]*\bdaily (?:row )?write limit\b/i.test(error.message);
 }
 
 /** The Monday (UTC) of the week a YYYY-MM-DD day falls in. */
