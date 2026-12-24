@@ -7,6 +7,7 @@ import type { AppEnv, Env, Session, User } from "./env";
 import { sendEmail } from "./email";
 import {
   ApiError,
+  writeQuotaExceeded,
   DAY,
   inSeconds,
   jsonBody,
@@ -112,10 +113,17 @@ async function sessionFor(env: Env, token: string, kinds: Session["kind"][]) {
     .first<Session & Omit<User, "id">>();
   if (!row || !kinds.includes(row.kind) || row.expires_at < now()) return null;
   // Sliding expiry, written at most once a day.
-  if (Date.parse(row.last_seen_at) < Date.now() - DAY * 1000)
-    await env.DB.prepare("UPDATE sessions SET last_seen_at = ?2, expires_at = ?3 WHERE id = ?1")
-      .bind(row.id, now(), inSeconds(LIFETIME[row.kind]))
-      .run();
+  if (Date.parse(row.last_seen_at) < Date.now() - DAY * 1000) {
+    // An already valid session can finish its request without a renewal.
+    // Never extend it in memory or bypass the expiry check above.
+    try {
+      await env.DB.prepare("UPDATE sessions SET last_seen_at = ?2, expires_at = ?3 WHERE id = ?1")
+        .bind(row.id, now(), inSeconds(LIFETIME[row.kind]))
+        .run();
+    } catch (error) {
+      if (!writeQuotaExceeded(error)) throw error;
+    }
+  }
   const session: Session = {
     id: row.id,
     user_id: row.user_id,

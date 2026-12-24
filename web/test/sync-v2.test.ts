@@ -55,6 +55,62 @@ beforeEach(async () => {
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); env.DB.sqlite.close(); });
 
+describe("catalog reads while D1 refuses writes", () => {
+  const quota = "D1_ERROR: Your account has exceeded D1''s free tier daily write limit.";
+  const fail = (name: string, target: string, message = quota) =>
+    env.DB.sqlite.exec(`CREATE TRIGGER ${name} BEFORE UPDATE ON ${target} BEGIN SELECT RAISE(ABORT,'${message}'); END`);
+  it.each([false,true])("serves the existing catalog without renewing or changing the device, updated=%s", async updated => {
+    await setup();
+    const {m,bytes} = await content("2");
+    await perform("2",m,bytes);
+    const h = {...headers(), ...await scope(), ...(updated ? {"X-Sync-Resources":"1"} : {})};
+    env.DB.sqlite.exec(`UPDATE sync_installations_v2 SET last_seen_at='2020-01-01',updated=${+updated};
+      UPDATE sessions SET last_seen_at='2020-01-01'`);
+    fail("no_touch", "sync_installations_v2");
+    fail("no_renew", "sessions");
+    expect((await call("/bootstrap",{headers:h})).status).toBe(200);
+    for (const path of ["/catalog/snapshot","/catalog/changes?after=0"]) {
+      const result = await call(path,{headers:h});
+      expect(result.status).toBe(200);
+      expect(await result.text()).toContain("budget_a");
+    }
+    expect(env.DB.sqlite.prepare("SELECT last_seen_at FROM sessions").get()?.last_seen_at).toBe("2020-01-01");
+    expect(env.DB.sqlite.prepare("SELECT last_seen_at FROM sync_installations_v2").get()?.last_seen_at).toBe("2020-01-01");
+    expect((await call("/catalog/snapshot",{headers:{...h,"X-Sync-Epoch":"wrong"}})).status).toBe(409);
+    env.DB.sqlite.exec("DROP TRIGGER no_renew; UPDATE sessions SET expires_at='2020-01-01'");
+    expect((await call("/catalog/changes",{headers:h})).status).toBe(401);
+  });
+  it.each(["updated=1","cut_off=1"])("keeps the required transition pending for %s", async state => {
+    await setup();
+    const h = {...headers(),...await scope(),"X-Sync-Unlocked":"1"};
+    env.DB.sqlite.exec(`UPDATE sync_installations_v2 SET ${state}`);
+    fail("no_touch","sync_installations_v2");
+    const result = await call("/catalog/changes",{headers:h});
+    expect(result.status).toBe(503);
+    expect(result.headers.get("Retry-After")).toBe("300");
+    expect(env.DB.sqlite.prepare(`SELECT 1 AS ok FROM sync_installations_v2 WHERE ${state}`).get()?.ok).toBe(1);
+    env.DB.sqlite.exec("DROP TRIGGER no_touch");
+    expect((await call("/catalog/changes",{headers:h})).status).toBe(200);
+    expect(env.DB.sqlite.prepare("SELECT updated,cut_off FROM sync_installations_v2").get()).toMatchObject({updated:0,cut_off:0});
+  });
+  it("keeps unknown presence failures visible", async () => {
+    await setup();
+    env.DB.sqlite.exec("UPDATE sync_installations_v2 SET last_seen_at=NULL");
+    fail("no_touch","sync_installations_v2","other db error");
+    expect((await call("/catalog/changes",{headers:{...headers(),...await scope()}})).status).toBe(500);
+  });
+  it("does not acknowledge a refused write and accepts the same request on retry", async () => {
+    await setup();
+    const {m,bytes} = await content("2");
+    env.DB.sqlite.exec(`CREATE TRIGGER no_prepare BEFORE INSERT ON sync_staging_v2 BEGIN SELECT RAISE(ABORT,'${quota}'); END`);
+    const denied = await post("/mutations/2/prepare",m);
+    expect(denied.status).toBe(503);
+    expect(await denied.json()).toMatchObject({error:"temporarily_unavailable"});
+    env.DB.sqlite.exec("DROP TRIGGER no_prepare");
+    expect((await perform("2",m,bytes)).receipt.outcome).toBe("accepted");
+  });
+});
+
 describe("catalog snapshot reads during private saves", () => {
   async function save(n: number) {
     const next = await content(String(n+1), n === 1 ? {} : {
