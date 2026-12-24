@@ -701,6 +701,8 @@ node web/scripts/sync-v2-checks.mjs --only PAUSE,WIRE,FACTS-REBASE
 node web/scripts/sync-v2-checks.mjs --only LEGACY-NINE
 # Set SYNC_QA_TAGGED to sync_qa built at 6353eee2 and SYNC_QA_RELEASED to
 # sync_qa at 58125b25. The Linux workflow builds both using their lockfiles.
+# SYNC_QA_PARALLEL controls how many independent sharing scenarios start
+# together on one Worker. Use 100 to stress concurrent setup across the suite.
 node web/scripts/sync-v2-checks.mjs --only X02,FIELD-UPGRADE --old "${SYNC_QA_TAGGED:?}"
 URBUDGET_OLD_QA="$SYNC_QA_TAGGED" node web/scripts/sync-v2-approval.mjs
 SYNC_QA_RECOVERY=1 SYNC_QA_CONTINUITY=1 node web/scripts/sync-v2-instances.mjs --sharing --live
@@ -1050,6 +1052,19 @@ record grants no download rights and makes no second copy of the file.
   lifecycle rules and every other writer for independent deletion paths.
 
 ### Rollout and restore
+
+Before switching traffic, check the Cloudflare account's remaining D1 read and
+write capacity, including consumption by temporary databases. A separate D1
+database in the same account shares the daily allowance. For a sustained rehearsal
+use local storage or a separate test account with its own allowance. Per-database
+24-hour totals alone cannot establish remaining capacity.
+
+If D1 refuses writes, a valid session and unchanged device registration can
+still read the catalog. Uploads and required registration changes must wait
+for capacity. Rolling back the Worker or restoring a database does not refill
+the account's allowance. Check the actual HTTP responses in addition to the
+locally cached budget, then verify that edits saved on both old and new clients
+during the interruption arrive once after restart.
 
 1. Copy [sync-retention-bridge.ts](scripts/sync-retention-bridge.ts) into
    `web/scripts/` of the pinned released source and use it as the temporary

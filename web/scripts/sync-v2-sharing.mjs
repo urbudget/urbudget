@@ -1,5 +1,6 @@
 // Shared budgets between real service processes: `sync-v2-instances.mjs --sharing` runs these.
-// Each check has accounts and devices of its own, so they run side by side on one local Worker.
+// Each check has accounts and devices of its own. Bound the number of unrelated
+// scenarios sharing the same local Worker without serializing devices in a scenario.
 // SYNC_QA_TAGGED is the shipped snapshot client (6353eee2). SYNC_QA_RELEASED is the
 // later pre-sharing build (58125b25) that can already read effects. These are different gates.
 import { continuityChecks } from "./sync-v2-continuity.mjs";
@@ -1596,6 +1597,13 @@ export async function sharingChecks(kit) {
       const {uid, budgetId} = (await a.call("sync_resources")).resources[0];
       await assert.rejects(member(a, uid, "promote", {budgetId: "a-different-budget"}));
       await assert.rejects(member(a, uid, "promote", {budgetId, grant: "a-different-grant"}));
+      // Create an effects-format private file before the pre-sharing preview
+      // registers. Its existing uploads must still progress after promotion.
+      const privateId = await a.call("create_budget", { budget: { ...initial(), name: "Still private" } });
+      await settled(a);
+      const privateRemote = (await snapshot(a)).entries.find(e => e.id === privateId).remoteId;
+      assert.ok(privateRemote);
+      await open(a, budgetId);
       const offline = [];
       for (const [name, program] of [["current", binary], ...(released ? [["december", released]] : [])]) {
         const other = await join(owner, "receipt-" + name, {program});
@@ -1614,10 +1622,28 @@ export async function sharingChecks(kit) {
       for (const [name, other, program] of offline) {
         other.start(program);
         await wake(other);
+        const editId = "private-after-restart-" + name;
+        await open(other, privateRemote);
+        await edit(other, x => x.transactions.push(transaction(editId)));
+        await settled(other, a);
+        await open(a, privateRemote);
+        assert.equal((await budget(a)).transactions.filter(t => t.id === editId).length, 1, name + " could not publish on its private file");
+        await open(a, budgetId);
         const title = "New private " + name;
         await other.call("create_budget", {budget: {...initial(), name: title}});
+        if (program === released && process.env.SYNC_QA_PROMOTED !== "1") {
+          // 58125b25 can only create effects files. It does not advertise
+          // X-Sync-Resources, so even its own registration blocks conversion.
+          // Preserve the queued creation and require it to arrive on upgrade.
+          const report = await wake(other);
+          assert.equal(report.budgets.find(b => b.name === title)?.state, "queued");
+          await wake(a);
+          assert.ok(!(await snapshot(a)).entries.some(e => e.name === title));
+          await other.halt();
+          other.start(binary);
+        }
         await settled(other, a);
-        assert.ok((await snapshot(a)).entries.some(e => e.name === title), name + " failed to resume");
+        assert.equal((await snapshot(a)).entries.filter(e => e.name === title).length, 1, name + " failed to resume");
         assert.equal((await budget(a)).transactions.filter(t => t.id === "committed-" + name).length, 1);
       }
     });
@@ -1696,7 +1722,15 @@ export async function sharingChecks(kit) {
       console.error(`FAIL ${name}\n${error.stack}${server.length ? "\nThe Worker said:\n" + server.join("\n") : ""}`);
     });
   };
-  await Promise.all(checks.map(runCheck));
+  // One workerd instance and SQLite writer serve the whole suite. Limit
+  // parallel scenario setup. Keep the full simultaneous workload available
+  // for stress runs and keep every assertion and fault injection unchanged.
+  const parallel = Number(process.env.SYNC_QA_PARALLEL ?? 4);
+  assert.ok(Number.isSafeInteger(parallel) && parallel > 0, "SYNC_QA_PARALLEL must be a positive integer");
+  const pending = checks.values();
+  await Promise.all(Array.from({length: Math.min(parallel, checks.length)}, async () => {
+    for (const item of pending) await runCheck(item);
+  }));
   for (const item of fixtures) await runCheck(item);
   if (!checks.length && !fixtures.length) throw new Error("No sharing checks matched");
   if (failed.length) throw new Error(`${failed.length} of ${checks.length + fixtures.length} sharing checks failed`);
