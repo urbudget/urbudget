@@ -145,14 +145,14 @@ class CategoryScheduleWritesTest {
 
     @Test fun aTargetSaveSendsTheEditorsForm() = withModel { vm, storage ->
         val opened = app.urbudget.nativeapp.ui.TargetFields("set", "1", "1", "0", "0", "2026-10-28", "2026-10")
-        val own = app.urbudget.nativeapp.ui.targetForm(opened.copy(monthDay = "15"), opened, 120000, "2026-10", null, false, null)
+        val own = app.urbudget.nativeapp.ui.targetForm(opened.copy(monthDay = "15"), opened, 120000, "2026-10", null, false)
         val base = action(vm.sent(storage) { saveTargetForm("rent", own, "everyday") }.single())
         assertEquals(setOf("type", "categoryId", "form", "treatment"), base.keys().asSequence().toSet())
         assertEquals("setTarget", base.getString("type"))
         assertSameJson(own, base.getJSONObject("form"))
         assertEquals(15, base.getJSONObject("form").getJSONObject("fields").getInt("monthDay"))
         // A change from a later month: its form names the month.
-        val later = app.urbudget.nativeapp.ui.targetForm(opened, opened, 130000, "2026-10", "2027-01", true, null)
+        val later = app.urbudget.nativeapp.ui.targetForm(opened, opened, 130000, "2026-10", "2027-01", true)
         val change = action(vm.sent(storage) { saveTargetForm("rent", later) }.single())
         assertEquals(setOf("type", "categoryId", "form"), change.keys().asSequence().toSet())
         assertEquals("setTargetChange", change.getString("type"))

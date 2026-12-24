@@ -74,6 +74,8 @@ struct RegisterIndex: Sendable {
     static func pair(_ category: String, _ child: String?) -> String { "\(category)\u{0}\(child ?? "")" }
 
     let entries: [Entry]
+    /// Stable positions into entries. A filter can keep this order without copying or sorting receipts.
+    private let newest: [Int]
 
     /// How many transactions wait for approval in an account (or all of them).
     func awaitingApproval(_ account: String = "") -> Int { awaitingApprovalIds(account).count }
@@ -101,19 +103,28 @@ struct RegisterIndex: Sendable {
     /// The matcher's answer (every row with nothing to match), within the ids and the account, in
     /// the register's order.
     func matching(_ filter: Filter) -> [Entry] {
-        if filter.invalidAmount { return [] }
-        if let scope = filter.scope, scope.isEmpty { return [] }
-        var found = entries.filter { row in
-            (filter.matched?.receipts.contains(row.id) ?? true)
+        positions(filter).map { entries[$0] }
+    }
+
+    func positions(_ filter: Filter) -> [Int] {
+        if filter.invalidAmount || filter.scope?.isEmpty == true { return [] }
+        let defaultOrder = !["oldest", "amount", "payee"].contains(filter.order)
+        if defaultOrder, filter.matched == nil, filter.only.isEmpty, filter.scope == nil, filter.account.isEmpty {
+            return newest
+        }
+        // Non-default sorts keep the original ledger order on ties.
+        var found = (defaultOrder ? newest : Array(entries.indices)).filter { i in
+            let row = entries[i]
+            return (filter.matched?.receipts.contains(row.id) ?? true)
                 && (filter.only.isEmpty || filter.only.contains(row.id))
                 && (filter.scope?.contains(row.id) ?? true)
                 && (filter.account.isEmpty || row.accountAmounts[filter.account] != nil)
         }
         switch filter.order {
-        case "oldest": found.sort { $0.date < $1.date }
-        case "amount": found.sort { $0.amount(for: filter.account) < $1.amount(for: filter.account) }
-        case "payee": found.sort { $0.payeeOrder < $1.payeeOrder }
-        default: found.sort { $0.date != $1.date ? $0.date > $1.date : $0.created > $1.created }
+        case "oldest": found.sort { entries[$0].date < entries[$1].date }
+        case "amount": found.sort { entries[$0].amount(for: filter.account) < entries[$1].amount(for: filter.account) }
+        case "payee": found.sort { entries[$0].payeeOrder < entries[$1].payeeOrder }
+        default: break
         }
         return found
     }
@@ -137,7 +148,7 @@ struct RegisterIndex: Sendable {
 
     init(budget: JSON, reads: Reads) {
         let moneyBack = reads.moneyBack, needs = reads.needs
-        entries = budget.rows("transactions").map { t in
+        let entries = budget.rows("transactions").map { t in
             let id = t.text("id")
             var amounts: [String: Int64] = [:]
             var statuses: [String: [String]] = [:]
@@ -152,6 +163,11 @@ struct RegisterIndex: Sendable {
                 payeeOrder: t.text("payee").lowercased(), amount: t.long("amount"), accountAmounts: amounts, status: t.text("status"),
                 accountStatuses: statuses, approved: t.flag("approved", true), flag: t.text("flag"), accountFlags: flags,
                 needsCategory: needs[id] ?? [], reimbursed: moneyBack.status(id), reimbursement: moneyBack.isReimbursement(id))
+        }
+        self.entries = entries
+        newest = entries.indices.sorted {
+            let a = entries[$0], b = entries[$1]
+            return a.date != b.date ? a.date > b.date : a.created > b.created
         }
     }
 }

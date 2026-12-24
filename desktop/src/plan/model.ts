@@ -5,6 +5,7 @@
 // as it was), so what's previewed is what saving would do.
 import { api } from "../bridge";
 import { workflow, type Step } from "../steps";
+import { snoozeTarget } from "../Snooze";
 import { categoryState } from "../CategoryRow";
 import { overfunded } from "../effectiveTarget";
 import { shiftMonth } from "../format";
@@ -63,8 +64,10 @@ export type Spending = "targets" | "usual";
  * Back goes (else to the Budget page).
  */
 export type PlanFocus = { categoryId?: string; month?: string; origin?: "calendar" };
-/** A target change not saved yet, a change's removal, or how the Forecast is to count the target. */
-export type Draft = { categoryId: string; set: TargetChange } | { categoryId: string; remove: string } | { categoryId: string; treatment: TreatmentChoice };
+/** Months of a category snoozed (`on`), or their snoozes ended: this month or later ones. */
+export type SnoozeSpan = { from: string; through: string; on: boolean };
+/** A target change not saved yet, a change's removal, months snoozed or woken, or how the Forecast is to count the target. */
+export type Draft = { categoryId: string; set: TargetChange } | { categoryId: string; remove: string } | { categoryId: string; snooze: SnoozeSpan } | { categoryId: string; treatment: TreatmentChoice };
 
 /** The engine's longest period (plan.rs MAX_MONTHS). */
 export const MAX_MONTHS = 36;
@@ -125,12 +128,52 @@ export const presetWords = (p: Preset): string =>
 /** The category as its drafts would leave it, for the targets the page shows and the drafts it makes next. */
 export function drafted(c: Category, drafts: Draft[]): Category {
   let changes = c.targetChanges ?? [];
+  let snoozes = c.targetSnoozes;
+  let goal = c.goal;
+  // Ended, a month's snooze goes from the goal that kept it too (snooze.rs `end`).
+  const woken = <G extends Record<string, unknown> | null | undefined>(g: G, months: string[]): G =>
+    months.includes(String(g?.goal_snoozed_at ?? "").slice(0, 7)) ? { ...g, goal_snoozed_at: null } : g;
   for (const d of drafts) {
     if (d.categoryId !== c.id) continue;
     if ("set" in d) changes = withChange({ ...c, targetChanges: changes }, d.set);
     else if ("remove" in d) changes = changes.filter((x) => x.from !== d.remove);
+    else if ("snooze" in d) {
+      const months = spanMonths(d.snooze.from, d.snooze.through);
+      snoozes = { ...snoozes };
+      for (const m of months) if (d.snooze.on) snoozes[m] = true; else delete snoozes[m];
+      if (!d.snooze.on) {
+        goal = woken(goal, months);
+        changes = changes.map((x) => (x.goal ? { ...x, goal: woken(x.goal, months) } : x));
+      }
+    }
   }
-  return { ...c, targetChanges: changes };
+  return { ...c, goal, targetChanges: changes, ...(snoozes ? { targetSnoozes: snoozes } : {}) };
+}
+/** Every month from `from` through `through`. */
+export const spanMonths = (from: string, through: string) => Array.from({ length: monthsBetween(from, through) + 1 }, (_, i) => shiftMonth(from, i));
+/** The months from `current` on a category's target is snoozed in (snooze.rs `months`). */
+export function snoozedMonths(c: Category, current: string): string[] {
+  const kept = Object.entries(c.targetSnoozes ?? {}).filter(([, on]) => on === true).map(([m]) => m);
+  const stamped = String(versionIn(c, current).goal?.goal_snoozed_at ?? "").slice(0, 7);
+  return [...new Set([...kept, stamped])].filter((m) => /^\d{4}-\d{2}$/.test(m) && m >= current).sort();
+}
+/**
+ * The months `c` is snoozed in from `current` on, and those the drafts woke (`saved`: the category
+ * without them), each run of months that are alike together, as plan/edits.rs `snoozed` lists them.
+ */
+export type SnoozeEntry = { from: string; through: string; pending: boolean; removed: boolean };
+export function snoozeEntries(c: Category, saved: Category, current: string): SnoozeEntry[] {
+  const now = new Set(snoozedMonths(c, current));
+  const was = new Set(snoozedMonths(saved, current));
+  const out: SnoozeEntry[] = [];
+  for (const month of [...new Set([...now, ...was])].sort()) {
+    const removed = !now.has(month);
+    const pending = now.has(month) !== was.has(month);
+    const last = out[out.length - 1];
+    if (last && last.removed === removed && last.pending === pending && shiftMonth(last.through, 1) === month) last.through = month;
+    else out.push({ from: month, through: month, pending, removed });
+  }
+  return out;
 }
 /**
  * A draft change as a target editor's form (target_changes/form.rs) for the category as `b` has it
@@ -148,11 +191,16 @@ async function changeForm(b: Budget, categoryId: string, change: TargetChange, e
 /** The steps that save the drafts on `b`, in turn, as the engine saves them. */
 export async function draftSteps(b: Budget, drafts: Draft[]): Promise<Step[]> {
   const steps: Step[] = [];
-  for (const [i, d] of drafts.entries())
+  for (const [i, d] of drafts.entries()) {
+    if ("snooze" in d) {
+      const { from, through, on } = d.snooze;
+      steps.push(...spanMonths(from, through).map((month) => workflow(snoozeTarget(d.categoryId, month, on))));
+      continue;
+    }
     steps.push(workflow(
       "set" in d && !d.set.goal
-        ? // A plain amount each month stays one: after a skipped month (0, no goal) a form would
-          // read as a first target and make one with a goal, no longer the target put back.
+        ? // A plain amount each month stays one: after a month at 0 (no goal) a form would read as
+          // a first target and make one with a goal, no longer the target put back.
           { type: "setTargetChange", categoryId: d.categoryId, from: d.set.from, target: d.set.target, goal: null, ...(d.set.purchase !== undefined ? { purchase: d.set.purchase } : {}) }
         : "set" in d
         ? { ...setTargetChange(d.categoryId, await changeForm(b, d.categoryId, d.set, drafts.slice(0, i), [...steps])), ...(d.set.purchase !== undefined ? { purchase: d.set.purchase } : {}) }
@@ -160,6 +208,7 @@ export async function draftSteps(b: Budget, drafts: Draft[]): Promise<Step[]> {
           ? removeTargetChange(d.categoryId, d.remove)
           : { type: "setForecastTreatment", categoryId: d.categoryId, treatment: d.treatment },
     ));
+  }
   return steps;
 }
 
@@ -219,7 +268,7 @@ export function setTarget(c: Category, from: string, through: string | null, val
 export type ChangeEntry = { from: string; through: string | null; change: TargetChange; froms: string[] };
 const kindOf = (goal: Record<string, unknown> | null | undefined) => {
   if (!goal) return "";
-  const { goal_creation_month: _start, ...rest } = goal;
+  const { goal_creation_month: _start, goal_target: _amount, ...rest } = goal;
   return JSON.stringify(Object.keys(rest).sort().map((k) => [k, rest[k] ?? null]));
 };
 export function changeEntries(c: Category, current: string): ChangeEntry[] {
@@ -278,15 +327,19 @@ export function usePlans(budget: Budget, day: string, from: string, to: string, 
   return { saved, preview: drafts.length ? preview : null, held };
 }
 
-export type Cell = "funded" | "underfunded" | "overspent" | "overfunded" | "none" | "empty";
-/** A month's state for a category, by the budget's own rules: its filters' Overspent, Underfunded and Overfunded. */
+export type Cell = "funded" | "underfunded" | "overspent" | "overfunded" | "snoozed" | "none" | "empty";
+/**
+ * A month's state for a category, by the budget's own rules: its filters' Overspent, Underfunded,
+ * Overfunded and Snoozed. What a snoozed month is short of (a scheduled payment, a loan's minimum)
+ * or has to spare comes first, as on its row; the calendar draws the moon on it either way.
+ */
 export function cellState(c: Category, row: Row | undefined): Cell {
   if (!row) return "empty";
   const s = categoryState(row);
   if (s.status === "negative" || s.status === "credit") return "overspent";
   if (overfunded(c, row)) return "overfunded";
   if (s.status === "underfunded") return "underfunded";
-  return row.hasTarget && !s.snoozed ? "funded" : "none";
+  return s.snoozed ? "snoozed" : row.hasTarget ? "funded" : "none";
 }
 /**
  * The state in the Budget page's words. A later month below zero "runs short": what the plan
@@ -298,11 +351,12 @@ export const cellWords = (cell: Cell, planned: boolean): string =>
     underfunded: planned ? t("Planned: underfunded") : t("Underfunded"),
     overspent: planned ? t("Planned: runs short") : t("Overspent"),
     overfunded: t("Overfunded"),
+    snoozed: t("Snoozed"),
     none: t("No target"),
     empty: t("Not in the budget yet"),
   })[cell];
 /** Worst first: what a group shows for its categories. */
-export const CELL_ORDER: Cell[] = ["overspent", "underfunded", "overfunded", "funded", "none", "empty"];
+export const CELL_ORDER: Cell[] = ["overspent", "underfunded", "overfunded", "funded", "snoozed", "none", "empty"];
 export const expectedWords = (e: Expected) =>
   e.payee ||
   (e.kind === "everyday" && e.usual

@@ -235,20 +235,22 @@ fn synthetic_engine_and_report_performance() {
     // Report fingerprints include the expanded cash flow and spending figures.
     // Only the part of a card payment that pays off debt consumes its reserve.
     // Reports include margin, and category filters retain unassigned income.
+    // Compared with 8838d890, only December's snooze flags and the empty
+    // report subcategories map were added. All prior fields are byte-identical.
     // The independent balance, reserve and cash-flow assertions above guard the amounts.
     let expected: BTreeMap<String, String> = serde_json::from_value(json!({
-        "long-history/filtered-reports":"b6001e68e7a1d6bc5ca7bc92c30629e6fc7c696da41f3b82f66568ffc33514b3",
-        "long-history/history":"6727df69ec97e0c5196f474fa4f3a60c01bd43cb7c24c2e170ad0de0e0c82275",
-        "long-history/reports":"c73e6bca67bce3e4414aac5ff2855e18419745c56e2e1f8342dc74a9135f9923",
-        "long-history/selected":"aeec126e558534bbe4eddab8e59e13694d6a6ce1244a6fde5bbd74eaf71f00e4",
-        "representative/filtered-reports":"381357690fed25becc2a77bdb3048adfc8e2729a5e15f8b432a440212484b6ca",
-        "representative/history":"f99e60fe59d62dfe98972e0e59dc6ee5a0d5ad625966b6dfa6c7ba5e5e61201c",
-        "representative/reports":"3e635c663706d01c4a0ecebcde93ec3934097e129691138e93191c5742877f56",
-        "representative/selected":"9bb26b2d11329d092125efd6ef5aad94cded53f2bc1cf053b048dae9f8d01aa6",
-        "schedule-heavy/filtered-reports":"5f0a3a52805070d35f66e5d82cdd74cb5c5e8a9287d14f945c01a753a9718731",
-        "schedule-heavy/history":"21a73df21bf0eef96d5af33facc291a45f553fb738feacabe01cdcc24df4db6a",
-        "schedule-heavy/reports":"5d41b979f5189c8e192394401c0efb9799cd4f7afe4fd07984d60d6670564d5c",
-        "schedule-heavy/selected":"0d92e7addce705a09083f9c679ca413df0250cd1f1235b8521d739a6676367ff"
+        "long-history/filtered-reports":"4e9b8c0416e8091a57ef4f10b8af9ad53affdadf5edf7884ca448639e8cbe052",
+        "long-history/history":"a942f43b507cf662921e39564da33691e01dfc3f7a883f8df12d4316144daca1",
+        "long-history/reports":"65cfc438d2d133fe982277c1bc5b0a8c42c91823e41463d665b0d3c5c80efaa9",
+        "long-history/selected":"fb895876b287012a432c3bf0b6dadc171bed1e9681ed6496f80f0b7b9014e97c",
+        "representative/filtered-reports":"2890e8a75bb1cd1dd41517ed0fb0cd0dc375a3cb9ed8c64038691dc126866833",
+        "representative/history":"a237a0b7dee3265bfa34327d75a9b8aa16a41403c8baa2d5475fe28f12169e7b",
+        "representative/reports":"fc2062a8398b0cd81f6db09e008658b1e52d9430a38fc1fde3f987636185508b",
+        "representative/selected":"22c529a2a599df2821ba202ac7e21f108b44c91c422c7d545df4159b83c6bfef",
+        "schedule-heavy/filtered-reports":"eb59a9984cf16bec0ab4d0661a0a1971c9ea0367769ad8b6e8c6d11b8c6a8bb0",
+        "schedule-heavy/history":"77437a98ff9fafdcf0896e03b7b62153a473e1aed1dc47f4bdd77f1af73eaf25",
+        "schedule-heavy/reports":"23b8e222ad565fcdb7accaa36dc0d03f6fab41d40f217930d3ba39dd0a3783fd",
+        "schedule-heavy/selected":"9dd470c825e6129194c7a6ee805ea9aee56ef7d97663f47cf65abcb3defc0996"
     })).unwrap();
     assert_eq!(hashes, expected, "synthetic accounting outputs changed");
 }

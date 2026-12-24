@@ -23,6 +23,9 @@ final class SyncCoordinator {
     /// A sync code the phone's own Camera opened the app with (`urbudget://…`), until Account &
     /// sync has acted on it.
     var scannedLink: String?
+    var heldInvitation: HeldInvitation?
+    /// The library's budgets shared with others.
+    private(set) var shared: [SharedEntry] = []
 
     @ObservationIgnored private weak var store: BudgetStore?
     @ObservationIgnored private var listener: Task<Void, Never>?
@@ -111,10 +114,17 @@ final class SyncCoordinator {
         if let next = try? await store?.service("cloud_status") { status = next }
         if let library = try? await store?.service("library_snapshot") {
             pending = library.rows("entries").contains { $0.flag("pending") }
+            let entries = SharedEntry.all(library)
+            if entries != shared { shared = entries }
+            // A lock or sign-out closes the native file outside a sync pass.
+            // Invalidate the screen and its widget copy even with no new report.
+            if let store, store.identity != nil, library.has("activeId"), library["activeId"].isNull {
+                store.reload()
+            }
             // A headless BGTask may have completed before the foreground coordinator started.
             if let store, let report = lastReport, report != consumedReport {
                 consumedReport = report
-                if syncInvalidatesActive(report, library: library, identity: store.identity, revision: store.revision) { store.reload() }
+                if syncInvalidatesActive(report, library: library, identity: store.identity, revision: store.revision) { store.reloadAfterSync(report, library: library) }
             }
         }
     }
@@ -237,7 +247,7 @@ final class SyncCoordinator {
         catch { await refreshStatus(); throw error }
         let library = try await store.service("library_snapshot")
         consumedReport = report
-        if syncInvalidatesActive(report, library: library, identity: store.identity, revision: store.revision) { store.reload() }
+        if syncInvalidatesActive(report, library: library, identity: store.identity, revision: store.revision) { store.reloadAfterSync(report, library: library) }
         await refreshStatus()
         return report
     }
@@ -330,17 +340,57 @@ private final class SyncBackgroundCompletion: @unchecked Sendable {
     }
 }
 
+/// Explicit opens, legacy reports, access changes and library switches need a snapshot.
+func syncRefreshRevision(_ report: JSON, library: JSON, from: String) -> String? {
+    let id = library.text("activeId")
+    let to = report.rows("changedBudgets").first(where: { $0.text("id") == id })?.text("revision")
+        ?? report.text("activeRevision")
+    guard !id.isEmpty, from.hasPrefix(id + ":"), report.rows("accessChanges").isEmpty,
+          to.hasPrefix(id + ":"), to != from else { return nil }
+    return to
+}
+
 /// The UI may have switched budgets while awaiting the network. Resolve its identity on completion.
 func syncInvalidatesActive(_ report: JSON, library: JSON, identity: String?, revision: String) -> Bool {
     let rows = library.rows("entries")
     let active = rows.first { $0.text("id") == library.text("activeId") }
     let activePath = active.map { $0.text("path") }.flatMap { $0.isEmpty ? nil : $0 }
     if activePath != identity { return true }
+    if let id = active?.text("id"), report.rows("accessChanges").contains(where: { $0.text("id") == id }) { return true }
     guard report.has("changedBudgets") else { return report.flag("openChanged") }
     guard let id = rows.first(where: { $0.text("path") == identity })?.text("id") else { return false }
+    let observed = report.text("activeRevision")
+    if revision.hasPrefix(id + ":"), observed.hasPrefix(id + ":"), observed != revision { return true }
     return report.rows("changedBudgets").contains { $0.text("id") == id && ($0.text("revision").isEmpty || $0.text("revision") != revision) }
 }
 
 func syncBackgroundEligible(_ status: JSON) -> Bool {
     !status.text("email").isEmpty && status["sync"]["protocol"].int == 2 && status["sync"].flag("enabled")
+}
+
+/// A budget in the library shared with others, and whether this account may change it.
+struct SharedEntry: Equatable {
+    var id: String
+    var path: String
+    var canWrite: Bool
+
+    static func all(_ library: JSON) -> [SharedEntry] {
+        library.rows("entries").filter { !$0["access"].object.isEmpty }.map {
+            SharedEntry(id: $0.text("id"), path: $0.text("path"), canWrite: $0["access"].flag("canWrite", true))
+        }
+    }
+}
+
+extension [SharedEntry] {
+    /// The open one. A budget is open under its path (`BudgetStore.identity`), never its library id.
+    func open(_ identity: String?) -> SharedEntry? { first { !$0.path.isEmpty && $0.path == identity } }
+}
+
+/// An invitation accepted before sync was set up here: Account & sync finishes joining once it is.
+/// It holds a secret, so it is only ever kept in memory.
+struct HeldInvitation: Equatable {
+    var account: String
+    var code: String
+    /// Finishing it failed once: it waits to be asked again instead of trying on and on.
+    var failed = false
 }

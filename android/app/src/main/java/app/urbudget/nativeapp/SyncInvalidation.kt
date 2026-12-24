@@ -2,6 +2,16 @@ package app.urbudget.nativeapp
 
 import org.json.JSONObject
 
+/** Explicit opens, legacy reports, access changes and library switches need a snapshot. */
+internal fun syncRefreshRevision(report: JSONObject, library: JSONObject, from: String?): String? {
+    val id = library.optString("activeId")
+    if (id.isBlank() || from?.startsWith("$id:") != true || (report.optJSONArray("accessChanges")?.length() ?: 0) != 0) return null
+    val changes = report.optJSONArray("changedBudgets") ?: return null
+    val to = (0 until changes.length()).map(changes::getJSONObject).firstOrNull { it.optString("id") == id }
+        ?.optString("revision") ?: report.optString("activeRevision")
+    return to.takeIf { it.startsWith("$id:") && it != from }
+}
+
 /** Resolve the current displayed path at completion; never reuse the identity from before sync. */
 internal fun syncInvalidatesActive(report: JSONObject, library: JSONObject, identity: String?, revision: String?): Boolean {
     val entries = library.getJSONArray("entries")
@@ -9,8 +19,15 @@ internal fun syncInvalidatesActive(report: JSONObject, library: JSONObject, iden
     val active = rows.firstOrNull { it.optString("id") == library.optString("activeId") }
     val activePath = active?.optString("path")?.ifBlank { null }
     if (activePath != identity) return true
+    report.optJSONArray("accessChanges")?.let { rows ->
+        if (active != null && (0 until rows.length()).any { rows.getJSONObject(it).optString("id") == active.optString("id") }) return true
+    }
     if (!report.has("changedBudgets")) return report.optBoolean("openChanged")
     val id = rows.firstOrNull { it.optString("path") == identity }?.optString("id") ?: return false
+    if (revision?.startsWith("$id:") == true) {
+        val observed = report.optString("activeRevision")
+        if (observed.startsWith("$id:") && observed != revision) return true
+    }
     val changes = report.optJSONArray("changedBudgets") ?: return false
     return (0 until changes.length()).map(changes::getJSONObject).any {
         it.optString("id") == id && (it.optString("revision").isBlank() || it.optString("revision") != revision)

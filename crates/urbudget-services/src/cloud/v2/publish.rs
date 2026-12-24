@@ -1,4 +1,4 @@
-//! Only resolved effects cross the wire. Older formats are input or frozen retries.
+//! Only resolved effects cross the wire. Released snapshots can be upgraded in place.
 use super::*;
 use serde::Serialize;
 
@@ -16,6 +16,9 @@ impl Plan {
         version: &str,
         update: bool,
     ) -> Result<Self> {
+        if parent.is_some_and(|h| h.payload.as_ref().is_some_and(|p| p.context.get("writer").is_some()) && !effects_stream(h)) {
+            return Err("UPDATE_REQUIRED: Unknown stream writer.".into());
+        }
         let promoted = parent.is_some_and(|h| h.version == version && effects_stream(h));
         if !promoted && bootstrap["effects"] != true {
             // Deployment or enrollment paused. Leave the journal editable and
@@ -64,12 +67,47 @@ impl std::io::Write for Counter {
         Ok(())
     }
 }
-pub(super) fn pack(value: &impl Serialize) -> Result<Vec<u8>> {
-    let raw = serde_json::to_vec(value).map_err(|e| e.to_string())?;
-    if raw.len() as u64 > crypto::MAX_PLAINTEXT {
-        return Err("PAYLOAD_TOO_LARGE: The recovery checkpoint exceeds the reader limit.".into());
+// Stream JSON through gzip. Bound *both* sides even when a single string
+// dwarfs the buffer or an incompressible checkpoint cannot be uploaded.
+struct Limited<W> {
+    sink: W,
+    left: usize,
+    error: &'static str,
+}
+impl<W: std::io::Write> std::io::Write for Limited<W> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if bytes.len() > self.left {
+            return Err(std::io::Error::other(self.error));
+        }
+        let written = self.sink.write(bytes)?;
+        self.left -= written;
+        Ok(written)
     }
-    crypto::compress(&raw)
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.sink.flush()
+    }
+}
+
+pub(super) fn pack(value: &impl Serialize) -> Result<Vec<u8>> {
+    let output = Limited {
+        sink: Vec::new(),
+        left: MAX_CIPHERTEXT - crypto::FRAME_BYTES,
+        error: TOO_LARGE,
+    };
+    #[cfg(feature = "test-support")]
+    urbudget_core::test_support::sync_metrics::count("gzip_passes", 1);
+    let input = Limited {
+        sink: flate2::write::GzEncoder::new(output, flate2::Compression::default()),
+        left: crypto::MAX_PLAINTEXT as usize,
+        error: "PAYLOAD_TOO_LARGE: The recovery checkpoint exceeds the reader limit.",
+    };
+    let mut writer = std::io::BufWriter::with_capacity(64 * 1024, input);
+    serde_json::to_writer(&mut writer, value).map_err(|e| e.to_string())?;
+    let encoder = writer.into_inner().map_err(|e| e.to_string())?.sink;
+    encoder
+        .finish()
+        .map(|out| out.sink)
+        .map_err(|e| e.to_string())
 }
 
 pub(super) fn encode(
@@ -79,27 +117,36 @@ pub(super) fn encode(
     writers: &Writers,
     page: Option<&Value>,
 ) -> Result<(Vec<u8>, Payload)> {
+    #[cfg(feature = "test-support")]
+    let _time = urbudget_core::test_support::sync_metrics::span("encode");
     crate::format::check_checkpoint(budget, 10)?;
+    let format = 10;
+    // A save that says it is from an app after this one, for the sharing checks.
+    #[cfg(feature = "test-support")]
+    let (format, page) = if std::env::var_os("SYNC_QA_NEWER").is_some() { (99, None) } else { (format, page) };
     let full = Checkpoint {
-        format: 10,
+        format,
         budget,
         writers,
     };
     let mut packed = None;
     if let Some(page) = page {
-        if let Ok(delta) = pack(&Delta {
+        let saves = Delta {
             format: 10,
             saves: page,
-        }) {
+        };
+        if let Ok(delta) = pack(&saves) {
             let mut size = Counter::default();
             serde_json::to_writer(&mut size, &full).map_err(|e| e.to_string())?;
+            #[cfg(feature = "test-support")]
+            urbudget_core::test_support::sync_metrics::count("wire_checkpoint_bytes", size.0);
             // Bound a 31-page suffix to <8 MiB. Compare actual sizes on high fan-out.
-            if delta.len() + 44 <= 256 * 1024 {
+            if delta.len() + crypto::FRAME_BYTES <= 256 * 1024 && sharing::limits::page_fits(context, &saves) {
                 let small =
                     size.0 <= MAX_CIPHERTEXT * 4 / 5 && delta.len().saturating_mul(8) < size.0;
                 if !small {
                     let image = pack(&full)?;
-                    check_upload_size(image.len() + 44)?;
+                    check_upload_size(image.len() + crypto::FRAME_BYTES)?;
                     packed = Some(image);
                 }
                 if packed
@@ -113,13 +160,17 @@ pub(super) fn encode(
         }
     }
     context["writer"] = json!("effects-base-1");
+    sharing::limits::check_whole(context, &full)?;
     let image = match packed {
         Some(image) => image,
         None => pack(&full)?,
     };
-    check_upload_size(image.len() + 44)?;
+    check_upload_size(image.len() + crypto::FRAME_BYTES)?;
     seal_page(key, context, budget, &image)
 }
+
+#[cfg(feature = "test-support")]
+pub mod memo_comparison;
 
 #[cfg(test)]
 mod tests {
@@ -130,12 +181,65 @@ mod tests {
             "payload":{"format":"v2","length":1,"meta":"m","context":{"writer":writer}}})).unwrap()
     }
     #[test]
+    fn current_reader_matches_the_compatible_reader_and_rejects_future_content() {
+        let mut b = urbudget_core::test_support::sample();
+        let mut row = urbudget_core::test_support::purchase();
+        row.extra
+            .insert("unknown".into(), json!({"array":[0,"string",null]}));
+        b.transactions.push(row);
+        let image = json!({"format":10,"budget":b,"writers":{}});
+        let context = json!({"accountId":"a","budgetId":"b","keyGeneration":"1","incarnation":"i",
+            "writer":"effects-base-1","operationId":"op","parentVersion":"2"});
+        let key = [3; 32];
+        let mut cases = vec![image.clone(); 5];
+        cases[1]["format"] = json!(11);
+        cases[2]["budget"]["schemaVersion"] = json!(u64::MAX);
+        cases[3]["writers"] = Value::Null;
+        cases[4]["budget"]["transactions"][0]["amount"] = json!("invalid");
+        for (n, image) in cases.into_iter().enumerate() {
+            // Pre-streaming checkpoint producer.
+            let old = crypto::compress(&serde_json::to_vec(&image).unwrap()).unwrap();
+            let (bytes, payload) = seal_page(&key, &context, &b, &old).unwrap();
+            let mut target = head("3", "none");
+            target.payload = Some(payload);
+            let compatible = decode_checkpoint(&target, image);
+            let current = decrypt(&key, "a", &target, &bytes);
+            assert_eq!(current, compatible);
+            assert_eq!(current.is_ok(), n == 0);
+            if (1..=3).contains(&n) {
+                assert!(current.unwrap_err().starts_with("UPDATE_REQUIRED:"));
+            }
+        }
+    }
+
+    #[test]
+    fn streaming_limits_accept_exactly_the_bound_and_never_partially_write_an_overrun() {
+        use std::io::Write;
+        let mut limit = Limited {
+            sink: Vec::new(),
+            left: 4,
+            error: TOO_LARGE,
+        };
+        limit.write_all(b"abc").unwrap();
+        assert!(limit.write_all(b"de").is_err());
+        limit.write_all(b"d").unwrap();
+        assert_eq!(limit.sink, b"abcd");
+        assert!(limit
+            .write_all(b"x")
+            .unwrap_err()
+            .to_string()
+            .starts_with("PAYLOAD_TOO_LARGE"));
+    }
+
+    #[test]
     fn no_downgrade_after_activation_and_no_new_legacy_uploads() {
         let mut bootstrap =
-            json!({"effects":true,"editProofs":1,"editReceipts":1,"actions":false,"live":false});
+            json!({"effects":true,"editProofs":1,"editReceipts":1,"live":false});
         let plan = |b: &Value, h: &Head, update| Plan::select(b, Some(h), &h.version, update);
         let promoted = head("2", "effects-base-1");
-        let legacy = head("4", "ordered-1");
+        assert!(plan(&bootstrap, &head("4", "ordered-1"), true).is_err());
+        let mut legacy = head("4", "snapshot");
+        legacy.payload.as_mut().unwrap().context.as_object_mut().unwrap().remove("writer");
         assert_eq!(
             Plan::select(&bootstrap, None, "0", false).unwrap(),
             Plan::Checkpoint

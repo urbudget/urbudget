@@ -296,7 +296,7 @@ extension WidgetContext {
         case "short": return (t("\(money(bill.short)) short"), .wgWarning)
         case "funded": return (t("Money set aside"), .wgPositive)
         case "later": return (t("Next month"), .wgMuted)
-        default: return (bill.categoryName ?? t("Split"), .wgMuted)
+        default: return (bill.categoryName ?? t("category.split"), .wgMuted)
         }
     }
 }
@@ -715,7 +715,7 @@ struct AccountsWidgetView: View {
                 .padding(.top, 8)
             Text(accountKind(account.kind, c)).font(.system(size: 12.5)).foregroundStyle(Color.wgMuted).lineLimit(1)
             Spacer(minLength: 6)
-            Text(c.t("Net worth")).font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.wgMuted).lineLimit(1)
+            Text(c.t("Net Worth")).font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.wgMuted).lineLimit(1)
             SpendingAmount(text: c.money(snapshot.netWorth ?? 0), size: 17, hide: c.prefs.hideWhileLocked)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -729,7 +729,7 @@ struct AccountsWidgetView: View {
                     WidgetCaption(text: c.t("Accounts"), symbol: nil)
                     Spacer()
                     HStack(spacing: 4) {
-                        Text(c.t("Net worth")).foregroundStyle(Color.wgMuted)
+                        Text(c.t("Net Worth")).foregroundStyle(Color.wgMuted)
                         Text(c.money(snapshot.netWorth ?? 0)).fontWeight(.semibold)
                             .foregroundStyle((snapshot.netWorth ?? 0) < 0 ? Color.wgNegative : Color.wgText)
                             .privacySensitive(c.prefs.hideWhileLocked)
@@ -810,7 +810,7 @@ struct RecentWidgetView: View {
         if let other = row.transferAccount {
             what = row.amount < 0 ? c.t("To \(other)") : c.t("From \(other)")
         } else if row.split {
-            what = c.t("Split")
+            what = c.t("category.split")
         } else {
             what = row.categoryName.map { c.path($0, row.subcategoryName) } ?? (row.amount > 0 ? c.t("Unassigned") : c.t("No category"))
         }
@@ -935,7 +935,7 @@ struct NoSpendWidgetView: View {
 
     private func figures(_ days: NoSpend, _ c: WidgetContext, week: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            WidgetCaption(text: c.t("No-spend days"), symbol: nil)
+            WidgetCaption(text: c.t("No-Spend Days"), symbol: nil)
             HStack(alignment: .firstTextBaseline, spacing: 5) {
                 Text(verbatim: "\(days.count)")
                     .font(.system(size: 30, weight: .bold)).monospacedDigit()

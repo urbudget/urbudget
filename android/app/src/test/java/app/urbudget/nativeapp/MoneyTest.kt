@@ -9,6 +9,16 @@ import org.json.JSONObject
 class MoneyTest {
     @Before fun english() = EnglishWords.install()
     @Before @After fun resetFormat() { Money.configure(JSONObject().put("currency", "SAR")) }
+    @Test fun missingGroupingDiffersFromExplicitlyDisablingIt() {
+        val style = JSONObject().put("symbol","none")
+        val budget = JSONObject().put("currency","USD").put("numberFormat",style)
+        Money.configure(budget)
+        assertEquals("1,234.56", Money.format(123456, "USD"))
+        style.put("group","")
+        Money.configure(budget)
+        assertEquals("1234.56", Money.format(123456, "USD"))
+    }
+
     @Test fun wholeCurrenciesHideOnlyEmptyFractions() {
         val budget = JSONObject().put("currency", "VND").put("numberFormat",
             JSONObject().put("decimal", ",").put("group", ".").put("symbol", "none"))

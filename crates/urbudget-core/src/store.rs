@@ -55,7 +55,7 @@ fn is_backup_name(name: &str) -> bool {
 
 /// Extras that are kept for audit and export but never shown or edited in the UI.
 /// They stay in the database and in exports; they are not sent to the window.
-pub const HEAVY_EXTRAS: &[&str] = &["sourceExport"];
+pub const HEAVY_EXTRAS: &[&str] = crate::audience::DEVICE;
 
 /// Transaction fields the window never shows or edits: an import's own copy of each transaction
 /// (YNAB's), most of an imported budget's size. They are left out of what the window receives
@@ -214,6 +214,8 @@ struct EditTotals {
 /// day rules (a loan minimum past due, `effectiveTarget.overdue`) match the next full
 /// `calculate`; else by its as-of month, as before. A day must be in the as-of month.
 pub fn edit_totals(b: &Budget, month: &str, as_of: Option<&str>, day: Option<&str>) -> Result<Summary> {
+    #[cfg(feature = "test-support")]
+    let _profile = crate::test_support::sync_metrics::span("totals");
     match day {
         Some(day) => crate::engine::calculate_in(b, month, &day_context(month, as_of, day)?),
         None => match as_of {
@@ -250,8 +252,16 @@ enum Candidate {
     Posting { field: PostingField, index: usize, changed: Box<Transaction>, inverse: Box<Patch> },
 }
 
+mod incoming;
+mod register;
+pub use register::RegisterParent;
+pub(crate) use incoming::access_stamp;
+use incoming::Incoming;
+
 /// The saved budget, without heavy extras. Every edit is made on a copy and committed at once.
 struct Cache {
+    register: Option<register::Base>,
+    received: Incoming,
     totals: Option<EditTotals>,
     token: String,
     persisted: Budget,
@@ -273,14 +283,27 @@ impl Cache {
         restore_hidden(t, self.hidden.get(&t.id));
     }
     /// Restores the transactions in a patch from the window.
-    fn restore_patch(&mut self, patch: &mut Patch) {
+    fn restore_patch(&self, patch: &mut Patch) {
         if let Some(c) = &mut patch.transactions {
             for t in &mut c.upsert {
                 self.restore(t);
             }
-            keep_hidden(&mut self.hidden, &c.upsert);
         }
     }
+}
+
+// A reviewed command may allocate fresh identities. Keep exactly its changes
+// until the next attempt, without retaining a second copy of the ledger.
+// commit_prepared still enforces the preview key, date, token and write fence.
+struct ReviewedCommand {
+    token: String,
+    steps: Vec<Step>,
+    linked: bool,
+    key: String,
+    patch: Patch,
+    inverse: Patch,
+    action: Option<crate::ordered_edits::Action>,
+    schema: u32,
 }
 
 pub struct Store {
@@ -293,6 +316,7 @@ pub struct Store {
     backup_preferences: PathBuf,
     /// The approval of the edits committed inside `approved`: the key of the review the person saw.
     request: Option<(String,String)>,
+    reviewed_command: Option<Box<ReviewedCommand>>,
     approval: Option<Approval>,
     /// The as-of day the review of an edit binds, while `edit_steps` runs.
     review_day: Option<String>,
@@ -716,6 +740,8 @@ enum Rows<'a> {
 /// The sync record received content is written with, in the same transaction.
 enum Record<'a> {
     Local(Option<Box<crate::ordered_edits::Entry>>),
+    /// A complete, unpublished first revision. No live editor owns its drafts.
+    Recovery(&'a [crate::sync_storage::EditorCheckpoint]),
     /// Protocol 1: the version this budget last synced as.
     Base { revision: u64, base: &'a Budget },
     /// Protocol 2: the binding and any frozen upload. `adopting`: another incarnation of the same
@@ -727,6 +753,7 @@ enum Record<'a> {
         actions: bool,
         delivered: &'a [String],
         withdrawn: Option<&'a str>,
+        own: Option<&'a crate::sync_storage::OwnRecord>,
         dirty: bool,
         notices: &'a [String],
     },
@@ -789,6 +816,13 @@ fn write_locked(
     // Only the writer can supply an edit. Enrollment can race preparation
     // through another connection, so recheck it under the revision lock.
     let local = matches!(record, Record::Local(_));
+    if matches!(record, Record::Recovery(_))
+        && (current.revision != 0 || !current.saved_at.is_empty()
+            || crate::ordered_edits::enrolled(&tx)?
+            || tx.query_row("SELECT EXISTS(SELECT 1 FROM editor_checkpoints)", [], |r| r.get::<_, bool>(0)).map_err(error)?)
+    {
+        return Err("Cannot replace an existing budget with a recovery copy.".into());
+    }
     if let Record::Local(edit) = &record {
         if crate::ordered_edits::enrolled(&tx)? != edit.is_some() {
             return Err("CONFLICT: Sync enrollment changed while preparing this edit.".into());
@@ -799,6 +833,7 @@ fn write_locked(
                 Rows::Changes { before, .. } => *before,
                 Rows::Whole(_) => { loaded = read_rows(&tx, file_schema)?; &loaded }
             };
+            crate::sync_storage::suffix::compact(&tx)?;
             crate::ordered_edits::bootstrap(&tx, current.revision, prior)?;
         }
     }
@@ -826,6 +861,17 @@ fn write_locked(
         tx.execute("DELETE FROM local_requests WHERE rowid <= (SELECT rowid FROM local_requests ORDER BY rowid DESC LIMIT 1 OFFSET 64)",[]).map_err(error)?;
     }
     match record {
+        Record::Recovery(drafts) => {
+            for draft in drafts {
+                if draft.editor_id.is_empty() || draft.epoch.is_empty() {
+                    return Err("An editor checkpoint requires its identity and epoch.".into());
+                }
+                // Duplicate IDs are an invalid snapshot, never last-write-wins.
+                tx.execute("INSERT INTO editor_checkpoints(editor_id,epoch,data) VALUES(?1,?2,?3)",
+                    params![draft.editor_id, draft.epoch, serde_json::to_string(draft).map_err(error)?])
+                    .map_err(error)?;
+            }
+        }
         Record::Local(authored) => if let Some(edit) = authored {
             let saved = match rows {
                 Rows::Changes { after, .. } => after,
@@ -839,7 +885,7 @@ fn write_locked(
             }
             write_sync_base(&tx, revision, base)?;
         }
-        Record::V2 { binding, intent, notices, dirty, adopting, actions, delivered, withdrawn } => {
+        Record::V2 { binding, intent, notices, dirty, adopting, actions, delivered, withdrawn, own } => {
             if adopting {
                 tx.execute_batch("DELETE FROM sync_history_roots; DELETE FROM sync_reversals; DELETE FROM sync_local_lineage; DELETE FROM local_requests;").map_err(error)?;
             }
@@ -870,7 +916,10 @@ fn write_locked(
             }
             if !dirty || adopting { crate::ordered_edits::retire(&tx, status.revision)?; }
             write_binding(&tx, &status, binding, intent, dirty)?;
-            tx.execute("DELETE FROM sync_catchup WHERE id=1",[]).map_err(error)?;
+            if let Some(own) = own {
+                Store::write_own_record(&tx, own)?;
+            }
+            tx.execute("DELETE FROM sync_catchup WHERE id=1", []).map_err(error)?;
             crate::sync_storage::write_notices(&tx, binding, notices)?;
         }
     }
@@ -894,22 +943,22 @@ fn check_binding(
     {
         return Err("Resolve the pending sync operation before receiving another version.".into());
     }
-    if let Some(previous) = crate::sync_storage::read_binding(tx)? {
-        if previous.identity != binding.identity {
+    if let Some((identity, version, acknowledged)) = crate::sync_storage::binding_header(tx)? {
+        if identity != binding.identity {
             if !adopting
-                || previous.identity.account_id != binding.identity.account_id
-                || previous.identity.budget_id != binding.identity.budget_id
+                || identity.account_id != binding.identity.account_id
+                || identity.budget_id != binding.identity.budget_id
             {
                 return Err("A different sync incarnation requires explicit safe adoption.".into());
             }
             let dirty: bool = tx
                 .query_row("SELECT dirty FROM sync_local_state WHERE id=1", [], |r| r.get(0))
                 .map_err(error)?;
-            if dirty || current.revision != previous.acknowledged_local_revision {
+            if dirty || current.revision != acknowledged {
                 return Err("Preserve local edits before adopting the restored cloud budget.".into());
             }
         } else if crate::sync_storage::decimal(&binding.remote_version)?
-            < crate::sync_storage::decimal(&previous.remote_version)?
+            < crate::sync_storage::decimal(&version)?
         {
             return Err("An older remote version cannot replace verified ancestry.".into());
         }
@@ -921,15 +970,14 @@ fn check_binding(
 
 /// The binding received content acknowledges and any frozen upload, at the revision just written.
 fn write_binding(
-    tx: &Connection,
+    tx: &rusqlite::Transaction<'_>,
     status: &Status,
     binding: &crate::sync_storage::Binding,
     intent: Option<&crate::sync_storage::UploadIntent>,
     dirty: bool,
 ) -> Result<()> {
-    let mut acknowledged = binding.clone();
-    acknowledged.acknowledged_local_revision = if dirty { -1 } else { status.revision };
-    crate::sync_storage::write_binding(tx, &acknowledged)?;
+    let revision = if dirty { -1 } else { status.revision };
+    crate::sync_storage::write_binding_at(tx, binding, revision)?;
     if let Some(intent) = intent {
         let mut captured = intent.clone();
         captured.local_revision = status.revision;
@@ -1035,7 +1083,10 @@ impl Store {
             )
             .map_err(error)?;
         // Named columns: a protocol-4 file's metadata has one more.
-        connection.execute_batch("BEGIN IMMEDIATE;
+        connection.execute_batch("BEGIN IMMEDIATE").map_err(error)?;
+        // An upgraded peer could have changed the format since preflight.
+        check_versions(&connection)?;
+        connection.execute_batch("
             CREATE TABLE IF NOT EXISTS metadata (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, saved_at TEXT NOT NULL, name TEXT NOT NULL, currency TEXT NOT NULL);
             INSERT INTO metadata(id,revision,saved_at,name,currency) SELECT 1,0,'','My budget','SAR' WHERE NOT EXISTS(SELECT 1 FROM metadata WHERE id=1);
             CREATE TABLE IF NOT EXISTS accounts (id TEXT PRIMARY KEY, position INTEGER NOT NULL, data TEXT NOT NULL CHECK(json_valid(data)));
@@ -1048,7 +1099,7 @@ impl Store {
             CREATE TABLE IF NOT EXISTS sync_base (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, data BLOB NOT NULL);
             ").map_err(error)?;
         crate::sync_storage::install_schema(&connection)?;
-        crate::ordered_edits::migrate_journal(&connection)?;
+        crate::sync_storage::check_journal_writer(&connection)?;
         // Again under the write lock: another app may have changed the file since. Dropping the
         // connection on an error rolls the transaction back.
         let (version, _) = check_versions(&connection)?;
@@ -1068,6 +1119,7 @@ impl Store {
             cache: None,
             backup_preferences: path.with_file_name("backup-settings.json"),
             request: None,
+            reviewed_command: None,
             approval: None,
             review_day: None,
             update_hold: None,
@@ -1087,6 +1139,7 @@ impl Store {
         let tx = connection.transaction().map_err(error)?;
         let (storage, schema) = versions(&tx)?;
         let status = Self::status_from(&tx, path, id)?;
+        if with_budget { crate::sync_storage::check_access(&tx, path)?; }
         let budget = if with_budget { read_rows(&tx, schema).ok() } else { None };
         Ok(Access {
             storage,
@@ -1272,13 +1325,7 @@ impl Store {
     /// connection changes data_version even if it preserved the revision.
     /// Never let a draft, editor projection or heavy export enter the stream.
     pub fn publication_view(&mut self) -> Result<(std::borrow::Cow<'_, Budget>, Status)> {
-        let mut status = self.status()?;
-        if !self.cache.as_ref().is_some_and(|cache| cache.token == status.token) {
-            let (full, observed) = self.read()?;
-            self.remember(full, observed.token.clone())?;
-            status = observed;
-        }
-        let light = &self.cache.as_ref().expect("revision loaded").persisted;
+        let (light, status) = self.saved_light()?;
         let schema = format::floor(light.schema_version, light.schema_version, format::required(light).schema);
         let mut budget = std::borrow::Cow::Borrowed(light);
         if schema != light.schema_version {
@@ -1287,7 +1334,89 @@ impl Store {
         Ok((budget, status))
     }
 
+    /// All standalone reads share this revision boundary. A cold read returns
+    /// the token from the same SQLite snapshot as its rows. A warm check also
+    /// sees commits by other connections that left metadata.revision intact.
+    fn checked_cache(&mut self) -> Result<(&mut Cache, Status)> {
+        self.check_resource(false)?;
+        let mut status = self.status()?;
+        if !self.cache.as_ref().is_some_and(|cache| cache.token == status.token) {
+            let (full, observed) = self.read()?;
+            self.remember(full, observed.token.clone())?;
+            status = observed;
+        }
+        Ok((self.cache.as_mut().expect("revision loaded"), status))
+    }
+
+    /// The exact saved revision without heavy extras, before applying publication floors.
+    pub fn saved_light(&mut self) -> Result<(&Budget, Status)> {
+        let (cache, status) = self.checked_cache()?;
+        Ok((&cache.persisted, status))
+    }
+
+    /// Serialize an already-current light register by reference. The cached
+    /// register keeps import originals, so only a filtered copy may expose
+    /// those rows. saved_light checks access and the SQLite revision first.
+    pub fn saved_window(&mut self) -> Result<(std::borrow::Cow<'_, Budget>, Status)> {
+        let (saved, status) = self.saved_light()?;
+        let view = if saved.transactions.iter().any(|t| has_hidden(t) || t.extra.contains_key("hasImportSource")) {
+            std::borrow::Cow::Owned(for_window(saved))
+        } else {
+            std::borrow::Cow::Borrowed(saved)
+        };
+        Ok((view, status))
+    }
+
+    pub fn received_window_patch(&self, from: &str) -> Result<Option<(Status, Patch)>> {
+        self.check_resource(false)?;
+        let Some(cache) = &self.cache else { return Ok(None) };
+        let status = self.status()?;
+        if status.token != cache.token || cache.received.access != access_stamp(&self.connection)? {
+            return Ok(None);
+        }
+        Ok(cache.received.since(from, &status.token).map(|patch| (status, patch)))
+    }
+
+    /// Stop reads and writes without copying or discarding unacknowledged work.
+    pub fn fence_withdrawal(&self, account: &str, grant: &str) -> Result<()> {
+        let updated = self.connection.execute(
+            "UPDATE resource_access SET role='removed' WHERE account_id=?1 AND grant_id=?2",
+            rusqlite::params![account, grant],
+        ).map_err(error)?;
+        if updated == 0 { return Err(format!("ACCESS_CHANGED: {}", crate::t!("Access changed. Refresh and try again."))); }
+        Ok(())
+    }
+
+    /// Settle the end of write access under the same lock as local edits. A removed
+    /// file stays closed even if saving the device-only copy has to be retried.
+    pub fn freeze_withdrawal(&self, account: &str, grant: &str, out: bool) -> Result<Option<Value>> {
+        let tx = rusqlite::Transaction::new_unchecked(&self.connection, rusqlite::TransactionBehavior::Immediate).map_err(error)?;
+        let drafts = self.editor_checkpoints()?;
+        let recovery = match std::fs::read(self.recovery_path()) {
+            Ok(bytes) => Some(serde_json::from_slice::<Value>(&bytes).map_err(error)?),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(error(e)),
+        };
+        let pending = self.sync_dirty()? || !drafts.is_empty() || recovery.is_some();
+        if out || pending {
+            self.fence_withdrawal(account, grant)?;
+        } else {
+            // Fence a stale editor before releasing the file to the new role.
+            tx.execute("UPDATE resource_access SET role='viewer' WHERE account_id=?1 AND grant_id=?2 AND role='editor'",
+                rusqlite::params![account, grant]).map_err(error)?;
+        }
+        tx.commit().map_err(error)?;
+        if !pending { return Ok(None); }
+        let tx = self.connection.unchecked_transaction().map_err(error)?;
+        let (_, schema) = check_versions(&tx)?;
+        let budget = read_rows(&tx, schema)?;
+        validate(&budget)?;
+        tx.commit().map_err(error)?;
+        Ok(Some(serde_json::json!({"budget":budget,"drafts":drafts,"recovery":recovery})))
+    }
+
     fn read(&mut self) -> Result<(Budget, Status)> {
+        self.check_resource(false)?;
         let tx = self.connection.transaction().map_err(error)?;
         let status = Self::status_from(&tx, &self.path, &self.id)?;
         // A newer app may have upgraded the file since it was opened: refused before normalizing.
@@ -1304,6 +1433,8 @@ impl Store {
         let mut hidden = HashMap::new();
         keep_hidden(&mut hidden, &light.transactions);
         Ok(self.cache.insert(Cache {
+            register: None,
+            received: Incoming::new(access_stamp(&self.connection)?),
             totals: None,
             token,
             schema: light.schema_version,
@@ -1340,12 +1471,10 @@ impl Store {
     /// does this; the recovery file stays for an explicit recovery or export.
     pub fn invalidate_draft(&mut self) {
         self.cache = None;
+        self.reviewed_command = None;
     }
     fn cache(&mut self) -> Result<&mut Cache> {
-        if self.cache.is_none() {
-            self.load_light()?;
-        }
-        Ok(self.cache.as_mut().expect("cache loaded"))
+        self.checked_cache().map(|(cache, _)| cache)
     }
     /// Runs `f` on the saved budget, or on a copy of it with `patch` applied.
     pub fn read_draft<T>(
@@ -1367,16 +1496,11 @@ impl Store {
     /// A copy of the open budget, to read outside the store's lock. With `expected`, only if that's
     /// still the saved revision.
     pub fn working_copy(&mut self, expected: Option<&str>) -> Result<Budget> {
-        let token = self.status()?.token;
-        if expected.is_some_and(|e| e != token) {
-            return Err(t!(
-                "CONFLICT: The budget changed. Reload it before saving your edit."
-            ));
+        let cache = self.cache()?;
+        if expected.is_some_and(|e| e != cache.token) {
+            return Err(t!("CONFLICT: The budget changed. Reload it before saving your edit."));
         }
-        if self.cache.as_ref().is_none_or(|c| c.token != token) {
-            self.load_light()?;
-        }
-        Ok(self.cache.as_ref().expect("cache loaded").persisted.clone())
+        Ok(cache.persisted.clone())
     }
     /// A stable read snapshot. Callers can release the Store lock before deriving reports.
     /// The window's relative patch applies to the copy only.
@@ -1396,6 +1520,7 @@ impl Store {
         patch: Option<Patch>,
         f: impl FnOnce(Budget) -> Result<Budget>,
     ) -> Result<Patch> {
+        let token = self.status()?.token;
         let mut changes = self.read_draft(patch, |before| {
             let loans = crate::loan_records::Baseline::of(before);
             let mut after = f(before.clone())?;
@@ -1407,14 +1532,18 @@ impl Store {
             Ok(Patch::diff(before, &after))
         })?;
         if let Some(c) = &mut changes.transactions {
-            keep_hidden(&mut self.cache()?.hidden, &c.upsert);
+            // An import sends redacted rows to the editor. Attach its
+            // originals only to the revision that produced this draft.
+            keep_hidden(&mut self.current(&token)?.hidden, &c.upsert);
             c.upsert.iter_mut().for_each(hide);
         }
         Ok(changes)
     }
-    /// The saved budget (plus `patch`) with heavy extras restored, for exports.
+    /// The saved budget and draft with heavy extras restored, for exports.
     pub fn full_draft(&mut self, patch: Option<Patch>) -> Result<Budget> {
-        let cache = self.cache()?;
+        Ok(Self::export_draft(self.cache()?, patch))
+    }
+    fn export_draft(cache: &Cache, patch: Option<Patch>) -> Budget {
         let mut budget = cache.persisted.clone();
         if let Some(mut p) = patch {
             cache.restore_patch(&mut p);
@@ -1423,7 +1552,7 @@ impl Store {
         for (k, v) in &cache.heavy {
             budget.extra.entry(k.clone()).or_insert_with(|| v.clone());
         }
-        Ok(budget)
+        budget
     }
     /// A fresh start must use the same source snapshot the window used for its balances.
     pub fn fresh_start_source(
@@ -1431,12 +1560,13 @@ impl Store {
         patch: Option<Patch>,
         expected_token: &str,
     ) -> Result<Budget> {
-        if self.status()?.token != expected_token || self.cache()?.token != expected_token {
+        let cache = self.cache()?;
+        if cache.token != expected_token {
             return Err(t!(
                 "CONFLICT: The source budget changed. Fetch it and try the fresh start again."
             ));
         }
-        self.full_draft(patch)
+        Ok(Self::export_draft(cache, patch))
     }
     /// Runs `f` with `approval` for every edit it commits: the key of the review the person saw
     /// (`edit_review`). Without one, an edit that needs approval is refused and changes nothing.
@@ -1469,13 +1599,11 @@ impl Store {
 
     /// The cache, at `expected_token`. One that is behind is read again.
     fn current(&mut self, expected_token: &str) -> Result<&mut Cache> {
-        if self.status()?.token != expected_token {
+        let cache = self.cache()?;
+        if cache.token != expected_token {
             return Err(t!("CONFLICT: The budget changed. Reload it before saving your edit."));
         }
-        if !self.cache.as_ref().is_some_and(|c| c.token == expected_token) {
-            self.load_light()?;
-        }
-        Ok(self.cache.as_mut().expect("cache loaded"))
+        Ok(cache)
     }
 
     /// The review of committing `after` over the saved budget at `expected_token`. Changes nothing.
@@ -1503,13 +1631,22 @@ impl Store {
                 "CONFLICT: The budget changed. Reload it before saving your edit."
             ));
         }
-        let save = crate::commands::execute_save(&cache.persisted, steps, false)?;
-        crate::edit_review::review(
-            &Self::basis(cache),
-            &save.patch,
-            save.budget.schema_version,
-            as_of,
-        )
+        let linked = crate::ordered_edits::enrolled(&self.connection)?;
+        let save = crate::commands::execute_save(&cache.persisted, steps.clone(), linked)?;
+        let review = crate::edit_review::review(
+            &Self::basis(cache), &save.patch, save.budget.schema_version, as_of,
+        )?;
+        self.reviewed_command = (!review.approvals.is_empty()).then(|| Box::new(ReviewedCommand {
+            token: expected_token.to_owned(),
+            steps,
+            linked,
+            key: review.preview_key.clone(),
+            patch: save.patch,
+            inverse: save.inverse,
+            action: save.action,
+            schema: save.budget.schema_version,
+        }));
+        Ok(review)
     }
 
     /// The review of `patch` over the saved budget, as `edit_patch` would commit it.
@@ -1595,7 +1732,7 @@ impl Store {
                     origin,
                 )?,
                 Candidate::Posting { field, index, changed, .. } => Entry::posting(
-                    *field,
+                    *field, linked.then_some(cache.persisted.schema_version),
                     &cache.persisted.transactions[*index],
                     changed,
                     inverse.clone(),
@@ -1635,6 +1772,8 @@ impl Store {
             },
             Record::Local(entry),
         )?;
+        cache.received.clear();
+        cache.register = None;
         if patch.is_empty() {
             cache.token = status.token.clone();
             return Ok(status);
@@ -1660,15 +1799,8 @@ impl Store {
 
     /// Ready to edit at `expected_token`. Rows are read only if the cache doesn't hold them.
     pub fn prepare_edit(&mut self, expected_token: &str) -> Result<()> {
-        if self.status()?.token != expected_token {
-            return Err(t!(
-                "CONFLICT: The budget changed. Reload it before saving your edit."
-            ));
-        }
         self.check_sync_writable()?;
-        if !self.cache.as_ref().is_some_and(|c| c.token == expected_token) {
-            self.load_light()?;
-        }
+        self.current(expected_token)?;
         Ok(())
     }
 
@@ -1714,8 +1846,14 @@ impl Store {
         day: Option<&str>,
     ) -> Result<(Edit, Summary)> {
         self.prepare_edit(expected)?;
-        let result = if let Some((index, field, changed, summary)) =
-            self.posting_change(expected, &steps, month, as_of, day)?
+        let reviewed = self.reviewed_command.take().filter(|r| {
+            r.token == expected && self.approval.as_ref().is_some_and(|a| a.preview_key == r.key)
+        });
+        let shortcut = match reviewed {
+            Some(_) => None,
+            None => self.posting_change(expected, &steps, month, as_of, day)?,
+        };
+        let result = if let Some((index, field, changed, summary)) = shortcut
         {
             let one = |row: &Transaction| Patch {
                 transactions: Some(Collection {
@@ -1746,11 +1884,24 @@ impl Store {
         } else {
             self.restore_steps(&mut steps)?;
             let before = &self.cache.as_ref().expect("cache loaded").persisted;
-            let result = crate::commands::execute_save(
-                before,
-                steps,
-                crate::ordered_edits::enrolled(&self.connection)?,
-            )?;
+            let linked = crate::ordered_edits::enrolled(&self.connection)?;
+            let result = if let Some(reviewed) = reviewed {
+                if reviewed.linked != linked || reviewed.steps != steps {
+                    self.reviewed_command = Some(reviewed);
+                    return Err(crate::edit_review::stale_preview());
+                }
+                let mut budget = before.clone();
+                reviewed.patch.clone().apply(&mut budget);
+                budget.schema_version = reviewed.schema;
+                crate::commands::Save {
+                    budget,
+                    patch: reviewed.patch,
+                    inverse: reviewed.inverse,
+                    action: reviewed.action,
+                }
+            } else {
+                crate::commands::execute_save(before, steps, linked)?
+            };
             let summary = edit_totals(&result.budget, month, as_of, day)?;
             let prepared = PreparedEdit {
                 inverse: Some(result.inverse),
@@ -2109,6 +2260,34 @@ impl Store {
         self.save_at(budget, expected_token, 0, false, Origin::User)
     }
 
+    /// Only the recovery publisher may use this on its reserved file. A nonempty
+    /// first revision proves that every checkpoint committed in the same WAL
+    /// transaction. Verify a prior commit before resuming a failed publication.
+    pub(crate) fn initialize_recovery(
+        &mut self, budget: &mut Budget, drafts: &[crate::sync_storage::EditorCheckpoint],
+    ) -> Result<()> {
+        self.check_sync_writable()?;
+        let status = self.status()?;
+        validate(budget)?;
+        let (file, schema) = self.floor_for(budget, 0)?;
+        budget.schema_version = schema.max(file);
+        if !status.saved_at.is_empty() {
+            if status.revision != 1 || self.saved()?.0 != *budget || self.editor_checkpoints()? != drafts {
+                return Err("The unfinished recovery copy changed.".into());
+            }
+            return Ok(());
+        }
+        write_locked(
+            Target {
+                connection: &mut self.connection, path: &self.path, id: &self.id,
+                request: None, hold: &self.update_hold,
+            },
+            &status.token, None, || "The recovery destination changed.".into(),
+            (schema > file).then_some(schema), Rows::Whole(budget), Record::Recovery(drafts),
+        )?;
+        Ok(())
+    }
+
     /// `save` for an edit the person makes: refused without the approvals it needs, as every
     /// other edit is (`edit_review`).
     pub fn save_reviewed(&mut self, budget: &Budget, expected_token: &str) -> Result<Status> {
@@ -2293,13 +2472,13 @@ impl Store {
         binding: &crate::sync_storage::Binding,
         intent: Option<&crate::sync_storage::UploadIntent>,
     ) -> Result<Status> {
-        self.save_sync_v2_inner(budget, expected_token, binding, intent, ReceiveMode::Download, &[], false, &[], None)
+        self.save_sync_v2_inner(std::borrow::Cow::Borrowed(budget), expected_token, binding, intent, ReceiveMode::Download, &[], false, &[], None, None)
     }
 
     pub fn save_merge_with_notices(&mut self, budget: &Budget, expected_token: &str,
         binding: &crate::sync_storage::Binding, intent: Option<&crate::sync_storage::UploadIntent>,
         notices: &[String]) -> Result<Status> {
-        self.save_sync_v2_inner(budget, expected_token, binding, intent, ReceiveMode::Merge, notices, false, &[], None)
+        self.save_sync_v2_inner(std::borrow::Cow::Borrowed(budget), expected_token, binding, intent, ReceiveMode::Merge, notices, false, &[], None, None)
     }
 
     /// A clean old incarnation may follow an explicit remote restore automatically. Unknown
@@ -2310,7 +2489,7 @@ impl Store {
         expected_token: &str,
         binding: &crate::sync_storage::Binding,
     ) -> Result<Status> {
-        self.save_sync_v2_inner(budget, expected_token, binding, None, ReceiveMode::Adopt, &[], false, &[], None)
+        self.save_sync_v2_inner(std::borrow::Cow::Borrowed(budget), expected_token, binding, None, ReceiveMode::Adopt, &[], false, &[], None, None)
     }
 
     /// Install the writer fence, cursor, projection and queue in one transaction.
@@ -2328,22 +2507,38 @@ impl Store {
         } else {
             ReceiveMode::Merge
         };
-        self.save_sync_v2_inner(budget, token, binding, None, mode, notices, true, &[], None)
+        self.save_sync_v2_inner(std::borrow::Cow::Borrowed(budget), token, binding, None, mode, notices, true, &[], None, None)
     }
 
     pub fn receive_verified(&mut self, budget: &Budget, token: &str,
         binding: &crate::sync_storage::Binding, notices: &[String], stream: bool, delivered: &[String]) -> Result<Status> {
-        self.save_sync_v2_inner(budget, token, binding, None, ReceiveMode::Merge, notices, stream, delivered, None)
+        self.save_sync_v2_inner(std::borrow::Cow::Borrowed(budget), token, binding, None, ReceiveMode::Merge, notices, stream, delivered, None, None)
     }
 
-    pub fn receive_after_lookup(&mut self, budget: &Budget, token: &str,
-        binding: &crate::sync_storage::Binding, notices: &[String], stream: bool, retired: &[String], withdrawn: Option<&str>) -> Result<Status> {
-        self.save_sync_v2_inner(budget, token, binding, None, ReceiveMode::Merge, notices, stream, retired, withdrawn)
+    /// The personal cursor and learned field names describe this exact
+    /// projection. Persist them even when only the learned names changed.
+    pub fn install_download(
+        &mut self,
+        binding: &crate::sync_storage::Binding,
+        token: &str,
+        stream: bool,
+        adopting: bool,
+        own: Option<&crate::sync_storage::OwnRecord>,
+    ) -> Result<Status> {
+        let mode = if adopting { ReceiveMode::Adopt } else if stream { ReceiveMode::Merge } else { ReceiveMode::Download };
+        self.save_sync_v2_inner(std::borrow::Cow::Borrowed(&binding.base), token, binding, None,
+            mode, &[], stream, &[], None, own)
+    }
+
+    pub fn receive_after_lookup(&mut self, budget: Budget, token: &str,
+        binding: &crate::sync_storage::Binding, notices: &[String], stream: bool, retired: &[String], withdrawn: Option<&str>,
+        own: Option<&crate::sync_storage::OwnRecord>) -> Result<Status> {
+        self.save_sync_v2_inner(std::borrow::Cow::Owned(budget), token, binding, None, ReceiveMode::Merge, notices, stream, retired, withdrawn, own)
     }
 
     fn save_sync_v2_inner(
         &mut self,
-        budget: &Budget,
+        budget: std::borrow::Cow<'_, Budget>,
         expected_token: &str,
         binding: &crate::sync_storage::Binding,
         intent: Option<&crate::sync_storage::UploadIntent>,
@@ -2352,10 +2547,12 @@ impl Store {
         actions: bool,
         delivered: &[String],
         withdrawn: Option<&str>,
+        own: Option<&crate::sync_storage::OwnRecord>,
     ) -> Result<Status> {
         let adopting = matches!(mode, ReceiveMode::Adopt);
         if !adopting {
-            self.check_sync_writable()?;
+            self.check_resource(false)?;
+            self.check_receive()?;
         }
         // Incoming changes to the same budget wait only for editors that may still be open.
         // Replacing it with another incarnation waits for every draft, a dead process's too.
@@ -2372,9 +2569,9 @@ impl Store {
                 "Resolve this budget's recovery before adopting another incarnation.".into(),
             );
         }
-        validate(budget)?;
+        validate(&budget)?;
         crate::sync_storage::valid_identity(&binding.identity)?;
-        let (budget, _) = split(budget.clone());
+        let (budget, _) = split(budget.into_owned());
         if let Some(intent) = intent {
             if intent.identity != binding.identity
                 || intent.expected_version != binding.remote_version
@@ -2394,14 +2591,16 @@ impl Store {
         // Persist the parent and the pending changes atomically. Until a request
         // can actually be sent, this is the same restart queue as any local save.
         let dirty = intent.is_some() || budget != binding.base || (actions && !adopting && self.has_undelivered(delivered)?);
-        self.save_received(budget, expected_token, Record::V2 { binding, intent, adopting, dirty, notices, actions, delivered, withdrawn })
+        self.save_received(budget, expected_token, Record::V2 { binding, intent, adopting, dirty, notices, actions, delivered, withdrawn, own })
     }
 
     /// Received content, without heavy extras (the saved ones stay): kept at the file's floor,
     /// adopting what it needs after a verified backup, as a restore does, and written with its
     /// sync record. The caller validated it; the engine has already applied the ordered edits.
     fn save_received(&mut self, mut budget: Budget, expected_token: &str, record: Record<'_>) -> Result<Status> {
-        self.cache()?;
+        if self.cache()?.token != expected_token {
+            return Err(t!("CONFLICT: The database changed while syncing. Sync tries again shortly."));
+        }
         let (file, schema) = self.floor_for(&budget, 0)?;
         if schema > file && !self.status()?.saved_at.is_empty() {
             // The same revision may already have been protected by a
@@ -2412,6 +2611,9 @@ impl Store {
         let Store { connection, path, id, cache, update_hold, .. } = self;
         let cache = cache.as_mut().expect("cache loaded");
         let patch = Patch::diff(&cache.persisted, &budget);
+        let access = access_stamp(connection)?;
+        let eligible = matches!(&record, Record::V2 { actions: true, adopting: false, dirty: false, .. })
+            && cache.schema == schema;
         let status = write_locked(
             Target { connection, path, id, request:None, hold: update_hold },
             expected_token,
@@ -2425,9 +2627,25 @@ impl Store {
                 heavy_json: &cache.heavy_json,
             },
             record,
-        )?;
+        );
+        let status = match status {
+            Ok(status) => status,
+            Err(error) => {
+                self.invalidate_draft();
+                return Err(error);
+            }
+        };
+        cache.register = None;
         cache.schema = schema;
         cache.content = std::mem::take(&mut cache.content).union(&format::required_by_patch(&patch));
+        cache.totals = None;
+        if let Some(rows) = &patch.transactions {
+            for id in rows.delete.iter().chain(rows.upsert.iter().map(|t| &t.id)) {
+                cache.hidden.remove(id);
+            }
+            keep_hidden(&mut cache.hidden, &rows.upsert);
+        }
+        cache.received.record(access, expected_token, &status.token, eligible, patch);
         cache.persisted = budget;
         cache.token = status.token.clone();
         Ok(status)
@@ -2436,14 +2654,14 @@ impl Store {
     /// Applies due schedules to the saved budget and commits them.
     pub fn run_schedules(&mut self, expected_token: &str, through: &str) -> Result<Snapshot> {
         let mut status = self.status()?;
-        if status.token != expected_token || self.cache()?.token != expected_token {
+        if status.token != expected_token {
             return Err(t!("CONFLICT: Database changed before scheduled posting."));
         }
         // While a newer UrBudget's cloud copy holds the budget, nothing is posted (plan 5.4): what
         // comes due waits for the update, and the window's upkeep isn't told of a refusal.
         let held = self.update_held()?;
         let enrolled=crate::ordered_edits::enrolled(&self.connection)?;
-        let cache = self.cache()?;
+        let cache = self.current(expected_token)?;
         let before = &cache.persisted;
         let mut next = before.clone();
         // Transactions dated ahead are scheduled ones; then whatever is due is entered.
@@ -2465,8 +2683,7 @@ impl Store {
             // As every save does, this one ends the recovery an earlier failed edit left.
             let _ = self.discard_recovery();
         }
-        let Cache { persisted, hidden, .. } = self.cache()?;
-        keep_hidden(hidden, &persisted.transactions);
+        let persisted = &self.current(&status.token)?.persisted;
         Ok(Snapshot {
             budget: persisted.clone(),
             token: status.token,
@@ -2760,12 +2977,10 @@ impl Store {
             let patch: Patch =
                 serde_json::from_value(value.get("patch").cloned().unwrap_or_default())
                     .map_err(error)?;
-            let saved = revision(&self.status()?.token).to_owned();
             let cache = self.cache()?;
             let mut budget = cache.persisted.clone();
             patch.clone().apply(&mut budget);
-            let matches = own && base == saved && revision(&cache.token) == saved;
-            keep_hidden(&mut cache.hidden, &budget.transactions);
+            let matches = own && base == revision(&cache.token);
             let view = serde_json::json!({ "budget": for_window(&budget), "matches": matches });
             let prepared = if recorded && matches {
                 Some(PreparedEdit {
@@ -3481,6 +3696,57 @@ mod tests {
             .starts_with("CONFLICT:"));
         assert_eq!(a.load().unwrap().budget.name, "Other window");
     }
+    #[test]
+    fn draft_readers_and_receive_share_the_current_sqlite_revision() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("budget.db");
+        let mut store = Store::open(&path).unwrap();
+        let first = store.load().unwrap();
+        let other = Connection::open(&path).unwrap();
+        crate::sync_storage::register_writer(&other).unwrap();
+        let rename = |name| other.execute("UPDATE metadata SET name=?1", [name]).unwrap();
+        rename("First");
+        assert_eq!(store.read_draft(None, |b| Ok(b.name.clone())).unwrap(), "First");
+        rename("Second");
+        assert_eq!(store.snapshot_draft(None).unwrap().name, "Second");
+        rename("Third");
+        assert_eq!(store.full_draft(None).unwrap().name, "Third");
+        rename("Fourth");
+        assert!(store.save_synced(&first.budget, &first.token, 2, &first.budget)
+            .unwrap_err().starts_with("CONFLICT:"));
+        assert_eq!(store.working_copy(None).unwrap().name, "Fourth");
+        // A diff against the stale cache would miss the name reverting.
+        rename("Fifth");
+        let token = store.status().unwrap().token;
+        store.save_synced(&first.budget, &token, 2, &first.budget).unwrap();
+        assert_eq!(store.saved().unwrap().0.name, first.budget.name);
+    }
+
+    #[test]
+    fn discarded_previews_cannot_replace_a_saved_import_original() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(&dir.path().join("budget.db")).unwrap();
+        let mut saved = sample();
+        let mut t = purchase();
+        t.extra.insert("source".into(), serde_json::json!({"original":1}));
+        saved.transactions.push(t);
+        let token = store.status().unwrap().token;
+        let token = store.save(&saved, &token).unwrap().token;
+        let mut preview = saved.clone();
+        preview.transactions[0].extra.insert("source".into(), serde_json::json!({"draft":2}));
+        let patch = Patch::diff(&saved, &preview);
+        store.read_draft(Some(patch.clone()), |_| Ok(())).unwrap();
+        store.snapshot_draft(Some(patch.clone())).unwrap();
+        store.full_draft(Some(patch.clone())).unwrap();
+        let journal = serde_json::json!({"version":2,"baseRevision":revision(&token),"patch":patch});
+        std::fs::write(store.recovery_path(), journal.to_string()).unwrap();
+        assert!(store.read_recovery().unwrap().unwrap()["matches"] == true);
+        store.discard_recovery().unwrap();
+        let mut redacted = for_window(&saved).transactions.remove(0);
+        store.cache().unwrap().restore(&mut redacted);
+        assert_eq!(redacted.extra["source"], saved.transactions[0].extra["source"]);
+    }
+
     #[test]
     fn raw_sql_change_is_detected_even_without_revision_bump() {
         let dir = tempfile::tempdir().unwrap();

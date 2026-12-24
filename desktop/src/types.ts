@@ -76,6 +76,8 @@ export type Category = {
   forecastTreatment?: "everyday" | "setAside";
   /** The target from later months (Request 59), sorted by `from`; read with targetChanges.ts. */
   targetChanges?: TargetChange[];
+  /** The months its target is snoozed in, besides the one its goal keeps (snooze.rs). */
+  targetSnoozes?: Record<string, boolean>;
   source?: Record<string, unknown>;
 };
 /**
@@ -512,6 +514,7 @@ export type PortfolioHolding = {
  * the budget's currency; rates and shares are fractions; a figure that can't be known is null.
  */
 export type Portfolio = {
+  termDeposits?: { upcoming: { date: string; due: boolean }[]; totals: { gain: number; closing: number }; months: { month: string; balance: number }[] };
   from: string;
   to: string;
   total: { start: number; end: number; put: number; gain: number; rate: number | null; yearly: number | null; days: number; realised: number | null };
@@ -706,6 +709,8 @@ export type Summary = {
   activity: number;
   available: number;
   income: number;
+  depositTransfers?: number;
+  depositIncome?: number;
   /** Spending this month with no category (negative): overspending, as YNAB's Uncategorized row.
    * Its cash comes out of Ready to Assign the month after. */
   uncategorized: number;
@@ -761,6 +766,11 @@ export type Summary = {
     /** The month's target is snoozed: a linked loan goal's while nothing it protects is left
      * uncovered, another target's when it asks for an amount and its snooze is in this month. */
     snoozed?: boolean;
+    /** What its Snooze button does (snooze.rs): the month's target, or a loan plan's optional extra,
+     * can be snoozed, or is and that can be ended. Absent for neither, and in a month gone by. */
+    snooze?: "can" | "on";
+    /** While it's snoozed, the month it asks again. */
+    snoozedUntil?: string;
     /** The month's target asks for something: an amount, or a linked loan goal. */
     hasTarget: boolean;
     /** How many of the month's money moves changed its Assigned. */

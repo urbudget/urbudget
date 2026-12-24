@@ -240,9 +240,6 @@ impl Action {
             .collect()
     }
     pub(in crate::ordered_edits) fn bind_lifetimes(&mut self, writers: &Writers) {
-        if self.version < DECISIONS {
-            return;
-        }
         let mut added = BTreeSet::new();
         for op in std::iter::once(&mut self.first).chain(&mut self.then) {
             let Operation::Records(row) = op else {

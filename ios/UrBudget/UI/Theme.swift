@@ -8,9 +8,14 @@ import UIKit
 /// and its neighbours in Platform.swift), not iOS's black. Type follows iOS.
 extension Color {
     static let urAccent = Color(light: 0x0068DA, dark: 0x5B93FF)
+    /// Behind the amount keypad's keys.
+    static let keypadBackground = Color(light: 0xD1D3D9, dark: 0x1D2133)
     static let urPositive = Color(light: 0x197A35, dark: 0x56C67F)
     static let urNegative = Color(light: 0xCC2229, dark: 0xFF8077)
     static let urWarning = Color(light: 0xAD4F00, dark: 0xE2B44A)
+    /// A target snoozed for the month: asleep, neither done nor wanting. Apart from the green,
+    /// orange and red of one that's awake.
+    static let urSnooze = Color(light: 0x5A4BC4, dark: 0xB3A7FF)
     /// Yellow for spending that still needs a category.
     static let urAttention = Color(light: 0xFFCC00, dark: 0xE2B44A)
     static let urOnAttention = Color(light: 0x1D1D1F, dark: 0x14161A)
@@ -61,6 +66,7 @@ extension Tone {
         case .warning: return .urWarning
         case .positive: return .urPositive
         case .muted: return .secondary
+        case .snoozed: return .urSnooze
         }
     }
 }

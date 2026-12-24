@@ -2,6 +2,7 @@ package app.urbudget.nativeapp
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import app.urbudget.nativeapp.ui.row
 import app.urbudget.nativeapp.ui.rows
 import app.urbudget.nativeapp.ui.text
@@ -28,7 +29,15 @@ class EngineEditLifecycleTest {
     private fun budget(name: String, seed: Long = 31) = SyntheticBudget.build(transactions = 500, seed = seed).put("name", name)
     private fun plainRows(vm: BudgetViewModel) = vm.state.value.budget!!.rows("transactions").filter(Edits::plain).map { it.text("id") }
     private fun tap(vm: BudgetViewModel, id: String, memo: String) { vm.runCommand("workflow", Edits.bulk(listOf(id), "memo", memo)); vm.settle() }
-    private fun openVia(vm: BudgetViewModel, id: String) { vm.service("library_open", JSONObject().put("id", id)); vm.settle() }
+    // Library calls run outside the edit queue. Wait for the service to schedule its
+    // refresh before draining the queue, so the next edit sees the selected budget.
+    private fun library(vm: BudgetViewModel, method: String, id: String) {
+        runBlocking { withTimeout(60_000) { vm.service(method, JSONObject().put("id", id)).join() } }
+        vm.settle()
+        assertNull(method, vm.state.value.error)
+    }
+
+    private fun openVia(vm: BudgetViewModel, id: String) = library(vm, "library_open", id)
 
     /** What holds after anything that replaces the budget: the copy is the store's, and the next edit lands there. */
     private fun landsHere(vm: BudgetViewModel, d: EditDriver, name: String, holds: (String) -> Any = d::verify) {
@@ -106,8 +115,18 @@ class EngineEditLifecycleTest {
         session.make(budget("No text"))
         val vm = session.model()
         val repository = BudgetViewModel::class.java.getDeclaredField("repository").apply { isAccessible = true }.get(vm)
-        fun current() = BudgetRepository::class.java.getDeclaredField("current").apply { isAccessible = true }.get(repository)
-        fun check(step: String) { vm.settle(); assertNull(vm.state.value.error); assertNotNull(vm.state.value.budget); assertNull(step, current()) }
+        fun check(step: String) {
+            vm.settle()
+            assertNull(vm.state.value.error)
+            assertNotNull(vm.state.value.budget)
+            // Look for a serialized budget under any field name. The old text cache was removed.
+            for (field in BudgetRepository::class.java.declaredFields) {
+                if (java.lang.reflect.Modifier.isStatic(field.modifiers)) continue
+                field.isAccessible = true
+                val text = field.get(repository) as? CharSequence ?: continue
+                assertFalse("$step: JSON held in ${field.name}", text.trimStart().startsWith("{"))
+            }
+        }
         check("after a load")
         val row = plainRows(vm).first()
         vm.runCommand("workflow", Edits.bulk(listOf(row), "memo", "A command"))
@@ -223,7 +242,14 @@ class EngineEditLifecycleTest {
         // A budget that came in whole stays in the draft as it was sent, and only rows read back fill in
         // what the engine works out (`unassigned`), so `verify`'s draft and rows differ until a full read.
         landsHere(vm, d, "import", d::onTheDraft)
-        // The import is one change: Undo puts the created budget back.
+        // landsHere added a memo after the import. Undo that edit first, then
+        // the import itself must put the created budget back in one step.
+        vm.undo()
+        vm.settle()
+        assertNull(vm.state.value.error)
+        assertEquals("Imported", vm.state.value.budget!!.getString("name"))
+        assertNotEquals("After import", storedRow(plainRows(vm).first())!!.text("memo"))
+        d.onTheDraft("undo post-import edit")
         vm.undo()
         vm.settle()
         assertEquals(name, vm.state.value.budget!!.getString("name"))
@@ -249,16 +275,13 @@ class EngineEditLifecycleTest {
         d.verify("fresh start")
 
         openVia(vm, id)
-        vm.service("library_trash", JSONObject().put("id", started))
-        vm.settle()
+        library(vm, "library_trash", started)
         assertNull(vm.state.value.error)
         landsHere(vm, d, "trashed another")
 
-        vm.service("library_trash", JSONObject().put("id", id))
-        vm.settle()
+        library(vm, "library_trash", id)
         assertNull("Nothing's open", vm.state.value.budget)
-        vm.service("library_restore", JSONObject().put("id", id))
-        vm.settle()
+        library(vm, "library_restore", id)
         openVia(vm, id)
         assertEquals("Trash", vm.state.value.budget!!.getString("name"))
         landsHere(vm, d, "restored")

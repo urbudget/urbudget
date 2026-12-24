@@ -253,8 +253,8 @@ fn the_fingerprints_notice_money_and_the_synthetic_labels_resolve() {
     let labeled = label(&strip(&b));
     let request = crate::spending::Request::read(&json!({"from": "2026-10", "to": "2026-10", "parentCategoryId": "food"})).unwrap();
     let rows = crate::spending::breakdown(&labeled, &request).unwrap().rows;
-    assert!(rows.iter().any(|r| r.subcategory_id.as_deref().is_some_and(|id| id.starts_with(SYNTHETIC))), "{rows:?}");
+    assert!(rows.iter().any(|r| r.bucket.subcategory_id.as_deref().is_some_and(|id| id.starts_with(SYNTHETIC))), "{rows:?}");
     let plain_rows = crate::spending::breakdown(&strip(&b), &request).unwrap().rows;
-    assert!(plain_rows.iter().all(|r| r.subcategory_id.is_none()));
+    assert!(plain_rows.iter().all(|r| r.bucket.subcategory_id.is_none()));
     assert_eq!(rows.iter().map(|r| r.amount).sum::<i64>(), plain_rows.iter().map(|r| r.amount).sum::<i64>());
 }

@@ -805,11 +805,15 @@ internal object NativeSmsAnalyzer : SmsAnalyzer {
 }
 
 /**
- * Sending is allowed once per provider and model; a change of either asks again. Since the page reads
+ * Sending is allowed once per provider and model (and, for another service the user added, its address); a change of any asks again. Since the page reads
  * by itself when it opens, a permission given for reading only on a tap (before version 2) asks again too.
  */
 internal fun smsConsented(saved: String?, connection: JSONObject): Boolean = runCatching {
     val consent = JSONObject(saved ?: return false)
-    consent.optInt("v") == 2 && consent.text("provider") == connection.text("provider") && consent.text("model") == connection.text("model")
+    consent.optInt("v") == 2 && consent.text("provider") == connection.text("provider") && consent.text("model") == connection.text("model") &&
+        consent.text("address") == smsServiceAddress(connection)
 }.getOrDefault(false)
-internal fun smsConsent(connection: JSONObject): String = JSONObject().put("v", 2).put("provider", connection.text("provider")).put("model", connection.text("model")).toString()
+internal fun smsConsent(connection: JSONObject): String = JSONObject().put("v", 2).put("provider", connection.text("provider")).put("model", connection.text("model"))
+    .apply { smsServiceAddress(connection).takeIf(String::isNotEmpty)?.let { put("address", it) } }.toString()
+/** Where another service the user added is: two of them can offer a model of the same name. Empty for the others. */
+private fun smsServiceAddress(connection: JSONObject): String = if (connection.text("provider") == "custom") connection.text("customAddress") else ""

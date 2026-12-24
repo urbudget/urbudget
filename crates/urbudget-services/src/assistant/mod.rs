@@ -1,6 +1,6 @@
 //! The budget assistant: a chat panel that reads the budget through tools and proposes changes
 //! the user applies. It signs in with ChatGPT (the user's plan pays), uses an OpenAI or
-//! Anthropic API key, or a model the user runs on their own server. Conversations and
+//! Anthropic API key, another AI service they add, or a model they run on their own server. Conversations and
 //! attachments stay in the budget's folder.
 mod agent;
 mod phone;
@@ -112,6 +112,9 @@ pub struct Settings {
     pub told_about: Option<Provider>,
     /// Where the user's own model server answers (`local::addresses`), once it has; empty before.
     pub local_address: String,
+    /// Where the service the user added answers. The address its key goes to is kept with the
+    /// key (`Assistant::service`); this one is what the settings show, also once the key is gone.
+    pub custom_address: String,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -126,6 +129,7 @@ impl Default for Settings {
             plan_notice_seen: false,
             told_about: None,
             local_address: String::new(),
+            custom_address: String::new(),
         }
     }
 }
@@ -135,6 +139,7 @@ fn provider_name(p: Provider) -> &'static str {
         Provider::Openai => "openai",
         Provider::Anthropic => "anthropic",
         Provider::Local => "local",
+        Provider::Custom => "custom",
     }
 }
 fn secret_service(p: Provider) -> &'static str {
@@ -144,6 +149,7 @@ fn secret_service(p: Provider) -> &'static str {
         Provider::Anthropic => "com.localbudget.desktop.assistant.anthropic-key",
         // Nothing is kept under it: a local server takes no key.
         Provider::Local => "com.localbudget.desktop.assistant.local",
+        Provider::Custom => "com.localbudget.desktop.assistant.custom",
     }
 }
 
@@ -212,6 +218,8 @@ impl Assistant {
         Self(Arc::new(AssistantState {
             data_dir,
             http: reqwest::Client::builder()
+                // A redirect could take the key or the budget to another address than the user's.
+                .redirect(reqwest::redirect::Policy::none())
                 .connect_timeout(std::time::Duration::from_secs(20))
                 .read_timeout(std::time::Duration::from_secs(300))
                 .build()
@@ -276,6 +284,11 @@ impl Assistant {
         let _ = vault::delete(secret_service(p));
         lock(&self.memory).remove(secret_service(p));
     }
+    /// The address and key of the service the user added. They're kept as one secret, so a key
+    /// can only ever go to the address it was entered for.
+    fn service(&self) -> Option<(String, String)> {
+        self.secret(Provider::Custom)?.split_once('\n').map(|(address, key)| (address.to_owned(), key.to_owned()))
+    }
 
     /// The bearer token or key for the chosen service, refreshing the ChatGPT sign-in if needed,
     /// or the address of the user's own model server.
@@ -288,10 +301,13 @@ impl Assistant {
             }
             return Ok(Credentials { provider, secret: String::new(), address: settings.local_address });
         }
+        let keyless = || Failure::new(FailureKind::SignIn, t!("Add your API key in Settings to use the assistant."));
+        if provider == Provider::Custom {
+            let (address, secret) = self.service().ok_or_else(keyless)?;
+            return Ok(Credentials { provider, secret, address });
+        }
         if provider != Provider::Chatgpt {
-            let secret = self.secret(provider).ok_or_else(|| {
-                Failure::new(FailureKind::SignIn, t!("Add your API key in Settings to use the assistant."))
-            })?;
+            let secret = self.secret(provider).ok_or_else(keyless)?;
             return Ok(Credentials { provider, secret, address: String::new() });
         }
         let signed_out = || Failure::new(FailureKind::SignIn, t!("Sign in with ChatGPT to use the assistant."));
@@ -335,11 +351,20 @@ impl Assistant {
             }
         }
         let credentials = self.credentials().await?;
-        let list = llm::models(&self.http, &credentials).await?;
+        let mut list = match llm::models(&self.http, &credentials).await {
+            // A service that doesn't list its models was told which one to use.
+            Err(f) if f.detail == local::UNLISTED => vec![],
+            other => other?,
+        };
+        if provider == Provider::Custom {
+            let chosen = self.settings().models.get(provider_name(provider)).cloned();
+            list.extend(chosen.filter(|m| !list.iter().any(|l| l.id == *m)).map(|m| llm::Model { id: m.clone(), name: m }));
+        }
         lock(&self.models).insert(provider, list.clone());
         Ok(list)
     }
-    /// The model to use: the user's choice, or the service's first.
+    /// The model to use: the user's choice, or the service's first. A service the user added has
+    /// no first: its list is in no order, and any of it may be costly or not for conversations.
     pub async fn model(&self) -> Result<String, Failure> {
         let s = self.settings();
         if let Some(m) = s.models.get(provider_name(s.provider)).filter(|m| !m.is_empty()) {
@@ -347,6 +372,9 @@ impl Assistant {
         }
         if s.provider == Provider::Anthropic {
             return Ok(anthropic::DEFAULT_MODEL.into());
+        }
+        if s.provider == Provider::Custom {
+            return Err(Failure::new(FailureKind::Model, t!("Choose a model in Settings to use the assistant.")));
         }
         let list = self.model_list(false).await?;
         list.first()
@@ -437,8 +465,10 @@ fn folder(db: &Database) -> Result<PathBuf, String> {
 #[serde(rename_all = "camelCase")]
 pub struct StatusView {
     provider: Provider,
-    /// Signed in, or a key is saved, for the chosen service.
+    /// The chosen service can be asked: signed in, or a key is saved, and a model is known.
     ready: bool,
+    /// Signed in, or a key is saved, though a service the user added may still need its model.
+    connected: bool,
     account: Option<auth::Account>,
     model: Option<String>,
     share_memos: bool,
@@ -450,6 +480,10 @@ pub struct StatusView {
     has_anthropic_key: bool,
     /// The user's own model server, once it answered; empty before.
     local_address: String,
+    /// The service the user added: where it answers, and its host, which it's called by. Kept
+    /// when its key is removed, to add another; empty before.
+    custom_address: String,
+    custom_host: String,
     /// Where secrets are kept, or None when they last only until the app closes.
     storage: Option<&'static str>,
     signing_in: bool,
@@ -461,17 +495,24 @@ pub struct StatusView {
 fn status(a: &Assistant) -> StatusView {
     let s = a.settings();
     let progress = lock(&a.sign_in_progress).clone();
-    let ready = match s.provider {
+    let service = a.service();
+    let connected = match s.provider {
+        Provider::Custom => service.is_some(),
         Provider::Chatgpt => s.client_id.is_some() && a.secret(Provider::Chatgpt).is_some(),
         Provider::Local => !s.local_address.is_empty(),
         p => a.secret(p).is_some(),
     };
+    let model = s.models.get(provider_name(s.provider)).cloned();
+    let ready = connected && (s.provider != Provider::Custom || model.is_some());
+    // Where messages go is where the key is for; the settings have it once there's no key.
+    let custom_address = service.map_or_else(|| s.custom_address.clone(), |(address, _)| address);
     let exe = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     StatusView {
         provider: s.provider,
         ready,
+        connected,
         account: if s.provider == Provider::Chatgpt && ready { s.account.clone() } else { None },
-        model: s.models.get(provider_name(s.provider)).cloned(),
+        model,
         share_memos: s.share_memos,
         keep_history: s.keep_history,
         plan_notice_seen: s.plan_notice_seen,
@@ -479,6 +520,8 @@ fn status(a: &Assistant) -> StatusView {
         has_openai_key: a.secret(Provider::Openai).is_some(),
         has_anthropic_key: a.secret(Provider::Anthropic).is_some(),
         local_address: s.local_address.clone(),
+        custom_host: if custom_address.is_empty() { String::new() } else { local::service_name(&custom_address) },
+        custom_address,
         storage: vault::store(),
         signing_in: lock(&a.signing_in).is_some(),
         sign_in_phase: progress.phase,
@@ -639,10 +682,23 @@ pub fn assistant_settings(assistant: &Assistant, change: SettingsChange) -> Resu
     Ok(status(&assistant))
 }
 
-/// Saves an API key, or for a local server its address, once it lists models.
-pub async fn assistant_set_key(assistant: &Assistant, provider: Provider, key: String) -> Result<StatusView, String> {
+/// What a service the user adds needs beside its key: its address, and the model to use where the
+/// service doesn't list any.
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ServiceAt {
+    address: String,
+    model: String,
+}
+
+/// Saves an API key, or for a local server its address, once it lists models. A service the user
+/// adds is `at` an address, and may need its model named.
+pub async fn assistant_set_key(assistant: &Assistant, provider: Provider, key: String, at: ServiceAt) -> Result<StatusView, String> {
     if provider == Provider::Local {
         return set_local_address(assistant, &key).await;
+    }
+    if provider == Provider::Custom {
+        return set_service(assistant, &at.address, &key, &at.model).await;
     }
     let key = key.trim().to_owned();
     if provider == Provider::Chatgpt || key.len() < 20 || key.len() > 400 || key.chars().any(char::is_whitespace) {
@@ -689,6 +745,78 @@ async fn set_local_address(assistant: &Assistant, typed: &str) -> Result<StatusV
     Err(problem.map(|f| f.message).unwrap_or_default())
 }
 
+/// Another AI service, by its address, the user's key for it and, where it doesn't list any, its
+/// model. The first of the address as typed and with `/v1` that lists models, or answers with the
+/// one named, is kept, and the assistant switched to it.
+async fn set_service(assistant: &Assistant, typed: &str, key: &str, model: &str) -> Result<StatusView, String> {
+    let (key, model) = (key.trim(), model.trim());
+    let addresses = local::service_addresses(typed)?;
+    if key.is_empty() || key.len() > 2000 || !key.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err(t!("Paste the whole API key."));
+    }
+    let mut problem: Option<Failure> = None;
+    for address in addresses {
+        let credentials = Credentials { provider: Provider::Custom, secret: key.to_owned(), address: address.clone() };
+        let listed = match llm::models(&assistant.http, &credentials).await {
+            Err(f) if f.detail == local::UNLISTED && !model.is_empty() => Ok(vec![]),
+            other => other,
+        };
+        let found = match listed {
+            // A model it doesn't list may still be there: it's asked, so a mistyped one is said now.
+            Ok(list) if !model.is_empty() && !list.iter().any(|m| m.id == model) => local::answers(&assistant.http, &credentials, model).await.map(|()| {
+                let named = llm::Model { id: model.to_owned(), name: model.to_owned() };
+                list.into_iter().chain([named]).collect()
+            }),
+            other => other,
+        };
+        match found {
+            Ok(list) => {
+                keep_service(assistant, address, key, model, list)?;
+                return Ok(status(assistant));
+            }
+            // Nothing answers at that host, so another path on it won't either.
+            Err(f) if f.kind == FailureKind::Busy => return Err(f.message),
+            // A refused key says more than a refused request, and that more than nothing found there.
+            Err(f) => {
+                let says = |f: &Failure| match f.kind {
+                    FailureKind::SignIn => 3,
+                    FailureKind::Other | FailureKind::Model => 1,
+                    _ => 2,
+                };
+                if problem.as_ref().is_none_or(|p| says(&f) > says(p)) {
+                    problem = Some(f);
+                }
+            }
+        }
+    }
+    Err(problem.map(|f| f.message).unwrap_or_default())
+}
+fn keep_service(assistant: &Assistant, address: String, key: &str, model: &str, list: Vec<llm::Model>) -> Result<(), String> {
+    lock(&assistant.sms_jobs).clear();
+    assistant.update(|s| {
+        let name = provider_name(Provider::Custom);
+        // Another service is told about again, and needn't have the model chosen on the last one.
+        if s.custom_address != address {
+            s.models.remove(name);
+            if s.told_about == Some(Provider::Custom) {
+                s.told_about = None;
+            }
+        }
+        if !model.is_empty() {
+            s.models.insert(name.into(), model.to_owned());
+        } else if let [only] = &list[..] {
+            s.models.insert(name.into(), only.id.clone());
+        } else if s.models.get(name).is_some_and(|m| !list.iter().any(|l| l.id == *m)) {
+            s.models.remove(name);
+        }
+        s.custom_address = address.clone();
+        s.provider = Provider::Custom;
+    })?;
+    assistant.keep_secret(Provider::Custom, &format!("{address}\n{key}"));
+    lock(&assistant.models).insert(Provider::Custom, list);
+    Ok(())
+}
+
 pub fn assistant_forget_key(assistant: &Assistant, provider: Provider) -> Result<StatusView, String> {
     lock(&assistant.sms_jobs).clear();
     lock(&assistant.models).remove(&provider);
@@ -698,7 +826,8 @@ pub fn assistant_forget_key(assistant: &Assistant, provider: Provider) -> Result
         return Ok(status(assistant));
     }
     assistant.forget_secret(provider);
-    if assistant.settings().provider == provider {
+    // The service the user added stays chosen, with its address, to enter another key.
+    if provider != Provider::Custom && assistant.settings().provider == provider {
         assistant.update(|s| s.provider = Provider::Chatgpt)?;
     }
     Ok(status(&assistant))
@@ -828,9 +957,11 @@ fn next_steps(db: &Database, assistant: &Assistant, folder: &Path, id: &str, pat
             Some((_, _, counts)) => counts,
             None => {
                 let counts = db.read(patch, |b| {
-                    let overspent = crate::engine::calculate(b, &month)?.categories.iter().filter(|c| c.available < 0).count();
+                    let shown = urbudget_core::attention::category_ids(b);
+                    let overspent = crate::engine::calculate(b, &month)?.categories.iter()
+                        .filter(|c| c.available < 0 && shown.contains(c.id.as_str())).count();
                     let uncategorized = urbudget_core::attention::needs_category(b, &today)?.count;
-                    let unapproved = b.transactions.iter().filter(|t| t.extra.get("approved") == Some(&json!(false))).count();
+                    let unapproved = b.transactions.iter().filter(|t| t.awaiting_approval_by(&today)).count();
                     Ok([overspent, uncategorized, unapproved])
                 })?;
                 *lock(&assistant.counted) = Some((stamp, of.clone(), counts));
@@ -1636,6 +1767,120 @@ pub(crate) mod testing {
 mod tests {
     use super::*;
     use super::testing::with_budget;
+
+    /// A made-up AI service: answers `/v1/models` with `models` (none: 404) and any chat request
+    /// for the model "hidden", to the key "right-key" only. Says what each request was sent.
+    fn service(models: Option<Value>) -> (String, std::sync::mpsc::Receiver<String>) {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let (said, asked) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let (mut head, mut length) = (String::new(), 0);
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" { break; }
+                    if let Some(n) = line.to_lowercase().strip_prefix("content-length:") { length = n.trim().parse().unwrap(); }
+                    head.push_str(&line);
+                }
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).unwrap();
+                let sent = String::from_utf8(body).unwrap();
+                let (status, answer) = if !head.to_lowercase().contains("authorization: bearer right-key\r\n") {
+                    (401, json!({ "error": { "message": "no" } }))
+                } else if head.starts_with("GET /v1/models") && models.is_some() {
+                    (200, json!({ "data": models }))
+                } else if head.starts_with("POST /v1/chat/completions") && sent.contains("\"hidden\"") {
+                    (200, json!({ "choices": [{ "message": { "content": "OK" } }] }))
+                } else {
+                    (404, json!({ "error": { "message": if head.starts_with("POST /v1/") { "no such model" } else { "not found" } } }))
+                };
+                let _ = said.send(head);
+                let answer = answer.to_string();
+                let _ = write!(stream, "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len());
+            }
+        });
+        (address, asked)
+    }
+
+    #[test]
+    fn a_service_that_redirects_takes_nothing_elsewhere() {
+        use std::io::{BufRead, BufReader, Write};
+        let (other, asked) = service(Some(json!([{ "id": "big" }])));
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut first = String::new();
+                BufReader::new(stream.try_clone().unwrap()).read_line(&mut first).unwrap();
+                let _ = write!(stream, "HTTP/1.1 307 X\r\nLocation: {other}/v1/models\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            }
+        });
+        let directory = tempfile::tempdir().unwrap();
+        let a = Assistant::new(directory.path().join("settings"));
+        let at = ServiceAt { address, model: String::new() };
+        let refused = crate::block_on(assistant_set_key(&a, Provider::Custom, "right-key".into(), at)).err().unwrap();
+        assert!(refused.contains("Couldn't find a list of models"), "{refused}");
+        assert!(asked.try_recv().is_err() && !status(&a).connected);
+    }
+
+    #[test]
+    fn a_service_the_user_adds_keeps_its_key_to_its_own_address() {
+        let directory = tempfile::tempdir().unwrap();
+        let a = Assistant::new(directory.path().join("settings"));
+        let add = |address: &str, key: &str, model: &str| {
+            crate::block_on(assistant_set_key(&a, Provider::Custom, key.into(), ServiceAt { address: address.into(), model: model.into() }))
+        };
+        let (one, asked) = service(Some(json!([{ "id": "big" }, { "id": "small" }])));
+
+        // A refused key isn't kept, and says so rather than what the other address answered.
+        assert!(add(&one, "wrong-key", "").err().unwrap().contains("didn't accept the API key"));
+        assert!(add(&one, "right key", "").is_err() && add("http://api.example.com", "right-key", "").is_err());
+        assert!(!status(&a).connected);
+
+        // Connected at the address with /v1, but no model of the list is picked for the user.
+        let view = add(&one, "right-key", "").unwrap();
+        assert_eq!((view.provider, view.connected, view.ready, view.custom_address.clone()), (Provider::Custom, true, false, format!("{one}/v1")));
+        assert_eq!(view.custom_host, one.trim_start_matches("http://"));
+        let unchosen = crate::block_on(a.model()).unwrap_err();
+        assert_eq!((unchosen.kind, unchosen.message.as_str()), (FailureKind::Model, "Choose a model in Settings to use the assistant."));
+        let choose = |change: Value| assistant_settings(&a, serde_json::from_value(change).unwrap()).unwrap();
+        assert!(choose(json!({ "model": "small", "told": true })).ready);
+        assert!(!status(&a).notice_due);
+
+        // The same address again keeps the model and what was told.
+        assert!(add(&format!("{one}/v1/"), "right-key", "").unwrap().ready && !status(&a).notice_due);
+
+        // Another service has its own model and is told about again; the key went nowhere else.
+        let (two, _) = service(None);
+        assert!(add(&two, "right-key", "").err().unwrap().contains("type the model's name too"));
+        assert!(add(&two, "right-key", "typo").is_err());
+        assert_eq!(status(&a).custom_address, format!("{one}/v1"), "what didn't connect changes nothing");
+        let view = add(&two, "right-key", "hidden").unwrap();
+        assert_eq!((view.ready, view.notice_due, view.model.as_deref()), (true, true, Some("hidden")));
+        let listed = crate::block_on(assistant_models(&a, true)).unwrap();
+        assert_eq!(listed.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["hidden"]);
+        while asked.try_recv().is_ok() {}
+        let sent = crate::block_on(a.credentials()).unwrap();
+        assert_eq!((sent.address.clone(), sent.secret.as_str()), (format!("{two}/v1"), "right-key"));
+
+        // An address changed under the key doesn't take the key with it.
+        a.update(|s| s.custom_address = "https://elsewhere.example".into()).unwrap();
+        assert_eq!(crate::block_on(a.credentials()).unwrap().address, format!("{two}/v1"));
+        assert_eq!(status(&a).custom_address, format!("{two}/v1"));
+        a.update(|s| s.custom_address = format!("{two}/v1")).unwrap();
+
+        // The key gone, the service stays with its address, to enter another.
+        let view = assistant_forget_key(&a, Provider::Custom).unwrap();
+        assert_eq!((view.provider, view.connected, view.ready, view.custom_address), (Provider::Custom, false, false, format!("{two}/v1")));
+        assert!(asked.try_recv().is_err());
+        let settings = std::fs::read_to_string(a.settings_path()).unwrap();
+        assert!(!settings.contains("right-key"), "{settings}");
+    }
 
     #[test]
     fn waiting_counts_open_changes_only() {

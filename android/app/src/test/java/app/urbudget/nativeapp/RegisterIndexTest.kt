@@ -45,7 +45,24 @@ class RegisterIndexTest {
         assertTrue(index.entry("stale")!!.needsCategory.isEmpty())
         assertEquals(setOf(1), index.entry("later")!!.needsCategory)
         // Unread, nothing is marked: never a rule of its own.
-        assertTrue(RegisterIndex.build(budget).entry("later")!!.needsCategory.isEmpty())
+        val unmarked = RegisterIndex.build(budget, previous = index)
+        assertTrue(unmarked.entry("later")!!.needsCategory.isEmpty())
+        assertSame(index.entry("stale"), unmarked.entry("stale"))
+        assertNotSame(index.entry("later"), unmarked.entry("later"))
+    }
+
+    @Test fun patchReusesOnlyTheUnchangedRecordsEvenWhenTheirPositionsMove() = runTest {
+        val budget = JSONObject("""{"transactions":[
+            {"id":"first","accountId":"cash","amount":-5},{"id":"second","accountId":"cash","amount":-7}]}""")
+        val old = RegisterIndex.build(budget)
+        val changed = JSONObject("""{"transactions":[{"id":"first","accountId":"cash","amount":-9}]}""")
+        val moved = budget.getJSONArray("transactions").getJSONObject(1)
+        val next = JSONObject().put("transactions", org.json.JSONArray().put(moved).put(changed.getJSONArray("transactions").getJSONObject(0)))
+        val index = RegisterIndex.build(next, previous = old)
+        assertSame(old.entry("second"), index.entry("second"))
+        assertEquals(-5L, old.entry("first")!!.amount)
+        assertEquals(-9L, index.entry("first")!!.amount)
+        assertEquals(listOf("second", "first"), index.select(null, "", "newest").map { it.id })
     }
 
     @Test fun indexIsRebuiltForNewBudgetWithoutChangingItsPreviousSnapshot() = runTest {

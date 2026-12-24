@@ -37,9 +37,8 @@ fn movement(
     kind: &str,
     detail: Option<&str>,
     before: &HashMap<String, i64>,
-    approval: Option<Value>,
 ) {
-    movement_at(b, month, description, kind, detail, before, approval, &chrono::Utc::now().to_rfc3339())
+    movement_at(b, month, description, kind, detail, before, &chrono::Utc::now().to_rfc3339())
 }
 
 pub(crate) fn movement_changes(b: &Budget, month: &str, before: &HashMap<String, i64>) -> Vec<Value> {
@@ -63,25 +62,21 @@ pub(crate) fn movement_changes(b: &Budget, month: &str, before: &HashMap<String,
 
 fn movement_at(
     b: &mut Budget, month: &str, description: String, kind: &str,
-    detail: Option<&str>, before: &HashMap<String, i64>, approval: Option<Value>, at: &str,
+    detail: Option<&str>, before: &HashMap<String, i64>, at: &str,
 ) {
     let changes = movement_changes(b, month, before);
     let mut row = json!({"at":at,"month":month,"description":description,"kind":kind,"changes":changes});
     if let Some(detail) = detail {
         row["detail"] = json!(detail);
     }
-    if let Some(approval) = approval {
-        row["approval"] = approval;
-    }
-    // A movement and its original approval travel together in the month's history.
-    // Compute once at creation, never from a client-supplied ID during a later merge.
+    // Preview approval is checked at commit. The movement stores only its result.
     let v = b.extra.entry("moneyMoves").or_insert(json!([]));
     if let Some(rows) = v.as_array_mut() {
         // Replaying an approved preview generates a new timestamp. Its identity
         // depends only on the prior history and the financial facts.
         row["operationId"] = json!(crate::financial::operation_id(&json!([
             rows.len(), month, kind, before.iter().collect::<BTreeMap<_,_>>(),
-            row["changes"], row["approval"]
+            row["changes"]
         ])));
         // Independent identical moves are separate instructions. A retry
         // reuses the persisted command and history ID.
@@ -101,7 +96,7 @@ pub(crate) fn merge_assignments(b: &mut Budget, id: &str, replacement: Option<&s
             else { assignment.category_id = replacement.into(); b.assignments.push(assignment); }
         }
     }
-    for (month, before) in before { movement_at(b, &month, format!("Moved history from {source_name}"), "merge", Some(source_name), &before, None, at); }
+    for (month, before) in before { movement_at(b, &month, format!("Moved history from {source_name}"), "merge", Some(source_name), &before, at); }
     Ok(())
 }
 fn strarg<'a>(v: &'a Value, k: &str) -> Result<&'a str, String> {
@@ -175,7 +170,7 @@ fn auto_assign_plan(
                         .get(&key)
                         .and_then(|h| h.categories.iter().find(|s| s.id == c.id));
                     let (a, spent) = previous
-                        .map(|s| (s.assigned, -s.activity))
+                        .map(|s| (s.assigned, s.deposit_activity - s.activity))
                         .unwrap_or((0, 0));
                     let is_spent = mode == "spentLastMonth" || mode == "averageSpent";
                     // Averages count from the first month the category was used, assigned to or
@@ -250,8 +245,7 @@ fn underfunded_plan(
         let goal = c.extra.get("goal");
         let kind = goal.and_then(|g| g["goal_type"].as_str()).unwrap_or("MF");
         let end_of_month = (kind == "MF" || (kind == "NEED"
-            && goal.is_some_and(|g| g["goal_cadence"].as_i64().unwrap_or(1) == 1
-                && g["goal_cadence_frequency"].as_u64().unwrap_or(1) == 1)))
+            && crate::targets::Goal::read(c).is_some_and(|g| g.monthly())))
             && goal.is_none_or(|g| g["goal_day"].as_u64().is_none());
         let stage = if due.get(..7).is_some_and(|m| m > month) { 3 } else if end_of_month { 2 } else { 1 };
         (stage, due)
@@ -474,6 +468,7 @@ enum Workflow {
     RemoveTarget,
     SetTargetChange,
     RemoveTargetChange,
+    SnoozeTarget,
     SetReconciledProtection,
     OrganizeCategory,
     ArrangeCategories,
@@ -517,8 +512,8 @@ impl Workflow {
             | AddGroup
             | DeleteGroup
             | SaveCategory => W::Categories,
-            SetTarget | RemoveTarget | SetTargetChange | RemoveTargetChange | SetForecast
-            | SetExpectedIncome | SetBudgetPlanning | SetForecastTreatment => W::Planning,
+            SetTarget | RemoveTarget | SetTargetChange | RemoveTargetChange | SnoozeTarget
+            | SetForecast | SetExpectedIncome | SetBudgetPlanning | SetForecastTreatment => W::Planning,
             MoveAccount | SetReconciledProtection | SetBankLink | UnlinkBank | UnlinkHoldings => {
                 W::Account
             }
@@ -554,7 +549,7 @@ fn run(mut b: Budget, action: &Value, writes: &mut crate::commands::CommandWrite
             // the history the devices share, and sync would keep one device's month whole.
             if before.get(id).copied().unwrap_or_default() != amount {
                 let name = b.categories.iter().find(|c| c.id == id).unwrap().name.clone();
-                movement(&mut b, month, format!("Updated assigned amount for {name}"), "assign", None, &before, None);
+                movement(&mut b, month, format!("Updated assigned amount for {name}"), "assign", None, &before);
             }
         }
         Workflow::SetBudgetPlanning => {
@@ -587,6 +582,8 @@ fn run(mut b: Budget, action: &Value, writes: &mut crate::commands::CommandWrite
         Workflow::RemoveTarget => crate::target_changes::set_base(&mut b, action, true)?,
         Workflow::SetTargetChange => crate::target_changes::set(&mut b, action)?,
         Workflow::RemoveTargetChange => crate::target_changes::remove(&mut b, action)?,
+        // A target snoozed for a month, or its snooze ended (snooze.rs).
+        Workflow::SnoozeTarget => crate::snooze::set(&mut b, action)?,
         Workflow::SetReconciledProtection => crate::reconciled::apply_action(&mut b, action)?,
         Workflow::OrganizeCategory => {
             let id = strarg(action, "id")?;
@@ -775,22 +772,9 @@ fn run(mut b: Budget, action: &Value, writes: &mut crate::commands::CommandWrite
                 assign(&mut b, month, &id, n);
                 writes.fund(Funding::Set { month: month.into(), category: id, amount: n })?;
             }
-            let approval = if action.get("expectedUnassignedAfter").is_some() {
-                let after = engine::calculate(&b, month)?;
-                crate::quick_assign::check_result(action, &after)?;
-                // Keep only verified facts. Neither the command nor its arbitrary JSON
-                // fields are replayed when this movement arrives on another device.
-                let as_of = engine::calculation_month(&b);
-                Some(json!({
-                    "version": 1, "mode": mode, "limitToAvailable": limit,
-                    "asOfMonth": as_of, "asOfDate": engine::calculation_day(&b, &as_of),
-                    "capacity": action.pointer("/expectedFunding/capacity").and_then(Value::as_i64)
-                        .filter(|_| action["expectedChanges"].is_array()),
-                    "unassignedAfter": after.ready_to_assign,
-                    "futureReadyToAssign": after.future_ready_to_assign,
-                    "futureShortfalls": after.future_shortfalls,
-                }))
-            } else { None };
+            if action.get("expectedUnassignedAfter").is_some() {
+                crate::quick_assign::check_result(action, &engine::calculate(&b, month)?)?;
+            }
             let label = quick_assign_label(mode);
             movement(
                 &mut b,
@@ -799,7 +783,6 @@ fn run(mut b: Budget, action: &Value, writes: &mut crate::commands::CommandWrite
                 "quickAssign",
                 Some(label),
                 &before,
-                approval,
             );
             crate::quick_assign::restore_day(&mut b, original_day);
             if let Some(original) = original_reference {
@@ -862,7 +845,7 @@ fn run(mut b: Budget, action: &Value, writes: &mut crate::commands::CommandWrite
                 name(from),
                 name(to)
             );
-            movement(&mut b, month, description, "move", None, &before, None);
+            movement(&mut b, month, description, "move", None, &before);
         }
         Workflow::RenamePayee => {
             let from = strarg(action, "from")?;

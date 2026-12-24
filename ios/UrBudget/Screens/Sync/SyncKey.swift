@@ -69,6 +69,12 @@ enum SyncKey {
         return text.lowercased().hasPrefix("urbudget://") || text.hasPrefix("URBUDGET-")
     }
 
+    /// Whether it is an invitation to a shared budget (codes.rs `JOIN`), which is answered rather
+    /// than used to unlock or add a device.
+    static func isInvitation(_ payload: String) -> Bool {
+        payload.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("urbudget://join/")
+    }
+
     /// Whether a scanned code is one a device waiting to be added shows, which a device that
     /// syncs approves, as against one a device that syncs shows.
     static func isRequest(_ payload: String) -> Bool {
@@ -276,11 +282,19 @@ enum SyncPlan {
         overview?["sync"]["active"].bool ?? false
     }
 
+    /// Whether the account can sync, or nil while that isn't known. Someone in a budget another
+    /// person shares can without a subscription of their own.
+    static func canSync(_ overview: JSON?) -> Bool? {
+        guard let sync = overview?["sync"], sync.isObject else { return nil }
+        // A server from before sharing says only whether there is a subscription.
+        return sync.flag("available", sync.flag("active"))
+    }
+
     /// The subscription can be bought: there is none, or sync is given by UrBudget (the App
     /// Review account's), where the purchase can still be tried.
     static func offered(_ overview: JSON?) -> Bool {
         guard let overview, overview["sync"].isObject else { return false }
-        return !active(overview) || overview["subscription"].text("provider") == "comp"
+        return canSync(overview) != true || overview["subscription"].text("provider") == "comp"
     }
 
     /// The App Store couldn't take the payment.

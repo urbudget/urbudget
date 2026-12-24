@@ -41,6 +41,11 @@ jobs:
           rust-targets: aarch64-linux-android,x86_64-linux-android
       # Kotlin can compile all three variants concurrently in a single invocation.
       # Keep the JVM heaps separate and reuse Gradle's native outputs between variants.
+      - name: Verify edit test counts before starting an emulator
+        working-directory: android/app/src/androidTest/cases
+        run: |
+          python3 run_edit_checks.py --check-counts
+          python3 -m unittest test_run_edit_checks
       - name: Test, lint and build Android debug
         working-directory: android
         run: bash gradlew --no-daemon --max-workers=2 :app:testDebugUnitTest :app:lintDebug :app:assembleDebug

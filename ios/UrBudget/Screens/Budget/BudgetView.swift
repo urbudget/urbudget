@@ -139,7 +139,6 @@ struct BudgetView: View {
     @State private var subFolds: Set<String> = []
     /// This month's spending by subcategory for the categories that show it, and the reads it's made of.
     @State private var subSpending = Loaded<SubcategorySpending>()
-    @State private var subReads = SubcategorySpendingReads()
     /// A subcategory row's Rename….
     @State private var renamingSub: Subcategory?
     @State private var sheet: BudgetSheet?
@@ -446,26 +445,26 @@ struct BudgetView: View {
         subFolds = SubcategoryFolds.closed(key)
     }
 
-    /// The month's spending by subcategory for the categories that show it (Request 35), read
-    /// beside the list: one read per category, month and revision, reused until the revision
-    /// changes. Only categories with subcategories that are open are read (and those whose chevron
-    /// waits on it); hidden ones only while Hidden shows, and none in a folded group: unfolded,
-    /// its categories are read then.
+    /// The month's spending by subcategory (Request 35), read beside the list: one read for the
+    /// month and revision, whichever categories are open, and none while no category shown has any
+    /// (hidden ones count only while Hidden shows, and those of a folded group don't).
     private var subcategoryReads: some View {
         let index = store.subcategories
         let unseen: Set<String> = index.list.isEmpty ? []
             : SubcategoryRows.unseen(store.budget?.rows("categories") ?? [], showHidden: showHidden, folded: collapsed)
-        let wanted = SubcategoryRows.wanted(index, closed: subFolds, skip: unseen.contains)
+        let wanted = SubcategoryRows.wanted(index, skip: unseen.contains)
         let month = store.month
-        let stamp = SubcategoryReadStamp(owner: store.pageOwner, month: month, version: store.pageVersion)
-        let reads = subReads
+        let version = SubcategoryReadVersion(owner: store.pageOwner, version: store.pageVersion, wanted: wanted)
         return Color.clear
-            .loadPage("budget.subcategories", scope: month, version: SubcategoryReadVersion(stamp: stamp, wanted: wanted), into: $subSpending) {
-                // The engine's read carries each category's Activity, as the category sheet reads
-                // it: what Activity counts beyond Spending is then the category's own.
-                try await reads.spending(wanted, stamp: stamp) { id in
-                    let json = try await store.query("subcategoryBreakdown", ReportMath.activitySpendingRequest(parent: id, month: month))
-                    return ReportMath.activitySpending(json)
+            .loadPage("budget.subcategories", scope: month, version: version, into: $subSpending) {
+                guard wanted else { return SubcategorySpending() }
+                do {
+                    let json = try await store.query("subcategoryActivity", ["month": .string(month)])
+                    return SubcategorySpending(byCategory: ReportMath.activitySpending(json))
+                } catch {
+                    // A read that fails shows no rows, never guessed ones.
+                    if error is CancellationError || Task.isCancelled { throw CancellationError() }
+                    return SubcategorySpending(byCategory: [:])
                 }
             }
             .onChange(of: subFolds) { _, closed in
@@ -689,8 +688,9 @@ struct BudgetView: View {
         let visible = visibleGroups(model)
         let overspent = counts(model)["overspent"] ?? 0
         // Columns as wide as the widest figure: with tabular digits only the longest strings matter.
-        let assignedWidth = max(68, figureWidth(model.widestAssigned, size: 14, bold: true) + 10)
-        let availableWidth = max(80, figureWidth(model.widestAvailable, size: 14, bold: true) + 44)
+        // A row's Assigned has its "moved" marker beside it, and its Available is in a pill.
+        let assignedWidth = max(68, figureWidth(model.widestAssigned, size: 14, bold: false) + 12, figureWidth(model.widestAssignedTotal, size: 14, bold: true) + 2)
+        let availableWidth = max(80, figureWidth(model.widestAvailable, size: 14, bold: true) + 44, figureWidth(model.widestAvailableTotal, size: 14, bold: true) + 2)
         let current = Dates.currentMonth
         let sample = store.budget.map(StarterBudget.isSample) ?? false
         let practice = practice
@@ -706,6 +706,7 @@ struct BudgetView: View {
             Section {
                 if sample { SampleBanner().id(Self.top) }
                 if practice { GuidePracticeBar { sheet = .practiceTasks }.id(Self.top) }
+                if sync.shared.open(store.identity)?.canWrite == false { ViewOnlyChip() }
                 // With the figures it's about, not ahead of them.
                 if store.month != current {
                     Button { store.selectMonth(current) } label: {
@@ -989,6 +990,11 @@ struct BudgetView: View {
                 Label("Move money", systemImage: "arrow.left.arrow.right")
             }
             Button { show(.categoryPage(row.id, .target)) } label: { Label("Target…", systemImage: "target") }
+            // Its month's Snooze, or End snooze: the category sheet's own.
+            if let total = store.summary?.rows("categories").first(where: { $0.text("id") == row.id }), let on = Snooze.isOn(total),
+               let category = store.budget?.row("categories", id: row.id) {
+                Button { Snooze.toggle(store, category: category, row: total) } label: { Label(Snooze.label(total), systemImage: Snooze.symbol(on: on)) }
+            }
             if !row.payment {
                 Button { show(.categoryPage(row.id, .details)) } label: { Label("Name, group & note…", systemImage: "pencil") }
                 Button { sheet = .moveToGroup(row.id) } label: { Label("Move to group…", systemImage: "folder") }
@@ -1327,17 +1333,12 @@ enum BudgetItem: Identifiable {
     }
 }
 
-/// The snapshot a month's subcategory reads are for: the budget, its month and revision (and day).
-struct SubcategoryReadStamp: Hashable {
-    var owner: String?
-    var month: String
-    var version: DayVersion
-}
-
-/// What the reads are asked for: the snapshot, and which categories show them.
+/// What the month's read of subcategories is for: the snapshot (its budget, revision and day), and
+/// whether anything shows it.
 private struct SubcategoryReadVersion: Hashable {
-    var stamp: SubcategoryReadStamp
-    var wanted: [String]
+    var owner: String?
+    var version: DayVersion
+    var wanted: Bool
 }
 
 /// Subcategories as the list is drawn: which categories open, and the rows under the open ones,
@@ -1382,8 +1383,8 @@ private struct GroupHeader: View, Equatable {
     var asks: BudgetRowAsks
     @Environment(\.dynamicTypeSize) private var typeSize
     /// The menu's "···" box grows with its glyph, so the gap to the name stays as at the default
-    /// size: a fixed 24 points at large text left the glyph spilling out against the name.
-    @ScaledMetric(relativeTo: .footnote) private var menuWidth: CGFloat = 24
+    /// size: a fixed 20 points at large text left the glyph spilling out against the name.
+    @ScaledMetric(relativeTo: .footnote) private var menuWidth: CGFloat = 20
     @ScaledMetric(relativeTo: .footnote) private var menuHeight: CGFloat = 28
 
     nonisolated static func == (a: GroupHeader, b: GroupHeader) -> Bool {
@@ -1396,26 +1397,45 @@ private struct GroupHeader: View, Equatable {
     private func action(_ id: String) { asks.ask(.group(name, id)) }
 
     var body: some View {
-        let stacked = VStack(alignment: .leading, spacing: 4) {
-            title(wraps: true)
-            HStack {
-                column("Assigned", money(assigned, currency), .primary, nil)
-                Spacer(minLength: 8)
-                column("Available", money(available, currency), available < 0 ? .urNegative : .primary, nil)
-            }
-        }
+        let assignedColumn = column("Assigned", money(assigned, currency), .primary)
+        let availableColumn = column("Available", money(available, currency), available < 0 ? .urNegative : .primary)
         ViewThatFits(in: .horizontal) {
-            // Match the rows' minimum name width, even when the amounts are very long.
             if !typeSize.isAccessibilitySize {
-                HStack(spacing: 6) {
-                    title(wraps: true).frame(minWidth: 108, idealWidth: 108, maxWidth: .infinity, alignment: .leading)
-                    column("Assigned", money(assigned, currency), .primary, assignedWidth)
-                    column("Available", money(available, currency), available < 0 ? .urNegative : .primary, availableWidth)
+                // The figures end where the rows' columns do. Assigned takes only what it needs of
+                // its column, which leaves the name the rest.
+                HStack(spacing: BudgetRowLayout.gap) {
+                    title(wraps: true).frame(minWidth: leastTitle, idealWidth: leastTitle, maxWidth: .infinity, alignment: .leading)
+                    assignedColumn.fixedSize()
+                    availableColumn.frame(width: availableWidth, alignment: .trailing)
+                }
+                // A name whose longest word has no room there takes a line of its own, over the same columns.
+                VStack(alignment: .leading, spacing: 4) {
+                    title(wraps: true)
+                    HStack(spacing: BudgetRowLayout.gap) {
+                        assignedColumn.fixedSize().frame(maxWidth: .infinity, alignment: .trailing)
+                        availableColumn.frame(width: availableWidth, alignment: .trailing)
+                    }
+                }
+                .frame(idealWidth: BudgetRowLayout.leastWidth(assignedWidth, availableWidth), maxWidth: .infinity)
+            }
+            // Under the rows stacked for want of room, or at large text.
+            VStack(alignment: .leading, spacing: 4) {
+                title(wraps: true)
+                HStack {
+                    column("Assigned", money(assigned, currency), .primary, alignment: .leading)
+                    Spacer(minLength: 8)
+                    availableColumn
                 }
             }
-            stacked
         }
         .listBand(minHeight: 48)
+    }
+
+    /// The room the name asks for beside the figures: its longest word, a little shrunk, with the
+    /// chevron and the menu either side of it.
+    private var leastTitle: CGFloat {
+        let word = displayName.split(whereSeparator: \.isWhitespace).map { figureWidth(String($0), size: 17, bold: true) }.max() ?? 0
+        return max(BudgetRowLayout.leastName, min(word, 160) * 0.8 + 19 + (actions ? menuWidth + 2 : 0))
     }
 
     /// What can be done to the group: its ⋯ menu, and its name held down.
@@ -1439,6 +1459,7 @@ private struct GroupHeader: View, Equatable {
 
     private func title(wraps: Bool) -> some View {
         let displayName = displayName
+        let oneWord = displayName.isOneShortWord
         let face = HStack(spacing: 5) {
             // Points the way text reads while folded (mirrored right to left), down when open.
             Image(systemName: "chevron.right")
@@ -1446,8 +1467,8 @@ private struct GroupHeader: View, Equatable {
                 .rotationEffect(.degrees(open ? 90 : 0))
                 .flipsForRightToLeftLayoutDirection(true)
                 .foregroundStyle(Color.secondary)
-            Text(displayName).font(.headline).foregroundStyle(Color.primary).lineLimit(wraps ? 3 : 1).multilineTextAlignment(.leading)
-                .minimumScaleFactor(0.85)
+            Text(displayName).font(.headline).foregroundStyle(Color.primary).lineLimit(!wraps || oneWord ? 1 : 3).multilineTextAlignment(.leading)
+                .minimumScaleFactor(oneWord ? 0.75 : 0.85)
                 .fixedSize(horizontal: !wraps, vertical: false)
         }
         return HStack(spacing: 2) {
@@ -1473,14 +1494,13 @@ private struct GroupHeader: View, Equatable {
         }
     }
 
-    private func column(_ label: LocalizedStringKey, _ value: String, _ color: Color, _ width: CGFloat?) -> some View {
-        VStack(alignment: .trailing, spacing: 1) {
+    private func column(_ label: LocalizedStringKey, _ value: String, _ color: Color, alignment: HorizontalAlignment = .trailing) -> some View {
+        VStack(alignment: alignment, spacing: 1) {
             Text(label).font(.caption2.weight(.medium)).foregroundStyle(Color.secondary)
             // Only Unassigned rolls: every figure of the list rolling at once after an edit was
             // drawn frame by frame on the main thread.
             Text(amounts: value).font(.sized(14, weight: .bold)).monospacedDigit().foregroundStyle(color).lineLimit(1).minimumScaleFactor(0.7)
         }
-        .frame(width: width, alignment: .trailing)
     }
 }
 
@@ -1521,14 +1541,20 @@ private struct CategoryLine: View, Equatable {
         // without laying each one out first.
         ViewThatFits(in: .horizontal) {
             if !typeSize.isAccessibilitySize {
-                HStack(spacing: 6) {
-                    names.frame(minWidth: 108, idealWidth: 108, maxWidth: .infinity, alignment: .leading)
-                    assignedButton(width: assignedWidth)
-                    pillButton(width: availableWidth)
+                BudgetRowLayout(assigned: assignedWidth, available: availableWidth) {
+                    nameLine.budgetCell(.name)
+                    noteLine.budgetCell(.note)
+                    targetBar.budgetCell(.bar)
+                    assignedButton(width: assignedWidth).budgetCell(.assigned)
+                    pillButton(width: availableWidth).budgetCell(.available)
                 }
             }
             VStack(alignment: .leading, spacing: 6) {
-                names
+                VStack(alignment: .leading, spacing: 3) {
+                    nameLine
+                    noteLine
+                    targetBar.padding(.top, 3)
+                }
                 ViewThatFits(in: .horizontal) {
                     HStack {
                         assignedButton(width: nil)
@@ -1554,36 +1580,40 @@ private struct CategoryLine: View, Equatable {
         .listRowInsets(EdgeInsets(top: 7, leading: 16, bottom: 7, trailing: 16))
     }
 
-    private var names: some View {
-        // The name starts at the row's edge and the bar takes the column's width, as its siblings'
-        // do; the chevron for its subcategory rows comes after the name (Request 67).
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(alignment: .firstTextBaseline, spacing: 5) {
-                Text(row.name).font(.body.weight(.medium)).lineLimit(2)
-                // Closed, how many subcategory rows it folds away: "Dining Out · 2".
-                if let subs, !subs.open {
-                    Text(verbatim: "· \(subs.count.formatted(.number.locale(.app)))").font(.subheadline).foregroundStyle(Color.secondary)
-                        .fixedSize()
-                        .accessibilityHidden(true)
-                }
-                if !row.note.isEmpty {
-                    Image(systemName: "note.text").font(.caption).foregroundStyle(Color.secondary)
-                        .accessibilityLabel("Note: \(row.note)")
-                }
-                if let subs { chevron(subs) }
+    /// The name starts at the row's edge; the chevron for its subcategory rows comes after it (Request 67).
+    private var nameLine: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            let oneWord = row.name.isOneShortWord
+            Text(row.name).font(.body.weight(.medium)).lineLimit(oneWord ? 1 : 2).minimumScaleFactor(oneWord ? 0.75 : 1)
+            // Closed, how many subcategory rows it folds away: "Dining Out · 2".
+            if let subs, !subs.open {
+                Text(verbatim: "· \(subs.count.formatted(.number.locale(.app)))").font(.subheadline).foregroundStyle(Color.secondary)
+                    .fixedSize()
+                    .accessibilityHidden(true)
             }
-            // Settings can hide what targets still need; overspending always shows. It wraps
-            // as far as it needs, as the desktop's does: a loan's "…, overdue since November
-            // 28th" never loses its date.
-            if let detail = row.needs && !showNeeded ? nil : row.detail {
-                Text(amounts: detail).fixedSize(horizontal: false, vertical: true)
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(row.tone.color)
+            if !row.note.isEmpty {
+                Image(systemName: "note.text").font(.caption).foregroundStyle(Color.secondary)
+                    .accessibilityLabel("Note: \(row.note)")
             }
-            if let progress = row.progress, showTargetBars {
-                TargetBar(progress: progress, status: row.status, optionalBalance: row.optionalBalance)
-                    .padding(.top, 3).accessibilityHidden(true)
-            }
+            if let subs { chevron(subs) }
+        }
+    }
+
+    /// What it needs, or how it stands. Settings can hide what targets still need; overspending
+    /// always shows. It wraps as far as it needs, as the desktop's does: a loan's "…, overdue since
+    /// November 28th" never loses its date.
+    @ViewBuilder private var noteLine: some View {
+        if let detail = row.needs && !showNeeded ? nil : row.detail {
+            Text(amounts: detail).fixedSize(horizontal: false, vertical: true)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(row.tone.color)
+        }
+    }
+
+    /// The target's bar, as wide as the name's column whichever line it's on, as its siblings' are.
+    @ViewBuilder private var targetBar: some View {
+        if let progress = row.progress, showTargetBars {
+            TargetBar(progress: progress, status: row.status, optionalBalance: row.optionalBalance).accessibilityHidden(true)
         }
     }
 
@@ -1632,7 +1662,7 @@ private struct CategoryLine: View, Equatable {
         case "met": reason = String(localized: "Funded")
         default: reason = nil
         }
-        let percent = row.progress.map { String(localized: "Target \($0)% funded") }
+        let percent = row.progress.map { String(localized: "Target \($0)% funded", locale: .app) }
         return AmountPrivacy.spoken([reason, row.detail, percent].compactMap { $0 }.joined(separator: ", "))
     }
 
@@ -1659,24 +1689,25 @@ private struct UncategorizedLine: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        let name = VStack(alignment: .leading, spacing: 2) {
-            Text("Uncategorized").font(.body.weight(.medium)).foregroundStyle(Color.primary)
-            Text("Needs a category").font(.footnote.weight(.semibold)).foregroundStyle(Color.urNegative)
-        }
-        // Laid out as `CategoryLine` is, so its figures sit in the same columns (fixed widths: two
-        // flexible frames would share the room evenly and move off the grid), and at large text
+        let name = Text("Uncategorized").font(.body.weight(.medium)).foregroundStyle(Color.primary)
+        let note = Text("Needs a category").font(.footnote.weight(.semibold)).foregroundStyle(Color.urNegative)
+        // Laid out as `CategoryLine` is, so its figures sit in the same columns, and at large text
         // the same stacked layout, with Assigned named.
         Button(action: review) {
             ViewThatFits(in: .horizontal) {
                 if !typeSize.isAccessibilitySize {
-                    HStack(spacing: 6) {
-                        name.frame(minWidth: 108, idealWidth: 108, maxWidth: .infinity, alignment: .leading)
-                        assigned(width: assignedWidth)
-                        pill.frame(width: availableWidth, alignment: .trailing)
+                    BudgetRowLayout(assigned: assignedWidth, available: availableWidth) {
+                        name.budgetCell(.name)
+                        note.budgetCell(.note)
+                        assigned(width: assignedWidth).budgetCell(.assigned)
+                        pill.frame(width: availableWidth, alignment: .trailing).budgetCell(.available)
                     }
                 }
                 VStack(alignment: .leading, spacing: 6) {
-                    name
+                    VStack(alignment: .leading, spacing: 2) {
+                        name
+                        note
+                    }
                     ViewThatFits(in: .horizontal) {
                         HStack {
                             assigned(width: nil)

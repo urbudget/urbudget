@@ -2,30 +2,37 @@
 // Run after: cargo build --manifest-path ../crates/Cargo.toml -p urbudget-services --example sync_qa --features keyring
 // Host listeners send automatic wakes. Explicit passes let fixtures control publication order.
 import assert from "node:assert/strict";
-import { spawn, execFile } from "node:child_process";
+import { execFile } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
 import { connect } from "node:net";
 import { createServer } from "node:http";
-import { createInterface } from "node:readline";
-import { mkdir, writeFile, readFile, cp, rm } from "node:fs/promises";
+import { serviceDevice } from "./sync-v2-device.mjs";
+import { mkdir, mkdtemp, writeFile, readFile, cp, rm } from "node:fs/promises";
 import { resolve } from "node:path";
 import { startLocal, web } from "./sync-v2-local.mjs";
+import { sharingChecks } from "./sync-v2-sharing.mjs";
 const pause = ms => new Promise(r => setTimeout(r, ms));
-const root = resolve(web, "../crates/target/sync-v2-instances", Date.now().toString());
-await mkdir(root, { recursive: true });
+const fixtures = resolve(web, "../crates/target/sync-v2-instances");
+await mkdir(fixtures, { recursive: true });
+const root = await mkdtemp(resolve(fixtures, Date.now() + "-"));
 if (process.env.URBUDGET_QA_URL) {
   const endpoint = new URL(process.env.URBUDGET_QA_URL);
   assert.ok(endpoint.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(endpoint.hostname) && !endpoint.username && !endpoint.password && endpoint.pathname === "/" && !endpoint.search && !endpoint.hash,
     "URBUDGET_QA_URL must be an HTTP loopback origin; this suite must never target production.");
   assert.match(process.env.URBUDGET_QA_EMAIL ?? "", /^[A-Za-z0-9._+-]+@example\.test$/, "Use a synthetic @example.test account.");
 }
+const sharing = process.argv.includes("--sharing");
+const beforeTurns = process.env.SYNC_QA_BEFORE_TURNS;
+if (sharing || beforeTurns || process.argv.includes("--contention"))
+  assert.ok(!process.env.URBUDGET_QA_URL, "Use an isolated local Worker");
 const profile = process.argv.includes("--profile");
 if (profile) assert.ok(!process.env.URBUDGET_QA_URL, "Profile synthetic budgets on an isolated Worker only");
 const batch = process.argv.includes("--batch");
 const slow = process.argv.includes("--slow-saves");
 const repairMode = process.argv.includes("--shadow") ? "shadow" : process.argv.includes("--live-off") ? "off" : undefined;
 if (repairMode || batch || process.argv.includes("--preflight")) assert.ok(!process.env.URBUDGET_QA_URL, "Repair tests must control their own local Worker.");
-const local = process.env.URBUDGET_QA_URL ? { url: process.env.URBUDGET_QA_URL, email: process.env.URBUDGET_QA_EMAIL, stop() {}, logs() { return ""; } } : await startLocal({ legacyFixtures: process.argv.includes("--legacy"), port: Number(process.env.SYNC_V2_QA_PORT ?? 8789), repairMode, slow });
-const binary = profile && process.env.SYNC_QA_BASELINE ? resolve(process.env.SYNC_QA_BASELINE)
+const local = process.env.URBUDGET_QA_URL ? { url: process.env.URBUDGET_QA_URL, email: process.env.URBUDGET_QA_EMAIL, stop() {}, logs() { return ""; } } : await startLocal({ sharing, legacyFixtures: process.argv.includes("--legacy"), port: Number(process.env.SYNC_V2_QA_PORT ?? 8789), repairMode, slow });
+const binary = sharing && process.env.SYNC_QA_LOCAL_BINARY ? resolve(process.env.SYNC_QA_LOCAL_BINARY) : profile && process.env.SYNC_QA_BASELINE ? resolve(process.env.SYNC_QA_BASELINE)
   : resolve(web, `../crates/target/debug/examples/sync_qa${process.platform === "win32" ? ".exe" : ""}`);
 let passphrase = "correct horse battery staple";
 function positiveArgument(name, fallback) {
@@ -38,13 +45,27 @@ const rounds = positiveArgument("--rounds", 70);
 const largeTransactions = positiveArgument("--large-transactions", 5000);
 const devices = [], passed = [];
 const traces = [];
+let addresses = 0;
+async function saveUnreadable(path, headers, manifest, writer) {
+  const bytes = randomBytes(2048), type = { ...headers, "content-type": "application/json" };
+  delete type["content-length"];
+  manifest.payload = { ...manifest.payload, sha256: createHash("sha256").update(bytes).digest("hex"), length: bytes.length, context: { ...manifest.payload.context, writer } };
+  const ask = async (step, init) => { const r = await fetch(local.url + path.replace(/prepare$/, step), init), told = await r.json(); assert.ok(r.ok, `${step}: ${JSON.stringify(told)}`); return told; };
+  const { digest } = await ask("prepare", { method: "POST", headers: type, body: JSON.stringify(manifest) });
+  await ask("blob", { method: "PUT", headers: { ...type, "content-type": "application/octet-stream", "x-sync-digest": digest }, body: bytes });
+  const { receipt } = await ask("commit", { method: "POST", headers: type, body: JSON.stringify({ digest }) });
+  assert.equal(receipt.outcome, "accepted", JSON.stringify(receipt));
+}
 async function proxy() {
+  // Sign-ins are limited by address, and these are devices in different places.
+  const address = `10.0.0.${++addresses}`;
   const state = { offline: false, dropCommit: false, dropped: 0, requests: [], hold: null, legacy: false, noV2: false, prepareError: null };
   const server = createServer(async (request, response) => {
     if (state.offline || (state.dropDownload && request.url.includes("/content"))) return request.socket.destroy();
     try {
       const chunks = []; for await (const chunk of request) chunks.push(chunk);
       const body = Buffer.concat(chunks); const headers = { ...request.headers }; delete headers.host; delete headers.connection;
+      headers["cf-connecting-ip"] = address;
       if (state.hold && request.url.endsWith(`/${state.hold.kind}`)) { const held = state.hold; state.hold = null; held.arrived(); await held.wait; }
       if ((state.noV2 && request.url.startsWith("/api/v2/")) || (state.prepareError && request.url.endsWith("/prepare"))) {
         const error = state.noV2 ? "not_found" : state.prepareError;
@@ -52,16 +73,45 @@ async function proxy() {
         state.requests.push({method:request.method,path:request.url,status});
         response.writeHead(status,{"Content-Type":"application/json"}); response.end(JSON.stringify({error,message:"Injected local protocol failure"})); return;
       }
+      if (state.unreadable && request.url.endsWith("/prepare") && JSON.parse(body).payload) {
+        // A modified app: it has every right to save, and saves something nobody can open.
+        const writer = state.unreadable; state.unreadable = null;
+        await saveUnreadable(request.url, headers, JSON.parse(body), writer);
+        return request.socket.destroy();
+      }
       const started = performance.now();
       const upstream = await fetch(local.url + request.url, { method: request.method, headers, ...(body.length ? { body } : {}) });
       let bytes = Buffer.from(await upstream.arrayBuffer());
+      if (request.url === "/api/v2/sync/bootstrap" && upstream.ok) {
+        const {live, fastSaves, sharedWritesPaused, canSponsor} = JSON.parse(bytes);
+        state.switches = {live, fastSaves, sharedWritesPaused, canSponsor};
+      }
       if (state.legacy && request.url === "/api/v2/sync/bootstrap" && upstream.ok) { const bootstrap = JSON.parse(bytes); bootstrap.activationEnabled = false; bytes = Buffer.from(JSON.stringify(bootstrap)); }
+      if (state.deferKey && request.url.endsWith("/budgets/status") && upstream.ok) {
+        const result=JSON.parse(bytes);
+        result.budgets=result.budgets.map(row=>row.budgetId===state.deferKey ? {budgetId:row.budgetId,hold:"key"} : row);
+        bytes=Buffer.from(JSON.stringify(result));
+      }
+      if (state.badEvidence && request.url.endsWith("/receipt") && upstream.ok) {
+        const status = JSON.parse(bytes);
+        if (status.receipt?.edits?.length) {
+          state.badEvidence = false;
+          status.receipt.edits[0].ordinal = -1;
+          bytes = Buffer.from(JSON.stringify(status));
+        }
+      }
       const completed = performance.now();
       state.requests.push({ method: request.method, path: request.url, status: upstream.status,
         elapsedMs: Math.round(completed-started), completed, requestBytes: body.length, responseBytes: bytes.length });
       if (state.dropBlob && request.url.endsWith("/blob") && upstream.ok) { state.dropBlob = false; return request.socket.destroy(); }
       if (state.dropCommit && /\/mutations\/\d+\/commit$/.test(request.url) && upstream.ok) { state.dropCommit = false; state.dropped++; return request.socket.destroy(); }
       const out = Object.fromEntries(upstream.headers); delete out["transfer-encoding"]; delete out["content-encoding"]; out["content-length"] = bytes.length;
+      if (state.truncateContent && request.url.includes("/content") && upstream.ok) {
+        state.truncateContent = false;
+        out.connection = "close";
+        response.writeHead(upstream.status, out);
+        return response.end(bytes.subarray(0, bytes.length - 1));
+      }
       response.writeHead(upstream.status, out); response.end(bytes);
     } catch (error) { response.writeHead(502); response.end(String(error)); }
   });
@@ -69,6 +119,12 @@ async function proxy() {
   let refuseUpgrade = false;
   server.on("upgrade", (req, downstream, head) => {
     if (state.offline || refuseUpgrade || req.url !== "/api/v2/sync/live") return downstream.destroy();
+    state.upgrades = (state.upgrades ?? 0) + 1;
+    if (state.denyLive) {
+      const status = state.denyLive;
+      state.denyLive = null;
+      return downstream.end(`HTTP/1.1 ${status} Refused\r\nRetry-After: 60\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`);
+    }
     channels.add(downstream);
     downstream.on("close", () => channels.delete(downstream));
     const target = new URL(local.url);
@@ -77,15 +133,35 @@ async function proxy() {
       for (const [key, value] of Object.entries(req.headers)) if (key !== "host") upstream.write(`${key}: ${value}\r\n`);
       upstream.write("\r\n");
       upstream.write(head);
-      downstream.pipe(upstream).pipe(downstream);
+      downstream.pipe(upstream);
+      upstream.on("data", bytes => {
+        if (state.muteLive) { state.mutedFrames++; return; }
+        if (!downstream.write(bytes)) {
+          upstream.pause();
+          downstream.once("drain", () => upstream.resume());
+        }
+      });
     });
     downstream.on("error", () => upstream.destroy()).on("close", () => upstream.destroy());
     upstream.on("error", () => downstream.destroy()).on("close", () => downstream.destroy());
   });
   await new Promise(r => server.listen(0, "127.0.0.1", r));
   return { ...state, get offline() { return state.offline; }, set offline(v) { state.offline = v; }, get dropCommit() { return state.dropCommit; }, set dropCommit(v) { state.dropCommit = v; }, get dropped() { return state.dropped; },
+    set muteLive(value) { state.muteLive = value; state.mutedFrames=0; },
+    get mutedFrames() { return state.mutedFrames; },
+    get upgrades() { return state.upgrades ?? 0; },
+    set denyLive(value) { state.denyLive = value; },
+    set truncateContent(value) { state.truncateContent = value; },
+    get truncateContent() { return state.truncateContent; },
+    set badEvidence(value) { state.badEvidence = value; },
+    get badEvidence() { return state.badEvidence; },
+    get liveChannels() { return channels.size; },
+    get switches() { return state.switches; },
+    set deferKey(v) { state.deferKey=v; },
     set dropDownload(v) { state.dropDownload = v; },
     set dropBlob(v) { state.dropBlob = v; },
+    /** The next save goes up as bytes nobody can open, as a page or a whole checkpoint (`writer`). */
+    set unreadable(writer) { state.unreadable = writer; }, get unreadable() { return state.unreadable; },
     get legacy() { return state.legacy; }, set legacy(v) { state.legacy = v; },
     get noV2() { return state.noV2; }, set noV2(v) { state.noV2 = v; },
     get prepareError() { return state.prepareError; }, set prepareError(v) { state.prepareError = v; },
@@ -96,24 +172,11 @@ async function proxy() {
     hold(kind) { let arrived, release; const reached = new Promise(r => { arrived = r; }), wait = new Promise(r => { release = r; }); state.hold = { kind, arrived, wait }; return { reached, release }; },
     url: `http://127.0.0.1:${server.address().port}`, stop: () => { server.closeAllConnections(); server.close(); } };
 }
-async function device(name) {
+async function device(name, program = binary) {
   const fault = await proxy(), folder = resolve(root, name); await mkdir(folder, { recursive: true });
-  const d = { name, fault, folder, pending: new Map(), child: null, stderr: "", next: 0 };
-  d.start = () => {
-    d.child = spawn(binary, ["device", folder], { cwd: web, env: { ...process.env, URBUDGET_API: fault.url, LOCAL_BUDGET_DATA_DIR: folder, COMPUTERNAME: name }, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
-    d.child.stderr.on("data", data => { d.stderr += data; });
-    createInterface({ input: d.child.stdout }).on("line", line => {
-      try { const reply = JSON.parse(line), pending = d.pending.get(reply.id); if (!pending) return; d.pending.delete(reply.id); clearTimeout(pending.timer); reply.ok ? pending.resolve(reply.value) : pending.reject(new Error(`${name}: ${pending.method}: ${reply.error}`)); } catch (error) { d.stderr += `${error}\n${line}\n`; }
-    });
-  };
-  d.call = (method, params = {}) => new Promise((resolve, reject) => {
-    const id = ++d.next; const timer = setTimeout(() => { d.pending.delete(id); reject(new Error(`${name}: ${method} timed out: ${d.stderr}`)); }, 45000);
-    d.pending.set(id, { resolve, reject, timer, method }); d.child.stdin.write(JSON.stringify({ id, method, params }) + "\n");
-  });
-  d.halt = async () => { const child = d.child; child.kill(); await new Promise(r => child.once("exit", r)); };
-  d.restart = async () => { await d.halt(); d.start(); };
-  d.stop = () => { d.child.kill(); fault.stop(); for (const p of d.pending.values()) clearTimeout(p.timer); };
-  d.start(); devices.push(d); return d;
+  const d = serviceDevice(name, folder, program, fault);
+  devices.push(d);
+  return d;
 }
 async function signIn(d, email = local.email) { const start = await d.call("account_start", { email }); assert.ok(start.devCode); await d.call("account_verify", { email, code: start.devCode }); }
 async function snapshot(d) { return d.call("library_snapshot"); }
@@ -127,6 +190,14 @@ async function test(name, run) { const start = Date.now(); await run(); passed.p
 const initial = () => ({ schemaVersion: 2, name: "Three device budget", currency: "SAR", accounts: [{ id: "checking", name: "Checking", kind: "cash", openingBalance: 100000, archived: false }], categories: [{ id: "food", name: "Food", group: "Daily", target: 0 }], transactions: [], assignments: [] });
 const transaction = (id, month = "10") => ({ id, date: `2026-${month}-10`, accountId: "checking", payee: id, amount: -100, status: "uncleared", memo: id, splits: [{ categoryId: "food", amount: -100 }], transferAccountId: null, transferStatus: null });
 try {
+  if (sharing) {
+    await sharingChecks({ local, device, test, wake, snapshot, entry, open, edit, signIn, initial, transaction, pause,
+      rollback: process.argv.includes("--rollback"), rendered: process.argv.includes("--rendered"),
+      renderSamples: positiveArgument("--samples",20), repair:process.argv.includes("--silent"),
+      accounts: positiveArgument("--accounts", process.argv.includes("--rendered") ? 2 : 3),
+      samples: process.argv.includes("--measure-shared") ? positiveArgument("--samples", 20) : 0,
+      size: positiveArgument("--sharing-size", 0), live: !repairMode, only: process.argv.includes("--rendered") ? "rendered register" : process.argv.includes("--rollback") ? "rollout rehearsal" : process.env.SYNC_QA_ONLY, binary, released: process.env.SYNC_QA_RELEASED, tagged: process.env.SYNC_QA_TAGGED });
+  }else{
   const [a, b, c] = await Promise.all([device("desktop"), device("phone"), device("third")]);
   for (const d of devices) { assert.equal((await d.call("load_budget")).budget, null); await signIn(d); }
   if (process.argv.includes("--legacy")) {
@@ -475,7 +546,8 @@ try {
               const sent = calls.map(q=>q.completed-q.elapsedMs);
               for (const [j,at] of sent.entries()) {
                 assert.ok(at-saved[j] >= quiet-30, "peer wake bypassed quiet time");
-                if (j>=5) assert.ok(at-sent[j-1] >= 3750, "peer wake bypassed sustained limit");
+                // Sustained saves go out a second apart, or every 4 seconds with fast saves off.
+                if (j>=5) assert.ok(at-sent[j-1] >= (slow ? 3750 : 950), "peer wake bypassed sustained limit");
               }
               console.log("BATCH",d.name,"prepare times in ms",sent.map(t=>Math.round(t-start)));
             }
@@ -934,10 +1006,123 @@ try {
     await local.execute(`UPDATE rate_limits SET window_start='1970-01-01T00:00:00.000Z' WHERE key='${key}'`);
     await settle(); assert.equal((await equalBudgets(a.remote)).transactions.filter(t => t.id === "throttle-survivor").length, 1);
   });
+  if (process.argv.includes("--contention")) await test("automatic retries stay bounded when the next writer goes to sleep", async () => {
+    await edit(a, budget => budget.transactions.push(transaction("asleep")));
+    const held = a.fault.hold("commit"), sending = wake(a);
+    try {
+      await Promise.race([held.reached, pause(10000).then(() => { throw Error("missing contested commit"); })]);
+      await edit(b, budget => budget.transactions.push(transaction("awake")));
+      await wake(b);
+    } finally { held.release(); }
+    await sending;
+    assert.equal((await entry(a, a.remote)).pending, true);
+    // Leave A asleep while B publishes through the actual host wake contract.
+    const start = performance.now(), offset = b.fault.requests.length;
+    await edit(b, budget => budget.transactions.push(transaction("after-sleep")));
+    while ((await entry(b, a.remote)).pending) {
+      assert.ok(performance.now() - start < 12000, "automatic publication stalled");
+      if ((await b.call("sync_wait")).wake) await wake(b, true);
+    }
+    const prepares = b.fault.requests.slice(offset).filter(r => r.path.endsWith("/prepare")).length;
+    console.log("SLEEPING", JSON.stringify({ms: Math.round(performance.now() - start), prepares}));
+    // Twelve half-second intervals plus the initial request and an intervening hint.
+    assert.ok(prepares > 0 && prepares <= 14);
+    await settle();
+    const rows = (await equalBudgets(a.remote)).transactions;
+    for (const id of ["asleep", "awake", "after-sleep"]) assert.equal(rows.filter(t => t.id === id).length, 1);
+  });
+  if (beforeTurns) await test("pending edits and lost receipts survive upgrade and rollback after a contested commit", async () => {
+    const switchClient = async program => {
+      await a.halt();
+      a.start(program);
+      await a.call("sync_unlock", { secret: passphrase });
+      await open(a, a.remote);
+    };
+    const previous = resolve(beforeTurns);
+    assert.notEqual(previous, binary);
+    for (const [direction, from, to] of [["upgrade", previous, binary], ["rollback", binary, previous]]) {
+      await switchClient(from);
+      const queued = direction + "-queued", winner = direction + "-winner";
+      await edit(a, budget => budget.transactions.push(transaction(queued)));
+      const held = a.fault.hold("commit"), sending = wake(a);
+      try {
+        await Promise.race([held.reached, pause(10000).then(() => { throw Error("missing contested commit"); })]);
+        await edit(b, budget => budget.transactions.push(transaction(winner)));
+        await wake(b);
+        assert.equal((await entry(b, a.remote)).pending, false);
+      } finally { held.release(); }
+      await sending;
+      assert.equal((await entry(a, a.remote)).pending, true);
+      const dropped = a.fault.dropped;
+      a.fault.dropCommit = true;
+      await switchClient(to);
+      if (a.fault.dropCommit) await wake(a);
+      assert.equal(a.fault.dropped, dropped + 1);
+      await switchClient(binary);
+      await settle();
+      const rows = (await equalBudgets(a.remote)).transactions;
+      for (const id of [queued, winner]) assert.equal(rows.filter(row => row.id === id).length, 1);
+      assert.equal((await entry(a, a.remote)).pending, false);
+    }
+  });
   await test(`${rounds * 3} deterministic independent device edits converge without loss`, async () => {
-    let state = 0x17015; const expected = new Set();
-    for (let i = 0; i < rounds * 3; i++) { state = (Math.imul(state, 1664525) + 1013904223) >>> 0; const d = devices[state % devices.length], id = `stress-${i}-${state}`; expected.add(id); await edit(d, budget => budget.transactions.push(transaction(id, String(10 + devices.indexOf(d))))); if (i % 7 === 0) await Promise.all(devices.map(wake)); }
-    await settle(6); const actual = new Set((await equalBudgets(a.remote)).transactions.map(t => t.id)); for (const id of expected) assert.ok(actual.has(id), `lost ${id}`);
+    const observe = process.argv.includes("--contention");
+    const cadence = observe ? positiveArgument("--race-interval-ms", 0) : 0;
+    const { DatabaseSync } = observe ? await import("node:sqlite") : {};
+    const paths = observe ? await Promise.all(devices.map(async d => (await entry(d, a.remote)).path)) : [];
+    const queues = () => paths.map(path => {
+      const db = new DatabaseSync(path, {readOnly: true});
+      try { return db.prepare("SELECT count(*) AS n FROM sync_authored").get().n; }
+      finally { db.close(); }
+    });
+    const peak = devices.map(() => 0), latency = [];
+    const waiting = devices.map(() => 0), longest = devices.map(() => 0);
+    let state = 0x17015, windows = 0, lastRace, maxIntervalMs = 0;
+    const expected = new Set();
+    for (let i = 0; i < rounds * 3; i++) {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      const d = devices[state % devices.length], id = `stress-${i}-${state}`;
+      expected.add(id);
+      await edit(d, budget => budget.transactions.push(transaction(id, String(10 + devices.indexOf(d)))));
+      if (i % 7 !== 0) continue;
+      if (cadence && lastRace !== undefined) {
+        const delay = lastRace + cadence - performance.now();
+        if (delay > 0) await pause(Math.ceil(delay));
+      }
+      const start = performance.now();
+      const reports = await Promise.all(devices.map(wake));
+      if (!observe) continue;
+      const intervalMs = lastRace === undefined ? 0 : Math.round(start - lastRace);
+      maxIntervalMs = Math.max(maxIntervalMs, intervalMs);
+      lastRace = start;
+      latency.push(Math.round(performance.now() - start));
+      const pending = queues();
+      pending.forEach((n, j) => {
+        peak[j] = Math.max(peak[j], n);
+        waiting[j] = n ? waiting[j] + 1 : 0;
+        longest[j] = Math.max(longest[j], waiting[j]);
+      });
+      console.log("RACE", JSON.stringify({saves: i + 1, ms: latency.at(-1), intervalMs, pending}));
+      if (reports.some(r => JSON.stringify(r).includes("Sync is busy right now"))) {
+        // Same clock transition as the throttle-survivor test above. Never
+        // drop edits, reset sequence numbers, or disable the actual limit.
+        windows++;
+        await local.execute(`UPDATE rate_limits SET window_start='1970-01-01T00:00:00.000Z' WHERE key='sync-v2:prepare:${local.accountId}'`);
+      }
+    }
+    await settle(6);
+    const rows = (await equalBudgets(a.remote)).transactions;
+    const actual = new Set(rows.map(t => t.id));
+    assert.equal(actual.size, rows.length, "duplicate transaction");
+    for (const id of expected) assert.ok(actual.has(id), `lost ${id}`);
+    if (observe) {
+      latency.sort((a,b) => a-b);
+      console.log("CONTENTION", JSON.stringify({peak, longest, windows, maxIntervalMs, maxMs: latency.at(-1), p95Ms: latency[Math.ceil(latency.length*.95)-1]}));
+      assert.deepEqual(queues(), devices.map(() => 0));
+      // Eventual convergence alone can hide a device that only ever publishes
+      // after the other writers stop. Allow three full rotations for retries.
+      assert.ok(longest.every(n => n <= 3 * devices.length), "a writer failed to drain while its peers were publishing");
+    }
   });
   await test("remote trash preserves dirty local work and restore fences old incarnation", async () => {
     const old = await entry(a, a.remote), priorC = await entry(c, a.remote); c.fault.offline = true; await edit(c, budget => budget.transactions.push(transaction("recover-me")));
@@ -1329,6 +1514,7 @@ try {
   });
   }
   }
+  }
   console.log(JSON.stringify({ passed, root, requests: devices.map(d => ({ device: d.name, count: d.fault.requests.length })) }, null, 2));
 } catch (error) {
   console.error(error.stack); console.error("Last native reports:", JSON.stringify(traces.slice(-6), null, 2));
@@ -1336,4 +1522,7 @@ try {
 } finally {
   await writeFile(resolve(root, "trace.json"), JSON.stringify({ passed, traces, devices: devices.map(d => ({ name: d.name, stderr: d.stderr, requests: d.fault.requests })) }, null, 2));
   for (const d of devices) d.stop(); await local.stop();
+  if (!process.exitCode && process.argv.includes("--discard-fixture")) {
+    await rm(root, {recursive:true, force:true, maxRetries:3});
+  }
 }

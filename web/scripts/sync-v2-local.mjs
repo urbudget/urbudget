@@ -38,7 +38,7 @@ async function command(args) {
   if (code) throw new Error(`Local Wrangler command failed (${code}): ${output}`);
   return output;
 }
-export async function startLocal({ port = 8788, stamp = Date.now().toString(), repairMode, slow = false, compat = false, historical = false, legacyFixtures = historical } = {}) {
+export async function startLocal({ sharing=false, port = 8788, stamp = Date.now().toString(), repairMode, slow = false, historical = false, legacyFixtures = historical } = {}) {
   const root = resolve(web, ".wrangler", "sync-v2-qa");
   await mkdir(root, { recursive: true });
   const persist = await mkdtemp(resolve(root, "run-"));
@@ -50,26 +50,64 @@ INSERT INTO sessions(id,user_id,kind,created_at,last_seen_at,expires_at) VALUES 
 INSERT INTO subscriptions(id,user_id,customer_id,status,updated_at,event_at) VALUES ('comp:${stamp}','${accountId}','synthetic','active','2026-01-01','2026-01-01');`;
   const seed = resolve(persist, "seed.sql"); await writeFile(seed, sql);
   await command(["d1", "execute", "urbudget-sync-v2-local", ...base, "--file", seed]);
-  const flags = repairMode ? ["--var", "SYNC_FAST_SAVES:0", "--var",
-    repairMode === "shadow" ? "SYNC_LIVE_SHADOW:1" : "SYNC_LIVE_ENABLED:0"] : slow ? ["--var", "SYNC_FAST_SAVES:0"] : [];
-  if (historical) flags.push("--var","SYNC_EFFECTS_ENABLED:0");
-  if (compat) flags.push("--var","SYNC_ACTIONS_ENABLED:0");
-  // Exercise the release Worker unless this run must seed protocol-1 ciphertext.
+  // Restart only this process tree on the same local D1/R2 state. No test endpoint or
+  // runtime flag editor is attached to the Worker.
   const entry = legacyFixtures ? ["test/legacy-worker.ts"] : [];
-  const child = spawn(process.execPath, [cli, "dev", ...entry, "--config", config, "--local", "--persist-to", persist, "--port", String(port), "--ip", "127.0.0.1", "--show-interactive-dev-session", "false", ...flags], { cwd: web, env, windowsHide: true, detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"] });
-  let output = ""; child.stdout.on("data", data => { output += data; }); child.stderr.on("data", data => { output += data; });
   const url = `http://127.0.0.1:${port}`;
-  for (let i = 0; i < 100; i++) {
-    if (child.exitCode !== null) throw new Error(`Local Worker exited: ${output}`);
-    try { const response = await fetch(`${url}/api/v2/sync/bootstrap`, { headers: { Authorization: `Bearer ${token}` } }); if (response.ok && (!compat || (await response.json()).actions === false)) return { url, accountId, email, token, persist, child,
-      execute: sql => command(["d1", "execute", "urbudget-sync-v2-local", ...base, "--command", sql]),
-      logs: () => output, stop: async () => {
-        await stopOwnedWorker(child, port);
-        if (!process.env.KEEP_SYNC_QA) await rm(persist, { recursive: true, force: true });
-      } }; } catch {}
-    await delay(200);
+  let child, output = "";
+  async function launch(overrides = {}) {
+    const vars = {
+      ...(repairMode ? {SYNC_FAST_SAVES:0, ...(repairMode === "shadow" ? {SYNC_LIVE_SHADOW:1} : {SYNC_LIVE_ENABLED:0})}
+        : slow ? {SYNC_FAST_SAVES:0} : {}),
+      ...(sharing ? {SYNC_SHARING_ENABLED:1, SYNC_ADMISSIONS_ENABLED:1, SYNC_SHARING_PERCENT:100} : {}),
+      // Run already-promoted compatibility cases separately from the default
+      // updated-installations rollout and its waiting-device tests.
+      ...(process.env.SYNC_QA_PROMOTED === "1" ? {SYNC_EFFECTS_ENABLED:1} : {}),
+      ...(historical ? {SYNC_EFFECTS_ENABLED:0} : {}),
+      ...overrides,
+    };
+    const flags = Object.entries(vars).flatMap(([name,value]) => ["--var",name+":"+value]);
+    child = spawn(process.execPath, [cli, "dev", ...entry, "--config", config, "--local", "--persist-to", persist, "--port", String(port), "--ip", "127.0.0.1", "--show-interactive-dev-session", "false", ...flags], { cwd: web, env, windowsHide: true, detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"] });
+    child.stdout.on("data", data => { output += data; });
+    child.stderr.on("data", data => { output += data; });
+    for (let i = 0; i < 100; i++) {
+      if (child.exitCode !== null) throw new Error(`Local Worker exited: ${output}`);
+      try {
+        const response = await fetch(`${url}/api/v2/sync/bootstrap`, { headers: { Authorization: `Bearer ${token}` } });
+        if (response.ok) return;
+      } catch {}
+      await delay(200);
+    }
+    await stopOwnedWorker(child, port);
+    throw new Error(`Local Worker did not start: ${output}`);
   }
-  await stopOwnedWorker(child, port); throw new Error(`Local Worker did not start: ${output}`);
+  await launch();
+  return {
+    url, accountId, email, token, persist,
+    get child() { return child; },
+    restart: async vars => {
+      await stopOwnedWorker(child, port);
+      await launch(vars);
+    },
+    // Advance only the offline legacy devices beyond the 14-day rollout window.
+    // Keep installation IDs, enrollment, receipts and actual capabilities intact.
+    async ageOldInstallations(user) {
+      if (!user.startsWith(accountId + "_") || !/^[a-zA-Z0-9_-]+$/.test(user)) throw new Error("Expected a local fixture account");
+      const then = new Date(Date.now() - 15 * 86400000).toISOString();
+      await this.execute(`UPDATE sync_installations_v2 SET last_seen_at='${then}' WHERE user_id='${user}' AND updated=0`);
+    },
+    // The Worker writes to the same file, so one of them may have to wait for the other.
+    execute: async sql => {
+      for (let i = 0; ; i++) {
+        try { return await command(["d1", "execute", "urbudget-sync-v2-local", ...base, "--command", sql]); }
+        catch (error) { if (i === 5 || !/SQLITE_BUSY|internal error/.test(error.message)) throw error; await delay(100); }
+      }
+    },
+    logs: () => output, stop: async () => {
+      await stopOwnedWorker(child, port);
+      if (!process.env.KEEP_SYNC_QA) await rm(persist, { recursive: true, force: true });
+    },
+  };
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const local = await startLocal();

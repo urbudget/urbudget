@@ -110,6 +110,7 @@ fn prepare_at(mut next: Budget, source: &Budget, as_of: &str) -> Result<Budget, 
     if let Some(held) = source.extra.get(crate::investments::KEY) {
         next.extra.insert(crate::investments::KEY.into(), crate::investments::after_fresh_start(held, as_of));
     }
+    crate::deposits::fresh_start(source, &mut next)?;
     crate::accounts::preserve_imported_types(&mut next, source);
     // A fresh start is a new budget: it starts at the new budgets' schema, never below the
     // source's floor (see `format`), whatever the snapshot says.

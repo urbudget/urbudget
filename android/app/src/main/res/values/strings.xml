@@ -132,7 +132,7 @@
     <string name="welcome_import">Import UrBudget backup</string>
     <string name="welcome_import_detail">A JSON backup from desktop or Android</string>
     <string name="welcome_sign_in">Sign in and sync</string>
-    <string name="welcome_sign_in_detail">Bring down a budget you sync</string>
+    <string name="welcome_sign_in_detail">Open the budgets in your UrBudget account, or join one you\'re invited to</string>
     <string name="welcome_export_recovery">Export existing data for recovery</string>
 
     <!-- More: scheduled, settings -->
@@ -185,7 +185,7 @@
     <string name="schedule_delete">Delete schedule</string>
     <string name="settings_budget_formats">Name, currency &amp; formats</string>
     <string name="settings_flag_names">Flag names</string>
-    <string name="settings_flag_names_hint">Name colours such as Reimburse or Tax</string>
+    <string name="settings_flag_names_hint">Name colors such as Reimburse or Tax</string>
     <string name="settings_appearance">Appearance</string>
     <string name="settings_theme_device">Device</string>
     <string name="settings_theme_light">Light</string>
@@ -423,7 +423,7 @@
     <string name="transaction_unsaved_keep">Keep editing</string>
     <string name="bulk_categorize">Categorize %1$s</string>
     <plurals name="delete_transactions_title">
-        <item quantity="one">Delete %1$s transactions?</item>
+        <item quantity="one">Delete %1$s transaction?</item>
         <item quantity="other">Delete %1$s transactions?</item>
     </plurals>
     <string name="delete_transactions_message">Both sides of transfers are removed too. You can undo this.</string>
@@ -485,7 +485,7 @@
     <string name="split_two_lines">Add at least two split lines.</string>
     <string name="split_must_equal_total">The split amounts must equal the transaction total.</string>
     <plurals name="bulk_edit_title">
-        <item quantity="one">Edit %1$s transactions</item>
+        <item quantity="one">Edit %1$s transaction</item>
         <item quantity="other">Edit %1$s transactions</item>
     </plurals>
     <string name="bulk_change">Change</string>
@@ -621,7 +621,7 @@
     <string name="cadence_option_once">Once by a date</string>
     <string name="cadence_option_every_two_years">Every two years</string>
     <plurals name="cadence_option_every_months">
-        <item quantity="one">Every %1$s months</item>
+        <item quantity="one">Every month</item>
         <item quantity="other">Every %1$s months</item>
     </plurals>
     <string name="category_group_hidden">%1$s · Hidden</string>
@@ -689,7 +689,6 @@
     <string name="target_reach_by">Reach it by</string>
     <string name="target_starts">Starts</string>
     <string name="target_snooze">Snooze this month</string>
-    <string name="target_snooze_detail">It asks for nothing until next month</string>
     <string name="note_add">Add a note</string>
     <string name="note_label">Note</string>
     <string name="show_all_count">Show all %1$s</string>
@@ -807,13 +806,12 @@
     <string name="quick_assigns">Assigns</string>
     <!-- An amount before (%1$s) and after (%2$s); Arabic points its arrow the way it reads. -->
     <string name="change_from_to">%1$s → %2$s</string>
-    <string name="quick_categories_change">%1$s of %2$s categories change.</string>
     <string name="quick_over_assigns">This assigns more than you have: Unassigned would be %1$s.</string>
     <string name="quick_nothing_to_change">Nothing to change for %1$s.</string>
     <string name="quick_row_detail">%1$s → %2$s · Available %3$s</string>
     <string name="quick_nothing_to_apply">Nothing to apply</string>
     <plurals name="quick_visible_categories">
-        <item quantity="one">All %1$s visible categories in %2$s.</item>
+        <item quantity="one">The %1$s visible category in %2$s.</item>
         <item quantity="other">All %1$s visible categories in %2$s.</item>
     </plurals>
     <plurals name="quick_categories_stay_overspent">
@@ -830,6 +828,11 @@
     <string name="account_type_savings">Savings</string>
     <string name="account_type_cash">Cash</string>
     <string name="account_type_line_of_credit">Line of credit</string>
+    <string name="term_deposits_due">%1$s due</string>
+    <string name="term_deposits_all">All banks</string>
+    <string name="term_deposits_from">From month</string>
+    <string name="term_deposits_to">To month</string>
+    <string name="account_type_term_deposit">Term deposits</string>
     <string name="account_type_investment">Investment</string>
     <string name="account_type_retirement">Retirement</string>
     <string name="account_type_mortgage">Mortgage</string>
@@ -871,7 +874,7 @@
     <string name="account_count_in_net_worth_off">Its balance still shows and appears in reports, but isn\'t added to net worth.</string>
     <string name="account_closed">Account closed</string>
     <string name="account_closed_detail">History and balance stay in the budget.</string>
-    <string name="net_worth">Net worth</string>
+    <string name="net_worth">Net Worth</string>
     <string name="common_no">No</string>
     <string name="common_yes">Yes</string>
     <string name="reconcile_title">Reconcile %1$s</string>
@@ -892,12 +895,12 @@
     </plurals>
     <!-- A chart readout of days; English keeps "days" for every number, as the chart always has. -->
     <plurals name="report_days_value">
-        <item quantity="one">%1$s days</item>
+        <item quantity="one">%1$s day</item>
         <item quantity="other">%1$s days</item>
     </plurals>
     <!-- A change in days: %2$s is the signed number ("+5"); the plural form follows its size. -->
     <plurals name="report_days_change">
-        <item quantity="one">%2$s days</item>
+        <item quantity="one">%2$s day</item>
         <item quantity="other">%2$s days</item>
     </plurals>
     <string name="report_days_axis">%1$sd</string>
@@ -930,11 +933,11 @@
         <item quantity="one">over %1$s month</item>
         <item quantity="other">over %1$s months</item>
     </plurals>
-    <string name="report_monthly_average">Monthly average</string>
-    <string name="report_biggest_category">Biggest category</string>
-    <string name="report_biggest_group">Biggest group</string>
-    <string name="report_categories_with_spending">Categories with spending</string>
-    <string name="report_groups_with_spending">Groups with spending</string>
+    <string name="report_monthly_average">Monthly Average</string>
+    <string name="report_biggest_category">Top Category</string>
+    <string name="report_biggest_group">Top Group</string>
+    <string name="report_categories_with_spending">Categories With Spending</string>
+    <string name="report_groups_with_spending">Groups With Spending</string>
     <string name="report_categories_help_group">Select a category to see its transactions.</string>
     <string name="report_categories_help_all">Select a group to see its categories.</string>
     <string name="report_categories_help_refunds">Refunds reduce spending, so a category can be negative. The ring shows only groups or categories with net spending; the total and list include refunds.</string>
@@ -954,23 +957,23 @@
         <item quantity="one">at %1$s payee</item>
         <item quantity="other">at %1$s payees</item>
     </plurals>
-    <string name="report_top_payee">Top payee</string>
+    <string name="report_top_payee">Top Payee</string>
     <string name="report_amount_share_shown">%1$s · %2$s of spending shown</string>
-    <string name="report_average_per_transaction">Average per transaction</string>
+    <string name="report_average_per_transaction">Average per Transaction</string>
     <!-- English says "transactions" for every count here, as it always has. -->
     <plurals name="report_transactions_count">
-        <item quantity="one">%1$s transactions</item>
+        <item quantity="one">%1$s transaction</item>
         <item quantity="other">%1$s transactions</item>
     </plurals>
     <plurals name="report_transactions_plural">
         <item quantity="one">%1$s transaction</item>
         <item quantity="other">%1$s transactions</item>
     </plurals>
-    <string name="report_top_5_payees">Top 5 payees</string>
+    <string name="report_top_5_payees">Top 5 Payees</string>
     <string name="report_of_spending_shown">of spending shown</string>
     <string name="report_share_of_spending_shown">%1$s of spending shown</string>
     <plurals name="report_top_payees">
-        <item quantity="one">Top %1$s payees</item>
+        <item quantity="one">Top %1$s payee</item>
         <item quantity="other">Top %1$s payees</item>
     </plurals>
     <string name="report_where_money_goes">Where your money goes</string>
@@ -995,33 +998,33 @@
     <string name="report_trend">Trend</string>
     <!-- The trend tile's note: the later half of the months (%1$s of them) against the earlier half. -->
     <plurals name="report_trend_note">
-        <item quantity="one">last %1$s months against the %1$s before</item>
+        <item quantity="one">last month against the one before</item>
         <item quantity="other">last %1$s months against the %1$s before</item>
     </plurals>
     <string name="report_trend_needs_two">needs two months or more</string>
     <string name="report_chart_spending_by_group">Spending by month, stacked by category group</string>
-    <string name="report_chart_spending_by_month">Spending by month</string>
+    <string name="report_chart_spending_by_month">Spending by Month</string>
     <string name="report_average">Average</string>
-    <string name="report_highest_month">Highest month</string>
-    <string name="report_lowest_month">Lowest month</string>
+    <string name="report_highest_month">Highest Month</string>
+    <string name="report_lowest_month">Lowest Month</string>
     <!-- A day in a heading: its weekday (%1$s) and date (%2$s). -->
     <string name="report_day_title">%1$s %2$s</string>
-    <string name="report_average_a_day">Average a day</string>
-    <string name="report_no_spend_days">No-spend days</string>
+    <string name="report_average_a_day">Daily Average</string>
+    <string name="report_no_spend_days">No-Spend Days</string>
     <plurals name="report_of_days">
-        <item quantity="one">of %1$s days · %2$s</item>
+        <item quantity="one">of %1$s day · %2$s</item>
         <item quantity="other">of %1$s days · %2$s</item>
     </plurals>
-    <string name="report_biggest_day">Biggest day</string>
-    <string name="report_busiest_weekday">Busiest weekday</string>
+    <string name="report_biggest_day">Highest-Spending Day</string>
+    <string name="report_busiest_weekday">Highest-Spending Weekday</string>
     <string name="report_on_average">%1$s on average</string>
     <string name="report_chart_weekdays">Average spending on each day of the week</string>
     <string name="report_income">Income</string>
     <string name="report_a_month">%1$s a month</string>
-    <string name="report_budget_surplus">Budget surplus</string>
-    <string name="report_budget_surplus_rate">Budget surplus rate</string>
+    <string name="report_budget_surplus">Budget Surplus</string>
+    <string name="report_budget_surplus_rate">Surplus Rate</string>
     <string name="report_surplus_share_of_income">surplus as a share of income</string>
-    <string name="report_positive_surplus_months">Positive-surplus months</string>
+    <string name="report_positive_surplus_months">Surplus Months</string>
     <!-- A part of a whole: "%1$s of %2$s", as in "3 of 12". -->
     <string name="report_x_of_y">%1$s of %2$s</string>
     <string name="report_best_month">best: %1$s</string>
@@ -1030,10 +1033,10 @@
     <string name="report_chart_income_spending">Income and spending side by side each month, with budget surplus as a line</string>
     <string name="report_chart_surplus_rate">Budget surplus each month, as a percentage of income</string>
     <string name="report_chart_surplus_cumulative">Budget surplus added up month by month</string>
-    <string name="report_cumulative_surplus">Cumulative budget surplus</string>
+    <string name="report_cumulative_surplus">Cumulative Surplus</string>
     <string name="report_avg_a_month">avg %1$s a month</string>
-    <string name="report_total_income">Total income</string>
-    <string name="report_total_spending">Total spending</string>
+    <string name="report_total_income">Total Income</string>
+    <string name="report_total_spending">Total Spending</string>
     <string name="report_income_month_detail">Income %1$s · Spending %2$s · Rate %3$s</string>
     <string name="report_other_sources">Other sources</string>
     <string name="report_after_taken_out">after %1$s taken out</string>
@@ -1041,21 +1044,21 @@
         <item quantity="one">from %1$s source</item>
         <item quantity="other">from %1$s sources</item>
     </plurals>
-    <string name="report_largest_source">Largest source</string>
-    <string name="report_months_with_income">Months with income</string>
+    <string name="report_largest_source">Top Income Source</string>
+    <string name="report_months_with_income">Months With Income</string>
     <string name="report_chart_income_by_source">Income each month, stacked by source</string>
     <string name="report_source_detail">Average %1$s · Share %2$s · Months %3$s</string>
     <string name="report_income_chart_help">The charts show positive source contributions. The income total and source table include amounts taken out of Unassigned.</string>
     <string name="report_income_sources_help">Negative sources are amounts explicitly taken from Unassigned, such as a reconciliation adjustment or a transfer to a tracking account assigned to Unassigned.</string>
     <string name="report_money_in">Money in</string>
     <string name="report_money_out">Money out</string>
-    <string name="report_net_flow">Net flow</string>
+    <string name="report_net_flow">Net Cash Flow</string>
     <string name="report_chart_cash_flow">Money into budget accounts above the line, money out below, with the net as a line</string>
-    <string name="report_cash_flow_month_detail">In %1$s · Out %2$s · Running total %3$s</string>
+    <string name="report_cash_flow_month_detail">In %1$s · Out %2$s · Cumulative %3$s</string>
     <string name="report_cash_flow_average_detail">In %1$s · Out %2$s</string>
-    <string name="report_months_in_black">Months in the black</string>
-    <string name="report_chart_net_flow_cumulative">Net flow added up month by month</string>
-    <string name="report_running_total">Running total</string>
+    <string name="report_months_in_black">Cash-Positive Months</string>
+    <string name="report_chart_net_flow_cumulative">Net cash flow added up month by month</string>
+    <string name="report_running_total">Cumulative Net Flow</string>
     <string name="report_assets">Assets</string>
     <string name="report_debts">Debts</string>
     <string name="report_grew">Grew</string>
@@ -1065,7 +1068,7 @@
     <string name="report_since_began">since %1$s began</string>
     <string name="report_since_began_percent">since %1$s began · %2$s</string>
     <string name="report_of_assets">%1$s of assets</string>
-    <string name="report_of_liabilities">%1$s of liabilities</string>
+    <string name="report_of_liabilities">%1$s of debts</string>
     <string name="report_chart_net_worth">Assets and debts by month with net worth</string>
     <string name="report_chart_net_worth_change">How much net worth grew or shrank each month</string>
     <string name="report_balances_on">Balances on %1$s and %2$s</string>
@@ -1073,21 +1076,20 @@
     <string name="report_account_not_in_net_worth">%1$s · not in net worth</string>
     <string name="report_sheet_subtitle">From %1$s · Change %2$s</string>
     <string name="report_sheet_subtitle_share">From %1$s · Change %2$s · %3$s</string>
-    <string name="report_liabilities_owed">Liabilities (owed)</string>
-    <string name="report_total_assets">Total assets</string>
-    <string name="report_total_liabilities">Total liabilities</string>
-    <string name="report_not_counted">Not counted in net worth</string>
+    <string name="report_total_assets">Total Assets</string>
+    <string name="report_total_liabilities">Total Debts</string>
+    <string name="report_not_counted">Excluded From Net Worth</string>
     <string name="report_in_this_period">%1$s in this period</string>
     <string name="report_sheet_help">Balances at the start of %1$s and the end of %2$s. Set an account\'s type, or leave it out of net worth, in its settings.</string>
     <string name="report_sheet_help_sides">Accounts below zero count as owed and loans or cards above zero as owned, whatever their type.</string>
     <string name="report_chart_balances">Balance of each chosen account at the end of each month</string>
-    <string name="report_on_the_chart">On the chart</string>
+    <string name="report_on_the_chart">Accounts Shown</string>
     <string name="report_up_to_8">up to 8 at a time</string>
-    <string name="report_their_balance_now">Their balance now</string>
-    <string name="report_biggest_change">Biggest change</string>
+    <string name="report_their_balance_now">Combined Balance</string>
+    <string name="report_biggest_change">Largest Change</string>
     <string name="report_change_since_began">%1$s since %2$s began</string>
     <string name="report_balance_stats">Start %1$s · Change %2$s · Lowest %3$s · Highest %4$s</string>
-    <string name="report_cash_age">Cash age</string>
+    <string name="report_cash_age">Cash Age</string>
     <string name="report_over_these_months">over these months</string>
     <string name="report_highest">Highest</string>
     <string name="report_lowest">Lowest</string>
@@ -1097,9 +1099,9 @@
     <string name="report_lead_more">On average, you\'re spending more than you make.</string>
     <string name="report_lead_less">On average, you\'re spending less than you make.</string>
     <string name="report_forecast">Forecast</string>
-    <string name="report_known_only">Known transactions only</string>
+    <string name="report_known_only">Known Transactions Only</string>
     <plurals name="report_chart_forecast">
-        <item quantity="one">Forecast balance of budget accounts for the next %1$s months</item>
+        <item quantity="one">Forecast balance of budget accounts for the next %1$s month</item>
         <item quantity="other">Forecast balance of budget accounts for the next %1$s months</item>
     </plurals>
     <string name="report_today">Today</string>
@@ -1109,14 +1111,14 @@
         <item quantity="one">in %1$s budget account</item>
         <item quantity="other">in %1$s budget accounts</item>
     </plurals>
-    <string name="report_lowest_point">Lowest point</string>
+    <string name="report_lowest_point">Lowest Balance</string>
     <plurals name="report_in_months">
-        <item quantity="one">In %1$s months</item>
+        <item quantity="one">In %1$s month</item>
         <item quantity="other">In %1$s months</item>
     </plurals>
     <string name="report_from_today">%1$s from today</string>
-    <string name="report_known_money_in">Known money in</string>
-    <string name="report_known_money_out">Known money out</string>
+    <string name="report_known_money_in">Known Cash In</string>
+    <string name="report_known_money_out">Known Cash Out</string>
     <string name="report_scheduled_or_entered">scheduled or entered</string>
     <string name="report_use_suggested">Use the suggested %1$s</string>
     <string name="report_forecast_typed">Typed by you, and kept with the budget.</string>
@@ -1145,9 +1147,9 @@
     <string name="report_chosen_accounts_suffix">%1$s · chosen accounts</string>
 
     <!-- Reports: the overview, report pages and their sheets -->
-    <string name="reports_trends_short">Over time</string>
+    <string name="reports_trends_short">Over Time</string>
     <string name="reports_calendar_short">Calendar</string>
-    <string name="reports_balance_sheet">Balance sheet</string>
+    <string name="reports_balance_sheet">Balance Sheet</string>
     <string name="reports_failed">Reports could not be calculated.</string>
     <string name="reports_failed_one">The report could not be calculated.</string>
     <string name="reports_forecast_failed">The forecast could not be calculated.</string>
@@ -1160,11 +1162,11 @@
     <string name="reports_all_budget_accounts">All budget accounts</string>
     <string name="reports_all_accounts">All accounts</string>
     <plurals name="filter_accounts">
-        <item quantity="one">%1$s accounts</item>
+        <item quantity="one">%1$s account</item>
         <item quantity="other">%1$s accounts</item>
     </plurals>
     <plurals name="filter_categories">
-        <item quantity="one">%1$s categories</item>
+        <item quantity="one">%1$s category</item>
         <item quantity="other">%1$s categories</item>
     </plurals>
     <string name="reports_export_csv">Export CSV</string>
@@ -1174,65 +1176,65 @@
     <string name="reports_everyday">Everyday spending</string>
     <string name="reports_everyday_help">Spending that isn\'t scheduled, spread evenly over each day. Leave it empty to use the suggestion.</string>
     <string name="reports_everyday_field">Everyday spending a month (%1$s)</string>
-    <string name="reports_everyday_a_month">Everyday spending a month</string>
+    <string name="reports_everyday_a_month">Monthly Everyday Spending</string>
     <string name="reports_change_everyday">Change everyday spending</string>
     <string name="reports_open_in_register">Open in register</string>
     <string name="reports_no_transactions">No transactions.</string>
     <string name="reports_all_groups">All groups</string>
-    <string name="reports_spending_by_group">Spending by group</string>
+    <string name="reports_spending_by_group">Spending by Group</string>
     <string name="reports_no_spending">No spending in these months.</string>
     <string name="reports_matched_average">Spending matched the average.</string>
     <string name="reports_no_payees">No payees with net spending in these months.</string>
-    <string name="reports_all_payees">All payees</string>
+    <string name="reports_all_payees">All Payees</string>
     <string name="reports_find_payee">Find a payee</string>
     <string name="reports_no_payees_match">No payees match.</string>
-    <string name="reports_by_group">By group</string>
+    <string name="reports_by_group">By Group</string>
     <!-- A day of the heat calendar: the day (%1$s) and its spending (%2$s). -->
     <string name="reports_heat_spent">%1$s · %2$s spent</string>
     <string name="reports_heat_nothing">%1$s · %2$s nothing spent</string>
     <string name="reports_heat_help">Tap a day for its spending, and again for its transactions.</string>
-    <string name="reports_spending_by_day">Spending by day</string>
+    <string name="reports_spending_by_day">Spending by Day</string>
     <string name="reports_not_started">These months haven\'t started yet.</string>
-    <string name="reports_by_weekday">By day of the week</string>
+    <string name="reports_by_weekday">By Day of the Week</string>
     <string name="reports_average_spent">Average spent</string>
-    <string name="reports_biggest_days">Biggest days</string>
-    <string name="reports_income_spending_by_month">Income and spending by month</string>
+    <string name="reports_biggest_days">Highest-Spending Days</string>
+    <string name="reports_income_spending_by_month">Income and Spending by Month</string>
     <string name="reports_surplus_share">Surplus as a share of income</string>
     <string name="reports_surplus_added_up">Surplus added up</string>
-    <string name="reports_income_and_spending">Income and spending</string>
+    <string name="reports_income_and_spending">Income and Spending</string>
     <string name="reports_select_group">Select a group to see its categories</string>
-    <string name="reports_by_month">By month</string>
+    <string name="reports_by_month">By Month</string>
     <string name="reports_surplus_each_month">Budget surplus each month</string>
-    <string name="reports_income_from">Where your income comes from</string>
-    <string name="reports_positive_sources">Positive sources</string>
+    <string name="reports_income_from">Income by Source</string>
+    <string name="reports_positive_sources">Income Received</string>
     <string name="reports_no_income">No income in these months.</string>
-    <string name="reports_income_by_month">Income by month</string>
+    <string name="reports_income_by_month">Income by Month</string>
     <string name="reports_sources">Sources</string>
-    <string name="reports_money_in_out_by_month">Money in and out by month</string>
+    <string name="reports_money_in_out_by_month">Cash Flow by Month</string>
     <string name="reports_cash_flow_help">Account movements across your budget boundary, including credit-card purchases and transfers to tracking accounts. Card payments, other transfers between budget accounts and starting balances are excluded. Split inflows and outflows may be netted; these are account movements rather than gross category splits.</string>
-    <string name="reports_net_flow_added_up">Net flow added up</string>
-    <string name="reports_net_flow_each_month">Net flow each month</string>
-    <string name="reports_assets_debts_net_worth">Assets, debts and net worth</string>
-    <string name="reports_change_each_month">Change each month</string>
-    <string name="reports_by_account">By account</string>
+    <string name="reports_net_flow_added_up">Net cash flow added up</string>
+    <string name="reports_net_flow_each_month">Net cash flow each month</string>
+    <string name="reports_assets_debts_net_worth">Assets, Debts, and Net Worth</string>
+    <string name="reports_change_each_month">Monthly Change</string>
+    <string name="reports_by_account">By Account</string>
     <string name="reports_statement">Statement</string>
     <string name="reports_balances_month_end">Balances at the end of each month</string>
     <string name="reports_choose_accounts">Choose accounts above to chart them.</string>
     <string name="reports_balances_help">Month-end balances; lowest and highest are among those.</string>
     <string name="reports_cash_age_month_end">Cash age at the end of each month</string>
     <string name="reports_cash_age_help">How long money sits in your cash accounts before you spend it: the average age of the last ten cash outflows, first in, first out, to the nearest day. Until there are ten, the missing ones count as zero days. It is an estimate when opening balances have no known dates.</string>
-    <string name="reports_balance_ahead">Balance ahead</string>
+    <string name="reports_balance_ahead">Projected Balance</string>
     <plurals name="report_months_option">
-        <item quantity="one">%1$s months</item>
+        <item quantity="one">%1$s month</item>
         <item quantity="other">%1$s months</item>
     </plurals>
     <string name="common_change">Change</string>
-    <string name="reports_coming_up">Coming up</string>
+    <string name="reports_coming_up">Coming Up</string>
     <string name="reports_nothing_ahead">Nothing is scheduled or entered for later dates.</string>
     <string name="reports_schedule_more">Schedule your income and bills to make this forecast more exact.</string>
     <string name="reports_known_balances">Balances here count known transactions only.</string>
     <string name="reports_planned_balances">Balances here count known transactions, and bills and income from your plan; not everyday spending.</string>
-    <string name="reports_income_a_month">Income a month</string>
+    <string name="reports_income_a_month">Expected Monthly Income</string>
     <string name="reports_change_income">Change income and payday</string>
     <string name="reports_income_title">Income</string>
     <string name="reports_income_help">The income you expect each month. Leave it empty to go by what came in lately.</string>
@@ -1262,11 +1264,11 @@
     <!-- A payment: its interest (%1$s), escrow or fees (%2$s, %3$s), principal (%4$s) and what's still owed (%5$s). -->
     <string name="loan_schedule_line">Interest %1$s · %2$s %3$s · Principal %4$s · Still owed %5$s</string>
     <plurals name="loan_schedule_title">
-        <item quantity="one">Payment schedule · %1$s payments</item>
+        <item quantity="one">Payment schedule · %1$s payment</item>
         <item quantity="other">Payment schedule · %1$s payments</item>
     </plurals>
     <plurals name="loan_schedule_title_changes">
-        <item quantity="one">Payment schedule with changes · %1$s payments</item>
+        <item quantity="one">Payment schedule with changes · %1$s payment</item>
         <item quantity="other">Payment schedule with changes · %1$s payments</item>
     </plurals>
     <string name="loan_fee_escrow">Escrow</string>
@@ -1301,7 +1303,7 @@
     <string name="loan_current_plan">Current plan</string>
     <string name="loan_with_changes">With changes</string>
     <plurals name="loan_show_all_payments">
-        <item quantity="one">Show all %1$s payments</item>
+        <item quantity="one">Show %1$s payment</item>
         <item quantity="other">Show all %1$s payments</item>
     </plurals>
     <string name="common_remove">Remove</string>
@@ -1432,7 +1434,7 @@
     <string name="budget_settings">Budget settings</string>
     <string name="budget_settings_changed">The open budget changed. Close settings and reopen them.</string>
     <string name="budget_settings_saved">Budget settings saved.</string>
-    <string name="budget_currency_help">The currency only changes how amounts are labelled. Amounts are never converted.</string>
+    <string name="budget_currency_help">The currency only changes how amounts are labeled. Amounts are never converted.</string>
     <string name="budget_number_format">Number format</string>
     <string name="budget_symbol_placement">Currency placement</string>
     <string name="budget_symbol_before">Before amount · %1$s</string>
@@ -1440,7 +1442,7 @@
     <string name="budget_symbol_none">Don\'t show · %1$s</string>
     <string name="budget_date_format">Date format</string>
     <string name="editor_budget_switched">The open budget changed. Close this editor and reopen it.</string>
-    <string name="flag_names_help">Use names such as Reimburse or Tax. Leave a name empty to use its colour.</string>
+    <string name="flag_names_help">Use names such as Reimburse or Tax. Leave a name empty to use its color.</string>
     <string name="flag_field_red">Red flag</string>
     <string name="flag_field_orange">Orange flag</string>
     <string name="flag_field_yellow">Yellow flag</string>
@@ -1507,7 +1509,7 @@
     <!-- What a screen reader hears of a page's content while it's being replaced. -->
     <string name="page_updating">Updating</string>
     <string name="common_continue">Continue</string>
-    <string name="billing_cancelled">Purchase cancelled.</string>
+    <string name="billing_cancelled">Purchase canceled.</string>
     <string name="billing_pending">Payment is pending. Google Play will finish it; restore purchases when it completes.</string>
     <string name="billing_restored">Purchase verified and restored to your account.</string>
     <string name="billing_none_found">No purchases were found for this UrBudget account.</string>
@@ -1826,7 +1828,7 @@
     <!-- What is left out of the review: "2 need attention · 1 left out". -->
     <string name="bank_not_imported">%1$s, not imported.</string>
     <plurals name="bank_need_attention">
-        <item quantity="one">%1$s need attention</item>
+        <item quantity="one">%1$s needs attention</item>
         <item quantity="other">%1$s need attention</item>
     </plurals>
     <string name="bank_check_file">Check the file</string>
@@ -1882,7 +1884,7 @@
     <string name="bank_left_out_section_detail">Not imported. Include a line if it belongs in the account.</string>
     <!-- Why a line is left out (bank_statement.rs Reason). -->
     <string name="bank_left_out_pending">Not booked yet</string>
-    <string name="bank_left_out_declined">Declined or cancelled</string>
+    <string name="bank_left_out_declined">Declined or canceled</string>
     <string name="bank_left_out_other_account">Another account\'s</string>
     <string name="bank_left_out_other_currency">In another currency</string>
     <string name="bank_left_out_own_balances">Between your own balances</string>
@@ -1922,7 +1924,6 @@
     <!-- Put in the assistant's message box, for the person to send or change. -->
     <string name="bank_fix_import_prompt">Fix the lines of this import that need attention. Use only what the file itself supports, and ask me about anything that isn\'t clear.</string>
     <!-- The assistant's fixes: how many applied, of how many. -->
-    <string name="bank_fixes_applied_of">Applied %1$s of %2$s fixes.</string>
     <!-- Fixes that no longer fit the file, then why the first doesn't. -->
     <plurals name="bank_fixes_refused">
         <item quantity="one">One no longer fits: %2$s</item>
@@ -2025,7 +2026,7 @@
     <string name="assistant_working">Working…</string>
     <string name="assistant_continue_reply">Continue interrupted reply</string>
     <plurals name="assistant_selected_transactions">
-        <item quantity="one">%1$s selected transactions</item>
+        <item quantity="one">%1$s selected transaction</item>
         <item quantity="other">%1$s selected transactions</item>
     </plurals>
     <string name="assistant_attach">Attach statement, document, or image</string>
@@ -2054,13 +2055,13 @@
     <!-- A page number out of how many pages. -->
     <string name="assistant_page">%1$s / %2$s</string>
     <plurals name="assistant_more_rows">
-        <item quantity="one">%1$s more rows</item>
+        <item quantity="one">%1$s more row</item>
         <item quantity="other">%1$s more rows</item>
     </plurals>
     <!-- A check the engine ran that did not pass, then what it says. -->
     <string name="assistant_check">Check: %1$s</string>
     <plurals name="assistant_review_import_rows">
-        <item quantity="one">Review %1$s import rows</item>
+        <item quantity="one">Review %1$s import row</item>
         <item quantity="other">Review %1$s import rows</item>
     </plurals>
     <string name="assistant_export_csv">Export converted CSV</string>
@@ -2164,7 +2165,7 @@
     <string name="chart_no_spending">No spending</string>
     <string name="chart_less">Less</string>
     <string name="chart_more">More</string>
-    <string name="chart_spending_by_payee">Spending by payee</string>
+    <string name="chart_spending_by_payee">Spending by Payee</string>
     <!-- Joins two series names in a chart's spoken description. -->
     <string name="chart_and">%1$s and %2$s</string>
     <!-- A chart's spoken description: the series it shows, by month. -->
@@ -2852,7 +2853,7 @@
     <!-- %1$s is the account, or the accounts, the new transactions are in. -->
     <string name="assistant_categorize_one">Categorize the new transaction in %1$s.</string>
     <plurals name="assistant_categorize_new">
-        <item quantity="one">Categorize the %1$s new transactions in %2$s.</item>
+        <item quantity="one">Categorize the %1$s new transaction in %2$s.</item>
         <item quantity="other">Categorize the %1$s new transactions in %2$s.</item>
     </plurals>
     <!-- More were imported than go with a message: %2$s of the %1$s. -->
@@ -2942,26 +2943,24 @@
     <string name="ibkr_loss">Loss</string>
     <string name="ibkr_return">Return</string>
     <string name="ibkr_holding">Holding</string>
-    <string name="ibkr_value_before_gains">Value before gains</string>
+    <string name="ibkr_value_before_gains">Contributions Baseline</string>
     <string name="ibkr_chart_value">The account\'s value from %1$s to %2$s</string>
     <string name="ibkr_chart_gain">The account\'s gain from %1$s to %2$s</string>
     <string name="ibkr_chart_months">The account\'s gain in each month</string>
     <string name="ibkr_change_on">Change on %1$s</string>
-    <string name="ibkr_money_put_in">Money put in</string>
+    <string name="ibkr_money_put_in">Net Contributions</string>
     <string name="ibkr_since">Since %1$s</string>
-    <string name="ibkr_best_day">Best day</string>
-    <string name="ibkr_worst_day">Worst day</string>
-    <string name="ibkr_largest_drop">Largest drop</string>
+    <string name="ibkr_best_day">Best Day</string>
+    <string name="ibkr_worst_day">Worst Day</string>
+    <string name="ibkr_largest_drop">Largest Drop</string>
     <string name="ibkr_from_to">%1$s to %2$s</string>
-    <string name="ibkr_days_up">Days up</string>
-    <string name="ibkr_what_it_holds">What it holds</string>
-    <string name="ibkr_by_kind">What the account is made of, by kind</string>
-    <string name="ibkr_gain_on_held">Gain on what you hold</string>
+    <string name="ibkr_days_up">Days Up</string>
+    <string name="ibkr_by_kind">What the account is made of, by asset class</string>
     <string name="ibkr_rate_on_cost">%1$s on a cost of %2$s</string>
     <string name="ibkr_share_of_account">%1$s of the account</string>
-    <string name="ibkr_largest_holding">Largest holding</string>
-    <string name="ibkr_best_performer">Best performer</string>
-    <string name="ibkr_worst_performer">Worst performer</string>
+    <string name="ibkr_largest_holding">Top Holding</string>
+    <string name="ibkr_best_performer">Best Performer</string>
+    <string name="ibkr_worst_performer">Worst Performer</string>
     <string name="ibkr_kind_stocks">Stocks</string>
     <string name="ibkr_kind_funds">Funds</string>
     <string name="ibkr_kind_bonds">Bonds</string>
@@ -2981,16 +2980,15 @@
     <string name="ibkr_one_commodity">Commodity</string>
     <string name="ibkr_one_cfd">CFD</string>
     <string name="ibkr_one_other">Other</string>
-    <string name="ibkr_month_by_month">Month by month</string>
-    <string name="ibkr_income_costs">Income and costs</string>
-    <string name="ibkr_dividends_interest">Dividends and interest</string>
-    <string name="ibkr_fees_tax_commissions">Fees, tax and commissions</string>
+    <string name="ibkr_income_costs">Income &amp; Fees</string>
+    <string name="ibkr_dividends_interest">Dividends &amp; Interest</string>
+    <string name="ibkr_fees_tax_commissions">Fees, Tax &amp; Commissions</string>
     <string name="ibkr_dividends">Dividends</string>
     <string name="ibkr_interest">Interest</string>
-    <string name="ibkr_tax_withheld">Tax withheld</string>
-    <string name="ibkr_fees">Fees</string>
+    <string name="ibkr_tax_withheld">Tax Withheld</string>
+    <string name="ibkr_fees">Account Fees</string>
     <string name="ibkr_fees_note">Market data, advisers and other charges apart from trades</string>
-    <string name="ibkr_commissions">Commissions on trades</string>
+    <string name="ibkr_commissions">Trade Commissions</string>
     <string name="ibkr_income_note">All of these are already in the gain above. Dividends, interest, tax and fees arrive as cash; a trade\'s commission is part of what the trade cost.</string>
     <string name="ibkr_lacking">Your Flex Query leaves some sections out, so parts of this page are missing:</string>
     <string name="ibkr_lack_nav">Net Asset Value (NAV) in Base: without it the value is only known on the days you sync, so the chart and the gains start from there.</string>
@@ -2998,7 +2996,7 @@
     <string name="ibkr_lack_cash_transactions">Cash Transactions: without it deposits, dividends, interest and fees aren\'t known, and money you put in can be counted as a gain.</string>
     <string name="ibkr_lack_cash_report">Cash Report: without it cash and the commissions on trades aren\'t shown.</string>
     <string name="ibkr_lack_transfers">Transfers: without it money moved in from another account is only estimated, from jumps in the value.</string>
-    <string name="ibkr_lack_trades">Trades: without it realised gains and commissions on trades aren\'t shown by month.</string>
+    <string name="ibkr_lack_trades">Trades: without it realized gains and trade commissions aren\'t shown by month.</string>
     <string name="ibkr_estimated_title">The days counted as money moved</string>
     <plurals name="ibkr_days_up_of">
         <item quantity="one">%2$s of %1$s day</item>
@@ -3115,24 +3113,23 @@
     <!-- The Investments group of reports, the split of net worth's change, and the Balance sheet by what the money is in. -->
     <string name="reports_performance">Performance</string>
     <string name="reports_allocation">Allocation</string>
-    <string name="report_markets">Markets</string>
-    <string name="report_everything_else">Everything else</string>
-    <string name="report_from_markets">From markets</string>
+    <string name="report_everything_else">Other Changes</string>
+    <string name="report_from_markets">Market Change</string>
     <string name="report_share_of_change">%1$s of the change</string>
-    <string name="report_value_now">Value now</string>
-    <string name="report_rate_a_year">%1$s a year</string>
-    <string name="reports_gain_each_month">Gain each month</string>
-    <string name="reports_by_kind">By kind</string>
-    <string name="reports_by_currency">By currency</string>
+    <string name="report_value_now">Current Value</string>
+    <string name="report_rate_a_year">%1$s annualized</string>
+    <string name="reports_gain_each_month">Monthly Gain</string>
+    <string name="reports_by_kind">By Asset Class</string>
+    <string name="reports_by_currency">By Currency</string>
     <string name="report_start">Start</string>
-    <string name="report_top_five_holdings">Top five holdings</string>
-    <string name="reports_largest_holdings">Largest holdings</string>
-    <string name="report_unrealised_gain">Unrealised gain</string>
-    <string name="report_return_on_cost">Return on cost</string>
+    <string name="report_top_five_holdings">Top 5 Holdings</string>
+    <string name="reports_largest_holdings">Top Holdings</string>
+    <string name="report_unrealised_gain">Unrealized Gain</string>
+    <string name="report_return_on_cost">Return on Cost</string>
     <string name="reports_todays_holdings">Today\'s holdings. What was held on past days isn\'t kept.</string>
     <string name="report_net">Net</string>
-    <string name="report_yield">Yield</string>
-    <string name="report_yield_note">Income over the average value</string>
+    <string name="report_yield">Income Yield</string>
+    <string name="report_yield_note">Period income over average value (not annualized)</string>
     <string name="report_sparse_note">Valued only when updated, so a gain shows in the month of the next update: %1$s.</string>
     <string name="report_unfilled_note">Not counted here, because nothing keeps them up to date: %1$s.</string>
     <string name="report_silent_note">No income or costs reported: %1$s.</string>
@@ -3140,11 +3137,11 @@
     <string name="report_cash_at">Cash at %1$s</string>
     <string name="report_margin_at">Margin loan at %1$s</string>
     <string name="report_accrued_at">Accrued income at %1$s</string>
-    <string name="report_since_prices">Since prices from %1$s</string>
+    <string name="report_since_prices">Activity Since %1$s</string>
     <string name="report_sheet_start_unknown">Start and change not shown by type, because what was held then isn\'t kept: %1$s.</string>
     <string name="report_sheet_unsplit">Not broken down, because what was held then isn\'t kept: %1$s.</string>
-    <string name="report_realised">Realised %1$s</string>
-    <string name="reports_by_holding">By holding</string>
+    <string name="report_realised">Realized %1$s</string>
+    <string name="reports_by_holding">By Holding</string>
     <!-- Reports as six reports with views inside them: each report's question, the views' short names, and the forecast's card. -->
     <string name="reports_ask_spending">Where did my money go?</string>
     <string name="reports_ask_income">Am I spending less than I earn?</string>
@@ -3152,10 +3149,10 @@
     <string name="reports_ask_balance">What do I own and owe?</string>
     <string name="reports_ask_investments">How are my investments doing?</string>
     <string name="reports_ask_forecast">What\'s coming up?</string>
-    <string name="reports_view_vs_spending">Vs. spending</string>
-    <string name="reports_view_in_out">In and out</string>
-    <string name="reports_view_balances">Balances</string>
-    <string name="report_lowest_ahead">Lowest balance ahead</string>
+    <string name="reports_view_vs_spending">Income vs. Spending</string>
+    <string name="reports_view_in_out">Cash Flow</string>
+    <string name="reports_view_balances">Projected Balances</string>
+    <string name="report_lowest_ahead">Lowest Projected Balance</string>
     <!-- Spending and Income leave out money moved into or out of investment accounts, and say how much. -->
     <string name="report_invested_in">%1$s moved into investments isn\'t counted here.</string>
     <string name="report_invested_out">%1$s taken out of investments isn\'t counted here.</string>
@@ -3192,7 +3189,7 @@
     <string name="period_less_than">%1$s less than %2$s</string>
     <string name="period_more_than_so_far">%1$s more than %2$s so far</string>
     <string name="period_less_than_so_far">%1$s less than %2$s so far</string>
-    <string name="reports_spending_by_category">Spending by category</string>
+    <string name="reports_spending_by_category">Spending by Category</string>
     <string name="reimburse_action">Reimburse</string>
     <string name="reimburse_chip_full">Reimbursed</string>
     <string name="reimburse_chip_partial">%1$s reimbursed</string>
@@ -3239,7 +3236,7 @@
     <string name="widget_unassigned_description">Money you haven\'t assigned yet, and transactions that need a category.</string>
     <string name="widget_quick_name">Quick add</string>
     <string name="widget_quick_description">A new transaction, with the payees you use most.</string>
-    <string name="widget_coming_up">Coming up</string>
+    <string name="widget_coming_up">Coming Up</string>
     <string name="widget_coming_up_description">Bills due in the next two weeks, and whether each has its money set aside.</string>
     <string name="widget_month_name">Month</string>
     <string name="widget_month_description">The month\'s totals, spending against an even pace, and what needs you.</string>
@@ -3267,9 +3264,9 @@
     <string name="widget_set_note_detail">One request each Sunday evening: two sentences about your week</string>
     <string name="widget_set_waiting">Changes waiting for you</string>
     <string name="widget_set_waiting_detail">Cards from the assistant you haven\'t applied or discarded</string>
-    <string name="widget_set_no_amounts">Show colours without amounts</string>
+    <string name="widget_set_no_amounts">Show colors without amounts</string>
     <string name="widget_set_no_amounts_detail">Widgets say how categories are doing without showing any figures</string>
-    <string name="widget_colours_title">Colours</string>
+    <string name="widget_colours_title">Colors</string>
     <string name="widget_colours_detail">Green, amber and red stay UrBudget\'s either way.</string>
     <string name="widget_colours_own">UrBudget\'s</string>
     <string name="widget_colours_wallpaper">Match wallpaper</string>
@@ -3385,7 +3382,7 @@
     <string name="widget_recent_description">Your latest transactions, and a button to add one.</string>
     <string name="widget_payday_name">Until payday</string>
     <string name="widget_payday_description">Days until your next pay, and what you have a day until then.</string>
-    <string name="widget_no_spend_name">No-spend days</string>
+    <string name="widget_no_spend_name">No-Spend Days</string>
     <string name="widget_no_spend_description">The days this month you spent nothing, and your run of them.</string>
     <string name="widget_pace_name">Pace</string>
     <string name="widget_pace_description">This month\'s spending against an even pace.</string>
@@ -3525,24 +3522,24 @@
     <string name="inspect_all_holdings">All holdings</string>
     <string name="inspect_whole_range">Whole range</string>
     <string name="inspect_cumulative">Cumulative</string>
-    <string name="inspect_positive_balances">Positive balances</string>
-    <string name="inspect_net_at_statement_dates">Net at statement dates</string>
+    <string name="inspect_positive_balances">Long Holdings Total</string>
+    <string name="inspect_net_at_statement_dates">Statement Value</string>
     <string name="inspect_account_balance">Account balance</string>
     <string name="inspect_difference">Difference</string>
-    <string name="inspect_unattributed_dividends">Unattributed dividends</string>
+    <string name="inspect_unattributed_dividends">Unattributed Dividends</string>
     <string name="inspect_not_among_current_holdings">Not among current holdings</string>
     <string name="inspect_view_performance">View performance</string>
-    <string name="inspect_budget_cash">Budget cash</string>
-    <string name="inspect_broker_cash">Broker cash</string>
-    <string name="inspect_asset_class">Asset class</string>
-    <string name="inspect_investment_change">Investment change</string>
+    <string name="inspect_budget_cash">Budget Cash</string>
+    <string name="inspect_broker_cash">Broker Cash</string>
+    <string name="inspect_asset_class">Asset Class</string>
+    <string name="inspect_investment_change">Investment Change</string>
     <string name="inspect_details">Details</string>
     <string name="inspect_type">Type</string>
     <string name="inspect_statement">View balance sheet</string>
-    <string name="inspect_from_balance">From Balance sheet</string>
-    <string name="inspect_from_net_worth">From Net worth</string>
+    <string name="inspect_from_balance">From Balance Sheet</string>
+    <string name="inspect_from_net_worth">From Net Worth</string>
     <string name="inspect_settings">Use report settings</string>
-    <string name="report_other_cash">Other cash</string>
+    <string name="report_other_cash">Other Cash</string>
     <!-- The last row of the Balance sheet's Investment change card: the investments' value at the end of the period, after Start, Money put in and Gain. -->
     <string name="report_end">End</string>
     <!-- A footnote under the Balance sheet's Cash card: how many whole months of budget spending the budget's cash would cover. -->
@@ -3554,12 +3551,12 @@
     <string name="report_cash_covers_part">Budget cash covers %1$s months of budget spending.</string>
     <string name="report_cash_covers_years">Budget cash covers more than 10 years of budget spending.</string>
     <!-- A footnote under the Balance sheet's Investment change card: the investment accounts first valued during the period (each "name (date)"), whose value then counts as money put in. -->
-    <string name="report_change_first_tracked">First valued in this period, with that value counted as money put in: %1$s.</string>
+    <string name="report_change_first_tracked">First valued in this period, with that value counted as net contributions: %1$s.</string>
     <!-- An account and a date in a list: "Trading (08/03/2026)". -->
     <string name="report_account_on_date">%1$s (%2$s)</string>
     <!-- A footnote under the Balance sheet's Investment change card: how the investment accounts' balances in the statement above changed (%1$s) and how far that is from the change in this card (%2$s). -->
     <string name="report_change_ledger">In the statement their balances changed by %1$s, a difference of %2$s.</string>
-    <string name="report_cost_incomplete">Cost, gain and return aren\'t shown: an account doesn\'t know what it paid.</string>
+    <string name="report_cost_incomplete">Cost basis isn\'t available for every account holding this, so gain and return aren\'t shown.</string>
     <string name="report_costs_only">Trade costs only</string>
     <string name="report_share_of_group">%1$s of %2$s</string>
     <string name="section_balance_only">Balance only</string>
@@ -3667,7 +3664,7 @@
     <string name="target_loan_past_due">A minimum payment is past due.</string>
     <string name="target_loan_membership">The loans funded from this category don\'t match its target. Open the planner to review them.</string>
     <!-- Forecast (B02): unentered payments already due. -->
-    <string name="forecast_due_now">Due now</string>
+    <string name="forecast_due_now">Due Now</string>
     <string name="forecast_due_now_detail">Not entered yet</string>
     <!-- A row's original due date; %1$s is the date. -->
     <string name="forecast_due_on">due %1$s</string>
@@ -3832,8 +3829,8 @@
     </plurals>
     <!-- %1$s: lines labeled, %2$s: lines that can't have one, %3$s: the destination category. -->
     <plurals name="category_delete_keep_lines_plain">
-        <item quantity="one">%1$s line gets the subcategory; %2$s can\'t have one and stay %3$s\'s own.</item>
-        <item quantity="other">%1$s lines get the subcategory; %2$s can\'t have one and stay %3$s\'s own.</item>
+        <item quantity="one">%1$s line can\'t have one and stays %2$s\'s own.</item>
+        <item quantity="other">%1$s lines can\'t have one and stay %2$s\'s own.</item>
     </plurals>
     <string name="category_delete_loan_plan">Loan payoff plan</string>
     <!-- %1$s: the destination category. -->
@@ -3913,7 +3910,7 @@
     <string name="bank_option_schedule_plain">Add as the scheduled transaction due %1$s</string>
     <!-- Brief 03 wave 3 -->
     <!-- A category's sheet on the budget: the heading over this month's spending by subcategory, beside its Activity. -->
-    <string name="activity_spending_by_subcategory">Spending by subcategory</string>
+    <string name="activity_spending_by_subcategory">Spending by Subcategory</string>
     <!-- Under that spending, when the month's Activity also has money moved to or from investments, which spending leaves out. %1$s is the amount. -->
     <string name="activity_spending_excluded">Activity also counts %1$s moved to or from investments, which Spending leaves out.</string>
     <!-- Request 35, subcategories as rows under their category on the budget. -->
@@ -4128,7 +4125,7 @@
     <string name="payoff_estimated_on">%1$s estimated on %2$s</string>
     <!-- %1$s is how many cost lines, %2$s their total. -->
     <plurals name="payoff_reshape_collapse">
-        <item quantity="one">Its %1$s cost line (%2$s) will become one charge on the loan, kept as the statement\'s record; the payment will become one transfer.</item>
+        <item quantity="one">Its %1$s cost line (%2$s) becomes one charge on the loan, kept as the statement\'s record; the payment becomes one transfer.</item>
         <item quantity="other">Its %1$s cost lines (%2$s) become one charge on the loan, kept as the statement\'s record; the payment becomes one transfer.</item>
     </plurals>
     <string name="payoff_reshape_owed">Owed now: %1$s; after this change: %2$s.</string>
@@ -4320,7 +4317,7 @@
     <string name="search_answer_balance_of">%1$s: %2$s</string>
     <string name="search_answer_payee_default">Today %1$s gets %2$s (its saved default).</string>
     <string name="search_answer_payee_history">Today %1$s gets %2$s (from its history).</string>
-    <string name="search_answer_payee_none">%1$s has no category it gets yet.</string>
+    <string name="search_answer_payee_none">%1$s has no category yet.</string>
     <string name="search_answer_payee_saved_in">Its receipts were saved in %1$s.</string>
     <plurals name="search_answer_refunds">
         <item quantity="one">%1$s refund</item>
@@ -4456,7 +4453,6 @@
     <string name="bill">Bill</string>
     <string name="bill_from_its_target">Bill from its target</string>
     <string name="bills_and_income_from_your_plan">Bills and income from your plan</string>
-    <string name="budget_calendar">Budget calendar</string>
     <string name="change_the_target_from_a_month">Change the target from a month</string>
     <string name="change_with_the_changes">%1$s with the changes</string>
     <string name="changed_not_applied_yet">Changed, not applied yet</string>
@@ -4472,7 +4468,7 @@
     <string name="cover_it_from_to_month">Cover it, %1$s to %2$s</string>
     <string name="each_month">Each month</string>
     <string name="each_square_shows_available_at_the_end_of_the">Each square shows Available at the end of the month.</string>
-    <string name="each_square_shows_only_how_the_month_stands_by">Each square shows only how the month stands, by its colour.</string>
+    <string name="each_square_shows_only_how_the_month_stands_by">Each square shows only how the month stands, by its color.</string>
     <string name="each_square_shows_the_month_s_target">Each square shows the month\'s target.</string>
     <string name="each_square_shows_the_spending_in_the_month">Each square shows the spending in the month.</string>
     <string name="each_square_shows_what_s_assigned_in_the_month">Each square shows what\'s assigned in the month.</string>
@@ -4518,15 +4514,15 @@
     <string name="out_amount">Out %1$s</string>
     <string name="out_so_far">Out so far</string>
     <plurals name="over_its_target_count_months_running">
-        <item quantity="one">Over its target last month</item>
+        <item quantity="one">Over its target %1$s month running</item>
         <item quantity="other">Over its target %1$s months running</item>
     </plurals>
     <string name="plan_everyday_spending">Plan everyday spending</string>
     <string name="plan_later_months_planned">Later months are planned: each target funded, with what\'s scheduled, bills from targets and everyday spending as the Forecast expects them.</string>
     <string name="plan_several_months">Several months</string>
-    <string name="plan_tap_a_square">Tap a square to see its month and change its target. Tap a month at the top to see it day by day.</string>
+    <string name="plan_tap_a_square">Tap a square to see its month, change its target or snooze it. Tap a month at the top to see it day by day.</string>
     <string name="plan_tap_income">Tap this month\'s Income to add what you expect to earn each month.</string>
-    <string name="plan_tap_later_month">Tap a later month to change its target.</string>
+    <string name="plan_tap_later_month">Tap a later month to change its target or snooze it. You can snooze this month too.</string>
     <string name="planned_funded">Planned: funded</string>
     <string name="planned_runs_short">Planned: runs short</string>
     <string name="planned_underfunded">Planned: underfunded</string>
@@ -4543,8 +4539,6 @@
     <string name="show_categories">Show categories</string>
     <string name="show_in_each_square">Show in each square</string>
     <string name="show_month_day_by_day">Show %1$s day by day</string>
-    <string name="skip_these_months">Skip these months</string>
-    <string name="skip_this_month">Skip this month</string>
     <string name="spending_in_later_months">Spending in later months</string>
     <string name="spread_evenly_over_the_days">spread evenly over the days</string>
     <string name="spread_over_the_months_until_then_and_back_after">Spread over the months until then, and back after.</string>
@@ -4684,4 +4678,137 @@
     <string name="your_month_costs_cost_plus_owed_owed_on_your">Your month costs %1$s, plus %2$s owed on your cards. You have %3$s.</string>
     <string name="your_month_costs_cost_you_have_have">Your month costs %1$s. You have %2$s.</string>
     <string name="change">Change</string>
+    <string name="report_biggest_subcategory">Top Subcategory</string>
+    <string name="report_subcategories_help">Select a subcategory to see its transactions.</string>
+    <string name="report_subcategories_help_refunds">Refunds reduce spending, so a subcategory can be negative. The ring shows only those with net spending; the total and list include refunds.</string>
+    <string name="report_subcategories_with_spending">Subcategories With Spending</string>
+    <string name="report_categories_help_detail">Select a category to see its subcategories, or its transactions when it has none.</string>
+    <string name="chart_see_subcategories">See subcategories</string>
+    <string name="end_snooze">End snooze</string>
+    <string name="extra_payment_snoozed_until_month">Extra payment snoozed until %1$s</string>
+    <string name="name_is_no_longer_snoozed_for_month">%1$s is no longer snoozed for %2$s.</string>
+    <string name="name_is_snoozed_for_month">%1$s is snoozed for %2$s.</string>
+    <string name="only_the_minimum_payment_is_asked_for_until_then">Only the minimum payment is asked for until then.</string>
+    <string name="only_what_s_scheduled_still_needs_money">Only what\'s scheduled still needs money.</string>
+    <string name="snooze">Snooze</string>
+    <string name="snooze_extra_payment">Snooze extra payment</string>
+    <string name="snooze_these_months">Snooze these months</string>
+    <string name="snoozed_until_month">Snoozed until %1$s</string>
+    <string name="the_extra_payment_for_name_is_snoozed_for_month">The extra payment for %1$s is snoozed for %2$s.</string>
+    <string name="the_target_asks_for_nothing_until_then">The target asks for nothing until then.</string>
+    <string name="over_its_target_last_month">Over its target last month</string>
+    <string name="cloud_close_shared">This also closes every shared budget you own. Everyone loses access. Transfer ownership first to keep a budget shared.</string>
+    <string name="cloud_household">Shared budgets</string>
+    <string name="cloud_household_detail">Budget together with people you trust. Shared budgets stay end-to-end encrypted, and only the owner needs a Sync plan.</string>
+    <string name="cloud_household_encrypted">Budgets are encrypted before uploading. Only your devices, and the people you share a budget with, can open them.</string>
+    <string name="household_change_role">%1$s: %2$s. Change role</string>
+    <string name="household_copy">Copy invitation</string>
+    <string name="household_create">Create invitation</string>
+    <string name="household_email">Their email</string>
+    <string name="household_email_help">The one they sign in to UrBudget with. The invitation works only for them.</string>
+    <string name="household_finish">Finish joining</string>
+    <string name="household_invitation">Invitation</string>
+    <string name="household_invitation_for">Invitation for %1$s</string>
+    <string name="household_invite">Invite someone</string>
+    <string name="household_invite_to">Invite to “%1$s”</string>
+    <string name="household_invited_you">%1$s invited you</string>
+    <string name="household_join">Join a budget</string>
+    <string name="household_joined">You\'ve joined. The budget opens here once its owner\'s device has synced.</string>
+    <string name="household_more">More for %1$s</string>
+    <string name="household_paste">Paste the invitation you were sent</string>
+    <string name="household_paste_help">The whole message is fine. You\'ll see who it\'s from before you join.</string>
+    <string name="household_qr">QR code of the invitation</string>
+    <string name="household_role">What they can do</string>
+    <string name="household_row">Invite people, and join budgets shared with you.</string>
+    <string name="household_scan_help">Together now? They can scan this in UrBudget on their phone, under Join a budget.</string>
+    <string name="household_scanner_unavailable">The camera can’t be used. Paste the invitation instead, or allow the camera for UrBudget in the phone’s settings.</string>
+    <string name="household_send">Send invitation</string>
+    <string name="household_setup">Turn on or unlock sync on this device, and you\'ll join right after.</string>
+    <string name="household_share">Share a budget</string>
+    <string name="household_sharing">Manage sharing</string>
+    <string name="household_sign_in">You\'re invited to a budget. Sign in with the email address the invitation was sent to.</string>
+    <string name="household_sign_out">Shared budgets close here until you sign in again.</string>
+    <string name="household_view_only">View only</string>
+    <string name="household_view_only_detail">You can view this budget, but not change it. Its owner can make you an editor.</string>
+    <string name="household_you">You</string>
+    <string name="sign_out_of_urbudget">Sign out of UrBudget?</string>
+    <string name="sync_stops_on_this_device_and_it_forgets_the">Sync stops on this device and it forgets the sync key. Your budgets here stay as they are.</string>
+    <plurals name="bank_fixes_applied_of_count">
+        <item quantity="one">Applied %2$s of %1$s fix.</item>
+        <item quantity="other">Applied %2$s of %1$s fixes.</item>
+    </plurals>
+    <string name="date_to">To</string>
+    <plurals name="quick_categories_change_count">
+        <item quantity="one">%2$s of %1$s category will change.</item>
+        <item quantity="other">%2$s of %1$s categories will change.</item>
+    </plurals>
+    <string name="report_age_change">Change %1$s</string>
+    <string name="assistant_choose_model">Choose a model</string>
+    <string name="assistant_choose_model_help">Choose one that can use tools, with a context of at least 32K tokens.</string>
+    <string name="assistant_custom_help">Any AI service that works with OpenAI\'s API. Its company bills you, and your key is sent only to this address.</string>
+    <string name="assistant_model_name">Model name (optional)</string>
+    <string name="assistant_model_name_help">Needed only if the service doesn\'t list its models.</string>
+    <string name="assistant_provider_custom">Another AI service (OpenAI-compatible)</string>
+    <string name="assistant_service_address">Service address</string>
+    <string name="connected_to_address">Connected to %1$s.</string>
+    <string name="cloud_remove_device">Remove this device?</string>
+    <string name="cloud_remove_device_detail">Only remove an old installation. This lets sync proceed without waiting for it to update. It keeps its local budgets and key. An updated app can register again.</string>
+    <string name="cloud_reset_recovery_warning">Recover unsent shared edits on your other devices first. After a reset, a local copy may need your previous passphrase or recovery code.</string>
+    <string name="holdings_weight">Weight</string>
+    <string name="report_cash_in">Cash In</string>
+    <string name="report_cash_out">Cash Out</string>
+    <string name="report_ending_value">Ending Value</string>
+    <string name="report_total_return">Total Return</string>
+    <string name="reports_by_security_type">By Security Type</string>
+    <string name="a_usual_month">A usual month</string>
+    <string name="add_income">Add income</string>
+    <string name="add_your_income_to_see_what_each_month_leaves">Add your income to see what each month leaves.</string>
+    <string name="amount_more_a_month_covers_it">%1$s more a month covers it.</string>
+    <string name="amount_unassigned_by_month">%1$s unassigned by %2$s</string>
+    <string name="available_amount">Available %1$s</string>
+    <string name="available_at_the_end_of_each_month">Available at the end of each month</string>
+    <string name="by_then_more_is_planned_than_you_have">By then, more is planned than you have and expect to earn.</string>
+    <plurals name="count_more_run_short_too">
+        <item quantity="one">%1$s more runs short too.</item>
+        <item quantity="other">%1$s more run short too.</item>
+    </plurals>
+    <string name="cover_it">Cover it</string>
+    <string name="day_by_day">Day by day</string>
+    <string name="different_in_month">Different in %1$s</string>
+    <string name="every_month_looks_the_same">Every month looks the same.</string>
+    <string name="give_your_categories_targets_to_see_the_months">Give your categories targets to see the months ahead.</string>
+    <string name="hide_categories_without_a_target">Hide categories without a target</string>
+    <string name="name_is_amount_short">%1$s is %2$s short</string>
+    <string name="its_amount_bill_is_due_date">Its %1$s bill is due %2$s.</string>
+    <string name="its_year">Its year</string>
+    <string name="left_over">Left over</string>
+    <string name="left_over_each_month">Left over each month</string>
+    <string name="money_left_from_earlier_months_covers_it">Money left from earlier months covers it.</string>
+    <string name="money_runs_out_in_month">Money runs out in %1$s</string>
+    <string name="month_asks_for_amount">%1$s asks for %2$s</string>
+    <string name="month_goes_over_by_amount">%1$s goes over by %2$s</string>
+    <string name="month_leaves">%1$s leaves</string>
+    <string name="month_leaves_amount">%1$s leaves %2$s</string>
+    <string name="name_runs_short_in_month">%1$s runs short in %2$s</string>
+    <string name="not_snoozed_any_more">Not snoozed any more</string>
+    <string name="nothing_is_planned_yet">Nothing is planned yet</string>
+    <string name="nothing_more_to_set_aside">Nothing more to set aside</string>
+    <string name="nothing_out_of_the_ordinary">Nothing out of the ordinary.</string>
+    <string name="plan_ahead">Plan ahead</string>
+    <string name="planned_amount_label">Planned</string>
+    <string name="planned_each_month">Planned each month</string>
+    <plurals name="show_count_without_a_target">
+        <item quantity="one">Show %1$s without a target</item>
+        <item quantity="other">Show %1$s without a target</item>
+    </plurals>
+    <string name="split_over_the_months_until_you_need_it">Split over the months until you need it, then back to normal.</string>
+    <string name="tap_a_month_to_change_it_or_slide_across">Tap a month to change it, or slide across a few.</string>
+    <string name="there_isnt_enough_left_from_earlier_months">There isn\'t enough left from earlier months.</string>
+    <string name="usually_spends_amount">Usually spends %1$s</string>
+    <string name="what_do_you_expect_to_earn">What do you expect to earn?</string>
+    <string name="whats_different">What\'s different</string>
+    <string name="your_budget_accounts_balance_with_whats_scheduled">Your budget accounts\' balance, with what\'s scheduled, bills from targets, paydays and everyday spending.</string>
+    <string name="your_targets_cover_every_bill_ahead">Your targets cover every bill ahead.</string>
+    <string name="youre_covered_through_month">You\'re covered through %1$s</string>
+    <string name="until_you_add_your_income_the_days_only_show_what_goes_out">Until you add your income, the days only show what goes out.</string>
 </resources>

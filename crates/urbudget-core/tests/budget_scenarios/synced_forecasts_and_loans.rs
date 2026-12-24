@@ -498,7 +498,7 @@ fn approve_from_preview(b: &Budget, month: &str, c: &str) -> Budget {
     let mut action = json!({"type":"autoAssign","mode":"underfunded","month":month,"categories":ids,"limitToAvailable":true,
  "expectedChanges":q.changes,"expectedUnassignedAfter":q.unassigned_after,"expectedAsOfMonth":q.as_of_month,
  "expectedFunding":{"capacity":q.capacity,"futureReadyToAssign":q.future_ready_to_assign,"futureShortfalls":q.future_shortfalls}});
-    if let Some(day) = q.as_of_date {
+    if let Some(day) = &q.as_of_date {
         action["expectedAsOfDate"] = json!(day);
     }
     let mut v = saved(
@@ -507,6 +507,7 @@ fn approve_from_preview(b: &Budget, month: &str, c: &str) -> Budget {
         json!({"action":action,"asOfMonth":q.as_of_month}),
     )
     .unwrap();
+    crate::historical_approval::attach(&mut v, &q);
     v.extra
         .insert("calculationAsOfMonth".into(), json!(q.as_of_month));
     v

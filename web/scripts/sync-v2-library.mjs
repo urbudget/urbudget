@@ -51,7 +51,9 @@ export async function libraryCases({ a, b, c, local, device, passphrase, signIn,
     await post(a, "staged");
     const before = a.fault.requests.length;
     a.fault.dropBlob = true;
-    assert.equal((await wake(a)).state, "attention");
+    const interrupted = await wake(a);
+    assert.equal(interrupted.state, "offline");
+    assert.ok(interrupted.budgets.some(row => row.state === "queued"));
     assert.ok(a.fault.requests.slice(before).some(r => r.path.endsWith("/blob") && r.status < 300));
     await a.call("sync_lock");
     const start = a.fault.requests.length;
@@ -71,7 +73,7 @@ export async function libraryCases({ a, b, c, local, device, passphrase, signIn,
     await a.call("editor_checkpoint", { ...checkpoint, target: { kind: "transaction", id: "new" },
       baseline: {}, values: { amount: "-" } });
     await create("Another file", true);
-    await assert.rejects(a.call("library_evict", { id }), /Sync this budget and finish what you.re editing/);
+    await assert.rejects(a.call("library_evict", { id }), /Sync this budget and finish what you.*editing in it before removing its download/);
     assert.equal((await row(id)).pending, false);
     await a.call("editor_discard", checkpoint);
     await a.restart();
@@ -103,7 +105,7 @@ export async function libraryCases({ a, b, c, local, device, passphrase, signIn,
       await post(a, "local-" + peer);
       if (peer) { await post(b, "peer"); await wake(b); }
       a.fault.dropCommit = true;
-      assert.equal((await wake(a)).state, "attention");
+      assert.equal((await wake(a)).state, "offline");
       await wake(c);
       assert.deepEqual(await rows(c), peer ? ["local-true", "peer"] : ["local-false"]);
       await trash(id);

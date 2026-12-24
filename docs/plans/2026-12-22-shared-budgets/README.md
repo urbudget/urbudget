@@ -2,11 +2,27 @@
 
 Architecture review and implementation plan · 22 December 2026 · UrBudget working tree based on `fd2641fd`, including the uncommitted Stage 1 changes
 
+[Testing checklist](testing.md) covers the upgrade and crash scenarios, current local results and outstanding device runs.
+
+[Stage 6.9](stage-6.9.md) covers encrypted checkpoint recovery, device-only copies across reset, the supported formats and the remaining release checks. File conversion stays disabled.
+
+[Current implementation and qualification](installed-sync.md) covers editor recovery, upgrades with queued edits, device removal and background refresh. The format 6 experiment described in the earlier stage notes has been removed. File conversion and public sharing remain disabled.
+
+[Sync continuity](sync-continuity.md) covers live reconnection, transport, interrupted withdrawals and SQLite cache consistency.
+
+## Earlier implementation notes
+
+[Stage 6.8](stage-6.8.md) exercised authenticated incremental uploads, recovery and older clients using fresh disposable downloads in an isolated QA build. Existing files and ordinary app publication stay unchanged. The [follow-up review](stage-6.8-review.md) covers the integrated rollout, recovery, platform results and remaining limits.
+
+[Stages 6.7A and 6.7B](stage-6.7ab.md) remove a redundant binding read, reuse valid totals after memo receipt and compare a limited private publisher in tests. The [plan](stage-6.7.md) and [original measurements](stage-6.7-review.md) describe the remaining work. The [local qualification pass](stage-6.7-qualification.md) reduced sharing allocations and tested reversible migration on disposable files. [Stage 6.7C](stage-6.7c.md) adds a verified reader, warm register lookup and recovery checks. App conversion remains disabled. [Stage 6.7D](stage-6.7d.md) connects the second upload journal to the library in disposable tests, with lost replies, process exits and comparisons against earlier apps. [Stage 6.7E](stage-6.7e.md) qualifies private payee and clearing edits and shared memos in the trial. The ordinary apps still use full publication.
+
+[Stage 6.6](stage-6.6.md) records pending uploads incrementally, recovers interrupted deliveries and provides an offline rollback command. [Stage 6.5](stage-6.5.md) applies incoming transaction changes incrementally in an open budget and tests rollback to the previous reader. [Stage 6.4](stage-6.4.md) measures longer owner sessions and reduces memory during large uploads and recovery. [Stage 6.3](stage-6.3.md) reduces owner and upload memory and tests upgrades and rollbacks with an interrupted upload. [Stage 6.2](stage-6.2.md) batches incoming edits and measures memory, upgrades and near-limit retries. [Stage 6.1](stage-6.1.md) reduces foreground reloads and repeats the large-register qualification. [Stage 6](stage-6.md) adds rollout controls, local qualification and rollback rehearsals to [Stage 5](stage-5.md). See the [protocol rules](architecture.md) and [Stage 4.5 integration](stage-4.5-integration.md). Public sharing remains closed.
+
 **Recommendation.** Keep the existing Rust engine, ordered edits, immutable uploads, per-edit receipts and automatic catch-up. Give each budget one independent database identity, one owner, one ordered history and one current encryption key. Make granting access and providing the right key a single operation. A member can gain access only when both are ready. Removal takes effect immediately at the server, even when nobody can currently unlock a key.
 
 **Where to start.** Run a two-account experiment through the actual Worker and Rust clients with sharing disabled outside tests. Prove that an editor can change one field, another account can read it, and both can still sync their own private budgets after the editor loses access. Repeat with a lost response and an account reset. Make this pass before building invitation screens.
 
-**Scope.** Stage 2 establishes resource ownership, authorization and durable delivery to the right accounts. Stage 3 adds encryption, member keys, rotation and recovery. Build these together and prove that sharing works with sockets disabled. [Stage 4 makes updates automatic in real time across platforms](stage-4.md) using the same catalog, receipts, Rust coordinator and host timers. Stage 5 can then expose invitations and household management. Stage 6 covers gradual rollout. No production migration, flag, account or client behavior changes as part of this review.
+**Scope.** Stage 2 establishes resource ownership, authorization and durable delivery to the right accounts. Stage 3 adds encryption, member keys, rotation and recovery. Build these together and prove that sharing works with sockets disabled. [Stage 4 makes updates automatic in real time across platforms](stage-4.md) using the same catalog, receipts, Rust coordinator and host timers. Stage 5 exposes invitations and household management in the local clients. Stage 6 covers gradual rollout. No production migration, flag, account or client behavior changes as part of this review.
 
 | Workstream | Implementation plan | Local design checks |
 | --- | --- | --- |

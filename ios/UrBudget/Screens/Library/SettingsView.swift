@@ -432,7 +432,7 @@ struct SettingsView: View {
             let name = budget["flagNames"].text(color)
             return name.isEmpty ? nil : name
         }
-        return named.isEmpty ? String(localized: "Name colours such as Reimburse or Tax") : planningList(named)
+        return named.isEmpty ? String(localized: "Name colors such as Reimburse or Tax") : planningList(named)
     }
 
     private var version: String {

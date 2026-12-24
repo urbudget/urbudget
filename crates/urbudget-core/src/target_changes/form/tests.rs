@@ -113,7 +113,7 @@ fn opened(goal: &Map<String, Value>, month: &str, from: Option<&str>) -> Fields 
 
 /// The form saving `fields` for `amount` over the stored version, in `month`.
 fn form(fields: Fields, amount: i64, month: &str, from: Option<&str>, new_change: bool) -> Form {
-    Form { fields, opened: None, amount, month: month.into(), from: from.map(str::to_owned), new_change, snoozed: None }
+    Form { fields, opened: None, amount, month: month.into(), from: from.map(str::to_owned), new_change }
 }
 
 fn save(goal_: &Map<String, Value>, fields: Fields, amount: i64, month: &str, from: Option<&str>, new_change: bool) -> Result<Value, FormError> {
@@ -247,12 +247,11 @@ fn the_save_actions_take_a_form_in_place_of_a_goal() {
     let mut b = fixture_budget(&fx, &json!({"id": "c", "name": "Groceries", "group": "Everyday", "target": 10000, "goal": saturdays()}));
     b.extra.insert("calculationAsOfMonth".into(), json!("2026-12"));
     let fields = json!({"behaviour": "set", "cadence": 2, "weekday": 6, "start": "2026-10"});
-    let base = json!({"fields": fields, "amount": 12000, "month": "2026-12", "snoozed": true});
+    let base = json!({"fields": fields, "amount": 12000, "month": "2026-12"});
     // setTarget: the target and goal the form saves, with its Forecast treatment as before.
     let after = crate::workflows::apply(b.clone(), &json!({"type": "setTarget", "categoryId": "c", "form": base})).unwrap();
     let mut expected = saturdays();
     expected.insert("goal_target".into(), json!(120000));
-    expected.insert("goal_snoozed_at".into(), json!("2026-12-01"));
     assert_eq!((after.categories[0].target, &after.categories[0].extra["goal"]), (12000, &Value::Object(expected)));
     // A target it also names must be the form's; a change's form goes with setTargetChange.
     let mismatch = crate::workflows::apply(b.clone(), &json!({"type": "setTarget", "categoryId": "c", "target": 100, "form": base}));
@@ -263,7 +262,6 @@ fn the_save_actions_take_a_form_in_place_of_a_goal() {
     assert!(wrong.unwrap_err().contains("setTargetChange"));
     // setTargetChange: the form's from, or the action's when the form leaves it out; never two.
     change["newChange"] = json!(true);
-    change.as_object_mut().unwrap().remove("snoozed");
     let added = crate::workflows::apply(b.clone(), &json!({"type": "setTargetChange", "categoryId": "c", "form": change})).unwrap();
     let list = added.categories[0].extra[crate::target_changes::KEY].clone();
     assert_eq!(list[0]["from"], "2027-02");
@@ -332,19 +330,9 @@ fn the_target_fields_read_opens_each_version_as_the_engine_reads_it() {
     assert!(crate::commands::read(&b, "targetFields", &json!({"categoryId":"c","month":"12/2026"})).is_err());
     assert_eq!(crate::commands::read(&b, "targetFields", &json!({"categoryId":"gone","month":"2026-12"})).unwrap_err(), "Category not found.");
     assert_eq!(crate::commands::read(&b, "targetFields", &json!({"categoryId":7,"month":"2026-12"})).unwrap_err(), "Category not found.");
-    // Not snoozed in December; the snooze switch opens on.
-    assert_eq!(own["snoozed"], false);
-    let mut snoozed = category.clone();
-    snoozed["goal"]["goal_snoozed_at"] = json!("2026-12-01");
-    let b = fixture_budget(&fx, &snoozed);
-    let read = |p: Value| crate::commands::read(&b, "targetFields", &p).unwrap();
-    assert_eq!(read(json!({"categoryId":"c","month":"2026-12"}))["snoozed"], true);
-    assert_eq!(read(json!({"categoryId":"c","month":"2027-01"}))["snoozed"], false);
-    // A new change copies the version, not that month's snooze.
-    assert_eq!(read(json!({"categoryId":"c","month":"2026-12","from":"2027-02","newChange":true}))["snoozed"], false);
     // A new category's dialog: no category yet, or one said to be new, opens on a new target.
-    let fresh = json!({"fields": Fields::opening(None, "2026-12", None), "amount": 0, "snoozed": false});
-    let opening = |v: Value| json!({"fields": v["fields"], "amount": v["amount"], "snoozed": v["snoozed"]});
+    let fresh = json!({"fields": Fields::opening(None, "2026-12", None), "amount": 0});
+    let opening = |v: Value| json!({"fields": v["fields"], "amount": v["amount"]});
     assert_eq!(opening(read(json!({"month":"2026-12"}))), fresh);
     assert_eq!(opening(read(json!({"categoryId":null,"month":"2026-12"}))), fresh);
     assert_eq!(opening(read(json!({"categoryId":"c","newCategory":true,"month":"2026-12"}))), fresh);
@@ -473,7 +461,7 @@ fn kind_and_cadence_words_for_each_behaviour_and_cadence() {
     assert_eq!(words_of(Value::Null), ("Set aside".into(), said("Set aside")), "a plain amount each month");
     // In the language in use, with its plural forms.
     let russian = crate::i18n::with_language(crate::i18n::Language::Russian, || set(2, 5).1);
-    assert_eq!(russian["text"], "Откладывать каждые 5 недель");
+    assert_eq!(russian["text"], "Откладывать раз в 5 недель");
     let arabic = crate::i18n::with_language(crate::i18n::Language::Arabic, || set(1, 2).1);
     assert_eq!(arabic["text"], "تجنيب كل شهرين");
     // The read says the words of the version it opens.

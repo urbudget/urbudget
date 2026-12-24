@@ -444,7 +444,7 @@ final class BankStatementTests: XCTestCase {
         XCTAssertTrue(BankStatementText.refund(child, categories: ["shopping": "Shopping"], currency: "EUR",
                                                subcategories: ["sc-books": ("other", "Books")]).hasSuffix(" · Shopping"))
         let many = try JSON.parse(#"{"id":"t1","date":"2026-10-07","payee":"Amazon EU","amount":-2399,"purchases":2}"#)
-        XCTAssertEqual(BankStatementText.refund(many, categories: [:], currency: "EUR"), "Possible refund · 2 purchases from Amazon EU match")
+        XCTAssertEqual(BankStatementText.refund(many, categories: [:], currency: "EUR"), "Possible refund · 2 matching purchases from Amazon EU")
     }
 
     /// Brief 04 wave 3 (Requests 36, 44): a lender's row on a planned loan's account says which installment's statement it

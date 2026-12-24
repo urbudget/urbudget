@@ -1,8 +1,8 @@
 import SwiftUI
 
-// The planner's window: the Budget calendar with a category's plan over it, what's being changed
-// under the page on a phone, or beside it on a wide window and an open fold, and the bar of
-// changes not applied yet.
+// The planner's window: a phone's one screen (PlanAheadView.swift), or a wide window's Budget
+// calendar with a category's plan over it, what's being changed beside it, and the bar of changes
+// not applied yet.
 struct PlannerView: View {
     @Environment(BudgetStore.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -14,6 +14,12 @@ struct PlannerView: View {
     @State private var applying = false
     @State private var problem: String?
     @State private var sheet: PlannerSheet?
+    /// The category whose target form opens once a phone's editor has gone away.
+    @State private var targeting: String?
+    /// Closing waits for a phone's change that's on its way to be saved.
+    @State private var leaving = false
+    /// The month Budget was on, while a target opened from here has it on this one.
+    @State private var budgetMonth: String?
 
     init(request: PlannerRequest, budget: JSON) {
         let current = Dates.currentMonth
@@ -21,43 +27,29 @@ struct PlannerView: View {
     }
 
     var body: some View {
-        // Standing on a table the page keeps the half above the fold, and what's typed the flat
-        // one; else a fold or a wide window puts the page and what's opened from it side by side.
-        let split = fold.stacked ? nil : WideLayout.split(.budget, span: span, fold: fold)
-        let onFold = split?.hinge == true
-        let side = split != nil && (onFold || planner.panel != nil || planner.days != nil)
-        ListDetail(split: side ? split : nil) {
-            VStack(spacing: 0) {
-                pages(beside: split != nil)
-                if split == nil, let panel = planner.panel {
-                    PlannerPanelView(planner: planner, panel: panel, room: room, editTarget: { sheet = .target($0) })
-                        .id(panel.id)
-                        .frame(height: tableHeight, alignment: .top)
-                        .transition(.move(edge: .bottom))
-                } else if !planner.draft.isEmpty {
-                    PlannerDraftBar(planner: planner, busy: applying, problem: problem) { Task { await apply() } }
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+        let layout = PlanLayout.of(span: span, fold: fold)
+        VStack(spacing: 0) {
+            Group {
+                switch layout {
+                case .grid(let split): grid(split)
+                case .sides(let split): ahead(split)
+                case .page: ahead(nil)
                 }
             }
-            .animation(.snappy(duration: 0.28), value: planner.panel?.id)
-            .animation(.snappy(duration: 0.28), value: planner.draft.isEmpty)
-        } detail: {
-            if let panel = planner.panel {
-                PlannerPanelView(planner: planner, panel: panel, editTarget: { sheet = .target($0) }).id(panel.id)
-            } else if planner.days != nil {
-                PlanDaysView(planner: planner, pane: true)
-            } else {
-                PaneHint(title: "This side is for what you open", detail: "Tap a square to see its month and change its target. Tap a month at the top to see it day by day.",
-                         symbol: "rectangle.righthalf.inset.filled")
+            .toastFloor(cover: true)
+            if !planner.draft.isEmpty, !planner.hasty {
+                PlannerDraftBar(planner: planner, busy: applying, problem: problem) { Task { await apply() } }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+        .animation(.snappy(duration: 0.28), value: planner.draft.isEmpty)
         .measuringSpan($span)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
-        .onChange(of: split != nil, initial: true) { _, beside in planner.lay(beside: beside) }
+        .onChange(of: layout.pocket, initial: true) { _, pocket in planner.lay(pocket: pocket) }
         .background(Color.groupedBackground.ignoresSafeArea())
         .background { PlannerReads(planner: planner) }
         .lockedWhileSaving(applying)
-        .sheet(item: $sheet) { sheet in
+        .sheet(item: $sheet, onDismiss: backToMonth) { sheet in
             switch sheet {
             case .target(let id):
                 CategorySheet(categoryId: id, move: { self.sheet = .move(MoveRequest(category: $0, direction: $1)) }, transactions: { self.sheet = .register($0) }, startRoute: .target)
@@ -72,26 +64,80 @@ struct PlannerView: View {
         } message: {
             Text(String(localized: "\(planner.draft.steps.count) changes to the plan aren't applied yet.", locale: .app))
         }
+        // A phone's change is saved as soon as the plan with it is worked out, or let go with why it can't be.
+        .onChange(of: planner.ready) { _, ready in if ready { Task { if await apply(), leaving { dismiss() } } } }
+        .onChange(of: planner.hasty ? planner.problem : nil) { _, why in if let why { refuse(why) } }
         .environment(\.inPlanner, true)
         .overlay { ToastStack() }
     }
 
-    /// As much as the panel may take under the page: enough of it left to see the square.
-    private var room: CGFloat { max(240, size.height * 0.62) }
-    /// On a table, the flat half below the fold.
-    private var tableHeight: CGFloat? { FoldState.sheetHeight(flatHalf: fold.flatHalf, bottomInset: FoldWindow.bottomInset - 8) }
+    /// A wide window's: the grid, and what's opened from it beside it.
+    private func grid(_ split: WideLayout.Split) -> some View {
+        ListDetail(split: planner.panel != nil || planner.days != nil ? split : nil) {
+            pages
+        } detail: {
+            if let panel = planner.panel {
+                PlannerPanelView(planner: planner, panel: panel, editTarget: editTarget).id(panel.id)
+            } else {
+                PlanDaysView(planner: planner)
+            }
+        }
+        .animation(.snappy(duration: 0.28), value: planner.panel?.id)
+    }
 
-    private func pages(beside: Bool) -> some View {
+    /// A phone's, over one page or on both sides of a fold, where what's being changed has the far side.
+    private func ahead(_ split: WideLayout.Split?) -> some View {
+        PlanAheadView(planner: planner, split: split, height: size.height, editTarget: editTarget, close: close)
+            .sheet(isPresented: Binding(get: { split == nil && planner.panel != nil }, set: { if !$0, split == nil { planner.cancel() } }), onDismiss: openTarget) {
+                PlanAheadSheet(planner: planner, editTarget: editTarget)
+            }
+    }
+
+    private func refuse(_ why: String) {
+        leaving = false
+        planner.discard()
+        store.showToast(String(localized: "This can't be applied: \(why)"))
+    }
+
+    /// The Budget page's target form, on this month: the one whose target it changes from here,
+    /// whichever month Budget is on. Budget goes back to its month after.
+    private func editTarget(_ category: String) {
+        if planner.pocket, planner.panel != nil {
+            // A phone's own editor goes away first: one sheet at a time. Beside the year it isn't one.
+            let sheet = PlanLayout.of(span: span, fold: fold) == .page
+            if sheet { targeting = category }
+            planner.cancel()
+            if sheet { return }
+        }
+        guard store.month != planner.current else { return sheet = .target(category) }
+        budgetMonth = store.month
+        store.selectMonth(planner.current)
+        store.afterPending { sheet = .target(category) }
+    }
+
+    private func openTarget() {
+        guard let category = targeting else { return }
+        targeting = nil
+        editTarget(category)
+    }
+
+    private func backToMonth() {
+        guard sheet == nil, let month = budgetMonth else { return }
+        budgetMonth = nil
+        store.selectMonth(month)
+    }
+
+    private var pages: some View {
         @Bindable var planner = planner
         return NavigationStack(path: $planner.path) {
             BudgetCalendarView(planner: planner)
-                .navigationTitle("Budget calendar")
+                .navigationTitle("Plan ahead")
                 .inlineTitle()
                 .toolbar { ToolbarItem(placement: .leadingBar) { closeButton } }
                 .navigationDestination(for: PlannerPage.self) { page in
                     switch page {
                     case .category(let id):
-                        CategoryPlanView(planner: planner, categoryId: id, editTarget: { sheet = .target($0) })
+                        CategoryPlanView(planner: planner, categoryId: id, editTarget: editTarget)
                             .id(id)
                             .navigationTitle(store.budget?.row("categories", id: id)?.text("name") ?? "")
                             .inlineTitle()
@@ -99,35 +145,39 @@ struct PlannerView: View {
                                 ToolbarItem(placement: .principal) { PlannerCategoryMenu(planner: planner, category: id) }
                                 ToolbarItem(placement: .trailingBar) { closeButton }
                             }
-                    case .days: PlanDaysView(planner: planner)
                     }
                 }
         }
     }
 
     private var closeButton: some View {
-        Button {
-            planner.keep()
-            if planner.draft.isEmpty { dismiss() } else { asking = true }
-        } label: { Image(systemName: "xmark") }
-            .accessibilityLabel(Text("Close"))
+        Button(action: close) { Image(systemName: "xmark") }.accessibilityLabel(Text("Close"))
+    }
+
+    private func close() {
+        if planner.pocket { planner.cancel() } else { planner.keep() }
+        if planner.draft.isEmpty { dismiss() } else if planner.hasty { leaving = true } else { asking = true }
     }
 
     /// Saves every change as one edit, with one Undo.
     @discardableResult private func apply() async -> Bool {
         guard planner.applicable, let plan = planner.steady, !applying else { return false }
+        // It comes to what's saved already.
+        if plan.steps.isEmpty { planner.discard(); return true }
         applying = true
         problem = nil
         defer { applying = false }
-        let names = names(planner.draft.categories)
+        let names = names(planner.draft.categories), budget = store.budget
+        // A phone's one change is said itself.
+        let quick = planner.hasty ? planner.draft.edits.first?.words(store.currency) { budget?.row("categories", id: $0)?.text("name") ?? "" } : nil
         do {
             try await store.committing(plan.steps.map { ($0.text("method"), $0["params"]) })
             planner.applied()
-            store.showToast(names.count == 1 ? String(localized: "Applied the plan's changes to \(names[0]).")
-                : String(localized: "Applied the plan's changes to \(names.count) categories.", locale: .app), undo: true)
+            store.showToast(quick.map(Money.unbroken) ?? (names.count == 1 ? String(localized: "Applied the plan's changes to \(names[0]).")
+                : String(localized: "Applied the plan's changes to \(names.count) categories.", locale: .app)), undo: true)
             return true
         } catch {
-            problem = error.localizedDescription
+            if planner.hasty { refuse(error.localizedDescription) } else { problem = error.localizedDescription }
             return false
         }
     }
@@ -185,7 +235,7 @@ extension EnvironmentValues {
 
 /// The plan page's title: the category, a tap away from any other with a plan, and the ones
 /// before and after it.
-private struct PlannerCategoryMenu: View {
+struct PlannerCategoryMenu: View {
     @Environment(BudgetStore.self) private var store
     var planner: Planner
     var category: String
@@ -226,7 +276,7 @@ private struct PlannerCategoryMenu: View {
     }
 }
 
-private extension JSON {
+extension JSON {
     var planId: String { text("id") }
 }
 
@@ -259,7 +309,6 @@ private struct PlannerDraftBar: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.cardBackground.ignoresSafeArea(edges: .bottom))
         .overlay(alignment: .top) { Hairline() }
-        .toastFloor()
         .onAppear { shown = .now }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text("Changes not applied yet"))
@@ -271,7 +320,7 @@ private struct PlannerDraftBar: View {
                 ChangedKey().frame(width: 15, height: 13).accessibilityHidden(true)
                 Text(String(localized: "\(count) changes not applied yet", locale: .app)).font(.subheadline.weight(.semibold)).contentTransition(.numericText())
             }
-            Text(names.formatted(.list(type: .and))).font(.footnote).foregroundStyle(Color.secondary).lineLimit(1)
+            Text(AppLanguage.list(names)).font(.footnote).foregroundStyle(Color.secondary).lineLimit(1)
         }
         .animation(.snappy, value: count)
     }

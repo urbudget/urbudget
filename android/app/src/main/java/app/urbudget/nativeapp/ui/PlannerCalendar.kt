@@ -206,6 +206,7 @@ internal fun planColor(cell: PlanCell): Color = when (cell) {
     PlanCell.Underfunded -> ur.warning
     PlanCell.Overfunded -> ur.accent
     PlanCell.Funded -> ur.positive
+    PlanCell.Snoozed -> ur.snooze
     PlanCell.None, PlanCell.Empty -> ur.muted.copy(alpha = .55f)
 }
 
@@ -228,7 +229,9 @@ private val SquareCorner = 7.dp
 private val SquareShape = RoundedCornerShape(SquareCorner)
 
 /** How a square looks, whatever stands in it. */
-private data class SquareLook(val cell: PlanCell, val planned: Boolean, val solid: Boolean, val changed: Boolean, val color: Color, val mark: Color, val outline: Color)
+private data class SquareLook(val cell: PlanCell, val planned: Boolean, val solid: Boolean, val changed: Boolean, val color: Color, val mark: Color, val outline: Color,
+                              /** The moon in it, and its colour. */
+                              val moon: Color?)
 
 /**
  * The squares' pictures. A grid has hundreds of squares and only a few looks, so each look is drawn once
@@ -265,7 +268,16 @@ private object SquareArt {
             drawPath(within(Path().apply { addRect(Rect(start, 0f, start + wide, size.height)) }), look.color, alpha = if (look.planned) .5f else 1f)
         }
         if (look.planned && look.cell != PlanCell.Empty) clipPath(round) { hatch(if (look.solid) Color.White.copy(alpha = .3f) else look.color.copy(alpha = if (look.cell == PlanCell.None) .16f else .14f)) }
+        if (look.moon != null) moon(look.moon)
         if (look.changed) drawPath(within(changedCorner(ltr)), look.mark)
+    }
+
+    /** A crescent in the middle: a circle with another taken out of it. */
+    private fun DrawScope.moon(color: Color) {
+        val r = minOf(6.dp.toPx(), size.minDimension * .36f)
+        fun circle(at: Offset, radius: Float) = Path().apply { addOval(Rect(at, radius)) }
+        val whole = circle(center, r)
+        drawPath(Path.combine(PathOperation.Difference, whole, circle(center + Offset(r * .5f, -r * .42f), r * .86f)), color)
     }
 
     /** Fine lines across a planned month's square, as the desktop's are. */
@@ -280,11 +292,13 @@ private object SquareArt {
 
 /**
  * A square's fill: its state's colour, tinted behind a figure with a solid edge at its start, or solid
- * with none ([solid]); lighter for a later month, which is planned rather than happened. Ringed while [lit].
+ * with none ([solid]); lighter for a later month, which is planned rather than happened. Ringed while [lit],
+ * with the moon in it while its month is [asleep].
  */
 @Composable
-private fun Modifier.square(cell: PlanCell, planned: Boolean, solid: Boolean, changed: Boolean, lit: Boolean): Modifier {
-    val look = SquareLook(cell, planned, solid, changed, planColor(cell), ur.accent, ur.borderStrong)
+private fun Modifier.square(cell: PlanCell, planned: Boolean, solid: Boolean, changed: Boolean, lit: Boolean, asleep: Boolean = false): Modifier {
+    val look = SquareLook(cell, planned, solid, changed, planColor(cell), ur.accent, ur.borderStrong,
+        if (!asleep) null else if (solid && !planned) (if (ur.dark) ur.bg else Color.White) else ur.snooze)
     val ring = ur.text
     return drawBehind {
         with(SquareArt) { stamp(look) }
@@ -301,7 +315,7 @@ private fun DrawScope.ring(color: Color) {
 /** A square's colour as the legend shows it. */
 @Composable
 private fun Swatch(cell: PlanCell, planned: Boolean = false, changed: Boolean = false, solid: Boolean) {
-    Box(Modifier.size(width = 24.dp, height = 18.dp).square(cell, planned, solid, changed, false))
+    Box(Modifier.size(width = 24.dp, height = 18.dp).square(cell, planned, solid, changed, false, asleep = cell == PlanCell.Snoozed))
 }
 
 // ---------- The page ----------
@@ -325,7 +339,7 @@ private val SquareWidth = 58.dp
 private val RowHeight = 46.dp
 
 @Composable
-internal fun BudgetCalendar(view: PlannerView, list: LazyListState, scroll: GridScroll, page: PageState<BudgetPlan>, foot: Dp, crowded: Boolean, docked: Boolean, back: () -> Unit) {
+internal fun BudgetCalendar(view: PlannerView, list: LazyListState, scroll: GridScroll, page: PageState<BudgetPlan>, foot: Dp, back: () -> Unit) {
     val state = view.state
     val editor = state.editor
     val editing = editor?.categoryId?.ifEmpty { null }
@@ -347,8 +361,6 @@ internal fun BudgetCalendar(view: PlannerView, list: LazyListState, scroll: Grid
     val direction = LocalLayoutDirection.current
     var mark by remember { mutableStateOf<Mark?>(null) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val low = maxHeight < ShortRoom
-        val wide = maxWidth
         val scale = density.fontScale.coerceIn(1f, 1.6f)
         val names = (maxWidth * .3f).coerceIn(104.dp, 220.dp) * scale.coerceAtMost(1.25f)
         val months = (maxWidth - names - GridEdge).coerceAtLeast(SquareWidth)
@@ -365,15 +377,11 @@ internal fun BudgetCalendar(view: PlannerView, list: LazyListState, scroll: Grid
             val through = calendar.months.indexOfLast { it.month <= editor.end }
             if (from >= 0) scroll.reveal(from, maxOf(from, through))
         }
-        // The row being changed stays in view over the panel at the page's foot.
-        val target = if (editor?.kind == PlanEditing.Income) "total:${PlanTotal.Kind.Income}" else editing?.let { "category:$it" }
-        LaunchedEffect(target, foot) { if (target != null && !docked) list.reveal(target, lines.indexOfFirst { it.key == target }) }
         val fit = count * scroll.cell
         CompositionLocalProvider(LocalFigures provides rememberTextMeasurer(256)) { GlassTop(Modifier.fillMaxSize().scrollable(scroll.state, Orientation.Horizontal, reverseDirection = ScrollableDefaults.reverseDirection(direction, Orientation.Horizontal, false))
             .semantics { horizontalScrollAxisRange = scroll.range }, soft = false, top = { // The months stand on the grid's own edge.
-            // A phone on its side has no height to spare: the choices stand on the title's line.
-            PhoneTopBar(stringResource(R.string.budget_calendar), onBack = back) { if (low && !crowded) Box(Modifier.width(wide * .64f)) { CalendarChoices(view, calendar) } }
-            AnimatedVisibility(!low && !crowded, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) { CalendarChoices(view, calendar) }
+            PhoneTopBar(stringResource(R.string.plan_ahead), onBack = back)
+            CalendarChoices(view, calendar)
             Row(Modifier.fillMaxWidth().height(44.dp).padding(end = GridEdge), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.width(names).padding(start = 8.dp)) { FoldAll(calendar, state) }
                 MonthStrip(scroll, calendar.current, Modifier.weight(1f).fillMaxHeight()) { i ->
@@ -447,19 +455,6 @@ private object GridDrag {
 
 /** The room kept at the grid's end edge. */
 private val GridEdge = 6.dp
-
-/** Scrolls so the item [key] is whole between the page's top and what stands over its foot. */
-private suspend fun LazyListState.reveal(key: String, index: Int) {
-    if (index < 0) return
-    val info = layoutInfo
-    val item = info.visibleItemsInfo.firstOrNull { it.key == key }
-    val end = info.viewportEndOffset - info.afterContentPadding
-    when {
-        item == null -> animateScrollToItem(index, -end / 3)
-        item.offset < 0 -> animateScrollBy(item.offset.toFloat())
-        item.offset + item.size > end -> animateScrollBy((item.offset + item.size - end).toFloat())
-    }
-}
 
 // ---------- What the calendar shows ----------
 
@@ -676,13 +671,13 @@ private fun CategoryRow(calendar: PlanCalendar, line: PlanLine, show: PlanShow, 
         val haptics = LocalHapticFeedback.current
         val ltr = LocalLayoutDirection.current == LayoutDirection.Ltr
         MonthStrip(scroll, calendar.current, Modifier.weight(1f).fillMaxHeight().then(if (!canMark) Modifier else Modifier.pointerInput(calendar, line.id, ltr) {
-            // A long press and a drag along the row's later months marks them, to change together.
+            // A long press and a drag along the row's later months marks them, to change or snooze together.
             var started: Mark? = null
             fun along(x: Float) = if (ltr) x else size.width - x
             detectDragGesturesAfterLongPress(onDragStart = { at ->
                 val i = scroll.monthAt(along(at.x))
                 GridDrag.x = along(at.x); GridDrag.room = size.width.toFloat()
-                started = if (i > calendar.current && calendar.plan.addsUp(line.id, calendar.months[i].month)) Mark(line.id, i, i) else null
+                started = if (i > calendar.current) Mark(line.id, i, i) else null
                 started?.let { haptics.performHapticFeedback(HapticFeedbackType.LongPress); mark(it) }
             }, onDragEnd = { if (started != null) marked() }, onDragCancel = { if (started != null) marked() }) { change, _ ->
                 change.consume()
@@ -708,9 +703,10 @@ private fun Square(calendar: PlanCalendar, line: PlanLine, i: Int, show: PlanSho
     val moved = PlannerRules.moved(show, row, was, line.card)
     val language = languageKey() // The words are only written when a screen reader asks: again in a new language.
     val value = if (row == null) 0L else PlannerRules.figure(show, row, line.card)
+    val asleep = PlannerRules.asleep(show, row)
     val none = show == PlanShow.Target && value == 0L && row?.hasTarget != true && !moved
-    Box(Modifier.fillMaxSize().padding(horizontal = 1.5.dp, vertical = 1.5.dp).square(cell, month.planned, show == PlanShow.Status, moved, lit)
-        .then(if (row == null || show == PlanShow.Status) Modifier else Modifier.figure(if (none) null else value, was?.let { PlannerRules.figure(show, it, line.card) }, month.planned,
+    Box(Modifier.fillMaxSize().padding(horizontal = 1.5.dp, vertical = 1.5.dp).square(cell, month.planned, show == PlanShow.Status, moved, lit, asleep)
+        .then(if (row == null || asleep || show == PlanShow.Status) Modifier else Modifier.figure(if (none) null else value, was?.let { PlannerRules.figure(show, it, line.card) }, month.planned,
             strong = show == PlanShow.Available && value < 0, tone = show == PlanShow.Available, muted = value == 0L))
         .then(if (row != null) Modifier.clip(SquareShape).clickable(role = Role.Button, onClick = edit) else Modifier)
         .clearAndSetSemantics { language.let { contentDescription = spokenSquare(calendar, line, i, row, was, currency) } })
@@ -782,6 +778,8 @@ private fun CalendarNotes(view: PlannerView, calendar: PlanCalendar) {
                 add(Triple(PlanCell.Underfunded, false, R.string.view_underfunded))
                 add(Triple(PlanCell.Overspent, false, R.string.category_overspent))
                 add(Triple(PlanCell.Overfunded, false, R.string.view_overfunded))
+                // Snoozed is named only where a month is.
+                if (calendar.anySnoozed) add(Triple(PlanCell.Snoozed, false, R.string.category_snoozed))
                 add(Triple(PlanCell.None, false, R.string.no_target))
                 if (calendar.anyEmpty) add(Triple(PlanCell.Empty, false, R.string.not_in_the_budget_yet))
                 add(Triple(PlanCell.Funded, true, R.string.later_months_planned_from_the_targets))

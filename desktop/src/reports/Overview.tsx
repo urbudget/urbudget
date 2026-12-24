@@ -21,7 +21,7 @@ const AHEAD = 6;
 /** The accounts the overview's own cards are of: investments' with holdings, the forecast's budget
  * accounts (its report's Budget group). */
 const cardAccounts = (budget: Budget, hidden: Set<string>) => ({
-  invested: holdingAccounts(budget).map((a) => a.id),
+  invested: [...holdingAccounts(budget), ...budget.accounts.filter(a => a.accountType === "termDeposit")].map((a) => a.id),
   spendable: chosen(hidden, budget.accounts.filter((a) => reportGroupOf(a) === "budget").map((a) => a.id)),
 });
 
@@ -84,7 +84,7 @@ export function Overview<K extends string>({
         return data && last
           ? {
               figure: fmt(last.spending),
-              note: `${t("This month")} · ${t("Monthly average")} ${fmt(data.spendingPerMonth)}`,
+              note: `${t("This month")} · ${t("Monthly Average")} ${fmt(data.spendingPerMonth)}`,
               points: months.map(m => ({ key: m.month, text: fmt(m.spending) })),
               chart: <Spark selected={index} kind="columns" series={[{ color: SERIES(0), values: months.map((m) => m.spending) }]} />,
             }
@@ -127,7 +127,7 @@ export function Overview<K extends string>({
         return {
           figure: fmt(assets),
           // The figure is what is owned, which the note says, with what is owed beside it.
-          note: `${t("Total assets")} · ${t("Total liabilities")} ${fmt(debt)}`,
+          note: `${t("Total Assets")} · ${t("Total Debts")} ${fmt(debt)}`,
           // One bar, split into what is owned and what is owed.
           chart: (
             <div className="split-bar" aria-hidden>
@@ -139,6 +139,15 @@ export function Overview<K extends string>({
       }
       case "investments": {
         const p = portfolio.data;
+        if (p?.termDeposits) {
+          const deposits = p.termDeposits;
+          const values = p.months.map((m, i) => m.value + (deposits.months[i]?.balance ?? 0));
+          const next = deposits.upcoming[0];
+          return { figure: fmt(p.total.end + deposits.totals.closing),
+            note: `${t("Term deposits")} ${fmt(deposits.totals.closing)} · ${t("Gain")} ${signed(deposits.totals.gain)}${next ? ` · ${formatDate(next.date)}` : ""}`,
+            points: p.months.map((m, i) => ({ key: m.month, text: fmt(values[i]) })),
+            chart: lines(values, p.months.findIndex(m => m.month === active)) };
+        }
         return p
           ? { figure: fmt(p.total.end), note: `${t("Gain")} ${signed(p.total.gain)} · ${t("Last 6 months")}`, points: p.months.map(m => ({ key: m.month, text: fmt(m.value) })),
               chart: lines(p.months.map(m => m.value), p.months.findIndex(m => m.month === active)) }
@@ -152,7 +161,7 @@ export function Overview<K extends string>({
         return {
           figure: fmt(lowest.balance),
           tone: lowest.balance < 0 ? "negative" : undefined,
-          note: `${t("Lowest balance ahead")} · ${lowest.date === start ? t("today") : formatDate(lowest.date)}`,
+          note: `${t("Lowest Projected Balance")} · ${lowest.date === start ? t("today") : formatDate(lowest.date)}`,
           points: ahead.days.map((day, i) => ({ key: day, text: fmt(line[i]) })),
           chart: lines(line, active ? ahead.days.indexOf(active) : -1),
         };

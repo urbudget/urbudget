@@ -2,7 +2,7 @@
 //! row belongs to the file's binding. Revision is also the immutable upper
 //! bound in a prepared upload. Receiving a head never appends an edit.
 pub(crate) mod actions;
-mod effects;
+pub(crate) mod effects;
 use crate::sync_storage::Writers;
 use crate::{
     domain::Budget,
@@ -35,6 +35,7 @@ enum Write {
     },
 }
 type Fields = BTreeMap<String, Write>;
+
 type Records = BTreeMap<String, Fields>;
 
 fn rows(key: &str, list: &[Value]) -> Option<(Vec<String>, Map<String, Value>)> {
@@ -74,6 +75,7 @@ fn action_change(k: &str, old: Option<&Value>, new: Option<&Value>) -> Write {
             | "payeeRules"
             | "loans"
             | "investments"
+            | crate::deposits::KEY
             | "schedules"
             | "subcategories"
     );
@@ -96,7 +98,8 @@ fn action_change(k: &str, old: Option<&Value>, new: Option<&Value>) -> Write {
         }
         return result;
     }
-    if matches!(k, "bankImportMatches" | "bankImportRows") && old.is_none() {
+    // A month a key: the first one written doesn't replace another device's first.
+    if matches!(k, "bankImportMatches" | "bankImportRows" | crate::snooze::KEY) && old.is_none() {
         if let Some(Value::Object(map)) = new {
             return Write::Object(writes(&Map::new(), map));
         }
@@ -168,36 +171,6 @@ fn apply(row: &mut Map<String, Value>, fields: &Fields) -> Result<()> {
     Ok(())
 }
 
-fn expand<T: Keyed + Serialize + serde::de::DeserializeOwned>(
-    old: &Option<Collection<T>>,
-    new: &mut Option<Collection<T>>,
-    edits: &Records,
-) -> Result<()> {
-    if let (Some(old), Some(new)) = (old, new) {
-        for row in &old.upsert {
-            if let Some(fields) = edits.get(row.key()) {
-                let mut value = serde_json::to_value(row).map_err(error)?;
-                apply(value.as_object_mut().unwrap(), fields)?;
-                new.upsert
-                    .push(serde_json::from_value(value).map_err(error)?);
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Prior values are guards and context for dependent operations. They
-/// never travel with the published instructions.
-#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
-pub(crate) struct Batch {
-    pub(crate) seen: Patch,
-    pub(crate) changes: Patch,
-    accounts: Records,
-    categories: Records,
-    postings: Records,
-    extras: Fields,
-}
-
 fn strip(p: &mut Patch) {
     if let Some(extra) = &mut p.extras {
         for key in HEAVY_EXTRAS {
@@ -207,34 +180,6 @@ fn strip(p: &mut Patch) {
         if extra.set.is_empty() && extra.delete.is_empty() {
             p.extras = None
         }
-    }
-}
-
-impl Batch {
-    // Materialize only the original decisions, for financial constraints
-    // (loan references, linked movements, deletion and historical evidence).
-    pub(crate) fn forward(&self) -> Result<Patch> {
-        let mut patch = self.changes.clone();
-        expand(&self.seen.accounts, &mut patch.accounts, &self.accounts)?;
-        expand(
-            &self.seen.categories,
-            &mut patch.categories,
-            &self.categories,
-        )?;
-        expand(
-            &self.seen.transactions,
-            &mut patch.transactions,
-            &self.postings,
-        )?;
-        if let (Some(old), Some(new)) = (&self.seen.extras, &mut patch.extras) {
-            for key in self.extras.keys() {
-                if let Some(value) = old.set.get(key) {
-                    new.set.insert(key.clone(), value.clone());
-                }
-            }
-            apply(&mut new.set, &self.extras)?;
-        }
-        Ok(patch)
     }
 }
 
@@ -308,7 +253,7 @@ pub(crate) fn without_tail(c: &Connection, id: i64, inverse: &Patch) -> Result<O
         return Ok(None);
     };
     if binding.writers.gap.is_some()
-        || Store::prepared_from(c)?.is_some_and(|f| f.local_revision >= id)
+        || crate::sync_storage::journal::request(c, None)?.is_some_and(|f| f.local_revision >= id)
     {
         return Ok(None);
     }
@@ -336,7 +281,7 @@ pub(crate) fn commit(c: &Connection, revision: i64, mut edit: Entry, saved: &Bud
             )
             .map_err(error)?;
         remember(c, revision, &read_entry(&body)?.action)?;
-        if Store::prepared_from(c)?.is_some_and(|p|p.local_revision>=*id)
+        if crate::sync_storage::journal::request(c, None)?.is_some_and(|p|p.local_revision>=*id)
             || c.execute("DELETE FROM sync_authored WHERE revision=?1 AND revision=(SELECT max(revision) FROM sync_authored)",[id]).map_err(error)?!=1 {
             return Err("CONFLICT: Publication changed during Undo.".into());
         }
@@ -395,7 +340,7 @@ pub(crate) fn commit(c: &Connection, revision: i64, mut edit: Entry, saved: &Bud
         }
         return append(c, revision, edit);
     };
-    let frozen = Store::prepared_from(c)?.map_or(-1, |p| p.local_revision);
+    let frozen = crate::sync_storage::journal::request(c, None)?.map_or(-1, |p| p.local_revision);
     let tail: Option<(i64,Vec<u8>)> = c.query_row(
         "SELECT revision,body FROM sync_authored WHERE revision>?1 ORDER BY revision DESC LIMIT 1",
         [frozen], |r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(error)?;
@@ -428,6 +373,7 @@ fn pin_suffix(c: &Connection, cut: i64, target: &str, reverse: &Action) -> Resul
     for (revision, body) in entries {
         let mut entry = read_entry(&body)?;
         entry.action = reverse.with_id(entry.action.action_id);
+        entry.outcome = None;
         entry.deleted_transactions = entry.action.deleted_transactions();
         entry.created_transactions = entry.action.insertions();
         c.execute(
@@ -480,7 +426,7 @@ fn remember(c: &Connection, revision: i64, action: &Action) -> Result<()> {
 // Called in the receive transaction only after the Worker has proved
 // neither member of this isolated pair has a receipt at the new head.
 pub(crate) fn remember_withdrawal(c: &Connection, undo_id: &str) -> Result<()> {
-    if Store::prepared_from(c)?.is_some() {
+    if crate::sync_storage::journal::request(c, None)?.is_some() {
         return Err("CONFLICT: Upload started during receipt lookup".into());
     }
     let mut q = c
@@ -629,6 +575,7 @@ fn append(c: &Connection, revision: i64, mut edit: Entry) -> Result<()> {
             .any(|path| path.starts_with("transactions/"));
     edit.deleted_transactions = edit.action.deleted_transactions();
     edit.created_transactions = edit.action.insertions();
+    if let Some(outcome) = &mut edit.outcome { outcome.bind(&edit.action)?; }
     let data = serde_json::to_vec(&edit).map_err(error)?;
     c.execute(
         "INSERT INTO sync_authored(revision,body) VALUES (?1,?2)",
@@ -642,6 +589,8 @@ fn append(c: &Connection, revision: i64, mut edit: Entry) -> Result<()> {
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Entry {
     pub(crate) action: Action,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    outcome: Option<actions::Saved>,
     inverse: Patch,
     // Local execution metadata. Publication takes only action.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -676,6 +625,7 @@ impl Entry {
         if let Origin::Withdraw(id) = origin {
             return Ok(Self {
                 action: Action::default(),
+                outcome: None,
                 inverse: inverse.clone(),
                 groups: vec![],
                 edits_transactions: false,
@@ -701,13 +651,13 @@ impl Entry {
         } else {
             Writers::new()
         };
-        let mut applied = actions::replay(
-            base,
-            std::slice::from_ref(&entry.action),
-            &mut visible,
-            Some(&mut trace),
-        )?
-        .budget;
+        let mut applied = if enrolled(connection)? {
+            let (applied, outcome) = actions::author(base, &entry.action, &mut visible, &mut trace)?;
+            entry.outcome = outcome;
+            applied
+        } else {
+            actions::replay(base, std::slice::from_ref(&entry.action), &mut visible, Some(&mut trace))?.budget
+        };
         let effect = trace.pop().ok_or("Missing local execution result")?;
         entry.groups = effect.groups();
         for k in HEAVY_EXTRAS {
@@ -763,6 +713,7 @@ impl Entry {
         };
         Ok(Self {
             action,
+            outcome: None,
             inverse,
             groups: vec![],
             edits_transactions: false,
@@ -773,6 +724,7 @@ impl Entry {
     }
     pub(crate) fn posting(
         field: crate::store::PostingField,
+        current_schema: Option<u32>,
         old: &crate::domain::Transaction,
         new: &crate::domain::Transaction,
         inverse: Patch,
@@ -780,8 +732,13 @@ impl Entry {
     ) -> Result<Self> {
         let mut action = Action::posting(field, old, new)?;
         action.set_schema(schema);
+        let outcome = match current_schema {
+            Some(schema) => actions::Saved::posting(&action, schema, old, new)?,
+            None => None,
+        };
         Ok(Self {
             action,
+            outcome,
             inverse,
             groups: vec![],
             edits_transactions: false,
@@ -799,46 +756,16 @@ impl Entry {
             Origin::User,
         )
     }
-    fn new(batch: Batch) -> Result<Self> {
-        let action = Action::upgrade(&batch.seen, batch.forward()?)?;
-        Ok(Self {
-            action,
-            inverse: batch.seen,
-            groups: vec![],
-            edits_transactions: false,
-            deleted_transactions: vec![],
-            created_transactions: vec![],
-            history: None,
-        })
-    }
 }
-// v6 had no action ID. Assign once, inside the schema transaction, so
-// preparing a request, a restart and its eventual receipt see the same ID.
-pub(crate) fn migrate_journal(c: &Connection) -> Result<()> {
-    let mut q=c.prepare("SELECT revision,body FROM sync_authored WHERE json_type(CAST(body AS TEXT),'$.seen') IS NOT NULL").map_err(error)?;
-    let rows = q
-        .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Vec<u8>>(1)?)))
-        .map_err(error)?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(error)?;
-    if !rows.is_empty() {
-        crate::sync_storage::ensure_action_writer(c)?;
-    }
-    for (revision, data) in rows {
-        let mut entry = Entry::new(serde_json::from_slice(&data).map_err(error)?)?;
-        entry.deleted_transactions = entry.action.deleted_transactions();
-        entry.created_transactions = entry.action.insertions();
-        entry.edits_transactions = entry.action.edits_transactions();
-        c.execute(
-            "UPDATE sync_authored SET body=?1 WHERE revision=?2",
-            params![serde_json::to_vec(&entry).map_err(error)?, revision],
-        )
-        .map_err(error)?;
-    }
-    Ok(())
-}
+
 fn read_entry(data: &[u8]) -> Result<Entry> {
-    serde_json::from_slice(data).map_err(error)
+    let entry: Entry = serde_json::from_slice(data).map_err(error)?;
+    if entry.action.version != actions::CURRENT {
+        return Err("UPDATE_REQUIRED: Unknown action format".into());
+    }
+    // Fail before conflict handling can mistake damaged evidence for a rejected edit.
+    if let Some(outcome) = &entry.outcome { outcome.validate(&entry.action)?; }
+    Ok(entry)
 }
 
 fn read(c: &Connection) -> Result<Vec<Action>> {
@@ -852,16 +779,28 @@ fn through(c: &Connection, revision: i64) -> Result<Vec<Action>> {
     let mut batches = vec![];
     while let Some(row) = cursor.next().map_err(error)? {
         let data: Vec<u8> = row.get(0).map_err(error)?;
-        batches.push(read_entry(&data)?.action);
+        let mut entry = read_entry(&data)?;
+        entry.action.saved = entry.outcome.map(std::sync::Arc::new);
+        batches.push(entry.action);
     }
     Ok(batches)
+}
+
+// An older caller may still resolve a serialized action list. Those bytes
+// never contain local results. A typed resolution, by contrast, must also
+// match the result evidence read from the same durable queue at freeze.
+fn matches_queue(durable: &mut [Action], input: &[Action]) -> bool {
+    if input.iter().all(|a| a.saved.is_none()) {
+        for action in durable.iter_mut() { action.saved = None; }
+    }
+    durable == input
 }
 
 // Private execution evidence is frozen in the same transaction as the
 // immutable bytes. A receipt after restart promotes these exact results.
 #[derive(Serialize, Deserialize)]
-struct FrozenExecution {
-    writers: Writers,
+pub(crate) struct FrozenExecution {
+    pub(crate) writers: Writers,
     results: Vec<FrozenResult>,
 }
 #[derive(Serialize, Deserialize)]
@@ -873,6 +812,15 @@ struct FrozenResult {
     reversal: Action,
     #[serde(default)]
     restored: Writers,
+}
+
+impl FrozenExecution {
+    pub(crate) fn needs_before(&self) -> bool {
+        self.results.iter().any(|result| {
+            result.trace["operations"].as_array()
+                .is_some_and(|ops| ops.iter().any(|op| op["reason"].is_string()))
+        })
+    }
 }
 
 fn capture_execution(
@@ -921,10 +869,27 @@ fn freeze_results(
     Ok(FrozenExecution { writers, results })
 }
 
+// None inside the pair means the audience filter returned the candidate
+// unchanged. The writers always pass through their own filter.
+type SharedProjection = (Option<Budget>, Writers);
+
+fn publication_wire<'a>(
+    candidate: &'a Budget,
+    writers: &'a Writers,
+    shared: Option<&'a SharedProjection>,
+) -> (&'a Budget, &'a Writers) {
+    match shared {
+        Some((filtered, visible)) => (filtered.as_ref().unwrap_or(candidate), visible),
+        None => (candidate, writers),
+    }
+}
+
 /// Opaque short-lived evidence. A caller can seal the returned writes
 /// but cannot manufacture or modify their private execution record.
 pub struct Publication<'a> {
     candidate: Budget,
+    /// In a shared budget, what the others get of the candidate and its writers.
+    shared: Option<SharedProjection>,
     page: Option<Value>,
     evidence: Evidence<'a>,
 }
@@ -935,10 +900,17 @@ pub(crate) struct Evidence<'a> {
     frozen: FrozenExecution,
 }
 
+impl<'a> Evidence<'a> {
+    pub(crate) fn parent(&self) -> Option<&'a crate::sync_storage::Binding> {
+        self.binding
+    }
+}
+
 impl<'a> Publication<'a> {
     pub fn initial(candidate: Budget) -> Self {
         Self {
             candidate,
+            shared: None,
             page: None,
             evidence: Evidence {
                 binding: None,
@@ -950,6 +922,11 @@ impl<'a> Publication<'a> {
     pub fn budget(&self) -> &Budget { &self.candidate }
     pub fn writers(&self) -> &Writers { &self.evidence.frozen.writers }
     pub fn page(&self) -> Option<&Value> { self.page.as_ref() }
+    /// The budget and writers to upload: everything in a private budget, and in a shared one
+    /// what everyone in it may see. The page always matches these.
+    pub fn wire(&self) -> (&Budget, &Writers) {
+        publication_wire(&self.candidate, self.writers(), self.shared.as_ref())
+    }
 
     pub(crate) fn into_parts(self) -> (Budget, Evidence<'a>) {
         (self.candidate, self.evidence)
@@ -962,19 +939,21 @@ pub(crate) fn verify_frozen(
     intent: &crate::sync_storage::UploadIntent,
     partial: bool,
     publication: Option<Evidence<'_>>,
-) -> Result<()> {
+) -> Result<Option<FrozenExecution>> {
+    #[cfg(feature = "test-support")]
+    let _profile = crate::test_support::sync_metrics::span("execution_verify");
     let Some(ids) = intent.manifest.get("editIds") else {
         return if partial
             || matches!(
                 intent.manifest["payload"]["context"]["writer"].as_str(),
-                Some("actions-1" | "actions-base-1" | "effects-1" | "effects-base-1")
+                Some("effects-1" | "effects-base-1")
             ) {
             Err("An action upload must identify every edit.".into())
         } else {
-            Ok(())
+            Ok(None)
         };
     };
-    let queue = through(c, intent.local_revision)?;
+    let mut queue = through(c, intent.local_revision)?;
     if queue.is_empty()
         || queue.len() > 512
         || ids != &serde_json::json!(queue.iter().map(|a| &a.action_id).collect::<Vec<_>>())
@@ -982,20 +961,11 @@ pub(crate) fn verify_frozen(
         return Err("The upload does not identify the frozen edits.".into());
     }
     let frozen = match publication {
-        Some(result) if result.binding == Some(binding) && result.queue == queue => result.frozen,
+        Some(result) if result.binding == Some(binding) && matches_queue(&mut queue, &result.queue) => result.frozen,
         Some(_) => return Err("CONFLICT: The publication inputs changed before freeze.".into()),
         None => capture_execution(binding.clone(), &queue, &intent.candidate)?,
     };
-    c.execute(
-        "INSERT OR REPLACE INTO sync_execution(operation_id,digest,body) VALUES(?1,?2,?3)",
-        params![
-            intent.operation_id,
-            intent.digest,
-            serde_json::to_vec(&frozen).map_err(error)?
-        ],
-    )
-    .map_err(error)?;
-    Ok(())
+    Ok(Some(frozen))
 }
 
 pub(crate) fn acknowledged(
@@ -1003,7 +973,8 @@ pub(crate) fn acknowledged(
     intent: &crate::sync_storage::UploadIntent,
     receipt: &Value,
     version: &str,
-    mut writers: Writers,
+    prior: Option<&crate::sync_storage::Binding>,
+    restored: Option<FrozenExecution>,
 ) -> Result<Writers> {
     let Some(ids) = intent.manifest.get("editIds") else {
         return Ok(Writers::new());
@@ -1018,27 +989,32 @@ pub(crate) fn acknowledged(
             return Err("Edit receipt does not match the frozen journal.".into());
         }
     }
-    if let Some(binding) = crate::sync_storage::read_binding(c)? {
-        use rusqlite::OptionalExtension;
-        let saved: Option<Vec<u8>> = c
-            .query_row(
-                "SELECT body FROM sync_execution WHERE operation_id=?1 AND digest=?2",
-                params![intent.operation_id, intent.digest],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(error)?;
-        let frozen: FrozenExecution = match saved {
-            Some(data) => serde_json::from_slice(&data).map_err(error)?,
-            None if matches!(
-                intent.manifest["payload"]["context"]["writer"].as_str(),
-                Some("effects-1" | "effects-base-1")
-            ) =>
-            {
-                return Err("Missing frozen execution evidence".into())
+    let mut writers = Writers::new();
+    if let Some(binding) = prior {
+        let frozen = if let Some(restored) = restored {
+            restored
+        } else {
+            use rusqlite::OptionalExtension;
+            let saved: Option<Vec<u8>> = c
+                .query_row(
+                    "SELECT body FROM sync_execution WHERE operation_id=?1 AND digest=?2",
+                    params![intent.operation_id, intent.digest],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(error)?;
+            match saved {
+                Some(data) => serde_json::from_slice(&data).map_err(error)?,
+                None if matches!(
+                    intent.manifest["payload"]["context"]["writer"].as_str(),
+                    Some("effects-1" | "effects-base-1")
+                ) =>
+                {
+                    return Err("Missing frozen execution evidence".into())
+                }
+                // Old pending bytes were created before local executions were pinned.
+                None => capture_execution(binding.clone(), &queue, &intent.candidate)?,
             }
-            // Old pending bytes were created before local executions were pinned.
-            None => capture_execution(binding.clone(), &queue, &intent.candidate)?,
         };
         if frozen.results.len() != queue.len() {
             return Err("Missing frozen edit".into());
@@ -1092,10 +1068,12 @@ pub(crate) fn acknowledged(
                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
                 params![action.action_id,revision,version,ordinal as i64,outcome,details.count as i64,recovery,serde_json::to_vec(&details.trace).map_err(error)?]).map_err(error)?;
         }
-        c.execute("DELETE FROM sync_edit_log WHERE recovery IS NULL AND rowid NOT IN (SELECT rowid FROM sync_edit_log ORDER BY rowid DESC LIMIT 256)",[]).map_err(error)?;
+        // Bound diagnostics, including copies of rejected actions. Notices, undo
+        // history and the unacknowledged journal have their own lifetimes.
+        c.execute("DELETE FROM sync_edit_log WHERE rowid <= (SELECT rowid FROM sync_edit_log ORDER BY rowid DESC LIMIT 1 OFFSET 256)", []).map_err(error)?;
         // Only this device ran these saves from its own journal, and a receipt settles once: the
         // person who made the change is told, one time.
-        crate::sync_storage::write_notices(c, &binding, &lost)?;
+        crate::sync_storage::write_notices(c, binding, &lost)?;
     }
     Ok(writers)
 }
@@ -1135,6 +1113,11 @@ impl Store {
         status: &crate::store::Status,
         base: &Budget,
     ) -> Result<(i64, Value)> {
+        let (cut, queue) = self.pending_prefix(status, base)?;
+        Ok((cut, serde_json::to_value(queue).map_err(error)?))
+    }
+
+    fn pending_prefix(&mut self, status: &crate::store::Status, base: &Budget) -> Result<(i64, Vec<Action>)> {
         if self.status()?.token != status.token {
             return Err("The budget changed before sync. Retry with its latest revision.".into());
         }
@@ -1143,10 +1126,7 @@ impl Store {
             self.import_pending(&status.token, Some(base), &saved)?;
         }
         let cut = self.publication_cut(status.revision)?;
-        Ok((
-            cut,
-            serde_json::to_value(through(&self.connection, cut)?).map_err(error)?,
-        ))
+        Ok((cut, through(&self.connection, cut)?))
     }
 
     pub fn apply_tracked(
@@ -1278,6 +1258,25 @@ impl Store {
         Ok(known)
     }
 
+    /// Before rebasing on a different parent, verify the entire local
+    /// projection against its original parent. No accepted ids may be removed
+    /// until this succeeds. A legacy file without a queue uses import_pending.
+    pub fn pending_matches_saved(
+        &self,
+        binding: &crate::sync_storage::Binding,
+        saved: &Budget,
+        token: &str,
+    ) -> Result<bool> {
+        if !self.has_pending_edits()? { return Ok(true); }
+        let queue = read(&self.connection)?;
+        let mut writers = binding.writers.confirmed.clone();
+        let replay = actions::run(&binding.base, &queue, &mut writers, None, true, None)?;
+        if self.status()?.token != token || !self.matches_sync_binding(binding)? {
+            return Err("The local sync ancestry changed during download; retry sync.".into());
+        }
+        Ok(replay.budget == *saved)
+    }
+
     pub fn project_pending(
         &mut self,
         token: &str,
@@ -1317,7 +1316,7 @@ impl Store {
                 w
             }
         };
-        let mut out = actions::tracked(accepted.clone(), queue, &mut writers)?;
+        let mut out = actions::run(accepted, &queue, &mut writers, None, false, None)?;
         if let Some(b) = base {
             recovery(&mut out, b, accepted);
         }
@@ -1398,7 +1397,9 @@ pub(crate) fn import_actions(
             restored = true;
         }
     }
-    let mut out = actions::execute(head, vec![Action::record(b, saved)?])?;
+    // A snapshot with no local changes has no intent to displace.
+    let change = Action::record(b, saved)?;
+    let mut out = actions::execute(head, if change.empty() { vec![] } else { vec![change] })?;
     for (t, source) in out.budget.transactions.iter_mut().filter_map(|t| {
         accepted
             .transactions
@@ -1530,4 +1531,25 @@ pub(crate) fn prepare_links(before: &Budget, after: &mut Budget) {
             loan["previousFunded"] = prior["payoffPlan"]["fundFromCategory"].clone();
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn simultaneous_term_deposit_renewals_never_double_credit_profit(){
+    use crate::commands::{Step, execute_save};
+    use serde_json::json;
+    let sample:Budget=serde_json::from_value(json!({"name":"CD","currency":"USD","schemaVersion":5,"accounts":[
+        {"id":"bank","name":"Checking","kind":"cash","openingBalance":100000,"archived":false},
+        {"id":"cd","name":"CD","kind":"tracking","accountType":"termDeposit","openingBalance":0,"archived":false}],
+        "categories":[],"assignments":[],"transactions":[]})).unwrap();
+    let step=|params|Step::Command{method:"termDeposit".into(),params};
+    let opened=execute_save(&sample,vec![step(json!({"mode":"open","accountId":"cd","date":"2026-01-01","reference":"012","maturity":"2026-02-01","principal":"800","destination":"bank"}))],true).unwrap();
+    let before=actions::execute(sample,vec![opened.action.unwrap()]).unwrap().budget;
+    let renew=||execute_save(&before,vec![step(json!({"mode":"renewAll","accountId":"cd","id":before.extra["termDeposits"][0]["id"],"date":"2026-02-01",
+        "reference":"013","maturity":"2026-03-01","profit":"9","destination":"bank"}))],true).unwrap().action.unwrap();
+    let merged=actions::execute(before.clone(),vec![renew(),renew()]).unwrap();
+    let data=crate::deposits::report(&merged.budget,&json!({"today":"2026-02-10"})).unwrap();
+    assert_eq!(data["totals"]["balance"],80900);
+    assert_eq!(data["totals"]["gain"],900);
+    assert_eq!(data["certificates"].as_array().unwrap().len(),2);
 }

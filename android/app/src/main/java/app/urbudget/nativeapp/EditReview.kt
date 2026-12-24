@@ -75,6 +75,7 @@ object EditReview {
      */
     fun impactLines(impact: JSONObject, budget: JSONObject): List<String> {
         val lines = mutableListOf<String>()
+        impact.optString("depositImpact").takeIf { it.isNotBlank() }?.let { lines += it }
         val schedules = impact.optJSONArray("schedules")?.let { ids -> (0 until ids.length()).map { ids.optString(it) } }.orEmpty()
         if (schedules.isNotEmpty()) {
             val names = schedules.mapNotNull { id -> budget.records("schedules").firstOrNull { it.optString("id") == id }?.optJSONObject("transaction")?.optString("payee") }
@@ -91,7 +92,7 @@ object EditReview {
         if (!before && after) lines += Words[R.string.review_impact_loan_on]
         impact.optJSONArray("paymentCategory")?.takeIf { it.length() == 2 }?.let { lines += Words[R.string.review_impact_payment_renamed, it.optString(1)] }
         if (impact.optBoolean("paymentCategoryAdded")) lines += Words[R.string.review_impact_payment_added]
-        val known = setOf("paymentCategory", "paymentCategoryAdded", "loanCapableBefore", "loanCapableAfter", "loanTerms", "schedules", "loans")
+        val known = setOf("paymentCategory", "paymentCategoryAdded", "loanCapableBefore", "loanCapableAfter", "loanTerms", "schedules", "loans", "depositImpact")
         for (key in impact.keys().asSequence().filter { it !in known }.sorted()) genericLine(key, impact.opt(key))?.let { lines += it }
         return lines
     }

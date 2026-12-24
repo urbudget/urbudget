@@ -176,7 +176,12 @@ enum WidgetSync {
             file.format = format(snapshot)
             write(file)
         } catch {
-            // The widgets keep what they have, and redraw the day's shares themselves.
+            // A closed budget must not stay in the widget file. A transient
+            // background failure alone says nothing about the open budget.
+            if let library = try? NativeCore.service("library_snapshot"), library.has("activeId"),
+               library["activeId"].isNull, WidgetGroup.read()?.writtenAt == file.writtenAt {
+                write(WidgetFile())
+            }
         }
     }
 }

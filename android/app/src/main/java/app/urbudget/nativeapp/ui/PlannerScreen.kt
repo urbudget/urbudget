@@ -2,6 +2,9 @@ package app.urbudget.nativeapp.ui
 
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -38,6 +41,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.urbudget.nativeapp.BudgetPlan
 import app.urbudget.nativeapp.BudgetViewModel
+import app.urbudget.nativeapp.EngineCodes
+import app.urbudget.nativeapp.Money
 import app.urbudget.nativeapp.PlanEdit
 import app.urbudget.nativeapp.PlanEditing
 import app.urbudget.nativeapp.PlanEntry
@@ -53,6 +58,7 @@ import app.urbudget.nativeapp.Words
 import app.urbudget.nativeapp.editable
 import app.urbudget.nativeapp.parsePlan
 import app.urbudget.nativeapp.shiftMonth
+import app.urbudget.nativeapp.words
 import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
@@ -60,23 +66,55 @@ import java.time.LocalDate
 import kotlin.math.abs
 
 /*
- * The Budget calendar and a category's plan (Requests 72 and 73): a budget's months over a period,
- * category by category. Months up to this one are what happened; later ones are rolled forward by the
- * engine (plan.rs) from the targets, with scheduled transactions, bills and everyday spending as the
- * Forecast expects them. The plan is the targets: what's changed here isn't saved until Apply saves it
- * all as target changes, in one step with one Undo. PlannerModel.kt has its rules, and the desktop's
- * planner (desktop/src/Planner.tsx) the same ones.
+ * The months ahead and a category's plan (Requests 72 and 73). Months up to this one are what happened;
+ * later ones are rolled forward by the engine (plan.rs) from the targets, with scheduled transactions,
+ * bills and everyday spending as the Forecast expects them. The plan is the targets.
  *
- * On a phone the calendar or the plan is the page, and what's edited is a panel at its foot with the
- * calendar still in view, and in use, over it. With room (a tablet, an open Fold, a phone on its side)
- * the panel stands beside the calendar; a hinge is never crossed, and on a table the panel is the flat
- * half. What's open, what's typed and the changes not applied yet are held by PlannerState, above all
- * of that, so folding, turning and coming back to the app leave them as they were.
+ * A phone has them on one screen made for it (PlanAhead.kt), where a change is saved by its own button,
+ * with Undo; an open Fold has the year on one side and the month on the other. A wide window has the
+ * desktop's grid (PlannerCalendar.kt), any period category by category, with what's opened beside it:
+ * what's changed there isn't saved until Apply saves it all as target changes, in one step with one
+ * Undo. PlannerModel.kt has the rules, and the desktop's planner (desktop/src/Planner.tsx) the same ones.
+ *
+ * What's open, what's typed and the changes not applied yet are held by PlannerState, above all of that,
+ * so folding, turning and coming back to the app leave them as they were.
  */
+
+/** How the planner is laid out in the room it has. */
+internal sealed interface PlanLayout {
+    /** A phone's: one page under the bars. */
+    data object Page : PlanLayout
+    /** A phone's, on both sides of a fold, or of a window with no room for the grid. */
+    data class Sides(val split: Split) : PlanLayout
+    /** A wide window's: the grid, and what's opened from it beside it. */
+    data object Grid : PlanLayout
+
+    companion object {
+        /** [hinge], a fold that splits the window top to bottom; [crease], where one lying flat runs; on a [table], the page is on the half that lies on it and the bars on the half that stands. */
+        fun of(width: Dp, height: Dp, hinge: Split?, crease: Dp?, table: Boolean): PlanLayout = when {
+            table -> Page
+            hinge != null -> Sides(hinge)
+            width < TwoSides -> Page
+            crease != null && crease >= LeastSide && width - crease >= LeastSide -> Sides(Split(crease - SplitGap / 2))
+            width < WideGrid || height < TallGrid -> Sides(Split((width - SplitGap) / 2))
+            else -> Grid
+        }
+    }
+}
+
+/** From this much room the year and a month stand side by side. */
+private val TwoSides = 640.dp
+/** A side of a fold is no narrower than this. */
+private val LeastSide = 300.dp
+/** The grid's least room: the names, several months, and what's opened beside them. */
+private val WideGrid = 940.dp
+private val TallGrid = 600.dp
 
 /** What's being changed: a month of a category or several, one of its plan's tools, or a month's expected income. */
 @Stable
-internal class PlanEditor(val kind: PlanEditing, val categoryId: String, from: String, through: String = from, span: PlanSpan = PlanSpan.Only, cents: Long? = null) {
+internal class PlanEditor(val kind: PlanEditing, categoryId: String, from: String, through: String = from, span: PlanSpan = PlanSpan.Only, cents: Long? = null) {
+    /** Empty for income, and while it's still to be chosen: saving up for something that began with no category. */
+    var categoryId by mutableStateOf(categoryId)
     /** The month it's for, or the first of several; a tool's month (Needed by, for saving up). */
     var from by mutableStateOf(from)
     var through by mutableStateOf(through)
@@ -87,6 +125,8 @@ internal class PlanEditor(val kind: PlanEditing, val categoryId: String, from: S
     /** Whether the keypad is up. */
     var typing by mutableStateOf(false)
     var problem by mutableStateOf<String?>(null)
+    /** Whether what's typed is being saved on its own, as income is. */
+    var busy by mutableStateOf(false)
     val touched: Boolean get() = chosen || !pad.fresh && pad.text.isNotEmpty()
     /** What's typed, as an amount: null while nothing is, or it's a sum that doesn't work out. */
     val amount: Long? get() = if (pad.text.isBlank()) null else pad.cents?.let(::abs)
@@ -108,9 +148,9 @@ internal class PlanEditor(val kind: PlanEditing, val categoryId: String, from: S
 /** What the planner shows and holds, for as long as it's open: kept through a rotation, a fold, and the app being closed behind another. */
 @Stable
 internal class PlannerState(focus: String? = null) {
-    /** The category whose plan is open; the calendar with none. */
+    /** The category whose plan is open; the months ahead with none. */
     var focus by mutableStateOf(focus)
-    /** Whether that plan was opened from the calendar, which Back then goes to. */
+    /** Whether that plan was opened from the months ahead, which Back then goes to. */
     var fromCalendar by mutableStateOf(focus == null)
     var preset by mutableStateOf(PlanPeriods.presets.first())
     /** The months chosen, first and last, while the period is "Months you chose". */
@@ -125,10 +165,41 @@ internal class PlannerState(focus: String? = null) {
     var editor by mutableStateOf<PlanEditor?>(null)
     /** A way to cover a shortfall, shown in the plan before it's kept. */
     var covering by mutableStateOf<PlanEdit?>(null)
-    /** The month shown day by day. */
+    /** The month shown day by day, beside the grid. */
     var days by mutableStateOf<String?>(null)
     /** Leaving with changes not applied: asked what to do with them. */
     var asking by mutableStateOf(false)
+
+    /** The month a phone is on; all of them with none. */
+    var at by mutableStateOf<String?>(null)
+    /** A phone's months show their days rather than their categories. */
+    var byDay by mutableStateOf(false)
+    /** A phone's months show the categories with no target too. */
+    var untargeted by mutableStateOf(false)
+    /** The changes are a phone's one change, saved as soon as the plan with it is worked out. */
+    var hasty by mutableStateOf(false)
+    /** A finger is sliding along a phone's bars: the months it passes just show. */
+    var sliding = false
+    /** Whether it was last laid out for a phone. */
+    private var pocket: Boolean? = null
+
+    /** The window became a phone's, or a wide one: a month open day by day stays open. */
+    fun lay(now: Boolean, current: String) {
+        val was = pocket
+        pocket = now
+        if (was == null || was == now) return
+        if (now) days?.let { at = it.takeIf { month -> month > current }; byDay = true; days = null }
+        else if (byDay && focus == null) days = at
+    }
+
+    /**
+     * Changes what isn't applied yet. A phone's first change is saved as soon as it's worked out; one
+     * made on top of a wide window's (the window became narrow) joins them, to be applied together.
+     */
+    fun redraft(now: List<PlanStep>, pocket: Boolean) {
+        hasty = now.isNotEmpty() && (hasty || pocket && steps.isEmpty())
+        steps = now
+    }
 
     fun period(current: String): Pair<String, String> = custom?.takeIf { preset == PlanPeriods.CUSTOM } ?: PlanPeriods.of(preset, current)
     fun choose(period: Pair<String, String>) { custom = period; preset = PlanPeriods.CUSTOM }
@@ -138,7 +209,8 @@ internal class PlannerState(focus: String? = null) {
             if (state == null) "" else JSONObject().put("focus", state.focus).put("fromCalendar", state.fromCalendar).put("preset", state.preset)
                 .put("from", state.custom?.first).put("to", state.custom?.second).put("show", state.show.name).put("filter", state.filter).put("spending", state.spending)
                 .put("folded", JSONArray(state.folded.toList())).put("steps", PlanSteps.write(state.steps)).put("editor", state.editor?.json())
-                .put("covering", state.covering?.json()).put("days", state.days).put("asking", state.asking).toString()
+                .put("covering", state.covering?.json()).put("days", state.days).put("asking", state.asking)
+                .put("at", state.at).put("byDay", state.byDay).put("untargeted", state.untargeted).put("hasty", state.hasty).put("pocket", state.pocket).toString()
         }, restore = { text ->
             if (text.isEmpty()) null else runCatching {
                 val json = JSONObject(text)
@@ -151,6 +223,8 @@ internal class PlannerState(focus: String? = null) {
                     steps = PlanSteps.read(json.getString("steps"))
                     editor = json.optJSONObject("editor")?.let(PlanEditor::parse); covering = json.optJSONObject("covering")?.let(PlanEdit::parse)
                     days = word("days"); asking = json.getBoolean("asking")
+                    at = word("at"); byDay = json.getBoolean("byDay"); untargeted = json.getBoolean("untargeted"); hasty = json.getBoolean("hasty")
+                    pocket = if (json.has("pocket")) json.getBoolean("pocket") else null
                 }
             }.getOrNull()
         })
@@ -179,6 +253,8 @@ private class Landing(val before: JSONObject, val plan: BudgetPlan)
 @Stable
 internal class PlannerView(
     val vm: BudgetViewModel, val budget: JSONObject, val summary: JSONObject?, val currency: String, val state: PlannerState, val today: String,
+    /** It's laid out for a phone: each change is saved at once, by its own button. */
+    val pocket: Boolean,
     val period: Pair<String, String>, val saved: BudgetPlan, val base: BudgetPlan, val plan: BudgetPlan,
     /** What's being tried, and whether the plan shown has it yet; [problem], why it can't. */
     val trial: PlanEdit?, val working: Boolean, val problem: String?,
@@ -188,6 +264,8 @@ internal class PlannerView(
     val saveIncome: (PlanEdit.Income, failed: (String) -> Unit) -> Unit,
     /** Opens the Budget page's own target editor, for this month's target or a category's first. */
     val editTarget: (String) -> Unit,
+    /** Leaves the planner, asking first where changes aren't applied yet. */
+    val leave: () -> Unit,
 ) {
     val current: String get() = plan.currentMonth
     /** Whether the plan shown has changes in it that aren't applied. */
@@ -195,17 +273,23 @@ internal class PlannerView(
     fun money(cents: Long): String = money(cents, currency)
     fun name(id: String): String = categories[id]?.text("name").orEmpty()
 
-    /** Keeps what's being tried among the changes, and closes its editor. False while what's typed isn't an amount. */
+    /** Whether what isn't saved yet is marked so: a phone's own change is on its way already. */
+    val marks: Boolean get() = !pocket || state.steps.isNotEmpty() && !state.hasty
+
+    /** Keeps what's being tried among the changes, and closes its editor; on a phone, that saves it. Income isn't one of them. False while what's typed isn't an amount. */
     fun keep(): Boolean {
         val editor = state.editor
         if (editor != null && editor.pad.text.isNotBlank() && editor.pad.cents == null) { editor.problem = Words[R.string.assistant_amount_required]; return false }
-        trial?.let { state.steps += listOf(listOf(it)) }
+        val tried = trial?.takeIf { it !is PlanEdit.Income }
         cancel()
+        if (tried != null) redraft(state.steps + listOf(listOf(tried)))
         return true
     }
 
-    /** Going on to something else keeps what's typed; a way to cover a shortfall was only being looked at. */
-    private fun settle(): Boolean = if (state.covering != null) { state.covering = null; true } else keep()
+    private fun redraft(steps: List<PlanStep>) = state.redraft(steps, pocket)
+
+    /** Going on to something else keeps what's typed beside the grid; on a phone only its own button does. A way to cover a shortfall was only being looked at. */
+    private fun settle(): Boolean = if (pocket || state.covering != null) { cancel(); true } else keep()
 
     /** Takes back what's being tried. */
     fun cancel() { state.editor = null; state.covering = null }
@@ -218,11 +302,13 @@ internal class PlannerView(
     fun edit(categoryId: String, from: String, through: String = from) {
         val open = state.editor
         val same = open != null && open.kind == PlanEditing.Month && open.categoryId == categoryId && from >= open.from && through <= open.end
-        val basis = if (open != null && trial != null) plan else base
+        val basis = if (!pocket && open != null && trial != null) plan else base
         if (!settle() || same) return
         val several = from != through
         val on = !several && (basis.startsIn(categoryId, from) || !basis.addsUp(categoryId, from))
         state.days = null
+        // The bars over it show the month being changed.
+        if (pocket && state.focus == null) state.at = from
         state.editor = PlanEditor(PlanEditing.Month, categoryId, from, if (several) through else shiftMonth(from, 1),
             if (several) PlanSpan.Several else if (on) PlanSpan.On else PlanSpan.Only, basis.target(categoryId, from))
     }
@@ -234,15 +320,14 @@ internal class PlannerView(
         // A change for that month only (one the month after puts back) opens as one.
         val only = month > current && (entry == null || entry.from == month && entry.froms.size > 1)
         state.days = null
-        state.editor = PlanEditor(PlanEditing.Income, "", month, month, if (only) PlanSpan.Only else PlanSpan.On, income(month))
+        state.editor = PlanEditor(PlanEditing.Income, "", month, month, if (only) PlanSpan.Only else PlanSpan.On, saved.income(month))
+        if (saved.income(month) == null) state.editor?.typing = true
     }
 
-    /** The income expected in a month from this one on. */
-    fun income(month: String): Long? = saved.month(month)?.expectedIncome ?: saved.expectedIncome
-
-    /** Opens one of the plan's tools: a new target starts from the one it replaces, the others from nothing. */
+    /** Opens one of the plan's tools: a new target starts from the one it replaces, the others from nothing. Saving up for something can start with no category. */
     fun open(tool: PlanEditing, categoryId: String) {
-        if (!settle()) return
+        val same = state.editor?.let { it.kind == tool && it.categoryId == categoryId } == true
+        if (!settle() || pocket && same) return
         val month = shiftMonth(current, if (tool == PlanEditing.Save) 6 else 1)
         state.editor = PlanEditor(tool, categoryId, month, cents = if (tool == PlanEditing.Change) base.target(categoryId, month) else null)
         if (tool != PlanEditing.Change) state.editor?.typing = true
@@ -261,15 +346,25 @@ internal class PlannerView(
     fun showDays(month: String) { if (settle()) state.days = month }
 
     /** Takes away a change ahead, with the one that puts the target back (PlanSteps.without). */
-    fun remove(categoryId: String, entry: PlanEntry) { cancel(); state.steps = PlanSteps.without(state.steps, categoryId, entry, saved) }
+    fun remove(categoryId: String, entry: PlanEntry) { cancel(); redraft(PlanSteps.without(state.steps, categoryId, entry, saved)) }
+
+    /** Snoozes a category's months, or ends their snoozes, keeping what the editor has typed. It closes: the moon in the square, and the changes to apply, are behind it. */
+    fun snooze(categoryId: String, from: String, through: String, on: Boolean) {
+        if (settle()) redraft(PlanSteps.withSnooze(state.steps, categoryId, from, through, on, saved))
+    }
+
+    /** How the Forecast is to count a category's target. */
+    fun treat(categoryId: String, treatment: String, saved: String) { cancel(); redraft(PlanSteps.withTreatment(state.steps, categoryId, treatment, saved)) }
 
     /** Keeps a change made with a button of the page's own. */
-    fun add(edit: PlanEdit) { cancel(); state.steps += listOf(listOf(edit)) }
+    fun add(edit: PlanEdit) { cancel(); redraft(state.steps + listOf(listOf(edit))) }
 }
 
 /** What [editor] asks of the plan as it's typed, or null while it changes nothing. */
-private fun trialOf(editor: PlanEditor, base: BudgetPlan, category: JSONObject?): PlanEdit? = when {
-    category == null || !editor.touched || editor.kind == PlanEditing.Income -> null
+private fun trialOf(editor: PlanEditor, saved: BudgetPlan, base: BudgetPlan, category: JSONObject?): PlanEdit? = when {
+    !editor.touched -> null
+    editor.kind == PlanEditing.Income -> PlanTrial.income(saved, editor.from, editor.amount, only = editor.from > base.currentMonth && editor.span == PlanSpan.Only)
+    category == null -> null
     editor.kind != PlanEditing.Month -> PlanTrial.tool(base, editor.kind, editor.categoryId, editor.from, editor.amount)
     !base.editable(category, editor.from, editor.end) -> null
     else -> PlanTrial.month(base, editor.categoryId, editor.from, editor.through, editor.span, editor.amount)
@@ -286,7 +381,17 @@ private fun commands(plan: BudgetPlan): List<Pair<String, JSONObject>> = plan.st
 internal fun PlannerScreen(budget: JSONObject, summary: JSONObject?, vm: BudgetViewModel, state: PlannerState, close: () -> Unit) {
     val today = LocalDate.now().toString()
     val current = today.take(7)
-    val period = state.period(current)
+    // Where it stands decides what it is, and which months it asks for: a phone's are the next twelve.
+    val direction = LocalLayoutDirection.current
+    val insets = RailInsets.asPaddingValues()
+    val start = insets.calculateStartPadding(direction)
+    // On a table: the top of the half that lies on it, in this page's own coordinates, as the rest is.
+    val table = tableTop()?.let { it - insets.calculateTopPadding() }
+    val layout = PlanLayout.of(windowWidth() - start - insets.calculateEndPadding(direction), windowHeight() - insets.calculateTopPadding() - insets.calculateBottomPadding(),
+        verticalHinge()?.let { Split(it.start - start, it.width, hinge = true) }, flatCrease()?.let { it.start + it.width / 2 - start }, table != null)
+    val pocket = layout !is PlanLayout.Grid
+    LaunchedEffect(pocket) { state.lay(pocket, current) }
+    val period = if (pocket) PlanPeriods.of("next12", current) else state.period(current)
     val spending = state.spending
     val toast = LocalToast.current
     val shown = rememberShown()
@@ -309,7 +414,7 @@ internal fun PlannerScreen(budget: JSONObject, summary: JSONObject?, vm: BudgetV
     val keptPlan = cache[kept] ?: keptPage.value.takeIf { keptPage.current }
     val base = if (kept == NoEdits) saved else keptPlan ?: keptPage.value ?: saved
     val editor = state.editor
-    val trial = if (base == null) null else state.covering ?: editor?.let { trialOf(it, base, categories[it.categoryId]) }
+    val trial = if (saved == null || base == null) null else state.covering ?: editor?.let { trialOf(it, saved, base, categories[it.categoryId]) }
     val tried = remember(state.steps, trial) { if (trial == null) "" else PlanSteps.json(state.steps.flatten() + trial).toString() }
     val triedPage = rememberPage(vm, "planner:tried", "plan", budget, today, period.first, period.second, spending, tried) {
         if (tried.isEmpty()) null else {
@@ -325,22 +430,41 @@ internal fun PlannerScreen(budget: JSONObject, summary: JSONObject?, vm: BudgetV
 
     var busy by remember { mutableStateOf(false) }
     var refused by remember(kept) { mutableStateOf<String?>(null) }
+    var leaving by remember { mutableStateOf(false) }
+    val currency = budget.text("currency")
+    val name = { id: String -> categories[id]?.text("name").orEmpty() }
+    // A phone's change that can't be saved is let go, with why.
+    val refuse = { why: String -> leaving = false; state.redraft(emptyList(), pocket); toast(Words[R.string.this_can_t_be_applied_reason, EngineCodes.readable(why)], false) }
     val apply: (then: () -> Unit) -> Unit = { then ->
         val steps = keptPlan
         if (!busy && steps != null) {
             busy = true
             refused = null
-            val names = PlanSteps.categories(state.steps).map { categories[it]?.text("name").orEmpty() }
-            vm.awaitChange({ done -> vm.runCommands(commands(steps), onSuccess = done); if (steps.steps.isEmpty()) done() },
-                failed = { busy = false; refused = it }, shown = shown) {
+            val sent = state.steps
+            val quick = state.hasty
+            val names = PlanSteps.categories(sent).map(name)
+            // A phone's one change is said itself.
+            val said = sent.flatten().firstOrNull()?.takeIf { quick }?.words(currency, name, ::forecastTreatmentName)?.let(Money::unbroken)
+                ?: if (names.size == 1) Words[R.string.applied_the_plan_s_changes_to_name, names[0]] else Words.count(R.plurals.applied_the_plan_s_changes_to_count_categories, names.size.toLong())
+            val done = {
                 busy = false
+                // One made while these were being saved is still to be.
+                state.redraft(if (state.steps.size > sent.size && state.steps.take(sent.size) == sent) state.steps.drop(sent.size) else emptyList(), pocket)
+            }
+            if (steps.steps.isEmpty()) { done(); then() }
+            else vm.awaitChange({ saved -> vm.runCommands(commands(steps), onSuccess = saved) }, failed = { busy = false; if (quick) refuse(it) else refused = it }, shown = shown) {
                 landing = Landing(budget, steps)
-                state.steps = emptyList()
-                toast(if (names.size == 1) Words[R.string.applied_the_plan_s_changes_to_name, names[0]] else Words.count(R.plurals.applied_the_plan_s_changes_to_count_categories, names.size.toLong()), true)
+                done()
+                toast(said, true)
                 then()
             }
         }
     }
+    val stuck = keptPage.error.takeIf { kept != NoEdits }
+    LaunchedEffect(state.hasty, busy, landing, keptPlan, stuck) {
+        if (state.hasty && !busy && landing == null) if (stuck != null) refuse(stuck) else apply {}
+    }
+    LaunchedEffect(leaving, state.steps.isEmpty()) { if (leaving && state.steps.isEmpty()) close() }
     val saveIncome: (PlanEdit.Income, (String) -> Unit) -> Unit = { edit, failed ->
         // The engine's steps for this alone: the changes not applied yet stay as they are.
         if (!busy) {
@@ -358,79 +482,47 @@ internal fun PlannerScreen(budget: JSONObject, summary: JSONObject?, vm: BudgetV
         }
     }
     var targetOf by remember { mutableStateOf<String?>(null) }
-    val leave = { if (state.steps.isNotEmpty()) state.asking = true else close() }
+    // A phone's change on its way is saved first.
+    val leave = { if (state.steps.isEmpty()) close() else if (state.hasty) leaving = true else state.asking = true }
     val back = {
         when {
             state.editor?.typing == true -> state.editor?.typing = false
             state.editor != null || state.covering != null -> { state.editor = null; state.covering = null }
             state.days != null -> state.days = null
             state.focus != null && state.fromCalendar -> state.focus = null
+            // Beside the year, a month isn't a page of its own.
+            state.at != null && layout == PlanLayout.Page -> state.at = null
             else -> leave()
         }
     }
     val view = if (saved == null || base == null || plan == null) null
-        else PlannerView(vm, budget, summary, budget.text("currency"), state, today, period, saved, base, plan, trial, trial != null && triedPlan == null && triedPage.error == null, problem,
-            groups, categories, planned, saveIncome) { targetOf = it }
+        else PlannerView(vm, budget, summary, currency, state, today, pocket, period, saved, base, plan, trial, trial != null && triedPlan == null && triedPage.error == null, problem,
+            groups, categories, planned, saveIncome, { targetOf = it }, leave)
 
-    ScreenWindow(back, wide = true) {
+    ScreenWindow(back, wide = true, under = pocket) {
+        var bar by remember { mutableStateOf(0.dp) }
         val density = LocalDensity.current
-        val direction = LocalLayoutDirection.current
-        val insets = RailInsets.asPaddingValues()
-        // The window's hinge and table, in this page's own coordinates: it stands inside the bars.
-        val hinge = verticalHinge()?.let { Split(it.start - insets.calculateStartPadding(direction), it.width, hinge = true) }
-        val table = tableTop()?.let { it - insets.calculateTopPadding() }
-        val list = rememberLazyListState()
-        val planList = rememberLazyListState()
-        val planSide = rememberLazyListState()
-        val scroll = remember { GridScroll() }
-        BoxWithConstraints(Modifier.fillMaxSize().testTag("planner")) {
-            val room = maxWidth
-            val height = maxHeight
-            val beside = hinge ?: if (table == null && room >= BesideWidth) Split(room - (room * .4f).coerceIn(330.dp, 420.dp) - SplitGap) else null
-            val open = editor != null || state.days != null
-            // The plan page lays itself out in two columns until something is opened beside it.
-            val docked = beside != null && (open || beside.hinge && state.focus == null)
-            var barHeight by remember { mutableStateOf(0.dp) }
-            var panelHeight by remember { mutableStateOf(0.dp) }
-            Row(Modifier.fillMaxSize()) {
-                Box(if (docked) Modifier.width(beside!!.list).fillMaxHeight() else Modifier.weight(1f).fillMaxHeight()) {
-                    val panel = !docked && editor != null
-                    // What stands over the page's foot: the panel, or the bar of changes not applied yet.
-                    val foot = if (panel) panelHeight else if (state.steps.isNotEmpty()) barHeight else 0.dp
-                    val said = savedPage.error
-                    if (view == null) PlannerWaiting(back, said, savedPage.retry)
-                    else AnimatedContent(state.focus, Modifier.fillMaxSize(), transitionSpec = {
-                        val deeper = targetState != null
-                        (fadeIn(tween(200, delayMillis = 40)) + slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { (if (deeper) it else -it) / 12 * (if (direction == LayoutDirection.Ltr) 1 else -1) }) togetherWith
-                            fadeOut(tween(110)) using SizeTransform(clip = false)
-                    }, label = "planner") { focus ->
-                        val category = focus?.let(categories::get)
-                        if (category == null) BudgetCalendar(view, list, scroll, savedPage, foot, crowded = panel && height < RoomyHeight || editor != null && height < ShortRoom, docked = docked, back = back)
-                        else CategoryPlanPage(view, category, planList, planSide, savedPage, foot, beside.takeIf { !docked }, back = back)
-                    }
-                    androidx.compose.animation.AnimatedVisibility(state.steps.isNotEmpty() && !panel, Modifier.align(Alignment.BottomCenter), enter = slideInVertically(tween(PanelIn)) { it / 2 } + fadeIn(tween(PanelIn)),
-                        exit = slideOutVertically(tween(PanelOut)) { it / 2 } + fadeOut(tween(PanelOut))) {
-                        // Each time it comes up, and not while it goes.
-                        val up = remember(transition.targetState) { SystemClock.uptimeMillis() }
-                        DraftBar(state.steps.size, refused ?: problem, busy, ready = fresh && problem == null, up, Modifier.onSizeChanged { barHeight = with(density) { it.height.toDp() } },
-                            takeBack = { state.steps = state.steps.dropLast(1) }, discard = { state.steps = emptyList() }) { apply {} }
-                    }
-                    if (!docked) EditorPanel(view, editor, Modifier.align(Alignment.BottomCenter), max = if (table != null) height - table else height * PanelShare, flat = table != null) { panelHeight = it }
-                    LocalToasts.current?.let { toasts ->
-                        ToastHost(toasts, Modifier.align(Alignment.BottomCenter).padding(start = 12.dp, end = 12.dp, bottom = 10.dp + foot))
-                    }
+        // What stands at the page's foot, clear of [over]: the changes waiting for Apply, and what's said.
+        val foot = @Composable { place: Modifier, over: Dp, clear: Boolean ->
+            Box(place.navigationBarsPadding()) {
+                val waiting = state.steps.isNotEmpty() && !state.hasty
+                AnimatedVisibility(waiting && clear, Modifier.align(Alignment.BottomCenter), enter = slideInVertically(tween(PanelIn)) { it / 2 } + fadeIn(tween(PanelIn)),
+                    exit = slideOutVertically(tween(PanelOut)) { it / 2 } + fadeOut(tween(PanelOut))) {
+                    // Each time it comes up, and not while it goes.
+                    val up = remember(transition.targetState) { SystemClock.uptimeMillis() }
+                    DraftBar(state.steps.size, refused ?: problem, busy, ready = fresh && problem == null, up, Modifier.onSizeChanged { bar = with(density) { it.height.toDp() } },
+                        takeBack = { state.redraft(state.steps.dropLast(1), pocket) }, discard = { state.redraft(emptyList(), pocket) }) { apply {} }
                 }
-                if (docked) Spacer(Modifier.width(beside!!.gap))
-                // What's opened is made at this one place whether it docks beside the page or rises over it, so folding keeps it open.
-                Box(if (docked) Modifier.weight(1f).fillMaxHeight() else Modifier) {
-                    val month = state.days
-                    CompositionLocalProvider(LocalSheetPane provides docked, LocalEditorRoom provides height) {
-                        if (view != null && month != null) MonthDays(view, month) { state.days = null }
-                        else if (view != null && docked && editor != null) UrSheet({ if (editor.typing) editor.typing = false else view.cancel() }) { EditorContent(view, editor) }
-                        else if (docked) FoldSideHint()
-                    }
+                LocalToasts.current?.let { toasts ->
+                    ToastHost(toasts, Modifier.align(Alignment.BottomCenter).padding(start = 12.dp, end = 12.dp, bottom = 10.dp + if (clear && waiting) bar else over))
                 }
             }
+        }
+        val room = if (state.steps.isNotEmpty() && !state.hasty) bar else 0.dp
+        Box(Modifier.fillMaxSize().testTag("planner")) {
+            if (view == null) PlannerWaiting(back, savedPage.error, savedPage.retry)
+            else if (pocket) PlanAhead(view, layout, savedPage, table, room, back, foot)
+            else PlannerGrid(view, savedPage, room, back, foot)
         }
         targetOf?.let { id -> categories[id]?.let { TargetSheet(it, budget, summary, current, vm) { targetOf = null } } }
         if (state.asking) AlertDialog(onDismissRequest = { state.asking = false }, containerColor = ur.surface,
@@ -445,26 +537,60 @@ internal fun PlannerScreen(budget: JSONObject, summary: JSONObject?, vm: BudgetV
                 TextButton({ apply { state.asking = false; close() } }, enabled = !busy && fresh && problem == null) { Text(stringResource(R.string.common_apply), fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
-                TextButton({ state.steps = emptyList(); state.asking = false; close() }) { Text(stringResource(R.string.transaction_unsaved_discard), color = ur.negative) }
+                TextButton({ state.redraft(emptyList(), pocket); state.asking = false; close() }) { Text(stringResource(R.string.transaction_unsaved_discard), color = ur.negative) }
                 TextButton({ state.asking = false }) { Text(stringResource(R.string.keep_planning)) }
             })
     }
 }
 
-/** From this much room the editor stands beside the calendar: an open Fold, a tablet, a phone on its side. */
-private val BesideWidth = 640.dp
+/** A wide window's: the grid or a category's plan, and beside it what's opened there. */
+@Composable
+private fun PlannerGrid(view: PlannerView, page: PageState<BudgetPlan>, room: Dp, back: () -> Unit, foot: @Composable (Modifier, over: Dp, clear: Boolean) -> Unit) {
+    val state = view.state
+    val editor = state.editor
+    val list = rememberLazyListState()
+    val planList = rememberLazyListState()
+    val planSide = rememberLazyListState()
+    val scroll = remember { GridScroll() }
+    val direction = LocalLayoutDirection.current
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val beside = Split(maxWidth - (maxWidth * .4f).coerceIn(330.dp, 420.dp) - SplitGap)
+        val height = maxHeight
+        // The plan page lays itself out in two columns until something is opened beside it.
+        val docked = editor != null || state.days != null
+        Row(Modifier.fillMaxSize()) {
+            Box(if (docked) Modifier.width(beside.list).fillMaxHeight() else Modifier.weight(1f).fillMaxHeight()) {
+                AnimatedContent(state.focus, Modifier.fillMaxSize(), transitionSpec = { deeper(targetState != null, direction) }, label = "planner") { focus ->
+                    val category = focus?.let(view.categories::get)
+                    if (category == null) BudgetCalendar(view, list, scroll, page, room, back)
+                    else CategoryPlanPage(view, category, planList, planSide, page, room, beside.takeIf { !docked }, back)
+                }
+                foot(Modifier.matchParentSize(), 0.dp, true)
+            }
+            if (docked) {
+                Spacer(Modifier.width(beside.gap))
+                Box(Modifier.weight(1f).fillMaxHeight()) {
+                    CompositionLocalProvider(LocalSheetPane provides true, LocalEditorRoom provides height) {
+                        val month = state.days
+                        if (month != null) MonthDays(view, month) { state.days = null }
+                        else if (editor != null) UrSheet({ if (editor.typing) editor.typing = false else view.cancel() }) { EditorContent(view, editor) }
+                    }
+                }
+            }
+        }
+    }
+}
 
-/** How much of a phone's page the editor's panel may take, the calendar keeping the rest. */
-private const val PanelShare = .64f
-
-/** Taller than this, the calendar keeps its choices in view over an open editor. */
-private val RoomyHeight = 1000.dp
+/** Going in to a page, or back out to the one before it: it comes in from the side it's on. */
+internal fun AnimatedContentTransitionScope<*>.deeper(deeper: Boolean, direction: LayoutDirection): ContentTransform =
+    (fadeIn(tween(200, delayMillis = 40)) + slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { (if (deeper) it else -it) / 12 * (if (direction == LayoutDirection.Ltr) 1 else -1) }) togetherWith
+        fadeOut(tween(110)) using SizeTransform(clip = false)
 
 /** The planner before its first plan has come: its bar, and a spinner once it's slow. */
 @Composable
 private fun PlannerWaiting(back: () -> Unit, error: String?, retry: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
-        PhoneTopBar(stringResource(R.string.budget_calendar), onBack = back)
+        PhoneTopBar(stringResource(R.string.plan_ahead), onBack = back)
         if (error != null) PageError(error, retry, Modifier.padding(Gutter)) else DelayedSpinner(Modifier.fillMaxWidth().height(320.dp))
     }
 }

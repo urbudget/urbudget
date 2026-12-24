@@ -46,7 +46,7 @@ import java.lang.ref.WeakReference
  * subcategory-budget-rows.md): a category's subcategories show as rows under it on the budget, on
  * phones, tablets and folds. Only the parent is funded: a row says what was spent on it this month
  * and nothing else (no pill, target, status or warning). The rows come from the engine's
- * subcategoryBreakdown for the month, the read a category's sheet makes (ActivityByChild); whether a
+ * subcategoryActivity for the month, the read a category's sheet makes (ActivityByChild); whether a
  * category's rows are open is this device's own (SubcategoryFolds).
  */
 
@@ -94,14 +94,16 @@ internal object SubcategoryRows {
     }
 
     /**
-     * The categories whose month is read ([needsRead]), in budget order: a hidden one only while hidden
-     * categories show, and none in a group that's folded ([folded], by its key: GroupModel.key).
+     * Whether the month is read at all: a category the list shows needs it ([needsRead]). A hidden one
+     * counts only while hidden categories show, and none in a group that's folded ([folded], by its
+     * key: GroupModel.key).
      */
-    fun readIds(budget: JSONObject, index: SubcategoryIndex, showHidden: Boolean, folded: Collection<String> = emptyList(), isOpen: (String) -> Boolean): List<String> =
-        budget.rows("categories").filter { c ->
+    fun wanted(budget: JSONObject, index: SubcategoryIndex, showHidden: Boolean, folded: Collection<String> = emptyList(), isOpen: (String) -> Boolean): Boolean =
+        budget.rows("categories").any { c ->
             val hidden = c.optBoolean("hidden")
-            (showHidden || !hidden) && (if (hidden) HiddenGroup else "group:${c.text("group", "Everyday")}") !in folded
-        }.map { it.text("id") }.filter { needsRead(index, it, isOpen(it)) }
+            (showHidden || !hidden) && (if (hidden) HiddenGroup else "group:${c.text("group", "Everyday")}") !in folded &&
+                c.text("id").let { needsRead(index, it, isOpen(it)) }
+        }
 
     /**
      * [id]'s chevron and rows, or null for none: it can't have subcategories (a card payment, a
@@ -190,23 +192,28 @@ internal fun tableLines(rows: List<CategoryRowModel>, fold: (CategoryRowModel) -
 }
 
 /**
- * The budget's reads of categories' spending by subcategory, kept for the budget that's open
- * (BudgetScreen keeps it in the view model's pages): one per category, month and revision. A month's
- * last answer stands in while a later revision's is read, so rows keep their place after an edit;
- * another month's never does. Read while composing, the list follows it.
+ * The budget's reads of spending by subcategory, kept for the budget that's open (BudgetScreen keeps
+ * it in the view model's pages): one per month and revision, with every category's rows
+ * (`subcategoryActivity`). A month's last answer stands in while a later revision's is read, so rows
+ * keep their place after an edit; another month's never does. Read while composing, the list follows it.
  */
 internal class SubcategoryReads {
-    private class Entry(val revision: WeakReference<Any>, val read: SubcategoryRead)
-    private val entries = mutableStateMapOf<String, Entry>()
-    private fun key(category: String, month: String) = "$category|$month"
+    /** [categories]: each category's rows, by its id; null when the read failed. */
+    private class Entry(val revision: WeakReference<Any>, val categories: Map<String, ActivitySpending>?)
+    private val months = mutableStateMapOf<String, Entry>()
 
-    /** What [category] spent in [month] by subcategory, as last read: [SubcategoryRead.Pending] if it never was. */
-    fun read(category: String, month: String): SubcategoryRead = entries[key(category, month)]?.read ?: SubcategoryRead.Pending
-    /** Whether [category]'s [month] has been read for this [revision] (the budget snapshot): it's read once. */
-    fun isCurrent(category: String, month: String, revision: Any): Boolean = entries[key(category, month)]?.revision?.get() === revision
-    fun put(category: String, month: String, revision: Any, read: SubcategoryRead) {
-        entries[key(category, month)] = Entry(WeakReference(revision), read)
+    /**
+     * What [category] spent in [month] by subcategory, as last read: [SubcategoryRead.Pending] if it
+     * never was, or got its first subcategory since.
+     */
+    fun read(category: String, month: String): SubcategoryRead {
+        val entry = months[month] ?: return SubcategoryRead.Pending
+        val categories = entry.categories ?: return SubcategoryRead.Failed
+        return categories[category]?.let(SubcategoryRead::Done) ?: SubcategoryRead.Pending
     }
+    /** Whether [month] has been read for this [revision] (the budget snapshot): it's read once. */
+    fun isCurrent(month: String, revision: Any): Boolean = months[month]?.revision?.get() === revision
+    fun put(month: String, revision: Any, categories: Map<String, ActivitySpending>?) { months[month] = Entry(WeakReference(revision), categories) }
 }
 
 /**

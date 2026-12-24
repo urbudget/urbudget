@@ -21,6 +21,8 @@ pub struct Filter {
 pub struct Month {
     pub month: String,
     pub income: i64,
+    #[serde(skip)]
+    pub(crate) deposit_income: i64,
     pub spending: i64,
     /// Money the budget accounts moved into investment accounts, less what came back out of
     /// them (`investments::invested_accounts`). It is neither spending nor income here.
@@ -42,6 +44,10 @@ pub struct Month {
     /// What each investment account owed its broker at the month's end (`investment_stats::margin`):
     /// counted in `debt`, and in `assets` on top of the account's balance, which is net of it.
     pub margin: BTreeMap<String, i64>,
+    /// The spending of each category with subcategories by the child it counts under (`None`: No
+    /// subcategory), for the figures (`figures::Subcategories`).
+    #[serde(skip)]
+    pub(crate) subcategories: BTreeMap<String, BTreeMap<Option<String>, i64>>,
     /// Its group totals, net flow, surplus rate, running totals and net worth change (figures.rs).
     #[serde(flatten)]
     pub figures: figures::MonthFigures,
@@ -137,6 +143,14 @@ pub fn details_of(b: &Budget, f: &Filter, dimension: &str, key: &str, selector: 
     if !matches!(dimension, "category" | "payee" | "day" | "income") {
         return Err(t!("Choose a category, payee or day for the report detail."));
     }
+    let mut rows = lines_of(b, f, dimension, key, selector)?;
+    if let Some(selector) = selector {
+        rows.retain(|c| selector.takes(c.subcategory_id.as_deref()));
+    }
+    Ok(rows)
+}
+/// Every line of the figure, whatever a selector (checked here) would narrow them to.
+fn lines_of(b: &Budget, f: &Filter, dimension: &str, key: &str, selector: Option<&spending::LineSelector>) -> Result<Vec<Contribution>, String> {
     let children = match selector {
         Some(selector) => spending::check_detail(b, dimension, key, selector)?,
         None => spending::Children::new(b),
@@ -153,10 +167,7 @@ pub fn details_of(b: &Budget, f: &Filter, dimension: &str, key: &str, selector: 
     spending::visit(b, f, |line| {
         let matches = match dimension { "category" => line.category_id == key, "payee" => line.payee() == key, _ => line.entry.date == key };
         if matches && line.amount != 0 {
-            let child = children.of(line).map(|d| d.id.as_str());
-            if selector.is_none_or(|s| s.takes(child)) {
-                rows.push(Contribution::of(line, child));
-            }
+            rows.push(Contribution::of(line, children.of(line).map(|d| d.id.as_str())));
         }
     })?;
     Ok(rows)
@@ -196,13 +207,16 @@ fn newest_first(b: &Budget, mut items: Vec<Contribution>) -> Vec<Contribution> {
 /// `details_of` newest first, with its total, transaction count and average, and the whole
 /// category's total when a selector narrows it.
 pub fn drill(b: &Budget, f: &Filter, dimension: &str, key: &str, selector: Option<&spending::LineSelector>) -> Result<Drill, String> {
-    let items = newest_first(b, details_of(b, f, dimension, key, selector)?);
-    let total: i64 = items.iter().map(|c| c.amount).sum();
+    let mut items = lines_of(b, f, dimension, key, selector)?;
+    let sum = |items: &[Contribution]| items.iter().map(|c| c.amount).sum::<i64>();
+    let whole = selector.map(|selector| {
+        let whole = sum(&items);
+        items.retain(|c| selector.takes(c.subcategory_id.as_deref()));
+        whole
+    });
+    let items = newest_first(b, items);
+    let total = sum(&items);
     let transaction_count = items.iter().map(|c| c.transaction_id.as_str()).collect::<HashSet<_>>().len();
-    let whole = match selector {
-        Some(_) => Some(details_of(b, f, dimension, key, None)?.iter().map(|c| c.amount).sum()),
-        None => None,
-    };
     let average = (transaction_count > 0).then(|| figures::round_div(total, transaction_count as i64));
     Ok(Drill { items, total, transaction_count, average, whole })
 }
@@ -240,6 +254,8 @@ pub fn calculate(b: &Budget, f: &Filter) -> Result<Report, String> {
 /// of the last-month comparison while it's still going (`reports` with `today`).
 pub fn calculate_on(b: &Budget, f: &Filter, today: Option<&str>) -> Result<Report, String> {
     let scope = spending::Scope::new(b, f)?;
+    let children = spending::Children::new(b);
+    let parents = children.parents();
     let (mut current, end) = span(f)?;
     let include = |id: &str| scope.includes(id);
     let accounts: HashMap<_, _> = b.accounts.iter().map(|a| (a.id.as_str(), a)).collect();
@@ -257,6 +273,7 @@ pub fn calculate_on(b: &Budget, f: &Filter, today: Option<&str>) -> Result<Repor
     let mut days = BTreeMap::new();
     let mut income = 0;
     let mut spending = 0;
+    let profits = crate::deposits::profit_ids(b);
     let mut invested = 0;
     let mut opening_accounts: BTreeMap<_, _> = b
         .accounts
@@ -300,6 +317,7 @@ pub fn calculate_on(b: &Budget, f: &Filter, today: Option<&str>) -> Result<Repor
             income: 0,
             spending: 0,
             invested: 0,
+            deposit_income: 0,
             net_income: 0,
             assets: 0,
             debt: 0,
@@ -311,6 +329,7 @@ pub fn calculate_on(b: &Budget, f: &Filter, today: Option<&str>) -> Result<Repor
             income_sources: BTreeMap::new(),
             accounts: BTreeMap::new(),
             margin: margin_at(&month),
+            subcategories: BTreeMap::new(),
             figures: figures::MonthFigures::default(),
         };
         while let Some(t) = pending.next_if(|t| t.date[..7] <= month[..]) {
@@ -342,6 +361,7 @@ pub fn calculate_on(b: &Budget, f: &Filter, today: Option<&str>) -> Result<Repor
                         continue;
                     }
                     spending::Part::Income(amount) => {
+                        if profits.contains(ledger::saved_id(t)) { row.deposit_income += amount; }
                         row.income += amount;
                         *row.income_sources.entry(payee_name.to_owned()).or_default() += amount;
                         continue;
@@ -358,6 +378,10 @@ pub fn calculate_on(b: &Budget, f: &Filter, today: Option<&str>) -> Result<Repor
                     payee_transactions.entry(payee_name.to_owned()).or_default().insert(parent.clone());
                     spending_transactions.insert(parent);
                     *days.entry(t.date.clone()).or_default() += amount;
+                    if parents.contains(category) {
+                        let child = children.index.line_child(&children.lines, t, part).map(|d| d.id.clone());
+                        *row.subcategories.entry(category.to_owned()).or_default().entry(child).or_default() += amount;
+                    }
                 }
             }
         }
@@ -418,7 +442,7 @@ pub fn calculate_on(b: &Budget, f: &Filter, today: Option<&str>) -> Result<Repor
         figures: figures::Figures::default(),
         opening_short,
     };
-    figures::fill(b, &mut report, today);
+    figures::fill(b, &mut report, today, &children.index);
     Ok(report)
 }
 #[derive(Serialize)]
@@ -584,6 +608,7 @@ pub(crate) fn project(b: &Budget, today: &str, through: &str, account_ids: &[Str
     let accounts: HashMap<_, _> = b.accounts.iter().map(|a| (a.id.as_str(), a)).collect();
     let on_budget = |id: &str| accounts.get(id).is_some_and(|a| a.on_budget());
     let investing = crate::investments::invested_accounts(b);
+    let deposit_profits = crate::deposits::profit_ids(b);
     let payment_categories: HashSet<_> = b.categories.iter().filter(|c| c.payment_account().is_some())
         .map(|c| c.id.as_str()).collect();
     let mut balances: BTreeMap<String, i64> = b
@@ -655,7 +680,7 @@ pub(crate) fn project(b: &Budget, today: &str, through: &str, account_ids: &[Str
                     }).sum()
                 };
                 // Reports already include all entered income in today's month.
-                if income != 0 && ids.contains(account) && (schedule.is_some() || date[..7] != today[..7]) {
+                if income != 0 && !deposit_profits.contains(t.extra.get("parentId").and_then(serde_json::Value::as_str).unwrap_or(&t.id)) && ids.contains(account) && (schedule.is_some() || date[..7] != today[..7]) {
                     let v = income_by_month.entry(date[..7].to_owned()).or_default();
                     *v = v.checked_add(income).ok_or_else(|| t!("Forecast totals exceed the safe numeric range."))?;
                 }
@@ -834,6 +859,10 @@ pub(crate) fn project(b: &Budget, today: &str, through: &str, account_ids: &[Str
                 });
             }
         }
+    }
+    for e in crate::deposits::forecast_events(b,today,through,&events)? {
+        work.event(e.amount)?;
+        events.push(e);
     }
     let incomplete = loan.incomplete;
     let loans: Vec<_> = loan.payments.into_iter()

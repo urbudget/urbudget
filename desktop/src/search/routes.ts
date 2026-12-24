@@ -10,7 +10,7 @@
 import { HIDDEN_GROUP } from "../categories";
 import type { BudgetAction } from "../Guide";
 import { openCheckin, openExplain, openLearn, openPageHelp, startTour, type PageTour } from "../guideState";
-import { msg, t } from "../i18n";
+import { msg, msgc, t } from "../i18n";
 import type { RegisterFilter } from "../Register";
 import type { AttentionGroup } from "../needsCategory";
 import { openRegisterHandoff, type HandoffChip } from "../registerHandoff";
@@ -153,7 +153,7 @@ const LEARN = msg("Learn");
 const LIBRARY = msg("Budgets");
 const SPENDING = msg("Spending");
 const INCOME = msg("Income");
-const NET_WORTH = msg("Net worth");
+const NET_WORTH = msg("Net Worth");
 const INVESTMENTS = msg("Investments");
 const FORECAST = msg("Forecast");
 const ATTENTION = msg("What needs attention");
@@ -182,10 +182,11 @@ const select = (a: DestinationArgs): BudgetAction | undefined => (a.categoryId ?
 /**
  * A category's own control, for a key the desktop has only on a category (the registry's
  * `requiredOn.desktop`): search never offers it bare here, and one that comes bare anyway is missing.
- * Snoozing and forecast treatment open the category's target editor on their own field.
+ * Snoozing lands on the category's own Snooze button, and forecast treatment opens its target
+ * editor on its own field.
  */
 const onCategory =
-  (anchor: string, kind: "moves" | "target"): Open =>
+  (anchor: string, kind: "moves" | "target" | "select"): Open =>
   (a, nav) =>
     a.categoryId ? nav.budget({ month: monthOf(a), anchor, action: { kind, categoryId: a.categoryId } }) : { kind: "missing" };
 
@@ -219,21 +220,21 @@ export const ANCHORS: Record<string, string> = {
 export const HANDLERS: Record<string, Handler> = {
   // Reports: the report and view, with the period when one was named.
   "reports.overview": { title: msg("Reports"), open: report("overview") },
-  "report.spending.categories": { title: msg("Spending by category"), breadcrumb: [REPORTS, SPENDING], open: report("spending", "categories") },
-  "report.spending.payees": { title: msg("Spending by payee"), breadcrumb: [REPORTS, SPENDING], open: report("spending", "payees") },
-  "report.spending.trends": { title: msg("Spending over time"), breadcrumb: [REPORTS, SPENDING], open: report("spending", "trends") },
-  "report.spending.calendar": { title: msg("Spending calendar"), breadcrumb: [REPORTS, SPENDING], open: report("spending", "calendar") },
-  "report.income.incomeExpense": { title: msg("Income vs. spending"), breadcrumb: [REPORTS, INCOME], open: report("income", "incomeExpense") },
-  "report.income.sources": { title: msg("Income sources"), breadcrumb: [REPORTS, INCOME], open: report("income", "sources") },
-  "report.income.cashflow": { title: msg("In and out"), breadcrumb: [REPORTS, INCOME], open: report("income", "cashflow") },
-  "report.networth.networth": { title: msg("Net worth over time"), breadcrumb: [REPORTS, NET_WORTH], open: report("networth", "networth") },
-  "report.networth.balances": { title: msg("Net worth by account"), breadcrumb: [REPORTS, NET_WORTH], open: report("networth", "balances") },
-  "report.balance.balance": { title: msg("Balance sheet"), breadcrumb: [REPORTS], open: report("balance", "balance") },
-  "report.investments.performance": { title: msg("Investment performance"), breadcrumb: [REPORTS, INVESTMENTS], open: report("investments", "performance") },
-  "report.investments.allocation": { title: msg("Investment allocation"), breadcrumb: [REPORTS, INVESTMENTS], open: report("investments", "allocation") },
-  "report.investments.earnings": { title: msg("Investment income and costs"), breadcrumb: [REPORTS, INVESTMENTS], open: report("investments", "earnings") },
-  "report.forecast.forecast": { title: msg("Forecast balances"), breadcrumb: [REPORTS, FORECAST], open: report("forecast", "forecast") },
-  "report.forecast.age": { title: msg("Cash age"), breadcrumb: [REPORTS, FORECAST], open: report("forecast", "age") },
+  "report.spending.categories": { title: msg("Spending by Category"), breadcrumb: [REPORTS, SPENDING], open: report("spending", "categories") },
+  "report.spending.payees": { title: msg("Spending by Payee"), breadcrumb: [REPORTS, SPENDING], open: report("spending", "payees") },
+  "report.spending.trends": { title: msg("Spending Over Time"), breadcrumb: [REPORTS, SPENDING], open: report("spending", "trends") },
+  "report.spending.calendar": { title: msg("Spending Calendar"), breadcrumb: [REPORTS, SPENDING], open: report("spending", "calendar") },
+  "report.income.incomeExpense": { title: msg("Income vs. Spending"), breadcrumb: [REPORTS, INCOME], open: report("income", "incomeExpense") },
+  "report.income.sources": { title: msg("Income Sources"), breadcrumb: [REPORTS, INCOME], open: report("income", "sources") },
+  "report.income.cashflow": { title: msg("Cash Flow"), breadcrumb: [REPORTS, INCOME], open: report("income", "cashflow") },
+  "report.networth.networth": { title: msg("Net Worth Over Time"), breadcrumb: [REPORTS, NET_WORTH], open: report("networth", "networth") },
+  "report.networth.balances": { title: msg("Net Worth by Account"), breadcrumb: [REPORTS, NET_WORTH], open: report("networth", "balances") },
+  "report.balance.balance": { title: msg("Balance Sheet"), breadcrumb: [REPORTS], open: report("balance", "balance") },
+  "report.investments.performance": { title: msg("Investment Performance"), breadcrumb: [REPORTS, INVESTMENTS], open: report("investments", "performance") },
+  "report.investments.allocation": { title: msg("Investment Allocation"), breadcrumb: [REPORTS, INVESTMENTS], open: report("investments", "allocation") },
+  "report.investments.earnings": { title: msg("Investment Income & Fees"), breadcrumb: [REPORTS, INVESTMENTS], open: report("investments", "earnings") },
+  "report.forecast.forecast": { title: msg("Projected Balances"), breadcrumb: [REPORTS, FORECAST], open: report("forecast", "forecast") },
+  "report.forecast.age": { title: msg("Cash Age"), breadcrumb: [REPORTS, FORECAST], open: report("forecast", "age") },
 
   // Budget.
   "budget.month": { title: msg("Budget"), open: (a, nav) => nav.budget({ month: monthOf(a) }) },
@@ -251,7 +252,7 @@ export const HANDLERS: Record<string, Handler> = {
   "budget.quickAssign": { title: msg("Quick assign"), breadcrumb: [BUDGET], open: budgetAnchor("quickAssign") },
   "budget.reduceOverfunding": { title: msg("Reduce overfunding"), breadcrumb: [BUDGET, msg("Quick assign")], open: budgetAnchor("quickAssign") },
   "budget.onlyAvailable": { title: msg("Only use available money"), breadcrumb: [BUDGET, msg("Quick assign")], open: budgetAnchor("quickAssign", select) },
-  "budget.snooze": { title: msg("Snooze a target"), breadcrumb: [BUDGET], open: onCategory("snooze", "target") },
+  "budget.snooze": { title: msg("Snooze a target"), breadcrumb: [BUDGET], open: onCategory("snooze", "select") },
   "budget.newGroup": { title: msg("New group"), breadcrumb: [BUDGET], open: budgetAnchor("newGroup") },
   "budget.newCategory": { title: msg("New category"), breadcrumb: [BUDGET], open: budgetAnchor("newCategory") },
   "budget.subcategories": { title: msg("Manage subcategories"), breadcrumb: [BUDGET], open: budgetAnchor("subcategories", select) },
@@ -381,7 +382,7 @@ export const HANDLERS: Record<string, Handler> = {
   "account.recovery": { title: msg("Recovery"), breadcrumb: [SETTINGS, SYNC], capability: "cloudAccount", needsBudget: false, open: settings("sync", "recovery") },
   "account.moveSync": { title: msg("Move to the new sync"), breadcrumb: [SETTINGS, SYNC], capability: "cloudAccount", needsBudget: false, open: settings("sync", "moveSync") },
   "account.sync": { title: msg("Sync"), breadcrumb: [SETTINGS, SYNC], capability: "cloudAccount", needsBudget: false, open: settings("sync", "sync") },
-  "account.billing": { title: msg("Plan"), breadcrumb: [SETTINGS, SYNC], capability: "billing", needsBudget: false, open: settings("sync", "billing") },
+  "account.billing": { title: msgc("subscription", "Plan"), breadcrumb: [SETTINGS, SYNC], capability: "billing", needsBudget: false, open: settings("sync", "billing") },
   "account.delete": { title: msg("Delete account"), breadcrumb: [SETTINGS, SYNC], capability: "cloudAccount", needsBudget: false, open: settings("sync", "deleteAccount") },
 
   // The library.

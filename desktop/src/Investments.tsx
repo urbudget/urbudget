@@ -33,7 +33,7 @@ import type { Saved, Transform } from "./useBudget";
 import { workflow } from "./steps";
 import { BusyLabel, BusySpinner, Placeholder, SlowSpinner, Tabs, useKeptRoom, usePageData, useToast } from "./ui";
 import { daysAgo } from "./BankSync";
-import { monthNames, t, tn } from "./i18n";
+import { monthNames, t, tc, tn } from "./i18n";
 import "./import.css";
 import "./reports.css";
 import "./investments.css";
@@ -234,7 +234,7 @@ export function IbkrSettings({ budget, transform, saved }: { budget: Budget; tra
   const open = budget.accounts.filter(
     (a) => {
       const type = accountIn(view, a.id)?.accountType;
-      return a.kind === "tracking" && !a.archived && !!type && !typeIn(view, type)?.loan && !holdingsOf(budget, a.id);
+      return a.kind === "tracking" && !a.archived && !!type && type !== "termDeposit" && !typeIn(view, type)?.loan && !holdingsOf(budget, a.id);
     },
   );
   const links = (): IbkrLink[] => [
@@ -1048,7 +1048,7 @@ export const lackOf = (section: string) =>
     "Cash Transactions": t("Cash Transactions: without it deposits, dividends, interest and fees aren't known, and money you put in can be counted as a gain."),
     "Cash Report": t("Cash Report: without it cash and the commissions on trades aren't shown."),
     Transfers: t("Transfers: without it money moved in from another account is only estimated, from jumps in the value."),
-    Trades: t("Trades: without it realised gains and commissions on trades aren't shown by month."),
+    Trades: t("Trades: without it realized gains and trade commissions aren't shown by month."),
   })[section];
 
 export function HoldingsHeader({
@@ -1218,7 +1218,7 @@ export function HoldingsHeader({
         {actions &&
           (status?.connected ? (
             <button className="secondary" disabled={busy} onClick={() => void syncNow()}>
-              <BusySpinner busy={busy} icon={RefreshCw} /> <BusyLabel busy={busy} idle={t("Sync")} working={t("Syncing…")} />
+              <BusySpinner busy={busy} icon={RefreshCw} /> <BusyLabel busy={busy} idle={tc("command", "Sync")} working={t("Syncing…")} />
             </button>
           ) : (
             status && (
@@ -1376,14 +1376,14 @@ export function HoldingsHeader({
   // How the period went: under the chart.
   const periodStats: Tile[] = [];
   if (day) periodStats.push({ label: t("Change on {date}", { date: formatDate(held.asOf) }), value: signed(day.amount), tone: toned(day.amount) });
-  if (did) periodStats.push({ label: t("Money put in"), value: signed(did.put), note: t("Since {date}", { date: formatDate(did.from) }) });
+  if (did) periodStats.push({ label: t("Net Contributions"), value: signed(did.put), note: t("Since {date}", { date: formatDate(did.from) }) });
   const moves = did?.swings;
   if (moves) {
-    if (moves.best) periodStats.push({ label: t("Best day"), value: signed(moves.best.amount), tone: "positive", note: formatDate(moves.best.date) });
-    if (moves.worst) periodStats.push({ label: t("Worst day"), value: signed(moves.worst.amount), tone: "negative", note: formatDate(moves.worst.date) });
+    if (moves.best) periodStats.push({ label: t("Best Day"), value: signed(moves.best.amount), tone: "positive", note: formatDate(moves.best.date) });
+    if (moves.worst) periodStats.push({ label: t("Worst Day"), value: signed(moves.worst.amount), tone: "negative", note: formatDate(moves.worst.date) });
     if (moves.drop)
       periodStats.push({
-        label: t("Largest drop"),
+        label: t("Largest Drop"),
         value: signed(moves.drop.amount),
         tone: "negative",
         note: (
@@ -1395,7 +1395,7 @@ export function HoldingsHeader({
       });
     if (moves.moved > 0)
       periodStats.push({
-        label: t("Days up"),
+        label: t("Days Up"),
         value: <span dir="ltr">{percent(moves.up / moves.moved)}</span>,
         note: tn(moves.moved, "{up} of {count} day", "{up} of {count} days", { up: moves.up }),
       });
@@ -1404,7 +1404,7 @@ export function HoldingsHeader({
   const holdStats: Tile[] = [];
   if (sums.unrealised !== null)
     holdStats.push({
-      label: t("Gain on what you hold"),
+      label: t("Unrealized Gain"),
       value: signed(sums.unrealised),
       tone: toned(sums.unrealised),
       note: t("{rate} on a cost of {cost}", { rate: rate(sums.unrealisedRate) ?? "—", cost: money(sums.cost ?? 0) }),
@@ -1414,18 +1414,18 @@ export function HoldingsHeader({
     value: money(sums.cash),
     note: p.cashShare === null ? undefined : t("{share} of the account", { share: share(p.cashShare) }),
   });
-  if (p.biggest) holdStats.push({ label: t("Largest holding"), value: share(p.biggest.rate), note: p.biggest.name });
+  if (p.biggest) holdStats.push({ label: t("Top Holding"), value: share(p.biggest.rate), note: p.biggest.name });
   if (p.best && p.worst) {
-    holdStats.push({ label: t("Best performer"), value: rate(p.best.rate), tone: toned(p.best.rate), note: p.best.name });
-    holdStats.push({ label: t("Worst performer"), value: rate(p.worst.rate), tone: toned(p.worst.rate), note: p.worst.name });
+    holdStats.push({ label: t("Best Performer"), value: rate(p.best.rate), tone: toned(p.best.rate), note: p.best.name });
+    holdStats.push({ label: t("Worst Performer"), value: rate(p.worst.rate), tone: toned(p.worst.rate), note: p.worst.name });
   }
   // What it earned and was charged: over their lines.
   const incomeStats: Tile[] = [];
   if (paid) {
     const { income, costs } = paid;
     const ofAccount = (part: number | null) => (part === null ? undefined : t("{share} of the account", { share: tenths(part) }));
-    incomeStats.push({ label: t("Dividends and interest"), value: signed(income), tone: toned(income), note: ofAccount(paid.incomeShare) });
-    incomeStats.push({ label: t("Fees, tax and commissions"), value: signed(costs), tone: costs < 0 ? "negative" : undefined, note: ofAccount(paid.costsShare) });
+    incomeStats.push({ label: t("Dividends & Interest"), value: signed(income), tone: toned(income), note: ofAccount(paid.incomeShare) });
+    incomeStats.push({ label: t("Fees, Tax & Commissions"), value: signed(costs), tone: costs < 0 ? "negative" : undefined, note: ofAccount(paid.costsShare) });
   }
   // The last twelve months the account was valued in, each with its gain.
   const byMonth = p.monthly;
@@ -1573,7 +1573,7 @@ export function HoldingsHeader({
             <Legend
               items={[
                 { label: t("Value"), color: "var(--accent)", line: true },
-                { label: t("Value before gains"), color: "var(--muted)", line: true, dashed: true },
+                { label: t("Contributions Baseline"), color: "var(--muted)", line: true, dashed: true },
               ]}
             />
           )}
@@ -1589,7 +1589,7 @@ export function HoldingsHeader({
                 // that had gained): under zero it means nothing, and would stretch the axis.
                 {
                   key: "before",
-                  label: t("Value before gains"),
+                  label: t("Contributions Baseline"),
                   color: "var(--muted)",
                   values: values.map((v, i) => (v >= 0 && v < gains[i] ? null : v - gains[i])),
                   dashed: true,
@@ -1629,16 +1629,16 @@ export function HoldingsHeader({
       {(p.holdings.length + p.cash.length > 0 || other !== 0) && (
       <div className="holdings-card holdings-holds" inert={heldFigures || undefined} aria-busy={heldFigures || undefined}>
         <div className="holdings-holds-head">
-          <h3>{t("What it holds")}</h3>
+          <h3>{t("Holdings")}</h3>
           {p.holdings.length > 0 && <span className="holdings-label">{tn(sorted.length, "{count} holding", "{count} holdings")}</span>}
         </div>
-        {detail && <HoldingDetails budget={budget} close={() => setInspect(null)} basis={t("Positive balances")} denominator={positive} h={{
+        {detail && <HoldingDetails budget={budget} close={() => setInspect(null)} basis={t("Long Holdings Total")} denominator={positive} h={{
           ...detail,key:positionKey(detail),share:detail.share ?? 0,accounts:[account.id],cost:detail.cost ?? null,
           byAccount:[{...detail,accountId:account.id,asOf:p.asOf,amount:detail.amount ?? null,cost:detail.cost ?? null,share:detail.share ?? 0}]
         }} />}
         <div className="report-points">
           <Tabs<"kind" | "type" | "currency"> label={t("Show")} value={grouping} onChange={v => {setGrouping(v);setPartKey(null);}}
-            tabs={[{id:"kind",label:t("By kind")},...(sums.byInstrument?.length ? [{id:"type" as const,label:t("Type")}] : []),{id:"currency",label:t("By currency")}]} />
+            tabs={[{id:"kind",label:t("By Asset Class")},...(sums.byInstrument?.length ? [{id:"type" as const,label:t("By Security Type")}] : []),{id:"currency",label:t("By Currency")}]} />
           {partKey && <button className="link-button" onClick={() => setPartKey(null)}>{t("All holdings")}</button>}
         </div>
         <div className="holdings-alloc">
@@ -1646,12 +1646,12 @@ export function HoldingsHeader({
             <div className="holdings-ring">
               {kinds.length > 1 && <Donut key={grouping} selected={partKey} onSelect={selectPart}
                 slices={kinds.map((part) => ({ key: part.key, label: kindName(part.key), value: part.positive, color: partColour(part.key) }))}
-                label={grouping === "kind" ? t("What the account is made of, by kind") : grouping === "type" ? t("Type") : t("By currency")}
+                label={grouping === "kind" ? t("What the account is made of, by asset class") : grouping === "type" ? t("By Security Type") : t("By Currency")}
                 format={(v) => money(v)}
                 center={{ value: percent(kinds[0].share), label: kindName(kinds[0].key) }}
                 size={124}
               />}
-              <ul className="holdings-kinds" aria-label={grouping === "kind" ? t("By kind") : grouping === "type" ? t("Type") : t("By currency")}>
+              <ul className="holdings-kinds" aria-label={grouping === "kind" ? t("By Asset Class") : grouping === "type" ? t("By Security Type") : t("By Currency")}>
                 {kinds.map((part) => (
                   <li key={part.key}>
                     <i aria-hidden style={{ background: partColour(part.key) }} />
@@ -1668,10 +1668,10 @@ export function HoldingsHeader({
             <thead>
               <tr>
                 {heading("name", t("Holding"))}
-                <th className="num share">{t("Share")}</th>
+                <th className="num share">{t("Weight")}</th>
                 {heading("value", t("Value"), "num")}
                 {heading("gain", t("Gain"), "num")}
-                {heading("rate", t("Return"), "num rate")}
+                {heading("rate", t("Return on Cost"), "num rate")}
               </tr>
             </thead>
             <tbody>
@@ -1767,7 +1767,7 @@ export function HoldingsHeader({
       <div className="holdings-side" inert={heldFigures || undefined} aria-busy={heldFigures || undefined}>
       {byMonth.length > 1 && (
         <div className="holdings-card">
-          <h3>{t("Month by month")}</h3>
+          <h3>{t("By Month")}</h3>
           <ColumnChart
             months={byMonth.map((m) => m.month)}
             series={[
@@ -1783,7 +1783,7 @@ export function HoldingsHeader({
       )}
       {paid && (
         <div className="holdings-card holdings-income">
-          <h3>{t("Income and costs")}</h3>
+          <h3>{t("Income & Fees")}</h3>
           <Stats items={incomeStats} className="two" />
           <table className="holdings-table">
             <thead>
@@ -1799,8 +1799,8 @@ export function HoldingsHeader({
                 [
                   [t("Dividends"), paid.dividends, ""],
                   [t("Interest"), paid.interest, ""],
-                  [t("Tax withheld"), paid.tax, ""],
-                  [t("Fees"), paid.fees, t("Market data, advisers and other charges apart from trades")],
+                  [t("Tax Withheld"), paid.tax, ""],
+                  [t("Account Fees"), paid.fees, t("Market data, advisers and other charges apart from trades")],
                   [t("Other"), paid.other, ""],
                 ] as [string, number, string][]
               )
@@ -1817,7 +1817,7 @@ export function HoldingsHeader({
               {paid.commissions && (
                 <tr>
                   <td>
-                    {t("Commissions on trades")}
+                    {t("Trade Commissions")}
                     <small>
                       {t("{from} to {to}", { from: formatDate(paid.commissions.from), to: formatDate(paid.commissions.to) })}
                     </small>

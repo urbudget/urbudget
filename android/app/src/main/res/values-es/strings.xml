@@ -103,7 +103,7 @@
     <string name="welcome_import">Importar copia de seguridad de UrBudget</string>
     <string name="welcome_import_detail">Una copia de seguridad JSON de escritorio o Android</string>
     <string name="welcome_sign_in">Iniciar sesión y sincronizar</string>
-    <string name="welcome_sign_in_detail">Descarga un presupuesto sincronizado</string>
+    <string name="welcome_sign_in_detail">Abre los presupuestos de tu cuenta de UrBudget o únete a uno al que te hayan invitado</string>
     <string name="welcome_export_recovery">Exportar datos existentes para recuperación</string>
     <string name="repeat_never">Una vez</string>
     <string name="repeat_daily">Diario</string>
@@ -118,7 +118,7 @@
     <string name="repeat_twice_a_year">Dos veces al año</string>
     <string name="repeat_yearly">Anual</string>
     <string name="repeat_every_other_year">Cada dos años</string>
-    <string name="category_split">Dividir</string>
+    <string name="category_split">Dividida</string>
     <string name="category_unassigned">Sin asignar</string>
     <string name="transfer_to_account">Transferencia: %1$s</string>
     <string name="common_delete">Eliminar</string>
@@ -495,7 +495,7 @@
     <string name="move_not_itemised">Sin desglosar</string>
     <string name="move_money">Mover dinero</string>
     <string name="move_swap">Intercambiar</string>
-    <string name="move_to_label">Hasta</string>
+    <string name="move_to_label">A</string>
     <string name="move_action">Mover</string>
     <string name="move_choose_both">Elige de dónde sale el dinero y adónde va.</string>
     <string name="move_choose_different">Elige dos destinos distintos.</string>
@@ -572,10 +572,9 @@
     <string name="target_reach_by">Alcanzarlo para</string>
     <string name="target_starts">Empieza</string>
     <string name="target_snooze">Posponer este mes</string>
-    <string name="target_snooze_detail">No pedirá nada hasta el mes siguiente</string>
     <string name="note_add">Añadir una nota</string>
     <string name="note_label">Nota</string>
-    <string name="show_all_count">Mostrar los %1$s</string>
+    <string name="show_all_count">Mostrar todo (%1$s)</string>
     <string name="assign_needed">Necesario %1$s</string>
     <string name="assign_cover">Cubrir %1$s</string>
     <string name="assign_suggestion">%1$s %2$s</string>
@@ -608,7 +607,7 @@
     <string name="unassigned_income">Ingresos este mes</string>
     <string name="unassigned_month_targets">Objetivos de %1$s</string>
     <string name="unassigned_recent_changes">Cambios recientes</string>
-    <string name="unassigned_change">Cambiar</string>
+    <string name="unassigned_change">Cambio</string>
     <string name="expected_income">Ingresos esperados</string>
     <string name="expected_income_compare">Compara tus objetivos con lo que esperas ganar</string>
     <string name="expected_income_short">Los objetivos superan en %1$s los ingresos esperados</string>
@@ -651,7 +650,6 @@
     <string name="quick_returns">Devuelve</string>
     <string name="quick_assigns">Asigna</string>
     <string name="change_from_to">%1$s → %2$s</string>
-    <string name="quick_categories_change">Cambian %1$s de %2$s categorías.</string>
     <string name="quick_over_assigns">Esto asigna más de lo que tienes: Sin asignar quedaría en %1$s.</string>
     <string name="quick_nothing_to_change">Nada que cambiar para %1$s.</string>
     <string name="quick_row_detail">%1$s → %2$s · Disponible %3$s</string>
@@ -773,18 +771,18 @@
     <string name="report_highest_month">Mes más alto</string>
     <string name="report_lowest_month">Mes más bajo</string>
     <string name="report_day_title">%1$s %2$s</string>
-    <string name="report_average_a_day">Promedio por día</string>
+    <string name="report_average_a_day">Promedio diario</string>
     <string name="report_no_spend_days">Días sin gasto</string>
     <string name="report_biggest_day">Día con más gasto</string>
-    <string name="report_busiest_weekday">Día más activo</string>
+    <string name="report_busiest_weekday">Día de la semana con más gasto</string>
     <string name="report_on_average">%1$s de promedio</string>
     <string name="report_chart_weekdays">Gasto promedio cada día de la semana</string>
     <string name="report_income">Ingresos</string>
     <string name="report_a_month">%1$s al mes</string>
     <string name="report_budget_surplus">Superávit del presupuesto</string>
-    <string name="report_budget_surplus_rate">Tasa de superávit del presupuesto</string>
+    <string name="report_budget_surplus_rate">Tasa de superávit</string>
     <string name="report_surplus_share_of_income">superávit como porcentaje de los ingresos</string>
-    <string name="report_positive_surplus_months">Meses con superávit positivo</string>
+    <string name="report_positive_surplus_months">Meses con superávit</string>
     <string name="report_x_of_y">%1$s de %2$s</string>
     <string name="report_best_month">mejor: %1$s</string>
     <string name="report_surplus_help">Las transferencias a cuentas de inversión no alteran el superávit. Los pagos de préstamos categorizados pueden reducirlo.</string>
@@ -792,14 +790,14 @@
     <string name="report_chart_income_spending">Ingresos y gasto lado a lado cada mes, con el superávit del presupuesto como línea</string>
     <string name="report_chart_surplus_rate">Superávit del presupuesto cada mes, como porcentaje de los ingresos</string>
     <string name="report_chart_surplus_cumulative">Superávit del presupuesto acumulado mes a mes</string>
-    <string name="report_cumulative_surplus">Superávit acumulado del presupuesto</string>
+    <string name="report_cumulative_surplus">Superávit acumulado</string>
     <string name="report_avg_a_month">prom. %1$s al mes</string>
     <string name="report_total_income">Ingresos totales</string>
     <string name="report_total_spending">Gasto total</string>
     <string name="report_income_month_detail">Ingresos %1$s · Gasto %2$s · Tasa %3$s</string>
     <string name="report_other_sources">Otras fuentes</string>
     <string name="report_after_taken_out">tras retirar %1$s</string>
-    <string name="report_largest_source">Mayor fuente</string>
+    <string name="report_largest_source">Principal fuente de ingresos</string>
     <string name="report_months_with_income">Meses con ingresos</string>
     <string name="report_chart_income_by_source">Ingresos cada mes, apilados por fuente</string>
     <string name="report_source_detail">Promedio %1$s · Porcentaje %2$s · Meses %3$s</string>
@@ -807,23 +805,23 @@
     <string name="report_income_sources_help">Las fuentes negativas son importes retirados explícitamente de Sin asignar, como un ajuste de reconciliación o una transferencia a una cuenta de seguimiento asignada a Sin asignar.</string>
     <string name="report_money_in">Dinero entrante</string>
     <string name="report_money_out">Dinero saliente</string>
-    <string name="report_net_flow">Flujo neto</string>
+    <string name="report_net_flow">Flujo neto de efectivo</string>
     <string name="report_chart_cash_flow">Dinero que entra a cuentas de presupuesto sobre la línea, dinero que sale debajo, con el neto como línea</string>
-    <string name="report_cash_flow_month_detail">Entrada %1$s · Salida %2$s · Total acumulado %3$s</string>
+    <string name="report_cash_flow_month_detail">Entrada %1$s · Salida %2$s · Acumulado %3$s</string>
     <string name="report_cash_flow_average_detail">Entrada %1$s · Salida %2$s</string>
-    <string name="report_months_in_black">Meses en positivo</string>
-    <string name="report_chart_net_flow_cumulative">Flujo neto acumulado mes a mes</string>
-    <string name="report_running_total">Total acumulado</string>
+    <string name="report_months_in_black">Meses con flujo positivo</string>
+    <string name="report_chart_net_flow_cumulative">Flujo neto de efectivo acumulado mes a mes</string>
+    <string name="report_running_total">Flujo neto acumulado</string>
     <string name="report_assets">Activos</string>
     <string name="report_debts">Deudas</string>
     <string name="report_grew">Creció</string>
     <string name="report_shrank">Disminuyó</string>
     <string name="report_end_of">final de %1$s</string>
-    <string name="report_change">Cambiar</string>
+    <string name="report_change">Cambio</string>
     <string name="report_since_began">desde que comenzó %1$s</string>
     <string name="report_since_began_percent">desde inicio de %1$s · %2$s</string>
     <string name="report_of_assets">%1$s de los activos</string>
-    <string name="report_of_liabilities">%1$s de los pasivos</string>
+    <string name="report_of_liabilities">%1$s de las deudas</string>
     <string name="report_chart_net_worth">Activos y deudas por mes con patrimonio neto</string>
     <string name="report_chart_net_worth_change">Cuánto creció o disminuyó el patrimonio neto cada mes</string>
     <string name="report_balances_on">Saldos el %1$s y el %2$s</string>
@@ -831,17 +829,16 @@
     <string name="report_account_not_in_net_worth">%1$s · fuera del patrimonio neto</string>
     <string name="report_sheet_subtitle">Desde %1$s · Cambio %2$s</string>
     <string name="report_sheet_subtitle_share">Desde %1$s · Variación %2$s · %3$s</string>
-    <string name="report_liabilities_owed">Pasivos (adeudados)</string>
     <string name="report_total_assets">Activos totales</string>
-    <string name="report_total_liabilities">Pasivos totales</string>
+    <string name="report_total_liabilities">Deudas totales</string>
     <string name="report_not_counted">No incluido en el patrimonio neto</string>
     <string name="report_in_this_period">%1$s en este periodo</string>
     <string name="report_sheet_help">Saldos al inicio de %1$s y al final de %2$s. Configura el tipo de una cuenta, o exclúyela del patrimonio neto, en sus ajustes.</string>
     <string name="report_sheet_help_sides">Las cuentas bajo cero cuentan como deuda y los préstamos o tarjetas sobre cero como activo, sea cual sea su tipo.</string>
     <string name="report_chart_balances">Saldo de cada cuenta elegida al final de cada mes</string>
-    <string name="report_on_the_chart">En el gráfico</string>
+    <string name="report_on_the_chart">Cuentas mostradas</string>
     <string name="report_up_to_8">hasta 8 a la vez</string>
-    <string name="report_their_balance_now">Su saldo ahora</string>
+    <string name="report_their_balance_now">Saldo combinado</string>
     <string name="report_biggest_change">Mayor cambio</string>
     <string name="report_change_since_began">%1$s desde que comenzó %2$s</string>
     <string name="report_balance_stats">Inicio %1$s · Cambio %2$s · Mínimo %3$s · Máximo %4$s</string>
@@ -859,10 +856,10 @@
     <string name="report_today">Hoy</string>
     <string name="report_today_lower">hoy</string>
     <string name="report_entered_suffix">%1$s · registrado</string>
-    <string name="report_lowest_point">Punto más bajo</string>
+    <string name="report_lowest_point">Saldo más bajo</string>
     <string name="report_from_today">%1$s desde hoy</string>
-    <string name="report_known_money_in">Dinero entrante conocido</string>
-    <string name="report_known_money_out">Dinero saliente conocido</string>
+    <string name="report_known_money_in">Entradas de efectivo conocidas</string>
+    <string name="report_known_money_out">Salidas de efectivo conocidas</string>
     <string name="report_scheduled_or_entered">programadas o registradas</string>
     <string name="report_use_suggested">Usar el importe sugerido %1$s</string>
     <string name="report_forecast_typed">Escrito por ti y guardado con el presupuesto.</string>
@@ -872,7 +869,7 @@
     <string name="report_income_none">Añade los ingresos que esperas cada mes.</string>
     <string name="report_income_scheduled">Tus ingresos programados lo cubren.</string>
     <string name="report_income_arrives">Llega el %1$s.</string>
-    <string name="report_income_spread">Repartido a lo largo del mes hasta que elijas un día de pago.</string>
+    <string name="report_income_spread">Repartido a lo largo del mes hasta que elijas un día de cobro.</string>
     <string name="report_target_suffix">%1$s · objetivo</string>
     <string name="report_expected_suffix">%1$s · esperado</string>
     <string name="report_from_target">Desde tu objetivo</string>
@@ -898,7 +895,7 @@
     <string name="reports_everyday">Gasto diario</string>
     <string name="reports_everyday_help">Gasto no programado, repartido por igual en cada día. Déjalo vacío para usar la sugerencia.</string>
     <string name="reports_everyday_field">Gasto diario al mes (%1$s)</string>
-    <string name="reports_everyday_a_month">Gasto diario al mes</string>
+    <string name="reports_everyday_a_month">Gasto cotidiano mensual</string>
     <string name="reports_change_everyday">Cambiar gasto diario</string>
     <string name="reports_open_in_register">Abrir en el registro</string>
     <string name="reports_no_transactions">Sin transacciones.</string>
@@ -926,15 +923,15 @@
     <string name="reports_select_group">Selecciona un grupo para ver sus categorías</string>
     <string name="reports_by_month">Por mes</string>
     <string name="reports_surplus_each_month">Superávit del presupuesto cada mes</string>
-    <string name="reports_income_from">De dónde vienen tus ingresos</string>
-    <string name="reports_positive_sources">Fuentes positivas</string>
+    <string name="reports_income_from">Ingresos por fuente</string>
+    <string name="reports_positive_sources">Ingresos recibidos</string>
     <string name="reports_no_income">Sin ingresos en estos meses.</string>
     <string name="reports_income_by_month">Ingresos por mes</string>
     <string name="reports_sources">Fuentes</string>
-    <string name="reports_money_in_out_by_month">Dinero entrante y saliente por mes</string>
+    <string name="reports_money_in_out_by_month">Flujo de efectivo por mes</string>
     <string name="reports_cash_flow_help">Movimientos de cuentas a través del límite de tu presupuesto, incluidas compras con tarjeta de crédito y transferencias a cuentas de seguimiento. Se excluyen pagos de tarjeta, otras transferencias entre cuentas de presupuesto y saldos iniciales. Las entradas y salidas divididas pueden compensarse; son movimientos de cuenta y no divisiones brutas de categorías.</string>
-    <string name="reports_net_flow_added_up">Flujo neto acumulado</string>
-    <string name="reports_net_flow_each_month">Flujo neto cada mes</string>
+    <string name="reports_net_flow_added_up">Flujo neto de efectivo acumulado</string>
+    <string name="reports_net_flow_each_month">Flujo neto de efectivo cada mes</string>
     <string name="reports_assets_debts_net_worth">Activos, deudas y patrimonio neto</string>
     <string name="reports_change_each_month">Cambio cada mes</string>
     <string name="reports_by_account">Por cuenta</string>
@@ -951,12 +948,12 @@
     <string name="reports_schedule_more">Programa tus ingresos y facturas para que esta proyección sea más exacta.</string>
     <string name="reports_known_balances">Los saldos aquí solo cuentan las transacciones conocidas.</string>
     <string name="reports_planned_balances">Los saldos aquí cuentan transacciones conocidas, facturas e ingresos de tu plan; no el gasto diario.</string>
-    <string name="reports_income_a_month">Ingresos al mes</string>
+    <string name="reports_income_a_month">Ingresos mensuales esperados</string>
     <string name="reports_change_income">Cambiar ingresos y día de cobro</string>
     <string name="reports_income_title">Ingresos</string>
     <string name="reports_income_help">Los ingresos que esperas cada mes. Déjalo vacío para basarlo en lo que entró últimamente.</string>
     <string name="reports_income_field">Ingresos al mes (%1$s)</string>
-    <string name="reports_payday">Día de pago</string>
+    <string name="reports_payday">Día de cobro</string>
     <string name="reports_payday_spread">Repartido durante el mes</string>
     <string name="reports_whole_budget_only">Lo que escribas aquí, los ingresos esperados y los objetivos solo cuentan cuando la proyección muestra todas las cuentas de presupuesto.</string>
     <string name="reports_range_help">Aplicar usa los meses personalizados. Un ajuste predefinido se aplica al elegirlo.</string>
@@ -1129,7 +1126,7 @@
     <string name="library_file_missing">Falta el archivo</string>
     <string name="library_on_device">En este dispositivo</string>
     <string name="library_kept_copy">Copia conservada. Mantén pulsado para recuperarla.</string>
-    <string name="library_open_chip">Abrir</string>
+    <string name="library_open_chip">Abierto</string>
     <string name="common_open">Abrir</string>
     <string name="library_new_budget">Nuevo presupuesto</string>
     <string name="library_help">Toca el presupuesto abierto para ver su nombre, divisa y formatos. Mantén pulsado otro para eliminarlo.</string>
@@ -1395,7 +1392,7 @@
     <string name="bank_not_imported">%1$s, no importado.</string>
     <string name="bank_check_file">Revisar el archivo</string>
     <string name="bank_checking_lines">Comprobando las líneas con tu presupuesto…</string>
-    <string name="bank_sheet">Panel</string>
+    <string name="bank_sheet">Hoja</string>
     <string name="bank_account_in_file">Cuenta en el archivo</string>
     <string name="bank_purchases_in_file">Compras en el archivo</string>
     <string name="bank_purchases_negative">Negativas, como las escriben las cuentas bancarias</string>
@@ -1452,7 +1449,6 @@
     <string name="bank_fix_date">Fecha (AAAA-MM-DD)</string>
     <string name="bank_fix_amount">Importe (negativo para dinero saliente)</string>
     <string name="bank_fix_import_prompt">Corrige las líneas de esta importación que requieren atención. Usa solo lo que el propio archivo respalda y pregúntame por cualquier duda.</string>
-    <string name="bank_fixes_applied_of">Se aplicaron %1$s de %2$s correcciones.</string>
     <string name="bank_fix_line_changed">la línea cambió</string>
     <string name="ynab_method">Método de importación</string>
     <string name="ynab_method_account">Cuenta de YNAB</string>
@@ -1568,7 +1564,7 @@
     <string name="assistant_apply_row">Aplicar: %1$s</string>
     <string name="assistant_change_row">Cambiar %1$s</string>
     <string name="assistant_category_for">Categoría para %1$s</string>
-    <string name="assistant_amount_required">Introduce un importe.</string>
+    <string name="assistant_amount_required">Ingresa un importe.</string>
     <string name="assistant_fix_apply">Aplicar a la importación</string>
     <string name="assistant_fix_apply_some">Aplicar %1$s de %2$s a la importación</string>
     <string name="assistant_fix_each_line">Cada una se aplica solo a una línea que no haya cambiado.</string>
@@ -1577,7 +1573,7 @@
     <string name="assistant_export_report_tables">Exportar tablas del informe a Excel</string>
     <string name="assistant_save_text">Guardar texto</string>
     <string name="assistant_share_report">Compartir informe</string>
-    <string name="assistant_share">Porcentaje</string>
+    <string name="assistant_share">Compartir</string>
     <string name="assistant_print">Imprimir / PDF</string>
     <string name="assistant_report_a_reply">Reportar una respuesta</string>
     <string name="assistant_send_report">Enviar informe</string>
@@ -1721,7 +1717,7 @@
     <string name="sms_no_senders">No se encontraron mensajes en este teléfono.</string>
     <string name="sms_banks">Bancos y servicios</string>
     <string name="sms_hide_numbers">Ocultar números de teléfono</string>
-    <string name="sms_from">Desde %1$s</string>
+    <string name="sms_from">De %1$s</string>
     <string name="sms_reading_keep">Si detienes el proceso, lo ya leído se queda en tu revisión y el resto queda en espera.</string>
     <string name="sms_stop_reading">Detener</string>
     <string name="sms_review_open">Revisar</string>
@@ -2040,7 +2036,7 @@
     <string name="ibkr_period_3m">3M</string>
     <string name="ibkr_period_ytd">YTD</string>
     <string name="ibkr_period_1y">1A</string>
-    <string name="ibkr_period_all">Todas</string>
+    <string name="ibkr_period_all">Todo</string>
     <string name="ibkr_gain_1m">Ganancia en 1 mes</string>
     <string name="ibkr_gain_3m">Ganancia en 3 meses</string>
     <string name="ibkr_gain_ytd">Ganancia este año</string>
@@ -2049,21 +2045,19 @@
     <string name="ibkr_loss">Pérdida</string>
     <string name="ibkr_return">Rendimiento</string>
     <string name="ibkr_holding">Posición</string>
-    <string name="ibkr_value_before_gains">Valor antes de ganancias</string>
+    <string name="ibkr_value_before_gains">Base de aportes</string>
     <string name="ibkr_chart_value">Valor de la cuenta de %1$s a %2$s</string>
     <string name="ibkr_chart_gain">Ganancia de la cuenta de %1$s a %2$s</string>
     <string name="ibkr_chart_months">Ganancia de la cuenta en cada mes</string>
     <string name="ibkr_change_on">Cambio el %1$s</string>
-    <string name="ibkr_money_put_in">Dinero aportado</string>
+    <string name="ibkr_money_put_in">Aportes netos</string>
     <string name="ibkr_since">Desde el %1$s</string>
     <string name="ibkr_best_day">Mejor día</string>
     <string name="ibkr_worst_day">Peor día</string>
     <string name="ibkr_largest_drop">Mayor caída</string>
     <string name="ibkr_from_to">%1$s a %2$s</string>
     <string name="ibkr_days_up">Días al alza</string>
-    <string name="ibkr_what_it_holds">Qué contiene</string>
-    <string name="ibkr_by_kind">De qué se compone la cuenta, por tipo</string>
-    <string name="ibkr_gain_on_held">Ganancia sobre lo que tienes</string>
+    <string name="ibkr_by_kind">Composición de la cuenta por clase de activo</string>
     <string name="ibkr_rate_on_cost">%1$s sobre un coste de %2$s</string>
     <string name="ibkr_share_of_account">%1$s de la cuenta</string>
     <string name="ibkr_largest_holding">Mayor posición</string>
@@ -2088,14 +2082,13 @@
     <string name="ibkr_one_commodity">Materia prima</string>
     <string name="ibkr_one_cfd">CFD</string>
     <string name="ibkr_one_other">Otros</string>
-    <string name="ibkr_month_by_month">Mes a mes</string>
-    <string name="ibkr_income_costs">Ingresos y costos</string>
+    <string name="ibkr_income_costs">Ingresos y cargos</string>
     <string name="ibkr_dividends_interest">Dividendos e intereses</string>
-    <string name="ibkr_fees_tax_commissions">Comisiones, impuestos y corretaje</string>
+    <string name="ibkr_fees_tax_commissions">Cargos, impuestos y comisiones</string>
     <string name="ibkr_dividends">Dividendos</string>
     <string name="ibkr_interest">Intereses</string>
     <string name="ibkr_tax_withheld">Impuestos retenidos</string>
-    <string name="ibkr_fees">Comisiones</string>
+    <string name="ibkr_fees">Cargos de cuenta</string>
     <string name="ibkr_fees_note">Datos de mercado, asesores y otros cargos aparte de operaciones</string>
     <string name="ibkr_commissions">Comisiones por operaciones</string>
     <string name="ibkr_income_note">Todo esto ya está incluido en la ganancia anterior. Dividendos, intereses, impuestos y comisiones llegan como efectivo; la comisión de una operación forma parte de su costo.</string>
@@ -2185,24 +2178,23 @@
     <string name="holdings_set_up">Configurar</string>
     <string name="reports_performance">Rendimiento</string>
     <string name="reports_allocation">Distribución</string>
-    <string name="report_markets">Mercados</string>
-    <string name="report_everything_else">Todo lo demás</string>
-    <string name="report_from_markets">Por mercados</string>
+    <string name="report_everything_else">Otros cambios</string>
+    <string name="report_from_markets">Variación del mercado</string>
     <string name="report_share_of_change">%1$s del cambio</string>
     <string name="report_value_now">Valor actual</string>
-    <string name="report_rate_a_year">%1$s al año</string>
+    <string name="report_rate_a_year">%1$s anualizado</string>
     <string name="reports_gain_each_month">Ganancia cada mes</string>
-    <string name="reports_by_kind">Por tipo</string>
+    <string name="reports_by_kind">Por clase de activo</string>
     <string name="reports_by_currency">Por moneda</string>
     <string name="report_start">Inicio</string>
-    <string name="report_top_five_holdings">Cinco mayores posiciones</string>
+    <string name="report_top_five_holdings">5 mayores posiciones</string>
     <string name="reports_largest_holdings">Mayores posiciones</string>
     <string name="report_unrealised_gain">Ganancia no realizada</string>
     <string name="report_return_on_cost">Rendimiento sobre costo</string>
     <string name="reports_todays_holdings">Posiciones de hoy. Lo que se tuvo en días pasados no se conserva.</string>
     <string name="report_net">Neto</string>
-    <string name="report_yield">Rentabilidad</string>
-    <string name="report_yield_note">Ingresos sobre el valor promedio</string>
+    <string name="report_yield">Rentabilidad por ingresos</string>
+    <string name="report_yield_note">Ingresos del periodo sobre el valor promedio (sin anualizar)</string>
     <string name="report_sparse_note">Valorado solo al actualizar, así que la ganancia aparece en el mes de la siguiente actualización: %1$s.</string>
     <string name="report_unfilled_note">No se incluye aquí porque nada las mantiene al día: %1$s.</string>
     <string name="report_silent_note">Sin ingresos ni costes reportados: %1$s.</string>
@@ -2210,7 +2202,7 @@
     <string name="report_cash_at">Efectivo en %1$s</string>
     <string name="report_margin_at">Préstamo de margen en %1$s</string>
     <string name="report_accrued_at">Ingresos devengados en %1$s</string>
-    <string name="report_since_prices">Desde precios del %1$s</string>
+    <string name="report_since_prices">Actividad desde el %1$s</string>
     <string name="report_sheet_start_unknown">Inicio y cambio no se muestran por tipo porque no se conserva lo que se tenía entonces: %1$s.</string>
     <string name="report_sheet_unsplit">Sin desglose porque no se conserva lo que se tenía entonces: %1$s.</string>
     <string name="report_realised">Realizado %1$s</string>
@@ -2221,10 +2213,10 @@
     <string name="reports_ask_balance">¿Qué tengo y qué debo?</string>
     <string name="reports_ask_investments">¿Cómo van mis inversiones?</string>
     <string name="reports_ask_forecast">¿Qué viene próximamente?</string>
-    <string name="reports_view_vs_spending">Frente al gasto</string>
-    <string name="reports_view_in_out">Entradas y salidas</string>
-    <string name="reports_view_balances">Saldos</string>
-    <string name="report_lowest_ahead">Saldo más bajo proyectado</string>
+    <string name="reports_view_vs_spending">Ingresos frente a gastos</string>
+    <string name="reports_view_in_out">Flujo de efectivo</string>
+    <string name="reports_view_balances">Saldos proyectados</string>
+    <string name="report_lowest_ahead">Saldo proyectado más bajo</string>
     <string name="report_invested_in">%1$s movidos a inversiones no se cuentan aquí.</string>
     <string name="report_invested_out">%1$s retirados de inversiones no se cuentan aquí.</string>
     <string name="instrument_etf">ETF</string>
@@ -2275,7 +2267,7 @@
     <string name="reimburse_money_in">Dinero entrante</string>
     <string name="reimburse_new_deposit">Nuevo depósito</string>
     <string name="reimburse_already_recorded">Ya registrado</string>
-    <string name="reimburse_from">Desde</string>
+    <string name="reimburse_from">De</string>
     <string name="reimburse_from_hint">Quién te pagó de vuelta</string>
     <string name="reimburse_optional">Opcional</string>
     <string name="reimburse_match">Emparejar</string>
@@ -2449,7 +2441,7 @@
     <string name="widget_accounts_description">Tus saldos y patrimonio neto.</string>
     <string name="widget_recent_name">Recientes</string>
     <string name="widget_recent_description">Tus últimas transacciones y un botón para añadir una.</string>
-    <string name="widget_payday_name">Hasta el día de pago</string>
+    <string name="widget_payday_name">Hasta el día de cobro</string>
     <string name="widget_payday_description">Días hasta tu próximo pago y cuánto tienes por día hasta entonces.</string>
     <string name="widget_no_spend_name">Días sin gasto</string>
     <string name="widget_no_spend_description">Los días de este mes en que no gastaste nada y tu racha.</string>
@@ -2462,7 +2454,7 @@
     <string name="widget_runway_name">Autonomía</string>
     <string name="widget_runway_description">Cuántos días dura tu efectivo al ritmo que gastas.</string>
     <string name="widget_calendar_name">Calendario de facturas</string>
-    <string name="widget_calendar_description">Cinco semanas de facturas y días de pago de un vistazo.</string>
+    <string name="widget_calendar_description">Cinco semanas de facturas y días de cobro de un vistazo.</string>
     <string name="widget_open_to_update_widget">Abre UrBudget para actualizar este widget.</string>
     <string name="widget_today">Hoy</string>
     <string name="widget_yesterday">Ayer</string>
@@ -2487,9 +2479,9 @@
     <string name="widget_net_worth_amount">Patrimonio neto %1$s</string>
     <string name="widget_recent_none">Aún no hay transacciones.</string>
     <string name="widget_to_account">Para %1$s</string>
-    <string name="widget_from_account">Desde %1$s</string>
+    <string name="widget_from_account">De %1$s</string>
     <string name="widget_no_category">Sin categoría</string>
-    <string name="widget_payday">Día de pago</string>
+    <string name="widget_payday">Día de cobro</string>
     <string name="widget_payday_none">Programa tu pago para ver la cuenta regresiva.</string>
     <string name="widget_about">aprox. %1$s</string>
     <string name="widget_a_day_until">%1$s al día hasta entonces</string>
@@ -2561,11 +2553,11 @@
         <item quantity="other">Categorías con sobregasto</item>
     </plurals>
     <plurals name="cadence_option_every_months">
-        <item quantity="one">Cada %1$s mes</item>
+        <item quantity="one">Cada mes</item>
         <item quantity="other">Cada %1$s meses</item>
     </plurals>
     <plurals name="group_move_categories_to">
-        <item quantity="one">Mover su %1$s categoría a</item>
+        <item quantity="one">Mover su categoría a</item>
         <item quantity="other">Mover sus %1$s categorías a</item>
     </plurals>
     <plurals name="quick_visible_categories">
@@ -2629,7 +2621,7 @@
         <item quantity="other">%2$s · %1$s transacciones · prom. %3$s</item>
     </plurals>
     <plurals name="report_trend_note">
-        <item quantity="one">último %1$s mes frente al %1$s anterior</item>
+        <item quantity="one">último mes frente al anterior</item>
         <item quantity="other">últimos %1$s meses frente a los %1$s anteriores</item>
     </plurals>
     <plurals name="report_of_days">
@@ -2641,7 +2633,7 @@
         <item quantity="other">de %1$s fuentes</item>
     </plurals>
     <plurals name="report_chart_forecast">
-        <item quantity="one">Saldo proyectado de las cuentas del presupuesto para el próximo %1$s mes</item>
+        <item quantity="one">Saldo proyectado de las cuentas del presupuesto para el próximo mes</item>
         <item quantity="other">Saldo proyectado de las cuentas del presupuesto para los próximos %1$s meses</item>
     </plurals>
     <plurals name="report_in_budget_accounts">
@@ -2685,7 +2677,7 @@
         <item quantity="other">Calendario de pagos con cambios · %1$s pagos</item>
     </plurals>
     <plurals name="loan_show_all_payments">
-        <item quantity="one">Mostrar el %1$s pago</item>
+        <item quantity="one">Mostrar %1$s pago</item>
         <item quantity="other">Mostrar los %1$s pagos</item>
     </plurals>
     <plurals name="span_years">
@@ -3089,7 +3081,7 @@
         <item quantity="other">Eliminar %1$s transacciones</item>
     </plurals>
     <plurals name="assistant_categorize_new">
-        <item quantity="one">Categoriza la %1$s nueva transacción en %2$s.</item>
+        <item quantity="one">Categoriza la nueva transacción en %2$s.</item>
         <item quantity="other">Categoriza las %1$s nuevas transacciones en %2$s.</item>
     </plurals>
     <plurals name="assistant_categorize_first">
@@ -3211,8 +3203,8 @@
     <string name="inspect_all_holdings">Todas las posiciones</string>
     <string name="inspect_whole_range">Todo el período</string>
     <string name="inspect_cumulative">Acumulado</string>
-    <string name="inspect_positive_balances">Saldos positivos</string>
-    <string name="inspect_net_at_statement_dates">Neto a fecha de los extractos</string>
+    <string name="inspect_positive_balances">Total de posiciones largas</string>
+    <string name="inspect_net_at_statement_dates">Valor del extracto</string>
     <string name="inspect_account_balance">Saldo de la cuenta</string>
     <string name="inspect_difference">Diferencia</string>
     <string name="inspect_unattributed_dividends">Dividendos sin asignar</string>
@@ -3237,10 +3229,10 @@
     </plurals>
     <string name="report_cash_covers_part">El efectivo del presupuesto cubre %1$s meses de gasto del presupuesto.</string>
     <string name="report_cash_covers_years">El efectivo del presupuesto cubre más de 10 años de gasto del presupuesto.</string>
-    <string name="report_change_first_tracked">Valoradas por primera vez en este periodo, con ese valor contado como dinero aportado: %1$s.</string>
+    <string name="report_change_first_tracked">Valoradas por primera vez en este periodo, con ese valor contado como aportes netos: %1$s.</string>
     <string name="report_account_on_date">%1$s (%2$s)</string>
     <string name="report_change_ledger">En el estado, sus saldos cambiaron en %1$s, una diferencia de %2$s.</string>
-    <string name="report_cost_incomplete">No se muestran coste, ganancia ni rentabilidad: una cuenta no sabe lo que pagó.</string>
+    <string name="report_cost_incomplete">El costo base no está disponible en todas las cuentas con esta posición, por lo que no se muestran la ganancia ni el rendimiento.</string>
     <string name="report_costs_only">Solo costes de operaciones</string>
     <string name="report_share_of_group">%1$s de %2$s</string>
     <string name="section_balance_only">Solo saldo</string>
@@ -3248,7 +3240,7 @@
     <string name="scheduled_band_out">%1$s salida</string>
     <string name="transaction_delete_message_plain">Puedes deshacer el cambio.</string>
     <string name="funding_targets">Objetivos</string>
-    <string name="funding_met">%1$s de %2$s financiados</string>
+    <string name="funding_met">Financiados: %1$s de %2$s</string>
     <string name="funding_bar">Objetivos financiados</string>
     <string name="funding_percent">%1$s%% financiado</string>
     <string name="funding_still_needed">aún necesario este mes</string>
@@ -3256,13 +3248,13 @@
     <string name="funding_nothing_left">En Sin asignar no queda nada para financiarlos. Mueve dinero desde una categoría que tenga más de lo necesario.</string>
     <string name="funding_no_targets">Aún no hay objetivos. Define un objetivo en una categoría para ver cuánto de los objetivos del mes está financiado.</string>
     <string name="funding_return">Devolver a Sin asignar</string>
-    <string name="funding_show_overspent">Mostrar categorías con exceso de gasto</string>
+    <string name="funding_show_overspent">Mostrar categorías con sobregasto</string>
     <string name="funding_show_extra">Mostrar categorías con más de lo necesario</string>
     <string name="more_ways_to_assign">Más formas de asignar</string>
     <string name="quick_changes_first">Cada opción muestra sus cambios antes de asignar nada.</string>
     <string name="quick_to_categories">%1$s a categorías</string>
     <string name="quick_back_to_unassigned">%1$s de vuelta a Sin asignar</string>
-    <string name="how_available_adds_up">Cómo se suma Disponible</string>
+    <string name="how_available_adds_up">Cómo se calcula Disponible</string>
     <string name="loan_owed_includes">Incluye %1$s de intereses y comisiones estimados.</string>
     <string name="ynab_replace_subcategories">Las subcategorías no se conservan: YNAB no tiene.</string>
     <string name="guide_reminder_when">Cada %1$s a las %2$s, en este teléfono.</string>
@@ -3457,7 +3449,7 @@
     <string name="sms_label_change_spoken">Cambiar subcategoría</string>
     <string name="bank_statement_charge">Cargo del prestamista por la cuota con vencimiento el %1$s</string>
     <string name="bank_statement_charge_replaces">Cargo del prestamista para la cuota del %1$s · reemplaza la estimación de %2$s</string>
-    <string name="bank_option_schedule">Añadir como la programada %1$s del %2$s</string>
+    <string name="bank_option_schedule">Añadir como la transacción programada de %1$s del %2$s</string>
     <string name="bank_option_schedule_plain">Añadir como la transacción programada del %1$s</string>
     <string name="activity_spending_by_subcategory">Gasto por subcategoría</string>
     <string name="activity_spending_excluded">Actividad también cuenta %1$s movido hacia o desde inversiones, algo que Gasto omite.</string>
@@ -3608,7 +3600,7 @@
     <string name="payoff_charge_amount">Importe del cargo (%1$s)</string>
     <string name="payoff_payment_category_hint">La categoría del pago</string>
     <string name="payoff_charge_category">Categoría del cargo</string>
-    <string name="payoff_reshape_replaces">Cargos estimados que reemplazan estas líneas</string>
+    <string name="payoff_reshape_replaces">Cargos estimados reemplazados por estas líneas</string>
     <string name="payoff_estimated_on">%1$s estimados el %2$s</string>
     <string name="payoff_reshape_owed">Pendiente ahora: %1$s; tras este cambio: %2$s.</string>
     <string name="payoff_reshaped_split">Se separaron los intereses y comisiones del pago.</string>
@@ -3804,7 +3796,7 @@
         <item quantity="other">Hasta %2$s · %3$s de %1$s solicitudes hoy</item>
     </plurals>
     <plurals name="widget_set_bills_detail">
-        <item quantity="one">Una factura programada que vence en el próximo %1$s día cuya categoría aún no tiene suficiente</item>
+        <item quantity="one">Una factura programada que vence en %1$s día cuya categoría aún no tiene suficiente</item>
         <item quantity="many">Una factura programada que vence en los próximos %1$s de días cuya categoría aún no tiene suficiente</item>
         <item quantity="other">Una factura programada que vence en los próximos %1$s días cuya categoría aún no tiene suficiente</item>
     </plurals>
@@ -3819,17 +3811,17 @@
         <item quantity="other">%1$s facturas más sin cubrir</item>
     </plurals>
     <plurals name="widget_more_bills_detail">
-        <item quantity="one">Vence en el próximo %1$s día.</item>
+        <item quantity="one">Vence en %1$s día.</item>
         <item quantity="many">Vence en los próximos %1$s de días.</item>
         <item quantity="other">Vence en los próximos %1$s días.</item>
     </plurals>
     <plurals name="widget_all_clear_window">
-        <item quantity="one">Sin sobregasto, y las facturas que vencen en el próximo %1$s día están cubiertas.</item>
+        <item quantity="one">Sin sobregasto, y las facturas que vencen en %1$s día están cubiertas.</item>
         <item quantity="many">Sin sobregasto, y las facturas que vencen en los próximos %1$s de días están cubiertas.</item>
         <item quantity="other">Sin sobregasto, y las facturas que vencen en los próximos %1$s días están cubiertas.</item>
     </plurals>
     <plurals name="widget_all_clear_bills">
-        <item quantity="one">Las facturas que vencen en el próximo %1$s día están cubiertas.</item>
+        <item quantity="one">Las facturas que vencen en %1$s día están cubiertas.</item>
         <item quantity="many">Las facturas que vencen en los próximos %1$s de días están cubiertas.</item>
         <item quantity="other">Las facturas que vencen en los próximos %1$s días están cubiertas.</item>
     </plurals>
@@ -3869,9 +3861,9 @@
         <item quantity="other">%1$s líneas reciben la subcategoría.</item>
     </plurals>
     <plurals name="category_delete_keep_lines_plain">
-        <item quantity="one">%1$s línea recibe la subcategoría; %2$s no pueden tener una y quedan como propias de %3$s.</item>
-        <item quantity="many">%1$s de líneas reciben la subcategoría; %2$s no pueden tener una y quedan como propias de %3$s.</item>
-        <item quantity="other">%1$s líneas reciben la subcategoría; %2$s no pueden tener una y quedan como propias de %3$s.</item>
+        <item quantity="one">%1$s línea no puede tener una y queda como propia de %2$s.</item>
+        <item quantity="many">%1$s líneas no pueden tener una y quedan como propias de %2$s.</item>
+        <item quantity="other">%1$s líneas no pueden tener una y quedan como propias de %2$s.</item>
     </plurals>
     <plurals name="subcategory_count">
         <item quantity="one">%1$s subcategoría</item>
@@ -3884,7 +3876,7 @@
         <item quantity="other">%1$s archivadas</item>
     </plurals>
     <plurals name="target_remove_changes">
-        <item quantity="one">También se quita su %1$s cambio programado.</item>
+        <item quantity="one">También se quita %1$s cambio programado.</item>
         <item quantity="many">También se quitan sus %1$s de cambios programados.</item>
         <item quantity="other">También se quitan sus %1$s cambios programados.</item>
     </plurals>
@@ -3894,7 +3886,7 @@
         <item quantity="other">Pagado en %2$s: %1$s pagos, el último de %3$s, con %4$s de intereses.</item>
     </plurals>
     <plurals name="payoff_reshape_collapse">
-        <item quantity="one">Su %1$s línea de costo (%2$s) pasa a ser un solo cargo en el préstamo, conservado como registro del extracto; el pago pasa a ser una sola transferencia.</item>
+        <item quantity="one">%1$s línea de costo (%2$s) pasa a ser un solo cargo en el préstamo, conservado como registro del extracto; el pago pasa a ser una sola transferencia.</item>
         <item quantity="many">Sus %1$s de líneas de costo (%2$s) pasan a ser un solo cargo en el préstamo, conservado como registro del extracto; el pago pasa a ser una sola transferencia.</item>
         <item quantity="other">Sus %1$s líneas de costo (%2$s) pasan a ser un solo cargo en el préstamo, conservado como registro del extracto; el pago pasa a ser una sola transferencia.</item>
     </plurals>
@@ -4030,7 +4022,6 @@
     <string name="bill">Factura</string>
     <string name="bill_from_its_target">Factura según el objetivo</string>
     <string name="bills_and_income_from_your_plan">Facturas e ingresos de tu plan</string>
-    <string name="budget_calendar">Calendario del presupuesto</string>
     <string name="change_the_target_from_a_month">Cambiar el objetivo a partir de un mes</string>
     <string name="change_with_the_changes">%1$s con los cambios</string>
     <string name="changed_not_applied_yet">Cambiado, aún sin aplicar</string>
@@ -4096,11 +4087,11 @@
         <item quantity="other">Superó su objetivo %1$s meses seguidos</item>
     </plurals>
     <string name="plan_everyday_spending">Planificar el gasto diario</string>
-    <string name="plan_later_months_planned">Los meses posteriores están planificados: cada objetivo cubierto, con lo programado, las facturas de los objetivos y los gastos cotidianos según la previsión.</string>
+    <string name="plan_later_months_planned">Los meses posteriores están planificados: cada objetivo cubierto, con lo programado, las facturas de los objetivos y los gastos cotidianos según la proyección.</string>
     <string name="plan_several_months">Varios meses</string>
-    <string name="plan_tap_a_square">Toca un cuadro para ver su mes y cambiar su objetivo. Toca un mes de la parte superior para verlo día a día.</string>
+    <string name="plan_tap_a_square">Toca un cuadro para ver su mes, cambiar su objetivo o posponerlo. Toca un mes de la parte superior para verlo día a día.</string>
     <string name="plan_tap_income">Toca los ingresos de este mes para añadir lo que esperas ganar cada mes.</string>
-    <string name="plan_tap_later_month">Toca un mes posterior para cambiar su objetivo.</string>
+    <string name="plan_tap_later_month">Toca un mes posterior para cambiar su objetivo o posponerlo. También puedes posponer este mes.</string>
     <string name="planned_funded">Financiación prevista suficiente</string>
     <string name="planned_runs_short">Déficit previsto</string>
     <string name="planned_underfunded">Financiación prevista insuficiente</string>
@@ -4117,8 +4108,6 @@
     <string name="show_categories">Mostrar categorías</string>
     <string name="show_in_each_square">Mostrar en cada casilla</string>
     <string name="show_month_day_by_day">Ver %1$s día a día</string>
-    <string name="skip_these_months">Omitir estos meses</string>
-    <string name="skip_this_month">Omitir este mes</string>
     <string name="spending_in_later_months">Gasto en los meses siguientes</string>
     <string name="spread_evenly_over_the_days">repartido por igual entre los días</string>
     <string name="spread_over_the_months_until_then_and_back_after">Se reparte entre los meses hasta entonces y vuelve al valor anterior después.</string>
@@ -4157,7 +4146,7 @@
     <string name="add_each_purchase_when_it_happens_or_catch_up">Añade cada compra al momento o ponte al día una vez por semana.</string>
     <string name="add_one_account_with_a_name_to_go_on">Añade una cuenta con nombre para continuar.</string>
     <string name="add_rule">Añadir regla</string>
-    <string name="add_your_own">Añade la tuya</string>
+    <string name="add_your_own">Añadir la tuya</string>
     <string name="all_of_it_has_a_job">Todo tiene un propósito.</string>
     <string name="always_use_payee_for_bank_payees_with_match">¿Usar siempre %1$s para beneficiarios bancarios con “%2$s”?</string>
     <string name="amount_is_left_over_it_stays_in_unassigned_for">Sobran %1$s. Queda en Sin asignar para el mes siguiente.</string>
@@ -4224,15 +4213,15 @@
         <item quantity="other">Regla añadida. ¿Aplicarla también a %1$s transacciones anteriores?</item>
     </plurals>
     <string name="seen_in_a_bank_file">Visto en un archivo bancario</string>
-    <string name="set_of_the_owed_you_owe_on_card_is_set_aside_the">%1$s de los %2$s que debes en %3$s están reservados; los otros %4$s esperan al día de pago.</string>
-    <string name="set_of_the_owed_you_owe_on_your_cards_is_set">%1$s de los %2$s que debes en tus tarjetas están reservados; los otros %3$s esperan al día de pago.</string>
+    <string name="set_of_the_owed_you_owe_on_card_is_set_aside_the">%1$s de los %2$s que debes en %3$s están reservados; los otros %4$s esperan al día de cobro.</string>
+    <string name="set_of_the_owed_you_owe_on_your_cards_is_set">%1$s de los %2$s que debes en tus tarjetas están reservados; los otros %3$s esperan al día de cobro.</string>
     <string name="skip_setup">Omitir configuración</string>
     <string name="spreadsheets_and_ynab_can_read_both_files">Las hojas de cálculo y YNAB pueden leer ambos archivos.</string>
     <string name="step_step_of_total">Paso %1$s de %2$s</string>
     <string name="tap_a_category_to_leave_it_out">Toca una categoría para excluirla. Puedes cambiar todo esto después.</string>
     <string name="text_the_bank_uses_e_g_amzn_mktp">Texto que usa el banco, p. ej., AMZN MKTP</string>
-    <string name="the_owed_you_owe_on_card_waits_for_payday">Los %1$s que debes en %2$s esperan al día de pago.</string>
-    <string name="the_owed_you_owe_on_your_cards_waits_for_payday">Los %1$s que debes en tus tarjetas esperan al día de pago.</string>
+    <string name="the_owed_you_owe_on_card_waits_for_payday">Los %1$s que debes en %2$s esperan al día de cobro.</string>
+    <string name="the_owed_you_owe_on_your_cards_waits_for_payday">Los %1$s que debes en tus tarjetas esperan al día de cobro.</string>
     <string name="there_s_nothing_to_assign_yet_add_your_accounts">Aún no hay nada que asignar. Añade tus cuentas y lo que cuesta un mes, luego vuelve a este paso.</string>
     <string name="these_are_your_categories_add_any_that_are">Estas son tus categorías. Añade las que falten.</string>
     <string name="these_are_your_categories_tap_one">Estas son tus categorías. Toca una para excluirla y añade las que falten.</string>
@@ -4253,9 +4242,147 @@
     <string name="you_have_amount_to_plan_with_and_owe_owed_on">Tienes %1$s para planificar y debes %2$s en tarjetas.</string>
     <string name="your_assistant_turns_your_bank_s_texts_into">Tu asistente convierte los mensajes de tu banco en transacciones para revisar. Requiere un asistente conectado.</string>
     <string name="your_budget_is_ready">Tu presupuesto está listo.</string>
-    <string name="your_month_costs_amount_more_than_you_have_right">Tu mes cuesta %1$s más de lo que tienes ahora mismo. El resto espera al día de pago; asígnalo cuando llegue.</string>
+    <string name="your_month_costs_amount_more_than_you_have_right">Tu mes cuesta %1$s más de lo que tienes ahora mismo. El resto espera al día de cobro; asígnalo cuando llegue.</string>
     <string name="your_month_costs_cost_plus_owed_owed_on_card_you">Tu mes cuesta %1$s, más %2$s adeudados en %3$s. Tienes %4$s.</string>
     <string name="your_month_costs_cost_plus_owed_owed_on_your">Tu mes cuesta %1$s, más %2$s adeudados en tus tarjetas. Tienes %3$s.</string>
     <string name="your_month_costs_cost_you_have_have">Tu mes cuesta %1$s. Tienes %2$s.</string>
     <string name="change">Cambiar</string>
+    <string name="report_biggest_subcategory">Mayor subcategoría</string>
+    <string name="report_subcategories_help">Selecciona una subcategoría para ver sus transacciones.</string>
+    <string name="report_subcategories_help_refunds">Las devoluciones reducen el gasto, por lo que una subcategoría puede ser negativa. El anillo muestra solo las que tienen gasto neto; el total y la lista incluyen devoluciones.</string>
+    <string name="report_subcategories_with_spending">Subcategorías con gasto</string>
+    <string name="report_categories_help_detail">Selecciona una categoría para ver sus subcategorías, o sus transacciones si no tiene.</string>
+    <string name="chart_see_subcategories">Ver subcategorías</string>
+    <string name="end_snooze">Reanudar</string>
+    <string name="extra_payment_snoozed_until_month">Pago adicional pospuesto hasta %1$s</string>
+    <string name="name_is_no_longer_snoozed_for_month">%1$s ya no está pospuesto en %2$s.</string>
+    <string name="name_is_snoozed_for_month">En %2$s, el objetivo de %1$s no pedirá nada.</string>
+    <string name="only_the_minimum_payment_is_asked_for_until_then">Hasta entonces, solo se pide el pago mínimo.</string>
+    <string name="only_what_s_scheduled_still_needs_money">Solo lo programado sigue necesitando dinero.</string>
+    <string name="snooze">Posponer</string>
+    <string name="snooze_extra_payment">Posponer el pago adicional</string>
+    <string name="snooze_these_months">Posponer estos meses</string>
+    <string name="snoozed_until_month">Pospuesto hasta %1$s</string>
+    <string name="the_extra_payment_for_name_is_snoozed_for_month">En %2$s no se pedirá el pago adicional de %1$s.</string>
+    <string name="the_target_asks_for_nothing_until_then">Hasta entonces, el objetivo no pide nada.</string>
+    <string name="over_its_target_last_month">Superó su objetivo el mes pasado</string>
+    <string name="cloud_close_shared">Esto también cierra todos los presupuestos compartidos de tu propiedad. Todos perderán el acceso. Transfiere primero la propiedad para seguir compartiendo un presupuesto.</string>
+    <string name="cloud_household">Presupuestos compartidos</string>
+    <string name="cloud_household_detail">Haz el presupuesto con personas de confianza. Los presupuestos compartidos siguen cifrados de extremo a extremo y solo el propietario necesita un plan de sincronización.</string>
+    <string name="cloud_household_encrypted">Los presupuestos se cifran antes de subirse. Solo pueden abrirlos tus dispositivos y las personas con quienes compartas un presupuesto.</string>
+    <string name="household_change_role">%1$s: %2$s. Cambiar función</string>
+    <string name="household_copy">Copiar invitación</string>
+    <string name="household_create">Crear invitación</string>
+    <string name="household_email">Su correo electrónico</string>
+    <string name="household_email_help">El que usa para iniciar sesión en UrBudget. La invitación solo funciona para esa persona.</string>
+    <string name="household_finish">Terminar de unirse</string>
+    <string name="household_invitation">Invitación</string>
+    <string name="household_invitation_for">Invitación para %1$s</string>
+    <string name="household_invite">Invitar a alguien</string>
+    <string name="household_invite_to">Invitar a “%1$s”</string>
+    <string name="household_invited_you">%1$s te ha invitado</string>
+    <string name="household_join">Unirse a un presupuesto</string>
+    <string name="household_joined">Te has unido. El presupuesto se abrirá aquí cuando se sincronice el dispositivo de su propietario.</string>
+    <string name="household_more">Más sobre %1$s</string>
+    <string name="household_paste">Pega la invitación que recibiste</string>
+    <string name="household_paste_help">Puedes pegar el mensaje completo. Verás de quién es antes de unirte.</string>
+    <string name="household_qr">Código QR de la invitación</string>
+    <string name="household_role">Qué puede hacer</string>
+    <string name="household_row">Invita a otras personas y únete a presupuestos compartidos contigo.</string>
+    <string name="household_scan_help">¿Están juntos ahora? Puede escanear esto en UrBudget desde su teléfono, en Unirse a un presupuesto.</string>
+    <string name="household_scanner_unavailable">No se puede usar la cámara. Pega la invitación en su lugar o permite el acceso a la cámara para UrBudget en los ajustes del teléfono.</string>
+    <string name="household_send">Enviar invitación</string>
+    <string name="household_setup">Activa o desbloquea la sincronización en este dispositivo y te unirás enseguida.</string>
+    <string name="household_share">Compartir un presupuesto</string>
+    <string name="household_sharing">Gestionar el uso compartido</string>
+    <string name="household_sign_in">Te han invitado a un presupuesto. Inicia sesión con el correo al que se envió la invitación.</string>
+    <string name="household_sign_out">Los presupuestos compartidos se cierran aquí hasta que vuelvas a iniciar sesión.</string>
+    <string name="household_view_only">Solo lectura</string>
+    <string name="household_view_only_detail">Puedes ver este presupuesto, pero no cambiarlo. Su propietario puede darte permiso para editarlo.</string>
+    <string name="household_you">Tú</string>
+    <string name="sign_out_of_urbudget">¿Cerrar sesión de UrBudget?</string>
+    <string name="sync_stops_on_this_device_and_it_forgets_the">La sincronización se detiene en este dispositivo y olvida la clave de sincronización. Tus presupuestos aquí se quedan tal cual.</string>
+    <plurals name="bank_fixes_applied_of_count">
+        <item quantity="one">%2$s de %1$s corrección aplicada.</item>
+        <item quantity="other">%2$s de %1$s correcciones aplicadas.</item>
+    </plurals>
+    <string name="date_to">Hasta</string>
+    <plurals name="quick_categories_change_count">
+        <item quantity="one">%2$s de %1$s categoría con cambios.</item>
+        <item quantity="other">%2$s de %1$s categorías con cambios.</item>
+    </plurals>
+    <string name="report_age_change">Cambio %1$s</string>
+    <string name="assistant_choose_model">Elige un modelo</string>
+    <string name="assistant_choose_model_help">Elige uno que pueda usar herramientas, con un contexto de al menos 32K tokens.</string>
+    <string name="assistant_custom_help">Cualquier servicio de IA que funcione con la API de OpenAI. Su empresa te cobra el uso y tu clave solo se envía a esta dirección.</string>
+    <string name="assistant_model_name">Nombre del modelo (opcional)</string>
+    <string name="assistant_model_name_help">Solo hace falta si el servicio no muestra la lista de sus modelos.</string>
+    <string name="assistant_provider_custom">Otro servicio de IA (compatible con OpenAI)</string>
+    <string name="assistant_service_address">Dirección del servicio</string>
+    <string name="connected_to_address">Conectado a %1$s.</string>
+    <string name="cloud_remove_device">¿Eliminar este dispositivo?</string>
+    <string name="cloud_remove_device_detail">Elimina solo una instalación antigua. La sincronización podrá continuar sin esperar la actualización. El dispositivo conserva sus presupuestos locales y su clave. La aplicación actualizada podrá volver a registrarse.</string>
+    <string name="cloud_reset_recovery_warning">Recupera primero los cambios sin enviar de los presupuestos compartidos en tus otros dispositivos. Tras el restablecimiento, una copia local podría requerir tu frase de contraseña anterior o el código de recuperación.</string>
+    <string name="holdings_weight">Peso</string>
+    <string name="report_cash_in">Entradas de efectivo</string>
+    <string name="report_cash_out">Salidas de efectivo</string>
+    <string name="report_ending_value">Valor final</string>
+    <string name="report_total_return">Rendimiento total</string>
+    <string name="reports_by_security_type">Por tipo de valor</string>
+    <string name="a_usual_month">Un mes habitual</string>
+    <string name="add_income">Añadir ingreso</string>
+    <string name="add_your_income_to_see_what_each_month_leaves">Añade tus ingresos para ver cuánto queda cada mes.</string>
+    <string name="amount_more_a_month_covers_it">Se cubre con %1$s más al mes.</string>
+    <string name="amount_unassigned_by_month">%1$s sin asignar para %2$s</string>
+    <string name="available_amount">Disponible %1$s</string>
+    <string name="available_at_the_end_of_each_month">Disponible al final de cada mes</string>
+    <string name="by_then_more_is_planned_than_you_have">Para entonces hay más planificado de lo que tienes y esperas ganar.</string>
+    <plurals name="count_more_run_short_too">
+        <item quantity="one">%1$s más también se queda corta.</item>
+        <item quantity="other">%1$s más también se quedan cortas.</item>
+    </plurals>
+    <string name="cover_it">Cubrirlo</string>
+    <string name="day_by_day">Día a día</string>
+    <string name="different_in_month">Diferente en %1$s</string>
+    <string name="every_month_looks_the_same">Todos los meses son iguales.</string>
+    <string name="give_your_categories_targets_to_see_the_months">Pon objetivos a tus categorías para ver los próximos meses.</string>
+    <string name="hide_categories_without_a_target">Ocultar categorías sin objetivo</string>
+    <string name="name_is_amount_short">A %1$s le faltan %2$s</string>
+    <string name="its_amount_bill_is_due_date">Su factura de %1$s vence el %2$s.</string>
+    <string name="its_year">Ver su año</string>
+    <string name="left_over">Queda</string>
+    <string name="left_over_each_month">Lo que queda cada mes</string>
+    <string name="money_left_from_earlier_months_covers_it">Lo cubre lo que queda de los meses anteriores.</string>
+    <string name="money_runs_out_in_month">El dinero se acaba en %1$s</string>
+    <string name="month_asks_for_amount">%1$s pide %2$s</string>
+    <string name="month_goes_over_by_amount">%1$s se pasa por %2$s</string>
+    <string name="month_leaves">En %1$s quedan</string>
+    <string name="month_leaves_amount">En %1$s quedan %2$s</string>
+    <string name="name_runs_short_in_month">%1$s se queda corto en %2$s</string>
+    <string name="not_snoozed_any_more">Ya no está pospuesto</string>
+    <string name="nothing_is_planned_yet">Aún no hay nada planificado</string>
+    <string name="nothing_more_to_set_aside">No hay que apartar más</string>
+    <string name="nothing_out_of_the_ordinary">Nada fuera de lo habitual.</string>
+    <string name="plan_ahead">Planificar</string>
+    <string name="planned_amount_label">Planificado</string>
+    <string name="planned_each_month">Planificado cada mes</string>
+    <plurals name="show_count_without_a_target">
+        <item quantity="one">Mostrar %1$s sin objetivo</item>
+        <item quantity="other">Mostrar %1$s sin objetivo</item>
+    </plurals>
+    <string name="split_over_the_months_until_you_need_it">Se reparte entre los meses hasta que lo necesites y luego vuelve a lo normal.</string>
+    <string name="tap_a_month_to_change_it_or_slide_across">Toca un mes para cambiarlo, o desliza sobre varios.</string>
+    <string name="there_isnt_enough_left_from_earlier_months">No queda suficiente de los meses anteriores.</string>
+    <string name="usually_spends_amount">Suele gastar %1$s</string>
+    <string name="what_do_you_expect_to_earn">¿Cuánto esperas ganar?</string>
+    <string name="whats_different">Qué cambia</string>
+    <string name="your_budget_accounts_balance_with_whats_scheduled">El saldo de tus cuentas del presupuesto, con lo programado, las facturas de los objetivos, los días de cobro y el gasto cotidiano.</string>
+    <string name="your_targets_cover_every_bill_ahead">Tus objetivos cubren todas las próximas facturas.</string>
+    <string name="youre_covered_through_month">Estás cubierto hasta %1$s</string>
+    <string name="until_you_add_your_income_the_days_only_show_what_goes_out">Hasta que añadas tus ingresos, los días solo muestran lo que sale.</string>
+    <string name="account_type_term_deposit">Depósitos a plazo</string>
+    <string name="term_deposits_all">Todos los bancos</string>
+    <string name="term_deposits_due">%1$s pendientes</string>
+    <string name="term_deposits_from">Mes inicial</string>
+    <string name="term_deposits_to">Mes final</string>
 </resources>

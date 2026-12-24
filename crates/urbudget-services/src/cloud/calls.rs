@@ -9,8 +9,8 @@ use serde_json::{json, Value};
 /// The methods `dispatch` answers. Not every `sync_` method is sync's: `sync_ynab` is YNAB's.
 pub const METHODS: &[&str] = &[
     "cloud_status", "account_start", "account_verify", "account_overview", "account_sign_out", "account_open",
-    "account_delete", "sync_now", "sync_enable", "sync_signal", "sync_wait", "sync_stop_wait", "sync_dismiss_notes",
-    "sync_key_info", "sync_devices", "sync_setup", "sync_unlock", "sync_upgrade", "sync_reset", "sync_recovery_create",
+    "account_delete", "sync_household", "sync_resources", "sync_membership", "sync_now", "sync_enable", "sync_signal", "sync_wait", "sync_stop_wait", "sync_dismiss_notes",
+    "sync_key_info", "sync_devices", "sync_remove_device", "sync_setup", "sync_unlock", "sync_upgrade", "sync_reset", "sync_recovery_create",
     "sync_recovery_unsaved", "sync_recovery_saved", "sync_pair_offer", "sync_pair_state", "sync_pair_cancel",
     "sync_pair_approve", "sync_pair_request", "sync_pair_wait", "sync_download", "sync_lock",
 ];
@@ -56,7 +56,11 @@ fn done(result: Result<(), String>) -> Result<Value, String> {
 ///
 /// Methods with no answer answer null.
 pub async fn dispatch(cloud: &Cloud, db: &Database, library: &Library, method: &str, p: &Value) -> Result<Value, String> {
+    let prior=cloud.selected_account();
     let result = call(cloud, db, library, method, p).await;
+    if method=="sync_lock" || cloud.selected_account()!=prior {
+        v2::close_unreadable(db,library)?;
+    }
     // The account's own answers are already in the app's language (`super::failure`).
     if method.starts_with("sync_") { result.map_err(super::told::answer) } else { result }
 }
@@ -69,7 +73,9 @@ async fn call(cloud: &Cloud, db: &Database, library: &Library, method: &str, p: 
         "account_overview" => super::account_overview(cloud).await,
         "account_sign_out" => value(super::account_sign_out(cloud).await?),
         "account_open" => done(super::account_open(cloud, text("next")?).await),
-        "account_delete" => value(super::account_delete(cloud, text("confirm")?).await?),
+        "account_delete" => value(super::account_delete(cloud, text("confirm")?,optional(p,"closeOwned")?).await?),
+        "sync_household" => v2::household(cloud,db,library,p).await,
+        "sync_resources"|"sync_membership"=>v2::resources(cloud,db,library,(method=="sync_membership").then_some(p)).await,
         "sync_now" => {
             let open_clean = optional::<bool>(p, "openClean")?.unwrap_or(true);
             value(sync::sync_pass(cloud, db, library, open_clean, p["automatic"] == true).await?)
@@ -80,7 +86,7 @@ async fn call(cloud: &Cloud, db: &Database, library: &Library, method: &str, p: 
             value(v2::enable(cloud, library, field(p, "enabled")?, &optional::<Vec<String>>(p, "ids")?.unwrap_or_default())?)
         }
         "sync_signal" => {
-            live::signal(cloud);
+            live::saved(cloud);
             Ok(Value::Null)
         }
         "sync_wait" => Ok(json!({ "wake": live::wait(cloud, library).await? })),
@@ -90,13 +96,14 @@ async fn call(cloud: &Cloud, db: &Database, library: &Library, method: &str, p: 
         }
         "sync_dismiss_notes" => done(v2::dismiss_notes(cloud, db, library, &text("id")?, &text("token")?)),
         "sync_key_info" => sync::sync_key_info(cloud, library).await,
+        "sync_remove_device" => v2::remove_device(cloud, library, &text("id")?).await,
         "sync_devices" => v2::devices(cloud, library).await,
         // Without a passphrase these make a recovery code here and answer with it as `recoveryCode`.
         "sync_setup" => sync::sync_setup(cloud, db, library, optional(p, "passphrase")?).await,
         // Whatever was scanned or typed: a device code, the recovery code or the passphrase.
         "sync_unlock" => sync::sync_unlock(cloud, db, library, text("secret")?).await,
         "sync_upgrade" => sync::sync_upgrade(cloud, db, library, optional(p, "passphrase")?).await,
-        "sync_reset" => sync::sync_reset(cloud, db, library, optional(p, "passphrase")?).await,
+        "sync_reset" => sync::sync_reset(cloud, db, library, optional(p, "passphrase")?,optional(p,"closeOwned")?).await,
         "sync_recovery_create" => recovery::create(cloud, library).await,
         "sync_recovery_unsaved" => recovery::unsaved_code(cloud, library),
         "sync_recovery_saved" => done(recovery::saved(cloud, library)),

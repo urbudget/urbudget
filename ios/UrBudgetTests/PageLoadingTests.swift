@@ -17,6 +17,16 @@ import XCTest
 
     // MARK: PageKeep
 
+    func testSnapshotBackedRegisterDoesNotKeepAnIndexPerPastFilter() {
+        let pages = keep()
+        let register = RegisterShown(sections: [], awaiting: 0, schedules: [])
+        pages.keep("register", scope: "all", version: 1, owner: "a", register)
+        pages.keep("register", scope: "filtered", version: 1, owner: "a", register)
+        XCTAssertEqual(pages.count("register"), 2)
+        pages.keep("register", scope: "all", version: 2, owner: "a", register as Any)
+        XCTAssertEqual(pages.count("register"), 1)
+    }
+
     func testKeepsAValuePerScope() {
         let keep = keep()
         keep.keep("reports", scope: "2026-10", version: 3, owner: "a", "October")

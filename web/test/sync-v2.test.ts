@@ -4,6 +4,7 @@ import { testEnv, type TestEnv } from "./fakes";
 import { hex, sha256 } from "../src/util";
 import { canonical, manifestDigest, type Manifest } from "../src/sync-v2/protocol";
 import { maintainSyncV2, reclaimObjects } from "../src/sync-v2/objects";
+import { queueTurn, yieldTurn } from "../src/sync-v2/turns";
 import { cleanupSyncObjects } from "../src/sync";
 
 let env: TestEnv;
@@ -59,10 +60,9 @@ describe("sync v2 publication", () => {
     await setup();
     const initial = await content("2");
     await perform("2", initial.m, initial.bytes);
-    env.SYNC_ACTIONS_ENABLED = "1";
     const update = async (sequence:number, parent:number, writer:string) => {
       const page = await content(String(sequence), {kind:"update", incarnation:"incarnation_2", expectedVersion:String(parent), newIncarnation:undefined});
-      page.m.payload!.context.writer = writer;
+      if (writer) page.m.payload!.context.writer = writer;
       page.m.editIds = ["save_"+sequence];
       page.m.editProofs = ["Y".repeat(43)];
       return (await perform(String(sequence),page.m,page.bytes)).receipt;
@@ -75,7 +75,7 @@ describe("sync v2 publication", () => {
     expect((await update(6,2,"effects-1")).budget.version).toBe("3");
     const count = async () => (await env.DB.prepare("SELECT COUNT(*) AS n FROM sync_action_history").first<{n:number}>())?.n;
     expect(await count()).toBe(1);
-    expect((await update(7,3,"actions-base-1")).code).toBe("upgrade_required");
+    expect((await update(7,3,"")).code).toBe("upgrade_required");
     expect((await update(8,3,"effects-base-1")).budget.version).toBe("4");
     expect(await count()).toBe(0);
     const read = await call("/budgets/budget_a/receipts", {method:"POST",headers:await scope(),
@@ -96,7 +96,7 @@ describe("sync v2 publication", () => {
     });
     expect((await receipts.json()).receipts).toHaveLength(5);
     const trash: Manifest = { ...initial.m, kind: "trash", incarnation: "incarnation_2", expectedVersion: "33",
-      operationId: "legacy_trash", writer: "actions-1" };
+      operationId: "legacy_trash" };
     delete trash.payload;
     delete trash.newIncarnation;
     expect((await perform("38", trash)).receipt.code).toBe("upgrade_required");
@@ -104,10 +104,10 @@ describe("sync v2 publication", () => {
     const restore = async (seq: string, writer: string) => {
       const page = await content(seq, { kind: "restore", incarnation: "incarnation_2", expectedVersion: "34",
         source: { incarnation: "incarnation_2", version: "34", sha256: initial.m.payload!.sha256 } });
-      page.m.payload!.context.writer = writer;
+      if (writer) page.m.payload!.context.writer = writer;
       return (await perform(seq, page.m, page.bytes)).receipt;
     };
-    expect((await restore("40", "actions-base-1")).code).toBe("upgrade_required");
+    expect((await restore("40", "")).code).toBe("upgrade_required");
     expect((await restore("41", "effects-base-1")).budget).toMatchObject({
       incarnation: "incarnation_41", state: "active", version: "35"
     });
@@ -115,11 +115,12 @@ describe("sync v2 publication", () => {
 
   it("matches opaque edit proofs to a scoped prefix after compaction", async () => {
     await setup();
-    env.SYNC_ACTIONS_ENABLED = "1";
     const initial = await content("2");
+    env.SYNC_EFFECTS_ENABLED = "1";
+    initial.m.payload!.context.writer = "effects-base-1";
     await perform("2", initial.m, initial.bytes);
     const page = await content("3", {kind:"update", incarnation:"incarnation_2", expectedVersion:"1", newIncarnation:undefined});
-    page.m.payload!.context.writer = "actions-1";
+    page.m.payload!.context.writer = "effects-1";
     page.m.editIds = ["first","second"];
     page.m.editProofs = ["X".repeat(43)];
     expect((await post("/mutations/3/prepare",page.m)).status).toBe(400);
@@ -127,7 +128,7 @@ describe("sync v2 publication", () => {
     const accepted = await perform("3",page.m,page.bytes);
     expect(accepted.receipt.editProofs).toEqual(page.m.editProofs);
     const checkpoint = await content("4", {kind:"update",incarnation:"incarnation_2",expectedVersion:"2",newIncarnation:undefined});
-    checkpoint.m.payload!.context.writer = "actions-base-1";
+    checkpoint.m.payload!.context.writer = "effects-base-1";
     checkpoint.m.editIds = ["third"];
     checkpoint.m.editProofs = ["Y".repeat(43)];
     await perform("4",checkpoint.m,checkpoint.bytes);
@@ -143,27 +144,31 @@ describe("sync v2 publication", () => {
   it("orders concurrent encrypted action pages once and fences replacement checkpoints", async () => {
     await setup();
     const initial = await content("2");
+    env.SYNC_EFFECTS_ENABLED = "1";
+    initial.m.payload!.context.writer = "effects-base-1";
     await perform("2", initial.m, initial.bytes);
     await registered("device_b");
     const update = async (seq: string, device: string, version: string, writer: string, data: string) => {
-      const next = await content(seq, { installationId: device, kind: "update", incarnation: "incarnation_2",
+      const next = await content(seq, { installationId: device, operationId: device === installationId ? "operation_"+seq : device+"_"+seq, kind: "update", incarnation: "incarnation_2",
         newIncarnation: undefined, expectedVersion: version }, data);
-      next.m.payload!.context.writer = writer;
-      if (writer.startsWith("actions")) next.m.editIds = [`first_${device}_${seq}`, `second_${device}_${seq}`];
+      if (writer) {
+        next.m.payload!.context.writer = writer;
+        next.m.editIds = [`first_${device}_${seq}`, `second_${device}_${seq}`];
+        next.m.editProofs = next.m.editIds.map(() => "x".repeat(43));
+      }
       return perform(seq, next.m, next.bytes);
     };
     const read = async (version: string, at: string) =>
       call(`/budgets/budget_a/content?version=${version}&incarnation=incarnation_2&at=${at}`, { headers: await scope() });
-    const append = (seq: string, device: string) => update(seq, device, "1", "actions-1", device);
-    expect((await append("3", installationId)).receipt.code).toBe("activation_disabled");
-    env.SYNC_ACTIONS_ENABLED = "1";
+    const append = (seq: string, device: string) => update(seq, device, "1", "effects-1", device);
+    expect((await update("3", installationId, "1", "", "legacy")).receipt.code).toBe("upgrade_required");
     const first = await append("4", installationId);
     expect(first.receipt.budget.version).toBe("2");
-    env.SYNC_ACTIONS_ENABLED = "0";
+    env.SYNC_EFFECTS_ENABLED = "0";
     const rejected = await append("1", "device_b");
     expect(rejected.receipt.code).toBe("conflict");
     expect(await append("1", "device_b")).toEqual(rejected);
-    const retry = () => update("2", "device_b", "2", "actions-1", "device_b");
+    const retry = () => update("2", "device_b", "2", "effects-1", "device_b");
     const second = await retry();
     expect(second.receipt.budget.version).toBe("3");
     expect(await retry()).toEqual(second);
@@ -173,17 +178,18 @@ describe("sync v2 publication", () => {
     expect(await (await read("3", "1")).text()).toBe("synthetic encrypted snapshot");
     expect(await (await read("3", "2")).text()).toBe(installationId);
     expect((await read("2", "1")).status).toBe(409);
-    expect((await update("5", installationId, "3", "ordered-1", "legacy")).receipt.code).toBe("upgrade_required");
-    expect((await update("6", installationId, "2", "actions-base-1", "stale")).receipt.code).toBe("conflict");
-    expect((await update("7", installationId, "3", "actions-base-1", "checkpoint")).receipt.budget.version).toBe("4");
+    expect((await update("5", installationId, "3", "", "legacy")).receipt.code).toBe("upgrade_required");
+    expect((await update("6", installationId, "2", "effects-base-1", "stale")).receipt.code).toBe("conflict");
+    expect((await update("7", installationId, "3", "effects-base-1", "checkpoint")).receipt.budget.version).toBe("4");
     expect((await read("4", "2")).status).toBe(409);
     expect(await env.DB.prepare("SELECT * FROM sync_action_history").first()).toBeNull();
     expect(await append("4", installationId)).toEqual(first);
     // A new delivery sequence cannot reuse that immutable page ID.
     const copy = await content("8", { operationId: "operation_4", kind: "update",
       incarnation: "incarnation_2", newIncarnation: undefined, expectedVersion: "4" });
-    copy.m.payload!.context.writer = "actions-1";
+    copy.m.payload!.context.writer = "effects-1";
     copy.m.editIds = ["fresh_edit"];
+    copy.m.editProofs = ["Y".repeat(43)];
     expect((await perform("8", copy.m, copy.bytes)).receipt.code).toBe("operation_reused");
     const ids = [`first_${installationId}_4`, `second_${installationId}_4`];
     expect(first.receipt.edits).toEqual(ids.map((id, ordinal) => ({ id, ordinal })));
@@ -194,24 +200,49 @@ describe("sync v2 publication", () => {
     copy.m.operationId = "different_id";
     copy.m.payload!.context.operationId = copy.m.operationId;
     copy.m.editIds.push(ids[0]);
+    copy.m.editProofs.push("Y".repeat(43));
     const reused = await perform("9", copy.m, copy.bytes);
     expect(reused.receipt.code).toBe("edit_reused");
     expect(reused.receipt.edits).toEqual([]);
     expect((await lookup("fresh_edit")).status).toBe(404);
   });
+  it("retires a preview slot staged before the upgrade without installing it", async () => {
+    await setup();
+    const { m, bytes } = await content("2");
+    const { digest } = await (await post("/mutations/2/prepare", m)).json();
+    expect((await call("/mutations/2/blob", { method:"PUT",headers:{...headers(),"X-Sync-Digest":digest},body:bytes })).status).toBe(200);
+    m.payload!.context.writer = "ordered-1";
+    const oldDigest = await manifestDigest(m);
+    await env.DB.prepare("UPDATE sync_staging_v2 SET manifest=?1,digest=?2 WHERE digest=?3")
+      .bind(canonical(m),oldDigest,digest).run();
+    const finish = async () => (await post("/mutations/2/commit", {digest:oldDigest})).json();
+    const done = await finish();
+    expect(done.receipt).toMatchObject({outcome:"rejected",code:"upgrade_required"});
+    expect(await finish()).toEqual(done);
+    expect(await env.DB.prepare("SELECT 1 FROM sync_heads_v2").first()).toBeNull();
+    const fresh = await content("3");
+    expect((await perform("3",fresh.m,fresh.bytes)).receipt.budget.version).toBe("1");
+  });
+
   it("rejects malformed edit lists before reserving the installation slot", async () => {
     await setup();
     const initial = await content("2");
+    env.SYNC_EFFECTS_ENABLED = "1";
+    initial.m.payload!.context.writer = "effects-base-1";
     await perform("2", initial.m, initial.bytes);
-    env.SYNC_ACTIONS_ENABLED = "1";
     const next = await content("3", { kind: "update", incarnation: "incarnation_2",
       newIncarnation: undefined, expectedVersion: "1" });
-    next.m.payload!.context.writer = "actions-1";
+    for (const retired of ["ordered-1","actions-1","actions-base-1"]) {
+      next.m.payload!.context.writer = retired;
+      expect((await post("/mutations/3/prepare", { ...next.m, editIds:["a"],editProofs:["p".repeat(43)] })).status).toBe(400);
+    }
+    next.m.payload!.context.writer = "effects-1";
     for (const editIds of [undefined, [], ["same", "same"], [""], [1], Array.from({ length: 513 }, (_, i) => "a" + i)]) {
-      const response = await post("/mutations/3/prepare", { ...next.m, editIds });
+      const response = await post("/mutations/3/prepare", { ...next.m, editIds, editProofs: editIds?.map(() => "Z".repeat(43)) });
       expect(response.status).toBe(400);
     }
     next.m.editIds = Array.from({ length: 512 }, (_, i) => "a" + i);
+    next.m.editProofs = next.m.editIds.map(() => "Y".repeat(43));
     const accepted = await perform("3", next.m, next.bytes);
     expect(accepted.receipt.edits).toHaveLength(512);
     expect(accepted.receipt.edits.at(-1)).toEqual({ id: "a511", ordinal: 511 });
@@ -426,9 +457,71 @@ describe("sync v2 account controls and retention", () => {
       expect((await app.request("/api/v1/sync/budgets/budget_a",{method,headers:auth},env)).status).toBe(426);
     }
   });
+  it("moves an account's budgets once every device it uses has an updated app", async () => {
+    env.SYNC_EFFECTS_ENABLED = "updated";
+    const updated = { "X-Sync-Resources": "1" };
+    const as = async (device: string, extra: Record<string, string> = {}) => (await call("/bootstrap", { headers: { "X-Sync-Installation": device, ...extra } })).json();
+    const flag = (device: string) => env.DB.prepare("SELECT updated FROM sync_installations_v2 WHERE installation_id=?1").bind(device).first<number>("updated");
+    await setup();
+    await registered("device_b");
+    const a = await content("2");
+    expect((await perform("2", a.m, a.bytes)).receipt.outcome).toBe("accepted");
+    const move = async (sequence: string, version: string) => {
+      const next = await content(sequence, { kind: "update", incarnation: "incarnation_2", newIncarnation: undefined, expectedVersion: version, editIds: [`edit_${sequence}`], editProofs: ["Y".repeat(43)] });
+      next.m.payload!.context.writer = "effects-base-1";
+      return (await perform(sequence, next.m, next.bytes)).receipt;
+    };
+    // One device's app is updated: its first question says so. The other one still holds the budget back.
+    expect(await as(installationId, updated)).toMatchObject({ effects: false, waitsForUpdates: true, convertLegacy: false });
+    expect([await flag(installationId), await flag("device_b")]).toEqual([1, 0]);
+    expect((await move("3", "1")).code).toBe("activation_disabled");
+    // Released apps go on syncing meanwhile.
+    const old = await content("4", { kind: "update", incarnation: "incarnation_2", newIncarnation: undefined, expectedVersion: "1" });
+    expect((await perform("4", old.m, old.bytes)).receipt.outcome).toBe("accepted");
+    // The other device updates too: nothing else has to happen, and no switch is turned.
+    expect(await as("device_b", updated)).toMatchObject({ effects: true, waitsForUpdates: false, convertLegacy: true });
+    expect((await move("5", "2")).outcome).toBe("accepted");
+    // Once moved, stays moved: a device still on a released app that turns up later is told to update.
+    await registered("device_c");
+    expect(await as(installationId, updated)).toMatchObject({ effects: true, waitsForUpdates: false });
+    expect((await move("6", "3")).outcome).toBe("accepted");
+    const late = await content("7", { kind: "update", incarnation: "incarnation_2", newIncarnation: undefined, expectedVersion: "4" });
+    expect((await perform("7", late.m, late.bytes)).receipt.code).toBe("upgrade_required");
+  });
+  it("isn't held back by an old app on a device that is out of use, removed or cut off", async () => {
+    env.SYNC_EFFECTS_ENABLED = "updated";
+    const updated = { "X-Sync-Resources": "1", "X-Sync-Installation": installationId };
+    const waits = async () => (await (await call("/bootstrap", { headers: updated })).json()).waitsForUpdates;
+    await setup();
+    // An account on updated apps only, such as a new one, never waits.
+    expect(await waits()).toBe(false);
+    await registered("device_b");
+    const seen = (at: string | null, created = new Date().toISOString()) => env.DB.prepare("UPDATE sync_installations_v2 SET last_seen_at=?1,created_at=?2 WHERE installation_id='device_b'").bind(at, created).run();
+    const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString();
+    expect(await waits()).toBe(true);
+    await seen(daysAgo(13), daysAgo(90)); expect(await waits()).toBe(true);
+    await seen(daysAgo(15), daysAgo(90)); expect(await waits()).toBe(false);
+    await seen(null, daysAgo(1)); expect(await waits()).toBe(true);
+    // Opened again after a month, it counts again until it's updated.
+    await seen(daysAgo(30), daysAgo(90)); expect(await waits()).toBe(false);
+    expect((await call("/catalog/changes?after=0", { headers: { ...(await scope()), "X-Sync-Installation": "device_b" } })).status).toBe(200);
+    expect(await waits()).toBe(true);
+    await env.DB.prepare("UPDATE sync_installations_v2 SET cut_off=1 WHERE installation_id='device_b'").run();
+    expect(await waits()).toBe(false);
+    await env.DB.prepare("UPDATE sync_installations_v2 SET cut_off=0 WHERE installation_id='device_b'").run();
+    expect(await waits()).toBe(true);
+    // A second Pixel can have the same display name. It cannot retire the first.
+    await env.DB.prepare("UPDATE sync_installations_v2 SET device='Pixel' WHERE installation_id='device_b'").run();
+    await seen(daysAgo(2), daysAgo(90));
+    await post("/installations", { installationId: "device_again", device: "Pixel" }, "device_again");
+    await env.DB.prepare("UPDATE sync_installations_v2 SET updated=1 WHERE installation_id='device_again'").run();
+    expect(await waits()).toBe(true);
+    await seen(new Date(Date.now() + 1000).toISOString(), daysAgo(90)); expect(await waits()).toBe(true);
+    expect((await call("/installations/device_b", { method: "DELETE", headers: auth })).status).toBe(200);
+    expect(await waits()).toBe(false);
+  });
   it("conditionally converts seven active and two retained heads without restoring or extending trash", async () => {
     env.SYNC_EFFECTS_ENABLED = "1";
-    env.SYNC_ACTIONS_ENABLED = "0";
     await env.DB.prepare("INSERT INTO sync_keys(user_id,salt,key_check,created_at,generation) VALUES (?1,'abcdefghijklmnop','check','2026-01-01',7)").bind(accountId).run();
     for (let n=0;n<9;n++) {
       await env.SYNC.put(`source_${n}`, "legacy bytes");
@@ -437,7 +530,7 @@ describe("sync v2 account controls and retention", () => {
     await registered();
     await perform("1",{ accountId, installationId, operationId:"migrate", kind:"migrateProtocol", keyGeneration:"7", catalogEpoch:(await boot()).catalogEpoch, expectedProtocol:1 });
     const b = await boot();
-    expect(b).toMatchObject({effects:true, convertLegacy:true, actions:false});
+    expect(b).toMatchObject({effects:true, convertLegacy:true});
     env.SYNC_V2_PUBLICATION_PAUSED = "1";
     expect(await boot()).toMatchObject({effects:true, convertLegacy:false, publicationPaused:true});
     delete env.SYNC_V2_PUBLICATION_PAUSED;
@@ -539,6 +632,127 @@ describe("sync v2 account controls and retention", () => {
 });
 
 describe("sync v2 adversarial ordering and faults", () => {
+  it("looks up turns without scanning the global membership or identity tables", () => {
+    for (const m of [{}, { resource: {} }] as Manifest[]) {
+      for (const sql of [`SELECT CASE ${yieldTurn(m)} ELSE 0 END`, queueTurn(m, "1")]) {
+        const plan = env.DB.sqlite.prepare("EXPLAIN QUERY PLAN " + sql).all();
+        for (const row of plan) expect(row.detail).not.toMatch(/SCAN (sync_members|sync_budget_identities|sync_update_turns)\b/);
+      }
+    }
+  });
+
+  function page(m: Manifest) {
+    m.payload!.context.writer = "effects-1";
+    m.editIds = ["edit_" + m.operationId];
+    m.editProofs = ["x".repeat(43)];
+  }
+
+  async function race() {
+    await setup();
+    env.SYNC_EFFECTS_ENABLED = "1";
+    const base = await content("2");
+    base.m.payload!.context.writer = "effects-base-1";
+    await perform("2", base.m, base.bytes);
+    await registered("device_b");
+    await registered("device_c");
+    const update = async (device: string, seq: number, parent: number) => {
+      const { m, bytes } = await content(String(seq), { kind: "update", installationId: device,
+        operationId: device + "_" + seq, expectedVersion: String(parent), incarnation: "incarnation_2",
+        newIncarnation: undefined });
+      page(m);
+      return (await perform(String(seq), m, bytes)).receipt;
+    };
+    expect((await update(installationId, 3, 1)).code).toBe("accepted");
+    expect((await update("device_b", 1, 1)).code).toBe("conflict");
+    return update;
+  }
+
+  it("does not reserve an ordered budget for a stale legacy writer", async () => {
+    const update = await race();
+    const legacy = await content("1", { kind: "update", installationId: "device_c",
+      expectedVersion: "1", incarnation: "incarnation_2", newIncarnation: undefined });
+    expect((await perform("1", legacy.m, legacy.bytes)).receipt.code).toBe("conflict");
+    expect((await update("device_b", 2, 2)).code).toBe("accepted");
+    expect((await update(installationId, 4, 3)).code).toBe("accepted");
+  });
+
+  it("orders repeated conflicts without letting a duplicate request move or renew a turn", async () => {
+    const update = await race();
+    const turns = () => env.DB.sqlite.prepare("SELECT installation_id,ticket,expires_at FROM sync_update_turns ORDER BY ticket").all();
+    const oldest = turns()[0];
+    expect(oldest.installation_id).toBe("device_b");
+    expect((await update("device_c", 1, 1)).code).toBe("conflict");
+    expect((await update("device_b", 1, 1)).code).toBe("conflict");
+    expect((await update(installationId, 4, 2)).code).toBe("conflict");
+    expect(turns()[0]).toEqual(oldest);
+    expect(turns().map(r => r.installation_id)).toEqual(["device_b", "device_c", installationId]);
+    expect((await update("device_b", 2, 2)).budget.version).toBe("3");
+    expect((await update(installationId, 5, 3)).code).toBe("conflict");
+    expect((await update("device_c", 2, 3)).budget.version).toBe("4");
+    expect((await update(installationId, 6, 4)).budget.version).toBe("5");
+    expect(turns()).toEqual([]);
+  });
+
+  it("losing the turn holder never requires a cleanup job to resume publication", async () => {
+    const update = await race();
+    env.DB.sqlite.exec("UPDATE sync_update_turns SET expires_at='2000-01-01'");
+    expect((await update(installationId, 4, 2)).code).toBe("accepted");
+    expect((await update("device_c", 1, 2)).code).toBe("conflict");
+    env.DB.sqlite.exec("UPDATE sync_installations_v2 SET status='retired' WHERE installation_id='device_c'");
+    expect((await update(installationId, 5, 3)).code).toBe("accepted");
+    env.DB.sqlite.exec("UPDATE sync_update_turns SET expires_at='2000-01-01'");
+    await maintainSyncV2(env);
+    expect(env.DB.sqlite.prepare("SELECT * FROM sync_update_turns").get()).toBeUndefined();
+  });
+
+  it("cannot hold a stopped head by counting through obsolete parents", async () => {
+    const update = await race();
+    expect((await update("device_b", 2, 2)).code).toBe("accepted");
+    expect((await update("device_b", 3, 3)).code).toBe("accepted");
+    expect((await update("device_c", 1, 1)).code).toBe("conflict");
+    const row = () => env.DB.sqlite.prepare("SELECT * FROM sync_update_turns").get();
+    const first = row();
+    expect(first).toMatchObject({ parent: 3 });
+    expect((await update("device_c", 2, 2)).code).toBe("conflict");
+    expect((await update("device_c", 3, 3)).code).toBe("conflict");
+    expect(row()).toEqual(first);
+    expect((await update("device_c", 4, 4)).code).toBe("accepted");
+  });
+
+  it("keeps a live writer in line across newer parents without extending stale claims", async () => {
+    const update = await race();
+    const row = () => env.DB.sqlite.prepare("SELECT ticket,parent,expires_at FROM sync_update_turns WHERE installation_id='device_c'").get()!;
+    expect((await update("device_c", 1, 1)).code).toBe("conflict");
+    const soon = new Date(Date.now()+1_000).toISOString();
+    env.DB.sqlite.prepare("UPDATE sync_update_turns SET expires_at=? WHERE installation_id='device_c'").run(soon);
+    const first = row();
+    expect((await update("device_c", 2, 1)).code).toBe("conflict");
+    expect(row()).toEqual(first);
+    expect((await update("device_c", 3, 2)).code).toBe("conflict");
+    expect(row()).toMatchObject({ ticket: first.ticket, parent: 2 });
+    expect(String(row().expires_at) > soon).toBe(true);
+    expect((await update("device_b", 2, 2)).code).toBe("accepted");
+    expect((await update(installationId, 4, 3)).code).toBe("conflict");
+    expect((await update("device_c", 4, 3)).code).toBe("accepted");
+  });
+
+  it("losing the commit acknowledgement leaves the winning version and queue in the same transaction", async () => {
+    const update = await race();
+    const candidate = await content("2", { kind: "update", installationId: "device_b", operationId: "winner",
+      expectedVersion: "2", incarnation: "incarnation_2", newIncarnation: undefined });
+    page(candidate.m);
+    const path = "/mutations/2";
+    const { digest } = await (await post(path + "/prepare", candidate.m, "device_b")).json();
+    await call(path + "/blob", { method: "PUT", headers: { ...headers("device_b"), "X-Sync-Digest": digest }, body: candidate.bytes });
+    const batch = env.DB.batch.bind(env.DB);
+    env.DB.batch = (async commands => { await batch(commands); throw new Error("Lost acknowledgement"); }) as typeof env.DB.batch;
+    expect((await post(path + "/commit", { digest }, "device_b")).status).toBe(500);
+    env.DB.batch = batch;
+    const replay = await (await post(path + "/commit", { digest }, "device_b")).json();
+    expect(replay.receipt.budget.version).toBe("3");
+    expect((await update(installationId, 4, 3)).budget.version).toBe("4");
+  });
+
   it("decides racing prepared updates against the commit-time head", async () => {
     await setup(); const a = await content("2"); await perform("2", a.m, a.bytes); await registered("device_b");
     const edits = await Promise.all([
@@ -697,7 +911,7 @@ describe("sync v2 adversarial ordering and faults", () => {
     await setup(); const a = await content("2"); await perform("2", a.m, a.bytes); const requestScope = await scope();
     const prepare = env.DB.prepare.bind(env.DB); let fired = false;
     env.DB.prepare = ((sql: string) => {
-      if (!fired && sql.includes("SELECT sequence,event FROM sync_events_v2")) {
+      if (!fired && sql.includes("SELECT sequence,event,")) {
         fired = true; env.DB.sqlite.exec("UPDATE sync_accounts_v2 SET min_cursor='2'; DELETE FROM sync_events_v2;");
       }
       return prepare(sql);
@@ -1216,6 +1430,22 @@ describe("live recipient feeds", () => {
     expect(JSON.parse(String(request.body))).toEqual({epoch:(await boot()).catalogEpoch,through:"2"});
   });
 
+  it("defers delivery to a live recipient when the writer is outside the cohort", async () => {
+    const {dispatch, enabled} = await import("../src/sync-v2/live");
+    const {deliver, idFromName} = enable();
+    env.SYNC_LIVE_PERCENT = "50";
+    const users = Array.from({length:100}, (_, i) => "recipient-" + i);
+    const sender = users.find(u => !enabled(env, u))!;
+    const recipient = users.find(u => enabled(env, u))!;
+    const rows = [sender, recipient].map(live_recipient => ({live_recipient, live_epoch:"e", live_sequence:"1"}));
+    const jobs: Promise<void>[] = [];
+    await dispatch(env, [{results:rows} as D1Result], sender, job => jobs.push(job));
+    expect(jobs).toHaveLength(1);
+    await Promise.all(jobs);
+    expect(deliver).toHaveBeenCalledTimes(1);
+    expect(idFromName).toHaveBeenCalledWith(recipient);
+  });
+
   it("revalidates hibernated attachments on every delivery, even after logout or removal", async () => {
     await setup();
     const {SyncLive} = await import("../src/sync-v2/live");
@@ -1223,11 +1453,15 @@ describe("live recipient feeds", () => {
     enable();
     const valid = {session:await sha256("v2-test-session"),recipient:accountId,installation:installationId,
       expires:Date.now()+15000,epoch:bootstrap.catalogEpoch,generation:bootstrap.keyGeneration};
-    const sockets = [valid,{...valid,recipient:"different"},{...valid,expires:0},{...valid,generation:"old"},{...valid,installation:"gone"}]
+    const sockets = [valid,{...valid,recipient:"different"},{...valid,expires:0},{...valid,generation:"old"},{...valid,installation:"gone"},
+      ...Array.from({length:27}, () => ({ ...valid, session:"invalid" }))]
       .map(lease=>({deserializeAttachment:()=>lease,send:vi.fn(),close:vi.fn()}));
     const room = new SyncLive({getWebSockets:()=>sockets} as unknown as DurableObjectState,env);
     const publish = () => room.fetch(new Request("https://live/notify",{method:"POST",body:JSON.stringify({epoch:valid.epoch,through:"8"})}));
+    const dbReads = vi.spyOn(env.DB,"prepare");
     await publish();
+    expect(dbReads).toHaveBeenCalledTimes(1);
+    dbReads.mockRestore();
     expect(sockets[0].send).toHaveBeenCalledWith(JSON.stringify({v:1,type:"changed",epoch:valid.epoch,through:"8"}));
     for (const s of sockets.slice(1)) {
       expect(s.send).not.toHaveBeenCalled();

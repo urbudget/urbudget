@@ -5,35 +5,6 @@ use super::*;
 use crate::patch::Extras;
 
 impl Action {
-    // A v6 journal retained only the rows it touched. Compile those rows
-    // once through the same writer. Its explicit order includes untouched IDs.
-    pub(in crate::ordered_edits) fn upgrade(seen: &Patch, forward: Patch) -> Result<Self> {
-        let mut before = Budget::default();
-        seen.clone().apply(&mut before);
-        let mut after = before.clone();
-        forward.clone().apply(&mut after);
-        let mut edit = Self::record(&before, &after)?;
-        fn order<T>(rows: &mut Option<Collection<T>>, source: Option<Collection<T>>) {
-            let order = source.and_then(|s| s.order);
-            if order.is_some() || rows.is_some() {
-                rows.get_or_insert_with(|| Collection {
-                    upsert: vec![],
-                    delete: vec![],
-                    order: None,
-                })
-                .order = order;
-            }
-        }
-        let patch = &mut edit.first.edit()?.patch;
-        order(&mut patch.accounts, forward.accounts);
-        order(&mut patch.categories, forward.categories);
-        order(&mut patch.transactions, forward.transactions);
-        patch.schema_version = forward.schema_version;
-        patch.name = forward.name;
-        patch.currency = forward.currency;
-        Ok(edit)
-    }
-
     pub(super) fn start() -> Self {
         Self {
             version: CURRENT,
@@ -141,8 +112,13 @@ impl RowWrites {
 impl Action {
     // Author named text decisions even when they leave the row unchanged.
     pub(in crate::ordered_edits) fn posting(field: crate::store::PostingField, old: &Transaction, new: &Transaction) -> Result<Self> {
-        let mut edit = Self::start();
-        let rows = edit.first.edit()?;
+        Self::start().populate_posting(field, old, new)
+    }
+
+    pub(super) fn populate_posting(
+        mut self, field: crate::store::PostingField, old: &Transaction, new: &Transaction,
+    ) -> Result<Self> {
+        let rows = self.first.edit()?;
         use crate::store::PostingField;
         match field {
             PostingField::Status => rows.transaction(old, new)?,
@@ -157,13 +133,12 @@ impl Action {
             &mut applied,
             rows.transactions[&new.id].clone(),
             rows.legs.get(&new.id).cloned().unwrap_or_default(),
-            CURRENT,
         )?
         .ok_or("Invalid posting route")?;
         if applied != *new {
             return Err("ACTION_MISMATCH: Posting write did not reproduce its local row.".into());
         }
-        Ok(edit)
+        Ok(self)
     }
 
     // Only snapshot migration and recovery enter through this adapter.
@@ -175,17 +150,18 @@ impl Action {
             &Patch::diff(next, before),
             vec![],
         )?;
-        // Preserve the original version's interpretation of old snapshots.
-        action.version = 1;
+        // Snapshot imports have no command intent. Record the original
+        // assignment amounts, including the absence of a prior amount.
         let rows = action.first.edit()?;
         if let Some(changes) = &rows.patch.assignments {
+            let guards = rows.assignment_guards.get_or_insert_with(BTreeMap::new);
             for row in &before.assignments {
                 if changes
                     .upsert
                     .iter()
                     .any(|a| a.month == row.month && a.category_id == row.category_id)
                 {
-                    rows.assignment_guards
+                    guards
                         .insert(format!("{}:{}", row.month, row.category_id), row.amount);
                 }
             }

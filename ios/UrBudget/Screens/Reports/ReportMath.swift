@@ -19,6 +19,8 @@ enum ReportColors {
     /// The same, paler: later months, which are planned.
     static let positiveAhead = -5
     static let negativeAhead = -6
+    /// A category's spending with no subcategory: quieter than Other, which can be beside it.
+    static let plain = -7
     static let divergingPositive = 0
     static let divergingNegative = 7
 }
@@ -297,6 +299,12 @@ enum ReportMath {
         return ticks
     }
 
+    /// An axis's words, without a second "0" above the line where there's nothing to draw.
+    static func axisLabels(_ ticks: [Double], _ axis: (Double) -> String) -> [String] {
+        let zero = axis(0)
+        return ticks.map { $0 != 0 && zero != AmountPrivacy.mask && axis($0) == zero ? "" : axis($0) }
+    }
+
     /// Five steps of magnitude: each positive value gets 1 to 5 by its quintile among the others.
     static func heatLevels(_ values: [Int64]) -> ReportHeatScale {
         let sorted = values.filter { $0 > 0 }.sorted()
@@ -443,7 +451,8 @@ enum ReportMath {
                                                              categories: changes(changed["categories"])) : nil,
             cashAge: ReportCashAge(change: optionalAmount(age, "change"), highest: optionalAmount(age, "highest"), lowest: optionalAmount(age, "lowest")),
             incomeLead: ReportIncomeLead(rawValue: json.text("incomeLead")) ?? .nothing,
-            folds: ReportFolds(groups: ReportPartFold(json["folds"]["groups"]), incomeSources: ReportPartFold(json["folds"]["incomeSources"])))
+            folds: ReportFolds(groups: ReportPartFold(json["folds"]["groups"]), incomeSources: ReportPartFold(json["folds"]["incomeSources"])),
+            subcategories: json["subcategories"].object.mapValues { ReportSubcategories($0) })
     }
 
     // MARK: The engine's investments report
@@ -554,7 +563,9 @@ enum ReportMath {
             reporting: paid["reporting"].array.map(\.string), silent: paid["silent"].array.map(\.string),
             earned: paid.long("earned"), commissionsByMonth: optionalAmount(paid, "commissionsByMonth"), costs: paid.long("costs"), net: paid.long("net"))
         return Portfolio(from: json.text("from"), to: json.text("to"), total: total, months: months, accounts: accounts, allocation: allocation,
-                         holdings: holdings, income: income, unfilled: json["unfilled"].array.map(\.string))
+                         holdings: holdings, income: income, unfilled: json["unfilled"].array.map(\.string),
+                         depositValues: Dictionary(uniqueKeysWithValues: json["termDeposits"].rows("months").map { ($0.text("month"), $0.long("balance")) }),
+                         depositGain: json["termDeposits"].isNull ? nil : json["termDeposits"]["totals"].long("gain"))
     }
 
     /// The engine's balance sheet (`balanceSheet`).
@@ -616,7 +627,7 @@ enum ReportMath {
     /// holding is named as the Holdings page names it.
     private static let sheetSectionNames: [String: String] = [
         "cash": SheetSection.cash, otherInvestmentsKey: SheetSection.otherInvestments, "property": SheetSection.property,
-        "vehicles": SheetSection.vehicles, "receivables": SheetSection.receivables, "otherAssets": SheetSection.otherAssets,
+        "vehicles": SheetSection.vehicles, "receivables": SheetSection.receivables, "otherAssets": SheetSection.otherAssets, "termDeposits": String(localized: "Term deposits"),
         "inCredit": SheetSection.inCredit, "creditCards": SheetSection.creditCards, "linesOfCredit": SheetSection.linesOfCredit,
         "mortgages": SheetSection.mortgages, "loans": SheetSection.loans, "otherDebts": SheetSection.otherDebts, "overdrawn": SheetSection.overdrawn,
     ]
@@ -666,6 +677,7 @@ enum ReportMath {
         var context = ReportBudget(currency: budget.text("currency"), accounts: accounts, categories: categories, groupOf: groupOf, nameOf: nameOf,
                                    spendingGroups: spending, earliestMonth: String(earliest.prefix(7)))
         context.held = Set(budget.rows(Investments.key).map { $0.text("accountId") })
+        context.held.formUnion(budget.rows("accounts").filter { $0.text("accountType") == "termDeposit" }.map { $0.text("id") })
         for schedule in budget.rows("schedules") {
             let t = schedule["transaction"]
             if !t.text("transferAccountId").isEmpty { context.scheduleEnds[schedule.text("id")] = [t.text("accountId"), t.text("transferAccountId")] }
@@ -795,7 +807,7 @@ enum ReportMath {
         case .quarter:
             let quarter = (Dates.monthNumber(range.from) - 1) / 3 + 1
             let year = String(Dates.year(range.from))
-            return String(localized: "Q\(quarter) \(year)")
+            return String(localized: "Q\(quarter) \(year)", locale: .app)
         case .year: return String(Dates.year(range.from))
         case .months: return "\(monthName(range.from, short: true)) – \(monthName(range.to, short: true))"
         }
@@ -816,12 +828,13 @@ enum ReportMath {
         return start >= end - 11 ? (month(at: end - 11), month(at: end)) : (month(at: last - 11), month(at: last))
     }
 
-    /// The strip over a report: each month's spending (or, while a group is open, that group's),
+    /// The strip over a report: each month's spending (or, while a group or category is open, its own),
     /// the report's own months marked, and for a single month how it compares with the one before.
     static func stripModel(_ months: [ReportMonth], _ ctx: ReportBudget, from: String, to: String, today: String,
-                           group: String? = nil) -> ReportStripModel {
+                           group: String? = nil, category: String? = nil) -> ReportStripModel {
         let keys = months.map(\.month)
         let values = months.map { month in
+            if let category { return month.categories[category] ?? 0 }
             guard let group else { return month.spending }
             return month.groups[group] ?? 0
         }
@@ -995,17 +1008,18 @@ enum ReportMath {
         label: String, keys: [String], series: [ReportColumnSeries], format: (Double) -> String, axis: @escaping (Double) -> String, unit: String?,
         grouped: Bool = false, line: ReportLineOverlay? = nil, average: (label: String, value: Double)? = nil,
         xTick: (String, Int) -> ReportXTick? = { key, _ in ReportMath.monthXTick(key) }, title: (String) -> String = { ReportMath.monthTitle($0) },
-        current: String? = Dates.currentMonth
+        current: String? = Dates.currentMonth, opensOn: Int? = nil
     ) -> ReportColumnModel {
         func at(_ s: ReportColumnSeries, _ i: Int) -> Double { i < s.values.count ? s.values[i] : 0 }
         let ticks = columnTicks(count: keys.count, series: series, grouped: grouped, line: line, average: average?.value)
         let partial = partialIndex(keys, current: current)
         let readouts = keys.indices.map { i -> [ReportReadout] in
-            var rows = series.filter { at($0, i) != 0 }.map { ReportReadout(label: $0.label, value: format(at($0, i)), color: $0.color) }
+            let drawn = series.filter { at($0, i) != 0 }
+            var rows = drawn.map { ReportReadout(label: $0.label, value: format(at($0, i)), color: $0.color) }
             let total = series.reduce(0) { $0 + at($1, i) }
             let overlay: Double? = line.flatMap { i < $0.values.count ? $0.values[i] : nil }
-            // A line that is the stack's total (net worth) is its total already.
-            if series.count > 1 && !grouped && (overlay == nil || abs((overlay ?? 0) - total) >= 0.005) {
+            // A line that is the stack's total (net worth) is its total already, and so is a part on its own.
+            if drawn.count != 1 && series.count > 1 && !grouped && (overlay == nil || abs((overlay ?? 0) - total) >= 0.005) {
                 rows.append(ReportReadout(label: String(localized: "Total"), value: format(total), color: nil))
             }
             if let overlay, let line { rows.append(ReportReadout(label: line.label, value: format(overlay), color: line.color, line: true, dashed: line.dashed)) }
@@ -1014,10 +1028,10 @@ enum ReportMath {
         let texts = series.map { s in keys.indices.map { format(at(s, $0)) } }
         let lineTexts = line.map { line in keys.indices.map { i -> String? in (i < line.values.count ? line.values[i] : nil).map(format) } }
         return ReportColumnModel(label: label, keys: keys, series: series, grouped: grouped, line: line, average: average?.value,
-                                 averageText: average.map { "\($0.label) \(format($0.value))" }, ticks: ticks, tickLabels: ticks.map(axis), unit: unit,
+                                 averageText: average.map { "\($0.label) \(format($0.value))" }, ticks: ticks, tickLabels: axisLabels(ticks, axis), unit: unit,
                                  xTicks: keys.enumerated().map { xTick($0.element, $0.offset) },
                                  titles: keys.enumerated().map { $0.offset == partial ? soFar(title($0.element)) : title($0.element) }, readouts: readouts,
-                                 texts: texts, lineTexts: lineTexts ?? [], partial: partial, axis: ReportAxisFormat(write: axis))
+                                 texts: texts, lineTexts: lineTexts ?? [], partial: partial, axis: ReportAxisFormat(write: axis), opensOn: opensOn)
     }
 
     /// A column chart's scale: its stacks (or tallest bars, grouped) and line, with zero.
@@ -1047,7 +1061,7 @@ enum ReportMath {
             return format(last)
         }
         let texts = series.map { s in keys.indices.map { at(s, $0).map(format) } }
-        return ReportLinesModel(label: label, keys: keys, series: series, wash: wash ?? (series.count == 1), ticks: ticks, tickLabels: ticks.map(axis),
+        return ReportLinesModel(label: label, keys: keys, series: series, wash: wash ?? (series.count == 1), ticks: ticks, tickLabels: axisLabels(ticks, axis),
                                 unit: unit, xTicks: keys.enumerated().map { xTick($0.element, $0.offset) },
                                 titles: keys.enumerated().map { $0.offset == partial ? soFar(title($0.element)) : title($0.element) },
                                 readouts: readouts, endLabels: ends, texts: texts, partial: partial, axis: ReportAxisFormat(write: axis))
@@ -1231,6 +1245,56 @@ struct ReportFigures: Sendable {
     var cashAge = ReportCashAge()
     var incomeLead = ReportIncomeLead.nothing
     var folds = ReportFolds()
+    /// Each category that has subcategories, by its id: what they spent over the range.
+    var subcategories: [String: ReportSubcategories] = [:]
+}
+
+/// A category's spending over the range by subcategory (figures.rs `Subcategories`): a row per
+/// child with any, most first, then No subcategory. They add up to the category's spending.
+struct ReportSubcategories: Equatable, Sendable {
+    struct Row: Equatable, Sendable {
+        /// The child, or nil for No subcategory.
+        var id: String?
+        var name: String
+        var archived: Bool
+        /// Its colour, 0 to 6; nil when it's folded into Other, and for No subcategory.
+        var slot: Int?
+        var amount: Int64
+        /// In the report's months' order.
+        var months: [Int64]
+        var average: Int64
+        /// The last month against the average before it; nil when nothing changed.
+        var change: ReportChange?
+
+        var choice: SubcategoryChoice { id.map(SubcategoryChoice.child) ?? .plain }
+        /// Its key in the charts and lists.
+        var key: String { choice.key }
+        var color: Int { id == nil ? ReportColors.plain : slot ?? ReportColors.other }
+    }
+    var rows: [Row] = []
+    var averagePerDay: Int64?
+    /// The children past the seventh together, as `folds` folds groups; nil when nothing is folded.
+    var other: ReportPartFold.Part?
+
+    /// The children with activity in the range (not No subcategory).
+    var children: [Row] { rows.filter { $0.id != nil } }
+
+    init(rows: [Row] = [], averagePerDay: Int64? = nil, other: ReportPartFold.Part? = nil) {
+        (self.rows, self.averagePerDay, self.other) = (rows, averagePerDay, other)
+    }
+    init(_ json: JSON) {
+        rows = json["rows"].array.map { row in
+            let id = row["subcategoryId"].isNull ? nil : row.text("subcategoryId")
+            let change = row["change"]
+            return Row(id: id, name: ReportMath.subcategoryName(row), archived: row.flag("archived"), slot: row["slot"].isNull ? nil : Int(row.long("slot")),
+                       amount: row.long("amount"), months: row["months"].array.map(\.int), average: row.long("average"),
+                       change: change.isObject ? ReportChange(change: change.long("change"), average: change.long("average")) : nil)
+        }
+        averagePerDay = json["averagePerDay"].isNull ? nil : json.long("averagePerDay")
+        let folded = json["other"]
+        other = folded.isObject ? ReportPartFold.Part(key: "__other", slot: nil, amount: folded.long("amount"), months: folded["months"].array.map(\.int),
+                                                      average: folded.long("average")) : nil
+    }
 }
 
 /// The engine's colours for the spending groups and the income sources (reports `folds`): the
@@ -1548,6 +1612,8 @@ struct Portfolio: Equatable, Sendable {
     var income: PortfolioIncome
     /// Open investment accounts nothing keeps holdings for.
     var unfilled: [String]
+    var depositValues: [String: Int64] = [:]
+    var depositGain: Int64? = nil
 }
 
 struct ReportPayeeSpend: Equatable, Sendable {
@@ -1790,9 +1856,14 @@ struct ReportColumnModel: Hashable, Sendable {
     var partial = -1
     /// How the axis writes a value, to relabel it when series are hidden.
     var axis: ReportAxisFormat? = nil
+    /// The column to open on where it isn't the latest that matters (the weekdays' busiest).
+    var opensOn: Int? = nil
+
+    /// Nothing to draw: every column is zero.
+    var empty: Bool { series.allSatisfy { $0.values.allSatisfy { $0 == 0 } } }
 
     /// The column a chart opens on: the latest, unless it's the month still under way.
-    var opening: Int { partial == keys.count - 1 && keys.count > 1 ? keys.count - 2 : keys.count - 1 }
+    var opening: Int { opensOn ?? (partial == keys.count - 1 && keys.count > 1 ? keys.count - 2 : keys.count - 1) }
 
     /// The chart with the series named in `hidden` taken out (by their legend label), rescaled to
     /// what's left. The total and the average are about every series, so they go too. Hiding

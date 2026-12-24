@@ -27,12 +27,13 @@ const current = resolve(web, `../crates/target/debug/examples/sync_qa${process.p
 const option = (name) => process.argv.flatMap((a, i) => (a === name ? [process.argv[i + 1]] : []));
 const old = [...option("--old"), ...(process.env.URBUDGET_SYNC_QA_OLD ?? "").split(delimiter).filter(Boolean)].map((p) => resolve(p));
 const only = new Set(option("--only").flatMap((s) => s.split(",")));
-const compat = process.argv.includes("--compat");
+if (process.argv.includes("--compat") || process.argv.includes("--snapshot-live")) {
+  throw new Error("The preview writer has been retired. Use --only PAUSE to check disabled enrollment.");
+}
 const structural = process.argv.includes("--structural");
-const snapshots = compat || process.argv.includes("--snapshot-live");
 const selectedSuite = structural || ["--ordered", "--actions", "--atomic"].some(flag => process.argv.includes(flag));
 const legacyFixtures = !selectedSuite && (!only.size || only.has("X02") || only.has("LEGACY-NINE"));
-const local = await startLocal({ legacyFixtures, compat: snapshots, repairMode: compat || process.argv.includes("--live-off") ? "off" : undefined, port: Number(process.env.SYNC_V2_CHECKS_PORT ?? 8790) });
+const local = await startLocal({ legacyFixtures, repairMode: process.argv.includes("--live-off") ? "off" : undefined, port: Number(process.env.SYNC_V2_CHECKS_PORT ?? 8790) });
 assert.ok(new URL(local.url).hostname === "127.0.0.1", "local Worker only");
 const passphrase = "correct horse battery staple";
 const results = [];
@@ -438,9 +439,12 @@ async function runAll() {
     if (!requireOld(row)) return;
     const ds = await fleet("facts-upgrade",[["current"],["older",older("android")],["reader"]]);
     const [a,b,c] = ds;
-    const remote = await share(a,ds,budget("Evidence upgrade",{transactions:[tx("X",{payee:"Shop"})]}));
+    // Start on the shipped writer. A budget created by the current writer already
+    // uses effects, so a December device cannot open it to make its offline edit.
+    const remote = await share(b,ds,budget("Evidence upgrade",{transactions:[tx("X",{payee:"Shop"})]}));
     await steps(b,[saveRow(tx("offline"))]);
     const prior = (await load(b)).budget;
+    await local.ageOldInstallations(b.accountId);
     await steps(a,[match("checking",await preview(a,"checking","-10.00","guard"),"X")]);
     await settle([a,c]);
     assert.deepEqual(await format(c),{storage:5,schema:4});
@@ -581,6 +585,7 @@ async function runAll() {
       await change(n, "clear", "amount");
       await change(o, "amount", "clear");
       const prior = (await load(o)).budget;
+      if (first === n) await local.ageOldInstallations(o.accountId);
       await wake(first);
       if (first === n) {
         const report = await wake(o);
@@ -590,6 +595,7 @@ async function runAll() {
         await wake(c);
         assert.equal(find((await load(c)).budget,"added-older"), undefined);
       } else {
+        await local.ageOldInstallations(o.accountId);
         await wake(n);
       }
       await o.restart(current);
@@ -1139,6 +1145,8 @@ async function runAll() {
       await n.restart(current);
       await n.call("sync_unlock", { secret: passphrase });
       await open(n, remote);
+      // The old installation must age out before the server admits the new writer.
+      await local.ageOldInstallations(o.accountId);
       await save(n, both(withLabels, (x) => x.transactions.push(tx("labeled", { child: "sc-bakery" }))), { approve: true }); await wake(n);
       o.fault.offline = false;
       const told = await wake(o); assert.ok(refused(told).length >= 1, `refused: ${JSON.stringify(told.budgets)}`);
@@ -1147,6 +1155,7 @@ async function runAll() {
       await open(o, remote); assert.ok(find((await load(o)).budget, "queued-on-older"), "the queued edit is kept");
       await open(n, remote); assert.ok(!find((await load(n)).budget, "queued-on-older"), "and never published by the older build");
       await o.restart(current);
+      await o.call("sync_unlock", { secret: passphrase });
       const after = (await wake(o)).budgets.find((e) => e.id === id);
       assert.notEqual(after?.state, "conflict");
       await settle([o, n], 3);
@@ -1190,12 +1199,12 @@ try {
     const response = await fetch(local.url + "/api/v2/sync/bootstrap", {
       headers: { Authorization: "Bearer " + local.token },
     });
-    const { effects, convertLegacy, actions, live: notifications } = await response.json();
+    const { effects, convertLegacy, editProofs, editReceipts, budgetIdentities, live: notifications } = await response.json();
     assert.equal(effects, true);
     assert.equal(convertLegacy, true);
-    assert.equal(actions, !snapshots);
-    assert.equal(notifications, !(compat || process.argv.includes("--live-off")));
-    console.log("Worker modes", { actions, notifications });
+    assert.deepEqual([editProofs, editReceipts, budgetIdentities], [1, 1, 1]);
+    assert.equal(notifications, !process.argv.includes("--live-off"));
+    console.log("Worker modes", { effects, notifications });
   }
   if (structural || process.argv.includes("--actions") || process.argv.includes("--atomic")) {
     const { actionCases } = structural || process.argv.includes("--atomic") ? await import("./sync-v2-atomic.mjs") : await import("./sync-v2-actions.mjs");

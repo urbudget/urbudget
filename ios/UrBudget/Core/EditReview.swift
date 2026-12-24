@@ -79,6 +79,7 @@ enum EditReview {
     /// know are shown plainly. Empty when it touches nothing else.
     static func impactLines(_ impact: JSON, budget: JSON) -> [String] {
         var lines: [String] = []
+        if !impact.text("depositImpact").isEmpty { lines.append(impact.text("depositImpact")) }
         let schedules = impact["schedules"].array.map(\.string)
         if !schedules.isEmpty {
             let names = schedules.compactMap { id in budget.rows("schedules").first { $0.text("id") == id }?["transaction"].text("payee") }
@@ -105,7 +106,7 @@ enum EditReview {
             lines.append(String(localized: "Its payment category is renamed \(name)."))
         }
         if impact.flag("paymentCategoryAdded") { lines.append(String(localized: "A payment category is added for it.")) }
-        let known: Set<String> = ["paymentCategory", "paymentCategoryAdded", "loanCapableBefore", "loanCapableAfter", "loanTerms", "schedules", "loans"]
+        let known: Set<String> = ["paymentCategory", "paymentCategoryAdded", "loanCapableBefore", "loanCapableAfter", "loanTerms", "schedules", "loans", "depositImpact"]
         for (key, value) in impact.object.sorted(by: { $0.key < $1.key }) where !known.contains(key) {
             if let line = genericLine(key, value) { lines.append(line) }
         }

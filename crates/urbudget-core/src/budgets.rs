@@ -1,5 +1,6 @@
 //! Transactional local library. Only active selection is cached per application window;
 //! catalog mutations always operate on fresh SQLite rows instead of replacing a JSON snapshot.
+mod recovery;
 use crate::t;
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
@@ -25,6 +26,11 @@ struct Registry {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Listing {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access:Option<Capabilities>,
+    /// Set for a budget someone shared that can't be read here now ([`crate::gate`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed: Option<crate::gate::Answer>,
     pub id: String,
     pub name: String,
     pub currency: String,
@@ -49,6 +55,28 @@ pub struct Listing {
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct Capabilities {
+    pub role:String,
+    #[serde(default)]
+    pub role_label: String,
+    pub access_revision:String,
+    pub can_read:bool,
+    pub can_write:bool,
+    pub can_manage:bool,
+}
+
+/// The same role name in the library and in the sharing controls. Never use it to decide access.
+pub fn role_label(role: &str) -> Result<String> {
+    match role {
+        "owner" => Ok(crate::t!("Owner")),
+        "editor" => Ok(crate::t!("Editor")),
+        "viewer" => Ok(crate::t!("Viewer")),
+        _ => Err("Invalid access role".into()),
+    }
+}
+
+#[derive(Clone,Debug,PartialEq,Serialize,Deserialize)]
+#[serde(rename_all="camelCase")]
 pub struct CatalogHead {
     pub account_id: String,
     pub key_generation: String,
@@ -62,6 +90,10 @@ pub struct CatalogHead {
     pub metadata: Value,
 }
 impl CatalogHead {
+    /// Where a copy that has everything stands ([`crate::sync_storage::position`]).
+    pub fn position(&self) -> String {
+        crate::sync_storage::position(&self.version, self.metadata["access"]["personal"].as_u64().unwrap_or_default())
+    }
     pub(crate) fn identity(&self) -> crate::sync_storage::RemoteIdentity {
         crate::sync_storage::RemoteIdentity {
             account_id: self.account_id.clone(),
@@ -195,7 +227,7 @@ fn file_hash(path: &Path) -> Result<String> {
     }
     Ok(format!("{:x}", hash.finalize()))
 }
-/// Publish a flushed file and its directory entry before recording the new path in SQLite.
+/// Publish a flushed file or directory and its parent directory entry before recording the new path in SQLite.
 fn publish_file(source: &Path, destination: &Path) -> Result<()> {
     #[cfg(windows)]
     {
@@ -1398,13 +1430,42 @@ fn read_json<T: serde::de::DeserializeOwned>(
     sql: &str,
     key: &str,
 ) -> Result<Option<T>> {
-    let raw: Option<String> = c
-        .query_row(sql, [key], |r| r.get(0))
-        .optional()
-        .map_err(error)?;
-    raw.map(|s| serde_json::from_str(&s).map_err(error))
-        .transpose()
+    c.query_row(sql, [key], |r| Ok(crate::sync_storage::json_column(r)))
+        .optional().map_err(error)?.transpose()
 }
+fn copy_eligible(db: &Connection, source: &str, selected: Option<&str>) -> Result<bool> {
+    // A reset or restore detaches the old file. Only an explicit
+    // recovery by its recorded owner may create a new account
+    // budget from it. Unknown origins stay private across sign-ins.
+    let eligible: bool = db.query_row(
+        "SELECT ?2 IS NOT NULL AND NOT EXISTS(
+                SELECT 1 FROM device_only WHERE local_budget_id=?1)
+            AND CASE WHEN b.lifecycle='recovery' AND b.account_id IS NULL THEN
+                json_extract(h.data,'$.quarantinedOrigin.accountId') IS ?2
+            ELSE b.lifecycle IN ('active','trashed') AND b.account_id IS ?2 END
+         FROM local_budgets b LEFT JOIN sync_hints h ON h.local_budget_id=b.id
+         WHERE b.id=?1",
+        params![source, selected], |r| r.get(0),
+    ).map_err(error)?;
+    Ok(eligible)
+}
+
+fn insert_local(db: &Connection, id: &str, folder: &str, account: Option<&str>, private: bool) -> Result<()> {
+    let remote = account.map(|_| new_id());
+    let incarnation = account.map(|_| new_id());
+    db.execute(
+        "INSERT INTO local_budgets(id,folder,account_id,remote_id,incarnation) VALUES(?1,?2,?3,?4,?5)",
+        params![id,folder,account,remote,incarnation],
+    ).map_err(|e| match e.sqlite_error_code() {
+        Some(rusqlite::ErrorCode::ConstraintViolation) => t!("That budget is already on this computer."),
+        _ => error(e),
+    })?;
+    if private {
+        db.execute("INSERT INTO device_only VALUES(?1)", [id]).map_err(error)?;
+    }
+    Ok(())
+}
+
 impl Budgets {
     fn claim_local_lease(&self, id: &str) -> Result<Option<std::fs::File>> {
         valid_id(id)?;
@@ -1846,13 +1907,13 @@ impl Budgets {
             {
                 continue;
             }
-            let prior: Option<String> = self
-                .connection
-                .query_row("SELECT folder FROM local_budgets WHERE id=?1", [&id], |r| {
-                    r.get(0)
-                })
-                .optional()
-                .map_err(error)?;
+            // Publication can be interrupted after the destination is durable.
+            // It is still owned by the recovery request, not a lost budget.
+            let (prior, reserved): (Option<String>, bool) = self.connection.query_row(
+                "SELECT (SELECT folder FROM local_budgets WHERE id=?1),
+                        EXISTS(SELECT 1 FROM recovery_copies WHERE destination=?1 AND published=0)",
+                [&id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(error)?;
+            if reserved { continue; }
             let folder = format!("v2/budgets/{id}");
             if prior.as_deref() == Some(&folder) || (prior.is_some() && !rebuilt) {
                 continue;
@@ -1861,6 +1922,17 @@ impl Budgets {
             let mut currency = String::new();
             let mut binding = Value::Null;
             let mut readable = false;
+            // A budget someone shared comes back from the account. Only what never left this
+            // device is worth keeping a file for.
+            let access = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()
+                .and_then(|db| crate::sync_storage::access_row(&db).ok().flatten())
+                .map(|(_, role)| role);
+            if access.as_deref() == Some("removed") { continue; }
+            let shared = matches!(access.as_deref(), Some("viewer" | "editor"));
+            if shared && crate::store::Store::open_budget(&path, &id).and_then(|mut store| store.retire()) == Ok(false) {
+                std::fs::remove_dir_all(item.path()).map_err(error)?;
+                continue;
+            }
             if let Ok(db) = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY) {
                 readable = db
                     .query_row("PRAGMA quick_check", [], |r| r.get::<_, String>(0))
@@ -1873,11 +1945,10 @@ impl Budgets {
                     name = n;
                     currency = c;
                 }
-                binding =
-                    read_json::<Value>(&db, "SELECT data FROM sync_binding_v2 WHERE id=?1", "1")
-                        .ok()
-                        .flatten()
-                        .unwrap_or(Value::Null);
+                // Never report a checkpoint version for a recovered file.
+                binding = crate::sync_storage::binding_header(&db).ok().flatten()
+                    .map(|(identity, version, _)|json!({"identity":identity,"remoteVersion":version}))
+                    .unwrap_or(Value::Null);
             }
             let tx = self
                 .connection
@@ -1922,13 +1993,26 @@ impl Budgets {
    CREATE TABLE IF NOT EXISTS app_state(id INTEGER PRIMARY KEY CHECK(id=1),initialized INTEGER NOT NULL,current_id TEXT,library_version INTEGER NOT NULL);INSERT OR IGNORE INTO app_state VALUES(1,0,NULL,0);
    CREATE TABLE IF NOT EXISTS local_budgets(id TEXT PRIMARY KEY,folder TEXT NOT NULL UNIQUE,last_opened TEXT,account_id TEXT,remote_id TEXT,incarnation TEXT,lifecycle TEXT NOT NULL DEFAULT 'active',availability TEXT NOT NULL DEFAULT 'local',evicted INTEGER NOT NULL DEFAULT 0,name TEXT NOT NULL DEFAULT 'My budget',currency TEXT NOT NULL DEFAULT 'SAR',status TEXT);
    CREATE UNIQUE INDEX IF NOT EXISTS library_remote_binding ON local_budgets(account_id,remote_id) WHERE account_id IS NOT NULL AND remote_id IS NOT NULL;
+   CREATE TABLE IF NOT EXISTS withdrawn_work(account_id TEXT NOT NULL,id TEXT NOT NULL,sealed BLOB NOT NULL,PRIMARY KEY(account_id,id));
+   CREATE TABLE IF NOT EXISTS withdrawn_unlock(account_id TEXT NOT NULL,id TEXT NOT NULL,info TEXT NOT NULL,
+       PRIMARY KEY(account_id,id),FOREIGN KEY(account_id,id) REFERENCES withdrawn_work(account_id,id) ON DELETE CASCADE);
    CREATE TABLE IF NOT EXISTS account_catalog(account_id TEXT NOT NULL,remote_id TEXT NOT NULL,data TEXT NOT NULL CHECK(json_valid(data)),PRIMARY KEY(account_id,remote_id));
    CREATE TABLE IF NOT EXISTS account_sync(account_id TEXT PRIMARY KEY,installation_id TEXT NOT NULL,next_sequence TEXT NOT NULL DEFAULT '1',data TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(data)));
    CREATE TABLE IF NOT EXISTS lifecycle_jobs(operation_id TEXT PRIMARY KEY,local_budget_id TEXT,kind TEXT NOT NULL,state TEXT NOT NULL,data TEXT NOT NULL CHECK(json_valid(data)));
-   CREATE TABLE IF NOT EXISTS delivery_slot(account_id TEXT PRIMARY KEY,data TEXT NOT NULL CHECK(json_valid(data)));
+   CREATE TABLE IF NOT EXISTS delivery_slot(account_id TEXT PRIMARY KEY,data TEXT NOT NULL CHECK(json_valid(rtrim(data))));
    CREATE TABLE IF NOT EXISTS delivery_completed(account_id TEXT NOT NULL,sequence TEXT NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(account_id,sequence));
    CREATE TABLE IF NOT EXISTS sync_hints(local_budget_id TEXT PRIMARY KEY,data TEXT NOT NULL CHECK(json_valid(data)));
    CREATE TABLE IF NOT EXISTS device_only(local_budget_id TEXT PRIMARY KEY);
+   CREATE TABLE IF NOT EXISTS recovery_copies(request TEXT PRIMARY KEY,destination TEXT NOT NULL UNIQUE,origin TEXT NOT NULL,
+       published INTEGER NOT NULL DEFAULT 0 CHECK(published IN (0,1)));
+   -- Opening, trashing or moving the result acknowledges publication.
+   -- Until then an interrupted response can be replayed.
+   CREATE TRIGGER IF NOT EXISTS acknowledge_recovery AFTER UPDATE OF last_opened,lifecycle,availability,account_id ON local_budgets
+       WHEN NEW.last_opened IS NOT OLD.last_opened OR NEW.lifecycle!='active' OR NEW.availability!='local'
+            OR NEW.account_id IS NOT OLD.account_id
+       BEGIN DELETE FROM recovery_copies WHERE destination=OLD.id AND published=1; END;
+   CREATE TRIGGER IF NOT EXISTS forget_recovery_receipt AFTER DELETE ON local_budgets
+       BEGIN DELETE FROM recovery_copies WHERE destination=OLD.id AND published=1; END;
    CREATE TABLE IF NOT EXISTS update_required(local_budget_id TEXT PRIMARY KEY);
    CREATE TABLE IF NOT EXISTS cloud_update_required(local_budget_id TEXT PRIMARY KEY);
   ").map_err(error)?;
@@ -2111,37 +2195,21 @@ impl Budgets {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(error)?;
+        let initialization = json!({"folder":folder, "completeOnSave":true});
         let (account, private) = match scope {
             Creation::New(account) => (account, false),
             Creation::DeviceOnly => (None, true),
             Creation::Copy { source, selected } => {
-                // A reset or restore detaches the old file. Only an explicit
-                // recovery by its recorded owner may create a new account
-                // budget from it. Unknown origins stay private across sign-ins.
-                let eligible: bool = tx.query_row(
-                    "SELECT ?2 IS NOT NULL AND NOT EXISTS(
-                            SELECT 1 FROM device_only WHERE local_budget_id=?1)
-                        AND CASE WHEN b.lifecycle='recovery' AND b.account_id IS NULL THEN
-                            json_extract(h.data,'$.quarantinedOrigin.accountId') IS ?2
-                        ELSE b.lifecycle IN ('active','trashed') AND b.account_id IS ?2 END
-                     FROM local_budgets b LEFT JOIN sync_hints h ON h.local_budget_id=b.id
-                     WHERE b.id=?1",
-                    params![source, selected], |r| r.get(0),
-                ).map_err(error)?;
+                let eligible = copy_eligible(&tx, source, selected)?;
                 (selected.filter(|_| eligible), !eligible)
             }
         };
-        let remote = account.map(|_| new_id());
-        let incarnation = account.map(|_| new_id());
-        tx.execute("INSERT INTO local_budgets(id,folder,account_id,remote_id,incarnation) VALUES(?1,?2,?3,?4,?5)",params![id,folder,account,remote,incarnation]).map_err(|_|t!("That budget is already on this computer."))?;
-        if private {
-            tx.execute("INSERT INTO device_only VALUES(?1)", [id]).map_err(error)?;
-        }
+        insert_local(&tx, id, &folder, account, private)?;
         let job = LifecycleJob {
             operation_id: format!("initialize-{id}"),
             local_budget_id: Some(id.into()),
             kind: "initialize".into(),
-            payload: json!({"folder":folder}),
+            payload: initialization,
             state: "pending".into(),
             receipt: None,
         };
@@ -2174,6 +2242,13 @@ impl Budgets {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(error)?;
         tx.execute("UPDATE local_budgets SET availability='local',evicted=0,name=?2,currency=?3 WHERE id=?1",params![id,name,currency]).map_err(error)?;
+        // A published copy and its encrypted source must never both be
+        // offered. This also clears the associated unlock parameters by FK.
+        tx.execute(
+            "DELETE FROM withdrawn_work WHERE (account_id,id)=(
+                SELECT json_extract(data,'$.payload.withdrawn.account'),json_extract(data,'$.payload.withdrawn.source')
+                FROM lifecycle_jobs WHERE local_budget_id=?1 AND kind='initialize' AND state='pending')",
+            [id]).map_err(error)?;
         tx.execute("DELETE FROM lifecycle_jobs WHERE local_budget_id=?1 AND kind IN ('initialize','download')",[id]).map_err(error)?;
         bump(&tx)?;
         tx.commit().map_err(error)?;
@@ -2322,6 +2397,10 @@ impl Budgets {
             )
             .optional()
             .map_err(error)?;
+        if tx.query_row("SELECT EXISTS(SELECT 1 FROM local_budgets l JOIN account_catalog c USING(account_id,remote_id)
+            WHERE l.id=?1 AND json_extract(c.data,'$.metadata.access.role') IN ('viewer','editor'))",[id],|r|r.get::<_,bool>(0)).map_err(error)?{
+            return Err(format!("OWNER_REQUIRED: {}", t!("Only the owner can move a shared budget to Trash.")))
+        }
         let (account, old) = row.ok_or_else(|| t!("That budget no longer exists."))?;
         tx.execute(
             "UPDATE local_budgets SET lifecycle='trashed' WHERE id=?1",
@@ -2351,9 +2430,7 @@ impl Budgets {
                     // Capture the installed parent and the immutable outgoing
                     // prefix from ONE snapshot, even if its reply is being applied.
                     let file = db.unchecked_transaction().map_err(error)?;
-                    let binding = read_json::<crate::sync_storage::Binding>(
-                        &file, "SELECT data FROM sync_binding_v2 WHERE id=?1", "1",
-                    )?;
+                    let binding = crate::sync_storage::read_binding(&file)?;
                     let publication = read_json::<Value>(&file,
                         "SELECT json_object('operationId',operation_id,'digest',json_extract(data,'$.digest'),
                                 'revision',json_extract(data,'$.localRevision'))
@@ -2446,9 +2523,7 @@ impl Budgets {
         if self.current == id {
             return Err("Close this budget before deleting it.".into());
         }
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)
+        let tx = rusqlite::Transaction::new_unchecked(&self.connection, TransactionBehavior::Immediate)
             .map_err(error)?;
         let row: Option<(Option<String>, String, String, bool)> = tx
             .query_row(
@@ -2487,6 +2562,7 @@ impl Budgets {
         if path == root || !path.starts_with(&root) {
             return Err("Migrate legacy storage before deleting this budget.".into());
         }
+        self.discard_unpublished(&tx, id, None)?;
         for table in ["lifecycle_jobs", "sync_hints", "device_only", "update_required", "cloud_update_required"] {
             tx.execute(
                 &format!("DELETE FROM {table} WHERE local_budget_id=?1"),
@@ -2755,6 +2831,21 @@ impl Budgets {
         hold.active()?;
         Ok(hold)
     }
+    /// Only a detached projection with recorded provenance belongs to the
+    /// editor who saved it. Never infer recovery rights from a missing alias.
+    pub fn detached_edit_recovery(&self, id: &str, account: &str) -> Result<bool> {
+        Self::detached_edit(&self.connection, id, account)
+    }
+    fn detached_edit(db: &Connection, id: &str, account: &str) -> Result<bool> {
+        db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM local_budgets b JOIN sync_hints h ON h.local_budget_id=b.id
+             WHERE b.id=?1 AND b.lifecycle='recovery' AND b.account_id IS NULL AND b.remote_id IS NULL
+               AND json_extract(h.data,'$.quarantinedOrigin.accountId')=?2
+               AND json_extract(h.data,'$.quarantineReason.reason')='projection_mismatch')",
+            params![id, account], |row| row.get(0),
+        ).map_err(error)
+    }
+
     pub fn recovery_hint(&self, id: &str) -> Result<Option<Value>> {
         read_json(
             &self.connection,
@@ -2762,16 +2853,105 @@ impl Budgets {
             id,
         )
     }
-    pub fn observe_catalog(&mut self, head: &CatalogHead) -> Result<String> {
+    /// Keep the encrypted file and the public parameters needed to unlock it
+    /// together. Earlier installations ignore the side table.
+    pub fn keep_withdrawn(&mut self, account: &str, id: &str, sealed: &[u8], info: Option<&Value>) -> Result<()> {
+        let tx = self.connection.transaction_with_behavior(TransactionBehavior::Immediate).map_err(error)?;
+        if tx.execute("INSERT OR IGNORE INTO withdrawn_work VALUES(?1,?2,?3)",params![account,id,sealed]).map_err(error)? == 1 {
+            if let Some(info) = info {
+                tx.execute("INSERT INTO withdrawn_unlock VALUES(?1,?2,?3)",params![account,id,info.to_string()]).map_err(error)?;
+            }
+        }
+        tx.commit().map_err(error)
+    }
+    pub fn withdrawn_unlock(&self, account: &str, id: &str) -> Result<Option<Value>> {
+        let raw: Option<String> = self.connection.query_row(
+            "SELECT info FROM withdrawn_unlock WHERE account_id=?1 AND id=?2",
+            params![account,id], |row| row.get(0)).optional().map_err(error)?;
+        raw.map(|text| serde_json::from_str(&text).map_err(error)).transpose()
+    }
+    /// Backfill keyring-free copies before the previous bootstrap can be
+    /// replaced. Never substitute a newer generation for a recorded one.
+    pub fn remember_withdrawn_unlock(&self, account: &str, prefix: &[u8], info: &Value) -> Result<()> {
+        self.connection.execute(
+            "INSERT INTO withdrawn_unlock(account_id,id,info)
+             SELECT account_id,id,?3 FROM withdrawn_work
+             WHERE account_id=?1 AND substr(sealed,1,length(?2))=?2
+             ON CONFLICT(account_id,id) DO UPDATE SET info=excluded.info
+             WHERE json_extract(info,'$.check')=json_extract(excluded.info,'$.check') AND info<>excluded.info",
+            params![account, prefix, info.to_string()]).map_err(error)?;
+        Ok(())
+    }
+    pub fn withdrawn_ids(&self,account:&str)->Result<Vec<String>> {
+        let mut statement=self.connection.prepare("SELECT id FROM withdrawn_work WHERE account_id=?1 ORDER BY rowid").map_err(error)?;
+        let rows=statement.query_map([account],|r|r.get(0)).map_err(error)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(error)
+    }
+    pub fn withdrawn(&self,account:&str,id:&str)->Result<Vec<u8>> {
+        self.connection.query_row("SELECT sealed FROM withdrawn_work WHERE account_id=?1 AND id=?2",params![account,id],|r|r.get(0)).map_err(error)
+    }
+    pub fn forget_withdrawn(&self,account:&str,id:&str)->Result<()> {
+        let tx = rusqlite::Transaction::new_unchecked(&self.connection, TransactionBehavior::Immediate)
+            .map_err(error)?;
+        self.discard_unpublished(&tx, id, Some(account))?;
+        tx.execute("DELETE FROM withdrawn_work WHERE account_id=?1 AND id=?2",params![account,id]).map_err(error)?;
+        bump(&tx)?;
+        tx.commit().map_err(error)
+    }
+    /// The cursor means all observations and revocations are durable. Financial
+    /// application is resumed from the independent per-file binding.
+    pub fn commit_catalog(&mut self,account:&str,state:&Value,heads:&[CatalogHead],withdrawn:&[String])->Result<()>{
+        self.ensure_account(account)?;
+        let tx=self.connection.transaction_with_behavior(TransactionBehavior::Immediate).map_err(error)?;
+        let mut clear=false;
+        let mut gone=Vec::new();
+        for remote in withdrawn {
+            let row:Option<(String,String)>=tx.query_row("SELECT id,folder FROM local_budgets WHERE account_id=?1 AND remote_id=?2",
+                params![account,remote],|row|Ok((row.get(0)?,row.get(1)?))).optional().map_err(error)?;
+            if let Some((id,folder))=row {
+                if Self::delivery_uses(&tx, account, &id)? {
+                    return Err("Cannot retire the original file before settling its upload.".into());
+                }
+                gone.push(folder_path(&self.data_dir,&folder)?);
+                tx.execute("UPDATE app_state SET current_id=NULL WHERE current_id=?1",[&id]).map_err(error)?;
+                tx.execute("DELETE FROM lifecycle_jobs WHERE local_budget_id=?1",[&id]).map_err(error)?;
+                tx.execute("DELETE FROM local_budgets WHERE id=?1",[&id]).map_err(error)?;
+                clear|=id==self.current;
+            }
+            tx.execute("DELETE FROM account_catalog WHERE account_id=?1 AND remote_id=?2",params![account,remote]).map_err(error)?;
+            bump(&tx)?;
+        }
+        for h in heads {
+            if h.account_id!=account || state["cursorEpoch"]!=h.catalog_epoch{return Err("Invalid catalog scope".into())}
+            let id=Self::put_head(&tx,h)?;
+            clear|=id==self.current && h.state!="active";
+        }
+        let mut value=state.clone();
+        let data=value.as_object_mut().ok_or("Invalid account state")?;
+        for key in ["accountId","installationId","nextSequence"]{data.remove(key);}
+        if tx.execute("UPDATE account_sync SET data=?2 WHERE account_id=?1 AND data IS NOT ?2",
+            params![account,serde_json::to_string(&value).map_err(error)?]).map_err(error)?>0 {bump(&tx)?}
+        tx.commit().map_err(error)?;
+        // Someone else's budget this person is no longer in. The caller kept every copy with work
+        // of its own aside first. What can't be removed now goes at a later start
+        // (`recover_managed_files`), and is closed until then.
+        for folder in gone.iter().filter(|f| f.starts_with(self.data_dir.join("v2/budgets"))) {
+            let _=std::fs::remove_dir_all(folder);
+        }
+        if clear {self.current.clear();}
+        Ok(())
+    }
+    pub fn observe_catalog(&mut self, head:&CatalogHead)->Result<String>{
+        let tx=self.connection.transaction_with_behavior(TransactionBehavior::Immediate).map_err(error)?;
+        let id=Self::put_head(&tx,head)?;
+        tx.commit().map_err(error)?;
+        if head.state!="active" && self.current==id {self.current.clear();}
+        Ok(id)
+    }
+    fn put_head(tx:&Connection,head:&CatalogHead)->Result<String>{
         crate::sync_storage::valid_identity(&head.identity())?;
         crate::sync_storage::decimal(&head.version)?;
-        if !matches!(head.state.as_str(), "active" | "trashed" | "purged") {
-            return Err("Unknown remote lifecycle state.".into());
-        }
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(error)?;
+        if !matches!(head.state.as_str(),"active"|"trashed"|"purged"){return Err("Unknown remote lifecycle state.".into())}
         let prior: Option<String> = tx
             .query_row(
                 "SELECT data FROM account_catalog WHERE account_id=?1 AND remote_id=?2",
@@ -2818,11 +2998,7 @@ impl Budgets {
             params![id, head.name, head.currency],
         )
         .map_err(error)?;
-        bump(&tx)?;
-        tx.commit().map_err(error)?;
-        if head.state != "active" && self.current == id {
-            self.current.clear();
-        }
+        bump(tx)?;
         Ok(id)
     }
     pub fn catalog_head(&self, account: &str, remote: &str) -> Result<Option<CatalogHead>> {
@@ -2919,11 +3095,16 @@ impl Budgets {
     }
 
     fn list_rows(&self, inspect: bool, id: Option<&str>) -> Result<Vec<Listing>> {
-        let mut sql = String::from("SELECT id,folder,last_opened,account_id,remote_id,incarnation,lifecycle,availability,name,currency,status,
+        // Decode each legacy delivery record at most once per catalog read,
+        // independent of how many budgets that account has.
+        let mut sql = String::from("WITH inflight AS MATERIALIZED (
+            SELECT account_id, json_extract(data,'$.localBudgetId') AS budget FROM delivery_slot
+        ) SELECT id,folder,last_opened,account_id,remote_id,incarnation,lifecycle,availability,name,currency,status,
             EXISTS(SELECT 1 FROM lifecycle_jobs WHERE local_budget_id=local_budgets.id AND state='pending')
-            OR EXISTS(SELECT 1 FROM delivery_slot d WHERE d.account_id=local_budgets.account_id
-                AND json_extract(d.data,'$.localBudgetId')=local_budgets.id),
+            OR EXISTS(SELECT 1 FROM inflight d WHERE d.account_id=local_budgets.account_id AND d.budget=local_budgets.id),
             (SELECT json_extract(c.data,'$.metadata.budgetUid') FROM account_catalog c
+             WHERE c.account_id=local_budgets.account_id AND c.remote_id=local_budgets.remote_id),
+            (SELECT json_extract(c.data,'$.metadata.access') FROM account_catalog c
              WHERE c.account_id=local_budgets.account_id AND c.remote_id=local_budgets.remote_id)
             FROM local_budgets");
         if id.is_some() {
@@ -2946,6 +3127,7 @@ impl Budgets {
                     r.get::<_, Option<String>>(10)?,
                     r.get::<_, bool>(11)?,
                     r.get::<_, Option<String>>(12)?,
+                    r.get::<_, Option<String>>(13)?,
                 ))
             })
             .map_err(error)?;
@@ -2965,7 +3147,22 @@ impl Budgets {
                 explicit,
                 pending,
                 budget_uid,
+                permission,
             ) = row.map_err(error)?;
+            // The file says whose it is. One not downloaded yet, or shared since this copy was
+            // made, goes by the catalog.
+            let mut closed = match (&permission, &account_id) {
+                (Some(raw), Some(account)) => serde_json::from_str::<Value>(raw).ok()
+                    .and_then(|_| crate::gate::closed(&self.data_dir, account)),
+                _ => None,
+            };
+            let capabilities = |closed: bool| permission.as_ref().map(|raw|->Result<Capabilities>{
+                let a:Value=serde_json::from_str(raw).map_err(error)?;
+                let role=a["role"].as_str().ok_or("Invalid access role")?;
+                let can_read=lifecycle=="active" && !closed;
+                Ok(Capabilities{role:role.into(),role_label:role_label(role)?,access_revision:format!("{}:{}:{}",a["roster"],a["epoch"],a["writeRevision"]),
+                    can_read,can_write:can_read && matches!(role,"owner"|"editor"),can_manage:role=="owner"})
+            }).transpose();
             let path = folder_path(&self.data_dir, &folder)?.join("budget.sqlite3");
             // An unreadable account file cannot be reported as caught up.
             let missing = !path.is_file();
@@ -2989,6 +3186,9 @@ impl Budgets {
                     {
                         name = n;
                         currency = c;
+                    }
+                    if crate::sync_storage::access_row(&db).is_ok_and(|row| row.is_some()) {
+                        closed = crate::sync_storage::closed(&db, &path)?;
                     }
                     if dirty {
                         let head = local_head(&self.connection, &id)?;
@@ -3032,7 +3232,10 @@ impl Budgets {
                 }
                 .into()
             });
+            let status = if closed == Some(crate::gate::Answer::Unlock) { "locked".into() } else { status };
             out.push(Listing {
+                access: capabilities(closed.is_some())?,
+                closed,
                 id: id.clone(),
                 name,
                 currency,
@@ -3079,6 +3282,12 @@ impl Budgets {
             )
             .map_err(error)?;
         self.account_state(account)
+    }
+    /// An account's saved state, read beside whoever has the library open.
+    pub fn peek_account(root: &Path, account: &str) -> Option<Value> {
+        let db = Connection::open_with_flags(root.join("library.sqlite3"), OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+        let raw: String = db.query_row("SELECT data FROM account_sync WHERE account_id=?1", [account], |r| r.get(0)).ok()?;
+        serde_json::from_str(&raw).ok()
     }
     pub fn account_state(&self, account: &str) -> Result<Value> {
         let row: Option<(String, String, String)> = self
@@ -3236,12 +3445,37 @@ impl Budgets {
         }
         Ok(())
     }
+    /// An older catalog backup can leave more than one prepared budget.
+    /// Pin the installation and absence of a slot through budget cleanup.
+    /// A crash can repeat this step without touching authored financial rows.
+    pub fn recover_unslotted(&mut self, account: &str, store: &mut crate::store::Store) -> Result<()> {
+        let tx = self.connection.transaction_with_behavior(TransactionBehavior::Immediate).map_err(error)?;
+        let replaced: Option<(String, Option<String>)> = tx.query_row(
+            "SELECT installation_id,json_extract(data,'$.replacedInstallation') FROM account_sync
+             WHERE account_id=?1 AND NOT EXISTS(SELECT 1 FROM delivery_slot WHERE account_id=?1)",
+            [account], |r| Ok((r.get(0)?, r.get(1)?))
+        ).optional().map_err(error)?;
+        if let Some((current, previous)) = replaced {
+            store.retire_unreserved(account, previous.as_deref().filter(|old| !old.is_empty() && *old != current))?;
+        }
+        tx.commit().map_err(error)
+    }
+
+    // A delivery can be acknowledged only against its original file, even
+    // when access was withdrawn between the commit and the reply.
+    fn delivery_uses(db: &Connection, account: &str, local: &str) -> Result<bool> {
+        db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM delivery_slot WHERE account_id=?1 AND json_extract(data,'$.localBudgetId')=?2)",
+            params![account, local], |row| row.get(0),
+        ).map_err(error)
+    }
+
+    pub fn awaiting_delivery(&self, account: &str, local: &str) -> Result<bool> {
+        Self::delivery_uses(&self.connection, account, local)
+    }
+
     pub fn pending_delivery(&self, account: &str) -> Result<Option<DeliverySlot>> {
-        read_json(
-            &self.connection,
-            "SELECT data FROM delivery_slot WHERE account_id=?1",
-            account,
-        )
+        crate::sync_storage::frozen::slot(&self.connection, account)
     }
     pub fn prepare_delivery(
         &mut self,
@@ -3258,11 +3492,7 @@ impl Budgets {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(error)?;
-        if let Some(saved) = read_json::<DeliverySlot>(
-            &tx,
-            "SELECT data FROM delivery_slot WHERE account_id=?1",
-            account,
-        )? {
+        if let Some(saved) = crate::sync_storage::frozen::slot(&tx, account)? {
             return if saved.operation_id == op
                 && saved.local_budget_id.as_deref() == local
                 && saved.manifest == *manifest
@@ -3284,12 +3514,8 @@ impl Budgets {
             let path = folder_path(&self.data_dir, &folder)?.join("budget.sqlite3");
             let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
                 .map_err(error)?;
-            let intent = read_json::<crate::sync_storage::UploadIntent>(
-                &db,
-                "SELECT data FROM sync_upload_v2 WHERE operation_id=?1 AND state='prepared'",
-                op,
-            )?
-            .ok_or("Persist the budget upload intent before allocating account delivery.")?;
+            let intent = crate::sync_storage::journal::request(&db, Some(op))?
+                .ok_or("Persist the budget upload intent before allocating account delivery.")?;
             if intent.identity.account_id != account
                 || intent.manifest != *manifest
                 || intent.payload != payload
@@ -3332,11 +3558,7 @@ impl Budgets {
             state: "prepared".into(),
             receipt: None,
         };
-        tx.execute(
-            "INSERT INTO delivery_slot VALUES(?1,?2)",
-            params![account, serde_json::to_string(&slot).map_err(error)?],
-        )
-        .map_err(error)?;
+        crate::sync_storage::frozen::prepare(&tx, account, &slot)?;
         tx.commit().map_err(error)?;
         Ok(slot)
     }
@@ -3351,25 +3573,32 @@ impl Budgets {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(error)?;
-        let mut slot = read_json::<DeliverySlot>(
-            &tx,
-            "SELECT data FROM delivery_slot WHERE account_id=?1",
-            account,
-        )?
-        .ok_or("Missing delivery slot; preserve the outcome for recovery.")?;
+        let mut slot = crate::sync_storage::frozen::slot(&tx, account)?
+            .ok_or("Missing delivery slot; preserve the outcome for recovery.")?;
         if slot.sequence != sequence || slot.digest != digest {
             return Err("Receipt identity does not match delivery.".into());
         }
-        if slot.receipt.as_ref().is_some_and(|r| r != receipt) {
-            return Err("A terminal delivery result cannot change.".into());
+        if receipt["outcome"] == "accepted" {
+            crate::store::Store::verify_edit_receipts(&slot.manifest, receipt)?;
+        }
+        if let Some(prior) = slot.receipt.as_ref().filter(|r| *r != receipt) {
+            // A pre-upgrade shared upload might already contain unverified
+            // evidence. Only that evidence can be replaced, and only once.
+            let mut corrected = prior.clone();
+            if slot.manifest["resource"].is_object() && prior["outcome"] == "accepted"
+                && crate::store::Store::verify_edit_receipts(&slot.manifest, prior).is_err()
+            {
+                for field in ["edits", "editProofs"] {
+                    if let Some(value) = receipt.get(field) { corrected[field] = value.clone(); }
+                }
+            }
+            if &corrected != receipt {
+                return Err("A terminal delivery result cannot change.".into());
+            }
         }
         slot.state = "received".into();
         slot.receipt = Some(receipt.clone());
-        tx.execute(
-            "UPDATE delivery_slot SET data=?2 WHERE account_id=?1",
-            params![account, serde_json::to_string(&slot).map_err(error)?],
-        )
-        .map_err(error)?;
+        crate::sync_storage::frozen::receive(&tx, account, &slot)?;
         tx.commit().map_err(error)
     }
     /// Gives this library a new installation identity, for when the server has answered that
@@ -3383,11 +3612,7 @@ impl Budgets {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(error)?;
-        let stored = read_json::<DeliverySlot>(
-            &tx,
-            "SELECT data FROM delivery_slot WHERE account_id=?1",
-            account,
-        )?;
+        let stored = crate::sync_storage::frozen::slot(&tx, account)?;
         if stored.as_ref() != Some(abandoned) {
             return Err("Delivery changed while its installation was being replaced.".into());
         }
@@ -3476,14 +3701,7 @@ impl Budgets {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(error)?;
-        if read_json::<DeliverySlot>(
-            &tx,
-            "SELECT data FROM delivery_slot WHERE account_id=?1",
-            account,
-        )?
-        .as_ref()
-            != Some(&slot)
-        {
+        if crate::sync_storage::frozen::slot(&tx, account)?.as_ref() != Some(&slot) {
             return Err("Delivery changed during completion.".into());
         }
         if tx

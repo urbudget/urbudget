@@ -20,8 +20,8 @@ use std::collections::{BTreeMap, HashSet};
 pub const KINDS: [&str; 9] = ["Stocks", "Funds", "Bonds", "Options", "Futures", "Currencies", "Crypto", "Commodities", "CFDs"];
 /// The sections in the statement's order: the kinds by the engine's names, the rest by keys the
 /// apps name. The last of each side holds accounts on the other side of zero from their type.
-pub const ASSET_SECTIONS: [&str; 16] = [
-    CASH, "Stocks", "Funds", "Bonds", "Options", "Futures", "Currencies", "Crypto", "Commodities", "CFDs", OTHER_INVESTMENTS,
+pub const ASSET_SECTIONS: [&str; 17] = [
+    CASH, "termDeposits", "Stocks", "Funds", "Bonds", "Options", "Futures", "Currencies", "Crypto", "Commodities", "CFDs", OTHER_INVESTMENTS,
     "property", "vehicles", RECEIVABLES, "otherAssets", IN_CREDIT,
 ];
 pub const DEBT_SECTIONS: [&str; 6] = ["creditCards", MARGIN, "mortgages", "loans", "otherDebts", OVERDRAWN];
@@ -40,6 +40,7 @@ fn section_of(type_: &str) -> &'static str {
     match type_ {
         "checking" | "savings" | "cash" => CASH,
         "investment" | "retirement" => OTHER_INVESTMENTS,
+        "termDeposit" => "termDeposits",
         "property" => "property",
         "vehicle" => "vehicles",
         "receivable" => RECEIVABLES,

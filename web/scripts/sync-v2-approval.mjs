@@ -25,18 +25,24 @@ const released = process.env.URBUDGET_OLD_QA ? resolve(process.env.URBUDGET_OLD_
 
 async function proxy() {
   // `legacy`: the server doesn't offer protocol 2. `dropCommit`: the next accepted commit's
-  // answer never arrives. `requests` is what this device asked the server, and `bootstrap`
+  // answer never arrives. `older`: the server takes the device for a released app, from before
+  // budgets had the new format. `requests` is what this device asked the server, and `bootstrap`
   // the server's last account answer to it.
-  const state = { legacy: false, dropCommit: false, requests: [], bootstrap: null };
+  const state = { legacy: false, dropCommit: false, older: false, requests: [], bootstrap: null };
   const server = createServer(async (request, response) => {
     try {
       const chunks = []; for await (const chunk of request) chunks.push(chunk);
       const body = Buffer.concat(chunks); const headers = { ...request.headers }; delete headers.host; delete headers.connection;
+      if (state.older) delete headers["x-sync-resources"];
       const upstream = await fetch(local.url + request.url, { method: request.method, headers, ...(body.length ? { body } : {}) });
       let bytes = Buffer.from(await upstream.arrayBuffer());
       if (request.url === "/api/v2/sync/bootstrap" && upstream.ok) state.bootstrap = JSON.parse(bytes);
       if (state.legacy && request.url === "/api/v2/sync/bootstrap" && upstream.ok) { const bootstrap = JSON.parse(bytes); bootstrap.activationEnabled = false; bytes = Buffer.from(JSON.stringify(bootstrap)); }
       state.requests.push({ method: request.method, path: request.url, status: upstream.status });
+      if (state.dropBlob && request.url.endsWith("/blob") && upstream.ok) {
+        state.dropBlob = false;
+        return request.socket.destroy();
+      }
       if (state.dropCommit && /\/mutations\/\d+\/commit$/.test(request.url) && upstream.ok) { state.dropCommit = false; return request.socket.destroy(); }
       const out = Object.fromEntries(upstream.headers); delete out["transfer-encoding"]; delete out["content-encoding"]; out["content-length"] = bytes.length;
       response.writeHead(upstream.status, out); response.end(bytes);
@@ -380,6 +386,78 @@ try {
     assert.equal((await sync(g)).unlocked, true);
   });
 
+  await test("a reinstall removes just the old registration without waiting fourteen days", async () => {
+    const [, email] = await account();
+    const a = await signedIn("new-phone", email), b = await signedIn("old-phone", email);
+    await a.call("sync_setup");
+    await a.call("sync_recovery_saved");
+    b.fault.older = true;
+    const { code } = await a.call("sync_pair_offer");
+    await b.call("sync_unlock", { secret: code });
+    await wake(b);
+    assert.equal((await bootstrap(a)).waitsForUpdates, true);
+    const [mine, stale] = (await a.call("sync_devices")).devices;
+    assert.equal(mine.current, true);
+    assert.equal(stale.current, false);
+    const remove = id => a.call("sync_remove_device", { id });
+    await assert.rejects(remove(mine.id), /this device/);
+    await assert.rejects(remove("../another"), /Invalid sync device/);
+    assert.ok(!a.fault.requests.some(r => r.method === "DELETE"));
+    await remove(stale.id);
+    await remove(stale.id); // repeat a request whose response may have gone missing
+    await a.restart();
+    await wake(a);
+    assert.equal((await bootstrap(a)).waitsForUpdates, false);
+    assert.deepEqual((await a.call("sync_devices")).devices.map(d => d.id), [mine.id]);
+    const id = await a.call("create_budget", { budget: initial("After reinstall") });
+    await a.call("library_open", { id });
+    await wake(a);
+    assert.equal((await sync(a)).last.budgets.find(row => row.id === id).state, "synced");
+    b.fault.older = false;
+    const next = await b.call("create_budget", { budget: initial("Edits on returning phone") });
+    await b.call("library_open", { id: next });
+    for (let n = 0; n < 4; n++) { await wake(b); await wake(a); }
+    assert.ok((await names(a)).includes("Edits on returning phone"));
+    const again = (await a.call("sync_devices")).devices;
+    assert.equal(again.length, 2);
+    assert.ok(!again.some(d => d.id === stale.id));
+
+    // A second removal must wait while this installation is writing.
+    const pendingId = await b.call("create_budget", { budget: initial("Pending on other device") });
+    await b.call("library_open", { id: pendingId });
+    b.fault.dropBlob = true;
+    await wake(b);
+    assert.equal(b.fault.dropBlob, false);
+    const peer = (await a.call("sync_devices")).devices.find(d => !d.current);
+    await assert.rejects(a.call("sync_remove_device", { id: peer.id }), /pending/i);
+    await b.restart();
+    for (let n = 0; n < 3; n++) { await wake(b); await wake(a); }
+    assert.ok((await names(a)).includes("Pending on other device"));
+    await a.call("sync_remove_device", { id: peer.id });
+  });
+
+  await test("budgets wait for a device with an older app, say so, and move by themselves once it's updated", async () => {
+    const [, waitingEmail] = await account(); const updated = await signedIn("updated-app", waitingEmail), older = await signedIn("older-app", waitingEmail);
+    older.fault.older = true;
+    await updated.call("sync_setup"); await updated.call("sync_recovery_saved");
+    const offered = await updated.call("sync_pair_offer"); await older.call("sync_unlock", { secret: offered.code }); await wake(older);
+    assert.equal((await bootstrap(updated)).waitsForUpdates, true);
+    const id = await updated.call("create_budget", { budget: initial("Waits for the other device") }); await updated.call("library_open", { id });
+    await wake(updated); await wake(older); assert.deepEqual(await names(older), []);
+    let last = (await sync(updated)).last;
+    assert.equal(last.state, "waiting", JSON.stringify(last)); assert.match(last.message, /They sync once UrBudget is updated on your other devices/);
+    assert.equal(last.budgets.find(b => b.id === id).state, "queued");
+    // The other device's app is updated. It syncs, and then this one does: nothing else is needed.
+    older.fault.older = false;
+    await wake(older);
+    assert.equal(older.fault.bootstrap.waitsForUpdates, false, "the first bootstrap must identify this updated installation");
+    await wake(updated); await wake(older);
+    last = (await sync(updated)).last; assert.equal(last.state, "ok", JSON.stringify(last)); assert.equal(last.message ?? null, null);
+    assert.deepEqual(await names(older), ["Waits for the other device"]);
+    // Once moved, stays moved, whatever turns up later.
+    older.fault.older = true; await wake(older); assert.equal((await bootstrap(updated)).waitsForUpdates, false);
+  });
+
   if (released) await test("an app released before this work joins, syncs and resets, and this one follows", async () => {
     const [, mixedEmail] = await account(); const current = await signedIn("current-app", mixedEmail), old = await signedIn("released-app", mixedEmail, released);
     const id = await current.call("create_budget", { budget: initial("Shared with an older app") }); await current.call("library_open", { id });
@@ -390,10 +468,11 @@ try {
     await assert.rejects(old.call("sync_setup", { passphrase: "not what unlocks this account" }), /isn't the sync passphrase/);
     assert.deepEqual(await old.call("sync_setup", { passphrase: turned.recoveryCode }), { created: false, protocol: 2 });
     await wake(old); await wake(old); assert.deepEqual(await names(old), ["Shared with an older app"]);
-    // It goes on syncing while this app adds a recovery copy and an approval beside it.
+    // It stays unlocked while this app adds a recovery copy and an approval beside it. The budget
+    // was here first, on an updated app only, so it has moved and this one is told to update.
     const replaced = await current.call("sync_recovery_create"); await current.call("sync_recovery_saved");
     const offered = await current.call("sync_pair_offer");
-    const report = await wake(old); assert.equal(report.state, "ok", JSON.stringify(report));
+    const report = await wake(old); assert.match(report.budgets[0].message, /Update UrBudget to open this budget/, JSON.stringify(report));
     assert.equal((await old.call("cloud_status")).sync.unlocked, true);
     await current.call("sync_pair_cancel", { id: offered.id });
     // The older app resets with a passphrase of its choosing: the account becomes one with a

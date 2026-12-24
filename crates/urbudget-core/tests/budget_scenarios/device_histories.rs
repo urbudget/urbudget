@@ -191,8 +191,9 @@ fn three_device_histories_keep_cash_approvals_statements_and_transfers_consisten
 fn an_old_approval_still_matters_after_the_next_paycheck_arrives() {
     let mut b = base(70000, json!({"goal_type":"MF"}));
     extra(&mut b, "rent", 70000, json!({"goal_type":"MF"}));
-    let mut a = auto(&b, M, "underfunded", &["food".into()], true);
-    let mut z = auto(&b, F, "underfunded", &["rent".into()], true);
+    // This historical fixture runs at a fixed month, independent of today's date.
+    let mut a = crate::historical_approval::underfunded(&b, M, "food");
+    let mut z = crate::historical_approval::underfunded(&b, F, "rent");
     for v in [&mut b, &mut a, &mut z] {
         v.extra.insert("calculationAsOfMonth".into(), json!(F));
         txn(v, "2027-02-01", "cash", 100000, "food");

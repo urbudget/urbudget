@@ -1,0 +1,42 @@
+{
+  // The new sync server, on its own: its own Worker, database and storage beside the live
+  // urbudget.app, which it can't read or change. For test copies of the apps, built with
+  // URBUDGET_SITE set to its address (crates/urbudget-services/src/cloud/mod.rs). The address names
+  // the Cloudflare account, so it isn't here: it's in reports/sync-test/server.txt, not in git.
+  // Always name this file; without `--config`, Wrangler deploys the live site:
+  //   npx wrangler deploy --config wrangler.sync-test.jsonc --var APP_URL:$(cat ../reports/sync-test/server.txt)
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "urbudget-sync-test",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-09-15",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  "durable_objects": { "bindings": [{ "name": "SYNC_LIVE", "class_name": "SyncLive" }] },
+  "migrations": [{ "tag": "sync-live-v1", "new_sqlite_classes": ["SyncLive"] }],
+  // Not the website: only a robots.txt that keeps search engines away.
+  "assets": { "directory": "./sync-test", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
+  // The hourly clean-up of expired uploads, sessions and codes.
+  "triggers": { "crons": ["47 * * * *"] },
+  "d1_databases": [{ "binding": "DB", "database_name": "urbudget-sync-test", "database_id": "38baf274-9db9-4545-8c65-bd4da0fd466d", "migrations_dir": "migrations" }],
+  "r2_buckets": [
+    { "binding": "SYNC", "bucket_name": "urbudget-sync-test" },
+    { "binding": "RELEASES", "bucket_name": "urbudget-sync-test" }
+  ],
+  // Everything the new system has is on. No email, no billing: test accounts sign in with the
+  // access codes in the REVIEW_ACCOUNTS secret (auth.ts).
+  "vars": {
+    "APP_URL": "https://sync-test.invalid",
+    "EMAIL_FROM": "test@example.test",
+    "SUPPORT_EMAIL": "test@example.test",
+    "BILLING_ENV": "sandbox",
+    "POLAR_PRODUCT_SYNC": "none",
+    "SYNC_V2_ENABLED": "1",
+    "SYNC_EFFECTS_ENABLED": "updated",
+    "SYNC_LIVE_ENABLED": "1",
+    "SYNC_FAST_SAVES": "1",
+    "SYNC_SHARING_ENABLED": "1",
+    "SYNC_SHARING_PERCENT": "100",
+    "SYNC_ADMISSIONS_ENABLED": "1"
+  }
+}

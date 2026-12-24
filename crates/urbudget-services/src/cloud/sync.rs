@@ -28,7 +28,6 @@ pub(super) const LEDGER: &str = "sync-state.json";
 pub(super) const FIELD_FORMAT: u32 = 3;
 #[cfg(any(test, feature = "test-support"))]
 pub(super) const FACTS_FORMAT: u32 = 4;
-pub(super) const ORDERED_FORMAT: u32 = 5;
 
 /// What sync did or needs, budget by budget.
 #[derive(Debug, Clone, Serialize)]
@@ -59,7 +58,18 @@ pub struct ChangedBudget {
 }
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct AccessChange {
+    pub id:String,
+    pub access_revision:String,
+    pub can_read:bool,
+    pub can_write:bool,
+    pub can_manage:bool,
+}
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all="camelCase")]
 pub struct Report {
+    #[serde(default)]
+    pub access_changes: Vec<AccessChange>,
     pub at: String,
     /// "ok", "signed_out", "locked", "subscription_required", "offline", "waiting", "attention"
     /// or "error".
@@ -71,13 +81,17 @@ pub struct Report {
     /// V2 consumers target the current local identity; the legacy boolean remains compatible.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub changed_budgets: Option<Vec<ChangedBudget>>,
+    /// A prior background pass may have already applied the incoming changes.
+    /// Let the window compare its displayed revision even after a quiet pass.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub active_revision: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub library_version: Option<String>,
 }
 impl Report {
     /// A report made now in `state`, with nothing synced yet.
     pub fn new(state: &'static str, message: Option<String>) -> Self {
-        Report { at: now(), state, message, budgets: vec![], open_changed: false, changed_budgets: None, library_version: None }
+        Report { access_changes:vec![], at: now(), state, message, budgets: vec![], open_changed: false, changed_budgets: None, active_revision: None, library_version: None }
     }
     /// The report as people read it: its messages and each budget's (`told`).
     pub(super) fn told(mut self) -> Self {
@@ -154,22 +168,8 @@ pub(super) fn encode_budget(
     format: u32,
     budget: &Budget,
     parent: Option<&Budget>,
-    authored: Option<&Value>,
 ) -> Result<Vec<u8>, String> {
-    encode_with_writers(format, budget, parent, authored, None)
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub(super) fn encode_with_writers(
-    format: u32,
-    budget: &Budget,
-    parent: Option<&Budget>,
-    authored: Option<&Value>,
-    writers: Option<&urbudget_core::sync_storage::Writers>,
-) -> Result<Vec<u8>, String> {
-    let format = if authored.is_some() {
-        ORDERED_FORMAT
-    } else if budget.schema_version >= 4 || parent.is_some_and(|base| base.schema_version >= 4) {
+    let format = if budget.schema_version >= 4 || parent.is_some_and(|base| base.schema_version >= 4) {
         FACTS_FORMAT
     } else if parent.is_some_and(|base| !advisory_only(base, budget)) {
         FIELD_FORMAT
@@ -183,21 +183,13 @@ pub(super) fn encode_with_writers(
         app: &'static str,
         budget: &'a Budget,
         changes: Value,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        ordered: Option<&'a Value>,
-        // A checkpoint must preserve later identical writes too. Readers that
-        // predate writer tracking can still read the same budget.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        writers: Option<&'a urbudget_core::sync_storage::Writers>,
     }
-    let encode = |changes, ordered| {
+    let encode = |changes| {
         let bytes = serde_json::to_vec(&Publication {
             format,
             app: env!("CARGO_PKG_VERSION"),
             budget,
             changes,
-            ordered,
-            writers,
         })
         .map_err(|e| e.to_string())?;
         if bytes.len() as u64 > crypto::MAX_PLAINTEXT {
@@ -208,7 +200,6 @@ pub(super) fn encode_with_writers(
     if let Some(base) = parent {
         if let Some(bytes) = encode(
             urbudget_core::sync_changes::describe(Some(base), budget),
-            authored,
         )? {
             // Leave space for the magic, nonce and authentication tag.
             if bytes.len() + 44 <= 50 * 1024 * 1024 {
@@ -218,8 +209,8 @@ pub(super) fn encode_with_writers(
     }
     // A new incarnation has no common parent. A bulk edit at the size limit
     // also uses a checkpoint. Peers can derive its net changes from their base.
-    encode(urbudget_core::sync_changes::describe(None, budget), None)?
-        .ok_or_else(|| "This synced budget is too large to open.".to_string())
+    encode(urbudget_core::sync_changes::describe(None, budget))?
+        .ok_or_else(|| t!("This synced budget is too large to open."))
 }
 
 /// The one cloud operation at a time, the last pass's report, and what protocol 1 left here.
@@ -554,9 +545,9 @@ pub async fn sync_upgrade(cloud: &Cloud, db: &Database, library: &Library, passp
 /// (`v2::reenroll_after_reset`). The reset stands whatever that pass meets. Offline, or with no
 /// subscription, the budgets stay in the library waiting to upload, and the next pass takes
 /// them up. An imported account moves and resets in the same v2 transaction.
-pub async fn sync_reset(cloud: &Cloud, db: &Database, library: &Library, passphrase: Option<String>) -> Result<Value, String> {
+pub async fn sync_reset(cloud: &Cloud, db: &Database, library: &Library, passphrase: Option<String>,close_owned:Option<String>) -> Result<Value, String> {
     let passphrase = passphrase.filter(|typed| !typed.is_empty());
-    let reset = super::v2::try_setup(cloud, db, library, passphrase.as_deref(), true)
+    let reset = super::v2::unlock_confirmed(cloud, db, library, passphrase.as_deref().map_or(super::v2::Secret::Generate,super::v2::Secret::Passphrase),true,close_owned.as_deref())
         .await?.ok_or_else(unavailable)?;
     // Its answer may carry the new recovery code, so nothing after the reset can fail it.
     let _ = sync_now(cloud, db, library, true).await;

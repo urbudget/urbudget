@@ -508,7 +508,11 @@ fn review_item(b: &Budget, item: &Item) -> Result<bank_import::Row, String> {
             fit: item.source_ids.iter().min().unwrap().clone(),
             date: t.date.clone(),
             payee: t.payee.clone(),
-            memo: t.memo.clone(),
+            memo: if let Some(reference)=t.other_ref.as_deref().filter(|_|b.accounts.iter().any(|a|crate::deposits::is_account(a)&&t.transfer_account_id.as_ref()==Some(&a.id))){
+                // Carry only a display suffix through the ordinary import review.
+                let digits:String=reference.chars().filter(char::is_ascii_digit).collect();
+                if digits.len()>=4{format!("{} · CD ••••{}",t.memo,&digits[digits.len()-4..]).trim_start_matches(" · ").to_owned()}else{t.memo.clone()}
+            }else{t.memo.clone()},
             amount: cents(t.amount.as_deref().unwrap())?,
             transfer_account_id: t.transfer_account_id.clone(),
         }, Some(bank_words(item, t).to_owned()))],

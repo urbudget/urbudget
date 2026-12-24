@@ -175,9 +175,6 @@ impl Action {
         let Some(expected) = &self.requires else {
             return vec![true; 1 + self.then.len()];
         };
-        if self.version < 5 {
-            return vec![*expected == self.observed(writers)];
-        }
         let mut eligible: Vec<_> = self
             .operations()
             .map(|op| op.observed(expected) == op.observed(writers))

@@ -83,11 +83,11 @@ it("splits each month's change in net worth into markets and everything else, wh
   const data = investingReport();
   render(<NetWorth scope={scope(data)} />);
   const chart = drawn.columns.find((c) => c.series.some((s) => s.key === "markets"))!;
-  expect(chart.series.map((s) => s.label)).toEqual(["Markets", "Everything else"]);
+  expect(chart.series.map((s) => s.label)).toEqual(["Market Change", "Other Changes"]);
   // The two series stack to the single series the chart drew before.
   expect(chart.series[0].values.map((v, i) => v + chart.series[1].values[i])).toEqual([70_000, 200_000, 50_000]);
-  expect(tile("From markets")?.textContent).toContain("+$700.00");
-  expect(tile("From markets")?.textContent).toContain("21.9% of the change");
+  expect(tile("Market Change")?.textContent).toContain("+$700.00");
+  expect(tile("Market Change")?.textContent).toContain("21.9% of the change");
   expect(tile("Change")?.textContent).toContain("+7.2%");
   expect(screen.queryByText("Grew")).toBeNull();
 });
@@ -95,7 +95,7 @@ it("splits each month's change in net worth into markets and everything else, wh
 it("leaves net worth as it was for a budget whose markets changed nothing", () => {
   drawn.columns = [];
   render(<NetWorth scope={scope(investingReport(false))} />);
-  expect(tile("From markets")).toBeUndefined();
+  expect(tile("Market Change")).toBeUndefined();
   expect(document.querySelectorAll(".report-tiles > div")).toHaveLength(4);
   expect(drawn.columns.some((c) => c.series.some((s) => s.key === "markets"))).toBe(false);
   const change = drawn.columns.find((c) => c.series.some((s) => s.key === "up"))!;
@@ -122,9 +122,9 @@ it("names a margin loan on the statement, with what the cash is in when the rang
   expect(named("Margin loan at Broker")).toEqual({ line: "200.00 USD · -1,100.00 EUR", cells: ["", "$1,000.00", "", "76.9%"] });
   expect(named("Cash at Broker")).toBeNull();
   expect(cells("Lines of credit")).toEqual(["", "$1,000.00", "", "76.9%"]);
-  expect(cells("Total assets")).toEqual(["$44,500.00", "$48,800.00", "$4,300.00", ""]);
-  expect(cells("Total liabilities")).toEqual(["$200.00", "$1,300.00", "$1,100.00", ""]);
-  expect(cells("Net worth")).toEqual(["$44,300.00", "$47,500.00", "$3,200.00", ""]);
+  expect(cells("Total Assets")).toEqual(["$44,500.00", "$48,800.00", "$4,300.00", ""]);
+  expect(cells("Total Debts")).toEqual(["$200.00", "$1,300.00", "$1,100.00", ""]);
+  expect(cells("Net Worth")).toEqual(["$44,300.00", "$47,500.00", "$3,200.00", ""]);
   expect(card("Cash").aside).toBe("$5,200.00");
   // Margin is part of an account, not a loan of its own: its row opens nothing.
   expect(screen.queryByRole("button", { name: /Margin loan at/ })).toBeNull();
@@ -133,14 +133,14 @@ it("names a margin loan on the statement, with what the cash is in when the rang
 it("draws the statement by what the money is in, leaving out what isn't known", () => {
   statement(balanceSheet());
   expandStatement();
-  expect(tile("Total assets")?.textContent).toContain("$47,800.00");
-  expect(tile("Net worth")?.textContent).toContain("$47,500.00");
+  expect(tile("Total Assets")?.textContent).toContain("$47,800.00");
+  expect(tile("Net Worth")?.textContent).toContain("$47,500.00");
   // Net worth leads, with what is owed as a share of what is owned under the liabilities.
-  expect([...document.querySelectorAll(".report-tiles dt")].map((d) => d.textContent)).toEqual(["Net worth", "Total assets", "Total liabilities"]);
-  expect(tile("Total liabilities")?.textContent).toContain("0.6% of assets");
+  expect([...document.querySelectorAll(".report-tiles dt")].map((d) => d.textContent)).toEqual(["Net Worth", "Total Assets", "Total Debts"]);
+  expect(tile("Total Debts")?.textContent).toContain("0.6% of assets");
   // Cash at the broker counts as cash on hand, in its own row.
   expect(card("Cash").aside).toBe("$6,200.00");
-  expect(card("Cash").rows).toEqual([["Budget cash", "$5,200.00"], ["Broker cash", "$1,000.00"]]);
+  expect(card("Cash").rows).toEqual([["Budget Cash", "$5,200.00"], ["Broker Cash", "$1,000.00"]]);
   // The engine's sections, in its order, by their names.
   const bars = within(screen.getByRole("list", { name: "Assets by type" })).getAllByRole("listitem");
   expect(bars.map((b) => b.querySelector(".bar-list-label")?.textContent)).toEqual([
@@ -149,16 +149,16 @@ it("draws the statement by what the money is in, leaving out what isn't known", 
   expect(cells("Cash and bank")).toEqual(["", "$6,200.00", "", "13.0%"]);
   expect(cells("Cash at Broker")).toEqual(["", "$1,000.00", "", "2.1%"]);
   expect(cells("Accrued income at Broker")).toEqual(["", "$50.00", "", "0.1%"]);
-  expect(cells("Since prices from 2026-11-17 · Broker")).toEqual(["", "$200.00", "", "0.4%"]);
+  expect(cells("Activity Since 2026-11-17 · Broker")).toEqual(["", "$200.00", "", "0.4%"]);
   expect(cells("Pension")).toEqual(["$0.00", "$2,100.00", "$2,100.00", "4.4%"]);
   expect(cells("Property")).toEqual(["$30,000.00", "$30,000.00", "$0.00", "62.8%"]);
   expect(cells("Credit cards")).toEqual(["$200.00", "$300.00", "$100.00", "100.0%"]);
-  expect(cells("Total assets")).toEqual(["$44,500.00", "$47,800.00", "$3,300.00", ""]);
-  expect(cells("Net worth")).toEqual(["$44,300.00", "$47,500.00", "$3,200.00", ""]);
+  expect(cells("Total Assets")).toEqual(["$44,500.00", "$47,800.00", "$3,300.00", ""]);
+  expect(cells("Net Worth")).toEqual(["$44,300.00", "$47,500.00", "$3,200.00", ""]);
   // The investments' change, in the Performance report's words, ending at their value.
-  expect(card("Investment change").aside).toBe("+$3,100.00");
-  expect(card("Investment change").rows).toEqual([
-    ["Start", "$9,000.00"], ["Money put in", "+$2,400.00"], ["Gain", "+$700.00"], ["End", "$12,100.00"],
+  expect(card("Investment Change").aside).toBe("+$3,100.00");
+  expect(card("Investment Change").rows).toEqual([
+    ["Start", "$9,000.00"], ["Net Contributions", "+$2,400.00"], ["Gain", "+$700.00"], ["End", "$12,100.00"],
   ]);
   expect(screen.getByText("Start and change not shown by type, because what was held then isn't kept: Broker.")).toBeTruthy();
   expect(screen.queryByText(/^Not broken down/)).toBeNull();
@@ -167,12 +167,12 @@ it("draws the statement by what the money is in, leaving out what isn't known", 
 
 it("groups what is owned by account, each starting from its own balance", () => {
   statement(balanceSheet());
-  fireEvent.click(screen.getByRole("tab", { name: "Account" }));
+  fireEvent.click(screen.getByRole("tab", { name: "By Account" }));
   expandStatement();
   // Broker's parts, under its own name, with its balance at the start.
   expect(cells("Broker")).toEqual(["$9,000.00", "$10,000.00", "$1,000.00", "20.9%"]);
   expect(cells("Cash at Broker")).toEqual(["", "$1,000.00", "", "2.1%"]);
-  expect(cells("Total assets")).toEqual(["$44,500.00", "$47,800.00", "$3,300.00", ""]);
+  expect(cells("Total Assets")).toEqual(["$44,500.00", "$47,800.00", "$3,300.00", ""]);
 });
 
 it("reads the balance sheet for the report's months and accounts, and says what it couldn't break down", async () => {
@@ -222,9 +222,9 @@ it("shows each account whole, and no investment change, where no account has hol
   expect(cells("Other investments")).toEqual(["$9,500.00", "$12,600.00", "$3,100.00", "26.4%"]);
   expect(cells("Broker")).toEqual(["$9,000.00", "$10,000.00", "$1,000.00", "20.9%"]);
   // Nothing follows the investments' performance, so their change has no card; cash still has one.
-  expect(screen.queryByRole("heading", { name: "Investment change" })).toBeNull();
+  expect(screen.queryByRole("heading", { name: "Investment Change" })).toBeNull();
   expect(screen.queryByRole("button", { name: "View performance" })).toBeNull();
-  expect(card("Cash").rows).toEqual([["Budget cash", "$5,200.00"]]);
+  expect(card("Cash").rows).toEqual([["Budget Cash", "$5,200.00"]]);
 });
 
 it("lists today's holdings in their sections where the engine lists them", () => {
@@ -242,9 +242,9 @@ it("lists today's holdings in their sections where the engine lists them", () =>
   // They stand in for the accounts' lines of their kind; the sections add up as before.
   expect(named("Pension")).toBeNull();
   expect(named("Funds")?.cells).toEqual(["", "$4,100.00", "", "8.6%"]);
-  expect(cells("Total assets")).toEqual(["$44,500.00", "$47,800.00", "$3,300.00", ""]);
+  expect(cells("Total Assets")).toEqual(["$44,500.00", "$47,800.00", "$3,300.00", ""]);
   // What the holdings don't explain stays the account's, and cash at the broker says its currencies.
-  expect(named("Since prices from 2026-11-17")?.cells).toEqual(["", "$200.00", "", "0.4%"]);
+  expect(named("Activity Since 2026-11-17")?.cells).toEqual(["", "$200.00", "", "0.4%"]);
   expect(named("Idle fund")?.cells).toEqual(["$500.00", "$500.00", "$0.00", "1.0%"]);
   expect(named("Cash at Broker")?.line).toBe("800.00 USD · 18,400.5 EUR");
   expect(named("Checking")?.line).toBeNull();
@@ -336,9 +336,9 @@ it("keeps excluded accounts out of linked performance until report settings are 
   render(<NetWorth scope={s} />);
   fireEvent.click(screen.getByRole("button", { name: "View performance" }));
   const dialog = within(screen.getByRole("dialog"));
-  await dialog.findByText("By account");
+  await dialog.findByText("By Account");
   expect(read.mock.calls[0][2].accountIds).toEqual(["broker"]);
-  const baseline = dialog.getByRole("button", { name: "Money put in" });
+  const baseline = dialog.getByRole("button", { name: "Net Contributions" });
   fireEvent.click(baseline);
   expect(baseline.getAttribute("aria-pressed")).toBe("false");
   fireEvent.click(dialog.getByRole("button", { name: "Use report settings" }));
@@ -373,19 +373,19 @@ it("keeps a short-only portfolio in the signed asset chart beside liabilities", 
   expect(assets.textContent).toContain("Options");
   expect(assets.textContent).toContain("-$500.00");
   expect(screen.queryByText("No assets.")).toBeNull();
-  expect(cells("Total assets")?.[1]).toBe("-$500.00");
+  expect(cells("Total Assets")?.[1]).toBe("-$500.00");
 });
 
 it("says how far the statement's balances moved apart from the investments' change", () => {
   const sheet = balanceSheet();
   sheet.investments = { ...sheet.investments!, balances: 260_000, difference: -50_000 };
   statement(sheet);
-  const change = card("Investment change");
+  const change = card("Investment Change");
   expect(change.aside).toBe("+$3,100.00");
-  expect(change.rows.slice(1, 3)).toEqual([["Money put in", "+$2,400.00"], ["Gain", "+$700.00"]]);
+  expect(change.rows.slice(1, 3)).toEqual([["Net Contributions", "+$2,400.00"], ["Gain", "+$700.00"]]);
   // Accounts first valued in the range, and how far the balances moved apart, in one note under the rows.
   expect(change.notes).toContain(
-    "First valued in this period, with that value counted as money put in: Pension (2026-10-05). In the statement their balances changed by +$2,600.00, a difference of -$500.00.",
+    "First valued in this period, with that value counted as net contributions: Pension (2026-10-05). In the statement their balances changed by +$2,600.00, a difference of -$500.00.",
   );
   expect(change.notes).toContain("View performance");
 });
@@ -408,8 +408,8 @@ it("shows the saved file, and no scope reset when all accounts count in net wort
   const modal = within(screen.getByRole("dialog"));
   // The report's settings would show the same accounts, so there's no way to them.
   expect(modal.queryByRole("button", { name: "Use report settings" })).toBeNull();
-  expect(modal.getByText(/^From Net worth · /)).toBeTruthy();
-  await modal.findByText("By account");
+  expect(modal.getByText(/^From Net Worth · /)).toBeTruthy();
+  await modal.findByText("By Account");
   fireEvent.click(modal.getByRole("button", { name: "Export CSV" }));
   expect(await modal.findByText("Report exported.")).toBeTruthy();
   expect(api.exportInvestments.mock.calls[0][1].accountIds).toEqual(["broker", "pension"]);
@@ -453,5 +453,5 @@ it("X12: a loan's own row on the Balance Sheet opens its register; cards, headin
   expect(opened).toHaveBeenCalledWith("car");
   // The card is a debt too, but no loan; totals are sums.
   expect(screen.queryByRole("button", { name: "Card" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Total liabilities" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Total Debts" })).toBeNull();
 });

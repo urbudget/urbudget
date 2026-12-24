@@ -31,6 +31,9 @@ pub enum Edit {
     Raise { category_id: String, from: String, #[serde(default)] through: Option<String>, extra: i64, #[serde(default)] saves_for: Option<i64> },
     /// Takes away the change that starts in `from`, with the one that puts the target back.
     Remove { category_id: String, from: String },
+    /// Snoozes the target in each month from `from` through `through` (this month or later ones), or
+    /// ends their snoozes (`on` false): the Budget page's Snooze, a month at a time (snooze.rs).
+    Snooze { category_id: String, from: String, through: String, on: bool },
     /// How the Forecast counts the target ("automatic" for no choice).
     Treatment { category_id: String, treatment: String },
     /// The income expected in `month`, `only` then or from then on; the current month's is the
@@ -57,6 +60,18 @@ pub struct Entry {
     pub saved: bool,
 }
 
+/// Months in a row a target is snoozed in, this month's included, as the planner lists them beside
+/// the changes ahead.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Snoozed {
+    pub from: String,
+    pub through: String,
+    /// Not saved yet: snoozed, or (`removed`) woken, by the edits.
+    pub pending: bool,
+    pub removed: bool,
+}
+
 /// The plan with the edits in it, the actions that save them, and each category's changes ahead.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -66,7 +81,10 @@ pub struct EditedPlan {
     /// Ready for `edit_budget` and `query_budget`: `{method: "workflow", params: {action}}`.
     pub steps: Vec<Value>,
     pub changes: BTreeMap<String, Vec<Entry>>,
+    pub snoozes: BTreeMap<String, Vec<Snoozed>>,
     pub income_changes: Vec<Entry>,
+    /// The later months in one look (`outlook.rs`).
+    pub outlook: super::outlook::Outlook,
 }
 
 /// `saved`'s plan with `edits` made in turn, and what the planner shows of them.
@@ -75,12 +93,17 @@ pub fn edited(saved: &Budget, edits: &[Edit], today: &str, from: &str, to: &str,
     let plan = plan_with(&budget, today, from, to, spending)?;
     let current = plan.current_month.clone();
     let mut changes = BTreeMap::new();
+    let mut snoozes = BTreeMap::new();
     for c in &budget.categories {
         let was = saved.categories.iter().find(|x| x.id == c.id);
         let entries = target_entries(c, was, &current);
         if !entries.is_empty() { changes.insert(c.id.clone(), entries); }
+        let months = snoozed(c, was, &current)?;
+        if !months.is_empty() { snoozes.insert(c.id.clone(), months); }
     }
-    Ok(EditedPlan { plan, steps, changes, income_changes: income_entries(&budget) })
+    let income_changes = income_entries(&budget);
+    let outlook = super::outlook::outlook(&budget, &plan, &changes, &snoozes, &income_changes);
+    Ok(EditedPlan { plan, steps, changes, snoozes, income_changes, outlook })
 }
 
 /// The workflow actions that make `edits` on `saved`, in turn, and the budget they leave.
@@ -144,6 +167,17 @@ fn actions(b: &Budget, edit: &Edit, current: &str) -> Result<Vec<Value>, String>
                 .map(|from| json!({"type": "removeTargetChange", "categoryId": category_id, "from": from}))
                 .collect())
         }
+        Edit::Snooze { category_id, from, through, on } => {
+            span(from, Some(through))?;
+            category(b, category_id)?;
+            let mut out = vec![];
+            let mut at = from.clone();
+            while at <= *through && out.len() < super::MAX_MONTHS {
+                out.push(json!({"type": "snoozeTarget", "categoryId": category_id, "month": at, "snoozed": on}));
+                at = shifted(&at, 1)?;
+            }
+            Ok(out)
+        }
         Edit::Treatment { category_id, treatment } => {
             category(b, category_id)?;
             Ok(vec![json!({"type": "setForecastTreatment", "categoryId": category_id, "treatment": treatment})])
@@ -189,7 +223,7 @@ fn set(c: &Category, from: &str, amount: i64, purchase: Option<&Value>) -> Value
         Some(goal) => {
             let new_change = !target_changes::changes(c).iter().any(|x| x.from == from);
             let fields = Fields::opening(Some(&goal), from, Some(from));
-            let form = Form { opened: Some(fields.clone()), fields, amount, month: from.into(), from: Some(from.into()), new_change, snoozed: None };
+            let form = Form { opened: Some(fields.clone()), fields, amount, month: from.into(), from: Some(from.into()), new_change };
             json!({"type": "setTargetChange", "categoryId": c.id, "form": form})
         }
     };
@@ -246,6 +280,22 @@ fn target_entries(c: &Category, was: Option<&Category>, current: &str) -> Vec<En
         .filter(|e| e.2.iter().all(|m| !left.contains(m)));
     out.extend(gone.map(|(from, through, froms, target, goal)| Entry { from, through, froms, amount: target, words: words(&goal), pending: true, removed: true, saved: true }));
     out
+}
+
+/// The months `c` is snoozed in from `current` on, and those the edits woke, each run of months
+/// that are alike together.
+fn snoozed(c: &Category, was: Option<&Category>, current: &str) -> Result<Vec<Snoozed>, String> {
+    let now: BTreeSet<String> = crate::snooze::months(c, current).into_iter().collect();
+    let saved: BTreeSet<String> = was.map(|was| crate::snooze::months(was, current)).unwrap_or_default().into_iter().collect();
+    let mut out: Vec<Snoozed> = vec![];
+    for month in now.union(&saved) {
+        let (removed, pending) = (!now.contains(month), now.contains(month) != saved.contains(month));
+        match out.last_mut() {
+            Some(last) if (last.removed, last.pending) == (removed, pending) && shifted(&last.through, 1)? == *month => last.through = month.clone(),
+            _ => out.push(Snoozed { from: month.clone(), through: month.clone(), pending, removed }),
+        }
+    }
+    Ok(out)
 }
 
 /// The income changes as they were made. The budget's own figure is what's expected before them.

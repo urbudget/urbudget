@@ -574,16 +574,20 @@ td.negative .cell-edit {
 .group-bar.overfunded {
   --cell: var(--accent);
 }
+.plan-cell.snoozed,
+.group-bar.snoozed {
+  --cell: var(--snooze);
+}
 .plan-cell.none,
 .group-bar.none {
   --cell: var(--border-strong);
 }
-.plan-cell:is(.funded, .underfunded, .overspent, .overfunded, .none),
-.group-bar:is(.funded, .underfunded, .overspent, .overfunded, .none) {
+.plan-cell:is(.funded, .underfunded, .overspent, .overfunded, .snoozed, .none),
+.group-bar:is(.funded, .underfunded, .overspent, .overfunded, .snoozed, .none) {
   background: var(--cell);
 }
-.plan-cell.planned:is(.funded, .underfunded, .overspent, .overfunded, .none),
-.group-bar.planned:is(.funded, .underfunded, .overspent, .overfunded, .none) {
+.plan-cell.planned:is(.funded, .underfunded, .overspent, .overfunded, .snoozed, .none),
+.group-bar.planned:is(.funded, .underfunded, .overspent, .overfunded, .snoozed, .none) {
   background: var(--hatch-square), color-mix(in srgb, var(--cell) 40%, var(--surface));
 }
 /* A later month with no target: its grey is pale already, so it's mixed less, or it's barely there. */
@@ -603,7 +607,7 @@ td.negative .cell-edit {
 }
 /* The state's colour as an edge on a tint of it: the same colours as the squares with no figures
    and the legend, quiet enough to read the figure on. */
-.plan-cell.figure:is(.funded, .underfunded, .overspent, .overfunded, .none) {
+.plan-cell.figure:is(.funded, .underfunded, .overspent, .overfunded, .snoozed, .none) {
   background: color-mix(in srgb, var(--cell) 14%, var(--surface));
   border-inline-start: 3px solid var(--cell);
 }
@@ -612,13 +616,31 @@ td.negative .cell-edit {
 }
 /* Right to left the edge is on the right, where the squares' months begin (the figure inside
    reads left to right, so its own start is the left). */
-[dir="rtl"] .plan-cell.figure:is(.funded, .underfunded, .overspent, .overfunded, .none) {
+[dir="rtl"] .plan-cell.figure:is(.funded, .underfunded, .overspent, .overfunded, .snoozed, .none) {
   border-inline-start: 0;
   border-right: 3px solid var(--cell);
 }
 .plan-cell.figure.overspent {
   color: var(--negative);
   font-weight: 600;
+}
+/* The moon on a snoozed month: light on the full colour, in it where the square is a tint. */
+.cell-moon {
+  margin-inline: auto;
+  color: var(--surface);
+}
+.plan-cell:is(.figure, .planned) .cell-moon {
+  color: var(--snooze);
+}
+.plan-legend .plan-cell.snoozed {
+  color: var(--surface);
+}
+.cell-snoozed {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--snooze);
+  font-style: normal;
 }
 .plan-cell.figure.planned {
   font-style: italic;
@@ -846,6 +868,27 @@ td.negative .cell-edit {
 .month-days-nav {
   display: inline-flex;
   gap: 4px;
+}
+/* The income a month's days have none of, asked for where the balance would be. */
+.month-days-ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+.month-days-ask h4 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+}
+.month-days-ask p {
+  margin: 3px 0 0;
+  color: var(--text-2);
 }
 .days-grid {
   display: grid;
@@ -1272,6 +1315,10 @@ tr:hover .plan-open svg,
   color: var(--negative);
   background: var(--negative-soft);
 }
+.state-pill.snoozed {
+  color: var(--snooze);
+  background: var(--snooze-soft);
+}
 .state-pill.overfunded {
   color: var(--accent);
   background: var(--accent-soft);
@@ -1330,6 +1377,16 @@ tr:hover .plan-open svg,
 .editor-amount small {
   font-size: 12px;
   color: var(--muted);
+}
+/* Snoozing the month or months open: a thing of its own, apart from changing their target. */
+.editor-snooze {
+  display: flex;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.editor-snooze button {
+  flex: 1;
+  justify-content: center;
 }
 .stepper {
   display: flex;

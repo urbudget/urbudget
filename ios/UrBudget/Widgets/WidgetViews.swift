@@ -751,7 +751,7 @@ struct ComingUpView: View {
             // The heading goes to Scheduled, where the bills it has no room for are too.
             Link(destination: WidgetLink.scheduled) {
                 HStack {
-                    WidgetCaption(text: c.t("Coming up"), symbol: nil)
+                    WidgetCaption(text: c.t("Coming Up"), symbol: nil)
                     Spacer()
                     Text(more > 0 ? c.t("Next 14 days") + " · " + c.t("\(more) more") : c.t("Next 14 days"))
                         .font(.system(size: 12.5)).foregroundStyle(Color.wgMuted).lineLimit(1).minimumScaleFactor(0.8)
@@ -826,7 +826,7 @@ struct ComingUpView: View {
         case "short": Text(c.t("\(c.money(bill.short)) short")).foregroundStyle(Color.wgWarning).privacySensitive(c.prefs.hideWhileLocked)
         case "funded": Text(c.t("Money set aside")).foregroundStyle(Color.wgPositive)
         case "later": Text(c.t("Next month")).foregroundStyle(Color.wgMuted)
-        default: Text(bill.categoryName ?? c.t("Split")).foregroundStyle(Color.wgMuted)
+        default: Text(bill.categoryName ?? c.t("category.split")).foregroundStyle(Color.wgMuted)
         }
     }
 }

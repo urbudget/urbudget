@@ -8,22 +8,25 @@ final class ToastFloor {
     static let shared = ToastFloor()
 
     private var feet: [UUID: CGFloat] = [:]
+    /// The feet of a screen over the tabs, whose bar it hides.
+    private var covers: [UUID: CGFloat] = [:]
     /// The top of the screen's foot, in the window; nil where no screen says (the welcome screen).
-    var y: CGFloat? { feet.values.min() }
+    var y: CGFloat? { covers.values.min() ?? feet.values.min() }
     /// The height of the messages showing, or 0.
     var stackHeight: CGFloat = 0
 
-    fileprivate func report(_ id: UUID, _ y: CGFloat?) {
-        if feet[id] != y { feet[id] = y }
+    fileprivate func report(_ id: UUID, _ y: CGFloat?, cover: Bool) {
+        if cover { if covers[id] != y { covers[id] = y } } else if feet[id] != y { feet[id] = y }
     }
 }
 
 extension View {
-    /// Tells the messages over the tabs where this screen's foot begins: they stand just above it.
-    func toastFloor() -> some View { modifier(ToastFloorReporter()) }
+    /// Tells the messages over the tabs where this screen's foot begins: they stand just above it. `cover`: the screen is over the tabs, and has the messages over itself.
+    func toastFloor(cover: Bool = false) -> some View { modifier(ToastFloorReporter(cover: cover)) }
 }
 
 private struct ToastFloorReporter: ViewModifier {
+    let cover: Bool
     @State private var id = UUID()
 
     func body(content: Content) -> some View {
@@ -34,11 +37,11 @@ private struct ToastFloorReporter: ViewModifier {
                     // the tab bar, a selection's actions or the keyboard.
                     let foot = proxy.frame(in: .global).maxY
                     Color.clear
-                        .onAppear { ToastFloor.shared.report(id, foot) }
-                        .onChange(of: foot) { _, foot in ToastFloor.shared.report(id, foot) }
+                        .onAppear { ToastFloor.shared.report(id, foot, cover: cover) }
+                        .onChange(of: foot) { _, foot in ToastFloor.shared.report(id, foot, cover: cover) }
                 }
             }
-            .onDisappear { ToastFloor.shared.report(id, nil) }
+            .onDisappear { ToastFloor.shared.report(id, nil, cover: cover) }
     }
 }
 
@@ -480,6 +483,55 @@ extension View {
             background(.thinMaterial, in: shape)
                 .overlay { shape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5) }
                 .shadow(color: .black.opacity(0.14), radius: 16, y: 6)
+        }
+    }
+}
+
+/// "Couldn't complete that", over whatever is in front. An alert of the tabs' own can't show while
+/// a sheet is up, and most saves are made from one: a refused change (someone else's budget,
+/// shared for viewing) then did nothing and said nothing.
+struct ErrorAlert: UIViewRepresentable {
+    var message: String?
+    var dismissed: () -> Void
+
+    func makeUIView(context: Context) -> Presenter { Presenter() }
+    func updateUIView(_ view: Presenter, context: Context) {
+        view.dismissed = dismissed
+        view.message = message
+    }
+
+    @MainActor final class Presenter: UIView {
+        var dismissed: () -> Void = {}
+        var message: String? { didSet { if message != oldValue { show() } } }
+        private weak var alert: UIAlertController?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            show()
+        }
+
+        private func show() {
+            guard let message else { alert?.dismiss(animated: true); alert = nil; return }
+            if let alert, alert.presentingViewController != nil { alert.message = message; return }
+            guard let front = Self.front(of: window?.rootViewController) else { return }
+            // A sheet on its way in or out takes no alert: once it's over, whatever is in front does.
+            if front.isBeingPresented || front.isBeingDismissed || front.transitionCoordinator != nil {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in self?.show() }
+                return
+            }
+            let alert = UIAlertController(title: String(localized: "Couldn’t complete that"), message: message, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .cancel) { [weak self] _ in
+                self?.alert = nil
+                self?.dismissed()
+            })
+            self.alert = alert
+            front.present(alert, animated: true)
+        }
+
+        static func front(of root: UIViewController?) -> UIViewController? {
+            var front = root
+            while let next = front?.presentedViewController { front = next }
+            return front
         }
     }
 }

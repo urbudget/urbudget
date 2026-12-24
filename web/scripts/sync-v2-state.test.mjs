@@ -104,5 +104,49 @@ test("transaction summaries, legacy operations and redacted execution traces", (
   assert.equal(attempt.frozen[0].provisional, true);
   assert.deepEqual(attempt.frozen[0].details[0].previousWriters, ["prior"]);
   assert.equal(syncState(path, "other").frozen.length, 0);
+  const upgraded = new DatabaseSync(path);
+  upgraded.exec(`
+    UPDATE sync_upload_v2 SET data=json_set(data,'$.candidate','urbudget-upload/1/marker');
+    UPDATE sync_execution SET body=json_object('execution',json(body),'patch',json('{"name":"secret"}'));
+  `);
+  assert.deepEqual(syncState(path, "2"), attempt);
+  upgraded.exec(`
+    DELETE FROM sync_upload_v2;
+    DELETE FROM sync_authored;
+    UPDATE sync_local_state SET dirty=0;
+    UPDATE sync_binding_v2 SET data=json_set(data,'$.acknowledgedLocalRevision',2);
+    INSERT INTO sync_catchup VALUES(1,'7');
+    CREATE TABLE sync_received(revision,parent,version,body);
+  `);
+  assert.equal(syncState(path).fetchThrough, "7");
+  upgraded.exec("INSERT INTO sync_received VALUES(3,'4','6',x'00'),(4,'6','7',x'00')");
+  const settled = syncState(path);
+  assert.equal(settled.fetchThrough, null);
+  assert.equal(settled.appliedThrough, "7");
+  assert.equal(settled.next, "No outstanding local writes");
+  upgraded.exec("UPDATE sync_catchup SET through='8'");
+  assert.throws(() => syncState(path), /catch-up marker/);
+  upgraded.exec("DELETE FROM sync_received WHERE revision=3");
+  assert.throws(() => syncState(path), /Incomplete received/);
+  upgraded.close();
   assert.doesNotMatch(JSON.stringify([result, explained, attempt]), /secret|private/);
+});
+
+test("a partial conversion never falls through to legacy diagnostic SQL", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "urbudget-sync-format-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, "test.db");
+  const db = new DatabaseSync(path);
+  try {
+    for (const change of [
+      "PRAGMA user_version=6",
+      "PRAGMA user_version=7",
+      "PRAGMA user_version=5; CREATE TABLE sync_confirmed_step(seq)",
+    ]) {
+      db.exec(change);
+      assert.throws(() => syncState(path), /Unsupported or incomplete sync storage/);
+    }
+  } finally {
+    db.close();
+  }
 });

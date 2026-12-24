@@ -359,7 +359,7 @@ export async function actionCases({
         await change(b, "Y", (t) => {
           t.amount = t.splits[0].amount = -9900;
         });
-        if (batched && !process.argv.includes("--compat")) {
+        if (batched) {
           const [{ base, writers }] = await readDb(
             a,
             load,

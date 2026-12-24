@@ -201,8 +201,11 @@ switch (command) {
 
   case "set": {
     const requestId = id(rest[0]);
-    find(requestId);
-    const changes = check(() => requestChanges(body));
+    const changes = check(() => requestChanges(body, find(requestId)));
+    if (!changes.length) {
+      show(requestId);
+      break;
+    }
     sql(
       [
         `UPDATE requests SET updated_at = ${quote(now())}, ${changes.map(([column, value]) => `${column} = ${quote(value)}`).join(", ")} WHERE id = ${requestId}`,

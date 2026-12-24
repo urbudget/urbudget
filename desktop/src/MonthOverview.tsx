@@ -198,6 +198,9 @@ export function MonthOverview({
         )}
         <QuickAssignError qa={qa} />
         <div className="funding-income">{income}</div>
+        {!!summary.depositTransfers && <div className="funding-head">
+          <span>{t("Term deposits")} · {t("Unassigned")}</span><strong>{money(summary.depositTransfers)}</strong>
+        </div>}
       </section>
       <Fold
         id="month-more-assign"

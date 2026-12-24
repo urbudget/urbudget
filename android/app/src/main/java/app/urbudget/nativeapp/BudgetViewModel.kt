@@ -44,6 +44,8 @@ data class BudgetUiState(
     val redoAvailable: Boolean = false,
     val budgetIdentity: String? = null,
     val budgetRevision: String? = null,
+    /** How many times [summary] was read again in a new language: the budget is the same object, its rows' sentences aren't. */
+    val wording: Int = 0,
     /** How the last export went, until it's been said. A publish leaves these: the refresh after sync closes a budget would take an `error` away unseen. */
     val exported: Boolean = false,
     val exportFailure: String? = null,
@@ -209,7 +211,7 @@ class BudgetViewModel internal constructor(application: Application, private val
         }
         enqueue { publish(repository.load()) }
         // The month's rows say their targets in the engine's words: a new language reads them again.
-        viewModelScope.launch { NativeServices.languageSent.collect { enqueue(showBusy = false) { publish(repository.reword()) } } }
+        viewModelScope.launch { NativeServices.languageSent.collect { enqueue(showBusy = false) { publish(repository.reword(), reworded = true) } } }
     }
 
     private fun enqueue(showBusy: Boolean = true, operation: suspend () -> Unit) {
@@ -291,7 +293,7 @@ class BudgetViewModel internal constructor(application: Application, private val
 
     fun afterPending(action: () -> Unit) { enqueue(showBusy = false) { withContext(Dispatchers.Main) { action() } } }
 
-    private suspend fun publish(snapshot: BudgetSnapshot, replaced: Boolean = false) = withContext(Dispatchers.Main.immediate) {
+    private suspend fun publish(snapshot: BudgetSnapshot, replaced: Boolean = false, reworded: Boolean = false) = withContext(Dispatchers.Main.immediate) {
         traced("vm.publish") {
             // Configure before emission so the first frame and amount editors use this
             // snapshot's preferences. Unchanged loads/month changes reuse the same object.
@@ -303,7 +305,7 @@ class BudgetViewModel internal constructor(application: Application, private val
             val replacement = replacing.getAndSet(false) || replaced
             if (snapshot.identity != mutableState.value.budgetIdentity || replacement) {
                 if (replacement) replacements++
-                pages.forget(); warmer.forget()
+                warmer.forget(); pages.forget()
                 // A change declined at its review was for that content.
                 declined.forget()
                 // Another budget ends every reveal of hidden amounts.
@@ -315,7 +317,8 @@ class BudgetViewModel internal constructor(application: Application, private val
             // The home-screen widgets are written again once changes settle (widgets/WidgetRefresher.kt).
             app.urbudget.nativeapp.widgets.WidgetRefresher.budgetShown(getApplication(), snapshot.budget, snapshot.identity)
             mutableState.update { it.copy(budget = snapshot.budget, summary = snapshot.summary, reports = snapshot.reports,
-                month = snapshot.month, undoAvailable = snapshot.undoAvailable, redoAvailable = snapshot.redoAvailable, budgetIdentity = snapshot.identity, budgetRevision = snapshot.revision, error = null, loading = false) }
+                month = snapshot.month, undoAvailable = snapshot.undoAvailable, redoAvailable = snapshot.redoAvailable, budgetIdentity = snapshot.identity, budgetRevision = snapshot.revision,
+                wording = if (reworded) it.wording + 1 else it.wording, error = null, loading = false) }
         }
     }
 
@@ -463,12 +466,18 @@ class BudgetViewModel internal constructor(application: Application, private val
         val library = NativeServices.call("library_snapshot") as JSONObject
         val current = state.value
         consumedSyncReport = encoded
-        if (syncInvalidatesActive(report, library, current.budgetIdentity, current.budgetRevision)) refresh()
+        if (!syncInvalidatesActive(report, library, current.budgetIdentity, current.budgetRevision)) return
+        val base = current.budget
+        val from = current.budgetRevision
+        val to = syncRefreshRevision(report, library, from)
+        if (base == null || from == null || to == null) refresh()
+        else queueRefresh { repository.loadAfterSync(base, from, to) }
     }
-    fun refresh() {
+    fun refresh() = queueRefresh { repository.load() }
+    private fun queueRefresh(load: suspend () -> BudgetSnapshot) {
         if (refreshQueued.compareAndSet(false, true)) enqueue(showBusy = false) {
             refreshQueued.set(false)
-            publish(repository.load())
+            publish(load())
         }
     }
     // Each moves what Undo would take back next, as a change does.

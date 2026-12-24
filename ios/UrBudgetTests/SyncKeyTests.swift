@@ -6,6 +6,154 @@ import XCTest
 /// (docs/plans/2026-11-24-sync-device-approval.md): the status fields, which rows the screen
 /// shows, a recovery code to show, where a shown device code stands, and the QR code's squares.
 final class SyncKeyTests: XCTestCase {
+    #if targetEnvironment(simulator) && DEBUG
+    // Run in a separate test process, because the native service opens one library per process.
+    func testLocalHouseholdExchange() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let key = env["SYNC_QA_PEER"], UUID(uuidString: key) != nil,
+              let port = UInt16(env["SYNC_QA_PEER_PORT"] ?? ""), port > 0,
+              let site = env["URBUDGET_API"], site == "http://127.0.0.1:8792" else {
+            throw XCTSkip("Opt in with sync-v2-ios-peer.mjs")
+        }
+        let call = NativeCore.service
+        try NativeCore.initialize(directory: TestLibrary.folder)
+        guard try call("cloud_status", [:]).text("site") == site else { return XCTFail("Expected a local debug service") }
+        let email = "owner-ios@example.test"
+        let login = try call("account_start", ["email": .string(email)])
+        _ = try call("account_verify", ["email": .string(email), "code":login["devCode"]])
+        _ = try call("sync_setup", ["passphrase":"local simulator test passphrase"])
+        func sync() throws {
+            for _ in 0..<3 { _ = try call("sync_now", [:]) }
+        }
+        func row() throws -> JSON {
+            try XCTUnwrap(call("sync_household", ["forEmail": .string(email)]).rows("rows").first)
+        }
+        @discardableResult
+        func perform(_ item: JSON, _ name: String, role: String? = nil) throws -> JSON {
+            let request = try XCTUnwrap(item.rows("actions").map { $0["request"] }.first {
+                $0.text("action") == name && (role == nil || $0.text("role") == role)
+            })
+            return try call("sync_membership", householdRequest(request, account: email, recipient: "guest@example.test", code: ""))
+        }
+        func peer(_ step: String, _ body: String = "") async throws {
+            let base = "http://127.0.0.1:" + String(port)
+            var request = URLRequest(url: try XCTUnwrap(URL(string: base + "/" + step)))
+            request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
+            request.httpMethod = "POST"
+            request.httpBody = Data(body.utf8)
+            let (_, response) = try await URLSession(configuration: .ephemeral).data(for: request)
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 204, step)
+        }
+        try sync()
+        // App samples deliberately stay local. Use a normal private budget as the starting point.
+        let budget: JSON = [
+            "schemaVersion": 2, "name":"iOS local save", "currency":"USD",
+            "accounts":[["id":"checking", "name":"Checking", "kind":"cash", "openingBalance":100000, "archived":false]],
+            "categories":[["id":"food", "name":"Food", "group":"Daily", "target":0]],
+            "transactions":[], "assignments":[], "smsImportedMessageIds":["simulator-only"]
+        ]
+        let id = try call("create_budget", ["budget":budget])
+        _ = try call("library_open", ["id":id])
+        try sync()
+        try perform(row(), "promote")
+        try sync()
+        let code = try perform(row(), "invite", role:"editor").text("invitation")
+        XCTAssertFalse(code.isEmpty)
+        try await peer("accept", code)
+        try sync()
+        try await peer("edit")
+        try sync()
+        let result = try call("load_budget", [:])["budget"]
+        XCTAssertEqual(result.text("name"), "Edited on desktop")
+        XCTAssertEqual(result["smsImportedMessageIds"], ["simulator-only"])
+        let repository = BudgetRepository(folder: TestLibrary.folder)
+        let before = try await repository.load()
+        let from = before.revision
+        try await peer("transaction")
+        let report = try call("sync_now", [:])
+        let to = try XCTUnwrap(syncRefreshRevision(report, library: call("library_snapshot", [:]), from: from))
+        let delta = try call("load_budget", ["light":true, "sinceToken":.string(from)])
+        XCTAssertNotNil(BudgetRepository.receive(delta, from: from, to: to))
+        let refreshed = try await repository.loadAfterSync(from: from, to: to)
+        XCTAssertEqual(refreshed.revision, to)
+        XCTAssertEqual(refreshed.budget?.row("transactions", id: "desktop-row")?.text("payee"), "Added on desktop")
+        XCTAssertEqual(refreshed.budget, try call("load_budget", ["light":true])["budget"])
+        try perform(XCTUnwrap(row().rows("people").first), "remove")
+        try sync()
+        try await peer("removed")
+        XCTAssertTrue(try row().rows("people").isEmpty)
+        _ = try call("account_sign_out", [:])
+    }
+    #endif
+
+    func testHouseholdConfirmationPreservesScopeAndSendsOnlyTheRequiredInput() {
+        let remove: JSON = ["action":"remove", "grant":"g", "roster":3, "mine":"owner"]
+        let request = householdRequest(remove, account: "me", recipient: "them", code: "code")
+        XCTAssertEqual(request, ["action":"remove", "grant":"g", "roster":3, "mine":"owner", "forEmail":"me"])
+        XCTAssertEqual(householdRequest(["action":"accept"], account: "me", recipient: "them", code: " code "),
+                       ["action":"accept", "forEmail":"me", "invitation":"code"])
+    }
+
+    /// The sharing page sorts the engine's flat actions into the controls that carry them, by what
+    /// each one asks for and never by its words, which are in the person's language.
+    func testSharingActionsGoToTheControlsThatCarryThem() throws {
+        let panel = try JSON.parse(#"""
+        {"join":"sam","setup":false,"rows":[
+          {"uid":"u1","id":"e1","title":"Home","shared":true,"role":"owner","info":"Owner","about":"","summary":"Shared with 1 person","note":"",
+           "actions":[{"label":"Viewer","detail":"Can see everything","request":{"action":"invite","role":"viewer","budgetUid":"u1"}},{"label":"Editor","detail":"Can change everything","request":{"action":"invite","role":"editor","budgetUid":"u1"}}],
+           "people":[{"title":"lina@example.test","role":"viewer","info":"Viewer","about":"Can see everything","tag":"","note":"","actions":[
+              {"label":"Editor","detail":"Can change everything","request":{"action":"role","role":"editor"}},
+              {"label":"Show invitation","request":{"action":"code"}},
+              {"label":"Remove access","confirm":"Remove lina?","detail":"They lose access.","destructive":true,"request":{"action":"remove"}}]}]},
+          {"uid":null,"id":"e2","title":"Trip","shared":false,"role":"owner","info":"","summary":"","note":"Kept only on this device.","actions":[],"people":[]}]}
+        """#)
+        let rows = panel["rows"].array.map(SharedBudget.init)
+        XCTAssertEqual(rows.map(\.id), ["u1", "e2"], "a budget sync hasn't named yet goes by its library entry")
+        XCTAssertEqual(rows[0].invites.map(\.role), ["viewer", "editor"])
+        XCTAssertNil(rows[0].share)
+        XCTAssertTrue(rows[0].others.isEmpty)
+        XCTAssertEqual(rows[0].summary, "Owner · Shared with 1 person")
+        let person = try XCTUnwrap(rows[0].people.first)
+        XCTAssertEqual(person.changeRole?.role, "editor")
+        XCTAssertEqual(person.changeRole?.question, "", "a role changes at once")
+        XCTAssertNotNil(person.show)
+        XCTAssertEqual(person.others.map(\.name), ["remove"])
+        XCTAssertTrue(person.others[0].destructive)
+        XCTAssertEqual(person.others[0].question, "Remove lina?")
+        XCTAssertNil(rows[1].share, "a budget that can't be shared says why instead")
+        XCTAssertEqual(rows[1].note, "Kept only on this device.")
+    }
+
+    func testOnlyAReplyThatCarriesAnInvitationIsShownAsOne() {
+        XCTAssertNil(SharingInvitation(["grant": "g"]))
+        let made = SharingInvitation(["invitation": "secret", "person": "lina@example.test", "message": "Join me", "notice": "Send it privately."])
+        XCTAssertEqual(made?.person, "lina@example.test")
+        XCTAssertEqual(made?.message, "Join me")
+        XCTAssertNil(made?.qr)
+    }
+
+    /// Only the open budget's own access decides, found by the file it's open from: its library id
+    /// is another name for it.
+    func testABudgetSharedForViewingIsKnownWhileItIsOpen() throws {
+        let library = try JSON.parse(#"{"entries":[{"id":"e1","path":"/b/1"},{"id":"e2","path":"/b/2","access":{"role":"viewer","canWrite":false}},{"id":"e3","path":"/b/3","access":{"role":"editor","canWrite":true}}]}"#)
+        let shared = SharedEntry.all(library)
+        XCTAssertEqual(shared.map(\.id), ["e2", "e3"])
+        XCTAssertEqual(shared.open("/b/2")?.canWrite, false)
+        XCTAssertEqual(shared.open("/b/3")?.canWrite, true)
+        XCTAssertNil(shared.open("/b/1"), "another one shared for viewing leaves this one alone")
+        XCTAssertNil(shared.open("e2"))
+        XCTAssertNil(shared.open(nil))
+    }
+
+    /// An invitation is answered; a code from another device unlocks. Neither is taken for the other.
+    func testAnInvitationIsToldFromASyncCode() {
+        XCTAssertTrue(SyncKey.isInvitation(" urbudget://join/1/abc "))
+        XCTAssertTrue(SyncKey.isInvitation("URBUDGET://JOIN/1/abc"))
+        XCTAssertFalse(SyncKey.isInvitation("urbudget://ask/1/abc"))
+        XCTAssertFalse(SyncKey.isInvitation("urbudget://open/budget"))
+        XCTAssertFalse(SyncKey.isRequest("urbudget://join/1/abc"))
+    }
+
     @MainActor func testAutomaticSyncRespectsBatchingAndShowsQueuedRetriesWithoutAReview() async throws {
         let store = BudgetStore()
         let coordinator = SyncCoordinator()
@@ -397,6 +545,11 @@ final class SyncKeyTests: XCTestCase {
         let none = try overview(#"{"active":false}"#, "null")
         XCTAssertTrue(SyncPlan.needsAttention(none))
         XCTAssertTrue(SyncPlan.offered(none))
+        // In a budget someone else shares: it syncs on its owner's plan.
+        let guest = try overview(#"{"active":false,"available":true}"#, "null")
+        XCTAssertFalse(SyncPlan.needsAttention(guest))
+        XCTAssertEqual([guest, none].map { SyncPlan.canSync($0) }, [true, false])
+        XCTAssertNil(SyncPlan.canSync(nil))
         let ending = try overview(#"{"active":true}"#, #"{"provider":"apple","status":"active","renewsAt":null,"endsAt":"2026-12-24T10:00:00.000Z"}"#)
         XCTAssertTrue(SyncPlan.ending(ending))
         XCTAssertTrue(SyncPlan.needsAttention(ending))

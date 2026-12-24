@@ -30,8 +30,15 @@ fn request(p: Value) -> Request {
 fn october(accounts: &[&str], categories: &[&str]) -> Value {
     json!({"from": "2026-10", "to": "2026-10", "accountIds": accounts, "categoryIds": categories, "parentCategoryId": "food"})
 }
-fn keys(lines: &[BreakdownLine]) -> Vec<&str> {
-    lines.iter().map(|l| l.line_key.as_str()).collect()
+fn month(month: &str, accounts: &[&str]) -> reports::Filter {
+    reports::Filter { from: month.into(), to: month.into(), account_ids: accounts.iter().map(|a| (*a).into()).collect(), category_ids: vec![] }
+}
+/// The lines behind a row, or behind all of them: `reportDetails`' for Food.
+fn lines(b: &Budget, f: &reports::Filter, selector: Option<&LineSelector>) -> Vec<reports::Contribution> {
+    reports::details_of(b, f, "category", "food", selector).unwrap()
+}
+fn child(r: &Row) -> Option<&str> {
+    r.bucket.subcategory_id.as_deref()
 }
 
 #[test]
@@ -40,31 +47,31 @@ fn a4_rows_lines_and_selectors_match_the_shared_expected_figures() {
     let expected: Value = serde_json::from_str(EXPECTED).unwrap();
     let a4 = &expected["cases"]["A4"];
     let whole = breakdown(&b, &request(october(&["cash", "card"], &["food"]))).unwrap();
-    let rows: Vec<_> = whole.rows.iter().map(|r| (r.subcategory_id.as_deref(), r.amount, r.transaction_count, r.line_count)).collect();
+    let rows: Vec<_> = whole.rows.iter().map(|r| (child(r), r.amount, r.transaction_count, r.line_count)).collect();
     assert_eq!(rows, [(Some("sc-groceries"), 4000, 2, 2), (Some("sc-coffee"), 500, 1, 1), (None, 1000, 1, 1)]);
     assert_eq!(whole.rows[0].amount, a4["spending"]["sc-groceries"]);
     assert_eq!(whole.rows[1].amount, a4["spending"]["sc-coffee"]);
     assert_eq!(whole.rows[2].amount, a4["spending"]["plain"]);
     assert_eq!((whole.total, whole.transaction_count, whole.line_count), (5500, a4["transactions"].as_u64().unwrap() as usize, a4["lines"].as_u64().unwrap() as usize));
-    let lines: Vec<_> = whole.lines.iter().map(|l| (l.transaction_id.as_str(), l.line_key.as_str(), l.subcategory_id.as_deref(), l.amount)).collect();
-    assert_eq!(lines, [
+    let of_food = lines(&b, &month("2026-10", &[]), None);
+    let listed: Vec<_> = of_food.iter().map(|l| (l.transaction_id.as_str(), l.line_key.as_str(), l.subcategory_id.as_deref(), l.amount)).collect();
+    assert_eq!(listed, [
         ("a4-receipt", "a4-receipt:0", Some("sc-groceries"), 4500),
         ("a4-receipt", "a4-receipt:1", Some("sc-coffee"), 500),
         ("a4-cash", "a4-cash:0", None, 1000),
         ("a4-refund", "a4-refund:0", Some("sc-groceries"), -500),
     ]);
-    // On the wire, No subcategory is an explicit null, on rows and lines alike.
+    // On the wire, No subcategory is an explicit null, and rows come without their lines.
     let wire = serde_json::to_value(&whole).unwrap();
     assert_eq!(wire["rows"][2], json!({"subcategoryId": null, "amount": 1000, "transactionCount": 1, "lineCount": 1}));
     assert_eq!(wire["rows"][1]["name"], "Coffee");
-    assert!(wire["lines"][2].as_object().unwrap().contains_key("subcategoryId") && wire["lines"][2]["subcategoryId"].is_null());
+    assert!(wire.get("lines").is_none());
     // By account: the card's $45, the cash's $10.
     for (account, total) in [("card", "card"), ("cash", "cash")] {
         let one = breakdown(&b, &request(october(&[account], &["food"]))).unwrap();
         assert_eq!(json!(one.total), a4["byAccount"][total], "{account}");
     }
-    // Each selector: the same subtotal and lines from the breakdown and from report details.
-    let filter = reports::Filter { from: "2026-10".into(), to: "2026-10".into(), account_ids: vec![], category_ids: vec![] };
+    // Each selector: the subtotal from the breakdown and the lines from report details agree.
     for case in a4["selectors"].as_array().unwrap() {
         let selector: LineSelector = serde_json::from_value(case["selector"].clone()).unwrap();
         let mut p = october(&[], &[]);
@@ -72,10 +79,9 @@ fn a4_rows_lines_and_selectors_match_the_shared_expected_figures() {
         let narrowed = breakdown(&b, &request(p)).unwrap();
         let wanted: Vec<&str> = case["lines"].as_array().unwrap().iter().map(|l| l.as_str().unwrap()).collect();
         assert_eq!(json!(narrowed.selected.as_ref().unwrap().amount), case["spending"], "{selector:?}");
-        assert_eq!(keys(&narrowed.lines), wanted, "{selector:?}");
         assert_eq!(narrowed.total, 5500, "the parent's total stays");
         assert_eq!(narrowed.rows, whole.rows, "and every row");
-        let details = reports::details_of(&b, &filter, "category", "food", Some(&selector)).unwrap();
+        let details = lines(&b, &month("2026-10", &[]), Some(&selector));
         assert_eq!(details.iter().map(|d| d.line_key.as_str()).collect::<Vec<_>>(), wanted);
         assert_eq!(json!(details.iter().map(|d| d.amount).sum::<i64>()), case["spending"]);
     }
@@ -103,7 +109,7 @@ fn a9_a_refund_only_month_is_negative_and_an_excluded_parent_shows_nothing() {
         line("back", "2026-10-02", "card", "Market", json!([{"categoryId": "food", "subcategoryId": "sc-groceries", "amount": 2000}])),
     ];
     let refund_only = breakdown(&b, &request(october(&[], &[]))).unwrap();
-    assert_eq!(refund_only.rows.iter().map(|r| (r.subcategory_id.as_deref(), r.amount)).collect::<Vec<_>>(), [(Some("sc-groceries"), -2000)]);
+    assert_eq!(refund_only.rows.iter().map(|r| (child(r), r.amount)).collect::<Vec<_>>(), [(Some("sc-groceries"), -2000)]);
     assert_eq!(refund_only.total, -2000);
     let both = breakdown(&b, &request(json!({"from": "2026-09", "to": "2026-10", "parentCategoryId": "food"}))).unwrap();
     assert_eq!(both.rows.iter().map(|r| (r.amount, r.transaction_count, r.line_count)).collect::<Vec<_>>(), [(0, 2, 2)], "net zero with activity stays");
@@ -112,7 +118,7 @@ fn a9_a_refund_only_month_is_negative_and_an_excluded_parent_shows_nothing() {
     // Leaving the parent out of the filter leaves it out of every answer, CSV included.
     let excluded = json!({"from": "2026-09", "to": "2026-10", "categoryIds": ["dining"], "parentCategoryId": "food"});
     let none = breakdown(&b, &request(excluded.clone())).unwrap();
-    assert!(none.rows.is_empty() && none.lines.is_empty() && none.total == 0 && none.transaction_count == 0);
+    assert!(none.rows.is_empty() && none.total == 0 && none.transaction_count == 0);
     assert_eq!(csv(&b, &request(excluded)).unwrap(), "Month,CategoryId,Category,SubcategoryId,Subcategory,Amount\n");
 }
 
@@ -127,13 +133,16 @@ fn a24_zero_lines_offsetting_activity_accounts_and_empty_intersections_agree_eve
         line("return", "2026-10-05", "cash", "Old shop", json!([{"categoryId": "food", "subcategoryId": "sc-old", "amount": 700}])),
     ]);
     let whole = breakdown(&b, &request(october(&[], &[]))).unwrap();
-    let old = whole.rows.iter().find(|r| r.subcategory_id.as_deref() == Some("sc-old")).unwrap();
-    assert_eq!((old.amount, old.transaction_count, old.line_count, old.archived), (0, 2, 2, true), "zero line left out, offsetting kept");
-    assert!(!whole.lines.iter().any(|l| l.amount == 0));
+    let old = whole.rows.iter().find(|r| child(r) == Some("sc-old")).unwrap();
+    assert_eq!((old.amount, old.transaction_count, old.line_count, old.bucket.archived), (0, 2, 2, true), "zero line left out, offsetting kept");
+    let of_food = lines(&b, &month("2026-10", &[]), None);
+    assert!(!of_food.iter().any(|l| l.amount == 0));
     // Screens, the lines listed and the export add up to the report's figure.
-    let report = reports::calculate(&b, &reports::Filter { from: "2026-10".into(), to: "2026-10".into(), account_ids: vec![], category_ids: vec![] }).unwrap();
+    let report = reports::calculate(&b, &month("2026-10", &[])).unwrap();
     assert_eq!(whole.total, report.categories["food"]);
-    assert_eq!(whole.lines.iter().map(|l| l.amount).sum::<i64>(), whole.total);
+    assert_eq!(report.figures.subcategories["food"].rows.iter().map(|r| (&r.bucket, r.amount)).collect::<Vec<_>>(),
+        whole.rows.iter().map(|r| (&r.bucket, r.amount)).collect::<Vec<_>>(), "the report's own rows are the breakdown's");
+    assert_eq!(of_food.iter().map(|l| l.amount).sum::<i64>(), whole.total);
     assert_eq!(whole.rows.iter().map(|r| r.amount).sum::<i64>(), whole.total);
     let file = csv(&b, &request(october(&[], &[]))).unwrap();
     let exported: i64 = file.lines().skip(1).map(|row| {
@@ -146,10 +155,10 @@ fn a24_zero_lines_offsetting_activity_accounts_and_empty_intersections_agree_eve
     assert!(file.contains("2026-10,food,Food & Drinks,sc-old,Old label,0.00\n"));
     // Accounts left out stay out; an empty intersection never shows the rest.
     let cash = breakdown(&b, &request(october(&["cash"], &["food"]))).unwrap();
-    assert!(cash.lines.iter().all(|l| l.account_id == "cash"));
+    assert!(lines(&b, &month("2026-10", &["cash"]), None).iter().all(|l| l.account_id == "cash"));
     assert_eq!(cash.total, 1000 + 300);
     let nothing = breakdown(&b, &request(october(&["cash"], &["dining"]))).unwrap();
-    assert!(nothing.rows.is_empty() && nothing.lines.is_empty());
+    assert!(nothing.rows.is_empty());
     let no_accounts_of_it = breakdown(&b, &request(october(&["missing-account"], &[]))).unwrap();
     assert!(no_accounts_of_it.rows.is_empty());
 }
@@ -173,8 +182,9 @@ fn a25_the_csv_keeps_invariant_two_decimal_amounts_and_protects_formula_like_tex
         line("refund", "2026-10-09", "card", "Market", json!([{"categoryId": "food", "subcategoryId": "sc-at", "amount": 5000}])),
     ];
     let whole = breakdown(&b, &request(october(&[], &[]))).unwrap();
-    assert_eq!(keys(&whole.lines), ["receipt:0", "receipt:1", "refund:0"], "distinct line keys for equal amounts");
-    let ordinals: Vec<_> = whole.rows.iter().map(|r| (r.subcategory_id.as_deref().unwrap(), r.ordinal)).collect();
+    assert_eq!(lines(&b, &month("2026-10", &[]), None).iter().map(|l| l.line_key.clone()).collect::<Vec<_>>(),
+        ["receipt:0", "receipt:1", "refund:0"], "distinct line keys for equal amounts");
+    let ordinals: Vec<_> = whole.rows.iter().map(|r| (child(r).unwrap(), r.bucket.ordinal)).collect();
     assert_eq!(ordinals, [("sc-c1", Some(1)), ("sc-c2", Some(2)), ("sc-at", None)]);
     assert_eq!(csv(&b, &request(october(&[], &[]))).unwrap(), concat!(
         "Month,CategoryId,Category,SubcategoryId,Subcategory,Amount\n",
@@ -212,17 +222,17 @@ fn a32_category_payee_and_day_give_the_same_lines_and_children_resolve_by_their_
     assert_eq!(receipt, by_payee);
     assert_eq!(receipt, by_day);
     let day = of("day", "2026-10-07");
-    let child = |key: &str| day.iter().find(|l| l.0 == key).unwrap().2.clone();
-    assert_eq!(child("bistro:0").as_deref(), Some("sc-dining-coffee"), "Dining's own Coffee");
-    assert_eq!(child("a4-receipt:1").as_deref(), Some("sc-coffee"), "Food's Coffee");
-    assert_eq!(child("old:0").as_deref(), Some("sc-old"), "an archived child still reads");
-    assert_eq!(child("stray:0"), None, "another category's child is the parent's own spending");
+    let under = |key: &str| day.iter().find(|l| l.0 == key).unwrap().2.clone();
+    assert_eq!(under("bistro:0").as_deref(), Some("sc-dining-coffee"), "Dining's own Coffee");
+    assert_eq!(under("a4-receipt:1").as_deref(), Some("sc-coffee"), "Food's Coffee");
+    assert_eq!(under("old:0").as_deref(), Some("sc-old"), "an archived child still reads");
+    assert_eq!(under("stray:0"), None, "another category's child is the parent's own spending");
     let wire = serde_json::to_value(reports::details(&b, &f, "day", "2026-10-07").unwrap()).unwrap();
     assert!(wire.as_array().unwrap().iter().find(|r| r["lineKey"] == "stray:0").unwrap().get("subcategoryId").is_none(), "omitted, not null");
     // The archived and plain rows of the breakdown.
     let whole = breakdown(&b, &request(october(&[], &[]))).unwrap();
-    assert!(whole.rows.iter().any(|r| r.subcategory_id.as_deref() == Some("sc-old") && r.archived));
-    assert_eq!(whole.rows.last().unwrap().subcategory_id, None);
+    assert!(whole.rows.iter().any(|r| child(r) == Some("sc-old") && r.bucket.archived));
+    assert_eq!(child(whole.rows.last().unwrap()), None);
     assert_eq!(whole.rows.last().unwrap().amount, 1000 + 200);
     // Selectors that don't fit are refused, never widened.
     let selector = |v: Value| -> LineSelector { serde_json::from_value(v).unwrap() };
@@ -315,26 +325,95 @@ fn labels_never_change_the_default_report_csv_or_the_ynab_register() {
     assert_eq!(header.split(',').count(), 11, "the fixed 11-column register");
 }
 
-#[test]
-fn an_unfiltered_breakdown_gives_the_parents_activity_its_excluded_part_and_its_own_row() {
-    let mut b = budget("A4");
-    let all = json!({"from": "2026-10", "to": "2026-10", "parentCategoryId": "food"});
-    let whole = breakdown(&b, &request(all.clone())).unwrap();
-    // Activity -55.00 is the spending; the subcategories spent 45.00, so 10.00 is the category's own.
-    assert_eq!((whole.activity, whole.excluded, whole.own), (Some(-5500), Some(0), Some(1000)));
-    // 20.00 moved from cash to an investment account under Food is Activity but not Spending.
+/// 20.00 moved from cash to an investment account under Food: Activity, but not Spending.
+fn invest(b: &mut Budget) {
     b.accounts.push(serde_json::from_value(json!({"id": "broker", "name": "Broker", "kind": "tracking", "openingBalance": 0,
         "archived": false, "accountType": "investment"})).unwrap());
     let mut moved = line("a4-invest", "2026-10-09", "cash", "Broker", json!([{"categoryId": "food", "amount": -2000}]));
     moved.transfer_account_id = Some("broker".into());
     moved.transfer_status = Some(crate::domain::Cleared::Cleared);
     b.transactions.push(moved);
-    let whole = breakdown(&b, &request(all)).unwrap();
-    assert_eq!(whole.total, 5500);
-    assert_eq!((whole.activity, whole.excluded, whole.own), (Some(-7500), Some(-2000), Some(3000)));
-    let plain = whole.rows.iter().find(|r| r.subcategory_id.is_none()).unwrap().amount;
-    assert_eq!(whole.own, Some(plain - whole.excluded.unwrap()));
-    // A filtered request can't be set beside Budget's Activity.
-    let filtered = breakdown(&b, &request(october(&["cash"], &[]))).unwrap();
-    assert_eq!((filtered.activity, filtered.excluded, filtered.own), (None, None, None));
+}
+
+#[test]
+fn a_budget_month_gives_every_category_with_subcategories_its_activity_and_its_own_row() {
+    let mut b = budget("A4");
+    // Activity -55.00 is the spending; the subcategories spent 45.00, so 10.00 is the category's own.
+    let food = |b: &Budget| activity(b, "2026-10").unwrap().categories["food"].clone();
+    let whole = food(&b);
+    assert_eq!((whole.total, whole.activity, whole.excluded, whole.own), (5500, -5500, 0, 1000));
+    invest(&mut b);
+    let whole = food(&b);
+    assert_eq!((whole.total, whole.activity, whole.excluded, whole.own), (5500, -7500, -2000, 3000));
+    let plain = whole.rows.iter().find(|r| child(r).is_none()).unwrap().amount;
+    assert_eq!(whole.own, plain - whole.excluded);
+    // Its rows are the breakdown's, for each category that has subcategories and no other: Dining
+    // spent nothing, and is there with none.
+    let month = activity(&b, "2026-10").unwrap();
+    assert_eq!(month.categories.keys().collect::<Vec<_>>(), ["dining", "food"]);
+    assert_eq!(month.categories["dining"], CategoryActivity { total: 0, rows: vec![], activity: 0, excluded: 0, own: 0 });
+    assert_eq!(whole.rows, breakdown(&b, &request(october(&[], &[]))).unwrap().rows);
+    // On the wire, and refused for anything but a month.
+    let wire = crate::commands::read(&b, "subcategoryActivity", &json!({"month": "2026-10"})).unwrap();
+    assert_eq!(wire["categories"]["food"]["rows"][1]["name"], "Coffee");
+    assert!(crate::commands::read(&b, "subcategoryActivity", &json!({"month": "2026-13"})).is_err());
+    // Without subcategories there's nothing to work out.
+    b.extra.remove("subcategories");
+    assert!(activity(&b, "2026-10").unwrap().categories.is_empty());
+}
+
+#[test]
+fn the_report_carries_each_categorys_rows_with_their_months_averages_colours_and_change() {
+    let mut b = budget("A4");
+    let more: Vec<Value> = (1..=7).map(|i| json!({"id": format!("sc-n{i}"), "categoryId": "food", "name": format!("N{i}")})).collect();
+    define(&mut b, json!(more));
+    let spend = |id: &str, date: &str, child: Option<&str>, amount: i64| {
+        let mut s = json!({"categoryId": "food", "amount": -amount});
+        if let Some(c) = child { s["subcategoryId"] = json!(c); }
+        line(id, date, "cash", "Shop", json!([s]))
+    };
+    b.transactions = vec![
+        spend("a", "2026-08-03", Some("sc-groceries"), 3000), spend("b", "2026-09-03", Some("sc-groceries"), 1000),
+        spend("c", "2026-10-03", Some("sc-groceries"), 6000), spend("d", "2026-08-09", Some("sc-coffee"), 500),
+        spend("e", "2026-10-09", None, 700), spend("f", "2026-09-10", Some("sc-old"), 900),
+        spend("g", "2026-10-11", Some("sc-n6"), 300), spend("h", "2026-10-11", Some("sc-n7"), -200),
+    ];
+    let of = |b: &Budget, to: &str, today: Option<&str>| {
+        let f = reports::Filter { from: "2026-08".into(), to: to.into(), account_ids: vec![], category_ids: vec![] };
+        reports::calculate_on(b, &f, today).unwrap()
+    };
+    let report = of(&b, "2026-10", None);
+    let food = &report.figures.subcategories["food"];
+    let shape: Vec<_> = food.rows.iter().map(|r| (r.bucket.subcategory_id.as_deref(), r.slot, r.amount, r.months.clone(), r.average)).collect();
+    // Coffee and Groceries come first in the budget; the archived one takes a colour after every
+    // active one, so with nine active it has none, and neither have the eighth and ninth.
+    assert_eq!(shape, [
+        (Some("sc-groceries"), Some(0), 10000, vec![3000, 1000, 6000], 3333),
+        (Some("sc-old"), None, 900, vec![0, 900, 0], 300),
+        (Some("sc-coffee"), Some(1), 500, vec![500, 0, 0], 167),
+        (Some("sc-n6"), None, 300, vec![0, 0, 300], 100),
+        (Some("sc-n7"), None, -200, vec![0, 0, -200], -67),
+        (None, None, 700, vec![0, 0, 700], 233),
+    ]);
+    // Other is the folded ones: above zero for the ring, signed for a month.
+    let other = food.other.as_ref().unwrap();
+    assert_eq!((other.keys.clone(), other.amount, other.months.clone()), (vec!["sc-old".into(), "sc-n6".into(), "sc-n7".into()], 1200, vec![0, 900, 100]));
+    // October against August and September: 60.00 against 20.00 a month.
+    let change = |i: usize| food.rows[i].change.as_ref().map(|c| (c.change, c.average));
+    assert_eq!((change(0), change(2), change(5)), (Some((4000, 2000)), Some((-250, 250)), Some((700, 0))));
+    assert_eq!(report.figures.changes.as_ref().unwrap().categories["food"].change, food.rows.iter().filter_map(|r| r.change.as_ref()).map(|c| c.change).sum::<i64>());
+    // The rows add up to the category's figure, in the range and in each month.
+    assert_eq!(food.rows.iter().map(|r| r.amount).sum::<i64>(), report.categories["food"]);
+    for (i, m) in report.months.iter().enumerate() {
+        assert_eq!(food.rows.iter().map(|r| r.months[i]).sum::<i64>(), m.categories.get("food").copied().unwrap_or(0));
+    }
+    assert_eq!(food.average_per_day, Some(reports::figures::round_div(report.categories["food"], 92)));
+    // This month, still going, isn't the one compared; one month alone has nothing to compare.
+    let going = of(&b, "2026-10", Some("2026-10-15"));
+    assert_eq!(going.figures.changes.as_ref().unwrap().month, "2026-09");
+    assert_eq!(going.figures.subcategories["food"].rows[0].change.as_ref().map(|c| c.change), Some(-2000));
+    assert!(of(&b, "2026-08", None).figures.subcategories["food"].rows.iter().all(|r| r.change.is_none()));
+    // A budget without subcategories has none of it.
+    b.extra.remove("subcategories");
+    assert!(of(&b, "2026-10", None).figures.subcategories.is_empty());
 }

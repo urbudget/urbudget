@@ -47,21 +47,27 @@ import org.json.JSONObject
 import java.time.LocalDate
 
 /*
- * A month of the calendar day by day (Request 73): what came in and went out through today, and from
- * today what the Forecast expects, with the budget accounts' balance each day and the changes not
- * applied yet in it. A day's money is listed under the grid when it's tapped, where a phone has room.
+ * A month day by day (Request 73): what came in and went out through today, and from today what the
+ * Forecast expects, with the budget accounts' balance each day and the changes not applied yet in it.
+ * Beside the grid it's a calendar whose tapped day is listed under it; a phone's month lists them all
+ * (PlanAhead.kt).
  */
 
+/** A month's days as the Forecast has them, with a plan's [steps] in it. */
 @Composable
-internal fun MonthDays(view: PlannerView, month: String, close: () -> Unit) {
-    val ahead = month >= view.current
-    val steps = if (ahead) view.base.steps else emptyList()
-    val page = rememberPage(view.vm, "planner:days", month, view.budget, view.today, steps) {
+internal fun rememberDays(view: PlannerView, month: String, plan: List<JSONObject>): PageState<PlanDays> {
+    val steps = if (month >= view.current) plan else emptyList()
+    return rememberPage(view.vm, "planner:days", month, view.budget, view.today, steps) {
         val params = PlanDays.params(month, view.today)
         val json = if (steps.isEmpty()) view.vm.await("forecast", params)
             else view.vm.await("query_budget", JSONObject().put("method", "forecast").put("params", params).put("steps", JSONArray(steps)))
         PlanDays.of(month, view.today, parseForecast(json.getOrThrow())) { id -> view.categories[id]?.text("name") }
     }
+}
+
+@Composable
+internal fun MonthDays(view: PlannerView, month: String, close: () -> Unit) {
+    val page = rememberDays(view, month, view.base.steps)
     val months = view.plan.months.filter { !it.empty }.map { it.month }
     val at = months.indexOf(month)
     UrSheet(close) {
@@ -75,13 +81,25 @@ internal fun MonthDays(view: PlannerView, month: String, close: () -> Unit) {
         if (days == null) page.error?.let { PageError(it, page.retry, Modifier.padding(Gutter)) } ?: DelayedSpinner(Modifier.fillMaxWidth().height(320.dp))
         else LazyColumn(Modifier.fillMaxWidth().heldBack(page).testTag("planner-days"), contentPadding = PaddingValues(horizontal = Gutter, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             page.error?.let { item(key = "error") { PageError(it, page.retry) } }
+            if (days.noIncome) item(key = "income") { PlanIncomeAsk(view) }
             item(key = "figures") { DayFigures(view, days) }
-            item(key = "words") {
+            // With no income, what's missing is said above, where it can be added.
+            if (!days.noIncome) item(key = "words") {
                 if (days.below > 0) Notice(countText(R.plurals.your_budget_accounts_balance_would_be_below_zero, days.below), tone = "negative")
                 else Text(stringResource(if (days.ahead) R.string.from_today_what_s_scheduled_bills_from_targets else R.string.what_came_in_and_went_out_each_day), color = ur.muted, style = MaterialTheme.typography.bodySmall)
             }
             item(key = "grid") { DayGrid(view, days) }
         }
+    }
+}
+
+/** Asks for the income a month's days have none of, which opens to be typed. */
+@Composable
+internal fun PlanIncomeAsk(view: PlannerView, modifier: Modifier = Modifier) = ListCard(modifier) {
+    Column(Modifier.fillMaxWidth().padding(16.dp).testTag("planner-days-income"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(stringResource(R.string.what_do_you_expect_to_earn), Modifier.semantics { heading() }, color = ur.text, style = MaterialTheme.typography.titleMedium)
+        Text(stringResource(R.string.until_you_add_your_income_the_days_only_show_what_goes_out), color = ur.text2, style = MaterialTheme.typography.bodyMedium)
+        PrimaryButton(stringResource(R.string.add_income), { view.editIncome(view.current) }, Modifier.padding(top = 8.dp))
     }
 }
 

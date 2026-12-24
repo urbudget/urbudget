@@ -8,6 +8,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
@@ -32,6 +36,9 @@ import kotlin.coroutines.CoroutineContext
  * and choices made on the page such as a search or a period).
  */
 internal class Kept(val scope: Any?, val keys: List<Any?>, val value: Any?) {
+    /** A speculative page gets refreshed after edits only once it has been used. */
+    @Volatile var visited = false
+
     /** Whether this is exactly what [scope] and [keys] ask for, rather than an earlier version standing in. */
     fun isFor(scope: Any?, keys: List<Any?>): Boolean = this.scope == scope && this.keys == keys
 }
@@ -160,97 +167,153 @@ internal class PageKeep(private val scopesPerPage: Int = 4) {
         return build().also { put(name, Kept(of, emptyList(), it), limit = 1) }
     }
 
+    private var generation = 0L
+
+    /** Derive a snapshot value, optionally qualified by a choice such as the as-of date.
+     * The preceding value is only reusable for the same choice. Never keep failed (null) reads
+     * or let late work overwrite a newer result. Never hold the lock during I/O. */
+    @Suppress("UNCHECKED_CAST")
+    suspend fun <T> updating(name: String, snapshot: JSONObject, choice: Any? = null, build: suspend (T?) -> T): T {
+        val key = Fresh.snapshot(snapshot)
+        val keys = listOfNotNull(choice)
+        val (epoch, previous) = synchronized(this) { generation to pages[name]?.firstOrNull() }
+        if (previous?.isFor(key, keys) == true) return previous.value as T
+        val value = build(previous?.takeIf { it.keys == keys }?.value as T?)
+        if (value == null) return value
+        synchronized(this) {
+            if (generation == epoch && pages[name]?.firstOrNull() === previous)
+                put(name, Kept(key, keys, value), limit = 1)
+        }
+        return value
+    }
+
     /** Forgets everything: another budget is open, and nothing of the last one's may stand in. */
     @Synchronized
-    fun forget() = pages.clear()
+    fun forget() { generation++; pages.clear() }
 }
 
-/**
- * Marks work done ahead (PageWarmer) as such: a query it makes waits for a permit of its own, so the
- * page in front never waits behind it for the engine (BudgetViewModel.query).
- */
+/** Background queries have one permit of their own. Once a visible page adopts the work,
+ * subsequent queries use the foreground permits too. */
 internal class BackgroundWork : AbstractCoroutineContextElement(BackgroundWork) {
     companion object Key : CoroutineContext.Key<BackgroundWork>
+    private val viewers = java.util.concurrent.atomic.AtomicInteger()
+    val adopted: Boolean get() = viewers.get() > 0
+
+    suspend fun await(job: Job) {
+        viewers.incrementAndGet()
+        try { job.join() } finally { viewers.decrementAndGet() }
+    }
 }
 
 /**
- * Works the main pages out ahead, in the background, so opening one shows its content at once. Each
- * waits [settle] ms first, and then for as long as a page in front is working ([front]), so it never
- * holds that page up; only one runs at a time, on one thread, and its queries have a permit of their
- * own ([BackgroundWork]). Each runs once per scope: an edit made after that is caught up with when
- * the page opens, over the content it already has. Asking again for a scope that's still waiting
- * starts the wait over with the newer work (the app hasn't settled); asking for another scope gives up
- * the last one's. A page that's open works its own scope out, so it [stop]s any warming of that, and a
- * scope already kept for a page needs none.
+ * Prepare current tabs as soon as the visible page is ready. Two preparations can overlap
+ * (e.g. indexing while a report awaits the engine). Speculative work such as adjacent months
+ * still waits for quiet and runs serially. The engine has its own background query limit.
+ *
+ * A lane tracks a replaceable request. A visible page can adopt an exact, running request,
+ * but never queues behind an idle timer, a different filter, or another snapshot.
  */
 internal class PageWarmer(
     private val scope: CoroutineScope, private val keep: PageKeep,
-    private val settle: Long = 1_500, private val worker: CoroutineContext = Dispatchers.Default.limitedParallelism(1),
+    private val settle: Long = 1_500, private val worker: CoroutineContext = Dispatchers.Default.limitedParallelism(2),
 ) {
-    private class Pending(val name: String, val scope: Any?, val job: Job)
-    /** The scope a lane's work was done for. */
-    private class Warmed(val scope: Any?)
+    private class Pending(val name: String, val scope: Any?, val keys: List<Any?>) {
+        lateinit var job: Job
+        val work = BackgroundWork()
+        var started = false
+    }
     private val pending = HashMap<String, Pending>()
-    private val warmed = HashMap<String, Warmed>()
-    private val oneAtATime = Mutex()
-    private var inFront = 0
-
-    /** A page in front has started ([working]) or finished working out its content: warming waits while any is. */
-    @Synchronized
-    fun front(working: Boolean) { inFront = (inFront + if (working) 1 else -1).coerceAtLeast(0) }
+    private val warmed = HashMap<String, Any?>()
+    private val capacity = Semaphore(2)
+    private val speculative = Mutex()
+    private val inFront = MutableStateFlow(0)
 
     @Synchronized
-    private fun frontBusy() = inFront > 0
-
-    /**
-     * Works [name]'s content for [scope] out ahead with [load], kept with [keys] as the page would keep
-     * it (up to [scopes] scopes). Work for one page in more than one scope at once (the budget's months
-     * either side) goes in [lane]s of its own; each lane does one scope at a time.
-     */
-    @Synchronized
-    fun warm(name: String, scope: Any?, keys: List<Any?>, lane: String = name, scopes: Int = 4, load: suspend () -> Any?) {
-        // Whatever this lane was waiting to do is for an older moment, or another scope.
-        pending.remove(lane)?.job?.cancel()
-        if (warmed[lane]?.let { it.scope == scope } == true) return
-        if (keep[name, scope] != null) return
-        val job = this.scope.launch(start = CoroutineStart.LAZY) {
-            delay(settle)
-            oneAtATime.withLock {
-                while (frontBusy()) delay(settle / 5)
-                val value = try { withContext(worker + BackgroundWork()) { load() } }
-                    catch (cancel: CancellationException) { throw cancel }
-                    // Nothing kept, and not counted as done: it's tried again when next asked for.
-                    catch (_: Exception) { finished(lane, coroutineContext[Job], null); return@launch }
-                keep.put(name, Kept(scope, keys, value), scopes)
-                finished(lane, coroutineContext[Job], Warmed(scope))
-            }
-        }
-        pending[lane] = Pending(name, scope, job)
-        job.start()
+    fun front(working: Boolean) {
+        inFront.value = (inFront.value + if (working) 1 else -1).coerceAtLeast(0)
     }
 
-    /** Whether [lane] has work waiting or under way. */
+    /** Unvisited pages are prepared once. After edits only refresh tabs the user has visited,
+     * and only if the request keeps the same choices. */
+    @Synchronized
+    fun warm(name: String, scope: Any?, keys: List<Any?>, lane: String = name, scopes: Int = 4,
+             tab: Boolean = false, load: suspend () -> Any?) {
+        val old = pending[lane]
+        if (old != null && old.name == name && old.scope == scope && old.keys == keys && old.job.isActive) return
+        pending.remove(lane)?.job?.cancel()
+        val before = keep[name, scope]
+        if (before == null) {
+            if (warmed.containsKey(lane) && warmed[lane] == scope) return
+        } else if (!tab || !before.visited || before.keys == keys || !sameChoices(before.keys, keys)) return
+
+        val request = Pending(name, scope, keys)
+        request.job = this.scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                suspend fun prepare() = capacity.withPermit {
+                    inFront.first { it == 0 }
+                    synchronized(this@PageWarmer) {
+                        if (pending[lane] !== request || keep[name, scope] !== before) return@withPermit
+                        request.started = true
+                    }
+                    val value = withContext(worker + request.work) { load() }
+                    synchronized(this@PageWarmer) {
+                        if (pending[lane] !== request) return@withPermit
+                        synchronized(keep) {
+                            if (keep[name, scope] === before) {
+                                keep.put(name, Kept(scope, keys, value).also { it.visited = before != null }, scopes)
+                                warmed[lane] = scope
+                            }
+                        }
+                    }
+                }
+                if (tab) prepare() else {
+                    delay(settle)
+                    speculative.withLock { prepare() }
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                // Never cache a failed prediction. A visible caller retries with its normal error UI.
+            } finally {
+                synchronized(this@PageWarmer) { pending.remove(lane, request) }
+            }
+        }
+        pending[lane] = request
+        request.job.start()
+    }
+
     @Synchronized
     fun waiting(lane: String): Boolean = pending[lane]?.job?.isActive == true
 
-    @Synchronized
-    private fun finished(lane: String, job: Job?, done: Warmed?) {
-        if (pending[lane]?.job === job) pending.remove(lane)
-        if (done != null) warmed[lane] = done
+    /** Take ownership only of work already running. Joining a failed or superseded request
+     * simply leaves the normal foreground load to run. Always recheck PageSlot after joining. */
+    suspend fun awaitRunning(name: String, scope: Any?, keys: List<Any?>) {
+        val request = synchronized(this) {
+            val match = pending.values.firstOrNull {
+                it.name == name && it.scope == scope && it.keys == keys && it.started && it.job.isActive
+            }
+            cancelOthers(name, scope, match)
+            match
+        } ?: return
+        request.work.await(request.job)
     }
 
-    /** [name]'s page is open on [scope] and works it out itself, so any warming of that stops. */
     @Synchronized
-    fun stop(name: String, scope: Any?) {
-        pending.entries.removeAll { (_, work) -> (work.name == name && work.scope == scope).also { if (it) work.job.cancel() } }
+    fun stop(name: String, scope: Any?) = cancelOthers(name, scope, null)
+
+    private fun cancelOthers(name: String, scope: Any?, except: Pending?) {
+        // Detach before cancelling. A job can run its finally block inline.
+        val others = pending.filterValues { it.name == name && it.scope == scope && it !== except }
+        others.keys.forEach { pending.remove(it) }
+        others.values.forEach { it.job.cancel() }
     }
 
-    /** Another budget is open: nothing worked out, or being worked out, for the last one counts. */
     @Synchronized
     fun forget() {
-        pending.values.forEach { it.job.cancel() }
+        val old = pending.values.toList()
         pending.clear()
         warmed.clear()
+        old.forEach { it.job.cancel() }
     }
 }
 
@@ -296,7 +359,9 @@ internal class PageSlot(private val keep: PageKeep, private val name: String, pr
     fun start(scope: Any?, keys: List<Any?>): Start? {
         val shown = pageShown(onScreen, keep[name, scope], scope, keys) ?: leaving(onScreen, scope, keys)
         onScreen = shown
-        return if (shown?.isFor(scope, keys) == true) null else Start(shown)
+        if (shown?.isFor(scope, keys) != true) return Start(shown)
+        shown.visited = true
+        return null
     }
 
     /**
@@ -305,7 +370,7 @@ internal class PageSlot(private val keep: PageKeep, private val name: String, pr
      */
     fun loaded(start: Start, scope: Any?, keys: List<Any?>, value: Any?) {
         if (onScreen !== start.shown && onScreen?.isFor(scope, keys) == true) return
-        val made = Kept(scope, keys, value)
+        val made = Kept(scope, keys, value).also { it.visited = true }
         keep.put(name, made, scopes)
         onScreen = made
         failure = null
@@ -333,7 +398,7 @@ internal class PageSlot(private val keep: PageKeep, private val name: String, pr
      */
     fun put(scope: Any?, keys: List<Any?>, value: Any?): Boolean {
         if (scope != this.scope || keys != this.keys) return false
-        val made = Kept(scope, keys, value)
+        val made = Kept(scope, keys, value).also { it.visited = true }
         keep.put(name, made, scopes)
         onScreen = made
         failure = null

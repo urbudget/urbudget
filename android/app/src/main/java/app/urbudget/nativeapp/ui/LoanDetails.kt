@@ -117,7 +117,7 @@ internal fun LoanDetailsFields(budget: JSONObject, summary: JSONObject?, type: S
             value.rates.forEachIndexed { index, row ->
                 ListCard {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        MonthField(row.month, { month -> onChange(value.copy(rates = value.rates.mapIndexed { i, r -> if (i == index) r.copy(month = month) else r })) }, stringResource(R.string.date_from),
+                        MonthField(row.month, { month -> onChange(value.copy(rates = value.rates.mapIndexed { i, r -> if (i == index) r.copy(month = month) else r })) }, stringResource(R.string.target_change_from_label),
                             rateMonthLimits(value.rates, index))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.weight(1f)) {

@@ -1,8 +1,10 @@
 import SwiftUI
 
 // A category's plan (Request 72, the desktop's plan/CategoryPlan.tsx): its months over the
-// period, later ones planned from its target. Every change made here is a draft first: the page
-// shows the plan with it, against the saved plan, until Apply saves them all.
+// period, later ones planned from its target. Beside the grid every change made here is a draft
+// first: the page shows the plan with it, against the saved plan, until Apply saves them all. On a
+// phone it opens on its year as bars, a tap or a slide from changing a month or several, and each
+// change is saved at once.
 
 struct CategoryPlanView: View {
     @Environment(BudgetStore.self) private var store
@@ -11,6 +13,8 @@ struct CategoryPlanView: View {
     var editTarget: (String) -> Void
     @State private var treatment = Loaded<JSON>()
     @State private var width: CGFloat = 0
+    /// The months a finger is sliding over in a phone's bars.
+    @State private var marking: ClosedRange<Int>?
 
     /// Its months' figures added up: what later months set aside and spend, where Available is
     /// lowest, and where it ends.
@@ -36,17 +40,25 @@ struct CategoryPlanView: View {
     var body: some View {
         let category = store.budget?.row("categories", id: categoryId) ?? .null
         AppList {
-            Section {
-                HStack(spacing: 8) { PeriodChip(planner: planner); Spacer(minLength: 0) }
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(Color.clear)
+            if !planner.pocket {
+                Section {
+                    HStack(spacing: 8) { PeriodChip(planner: planner); Spacer(minLength: 0) }
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                }
             }
             if let plan = planner.plan, category.isObject {
-                figures(category, plan)
-                notice(category, plan)
-                chart(plan)
-                if TargetChanges.ordinary(category) { tools(plan) }
-                months(category, plan)
+                if planner.pocket {
+                    year(category, plan)
+                    notice(category, plan)
+                    ways(category, plan)
+                } else {
+                    figures(category, plan)
+                    notice(category, plan)
+                    chart(plan)
+                    if TargetChanges.ordinary(category) { tools(plan) }
+                    months(category, plan)
+                }
                 changes(plan)
                 recent(category, plan)
                 expected(category, plan)
@@ -59,8 +71,59 @@ struct CategoryPlanView: View {
         .readableWidth(WideLayout.readable + 80)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .overlay(alignment: .top) { PlannerProgress(planner: planner) }
+        .animation(planner.pocket ? .snappy(duration: 0.35) : nil, value: planner.plan?.stamp)
         .loadPage("planner.treatment", scope: categoryId, version: DayVersion(store.version), into: $treatment) {
             try await store.query("forecastTreatment", ["categoryId": .string(categoryId), "today": .string(Dates.today)])
+        }
+    }
+
+    // MARK: A phone's
+
+    /// Its year as bars: where Available ends each month for one that keeps money, else what its
+    /// target asks for.
+    @ViewBuilder private func year(_ category: JSON, _ plan: Plan) -> some View {
+        let shown = plan.months.filter { $0.planned && $0.rows[categoryId] != nil }
+        let rows = shown.compactMap { $0.rows[categoryId] }
+        if !rows.isEmpty {
+            let keeps = Set(rows.map(\.available)).count > 1 || !TargetChanges.ordinary(category)
+            let currency = store.currency
+            let bars = zip(shown, rows).map { month, row -> PlanBar in
+                let value = keeps ? row.available : row.target
+                return PlanBar(id: month.month, value: value, color: value < 0 ? .urNegative : keeps ? .urPositive : .urAccent, label: PlanBar.label(value, currency),
+                               warns: plan.shortfalls[categoryId]?.month == month.month, asleep: row.snoozedUntil != nil,
+                               words: AmountPrivacy.spoken("\(row.state.words(planned: true)), \(money(value, currency))"))
+            }
+            Section {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(keeps ? "Available at the end of each month" : "Target each month").font(.footnote.weight(.semibold))
+                    PlanBars(bars: bars, lit: marking ?? editing(shown.map(\.month)), height: 150) { from, to, done in
+                        let range = min(from, to)...max(from, to)
+                        guard done else { return marking = range }
+                        marking = nil
+                        planner.open(category, from: shown[range.lowerBound].month, through: shown[range.upperBound].month)
+                    }
+                }
+                .padding(.vertical, 6)
+            } footer: {
+                if TargetChanges.ordinary(category) { Text("Tap a month to change it, or slide across a few.") }
+            }
+        }
+    }
+
+    /// The months being changed, among the bars.
+    private func editing(_ months: [String]) -> ClosedRange<Int>? {
+        guard case .month(let edit) = planner.panel, edit.category == categoryId, let from = months.firstIndex(of: edit.span.from) else { return nil }
+        return from...(months.firstIndex(of: edit.span.through) ?? from)
+    }
+
+    @ViewBuilder private func ways(_ category: JSON, _ plan: Plan) -> some View {
+        if TargetChanges.ordinary(category) {
+            Section {
+                if plan.target(categoryId, Dates.addMonths(plan.current, 1))?.addsUp == true {
+                    Button { planner.open(.save, category: categoryId) } label: { Label(PlanToolEdit.Kind.save.title, systemImage: PlanToolEdit.Kind.save.symbol) }
+                }
+                Button { editTarget(categoryId) } label: { Label("Edit target", systemImage: "target") }
+            }
         }
     }
 
@@ -193,10 +256,10 @@ struct CategoryPlanView: View {
                 }
             }
         } header: {
-            Text("Month by month")
+            Text("By Month")
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
-                if TargetChanges.ordinary(category) { Text("Tap a later month to change its target.") }
+                if TargetChanges.ordinary(category) { Text("Tap a later month to change its target or snooze it. You can snooze this month too.") }
                 Text("Later months, in italics, are planned: each target funded, with what's scheduled, bills from targets and everyday spending as the Forecast expects them.")
                 if let began { Text("Your budget starts in \(Dates.monthLabel(began)), so the months before it are empty.") }
             }
@@ -207,8 +270,27 @@ struct CategoryPlanView: View {
 
     @ViewBuilder private func changes(_ plan: Plan) -> some View {
         let currency = store.currency
-        if let changes = plan.changes[categoryId], !changes.isEmpty {
+        let changes = plan.changes[categoryId] ?? [], snoozes = plan.snoozes[categoryId] ?? []
+        if !changes.isEmpty || !snoozes.isEmpty {
             Section("Changes ahead") {
+                ForEach(Array(snoozes.enumerated()), id: \.offset) { _, snooze in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                Text(snooze.when)
+                                if snooze.pending { ChangedKey().frame(width: 14, height: 12).accessibilityLabel(Text("Not applied")) }
+                            }
+                            HStack(spacing: 5) { Image(systemName: "moon.zzz.fill").accessibilityHidden(true); Text("Snoozed") }.font(.footnote)
+                                .foregroundStyle(snooze.removed ? Color.secondary : .urSnooze)
+                        }
+                        .strikethrough(snooze.removed, color: .secondary)
+                        Spacer(minLength: 8)
+                        if !snooze.removed {
+                            Button("End snooze") { planner.snooze(categoryId, from: snooze.from, through: snooze.through, on: false) }
+                                .buttonStyle(.borderless).foregroundStyle(Color.urAccent)
+                        }
+                    }
+                }
                 ForEach(Array(changes.enumerated()), id: \.offset) { _, change in
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 2) {
@@ -246,7 +328,9 @@ struct CategoryPlanView: View {
             let target = (planner.steady ?? plan).target(categoryId, next)
             Section("Recent months") {
                 ValueRow(title: String(localized: "Usually spends"), value: money(usual.amount, currency),
-                         subtitle: usual.overRunning > 0 ? String(localized: "Over its target \(usual.overRunning) months running", locale: .app) : nil)
+                         subtitle: usual.overRunning == 1
+                             ? String(localized: "Over its target last month")
+                             : usual.overRunning > 1 ? String(localized: "Over its target \(usual.overRunning) months running", locale: .app) : nil)
                 PlanRecentBars(usual: usual, currency: currency)
                 if TargetChanges.ordinary(category), let target, target.addsUp, usual.raise > target.amount {
                     Button { planner.add([.target(category: categoryId, from: next, through: nil, amount: usual.raise)]) } label: {
@@ -487,14 +571,17 @@ private struct PlanMonthRow: View {
                 HStack(spacing: 6) {
                     title.frame(maxWidth: .infinity, alignment: .leading)
                     ForEach(columns, id: \.label) { column in
-                        let changed = column.was.map { $0 != column.value } ?? false
+                        // The moon for a snoozed month's target, which asks for nothing.
+                        let asleep = column.label == columns.first?.label && row.snoozedUntil != nil && row.target == 0
+                        let changed = column.was.map { $0 != column.value } ?? false || asleep && was != nil && was?.snoozedUntil == nil
                         HStack(spacing: 3) {
                             if changed { Circle().fill(Color.urAccent).frame(width: 5, height: 5) }
-                            Text(amounts: AppLanguage.leftToRight(Money.bare(column.value, currency: currency))).monospacedDigit()
+                            if asleep { Image(systemName: "moon.zzz.fill").foregroundStyle(Color.urSnooze) } else { Text(amounts: AppLanguage.leftToRight(Money.bare(column.value, currency: currency))).monospacedDigit()
                                 .fontWeight(column.label == columns.last?.label ? .semibold : .regular)
                                 .foregroundStyle(column.negative ? Color.urNegative : planned ? Color.primary.opacity(0.75) : Color.primary)
                                 .contentTransition(.numericText())
                                 .animation(.smooth(duration: 0.3), value: column.value)
+                            }
                         }
                         .lineLimit(1).minimumScaleFactor(0.6)
                         .frame(maxWidth: .infinity, alignment: .trailing)

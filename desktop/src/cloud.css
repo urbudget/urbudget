@@ -28,6 +28,12 @@
 .app-header .sync-chip.trouble {
   border-color: transparent;
 }
+.sync-chip.view-only,
+.sync-chip.view-only:hover {
+  border-color: transparent;
+  background: var(--warning-soft);
+  color: var(--warning);
+}
 /* A newer version is waiting: Settings › General installs it. */
 .update-chip,
 .update-chip:hover {
@@ -306,4 +312,83 @@
   letter-spacing: 0;
   text-transform: none;
   white-space: normal;
+}
+
+/* Shared budgets: each one's line with what can be done, and under an owner's the people in it. */
+.household > .help {
+  margin: 0;
+}
+.household-budget {
+  margin-top: 10px;
+  padding-inline: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+.household-budget > .setting-row {
+  border-top: none;
+}
+.household-people {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.household-people .setting-row {
+  gap: 10px;
+}
+.household-people .household-who {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.setting-row > .household-avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+}
+.household-role {
+  flex: none;
+  color: var(--text-2);
+}
+.household-people .household-who > strong {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+}
+.household-tag {
+  padding: 1px 7px;
+  border-radius: 9px;
+  background: var(--zero-soft);
+  color: var(--text-2);
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.household-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.household-form textarea {
+  height: auto;
+  padding-block: 6px;
+}
+.household-form .help {
+  font-weight: 400;
+}
+.household-message {
+  width: 100%;
+  margin-bottom: 14px;
+}
+/* An invitation holds more than a pairing code, so its squares need more room to be scanned. */
+.household-scan .pairing-qr {
+  width: 260px;
+  height: 260px;
 }

@@ -44,7 +44,7 @@ export type AccountView = {
   /** It has saved loan details. */
   hasTerms: boolean;
 };
-/** One of the 17 types: the kind it makes an account, whether it's money owed, and whether it can have loan details. */
+/** One of the 18 types: the kind it makes an account, whether it's money owed, and whether it can have loan details. */
 export type TypeView = { type: string; kind: Account["kind"]; liability: boolean; loan: boolean };
 export type AccountsView = {
   /** In the saved order. */
@@ -105,5 +105,5 @@ export function useAccountView(budget: Budget | null | undefined, purchase?: Pur
 /** The engine's reading of one account, when the view has it. */
 export const accountIn = (view: AccountsView | undefined, id: string | null | undefined) =>
   id ? view?.accounts.find((a) => a.id === id) : undefined;
-/** One of the 17 types, when it's one. */
+/** One of the 18 types, when it's one. */
 export const typeIn = (view: AccountsView | undefined, type: string) => view?.types.find((t) => t.type === type);

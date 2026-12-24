@@ -48,6 +48,25 @@ impl Database {
     pub fn new(store: Option<Store>) -> Self { Self(Mutex::new(store)) }
     pub fn is_open(&self) -> bool { self.0.lock().unwrap_or_else(|e| e.into_inner()).is_some() }
     pub fn replace(&self, store: Option<Store>) { *self.0.lock().unwrap_or_else(|e| e.into_inner()) = store; }
+    /// Pair the persistent selection and the open store under the same lock
+    /// order as open_local. An independent sync can finish after a switch.
+    pub(crate) fn close_matching(
+        &self,
+        catalog: &mut budgets::Budgets,
+        should_close: impl FnOnce(&mut Store) -> Result<bool, String>,
+    ) -> Result<bool, String> {
+        let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(store) = slot.as_mut() else { return Ok(false) };
+        if !should_close(store)? { return Ok(false) }
+        if catalog.current() == store.id() {
+            catalog.clear_current()?;
+        }
+        *slot = None;
+        Ok(true)
+    }
+    pub(crate) fn close_if_open(&self, catalog: &mut budgets::Budgets, id: &str) -> Result<bool, String> {
+        self.close_matching(catalog, |store| Ok(store.id() == id))
+    }
     pub fn store(&self) -> Result<StoreGuard<'_>, String> {
         let guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if guard.is_none() { return Err("Open or create a budget first.".into()); }

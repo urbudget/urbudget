@@ -190,12 +190,12 @@ describe("routes", () => {
     expect(opened[2][1]?.transient?.entered).toBeUndefined();
   });
 
-  it("opens snoozing and forecast treatment on the category's target editor, at their own fields (window follow-up 1)", () => {
+  it("opens snoozing on the category's own button, and forecast treatment on its target editor's field (window follow-up 1)", () => {
     const nav = recordingNav();
     route({ key: "budget.snooze", args: { categoryId: "rent", month: "2026-12" } }, nav);
     route({ key: "budget.forecastTreatment", args: { categoryId: "rent" } }, nav);
     expect(nav.calls).toEqual([
-      ["budget", { month: "2026-12", anchor: "snooze", action: { kind: "target", categoryId: "rent" } }],
+      ["budget", { month: "2026-12", anchor: "snooze", action: { kind: "select", categoryId: "rent" } }],
       ["budget", { month: undefined, anchor: "forecastTreatment", action: { kind: "target", categoryId: "rent" } }],
     ]);
     // Bare, still nothing to land on here.

@@ -744,11 +744,11 @@ impl SimpleFin {
         if usage.requests + n > DAILY_LIMIT {
             return Err(if n > 1 && usage.requests < DAILY_LIMIT {
                 t!(
-                    "This sync needs {n} requests to SimpleFIN, and only {left} are left today. Sync again tomorrow, or link the account from a later date.",
+                    "This sync needs {n|# request|# requests} to SimpleFIN, and only {left|# is|# are} left today. Sync again tomorrow, or link the account from a later date.",
                     n, left = DAILY_LIMIT - usage.requests
                 )
             } else {
-                t!("UrBudget has asked SimpleFIN for data {count} times today. SimpleFIN allows about 24 requests a day and can switch off a connection that goes over, so sync again tomorrow.", count = usage.requests)
+                t!("UrBudget has asked SimpleFIN for data {count|# time|# times} today. SimpleFIN allows about 24 requests a day and can switch off a connection that goes over, so sync again tomorrow.", count = usage.requests)
             });
         }
         usage.requests += n;

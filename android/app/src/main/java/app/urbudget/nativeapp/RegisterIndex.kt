@@ -75,6 +75,13 @@ internal class RegisterIndex private constructor(private val entries: List<Entry
     }
 
     companion object {
+        /** The register and account badges count a transaction once per affected account. */
+        fun accountIds(transaction: JSONObject, splits: List<JSONObject> = transaction.records("splits")): Set<String> = buildSet {
+            add(transaction.indexText("accountId"))
+            transaction.indexText("transferAccountId").takeIf { !transaction.isNull("transferAccountId") && it.isNotBlank() }?.let(::add)
+            splits.forEach { part -> part.indexText("transferAccountId").takeIf { !part.isNull("transferAccountId") && it.isNotBlank() }?.let(::add) }
+        }
+
         /** The day the register reads the Needs-a-category set through: every date, later ones too. */
         const val NEEDS_ALL_DAYS = "9999-12-31"
 
@@ -86,19 +93,30 @@ internal class RegisterIndex private constructor(private val entries: List<Entry
          * [needs]: the engine's Needs-a-category set for [budget] with no day limit ([NEEDS_ALL_DAYS]):
          * what a line is doesn't wait for its date, as the desktop register says (none when unread).
          */
-        suspend fun build(budget: JSONObject, reimbursements: Reimbursements = Reimbursements.None, needs: Uncategorized.Counts? = null): RegisterIndex {
+        suspend fun build(budget: JSONObject, reimbursements: Reimbursements = Reimbursements.None, needs: Uncategorized.Counts? = null, previous: RegisterIndex? = null): RegisterIndex {
             val context = currentCoroutineContext()
             val transactions = budget.optJSONArray("transactions")
             val entries = ArrayList<Entry>(transactions?.length() ?: 0)
+            // Patches share immutable JSON records. Check the common stable-position case first,
+            // and build a lookup only if a deletion, insertion or reorder shifted records.
+            val byId by lazy { previous?.entries?.associateBy { it.id } }
             for (index in 0 until (transactions?.length() ?: 0)) {
                 if (index % 128 == 0) context.ensureActive()
                 val transaction = transactions?.optJSONObject(index) ?: continue
-                val splits = transaction.records("splits")
-                val accountIds = buildSet {
-                    add(transaction.indexText("accountId"))
-                    transaction.indexText("transferAccountId").takeIf { !transaction.isNull("transferAccountId") && it.isNotBlank() }?.let(::add)
-                    splits.forEach { part -> part.indexText("transferAccountId").takeIf { !part.isNull("transferAccountId") && it.isNotBlank() }?.let(::add) }
+                val id = transaction.indexText("id")
+                val back = reimbursements.of(transaction)?.takeIf { it.reimbursed > 0 }
+                val reimbursement = reimbursements.isReimbursement(transaction)
+                val missing = needs?.lines?.get(id).orEmpty()
+                val prior = previous?.entries?.getOrNull(index)
+                val old = if (prior == null || prior.id == id) prior else byId?.get(id)
+                // Other records can change these engine-derived marks without changing the receipt.
+                if (old != null && old.transaction === transaction && old.back == back &&
+                    old.reimbursement == reimbursement && old.needsCategory == missing) {
+                    entries.add(old)
+                    continue
                 }
+                val splits = transaction.records("splits")
+                val accountIds = accountIds(transaction, splits)
                 val amount = transaction.optLong("amount")
                 val amounts = accountIds.associateWith { registerAmount(transaction, it) }
                 val memo = transaction.indexText("memo")
@@ -110,14 +128,12 @@ internal class RegisterIndex private constructor(private val entries: List<Entry
                         fun first(key: String) = sources.firstNotNullOfOrNull { it.indexText(key).takeIf(String::isNotBlank) }.orEmpty()
                         Side(first("memo").ifBlank { memo }, first("flag_color"))
                     }
-                val back = reimbursements.of(transaction)?.takeIf { it.reimbursed > 0 }
-                val reimbursement = reimbursements.isReimbursement(transaction)
-                entries.add(Entry(transaction, transaction.indexText("id"), transaction.indexText("date"), transaction.indexText("createdAt"),
+                entries.add(Entry(transaction, id, transaction.indexText("date"), transaction.indexText("createdAt"),
                     transaction.indexText("payee").lowercase(Locale.ROOT), amount,
                     amounts, transaction.indexText("status"),
                     accountIds.associateWith { registerStatuses(transaction, it) }, transaction.optBoolean("approved", true),
                     Side(memo, transaction.indexText("flag")), receiving,
-                    needs?.lines?.get(transaction.indexText("id")).orEmpty(), back, reimbursement))
+                    missing, back, reimbursement))
             }
             context.ensureActive()
             return RegisterIndex(entries)

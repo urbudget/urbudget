@@ -17,6 +17,7 @@ on:
       - "crates/urbudget-services/src/library_api.rs"
       - "crates/urbudget-services/examples/sync_qa.rs"
       - "crates/urbudget-core/src/sync_*"
+      - "crates/urbudget-core/src/sync_storage/**"
       - "crates/urbudget-core/tests/historical*/**"
       - "crates/urbudget-core/tests/historical_*.rs"
       - "shared/fixtures/edit-results.json"
@@ -46,6 +47,7 @@ on:
       - "web/src/sync-v2/**"
       - "web/src/env.ts"
       - "web/test/sync-v2*.ts"
+      - "web/test/shared.test.ts"
       - "web/wrangler.sync-v2-local.jsonc"
       - "web/migrations/**"
       - "web/scripts/sync-v2-*.mjs"
@@ -62,6 +64,7 @@ on:
       - "crates/urbudget-services/src/library_api.rs"
       - "crates/urbudget-services/examples/sync_qa.rs"
       - "crates/urbudget-core/src/sync_*"
+      - "crates/urbudget-core/src/sync_storage/**"
       - "crates/urbudget-core/tests/historical*/**"
       - "crates/urbudget-core/tests/historical_*.rs"
       - "shared/fixtures/edit-results.json"
@@ -91,6 +94,7 @@ on:
       - "web/src/sync-v2/**"
       - "web/src/env.ts"
       - "web/test/sync-v2*.ts"
+      - "web/test/shared.test.ts"
       - "web/wrangler.sync-v2-local.jsonc"
       - "web/migrations/**"
       - "web/scripts/sync-v2-*.mjs"
@@ -159,27 +163,14 @@ jobs:
           fi
       - name: Verify local sync diagnostics and privacy
         run: node --test web/scripts/sync-v2-state.test.mjs
-      - name: Verify ordered edits on all delivery paths
+      - name: Verify ordered edits on the current writer
         run: |
           node web/scripts/sync-v2-checks.mjs --ordered
-          node web/scripts/sync-v2-checks.mjs --ordered --live-off
           node web/scripts/sync-v2-checks.mjs --actions
-          node web/scripts/sync-v2-checks.mjs --actions --live-off
           node web/scripts/sync-v2-checks.mjs --atomic
-          node web/scripts/sync-v2-checks.mjs --atomic --live-off
-          node web/scripts/sync-v2-checks.mjs --atomic --compat
           node web/scripts/sync-v2-checks.mjs --structural
-          node web/scripts/sync-v2-checks.mjs --structural --live-off
-          node web/scripts/sync-v2-checks.mjs --structural --snapshot-live
-          node web/scripts/sync-v2-checks.mjs --structural --compat
           node web/scripts/sync-v2-checks.mjs --structural --execution
-          node web/scripts/sync-v2-checks.mjs --structural --execution --live-off
-          node web/scripts/sync-v2-checks.mjs --structural --execution --snapshot-live
-          node web/scripts/sync-v2-checks.mjs --structural --execution --compat
           node web/scripts/sync-v2-checks.mjs --structural --decisions
-          node web/scripts/sync-v2-checks.mjs --structural --decisions --live-off
-          node web/scripts/sync-v2-checks.mjs --structural --decisions --snapshot-live
-          node web/scripts/sync-v2-checks.mjs --structural --decisions --compat
       - name: Verify bank claims are independent of page cuts
         shell: bash
         run: sh docs/plans/2026-12-21-sync-architecture-audit/replay.sh
@@ -190,13 +181,45 @@ jobs:
       - name: Verify real local D1 and R2 migration and fault semantics
         run: node scripts/sync-v2-protocol.mjs
         working-directory: web
+      # These clients exercise different upgrade paths. Keep their code and
+      # build outputs separate from the checkout under test.
+      - name: Check out the tagged snapshot client
+        if: runner.os == 'Linux'
+        uses: actions/checkout@v4
+        with:
+          ref: 6353eee2e5a1ec6d769b496c23375a335410e1e9
+          path: .qa/tagged
+          persist-credentials: false
+      - name: Check out the December effects client
+        if: runner.os == 'Linux'
+        uses: actions/checkout@v4
+        with:
+          ref: 58125b25d86819a9f231e53f916ece651d479ad8
+          path: .qa/december
+          persist-credentials: false
+      - name: Build both older clients and upgrade queued edits and conflicts
+        if: runner.os == 'Linux'
+        run: |
+          for client in tagged december; do
+            cargo build --locked --manifest-path ".qa/$client/crates/Cargo.toml" \
+              --target-dir "$RUNNER_TEMP/qa-build" -p urbudget-services --example sync_qa --features keyring
+            cp "$RUNNER_TEMP/qa-build/debug/examples/sync_qa" "$RUNNER_TEMP/$client"
+          done
+          node web/scripts/sync-v2-checks.mjs --only X02,FIELD-UPGRADE --old "$RUNNER_TEMP/tagged"
+          echo "SYNC_QA_TAGGED=$RUNNER_TEMP/tagged" >> "$GITHUB_ENV"
+          echo "SYNC_QA_RELEASED=$RUNNER_TEMP/december" >> "$GITHUB_ENV"
+          echo "URBUDGET_OLD_QA=$RUNNER_TEMP/tagged" >> "$GITHUB_ENV"
+      - name: Verify shared budgets with HTTP repair and automatic WebSocket delivery
+        run: |
+          node scripts/sync-v2-instances.mjs --sharing --live-off
+          SYNC_QA_RECOVERY=1 SYNC_QA_CONTINUITY=1 node scripts/sync-v2-instances.mjs --sharing --live
+        working-directory: web
       - name: Verify automatic delivery over real loopback WebSockets
         run: node scripts/sync-v2-instances.mjs --live
         working-directory: web
       - name: Verify automatic ledger merges, receipt recovery and publication pacing
         run: |
           node scripts/sync-v2-checks.mjs --only FIELD-MERGE,FACTS,FACTS-REBASE
-          node scripts/sync-v2-checks.mjs --only FIELD-MERGE,FACTS,FACTS-REBASE --live-off
           node scripts/sync-v2-instances.mjs --preflight
           node scripts/sync-v2-instances.mjs --preflight --live-off
           node scripts/sync-v2-instances.mjs --batch

@@ -8,7 +8,7 @@ enum AccountTypes {
     static let all: [(id: String, label: String)] = [
         ("checking", String(localized: "Checking")), ("savings", String(localized: "Savings")), ("cash", String(localized: "Cash")),
         ("creditCard", String(localized: "Credit card")), ("lineOfCredit", String(localized: "Line of credit")),
-        ("investment", String(localized: "Investment")), ("retirement", String(localized: "Retirement")),
+        ("investment", String(localized: "Investment")), ("termDeposit", String(localized: "Term deposits")), ("retirement", String(localized: "Retirement")),
         ("mortgage", String(localized: "Mortgage")), ("autoLoan", String(localized: "Auto loan")),
         ("studentLoan", String(localized: "Student loan")), ("personalLoan", String(localized: "Personal loan")),
         ("medicalDebt", String(localized: "Medical debt")), ("property", String(localized: "Property")),
@@ -46,6 +46,7 @@ enum AccountTypes {
         case "autoLoan", "vehicle": return "car"
         case "studentLoan": return "graduationcap"
         case "investment", "retirement": return "chart.line.uptrend.xyaxis"
+        case "termDeposit": return "calendar.badge.clock"
         case "receivable", "personalLoan": return "hand.raised"
         case "medicalDebt": return "cross.case"
         case "otherDebt": return "doc.text"
@@ -190,7 +191,7 @@ struct AccountBadges {
 
     init(budget: JSON, needs: Uncategorized.Counts?) {
         for t in budget.rows("transactions") where t["approved"] == .bool(false) {
-            approvals[t.text("accountId"), default: 0] += 1
+            for id in RegisterIndex.accountIds(t) { approvals[id, default: 0] += 1 }
         }
         uncategorized = needs?.byAccount ?? [:]
     }

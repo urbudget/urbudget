@@ -41,6 +41,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// The changes a planner tries on the plan, and the steps that save them.
 pub mod edits;
+/// What the months ahead come to: the phones' one-screen summary.
+pub mod outlook;
 
 /// The longest period a plan covers: three years.
 pub const MAX_MONTHS: usize = 36;
@@ -218,7 +220,7 @@ const SHOWN_MONTHS: usize = 6;
 fn usual_of(category: &str, history: &std::collections::BTreeMap<String, Summary>, current: &str) -> Option<Usual> {
     let months: Vec<Spent> = history.iter().filter(|(m, _)| m.as_str() < current)
         .filter_map(|(m, s)| s.categories.iter().find(|r| r.id == category)
-            .map(|r| Spent { month: m.clone(), target: r.month_target, spent: -r.activity }))
+            .map(|r| Spent { month: m.clone(), target: r.month_target, spent: r.deposit_activity - r.activity }))
         .skip_while(|m| m.spent == 0)
         .collect();
     if months.is_empty() { return None; }
@@ -323,14 +325,11 @@ fn spend(copy: &mut Budget, account: &str, n: usize, category: &str, date: &str,
 
 fn accumulates(c: &Category) -> bool {
     if c.payment_account().is_some() || crate::funding::is_linked(c) { return false; }
-    let Some(g) = c.extra.get("goal") else { return true; };
-    match g["goal_type"].as_str().unwrap_or("MF") {
+    let Some(g) = crate::targets::Goal::read(c) else { return true; };
+    match g.kind() {
         "MF" => true,
         // Raising a dated bill can raise the expense too.
-        "NEED" => crate::forecast_treatment::shape(c).is_some()
-            && g["goal_cadence"].as_i64().unwrap_or(1) == 1
-            && g["goal_cadence_frequency"].as_i64().unwrap_or(1) == 1
-            && g["goal_needs_whole_amount"] != false,
+        "NEED" => crate::forecast_treatment::shape(c).is_some() && g.monthly() && !g.refill(),
         _ => false,
     }
 }
@@ -404,7 +403,7 @@ pub fn plan_with(b: &Budget, today: &str, from: &str, to: &str, spending: Spendi
             let (target, usual) = spends(c, &current)?;
             if target <= 0 { continue; }
             let category = &c.id;
-            let spent = now.categories.iter().find(|r| r.id == *category).map_or(0, |r| -r.activity);
+            let spent = now.categories.iter().find(|r| r.id == *category).map_or(0, |r| r.deposit_activity - r.activity);
             let scheduled: i64 = expected.iter()
                 .filter(|e| e.kind == ExpectedKind::Scheduled && e.category_id == *category && e.date.starts_with(current.as_str()))
                 .map(|e| e.amount).sum();
@@ -507,6 +506,8 @@ pub fn plan_with(b: &Budget, today: &str, from: &str, to: &str, spending: Spendi
             // Track that excess per month instead of assuming every month adds
             // the full increase. Decline advice for versions that won't accumulate.
             let mut excess = HashMap::<&str, Vec<i64>>::new();
+            // A snoozed month asks for nothing whatever the target is: it takes no part in the raise.
+            let mut asleep = HashMap::<&str, usize>::new();
             let mut seen = HashSet::new();
             let cats: HashMap<_, _> = b.categories.iter().map(|c| (c.id.as_str(), c)).collect();
             for (i, month) in simulation.iter().enumerate() {
@@ -514,13 +515,16 @@ pub fn plan_with(b: &Budget, today: &str, from: &str, to: &str, spending: Spendi
                     if seen.contains(&row.id) { continue; }
                     let c = crate::target_changes::for_month(cats[row.id.as_str()], month);
                     let offsets = excess.entry(&row.id).or_default();
-                    if accumulates(&c) && row.target_funding_required == c.target {
+                    let slept = asleep.entry(&row.id).or_default();
+                    if row.snoozed {
+                        *slept += 1;
+                    } else if accumulates(&c) && row.target_funding_required == c.target {
                         offsets.push((row.assigned - c.target).max(0));
                     }
                     if row.available >= 0 { continue; }
                     seen.insert(row.id.clone());
                     let amount = -row.available;
-                    let per_month = if offsets.len() == i + 1 { covering_raise(amount, offsets) } else { 0 };
+                    let per_month = if !offsets.is_empty() && offsets.len() + *slept == i + 1 { covering_raise(amount, offsets) } else { 0 };
                     shortfalls.push(Shortfall { category_id: row.id.clone(), month: month.clone(), amount, from: simulation[0].clone(), per_month });
                 }
             }
@@ -534,7 +538,7 @@ pub fn plan_with(b: &Budget, today: &str, from: &str, to: &str, spending: Spendi
                 .map(|r| ((-r.available).max(0) - r.credit_overspending.max(0)).max(0)).sum()
         };
         if let (Some(expected), Some(now)) = (crate::ahead::expected_income_in(b, &current), history.get(&current)) {
-            let mut run = now.ready_to_assign + (expected - now.income).max(0) - over(ahead.get(&current).map(Vec::as_slice).unwrap_or(&[]));
+            let mut run = now.ready_to_assign + (expected - (now.income - now.deposit_income)).max(0) - over(ahead.get(&current).map(Vec::as_slice).unwrap_or(&[]));
             for month in &simulation {
                 let Some(income) = crate::ahead::expected_income_in(b, month) else { break };
                 let Some(rows) = ahead.get(month) else { break };
@@ -576,6 +580,15 @@ mod tests {
         let extra = goal.map(|g| json!({ "goal": g }).as_object().unwrap().clone()).unwrap_or_default();
         Category { extra, id: id.into(), name: id.into(), group: group.into(), target }
     }
+    #[test]
+    fn a_zero_frequency_uses_the_same_monthly_default_as_targets() {
+        for (frequency, monthly) in [(0, true), (1, true), (2, false)] {
+            let goal = json!({"goal_type":"NEED", "goal_cadence":1, "goal_cadence_frequency":frequency});
+            let food = category("food", "Living", 1000, Some(goal));
+            assert_eq!(accumulates(&food), monthly);
+        }
+    }
+
     /// The sample with an insurance category saving 150 a month, and its 600 bill due on 15 March.
     fn insured() -> Budget {
         let mut b = sample();

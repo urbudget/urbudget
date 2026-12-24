@@ -842,7 +842,7 @@ it("offers the assistant first when no line reads, with why", async () => {
   choose(file);
   await screen.findByText("Invalid amount: n/a");
   fireEvent.click(screen.getByRole("button", { name: /Fix with the assistant/ }));
-  expect(ask).toHaveBeenCalledWith(file, "1 lines don't read.", "Everyday account");
+  expect(ask).toHaveBeenCalledWith(file, "1 line doesn't read.", "Everyday account");
   // Nothing reads, so there's no review to continue to.
   expect((screen.getByRole("button", { name: "Continue to the review" }) as HTMLButtonElement).disabled).toBe(true);
 });

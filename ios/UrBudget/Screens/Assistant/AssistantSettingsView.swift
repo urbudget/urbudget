@@ -6,6 +6,9 @@ struct AssistantSettingsView: View {
     @Environment(BudgetStore.self) private var store
     private let controller = AssistantController.shared
     @State private var key = ""
+    /// Another service's address as typed (until then, the one it had), and its model where it doesn't list any.
+    @State private var address: String?
+    @State private var modelName = ""
     @State private var deletingHistory = false
     /// Signing out and removing a key stop the assistant, so each asks first.
     @State private var signingOut = false
@@ -17,7 +20,7 @@ struct AssistantSettingsView: View {
     init() {}
 
     private static let providers = [("chatgpt", String(localized: "ChatGPT plan · browser sign-in")), ("openai", String(localized: "OpenAI API key")),
-                                    ("anthropic", String(localized: "Anthropic API key"))]
+                                    ("anthropic", String(localized: "Anthropic API key")), ("custom", String(localized: "Another AI service (OpenAI-compatible)"))]
 
     var body: some View {
         let status = controller.status
@@ -36,7 +39,7 @@ struct AssistantSettingsView: View {
             Section("Provider") {
                 Picker("Provider", selection: Binding(get: { controller.saving["provider"]?.string ?? provider }, set: { value in
                     guard !signingIn, value != provider else { return }
-                    key = ""
+                    clearFields()
                     controller.settings(["provider": .string(value)])
                 })) {
                     ForEach(Self.providers, id: \.0) { Text($0.1).tag($0.0) }
@@ -47,10 +50,12 @@ struct AssistantSettingsView: View {
             }
             if provider == "chatgpt" {
                 chatGPT(status: status, ready: ready, signingIn: signingIn)
+            } else if provider == "custom" {
+                service(status: status)
             } else {
                 apiKey(provider: provider, status: status)
             }
-            if ready {
+            if controller.reached {
                 Section {
                     Picker("Model", selection: Binding(get: { controller.saving["model"]?.string ?? status?.text("model") ?? "" }, set: { value in
                         controller.settings(["model": .string(value)])
@@ -69,6 +74,8 @@ struct AssistantSettingsView: View {
                     .disabled(controller.busy.contains("models"))
                 } header: {
                     Text("Model")
+                } footer: {
+                    if provider == "custom" { Text("Choose one that can use tools, with a context of at least 32K tokens.") }
                 }
             }
             Section {
@@ -97,7 +104,7 @@ struct AssistantSettingsView: View {
             controller.refreshStatus()
         }
         .onDisappear {
-            key = ""
+            clearFields()
             controller.dismissError()
         }
         .alert("Delete all assistant history?", isPresented: $deletingHistory) {
@@ -278,6 +285,70 @@ struct AssistantSettingsView: View {
         }
     }
 
+    private func clearFields() {
+        key = ""
+        address = nil
+        modelName = ""
+    }
+
+    /// Another service that works with OpenAI's API: its address and key are checked and saved
+    /// together, so a key only ever goes to the address it was typed with.
+    @ViewBuilder
+    private func service(status: JSON?) -> some View {
+        let used = status?.text("customAddress") ?? ""
+        let saved = controller.reached
+        let checking = controller.busy.contains("key")
+        let typed = (address ?? used).trimmingCharacters(in: .whitespacesAndNewlines)
+        let entered = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        Section {
+            Text("Any AI service that works with OpenAI's API. Its company bills you, and your key is sent only to this address.")
+                .font(.subheadline)
+                .foregroundStyle(Color.secondary)
+            if saved {
+                Label {
+                    Text("Connected to \(used).")
+                } icon: {
+                    Image(systemName: "key.fill").foregroundStyle(Color.urPositive)
+                }
+                Button("Remove saved key", role: .destructive) { removingKey = true }
+                    .disabled(checking)
+            } else {
+                Group {
+                    LabeledContent("Service address") {
+                        TextField("Service address", text: Binding(get: { address ?? used }, set: { address = $0 }), prompt: Text(verbatim: "https://api.example.com/v1"))
+                            .keyboardType(.URL)
+                            .textContentType(.URL)
+                            .multilineTextAlignment(.trailing)
+                    }
+                    LabeledContent("API key") {
+                        SecureField("API key", text: $key, prompt: Text(verbatim: ""))
+                            .privacySensitive()
+                            .multilineTextAlignment(.trailing)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        TextField("Model name (optional)", text: $modelName)
+                        Text("Needed only if the service doesn't list its models.").font(.footnote).foregroundStyle(Color.secondary)
+                    }
+                }
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .disabled(checking)
+                Button {
+                    controller.setKey(provider: "custom", key: entered, at: ["address": .string(typed), "model": .string(modelName)]) { clearFields() }
+                } label: {
+                    HStack {
+                        Text(checking ? "Checking key…" : "Verify and save key").fontWeight(.semibold)
+                        Spacer()
+                        ProgressMark(busy: checking)
+                    }
+                }
+                .disabled(typed.isEmpty || entered.isEmpty || checking)
+            }
+        } footer: {
+            storageNote(status: status, ready: saved)
+        }
+    }
+
     @ViewBuilder
     private func storageNote(status: JSON?, ready: Bool) -> some View {
         let storage = status?.text("storage") ?? ""
@@ -289,8 +360,10 @@ struct AssistantSettingsView: View {
     }
 
     /// "Provider default" first, then the provider's models; a saved model the list lacks stays choosable.
+    /// Another service has no default: its list is in no order, and any of it may cost more.
     private func modelChoices(_ status: JSON?) -> [(String, String)] {
-        var choices = [("", String(localized: "Provider default"))] + controller.models.map { ($0.text("id"), $0.text("name", $0.text("id"))) }
+        let none = controller.provider == "custom" ? String(localized: "Choose a model") : String(localized: "Provider default")
+        var choices = [("", none)] + controller.models.map { ($0.text("id"), $0.text("name", $0.text("id"))) }
         let current = status?.text("model") ?? ""
         if !current.isEmpty && !choices.contains(where: { $0.0 == current }) { choices.append((current, current)) }
         var seen = Set<String>()

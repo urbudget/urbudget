@@ -101,7 +101,7 @@ internal fun railStartInset(): Dp = RailInsets.only(WindowInsetsSides.Start).asP
  * (a book); otherwise it runs across, a Fold standing half open on a table or a dual-screen phone
  * turned, and either way what's touched keeps to the bottom half.
  */
-internal data class FoldState(val hinge: DpRect? = null, val vertical: Boolean = true) {
+internal data class FoldState(val hinge: DpRect? = null, val vertical: Boolean = true, /** Where an open Fold lying flat creases, top to bottom: it splits nothing, but two sides can meet at it. */ val crease: DpRect? = null) {
     /** A hinge running top to bottom splits the window into a start side and an end side. */
     val sideBySide get() = hinge != null && vertical
     /** A hinge running across: the top half to look at, the bottom half (on the table) to touch. */
@@ -128,11 +128,12 @@ internal fun ProvideFold(content: @Composable () -> Unit) {
     val density = LocalDensity.current
     val fold = remember(features, density) {
         val feature = features.filterIsInstance<FoldingFeature>().firstOrNull()
-        if (feature == null || !feature.isSeparating) FoldState()
+        if (feature == null) FoldState()
         else with(density) {
             val b = feature.bounds
-            FoldState(DpRect(b.left.toDp(), b.top.toDp(), b.right.toDp(), b.bottom.toDp()),
-                vertical = feature.orientation == FoldingFeature.Orientation.VERTICAL)
+            val at = DpRect(b.left.toDp(), b.top.toDp(), b.right.toDp(), b.bottom.toDp())
+            val vertical = feature.orientation == FoldingFeature.Orientation.VERTICAL
+            if (feature.isSeparating) FoldState(at, vertical) else FoldState(crease = at.takeIf { vertical })
         }
     }
     CompositionLocalProvider(LocalFold provides fold, content = content)
@@ -142,12 +143,15 @@ internal fun ProvideFold(content: @Composable () -> Unit) {
 internal data class HingeSpan(val start: Dp, val width: Dp) { val end get() = start + width }
 
 @Composable
-internal fun verticalHinge(): HingeSpan? {
-    val fold = LocalFold.current
-    val hinge = fold.hinge?.takeIf { fold.sideBySide } ?: return null
-    val start = if (LocalLayoutDirection.current == LayoutDirection.Ltr) hinge.left else windowWidth() - hinge.right
-    return HingeSpan(start, hinge.right - hinge.left)
-}
+internal fun verticalHinge(): HingeSpan? = LocalFold.current.let { fold -> fold.hinge?.takeIf { fold.sideBySide }?.let { fromStart(it) } }
+
+/** Where an open Fold lying flat creases, measured as [verticalHinge]. */
+@Composable
+internal fun flatCrease(): HingeSpan? = LocalFold.current.crease?.let { fromStart(it) }
+
+@Composable
+private fun fromStart(fold: DpRect): HingeSpan =
+    HingeSpan(if (LocalLayoutDirection.current == LayoutDirection.Ltr) fold.left else windowWidth() - fold.right, fold.right - fold.left)
 
 /** The top of the flat half while the phone stands half open on a table: the hinge's foot, from the window's top. */
 @Composable

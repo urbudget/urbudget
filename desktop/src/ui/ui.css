@@ -48,6 +48,22 @@
   color: var(--negative);
   font-weight: inherit;
 }
+/* One with a sentence under it takes the room it needs, its icon beside the first line. */
+.menu-item.detailed {
+  align-items: flex-start;
+  height: auto;
+  padding-block: 6px;
+}
+.menu-item.detailed small {
+  display: block;
+  max-width: 280px;
+  color: var(--muted);
+  line-height: 1.4;
+  white-space: normal;
+}
+.menu-item.detailed .menu-icon {
+  height: 18px;
+}
 .menu-item kbd {
   margin-inline-start: auto;
   color: var(--muted);

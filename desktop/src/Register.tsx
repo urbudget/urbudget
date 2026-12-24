@@ -28,6 +28,7 @@ import { byAdded } from "./order";
 import { getPref, usePref } from "./prefs";
 import { frequencies, useLoanActions } from "./Planning";
 import { isLoanEstimate, plannedLoanPaid } from "./loanQuote";
+import { TermDeposits } from "./TermDeposits";
 import { LoanHeader } from "./LoanHeader";
 import { HoldingsHeader, holdingsOf } from "./Investments";
 import { accountIn, useAccountView } from "./accountView";
@@ -127,55 +128,59 @@ const HEAD = 36;
 const editHeight = (lines: number) => 4 + 40 * (1 + lines) + 48 + 1;
 const OVERSCAN = 12;
 
+type Entry = {
+  key: string;
+  t: Transaction;
+  amount: number;
+  status: Status;
+  reverse: boolean;
+  part?: number;
+  balance: number;
+};
+
 export function registerEntries(b: Budget, account: string) {
-  const entries = b.transactions
-    .flatMap((t) => {
-      const rows: {
-        key: string;
-        t: Transaction;
-        amount: number;
-        status: Status;
-        reverse: boolean;
-        part?: number;
-      }[] = [];
-      if (account === "all" || account === t.accountId)
-        rows.push({
-          key: t.id,
-          t,
-          amount: t.amount,
-          status: t.status,
-          reverse: false,
-        });
-      else if (t.transferAccountId === account)
-        rows.push({
-          key: t.id,
-          t,
-          amount: -t.amount,
-          status: t.transferStatus ?? "uncleared",
-          reverse: true,
-        });
-      else
-        t.splits.forEach((s, i) => {
-          if (s.transferAccountId === account)
-            rows.push({
-              key: `${t.id}:part:${i}`,
-              t,
-              amount: -s.amount,
-              status: s.transferStatus ?? "uncleared",
-              reverse: true,
-              part: i,
-            });
-        });
-      return rows;
-    })
-    // Oldest first, in the order they were added (order.ts). Ties keep the budget's order, and
-    // one split's parts their order in it. The running balance adds up in this order; the
-    // register then shows it newest first.
-    .sort((a, b) => byAdded(a.t, b.t));
+  const rows: Entry[] = [];
+  for (const t of b.transactions) {
+    if (account === "all" || account === t.accountId)
+      rows.push({
+        balance: 0,
+        key: t.id,
+        t,
+        amount: t.amount,
+        status: t.status,
+        reverse: false,
+      });
+    else if (t.transferAccountId === account)
+      rows.push({
+        balance: 0,
+        key: t.id,
+        t,
+        amount: -t.amount,
+        status: t.transferStatus ?? "uncleared",
+        reverse: true,
+      });
+    else
+      t.splits.forEach((s, i) => {
+        if (s.transferAccountId === account)
+          rows.push({
+            balance: 0,
+            key: `${t.id}:part:${i}`,
+            t,
+            amount: -s.amount,
+            status: s.transferStatus ?? "uncleared",
+            reverse: true,
+            part: i,
+          });
+      });
+  }
+  // Oldest first, in the order they were added. Ties and split parts keep their original order.
+  rows.sort((a, b) => byAdded(a.t, b.t));
   let balance = b.accounts.find((a) => a.id === account)?.openingBalance ?? 0;
-  return entries
-    .map((r) => ({ ...r, balance: (balance += r.amount) }))
-    .reverse();
+  for (const row of rows) {
+    balance += row.amount;
+    row.balance = balance;
+  }
+  return rows.reverse();
 }
 
 /**
@@ -430,7 +435,8 @@ export function TransactionsPage({
   const payable = !!accountIn(useAccountView(budget), account?.id)?.cardDestination;
   // An account a broker fills opens on what it holds, in a view of its own that scrolls; its
   // transactions are a tab away. Coming here for particular transactions opens on them.
-  const held = !!account && !!holdingsOf(budget, account.id);
+  const deposits = account?.accountType === "termDeposit";
+  const held = deposits || (!!account && !!holdingsOf(budget, account.id));
   const [view, setView] = useState<"holdings" | "transactions">(register.initialFilter ? "transactions" : "holdings");
   // Before the frame is drawn, so another account never shows a frame of the last one's view.
   useLayoutEffect(() => setView(register.initialFilter ? "transactions" : "holdings"), [accountId, register.initialFilter]);
@@ -440,7 +446,7 @@ export function TransactionsPage({
       value={view}
       onChange={setView}
       tabs={[
-        { id: "holdings", label: t("Holdings") },
+        { id: "holdings", label: deposits ? t("Term deposits") : t("Holdings") },
         { id: "transactions", label: t("Transactions") },
       ]}
       className="account-views"
@@ -453,7 +459,7 @@ export function TransactionsPage({
   const balances = (
             <div className="register-summary" style={statWidth}>
               <div className="stat">
-                <span>{account ? t("Working balance") : t("Net worth")}</span>
+                <span>{account ? t("Working balance") : t("Net Worth")}</span>
                 <strong className={tone(balance)}>
                   {money(balance)}
                 </strong>
@@ -505,7 +511,8 @@ export function TransactionsPage({
         {/* Not in the register's pinned header, which stays put: this scrolls as one page. */}
         <div className="holdings-page">
           {balances}
-          <HoldingsHeader budget={budget} account={account} balance={summary?.balance ?? account.openingBalance} views={views} />
+          {deposits ? <>{views}<TermDeposits budget={budget} accountId={account.id} transform={register.transform} /></> :
+            <HoldingsHeader budget={budget} account={account} balance={summary?.balance ?? account.openingBalance} views={views} />}
         </div>
       </div>
     );
@@ -552,6 +559,56 @@ type Item<R> =
   | { kind: "schedules"; key: string }
   /** The account's balance before its first transaction, where the running balance starts. */
   | { kind: "opening"; key: string; amount: number };
+
+// Remounting a tab loses React's memoized values. Keep only immutable transaction data here.
+// Account metadata affects the index through its opening balance alone. Labels, privacy,
+// matches, reimbursement marks and selection always belong to the current render.
+type RegisterData = {
+  accounts: Map<string, { opening: number; entries: Entry[] }>;
+  existing: Map<string, Transaction>;
+};
+const registers = new WeakMap<Budget["transactions"], RegisterData>();
+
+export function registerData(budget: Budget, account: string) {
+  const transactions = budget.transactions;
+  let data = registers.get(transactions);
+  if (!data) {
+    const existing = new Map<string, Transaction>();
+    for (const t of transactions) existing.set(t.id, t);
+    data = { accounts: new Map(), existing };
+    registers.set(transactions, data);
+  }
+  const opening = budget.accounts.find((a) => a.id === account)?.openingBalance ?? 0;
+  const held = data.accounts.get(account);
+  const entries = held?.opening === opening ? held.entries : registerEntries(budget, account);
+  data.accounts.delete(account);
+  data.accounts.set(account, { opening, entries });
+  if (data.accounts.size > 2) data.accounts.delete(data.accounts.keys().next().value!);
+  return { entries, existing: data.existing };
+}
+
+// Filtered and reordered lists have independent lifetimes. Reuse the common date order's
+// positions, distinct receipt IDs and collapsed rows without retaining any past searches.
+function rowIndex(rows: Entry[]) {
+  const position = new Map<string, number>();
+  const ids = new Set<string>();
+  let receivingRows = 0;
+  const collapsed = rows.map((r, i): Extract<Item<Entry>, { kind: "row" }> => {
+    position.set(r.key, i);
+    ids.add(r.t.id);
+    if (r.part !== undefined) receivingRows++;
+    return { kind: "row", key: r.key, r };
+  });
+  return { position, ids: [...ids], receivingRows, collapsed };
+}
+const rowIndexes = new WeakMap<Entry[], ReturnType<typeof rowIndex>>();
+function indexFor(rows: Entry[]) {
+  const prior = rowIndexes.get(rows);
+  if (prior) return prior;
+  const index = rowIndex(rows);
+  rowIndexes.set(rows, index);
+  return index;
+}
 
 export function Register({
   budget,
@@ -756,68 +813,67 @@ export function Register({
     },
     [accountsById],
   );
-  const entries = useMemo(
-    () => registerEntries(budget, accountId),
-    // registerEntries reads only transactions and accounts.
+  const { entries, existing } = useMemo(
+    () => registerData(budget, accountId),
     [budget.transactions, budget.accounts, accountId],
   );
-  // Display text and a lowercase search string, computed once per budget change.
   const sampleMoney = exactMoney(-123456789);
   // Which expenses have had money back and which deposits pay one back: the engine's.
   const marks = useReimbursementMarks(budget);
-  const indexed = useMemo(
-    () =>
-      entries.map((r) => {
-        const tx = r.t;
-        const part = r.part === undefined ? undefined : tx.splits[r.part];
-        const source = r.reverse ? (part?.transferSource ?? tx.transferSource) : undefined;
-        const memo = String(source?.memo ?? tx.memo ?? "");
-        const peer = r.reverse ? tx.accountId : tx.transferAccountId;
-        const self = r.reverse ? (part?.transferAccountId ?? tx.transferAccountId) : tx.accountId;
-        const budgetAmount = onBudget(self) ? r.amount : onBudget(peer) ? -r.amount : null;
-        const uncategorized = needsCategory(tx);
-        // One line with no category that needs one says so; a split says so on the line.
-        const categoryName =
-          uncategorized && tx.splits.length < 2 ? t(NEEDS_CATEGORY) : categoryLabel(tx, lineName, noCategory(budgetAmount));
-        const flag = r.reverse ? source?.flag_color : tx.flag;
-        const payee = peer ? t("Transfer: {account}", { account: accountNames.get(peer) ?? "" }) : tx.payee || t("No payee");
-        const account = accountNames.get(r.reverse ? accountId : tx.accountId) ?? "";
-        // A transfer names the other account from this row's side ("To: Savings"); one between
-        // budget accounts needs no category and says so quietly.
-        const transfer = transferView(accountsById, self, peer, r.amount);
-        const isTransfer = !!part || categoryName === t("Transfer");
-        // Money that came back for it, or what it pays back (the engine's marks), on its own side only.
-        const reimbursed = r.reverse ? null : reimbursedOf(marks, tx);
-        const pays = r.reverse ? [] : paysBack(marks, tx);
-        return {
-          ...r,
-          memo,
-          reimbursed,
-          pays,
-          flag: typeof flag === "string" && flag ? flag : "",
-          category: isTransfer ? t(TRANSFER_CATEGORY) : categoryName,
-          noCategory: isTransfer,
-          uncategorized,
-          transfer,
-          payee,
-          account,
-          approved: tx.approved !== false,
-        };
-      }),
-    [entries, categoryNames, lineName, accountNames, accountsById, accountId, onBudget, needsCategory, language, marks],
+  // The list is virtual. Describe only rendered rows and rows needed for a text sort.
+  const describe = useCallback(
+    (r: Entry) => {
+      const tx = r.t;
+      const part = r.part === undefined ? undefined : tx.splits[r.part];
+      const source = r.reverse ? (part?.transferSource ?? tx.transferSource) : undefined;
+      const memo = String(source?.memo ?? tx.memo ?? "");
+      const peer = r.reverse ? tx.accountId : tx.transferAccountId;
+      const self = r.reverse ? (part?.transferAccountId ?? tx.transferAccountId) : tx.accountId;
+      const budgetAmount = onBudget(self) ? r.amount : onBudget(peer) ? -r.amount : null;
+      const uncategorized = needsCategory(tx);
+      // One line with no category that needs one says so; a split says so on the line.
+      const categoryName =
+        uncategorized && tx.splits.length < 2 ? t(NEEDS_CATEGORY) : categoryLabel(tx, lineName, noCategory(budgetAmount));
+      const flag = r.reverse ? source?.flag_color : tx.flag;
+      const payee = peer ? t("Transfer: {account}", { account: accountNames.get(peer) ?? "" }) : tx.payee || t("No payee");
+      const account = accountNames.get(r.reverse ? accountId : tx.accountId) ?? "";
+      // A transfer names the other account from this row's side ("To: Savings"); one between
+      // budget accounts needs no category and says so quietly.
+      const transfer = transferView(accountsById, self, peer, r.amount);
+      const isTransfer = !!part || categoryName === t("Transfer");
+      // Money that came back for it, or what it pays back (the engine's marks), on its own side only.
+      const reimbursed = r.reverse ? null : reimbursedOf(marks, tx);
+      const pays = r.reverse ? [] : paysBack(marks, tx);
+      return {
+        ...r,
+        memo,
+        reimbursed,
+        pays,
+        flag: typeof flag === "string" && flag ? flag : "",
+        category: isTransfer ? t(TRANSFER_CATEGORY) : categoryName,
+        noCategory: isTransfer,
+        uncategorized,
+        transfer,
+        payee,
+        account,
+        approved: tx.approved !== false,
+      };
+    },
+    [lineName, accountNames, accountsById, accountId, onBudget, needsCategory, language, marks],
   );
-  type Row = (typeof indexed)[number];
+  type Row = ReturnType<typeof describe>;
   // A report figure's transactions within the register's dates (the engine's reportDetails): none
   // until they're in.
   const reportScope = useReportTransactionIds(budget, filters.reportQuery, from, to);
   const reportIds = filters.reportQuery ? (reportScope ?? NO_REPORT_IDS) : null;
   // Each row's place in the matcher's answers, worked out once per prepare rather than looked up
   // by id on every keystroke (placesOf keeps them while the search is empty).
-  const places = useMemo(() => (match.places ? placesOf(indexed, match.places) : null), [indexed, match.places]);
+  const places = useMemo(() => (match.places ? placesOf(entries, match.places) : null), [entries, match.places]);
   // A receiving leg's row shows when its own line matched; other rows when their receipt did.
   const rows = useMemo(
-    () =>
-      indexed.filter((r, i) => {
+    () => {
+      if (!reportIds && !scope && !from && !to && match.state === "off") return entries;
+      return entries.filter((r, i) => {
         if (reportIds && !reportIds.has(r.t.id)) return false;
         if (scope && (!scope.ids.has(r.t.id) || (r.part !== undefined && scope.lines.has(r.t.id) && !scope.lines.get(r.t.id)!.includes(r.part))))
           return false;
@@ -825,26 +881,30 @@ export function Register({
         if (match.state === "off") return true;
         const lines = places ? match.receipts.at(places[i]) : undefined;
         return lines !== undefined && (r.part === undefined || lines === null || lines.includes(r.part));
-      }),
+      });
+    },
     // The matches' parts, not the object: it changes when they stop being current, and the rows don't.
-    [indexed, from, to, match.state, match.receipts, places, reportIds, scope],
+    [entries, from, to, match.state, match.receipts, places, reportIds, scope],
   );
   const sorted = useMemo(() => {
     if (sort.key === "date") return sort.desc ? rows : [...rows].reverse();
     const sign = sort.desc ? -1 : 1;
     if (sort.key === "outflow" || sort.key === "inflow") {
-      const value = (r: Row) => (sort.key === "outflow" ? Math.max(0, -r.amount) : Math.max(0, r.amount));
+      const value = (r: Entry) => (sort.key === "outflow" ? Math.max(0, -r.amount) : Math.max(0, r.amount));
       return [...rows].sort((a, b) => sign * (value(a) - value(b)));
     }
-    if (sort.key === "flag") {
-      const name = (r: Row) => (r.flag ? flagName(r.flag, budget) : "");
-      // Flagged rows come first either way round; the direction orders them by name.
-      return [...rows].sort((a, b) => (!a.flag !== !b.flag ? (a.flag ? -1 : 1) : sign * collator.compare(name(a), name(b))));
-    }
     const key = sort.key;
-    return [...rows].sort((a, b) => sign * collator.compare(a[key], b[key]));
-  }, [rows, sort, budget.flagNames]);
-  const position = useMemo(() => new Map(sorted.map((r, i) => [r.key, i])), [sorted]);
+    const keyed = rows.map((r) => {
+      const value = describe(r)[key];
+      return { r, name: key === "flag" && value ? flagName(value, budget) : value, flagged: !!value };
+    });
+    keyed.sort((a, b) => {
+      if (key === "flag" && a.flagged !== b.flagged) return a.flagged ? -1 : 1;
+      return sign * collator.compare(a.name, b.name);
+    });
+    return keyed.map(({ r }) => r);
+  }, [rows, sort, budget.flagNames, describe]);
+  const { position, ids, receivingRows, collapsed } = useMemo(() => indexFor(sorted), [sorted]);
 
   const upcoming = useMemo(() => {
     const list: Upcoming[] = [];
@@ -941,9 +1001,6 @@ export function Register({
       (u) => (!to || u.date <= to) && (!from || u.date >= from) && (match.state === "off" || match.schedules.has(u.s.id)),
     );
   }, [upcoming, sort, from, to, match.state, match.schedules, filters.reportQuery, filters.entered, scope]);
-  // They're listed under a heading that folds them away (Settings › Transactions sets whether they
-  // start open).
-  const visibleUpcoming = showUpcoming ? matchingUpcoming : [];
   // The heading's figures, the engine's: what's due in the next 30 days for this register's
   // account(s), every occurrence. Shown only while no search narrows the schedules listed.
   const scheduled = useScheduledFigures(budget, accountId);
@@ -955,32 +1012,28 @@ export function Register({
     [all, sort.key, filters, budget.accounts, accountId, scope],
   );
   const items = useMemo(() => {
-    const list: Item<Row>[] = [];
+    if (!matchingUpcoming.length && !expanded.size && !opening) return collapsed;
+    const list: Item<Entry>[] = [];
     if (matchingUpcoming.length) list.push({ kind: "schedules", key: "schedules" });
-    for (const u of visibleUpcoming) list.push({ kind: "upcoming", key: `upcoming:${u.s.id}`, u });
-    for (const r of sorted) {
-      list.push({ kind: "row", key: r.key, r });
-      if (expanded.has(r.key) && !r.reverse && r.t.splits.length > 1)
+    if (showUpcoming) for (const u of matchingUpcoming) list.push({ kind: "upcoming", key: `upcoming:${u.s.id}`, u });
+    // A header, starting balance or expanded split changes the layout, not the other receipts.
+    for (const item of collapsed) {
+      list.push(item);
+      const { r } = item;
+      if (expanded.size && expanded.has(r.key) && !r.reverse && r.t.splits.length > 1)
         r.t.splits.forEach((s, part) => list.push({ kind: "split", key: `${r.key}:line:${part}`, r, s, part }));
     }
     if (opening) {
-      const start: Item<Row> = { kind: "opening", key: "opening", amount: opening };
+      const start: Item<Entry> = { kind: "opening", key: "opening", amount: opening };
       if (sort.desc) list.push(start);
       else list.unshift(start);
     }
     return list;
-  }, [visibleUpcoming, matchingUpcoming, sorted, expanded, opening, sort.desc]);
+  }, [showUpcoming, matchingUpcoming, expanded, opening, sort.desc, collapsed]);
 
-  const ids = useMemo(() => [...new Set(sorted.map((r) => r.t.id))], [sorted]);
   // A split's line search matched on its own, or the one search's row pointed at.
   const litLine = (key: string, id: string, part: number) =>
     (inspected?.key === key && inspected.lines.has(part)) || !!match.receipts.get(id)?.includes(part);
-  // A transfer's legs into this account, listed as rows of their own (registerEntries).
-  const receivingRows = useMemo(() => sorted.filter((r) => r.part !== undefined).length, [sorted]);
-  const existing = useMemo(
-    () => new Map(budget.transactions.map((t) => [t.id, t])),
-    [budget.transactions],
-  );
   // Selection changes infrequently compared with scrolling the virtual list. Keep the
   // full-selection scans out of scroll renders, especially when all rows are selected.
   const chosen = useMemo(() => [...selected].filter((id) => existing.has(id)), [selected, existing]);
@@ -998,14 +1051,15 @@ export function Register({
   const chosenTotals = useMemo(() => {
     let outflow = 0;
     let inflow = 0;
-    for (const r of indexed)
+    if (!selected.size) return { outflow, inflow };
+    for (const r of entries)
       if (selected.has(r.t.id)) {
         if (r.amount < 0) outflow -= r.amount;
         else inflow += r.amount;
       }
     return { outflow, inflow };
-  }, [indexed, selected]);
-  const someChosen = useMemo(() => ids.some((id) => selected.has(id) && existing.has(id)), [ids, selected, existing]);
+  }, [entries, selected]);
+  const someChosen = useMemo(() => selected.size > 0 && ids.some((id) => selected.has(id) && existing.has(id)), [ids, selected, existing]);
   const allChosen = useMemo(
     () => ids.length > 0 && ids.every((id) => selected.has(id) && existing.has(id)),
     [ids, selected, existing],
@@ -1119,7 +1173,7 @@ export function Register({
   };
 
   const focusGrid = () => requestAnimationFrame(() => scroller.current?.focus({ preventScroll: true }));
-  const startEdit = (r: Row, focus?: EditorField) => {
+  const startEdit = (r: Entry, focus?: EditorField) => {
     if (!inlineEditable(r.t, r.reverse, r.part) || !r.t.id) return onEdit(r.t);
     setAdding(false);
     setEditLines(0);
@@ -1885,7 +1939,7 @@ export function Register({
                 </div>
               );
             }
-            const r = item.r;
+            const r = describe(item.r);
             const tx = r.t;
             if (editing?.key === r.key) return editor(tx, editing.focus, r.reverse);
             const picked = isChosen(tx.id);
@@ -2105,8 +2159,9 @@ export function Register({
         })()}
       {flagMenu &&
         (() => {
-          const r = indexed.find((x) => x.key === flagMenu.key);
-          if (!r) return null;
+          const entry = entries.find((x) => x.key === flagMenu.key);
+          if (!entry) return null;
+          const r = describe(entry);
           const set = (flag: string | null) =>
             edit((b) => {
               const row = b.transactions.find((x) => x.id === r.t.id);
@@ -2139,8 +2194,9 @@ export function Register({
         })()}
       {rowMenu &&
         (() => {
-          const r = indexed.find((x) => x.key === rowMenu.key);
-          if (!r) return null;
+          const entry = entries.find((x) => x.key === rowMenu.key);
+          if (!entry) return null;
+          const r = describe(entry);
           const tx = r.t;
           const items: MenuItem[] = [{ label: t("Edit"), icon: <Pencil size={14} />, hint: "Enter", onSelect: () => startEdit(r) }];
           if (!r.reverse && reimbursable(budget, tx))

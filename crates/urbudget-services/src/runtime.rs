@@ -31,6 +31,16 @@ mod tests {
     use crate::engine;
 
     #[test]
+    fn host_envelope_moves_the_register_without_rebuilding_it() {
+        let snapshot = json!({"budget":{"transactions":[{"id":"a"}]}});
+        let rows = snapshot["budget"]["transactions"].as_array().unwrap().as_ptr();
+        let result = envelope("load_budget", None, None, Ok(snapshot));
+        assert_eq!(result["ok"]["budget"]["transactions"].as_array().unwrap().as_ptr(), rows);
+        assert_eq!(result["ok"]["budget"]["transactions"][0]["id"], "a");
+        assert_eq!(result["budget"], Value::Null);
+    }
+
+    #[test]
     fn a_schedules_dates_need_no_budget() {
         let folder = tempfile::tempdir().unwrap();
         let runtime = Runtime::new(folder.path()).unwrap();
@@ -330,20 +340,20 @@ mod tests {
     }
 
     #[test]
-    fn a_later_edit_clears_redo_and_a_proposals_undo() {
+    fn a_later_edit_clears_redo_and_its_proposal() {
         let folder = tempfile::tempdir().unwrap();
         let (runtime, _, token) = imported_budget(folder.path());
         let first = runtime.call("edit_budget", rename_edit("First", &json!(token))).unwrap();
         let undone = history_step(&runtime, "undo_budget", &first["token"]);
         assert_eq!(undone["redoAvailable"], true);
-        runtime.history.lock().unwrap().values_mut().for_each(|h| h.proposal = Some(("thread".into(), "proposal".into())));
+        runtime.history.lock().unwrap().values_mut().for_each(|h| h.redo.last_mut().unwrap().proposal = Some(("thread".into(), "proposal".into())));
         // Nothing changes: redo and the proposal's undo both stay.
         let same = runtime.call("edit_budget", rename_edit(undone["budget"]["name"].as_str().unwrap(), &undone["token"])).unwrap();
         assert_eq!(same["redoAvailable"], true);
-        assert!(runtime.history.lock().unwrap().values().all(|h| h.proposal.is_some()));
+        assert!(runtime.history.lock().unwrap().values().all(|h| h.redo.last().unwrap().proposal.is_some()));
         let second = runtime.call("edit_budget", rename_edit("Second", &undone["token"])).unwrap();
         assert_eq!(second["redoAvailable"], false);
-        assert!(runtime.history.lock().unwrap().values().all(|h| h.proposal.is_none()));
+        assert!(runtime.history.lock().unwrap().values().all(|h| h.redo.is_empty() && h.latest_proposal().is_none()));
     }
 
     /// Request 35, the owner's decision of 19 December 2026: a budget the app makes from nothing is
@@ -437,7 +447,7 @@ mod tests {
         let refused = "The budget changed after this proposal. Use the budget's undo history to review later changes.";
         let undo = |token: &Value| runtime.call("assistant_undo_commit", json!({"threadId":"thread","proposalId":"proposal","expectedToken":token})).unwrap_err();
         let first = runtime.call("edit_budget", status_edit("tx", "uncleared", &token)).unwrap();
-        runtime.history.lock().unwrap().values_mut().for_each(|h| h.proposal = Some(("thread".into(), "proposal".into())));
+        runtime.history.lock().unwrap().values_mut().for_each(|h| h.undo.last_mut().unwrap().proposal = Some(("thread".into(), "proposal".into())));
         // The proposal's undo is allowed through to the assistant, which doesn't know this one.
         assert_ne!(undo(&first["token"]), refused);
         // Nothing changed, so its undo stays.
@@ -922,6 +932,23 @@ mod tests {
     }
 
     #[test]
+    fn shared_guests_can_read_but_cannot_create_backups_exports_or_connections() {
+        let folder = tempfile::tempdir().unwrap();
+        let (runtime, _, _) = imported_budget(folder.path());
+        // Signed in and unlocked.
+        urbudget_core::gate::install(folder.path(), std::sync::Arc::new(|_| urbudget_core::gate::Answer::Open));
+        for (i, role) in ["viewer", "editor"].into_iter().enumerate() {
+            runtime.db.store().unwrap().set_resource_access("me", "grant", i as u64 + 1, role).unwrap();
+            assert!(runtime.call("load_budget", json!({})).is_ok());
+            for method in ["backup_database", "export_budget", "list_backups", "fresh_start", "simplefin_connect", "restore_budget"] {
+                assert!(runtime.call(method, json!({})).unwrap_err().starts_with("OWNER_REQUIRED"), "{method}");
+            }
+        }
+        runtime.db.store().unwrap().set_resource_access("me", "grant", 3, "owner").unwrap();
+        assert!(runtime.call("export_budget", json!({})).is_ok());
+    }
+
+    #[test]
     fn compact_export_parses_equal_to_the_default() {
         let folder = tempfile::tempdir().unwrap();
         let (runtime, _, _) = imported_budget(folder.path());
@@ -1069,6 +1096,60 @@ mod tests {
         assert_eq!(runtime.call("search_registry", json!({"platform":"android"})).unwrap()["contract"], CONTRACT_VERSION);
     }
 
+    /// What search and the register keep of a budget is no more open than its file is: signing out,
+    /// or being put out of it, ends both without anyone telling them.
+    #[test]
+    fn what_was_prepared_from_a_shared_budget_closes_with_it() {
+        use urbudget_core::gate::Answer;
+        use urbudget_core::search::contract::{SourceState, CONTRACT_VERSION};
+        let folder = tempfile::tempdir().unwrap();
+        let (runtime, token) = budget_with_a_purchase(folder.path());
+        let answer = std::sync::Arc::new(std::sync::Mutex::new(Answer::Open));
+        let given = answer.clone();
+        urbudget_core::gate::install(folder.path(), std::sync::Arc::new(move |_| *given.lock().unwrap()));
+        let ctx = search_context(runtime.db.store().unwrap().id(), &token, "open");
+        let long = std::time::Duration::from_secs(5);
+        let prepare = || runtime.call("register_prepare", json!({})).map(|r| r["handle"].clone());
+        let rows = |handle: &Value| runtime.call("register_query", json!({"handle":handle,"query":{"text":""},"account":"","today":"2026-12-17"}));
+        let opened = runtime.call("search_open", json!({"contract":CONTRACT_VERSION,"context":ctx})).unwrap();
+        let session = opened["session"].as_str().unwrap().to_owned();
+        let asked = std::cell::Cell::new(0);
+        let finds = || {
+            asked.set(asked.get() + 1);
+            runtime.call("search_query", json!({"context":ctx,"request":{"session":session,"request":asked.get(),"text":"shop"}})).unwrap().to_string().contains("transaction:tx")
+        };
+        let refresh = || {
+            runtime.call("search_refresh", json!({"session":session,"context":ctx})).unwrap();
+            runtime.search.wait(&session, long).unwrap()
+        };
+        let shared = |role: &str, revision| runtime.db.store().unwrap().set_resource_access("me", "grant", revision, role).unwrap();
+
+        // A cached private register also changes scope when sharing begins.
+        let private = prepare().unwrap();
+        shared("owner", 1);
+        assert!(rows(&private).is_err());
+        assert_eq!(refresh(), SourceState::Complete);
+        let mine = prepare().unwrap();
+        *answer.lock().unwrap() = Answer::SignIn;
+        assert!(!finds() && rows(&mine).is_err());
+        *answer.lock().unwrap() = Answer::Open;
+
+        shared("editor", 2);
+        for shut in [Answer::SignIn, Answer::Unlock] {
+            assert_eq!(refresh(), SourceState::Complete);
+            let handle = prepare().unwrap();
+            assert!(finds() && rows(&handle).is_ok());
+            *answer.lock().unwrap() = shut;
+            assert!(!finds());
+            assert!(rows(&handle).unwrap_err().starts_with("REGISTER_NO_INDEX"));
+            assert!(prepare().unwrap_err().starts_with("ACCESS_CHANGED"));
+            assert_eq!(runtime.search.wait(&session, long).unwrap(), SourceState::Unavailable);
+            // Open again, what was let go of is read afresh, not found where it was left.
+            *answer.lock().unwrap() = Answer::Open;
+            assert!(!finds() && rows(&handle).is_err());
+        }
+    }
+
     #[test]
     fn register_reads_are_independent_of_the_commands_queue() {
         let folder = tempfile::tempdir().unwrap();
@@ -1176,6 +1257,24 @@ mod tests {
         assert_eq!(runtime.call("usage_report", report).unwrap(), Value::Null);
         assert_eq!(usage_file(folder.path())["first"], true);
         assert_eq!(usage_file(folder.path())["day"], "");
+    }
+
+    #[test]
+    fn a_delayed_close_cannot_displace_a_new_selection() {
+        let folder = tempfile::tempdir().unwrap();
+        let runtime = Runtime::new(folder.path()).unwrap();
+        let create = || runtime.call("create_budget", json!({"budget": urbudget_core::test_support::sample()})).unwrap();
+        let (first, second) = (create(), create());
+        runtime.call("library_open", json!({"id": first})).unwrap();
+        runtime.call("library_open", json!({"id": second})).unwrap();
+        let mut catalog = runtime.library.lock();
+        assert!(!runtime.db.close_if_open(&mut catalog, first.as_str().unwrap()).unwrap());
+        assert!(runtime.db.close_matching(&mut catalog, |_| Err("write failed".into())).is_err());
+        assert_eq!(runtime.db.store().unwrap().id(), second.as_str().unwrap());
+        assert_eq!(catalog.current(), second.as_str().unwrap());
+        assert!(runtime.db.close_if_open(&mut catalog, second.as_str().unwrap()).unwrap());
+        assert!(!runtime.db.is_open());
+        assert_eq!(catalog.current(), "");
     }
 
     /// A budget opened again (A, then B, then A) still has its Undo, as every host reports it
@@ -1739,7 +1838,14 @@ pub fn envelope(method: &str, before: Option<&Open>, after: Option<&Open>, resul
         _ => Value::Null,
     };
     match result {
-        Ok(reply) => json!({"ok": reply, "budget": budget}),
+        Ok(reply) => {
+            // Moving a decoded snapshot into the envelope avoids serializing
+            // every transaction to a second JSON tree at the host boundary.
+            let mut result = json!({});
+            result["ok"] = reply;
+            result["budget"] = budget;
+            result
+        }
         Err(error) => {
             let mut reply = failure(&error);
             reply["budget"] = budget;
@@ -1765,12 +1871,14 @@ impl Runtime {
         // Before the library is loaded, which makes one: a folder with none is a new copy.
         let usage = crate::usage::Usage::open(data_dir);
         vault::init(data_dir);
+        // Before any budget is opened: it says who may read one that someone shared.
+        let cloud = cloud::Cloud::new(data_dir);
         let mut library = budgets::Budgets::load(data_dir)?;
         crate::library_api::repair_local_catalog(&mut library)?;
         let store = crate::library_api::open_current(&mut library)?;
         Ok(Self {
             db: Database::new(store), library: Library(Mutex::new(library)),
-            cloud: cloud::Cloud::new(data_dir), assistant: assistant::Assistant::new(data_dir.to_path_buf()),
+            cloud, assistant: assistant::Assistant::new(data_dir.to_path_buf()),
             simplefin: simplefin::SimpleFin::new(data_dir), ibkr: ibkr::Ibkr::new(), pending_import: ynab_capture::PendingImport::default(),
             data_dir: data_dir.to_path_buf(),
             usage,
@@ -1845,11 +1953,15 @@ impl Runtime {
     /// with one Undo and an edit's reply, or `{review}` when it needs the person's approval. A
     /// change with nothing in it commits nothing (`Histories::unchanged`).
     fn save_change(&self, p: &Value, token: &str, steps: Value) -> Result<Value, String> {
+        self.save_change_with_card(p, token, steps, None)
+    }
+
+    fn save_change_with_card(&self, p: &Value, token: &str, steps: Value, card: Option<(String, String)>) -> Result<Value, String> {
         let request = crate::edit_history::request(p, token, steps);
         if request["steps"].as_array().is_some_and(|steps| steps.iter().all(|s| s.get("patch").is_some_and(|patch| patch == &json!({})))) {
             return self.history.unchanged(&self.db, &request);
         }
-        self.history.edit(&self.db, &request)
+        self.history.commit_edit(&self.db, &request, false, card)
     }
 
     /// A service's change as a patch step: nothing when the patch is empty.
@@ -1960,6 +2072,15 @@ impl Runtime {
 
     async fn route(&self, method: &str, p: Value) -> Result<Value, String> {
         let text = |key: &str| field::<String>(&p, key);
+        // Authoring and reading use the store's normal gates. These commands
+        // cross the resource boundary or replace the complete shared ledger.
+        if matches!(method, "backup_database" | "list_backups" | "restore_backup_file"
+            | "restore_budget" | "prune_backups" | "fresh_start"
+            | "simplefin_connect" | "simplefin_disconnect" | "ibkr_connect" | "ibkr_disconnect") {
+            if let Ok(store) = self.db.store() {
+                store.require_resource_owner()?;
+            }
+        }
         match method {
             // The language of the messages the services return from now on ("ar" or "en").
             "set_language" => { crate::i18n::set_language(&text("language")?); Ok(Value::Null) }
@@ -1973,11 +2094,18 @@ impl Runtime {
             }
             "host_events" => value(host::drain()),
             "load_budget" => {
+                crate::cloud::v2::close_unreadable(&self.db, &self.library)?;
                 // The desktop's backup setting from before the store kept one, moved there once.
                 if let (Some(keep), true) = (optional::<usize>(&p, "legacyBackupKeep")?, self.db.is_open()) {
                     self.db.store()?.initialize_backup_retention(keep)?;
                 }
-                if p["light"].as_bool().unwrap_or(false) { self.load_light() } else { self.load() }
+                if !p["light"].as_bool().unwrap_or(false) {
+                    self.load()
+                } else if let Some(from) = p["sinceToken"].as_str().filter(|s| !s.is_empty()) {
+                    self.history.refresh(&self.db, from)
+                } else {
+                    self.load_light()
+                }
             }
             "native_budget_status" => self.native_status(),
             "snapshot_budget" => value(self.db.store()?.full_draft(None)?),
@@ -1990,12 +2118,12 @@ impl Runtime {
             // an index per revision, read outside the store's lock and the command queue.
             "register_prepare" => {
                 // The guard ends with this statement: indexing never holds up an edit.
-                let (budget, token) = {
+                let (budget, token, permit) = {
                     let mut store = self.db.store()?;
                     let budget = read_copy(&mut store, &p, "patch")?;
-                    (budget, store.status()?.token)
+                    (budget, store.status()?.token, store.permit()?)
                 };
-                Ok(self.search.register.prepare(&budget, &token))
+                Ok(self.search.register.prepare(&budget, &token, permit))
             }
             "register_query" => self.search.register.query(&p),
             "register_release" => { self.search.register.release(&p); Ok(Value::Null) }
@@ -2036,7 +2164,7 @@ impl Runtime {
                 drop(store);
                 let thread = text("id")?;
                 let histories = self.history.lock().unwrap_or_else(|e| e.into_inner());
-                if let Some((_, proposal)) = histories.get(&id).filter(|h| h.token == token && !h.undo.is_empty()).and_then(|h| h.proposal.as_ref()).filter(|(of, _)| of == &thread) {
+                if let Some((_, proposal)) = histories.get(&id).filter(|h| h.token == token).and_then(|h| h.latest_proposal()).filter(|(of, _)| of == &thread) {
                     view["undoable"] = json!(proposal);
                 }
                 Ok(view)
@@ -2064,20 +2192,13 @@ impl Runtime {
                     Some(funding) => funding["steps"].clone(),
                     None => json!([{"patch": result["patch"]}]),
                 };
-                let mut reply = self.save_change(&p, &token, steps)?;
+                let card = (text("threadId")?, text("proposalId")?);
+                let mut reply = self.save_change_with_card(&p, &token, steps, Some(card.clone()))?;
                 if reply.get("review").is_some() {
                     reply["proposal"] = result["proposal"].clone();
                     return Ok(reply);
                 }
-                let card = (text("threadId")?, text("proposalId")?);
-                reply["proposal"] = assistant::assistant_mark(&self.db, &self.assistant, card.0.clone(), card.1.clone(), assistant::proposals::Status::Applied, None)?;
-                if reply["token"].as_str() != Some(&token) {
-                    let id = self.db.store()?.id().to_owned();
-                    let saved = reply["token"].as_str().unwrap_or_default();
-                    if let Some(history) = self.history.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&id).filter(|h| h.token == saved) {
-                        history.proposal = Some(card);
-                    }
-                }
+                reply["proposal"] = assistant::assistant_mark(&self.db, &self.assistant, card.0, card.1, assistant::proposals::Status::Applied, None)?;
                 Ok(reply)
             }
             // The budget's Undo of a card's change, while it's still the latest: the Undo's reply,
@@ -2088,7 +2209,7 @@ impl Runtime {
                 let expected = text("expectedToken")?;
                 let id = self.db.store()?.id().to_owned();
                 let permitted = self.history.lock().unwrap_or_else(|e| e.into_inner()).get(&id).is_some_and(|history| {
-                    history.token == expected && !history.undo.is_empty() && history.proposal.as_ref() == Some(&(thread.clone(), proposal.clone()))
+                    history.token == expected && history.latest_proposal() == Some(&(thread.clone(), proposal.clone()))
                 });
                 if !permitted { return Err(t!("The budget changed after this proposal. Use the budget's undo history to review later changes.")); }
                 assistant::verify_undo_proposal(&self.db, &self.assistant, &thread, &proposal)?;
@@ -2140,8 +2261,17 @@ impl Runtime {
             // the open budget as one edit Undo takes back (`Histories::restore`).
             "restore_budget" => self.history.restore(&self.db, &field(&p, "budget")?, &text("expectedToken")?, p["light"] == true),
             "restore_recovery" => self.history.restore_recovery(&self.db, &p),
-            "read_recovery" => value(self.db.store()?.read_recovery()?),
-            "discard_recovery" => { self.db.store()?.discard_recovery()?; Ok(Value::Null) }
+            "read_recovery" => {
+                let mut store = self.db.store()?;
+                store.require_resource_reader()?;
+                value(store.read_recovery()?)
+            }
+            "discard_recovery" => {
+                let store = self.db.store()?;
+                store.require_resource_reader()?;
+                store.discard_recovery()?;
+                Ok(Value::Null)
+            }
             "export_budget" => {
                 // The phones' exports and recovery copies. Compact, or a backup can pass the import
                 // limit in indentation alone, and null once sync has closed the budget.
@@ -2151,6 +2281,7 @@ impl Runtime {
                     Err(_) if compact => return Ok(Value::Null),
                     Err(error) => return Err(error),
                 };
+                store.require_resource_owner()?;
                 let budget = store.full_draft(optional(&p, "patch")?)?;
                 value(if compact { serde_json::to_string(&budget) } else { serde_json::to_string_pretty(&budget) }.map_err(|e| e.to_string())?)
             }

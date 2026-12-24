@@ -15,6 +15,8 @@ use tokio_tungstenite::{
 
 const WAIT: Duration = Duration::from_secs(8);
 const LEASE: Duration = Duration::from_secs(25);
+// Give concurrent publishers one short, fixed window to share a feed read.
+const INCOMING: Duration = Duration::from_millis(35);
 const SECOND: Duration = Duration::from_secs(1);
 
 #[derive(Clone, PartialEq, Eq)]
@@ -50,11 +52,13 @@ impl Batch {
         }
         self.last_save = Some(now);
         let first = self.saved.map_or(now, |s| s.0);
-        let (quiet, cap) = if fast { (450, 4000) } else { (2000, 15000) };
+        let (quiet, cap) = if fast { (450, 1200) } else { (2000, 15000) };
         let mut due = (now + Duration::from_millis(quiet)).min(first + Duration::from_millis(cap));
         if let Some(last) = self.last_publish {
             if self.burst >= 5 {
-                due = due.max(last + SECOND * 4);
+                // Count sustained batches, not total lifetime edits. Independent
+                // human saves stay responsive. Rate-limit holds still win in v2.
+                due = due.max(last + if fast { SECOND } else { SECOND * 4 });
             }
         }
         self.saved = Some((first, due));
@@ -67,7 +71,8 @@ struct Schedule {
     // catalog-only changes from the host and has no power to flush a file.
     batches: std::collections::HashMap<PathBuf, Batch>,
     immediate: bool,
-    hint: bool,
+    hint: Option<Instant>,
+    retry: Option<Instant>,
     offered: Option<Instant>,
     running: usize,
     fast: bool,
@@ -87,16 +92,26 @@ impl Schedule {
             self.immediate = true;
         }
     }
+    fn incoming(&mut self, now: Instant) {
+        self.hint.get_or_insert(now + INCOMING);
+    }
+    fn contested(&mut self, now: Instant) {
+        // The next writer may be asleep. Pace the fallback read without
+        // postponing a live head notification or claiming other files.
+        self.retry.get_or_insert(now + SECOND / 2);
+    }
     fn due(&self, now: Instant) -> Option<Instant> {
         if self.running != 0 {
             return None;
         }
-        let at = if self.immediate || self.hint {
+        let at = if self.immediate {
             now
         } else {
             self.batches
                 .values()
                 .filter_map(|batch| batch.saved.map(|s| s.1))
+                .chain(self.hint)
+                .chain(self.retry)
                 .min()?
         };
         Some(self.offered.map_or(at, |offer| at.max(offer + SECOND)))
@@ -120,9 +135,19 @@ impl Schedule {
             batch.saved.is_some() || !batch.idle(now)
         });
         self.immediate = false;
-        self.hint = false;
+        self.hint = None;
+        self.retry = None;
         self.offered = None;
     }
+}
+
+// A socket is a hint channel. Only a later authenticated HTTP pass can
+// retire an authorization failure. Keep no bearer token in this gate.
+struct Refusal {
+    scope: Scope,
+    until: Instant,
+    needs_refresh: bool,
+    attempts: u32,
 }
 
 #[derive(Default)]
@@ -131,12 +156,57 @@ struct State {
     scope: Option<Scope>,
     socket: Option<JoinHandle<()>>,
     serial: u64,
+    stopped: u64,
+    challenge: u64,
+    refusal: Option<Refusal>,
     until: Option<Instant>,
     observed: u64,
     hinted: u64,
     deferred: std::collections::HashSet<PathBuf>,
 }
 impl State {
+    fn can_connect(&self, scope: &Scope, now: Instant) -> bool {
+        self.refusal.as_ref().is_none_or(|gate|
+            gate.scope != *scope || (!gate.needs_refresh && now >= gate.until))
+    }
+
+    fn reject(&mut self, serial: u64, status: u16, retry_after: Option<u64>, now: Instant) -> bool {
+        if self.serial != serial { return false; }
+        let Some(scope) = self.scope.clone() else { return false };
+        // A successful upgrade may be followed immediately by a 4001
+        // close. Only a stable interval resets the backoff for this scope.
+        let attempts = self.refusal.as_ref()
+            .filter(|g| g.scope == scope && now.saturating_duration_since(g.until) < 60 * SECOND)
+            .map_or(0, |g| (g.attempts + 1).min(6));
+        let needs_refresh = status != 429;
+        let seconds = if status == 429 {
+            retry_after.unwrap_or(60).clamp(1, 86_400)
+        } else if status == 4001 && attempts == 0 {
+            0 // normal lease expiry
+        } else {
+            (1u64 << attempts).min(60)
+        };
+        self.challenge = self.challenge.wrapping_add(1);
+        self.refusal = Some(Refusal {
+            scope, until: now + Duration::from_secs(seconds), needs_refresh, attempts,
+        });
+        // Invalidate frames from this task before waking a waiter. Do not
+        // abort the task from inside itself or clear a pending file batch.
+        self.socket.take();
+        self.serial = self.serial.wrapping_add(1);
+        if needs_refresh { self.schedule.wake(now, false); }
+        needs_refresh
+    }
+
+    fn refreshed(&mut self, ticket: u64, recipient: &str, session_epoch: u64) {
+        if let Some(gate) = &mut self.refusal {
+            if ticket == self.challenge && gate.scope.recipient == recipient
+                && gate.scope.session_epoch == session_epoch {
+                gate.needs_refresh = false;
+            }
+        }
+    }
+
     fn disconnect(&mut self) {
         if let Some(task) = self.socket.take() {
             task.abort();
@@ -145,6 +215,7 @@ impl State {
         self.serial = self.serial.wrapping_add(1);
         self.observed = 0;
         self.hinted = 0;
+        self.schedule.hint = None;
     }
     fn frame(&mut self, serial: u64, msg: &Value) -> bool {
         if serial != self.serial || msg["v"] != 1 {
@@ -165,7 +236,7 @@ impl State {
                         return false;
                     }
                     self.hinted = seq;
-                    self.schedule.hint = true;
+                    self.schedule.incoming(Instant::now());
                     return true;
                 }
             }
@@ -250,9 +321,17 @@ impl Coordinator {
         self.0.lock().schedule.start(Instant::now(), flush);
         Pass(self.0.clone())
     }
+    pub(super) fn refresh_ticket(&self) -> u64 {
+        self.0.lock().challenge
+    }
+    pub(super) fn refreshed(&self, ticket: u64, recipient: &str, session_epoch: u64) {
+        self.0.lock().refreshed(ticket, recipient, session_epoch);
+        self.0.signal.notify_one();
+    }
     pub(super) fn stop(&self) {
         let mut s = self.0.lock();
         s.disconnect();
+        s.stopped = s.stopped.wrapping_add(1);
         s.until = None;
         s.deferred.clear();
         s.schedule = Schedule {
@@ -285,13 +364,13 @@ impl Coordinator {
         {
             if single && cursor > s.observed.saturating_add(1) {
                 s.hinted = s.hinted.max(cursor);
-                s.schedule.hint = true;
+                s.schedule.hint = Some(Instant::now());
                 self.0.signal.notify_one();
                 return;
             }
             s.observed = s.observed.max(cursor);
             if s.hinted <= s.observed {
-                s.schedule.hint = false;
+                s.schedule.hint = None;
             }
         }
     }
@@ -301,6 +380,7 @@ impl Coordinator {
 /// actually starts. All windows share a socket and the existing installation operation lock.
 pub async fn wait(cloud: &Cloud, library: &crate::Library) -> Result<bool, String> {
     let inner = &cloud.live.0;
+    let stopped = inner.lock().stopped;
     let Some(recipient) = cloud.selected_account() else {
         return Err("Signed out".into());
     };
@@ -336,6 +416,10 @@ pub async fn wait(cloud: &Cloud, library: &crate::Library) -> Result<bool, Strin
     };
     let connect = {
         let mut s = inner.lock();
+        if s.stopped != stopped { return Ok(false); }
+        if s.until.is_none() && s.refusal.as_ref().is_some_and(|g| g.needs_refresh && g.scope == scope) {
+            s.schedule.wake(Instant::now(), false);
+        }
         if s.schedule.running == 0 && s.until.is_some_and(|t| t <= Instant::now()) {
             s.disconnect();
         }
@@ -347,16 +431,17 @@ pub async fn wait(cloud: &Cloud, library: &crate::Library) -> Result<bool, Strin
         {
             s.disconnect();
         }
-        eligible && s.socket.is_none()
+        (eligible && s.socket.is_none() && s.can_connect(&scope, Instant::now())).then_some(s.serial)
     };
     // No coordinator mutex during credential reads or network I/O.
-    if connect && super::v2::read_key(cloud, &scope.recipient, &scope.generation).is_some() {
+    if let Some(serial) = connect.filter(|_| super::v2::read_key(cloud, &scope.recipient, &scope.generation).is_some()) {
         let session = cloud.session().map_err(String::from)?;
         if cloud.selected_account().as_ref() != Some(&scope.recipient) {
             return Ok(false);
         }
         let mut s = inner.lock();
-        if s.socket.is_none()
+        if s.socket.is_none() && s.serial == serial && s.stopped == stopped
+            && s.can_connect(&scope, Instant::now())
             && session.epoch == scope.session_epoch
             && s.until.is_some()
             && session.epoch
@@ -365,7 +450,6 @@ pub async fn wait(cloud: &Cloud, library: &crate::Library) -> Result<bool, Strin
                     .load(std::sync::atomic::Ordering::SeqCst)
         {
             s.scope = Some(scope.clone());
-            let serial = s.serial;
             s.socket = Some(crate::executor().spawn(listen(inner.clone(), scope, session, serial)));
         }
     }
@@ -375,7 +459,7 @@ pub async fn wait(cloud: &Cloud, library: &crate::Library) -> Result<bool, Strin
         let now = Instant::now();
         let next = {
             let mut s = inner.lock();
-            if s.until.is_none() || now >= end {
+            if s.stopped != stopped || s.until.is_none() || now >= end {
                 return Ok(false);
             }
             let due = s.schedule.due(now).unwrap_or(end);
@@ -389,8 +473,18 @@ pub async fn wait(cloud: &Cloud, library: &crate::Library) -> Result<bool, Strin
     }
 }
 
-pub fn signal(cloud: &Cloud) {
+/// UI metadata changes coalesce like saves. Protocol continuations must
+/// reconcile promptly without claiming any other file's pending edits.
+pub fn saved(cloud: &Cloud) {
     cloud.live.0.wake(true);
+}
+pub fn signal(cloud: &Cloud) {
+    cloud.live.0.wake(false);
+}
+
+pub(super) fn contested(cloud: &Cloud) {
+    cloud.live.0.lock().schedule.contested(Instant::now());
+    cloud.live.0.signal.notify_one();
 }
 
 pub fn stop(cloud: &Cloud) {
@@ -457,14 +551,10 @@ async fn listen(inner: Arc<Inner>, scope: Scope, session: Session, serial: u64) 
                     Ok(Some(Ok(Message::Close(Some(reason)))))
                         if u16::from(reason.code) == 4001 =>
                     {
-                        // Expiry, reset or retirement. Refresh authoritative scope before
-                        // reconnecting, even if the old connection saw no catalog event.
-                        let mut s = inner.lock();
-                        if s.serial == serial {
-                            s.schedule.wake(Instant::now(), false);
+                        if inner.lock().reject(serial, 4001, None, Instant::now()) {
                             inner.signal.notify_one();
                         }
-                        break;
+                        return;
                     }
                     Ok(Some(Ok(Message::Ping(_) | Message::Pong(_)))) => {}
                     Err(_) if !ping => {
@@ -482,8 +572,14 @@ async fn listen(inner: Arc<Inner>, scope: Scope, session: Session, serial: u64) 
                 }
             }
         } else if let Ok(Err(tokio_tungstenite::tungstenite::Error::Http(ref res))) = connection {
-            if matches!(res.status().as_u16(), 401 | 403 | 404 | 409 | 429) {
-                delay = 60;
+            let status = res.status().as_u16();
+            if matches!(status, 401 | 403 | 404 | 409 | 429) {
+                let retry = res.headers().get("retry-after")
+                    .and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok());
+                if inner.lock().reject(serial, status, retry, Instant::now()) {
+                    inner.signal.notify_one();
+                }
+                return;
             }
         }
         if !active() {
@@ -532,19 +628,19 @@ mod tests {
         for n in 0..40 {
             s.wake(t + Duration::from_millis(n * 100), true)
         }
-        assert_eq!(s.due(t), Some(t + SECOND * 4));
+        assert_eq!(s.due(t), Some(t + Duration::from_millis(1200)));
         for n in 4..9 {
             let now = t + SECOND * n;
             s.start(now, false);
             s.running -= 1;
             s.wake(now, true);
         }
-        assert_eq!(s.due(t + SECOND * 8), Some(t + SECOND * 12));
+        assert_eq!(s.due(t + SECOND * 8), Some(t + SECOND * 9));
         s.wake(t + SECOND * 11, true);
         s.start(t + SECOND * 12, false);
         s.running -= 1;
         s.wake(t + SECOND * 12, true);
-        assert_eq!(s.due(t + SECOND * 12), Some(t + SECOND * 16));
+        assert_eq!(s.due(t + SECOND * 12), Some(t + SECOND * 13));
         s.start(t + SECOND * 16, false);
         s.running -= 1;
         let later = t + SECOND * 21;
@@ -571,6 +667,48 @@ mod tests {
     }
 
     #[test]
+    fn a_contested_update_waits_for_a_hint_without_postponing_other_work() {
+        let t = Instant::now();
+        let mut s = Schedule::default();
+        s.start(t, false);
+        s.contested(t);
+        s.contested(t + SECOND / 4);
+        assert_eq!(s.due(t), None);
+        s.running -= 1;
+        assert_eq!(s.due(t), Some(t + SECOND / 2));
+        s.incoming(t + SECOND / 4);
+        s.contested(t + SECOND / 4);
+        assert_eq!(s.due(t), Some(t + SECOND / 4 + INCOMING));
+        s.wake(t, false);
+        assert_eq!(s.due(t), Some(t));
+        s.start(t, true);
+        s.running -= 1;
+        assert_eq!(s.due(t), None);
+    }
+
+    #[test]
+    fn incoming_bursts_share_a_read_without_starving_saves_or_immediate_work() {
+        let t = Instant::now();
+        let mut s = Schedule::default();
+        s.save(t, Path::new("a"));
+        for i in 0..100 {
+            s.incoming(t + Duration::from_millis(i));
+            assert_eq!(s.due(t), Some(t + INCOMING));
+        }
+        s.start(t + INCOMING, false);
+        s.incoming(t + SECOND);
+        assert_eq!(s.due(t), None);
+        s.running -= 1;
+        assert_eq!(s.due(t), Some(t + SECOND + INCOMING));
+        s.start(t + SECOND + INCOMING, false);
+        s.running -= 1;
+        s.incoming(t + 2 * SECOND);
+        assert_eq!(s.due(t), Some(t + 2 * SECOND));
+        s.wake(t, false);
+        assert_eq!(s.due(t), Some(t));
+    }
+
+    #[test]
     fn early_reads_never_claim_a_later_file_or_reset_sustained_throttling() {
         for fast in [false, true] {
             let mut s = Schedule {
@@ -582,7 +720,7 @@ mod tests {
             let quiet = Duration::from_millis(if fast { 450 } else { 2000 });
             s.save(start, a);
             s.save(start + SECOND / 4, b);
-            s.hint = true;
+            s.incoming(start);
             s.start(start + SECOND / 3, false);
             assert!(s.pending(a) && s.pending(b));
             s.running -= 1;
@@ -600,7 +738,7 @@ mod tests {
                 s.running -= 1;
                 assert!(s.pending(a));
                 now = if n >= 5 {
-                    now + SECOND * 4
+                    now + if fast { SECOND } else { SECOND * 4 }
                 } else {
                     edit + quiet
                 };
@@ -628,6 +766,58 @@ mod tests {
     }
 
     #[test]
+    fn a_rejected_socket_waits_for_a_new_matching_http_pass() {
+        for status in [401, 403, 404, 409, 4001] {
+            let c = connected();
+            let mut s = c.0.lock();
+            let scope = s.scope.clone().unwrap();
+            let old = s.challenge;
+            let now = Instant::now();
+            s.schedule.save(now, Path::new("pending"));
+            assert!(s.reject(0, status, None, now));
+            let later = now + 90 * SECOND;
+            assert_eq!(s.schedule.due(now), Some(now));
+            s.schedule.start(now, false);
+            assert!(s.schedule.pending(Path::new("pending")));
+            let ticket = s.challenge;
+            assert!(!s.reject(0, status, None, now));
+            s.refreshed(old, "account", 1);
+            s.refreshed(ticket, "someone else", 1);
+            s.refreshed(ticket, "account", 2);
+            assert!(!s.can_connect(&scope, later));
+            let mut other = scope.clone();
+            other.session_epoch += 1;
+            assert!(s.can_connect(&other, now));
+            s.refreshed(ticket, "account", 1);
+            assert!(s.can_connect(&scope, later));
+            let serial = s.serial;
+            assert!(s.reject(serial, status, None, now));
+            let ticket = s.challenge;
+            s.refreshed(ticket, "account", 1);
+            assert!(!s.can_connect(&scope, now));
+            // After sustained service a normal lease expiry is immediate.
+            let serial = s.serial;
+            assert!(s.reject(serial, 4001, None, later));
+            let ticket = s.challenge;
+            s.refreshed(ticket, "account", 1);
+            assert!(s.can_connect(&scope, later));
+        }
+    }
+
+    #[test]
+    fn socket_rate_limits_survive_disconnect_without_triggering_http() {
+        let c = connected();
+        let mut s = c.0.lock();
+        let scope = s.scope.clone().unwrap();
+        let now = Instant::now();
+        assert!(!s.reject(0, 429, Some(120), now));
+        s.disconnect();
+        assert_eq!(s.schedule.due(now), None);
+        assert!(!s.can_connect(&scope, now + 119 * SECOND));
+        assert!(s.can_connect(&scope, now + 120 * SECOND));
+    }
+
+    #[test]
     fn receipt_suppresses_only_its_own_echo_and_never_a_gap_or_other_wake() {
         let hint = |n: u64| json!({"type":"changed","v":1,"epoch":"one","through":n.to_string()});
         let c = connected();
@@ -635,18 +825,19 @@ mod tests {
         assert!(c.0.lock().frame(0, &hint(6)));
         c.published("other", "one", 6);
         c.published("account", "other", 6);
-        assert!(c.0.lock().schedule.hint);
+        assert!(c.0.lock().schedule.hint.is_some());
         c.0.lock().schedule.wake(now, true);
         c.published("account", "one", 6);
         assert_eq!(c.0.lock().schedule.due(now), Some(now + 2 * SECOND));
         assert!(!c.0.lock().frame(0, &hint(6)));
         c.published("account", "one", 8);
         assert_eq!(c.0.lock().observed, 6);
-        assert_eq!(c.0.lock().schedule.due(now), Some(now));
+        let at = Instant::now();
+        assert!(c.0.lock().schedule.due(at).unwrap() <= at);
         c.observed("account", "one", 8);
         assert!(c.0.lock().frame(0, &hint(10)));
         c.published("account", "one", 9);
-        assert!(c.0.lock().schedule.hint);
+        assert!(c.0.lock().schedule.hint.is_some());
         c.0.lock().schedule.wake(now, false);
         c.observed("account", "one", 10);
         assert_eq!(c.0.lock().schedule.due(now), Some(now));

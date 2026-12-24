@@ -260,8 +260,9 @@ internal fun Field(value: String, onChange: (String) -> Unit, label: String, num
 @Composable
 internal fun FilledField(value: String, onValueChange: (String) -> Unit, modifier: Modifier = Modifier, label: (@Composable () -> Unit)? = null,
                          visualTransformation: androidx.compose.ui.text.input.VisualTransformation = androidx.compose.ui.text.input.VisualTransformation.None,
-                         singleLine: Boolean = false, maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE, placeholder: (@Composable () -> Unit)? = null) {
-    TextField(value, onValueChange, modifier, label = label, placeholder = placeholder, visualTransformation = visualTransformation, singleLine = singleLine, maxLines = maxLines,
+                         singleLine: Boolean = false, maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE, placeholder: (@Composable () -> Unit)? = null,
+                         keyboardOptions: KeyboardOptions = KeyboardOptions.Default) {
+    TextField(value, onValueChange, modifier, label = label, placeholder = placeholder, keyboardOptions = keyboardOptions, visualTransformation = visualTransformation, singleLine = singleLine, maxLines = maxLines,
         shape = RoundedCornerShape(12.dp), colors = fieldColors())
 }
 

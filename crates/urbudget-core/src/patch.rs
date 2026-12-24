@@ -119,17 +119,25 @@ fn apply_collection<T: Keyed>(items: &mut Vec<T>, change: Collection<T>) {
         let gone: HashSet<&str> = change.delete.iter().map(String::as_str).collect();
         items.retain(|x| !gone.contains(x.key()));
     }
-    let mut index: HashMap<String, usize> = items
-        .iter()
-        .enumerate()
-        .map(|(i, x)| (x.key().to_owned(), i))
-        .collect();
-    for item in change.upsert {
-        match index.get(item.key()) {
-            Some(&i) => items[i] = item,
-            None => {
-                index.insert(item.key().to_owned(), items.len());
-                items.push(item);
+    // Index the write set. Replaying one journal row should never allocate
+    // one key per untouched transaction. Later upserts of a new ID replace
+    // the first addition in place, preserving insertion order.
+    if !change.upsert.is_empty() {
+        let mut positions: HashMap<String, Option<usize>> = change.upsert.iter()
+            .map(|x| (x.key().to_owned(), None)).collect();
+        for (i, item) in items.iter().enumerate() {
+            if let Some(position) = positions.get_mut(item.key()) {
+                *position = Some(i);
+            }
+        }
+        for item in change.upsert {
+            let position = positions.get_mut(item.key()).expect("indexed upsert");
+            match *position {
+                Some(i) => items[i] = item,
+                None => {
+                    *position = Some(items.len());
+                    items.push(item);
+                }
             }
         }
     }
@@ -214,7 +222,7 @@ impl Patch {
     /// membership or order, so only allocate before-images for changed keys.
     pub(crate) fn capture(before: &Budget, after: &Budget, targets: Option<&[String]>) -> Self {
         fn rows<T: Keyed + PartialEq + Clone>(prior: &[T], next: &[T]) -> Option<Collection<T>> {
-            if prior.len() != next.len() {
+            if prior.len() > next.len() {
                 return diff_collection(prior, next);
             }
             let mut upsert = vec![];
@@ -226,12 +234,16 @@ impl Patch {
                     upsert.push(new.clone());
                 }
             }
+            // Matching prefix keys imply the remaining rows are appends.
+            upsert.extend_from_slice(&next[prior.len()..]);
             (!upsert.is_empty()).then_some(Collection {
                 upsert,
                 delete: vec![],
                 order: None,
             })
         }
+        #[cfg(feature = "test-support")]
+        crate::test_support::sync_metrics::count("patch_input_rows", before.transactions.len());
         let transactions = match targets {
             Some(ids)
                 if before.transactions.len() == after.transactions.len()
@@ -411,6 +423,22 @@ mod tests {
         assert_eq!(t.delete, ["t20"]);
         assert!(t.order.is_none());
         assert!(patch.accounts.is_none() && patch.categories.is_none());
+    }
+
+    #[test]
+    fn append_with_an_update_and_insert_in_the_middle_roundtrip() {
+        let mut before = sample();
+        before.transactions.push(purchase());
+        let mut after = before.clone();
+        after.transactions[0].memo = "Revised".into();
+        let mut added = purchase();
+        added.id = "new".into();
+        after.transactions.push(added);
+        let rows = roundtrip(&before, &after).transactions.unwrap();
+        assert_eq!(rows.upsert, after.transactions);
+        assert!(rows.order.is_none());
+        after.transactions.reverse();
+        assert!(roundtrip(&before, &after).transactions.unwrap().order.is_some());
     }
 
     #[test]

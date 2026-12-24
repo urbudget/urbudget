@@ -349,7 +349,7 @@ internal fun LoanPaymentSheet(loan: JSONObject, terms: JSONObject, budget: JSONO
                 Text(if (keypad) stringResource(R.string.amount_type) else stringResource(R.string.amount_tap_to_change), color = ur.muted, style = MaterialTheme.typography.bodySmall)
             }
             if (sources.isEmpty()) { if (view != null) Notice(stringResource(R.string.loan_needs_cash_account), tone = "info") }
-            else Choice(stringResource(R.string.date_from), from, sourceChoices) { from = it }
+            else Choice(stringResource(R.string.reimburse_from), from, sourceChoices) { from = it }
             DateField(date, { date = it })
             PickerField(stringResource(R.string.category_label), categoryNames[category], stringResource(R.string.loan_payment_category_hint), { keypad = false; picking = true })
             if (planned) {

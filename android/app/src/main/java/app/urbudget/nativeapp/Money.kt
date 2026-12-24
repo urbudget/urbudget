@@ -42,11 +42,16 @@ object Money {
     private val bidiMarks = Regex("[\u200E\u200F\u2066-\u2069]")
     fun configure(budget: JSONObject) {
         dateFormat = budget.optString("dateFormat", "iso")
+        settings = formatOf(budget)
+    }
+
+    /** Shared with widgets. An explicit empty group disables grouping. */
+    internal fun formatOf(budget: JSONObject, fallbackSymbol: String? = null): Format {
         val saved = budget.optJSONObject("numberFormat")
         val currency = budget.optString("currency", "SAR")
-        settings = Format(saved?.optString("decimal")?.takeIf { it in setOf(".", ",") } ?: ".",
-            saved?.optString("group")?.takeIf { it in setOf(",", ".", " ", "'", "") } ?: ",",
-            saved?.optString("symbol")?.takeIf { it in setOf("before", "after", "none") } ?: defaultSymbol(currency), currency)
+        return Format(saved?.optString("decimal")?.takeIf { it in setOf(".", ",") } ?: ".",
+            (saved?.opt("group") as? String)?.takeIf { it in setOf(",", ".", " ", "'", "") } ?: ",",
+            saved?.optString("symbol")?.takeIf { it in setOf("before", "after", "none") } ?: fallbackSymbol ?: defaultSymbol(currency), currency)
     }
 
     /**
@@ -144,8 +149,24 @@ object Money {
         return Format(decimal, group, defaultSymbol(currency), currency)
     }
 
-    /** An amount with its sign either way: "+12.00" for money in, "-12.00" for money out. */
-    fun signed(amount: Long, currency: String = "SAR"): String = if (AmountPrivacy.hidden) AmountPrivacy.MASK else exactSigned(amount, currency)
+    /** An amount with its sign either way: "+12.00" for money in, "-12.00" for money out; [trimmed], as [Money.trimmed]. */
+    fun signed(amount: Long, currency: String = "SAR", trimmed: Boolean = false): String =
+        if (AmountPrivacy.hidden) AmountPrivacy.MASK else if (trimmed) ltr(trim(plain(amount, currency, plus = true), amount)) else exactSigned(amount, currency)
+
+    /** [format] without the cents of a round amount ("$4,050"), for a sentence. */
+    fun trimmed(amount: Long, currency: String): String = if (AmountPrivacy.hidden) AmountPrivacy.MASK else ltr(trim(plain(amount, currency, plus = false), amount))
+
+    /** [text], whose lines don't break between a plus sign and its amount. */
+    fun unbroken(text: String): String = text.replace("+", "+\u2060")
+
+    /** An amount to whole units with no symbol ("4,050"), for the figure over a bar. */
+    fun units(amount: Long): String = if (AmountPrivacy.hidden) AmountPrivacy.MASK else ltr(count(Math.floorDiv(kotlin.math.abs(amount) + 50, 100L).let { if (amount < 0) -it else it }))
+
+    private fun trim(text: String, amount: Long): String {
+        val cents = settings.decimal + "00"
+        val at = if (amount % 100 == 0L) text.lastIndexOf(cents) else -1
+        return if (at < 0) text else text.removeRange(at, at + cents.length)
+    }
 
     /** [signed]'s figure even while amounts are hidden. */
     fun exactSigned(amount: Long, currency: String = "SAR"): String = ltr(plain(amount, currency, plus = true))
@@ -229,6 +250,9 @@ object Money {
 
     /** A month's name on its own, as a heading or a month grid's cell says it: "май", not the "мая" of "1 мая". */
     fun monthName(month: java.time.YearMonth, short: Boolean = false): String = month.format(pattern(if (short) "LLL" else "LLLL"))
+
+    /** A day of a month near enough to need no year, in the interface's language: "15 Jun", "6月15日". */
+    fun dayMonth(iso: String): String = runCatching { dated(java.time.LocalDate.parse(iso.take(10)).format(heading("MMMd", "d MMM"))) }.getOrDefault(iso)
 
     /** The phone's pattern for [skeleton] in the interface's language, less any era; [fallback] in English or where there's none. */
     private fun heading(skeleton: String, fallback: String): DateTimeFormatter = headings.computeIfAbsent(skeleton to language) { (s, locale) ->

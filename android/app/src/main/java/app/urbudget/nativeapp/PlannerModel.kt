@@ -14,7 +14,7 @@ import kotlin.math.pow
 import kotlin.math.roundToLong
 
 /*
- * The Budget calendar and a category's plan (Requests 72 and 73) without their screens: the engine's
+ * The months ahead and a category's plan (Requests 72 and 73) without their screens: the engine's
  * plan as it's read (`budget_plan`, crates/urbudget-core/src/plan.rs), the changes a person tries on it
  * before saving (plan/edits.rs `Edit`), and the lookups and sums the pages draw from. The engine works
  * out every plan, with the edits in it, and the steps that save them; nothing here plans anything.
@@ -31,7 +31,13 @@ private fun JSONArray?.strings(): List<String> = this?.let { a -> List(a.length(
 /** A category in a month of the plan: what the pages show of its Budget row (domain.rs `CategorySummary`). */
 @Immutable
 data class PlanRow(val id: String, val assigned: Long, val activity: Long, val available: Long, val carried: Long, val monthTarget: Long,
-                   val hasTarget: Boolean, val snoozed: Boolean, val status: String, val surplus: Long) {
+                   val hasTarget: Boolean, val snoozed: Boolean, val status: String, val surplus: Long,
+                   /** What its Snooze button does: true to end its snooze, false to snooze it, null for neither. */
+                   val snooze: Boolean? = null,
+                   /** While it's snoozed, the month it asks again. */
+                   val snoozedUntil: String? = null,
+                   /** Its target is a linked loan's plan, of which only the extra payment can be snoozed. */
+                   val loan: Boolean = false) {
     val spending: Long get() = -activity
 }
 
@@ -69,10 +75,14 @@ data class PlanMonth(val month: String, val planned: Boolean, val rows: Map<Stri
 data class PlanEntry(val from: String, val through: String?, val froms: List<String>, val amount: Long, val words: JSONObject?,
                      val pending: Boolean, val removed: Boolean, val saved: Boolean)
 
+/** Months of a category snoozed, a run of them that are alike (plan/edits.rs `Snoozed`): [pending] when the changes snoozed or woke them, [removed] when they woke them. */
+@Immutable data class PlanSnooze(val from: String, val through: String, val pending: Boolean, val removed: Boolean)
+
 /** The engine's plan with the edits it was asked with, the [steps] that save them, and every change ahead with them in. */
 @Immutable
 data class BudgetPlan(val currentMonth: String, val months: List<PlanMonth>, val expectedIncome: Long?, val shortfalls: List<PlanShortfall>, val usual: List<PlanUsual>,
-                      val versions: Map<String, List<PlanVersion>>, val steps: List<JSONObject>, val changes: Map<String, List<PlanEntry>>, val incomeChanges: List<PlanEntry>) {
+                      val versions: Map<String, List<PlanVersion>>, val steps: List<JSONObject>, val changes: Map<String, List<PlanEntry>>, val incomeChanges: List<PlanEntry>,
+                      val snoozes: Map<String, List<PlanSnooze>> = emptyMap(), val outlook: PlanOutlook = PlanOutlook.None) {
     fun month(month: String): PlanMonth? = months.firstOrNull { it.month == month }
     fun row(month: String, categoryId: String): PlanRow? = month(month)?.rows?.get(categoryId)
     fun shortfall(categoryId: String): PlanShortfall? = shortfalls.firstOrNull { it.categoryId == categoryId }
@@ -87,6 +97,8 @@ data class BudgetPlan(val currentMonth: String, val months: List<PlanMonth>, val
     /** Whether the target in force in [month] asks for an amount each month that adds up, so a month alone, or a few, can ask for more or less. */
     fun addsUp(categoryId: String, month: String): Boolean = version(categoryId, month).addsUp
 
+    /** The income expected in a month from this one on. */
+    fun income(month: String): Long? = month(month)?.expectedIncome ?: expectedIncome
     /** The change ahead that [month] is part of: the entry one of whose changes starts then. */
     fun entry(categoryId: String, month: String): PlanEntry? = changes[categoryId].orEmpty().firstOrNull { !it.removed && month in it.froms }
 }
@@ -101,7 +113,8 @@ fun parsePlan(json: JSONObject): BudgetPlan {
                 m.items("categories").associate { r ->
                     val id = r.optString("id")
                     id to PlanRow(id, r.optLong("assigned"), r.optLong("activity"), r.optLong("available"), r.optLong("carried"), r.optLong("monthTarget"),
-                        r.optBoolean("hasTarget"), r.optBoolean("snoozed"), r.optString("status").ifEmpty { "zero" }, r.optLong("removableSurplus"))
+                        r.optBoolean("hasTarget"), r.optBoolean("snoozed"), r.optString("status").ifEmpty { "zero" }, r.optLong("removableSurplus"),
+                        Snooze.isOn(r), Snooze.until(r), Snooze.isLoan(r))
                 },
                 m.items("expected").map { e -> PlanExpected(e.optString("categoryId"), e.optString("date"), e.optLong("amount"), e.optString("kind"), e.textOrNull("payee").orEmpty(), e.optBoolean("usual")) },
                 m.optLong("targets"), m.optJSONArray("addsUp").strings().toSet(),
@@ -119,6 +132,10 @@ fun parsePlan(json: JSONObject): BudgetPlan {
         json.items("steps"),
         json.optJSONObject("changes")?.let { all -> all.keys().asSequence().associateWith { id -> all.items(id).map(::entry) } }.orEmpty(),
         json.items("incomeChanges").map(::entry),
+        json.optJSONObject("snoozes")?.let { all ->
+            all.keys().asSequence().associateWith { id -> all.items(id).map { PlanSnooze(it.optString("from"), it.optString("through"), it.optBoolean("pending"), it.optBoolean("removed")) } }
+        }.orEmpty(),
+        PlanOutlook.parse(json.optJSONObject("outlook")),
     )
 }
 
@@ -149,6 +166,11 @@ sealed interface PlanEdit {
         override val starts: String? get() = null
         override fun json(): JSONObject = JSONObject().put("type", "remove").put("categoryId", categoryId).put("from", from)
     }
+    /** Snoozes the months from [from] through [through], or ends their snoozes. */
+    data class Snooze(override val categoryId: String, val from: String, val through: String, val on: Boolean) : PlanEdit {
+        override val starts: String? get() = null
+        override fun json(): JSONObject = JSONObject().put("type", "snooze").put("categoryId", categoryId).put("from", from).put("through", through).put("on", on)
+    }
     /** How the Forecast counts the target ("automatic" for no choice). */
     data class Treatment(override val categoryId: String, val treatment: String) : PlanEdit {
         override val starts: String? get() = null
@@ -166,6 +188,7 @@ sealed interface PlanEdit {
             "target" -> Target(json.optString("categoryId"), json.optString("from"), json.textOrNull("through"), json.optLong("amount"))
             "raise" -> Raise(json.optString("categoryId"), json.optString("from"), json.textOrNull("through"), json.optLong("extra"), json.longOrNull("savesFor"))
             "remove" -> Remove(json.optString("categoryId"), json.optString("from"))
+            "snooze" -> Snooze(json.optString("categoryId"), json.optString("from"), json.optString("through"), json.optBoolean("on"))
             "treatment" -> Treatment(json.optString("categoryId"), json.optString("treatment"))
             "income" -> Income(json.optString("month"), json.longOrNull("amount"), json.optBoolean("only"))
             else -> null
@@ -195,6 +218,24 @@ object PlanSteps {
         val removes = saved?.changes?.get(categoryId).orEmpty().filter { was -> was.froms.any { it in entry.froms } }.map { PlanEdit.Remove(categoryId, it.from) }
             .ifEmpty { listOf(PlanEdit.Remove(categoryId, entry.from)) }
         return kept + listOf(removes)
+    }
+
+    /**
+     * Snoozes months, or ends their snoozes, as a step of its own. Where taking away the step that did
+     * the opposite is enough, that's all it does, rather than adding one that undoes it.
+     */
+    fun withSnooze(steps: List<PlanStep>, categoryId: String, from: String, through: String, on: Boolean, saved: BudgetPlan?): List<PlanStep> {
+        val step = listOf(PlanEdit.Snooze(categoryId, from, through, on))
+        val kept = steps.filterNot { it == listOf(PlanEdit.Snooze(categoryId, from, through, !on)) }
+        if (kept.size < steps.size) {
+            val asleep = saved?.snoozes?.get(categoryId).orEmpty().filterNot { it.removed }.flatMap { PlanPeriods.months(it.from, it.through) }.toMutableSet()
+            kept.flatten().filterIsInstance<PlanEdit.Snooze>().filter { it.categoryId == categoryId }.forEach {
+                val months = PlanPeriods.months(it.from, it.through).toSet()
+                if (it.on) asleep += months else asleep -= months
+            }
+            if (PlanPeriods.months(from, through).all { (it in asleep) == on }) return kept
+        }
+        return steps + listOf(step)
     }
 
     /** How the Forecast is to count a target, replacing an earlier choice made here; the [saved] choice again is no change. */
@@ -244,7 +285,7 @@ object PlanPeriods {
 
 // ---------- What a square says ----------
 
-enum class PlanCell { Overspent, Underfunded, Overfunded, Funded, None, Empty }
+enum class PlanCell { Overspent, Underfunded, Overfunded, Funded, Snoozed, None, Empty }
 
 object PlannerRules {
     fun isCard(category: JSONObject): Boolean = category.textOrNull("paymentAccountId").orEmpty().isNotBlank()
@@ -269,7 +310,8 @@ object PlannerRules {
         row.status == "negative" || row.status == "credit" -> PlanCell.Overspent
         row.surplus > 0 -> PlanCell.Overfunded
         row.status == "underfunded" -> PlanCell.Underfunded
-        row.hasTarget && !row.snoozed -> PlanCell.Funded
+        row.snoozed -> PlanCell.Snoozed
+        row.hasTarget -> PlanCell.Funded
         else -> PlanCell.None
     }
 
@@ -279,6 +321,7 @@ object PlannerRules {
         PlanCell.Underfunded -> if (planned) R.string.planned_underfunded else R.string.view_underfunded
         PlanCell.Overspent -> if (planned) R.string.planned_runs_short else R.string.category_overspent
         PlanCell.Overfunded -> R.string.view_overfunded
+        PlanCell.Snoozed -> R.string.category_snoozed
         PlanCell.None -> R.string.no_target
         PlanCell.Empty -> R.string.not_in_the_budget_yet
     }]
@@ -294,10 +337,13 @@ object PlannerRules {
         PlanShow.Target, PlanShow.Status -> row.monthTarget
     }
 
+    /** Whether the moon stands in a square: its month is snoozed, and there's no figure to show. */
+    fun asleep(show: PlanShow, row: PlanRow?): Boolean = row?.snoozedUntil != null && (show == PlanShow.Status || show == PlanShow.Target && row.monthTarget == 0L)
+
     /** Whether the changes move what's behind a square: for Status, any of its figures. */
     fun moved(show: PlanShow, row: PlanRow?, was: PlanRow?, card: Boolean): Boolean = when {
         row == null || was == null -> false
-        show == PlanShow.Status -> row.available != was.available || row.assigned != was.assigned || row.monthTarget != was.monthTarget
+        show == PlanShow.Status -> row.available != was.available || row.assigned != was.assigned || row.monthTarget != was.monthTarget || row.snoozedUntil != was.snoozedUntil
         else -> figure(show, row, card) != figure(show, was, card)
     }
 
@@ -363,6 +409,10 @@ object PlanTrial {
         }
     }
 
+    /** The income expected in [month], [only] then or from then on. It's saved on its own, never kept among the changes. */
+    fun income(saved: BudgetPlan, month: String, amount: Long?, only: Boolean): PlanEdit? =
+        if (amount == null || amount == saved.income(month)) null else PlanEdit.Income(month, amount, only)
+
     /** A tool's change: a new target from [month] on, something extra that month, or saving up for it from next month. */
     fun tool(base: BudgetPlan, kind: PlanEditing, categoryId: String, month: String, amount: Long?): PlanEdit? {
         if (amount == null || amount <= 0 && kind != PlanEditing.Change || month <= base.currentMonth) return null
@@ -398,7 +448,7 @@ fun BudgetPlan.editable(category: JSONObject, from: String, through: String): Bo
 @Immutable
 class PlanCalendar(val plan: BudgetPlan, val saved: BudgetPlan?, val months: List<PlanMonth>, val groups: List<PlanGroup>, val counts: Map<String, Int>, val totals: List<PlanTotal>,
                    /** The month the budget begins in, when the period starts before it. */
-                   val began: String?, val anyEmpty: Boolean) {
+                   val began: String?, val anyEmpty: Boolean, val anySnoozed: Boolean) {
     val was: List<PlanMonth?> = months.map { m -> saved?.month(m.month) }
     val current: Int = months.indexOfFirst { it.month == plan.currentMonth }
 
@@ -446,7 +496,8 @@ class PlanCalendar(val plan: BudgetPlan, val saved: BudgetPlan?, val months: Lis
                 if (left.values.any { it != null }) add(left)
             }
             return PlanCalendar(plan, saved, months, shown, filters.associateWith { f -> lines.count { inFilter(it, f) } }, totals,
-                if (!trim && first > 0) plan.months[first].month else null, shown.any { g -> g.categories.any { PlanCell.Empty in it.cells } })
+                if (!trim && first > 0) plan.months[first].month else null, shown.any { g -> g.categories.any { PlanCell.Empty in it.cells } },
+                shown.any { g -> g.categories.any { line -> months.any { it.rows[line.id]?.snoozedUntil != null } } })
         }
     }
 }
@@ -497,9 +548,13 @@ fun BudgetPlan.expectedLines(categoryId: String): List<PlanExpectedLine> {
  * A month day by day, in the Forecast's words: what came in and went out through today, and from today
  * what it expects, with the budget accounts' balance each day. Its figures add up: the balance at the
  * start, known money in less known money out, what the plan adds, make the balance at the end.
+ *
+ * [noIncome]: nothing is expected to come in by the month's end: no expected income, none in the last
+ * months and nothing scheduled. A later month's balance could only fall, whatever the budget earns, so
+ * its days have none; this month's still starts from what's in the accounts.
  */
 @Immutable
-class PlanDays(val days: List<PlanDay>, val figures: List<PlanDayFigure>, val lowest: String?, val below: Int, val ahead: Boolean) {
+class PlanDays(val days: List<PlanDay>, val figures: List<PlanDayFigure>, val lowest: String?, val below: Int, val ahead: Boolean, val noIncome: Boolean) {
     companion object {
         /** The Forecast read for [month] (commands.rs `forecast`): every budget account's, from its first day when it has begun. */
         fun params(month: String, today: String): JSONObject = JSONObject().put("today", today).put("through", YearMonth.parse(month).atEndOfMonth().toString()).put("accountIds", JSONArray())
@@ -513,14 +568,17 @@ class PlanDays(val days: List<PlanDay>, val figures: List<PlanDayFigure>, val lo
             val dates = List(at.lengthOfMonth()) { at.atDay(it + 1) }
             // The balance at the end of each day from today (`line`).
             fun index(date: LocalDate) = ChronoUnit.DAYS.between(start, date).toInt()
+            val income = forecast.ahead
+            val noIncome = ahead && income.incomeSource != "expected" && income.incomeMonthly == 0L && income.income == 0L && forecast.comingUp.none { it.amount > 0 }
+            val balanced = !noIncome || month == current
             fun balance(date: LocalDate): Long? = if (ahead) forecast.line.getOrNull(index(date)) else null
             val known = dates.filter { balance(it) != null }
-            val low = known.minByOrNull { balance(it)!! }?.takeIf { it != dates.last() }
+            val low = if (balanced) known.minByOrNull { balance(it)!! }?.takeIf { it != dates.last() } else null
             val rows = if (ahead) forecast.comingUp.filter { it.date.startsWith(month) } else emptyList()
             val past = forecast.pastDays.filter { it.date.startsWith(month) }.associateBy { it.date }
             val days = dates.map { d ->
                 val date = d.toString()
-                PlanDay(date, balance(d), past[date]?.moneyIn ?: 0, past[date]?.moneyOut ?: 0, rows.filter { it.date == date }.map { r ->
+                PlanDay(date, if (balanced) balance(d) else null, past[date]?.moneyIn ?: 0, past[date]?.moneyOut ?: 0, rows.filter { it.date == date }.map { r ->
                     PlanDayItem(r.event?.payee?.ifEmpty { null } ?: when (r.planned?.kind) {
                         "income" -> Words[R.string.reports_payday]
                         "loan" -> Words[R.string.loan_payment_2]
@@ -540,16 +598,16 @@ class PlanDays(val days: List<PlanDay>, val figures: List<PlanDayFigure>, val lo
                     // What the Forecast spreads over the days rather than dating: the plan's change over the month, less its dated bills and paydays.
                     fun change(i: Int) = if (i < 0) 0L else forecast.ahead.change.getOrElse(i) { 0L }
                     val spread = if (startAt < 0) 0L else change(index(known.last())) - change(startAt - 1) - dated
-                    add(PlanDayFigure(if (month == current) R.string.report_today else R.string.balance_at_the_start, opening, tone = true))
+                    if (balanced) add(PlanDayFigure(if (month == current) R.string.report_today else R.string.balance_at_the_start, opening, tone = true))
                     add(PlanDayFigure(R.string.report_known_money_in, rows.filter { it.event != null && it.amount > 0 }.sumOf { it.amount }, PlanDayFigure.Note.Entered))
                     add(PlanDayFigure(R.string.report_known_money_out, -rows.filter { it.event != null && it.amount < 0 }.sumOf { it.amount }, PlanDayFigure.Note.Entered))
                     if (dated != 0L) add(PlanDayFigure(R.string.bills_and_income_from_your_plan, dated))
-                    if (spread != 0L) add(PlanDayFigure(R.string.expected_income_less_everyday_spending, spread, PlanDayFigure.Note.Spread))
+                    if (spread != 0L) add(PlanDayFigure(if (income.payday == null && income.income > 0) R.string.expected_income_less_everyday_spending else R.string.reports_everyday, spread, PlanDayFigure.Note.Spread))
                     if (low != null) add(PlanDayFigure(R.string.report_lowest_point, balance(low)!!, if (low == start) PlanDayFigure.Note.Today else PlanDayFigure.Note.On, low.toString(), tone = true))
-                    add(PlanDayFigure(R.string.balance_at_the_end, balance(dates.last()) ?: 0, tone = true))
+                    if (balanced) add(PlanDayFigure(R.string.balance_at_the_end, balance(dates.last()) ?: 0, tone = true))
                 }
             }
-            return PlanDays(days, figures, low?.toString(), known.count { balance(it)!! < 0 }, ahead)
+            return PlanDays(days, figures, low?.toString(), if (balanced) known.count { balance(it)!! < 0 } else 0, ahead, noIncome)
         }
     }
 }

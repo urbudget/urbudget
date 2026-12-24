@@ -6,6 +6,9 @@
 //! shared/fixtures/loan-writes.json.
 #![allow(dead_code)]
 
+#[path = "common/historical_approval.rs"]
+mod historical_approval;
+
 use serde_json::{json, Value};
 use urbudget_core::{
     domain::{self, Budget, Summary},

@@ -4,7 +4,6 @@ import { ArrowDown, ChevronLeft, Search } from "lucide-react";
 import {
   BarList,
   ColumnChart,
-  DivergingList,
   Donut,
   HeatCalendar,
   Legend,
@@ -13,8 +12,7 @@ import {
 } from "../charts/Charts";
 import { formatDate, money, monthName } from "../format";
 import { Tabs, useFirstWeekday, useVirtualRows } from "../ui";
-import { today } from "../types";
-import { t, tn, weekdayNames } from "../i18n";
+import { formatCount, t, tn, weekdayNames } from "../i18n";
 import {
   OTHER,
   Panel,
@@ -29,8 +27,12 @@ import {
   share,
   sum,
   useReportColumns,
+  NOTHING_OPEN,
+  type Opened,
   type Scope,
 } from "./shared";
+import { ChangesPanel } from "./Changes";
+import { BySubcategory, hasSubcategories, subcategoryCount } from "./Subcategories";
 
 /** The spending of each category in one group, or (`group` null) of every category in a group. */
 function categoryTotals(categories: Record<string, number>, scope: Scope, group: string | null) {
@@ -93,24 +95,17 @@ const FOLD_AT = 9,
   FOLDED = 6;
 
 /**
- * Where spending went: by group, by category within a group, or every category on one ring. The
- * page can hold the group that is open (`group` with `onGroup`), so what is over the report
- * follows it.
+ * Where spending went: by group, by category within a group, or every category on one ring; and a
+ * category with subcategories opens on those (`BySubcategory`). The page can hold what is open
+ * (`opened` with `onOpen`), so what is over the report follows it.
  */
-export function ByCategory({
-  scope,
-  group: openGroup,
-  onGroup,
-}: {
-  scope: Scope;
-  group?: string | null;
-  onGroup?: (group: string | null) => void;
-}) {
+export function ByCategory({ scope, opened, onOpen }: { scope: Scope; opened?: Opened; onOpen?: (opened: Opened) => void }) {
   const { data, nameOf, spendingGroups, colorOf } = scope;
   const [preview, setPreview] = useState<string | null>(null);
-  const [ownGroup, setOwnGroup] = useState<string | null>(null);
-  const group = onGroup ? (openGroup ?? null) : ownGroup;
-  const setGroup = onGroup ?? setOwnGroup;
+  const [own, setOwn] = useState(NOTHING_OPEN);
+  const { group, category } = onOpen ? (opened ?? NOTHING_OPEN) : own;
+  const setOpened = onOpen ?? setOwn;
+  const setGroup = (group: string | null) => setOpened({ group, category: null });
   const [byCategory, setByCategory] = useState(() => {
     try {
       return localStorage.getItem(BY_KEY) === "category";
@@ -186,9 +181,12 @@ export function ByCategory({
   const perDay = group ? (data.averages.groupsPerDay[group] ?? null) : data.spendingPerDay;
   const open = (key: string) => {
     if (key === "__other") return;
-    if (categories) scope.show({ title: nameOf.get(key) ?? key, categoryId: key });
-    else setGroup(key);
+    if (!categories) setGroup(key);
+    else if (hasSubcategories(data, key)) setOpened({ group, category: key });
+    else scope.show({ title: nameOf.get(key) ?? key, categoryId: key });
   };
+  if (category !== null)
+    return <BySubcategory scope={scope} category={category} group={group} onGroups={() => setOpened(NOTHING_OPEN)} onGroup={() => setGroup(group)} />;
   return (
     <>
       <Tiles
@@ -203,16 +201,16 @@ export function ByCategory({
                 : tn(n, "over {count} month", "over {count} months"),
           },
           single
-            ? { label: t("Average a day"), value: perDay === null ? "—" : fmt(perDay) }
-            : { label: t("Monthly average"), value: fmt(group ? (data.averages.groups[group] ?? 0) : data.spendingPerMonth) },
+            ? { label: t("Daily Average"), value: perDay === null ? "—" : fmt(perDay) }
+            : { label: t("Monthly Average"), value: fmt(group ? (data.averages.groups[group] ?? 0) : data.spendingPerMonth) },
           {
-            label: categories ? t("Biggest category") : t("Biggest group"),
+            label: categories ? t("Top Category") : t("Top Group"),
             value: top?.label ?? "—",
             note: top ? `${fmt(top.value)} · ${share(top.value, total)}` : undefined,
           },
           {
-            label: categories ? t("Categories with spending") : t("Groups with spending"),
-            value: group ? rows.filter((r) => r.value > 0).length : flat ? data.categoriesWithSpending : data.groupsWithSpending,
+            label: categories ? t("Categories With Spending") : t("Groups With Spending"),
+            value: formatCount(group ? rows.filter((r) => r.value > 0).length : flat ? data.categoriesWithSpending : data.groupsWithSpending),
           },
         ]}
       />
@@ -226,9 +224,9 @@ export function ByCategory({
               <span className="muted">/</span> {groupName}
             </>
           ) : flat ? (
-            t("Spending by category")
+            t("Spending by Category")
           ) : (
-            t("Spending by group")
+            t("Spending by Group")
           )
         }
         aside={
@@ -249,7 +247,7 @@ export function ByCategory({
           <div className="donut-layout">
             <Donut
               linked={preview} onPreview={setPreview} slices={slices}
-              label={group ? t("Spending in {group} by category", { group: groupName }) : flat ? t("Spending by category") : t("Spending by group")}
+              label={group ? t("Spending in {group} by category", { group: groupName }) : flat ? t("Spending by Category") : t("Spending by Group")}
               format={fmt}
               center={{ value: money(total), label: group ? groupName : t("Spent") }}
               onSelect={open}
@@ -258,13 +256,17 @@ export function ByCategory({
               <BarList linked={preview} onPreview={setPreview}
                 rows={(rows.length < FOLD_AT || unfolded === listKey ? rows : rows.slice(0, FOLDED)).map((r) => ({
                   ...r,
+                  // A category that opens on its subcategories says how many it has.
+                  sub: [r.sub, categories ? subcategoryCount(data, r.key) : undefined].filter(Boolean).join(" · ") || undefined,
                   detail: share(r.value, total),
                   onSelect: () => open(r.key),
-                  hint: categories ? t("List these transactions") : t("Show categories in {group}", { group: r.label }),
+                  hint: !categories ? t("Show categories in {group}", { group: r.label })
+                    : hasSubcategories(data, r.key) ? t("Show subcategories of {category}", { category: r.label })
+                    : t("List these transactions"),
                 }))}
                 color={SERIES(0)}
                 format={fmt}
-                label={group ? t("Spending in {group}", { group: groupName }) : flat ? t("Spending by category") : t("Spending by group")}
+                label={group ? t("Spending in {group}", { group: groupName }) : flat ? t("Spending by Category") : t("Spending by Group")}
               />
               {rows.length >= FOLD_AT && (
                 <button className="link-button" onClick={() => setUnfolded(unfolded === listKey ? null : listKey)}>
@@ -277,7 +279,9 @@ export function ByCategory({
           <p className="empty-state compact">{t("No spending in these months.")}</p>
         )}
         <p className="help">
-          {categories ? t("Select a category to see its transactions.") : t("Select a group to see its categories.")}{" "}
+          {!categories ? t("Select a group to see its categories.")
+            : rows.some((r) => hasSubcategories(data, r.key)) ? t("Select a category to see its subcategories, or its transactions when it has none.")
+            : t("Select a category to see its transactions.")}{" "}
           {t("Refunds reduce spending, so a category can be negative. The ring shows only groups or categories with net spending; the total and list include refunds.")}
         </p>
       </Panel>
@@ -286,58 +290,18 @@ export function ByCategory({
   );
 }
 
-/**
- * The engine's last month against the average of the months before it (`changes`): by group, by
- * category, or an open group's categories. This month, still going, is compared only when the
- * range has no other months to compare.
- */
+/** The engine's last month against the average of the months before it (`changes`): by group, by
+ * category, or an open group's categories. */
 function Changes({ scope, group, flat }: { scope: Scope; group: string | null; flat: boolean }) {
   const changes = scope.data.changes!;
-  const { month } = changes;
   const byCategory = !!group || flat;
-  const rows = Object.entries(byCategory ? changes.categories : changes.groups)
-    .filter(([key]) => !group || scope.groupOf.get(key) === group)
-    .map(([key, c]) => ({
-      key,
-      label: byCategory ? (scope.nameOf.get(key) ?? key) : groupLabel(key),
-      value: c.change,
-      detail: t("avg {amount}", { amount: money(c.average) }),
-    }))
-    .sort((a, b) => Math.abs(b.value) - Math.abs(a.value))
-    .slice(0, 10);
-  const partial = month === today().slice(0, 7);
   return (
-    <Panel
-      title={
-        partial
-          ? t("{month} so far against your average", { month: monthName(month) })
-          : t("{month} against your average", { month: monthName(month) })
-      }
-      aside={
-        <span className="muted">
-          {tn(changes.months, "the {count}-month average before it", "the {count}-month average before it")}
-        </span>
-      }
-    >
-      {rows.length ? (
-        <>
-          <DivergingList
-            rows={rows}
-            format={money}
-            label={t("Change in spending in {month}", { month: monthName(month) })}
-            colors={{ more: "var(--diverging-negative)", less: "var(--diverging-positive)" }}
-          />
-          <Legend
-            items={[
-              { label: t("Spent less than average"), color: "var(--diverging-positive)" },
-              { label: t("Spent more than average"), color: "var(--diverging-negative)" },
-            ]}
-          />
-        </>
-      ) : (
-        <p className="empty-state compact">{t("Spending matched the average.")}</p>
-      )}
-    </Panel>
+    <ChangesPanel
+      changes={changes}
+      rows={Object.entries(byCategory ? changes.categories : changes.groups)
+        .filter(([key]) => !group || scope.groupOf.get(key) === group)
+        .map(([key, change]) => ({ key, label: byCategory ? (scope.nameOf.get(key) ?? key) : groupLabel(key), change }))}
+    />
   );
 }
 
@@ -440,26 +404,26 @@ export function ByPayee({ scope }: { scope: Scope }) {
         items={[
           { label: t("Spending"), value: fmt(total), note: tn(all.length, "at {count} payee", "at {count} payees") },
           {
-            label: t("Top payee"),
+            label: t("Top Payee"),
             value: top ? top.name || t("No payee") : "—",
             note: top
               ? t("{amount} · {share} of spending shown", { amount: fmt(top.amount), share: share(top.amount, positiveTotal) })
               : undefined,
           },
           {
-            label: t("Average per transaction"),
+            label: t("Average per Transaction"),
             value: data.averagePerTransaction === null ? "—" : fmt(data.averagePerTransaction),
-            note: tn(count, "{count} transactions", "{count} transactions"),
+            note: tn(count, "{count} transaction", "{count} transactions"),
           },
           {
-            label: t("Top 5 payees"),
+            label: t("Top 5 Payees"),
             value: share(data.topFivePayees, positiveTotal),
             note: t("of spending shown"),
           },
         ]}
       />
       <Panel
-        title={rest.length ? tn(big.length, "Top {count} payees", "Top {count} payees") : t("Where your money goes")}
+        title={rest.length ? tn(big.length, "Top {count} payee", "Top {count} payees") : t("Where your money goes")}
         aside={
           <span className="muted">
             {rest.length ? `${t("{share} of spending shown", { share: share(positiveTotal - restTotal, positiveTotal) })} · ` : ""}
@@ -468,7 +432,7 @@ export function ByPayee({ scope }: { scope: Scope }) {
         }
       >
         {positive.length ? (
-          <Treemap items={tiles} format={fmt} label={t("Spending by payee")} onSelect={open} height={320} />
+          <Treemap items={tiles} format={fmt} label={t("Spending by Payee")} onSelect={open} height={320} />
         ) : (
           <p className="empty-state compact">{t("No payees with net spending in these months.")}</p>
         )}
@@ -489,7 +453,7 @@ export function ByPayee({ scope }: { scope: Scope }) {
       </Panel>
       <div ref={allPayees} className="scroll-anchor">
         <Panel
-          title={t("All payees")}
+          title={t("All Payees")}
           aside={
             <label className="report-search">
               <Search size={14} aria-hidden />
@@ -526,6 +490,7 @@ export function OverTime({ scope }: { scope: Scope }) {
   const averageOf = new Map(series.map((s) => [s.key, s.average]));
   const shown = series.filter((s) => s.values.some((v) => v !== 0));
   const totals = data.months.map((m) => m.spending);
+  const nothing = !shown.length && totals.every((v) => v === 0);
   const picked = point.selected
     ? Object.entries(data.months[point.index].categories).filter(([, value]) => value !== 0).sort((a, b) => b[1] - a[1])
     : [];
@@ -542,14 +507,14 @@ export function OverTime({ scope }: { scope: Scope }) {
     <>
       <Tiles
         items={[
-          { label: t("Monthly average"), value: fmt(average) },
+          { label: t("Monthly Average"), value: fmt(average) },
           {
-            label: t("Highest month"),
+            label: t("Highest Month"),
             value: highest ? fmt(highest.spending) : "—",
             note: highest && monthName(highest.month),
           },
           {
-            label: t("Lowest month"),
+            label: t("Lowest Month"),
             value: lowest ? fmt(lowest.spending) : "—",
             note: lowest ? monthName(lowest.month) : undefined,
           },
@@ -557,112 +522,118 @@ export function OverTime({ scope }: { scope: Scope }) {
             label: t("Trend"),
             value: change === null ? "—" : rateText(change, 0, true),
             note: trend
-              ? tn(trend.months, "last {count} months against the {count} before", "last {count} months against the {count} before")
+              ? tn(trend.months, "last month against the one before", "last {count} months against the {count} before")
               : t("needs two months or more"),
             tone: trend && change !== null ? (trend.direction === "up" ? "negative" : "positive") : undefined,
           },
         ]}
       />
       <Panel
-        title={t("Spending by month")}
-        aside={
+        title={t("Spending by Month")}
+        aside={!nothing &&
           <Tabs<"groups" | "total">
             label={t("Show")}
             value={mode}
             onChange={setMode}
             tabs={[
-              { id: "groups", label: t("By group") },
+              { id: "groups", label: t("By Group") },
               { id: "total", label: t("Total") },
             ]}
           />
         }
       >
-        <PointControls point={point}>{point.selected && <>{t("Spending")} {money(totals[point.index])}</>}</PointControls>
-        {/* The pinned month's categories, largest first, each opening its transactions that month. */}
-        {picked.length > 0 && (
-          <div className="point-breakdown" key={point.selected}>
-            <BarList
-              label={t("Spending by category")}
-              signed={hasRefund}
-              color={SERIES(0)}
-              format={fmt}
-              rows={(allPicked || picked.length < FOLD_AT ? picked : picked.slice(0, FOLDED)).map(([id, value]) => {
-                const group = groupOf.get(id) ?? "";
-                return {
-                  key: id,
-                  label: scope.nameOf.get(id) ?? id,
-                  sub: group ? groupLabel(group) : undefined,
-                  value,
-                  color: colorOf(group),
-                  detail: hasRefund ? undefined : share(value, totals[point.index]),
-                  onSelect: () => scope.show({ title: scope.nameOf.get(id) ?? id, categoryId: id, from: firstDay(point.selected!), to: lastDay(point.selected!) }),
-                };
-              })}
-            />
-            {picked.length >= FOLD_AT && (
-              <button className="link-button" onClick={() => setAllPicked(!allPicked)}>
-                {allPicked ? t("Show fewer") : t("Show all {count}", { count: picked.length })}
-              </button>
+        {nothing ? (
+          <p className="empty-state compact">{t("No spending in these months.")}</p>
+        ) : (
+          <>
+            <PointControls point={point}>{point.selected && <>{t("Spending")} {money(totals[point.index])}</>}</PointControls>
+            {/* The pinned month's categories, largest first, each opening its transactions that month. */}
+            {picked.length > 0 && (
+              <div className="point-breakdown" key={point.selected}>
+                <BarList
+                  label={t("Spending by Category")}
+                  signed={hasRefund}
+                  color={SERIES(0)}
+                  format={fmt}
+                  rows={(allPicked || picked.length < FOLD_AT ? picked : picked.slice(0, FOLDED)).map(([id, value]) => {
+                    const group = groupOf.get(id) ?? "";
+                    return {
+                      key: id,
+                      label: scope.nameOf.get(id) ?? id,
+                      sub: group ? groupLabel(group) : undefined,
+                      value,
+                      color: colorOf(group),
+                      detail: hasRefund ? undefined : share(value, totals[point.index]),
+                      onSelect: () => scope.show({ title: scope.nameOf.get(id) ?? id, categoryId: id, from: firstDay(point.selected!), to: lastDay(point.selected!) }),
+                    };
+                  })}
+                />
+                {picked.length >= FOLD_AT && (
+                  <button className="link-button" onClick={() => setAllPicked(!allPicked)}>
+                    {allPicked ? t("Show fewer") : t("Show all {count}", { count: picked.length })}
+                  </button>
+                )}
+              </div>
             )}
-          </div>
-        )}
-        <ColumnChart selection={point}
-          months={months}
-          series={mode === "total" ? [{ key: "total", label: t("Spending"), color: SERIES(0), values: totals }] : shown}
-          average={{ label: t("Average"), value: average }}
-          label={mode === "groups" ? t("Spending by month, stacked by category group") : t("Spending by month")}
-          format={fmt}
-        />
-        {mode === "groups" && <Legend items={shown.map((s) => ({ label: s.label, color: s.color }))} />}
-        <ReportTable>
-          <table className="fixed" style={table.style}>
-            {table.cols}
-            <thead>
-              <tr>
-                <th>{t("Month")}{table.grip("label", "Month")}</th>
-                {mode === "groups" &&
-                  shown.map((s) => (
-                    <th key={s.key} className="num">
-                      {s.label}
-                      {table.grip("value", "amount")}
-                    </th>
-                  ))}
-                <th className="num">{t("Total")}{table.grip("value", "amount")}</th>
-                <th aria-hidden />
-              </tr>
-            </thead>
-            <tbody>
-              {data.months.map((m, i) => (
-                <tr key={m.month} data-picked={point.selected === m.month}>
-                  <td><button className="link-button" onClick={() => point.onSelect(m.month)}>{monthName(m.month, "short")}</button></td>
-                  {mode === "groups" &&
-                    shown.map((s) => (
-                      <td key={s.key} className="num">
-                        {money(s.values[i])}
+            <ColumnChart selection={point}
+              months={months}
+              series={mode === "total" ? [{ key: "total", label: t("Spending"), color: SERIES(0), values: totals }] : shown}
+              average={{ label: t("Average"), value: average }}
+              label={mode === "groups" ? t("Spending by month, stacked by category group") : t("Spending by Month")}
+              format={fmt}
+            />
+            {mode === "groups" && <Legend items={shown.map((s) => ({ label: s.label, color: s.color }))} />}
+            <ReportTable>
+              <table className="fixed" style={table.style}>
+                {table.cols}
+                <thead>
+                  <tr>
+                    <th>{t("Month")}{table.grip("label", "Month")}</th>
+                    {mode === "groups" &&
+                      shown.map((s) => (
+                        <th key={s.key} className="num">
+                          {s.label}
+                          {table.grip("value", "amount")}
+                        </th>
+                      ))}
+                    <th className="num">{t("Total")}{table.grip("value", "amount")}</th>
+                    <th aria-hidden />
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.months.map((m, i) => (
+                    <tr key={m.month} data-picked={point.selected === m.month}>
+                      <td><button className="link-button" onClick={() => point.onSelect(m.month)}>{monthName(m.month, "short")}</button></td>
+                      {mode === "groups" &&
+                        shown.map((s) => (
+                          <td key={s.key} className="num">
+                            {money(s.values[i])}
+                          </td>
+                        ))}
+                      <td className="num">
+                        <strong>{money(m.spending)}</strong>
                       </td>
-                    ))}
-                  <td className="num">
-                    <strong>{money(m.spending)}</strong>
-                  </td>
-                  <td aria-hidden />
-                </tr>
-              ))}
-            </tbody>
-            <tfoot>
-              <tr>
-                <th>{t("Average")}</th>
-                {mode === "groups" &&
-                  shown.map((s) => (
-                    <th key={s.key} className="num">
-                      {money(averageOf.get(s.key) ?? 0)}
-                    </th>
+                      <td aria-hidden />
+                    </tr>
                   ))}
-                <th className="num">{money(average)}</th>
-                <th aria-hidden />
-              </tr>
-            </tfoot>
-          </table>
-        </ReportTable>
+                </tbody>
+                <tfoot>
+                  <tr>
+                    <th>{t("Average")}</th>
+                    {mode === "groups" &&
+                      shown.map((s) => (
+                        <th key={s.key} className="num">
+                          {money(averageOf.get(s.key) ?? 0)}
+                        </th>
+                      ))}
+                    <th className="num">{money(average)}</th>
+                    <th aria-hidden />
+                  </tr>
+                </tfoot>
+              </table>
+            </ReportTable>
+          </>
+        )}
       </Panel>
     </>
   );
@@ -670,7 +641,7 @@ export function OverTime({ scope }: { scope: Scope }) {
 
 // Arabic weekday names have no short forms.
 const weekdayName = (d: number, style: "short" | "long" = "long") =>
-  weekdayNames()?.[d] ?? new Date(2026, 1, 1 + d, 12).toLocaleDateString("en-GB", { weekday: style });
+  weekdayNames(style)?.[d] ?? new Date(2026, 1, 1 + d, 12).toLocaleDateString("en-GB", { weekday: style });
 
 export function SpendingCalendar({ scope }: { scope: Scope }) {
   const { data } = scope;
@@ -690,29 +661,29 @@ export function SpendingCalendar({ scope }: { scope: Scope }) {
       <Tiles
         items={[
           {
-            label: t("Average a day"),
+            label: t("Daily Average"),
             value: calendar.average === null ? "—" : fmt(calendar.average),
           },
           {
-            label: t("No-spend days"),
+            label: t("No-Spend Days"),
             value: calendar.noSpendDays,
-            note: tn(calendar.days, "of {count} days · {share}", "of {count} days · {share}", {
+            note: tn(calendar.days, "of {count} day · {share}", "of {count} days · {share}", {
               share: share(calendar.noSpendDays, calendar.days),
             }),
           },
           {
-            label: t("Biggest day"),
+            label: t("Highest-Spending Day"),
             value: biggestDay ? fmt(biggestDay.amount) : "—",
             note: biggestDay ? formatDate(biggestDay.date) : undefined,
           },
           {
-            label: t("Busiest weekday"),
+            label: t("Highest-Spending Weekday"),
             value: biggestDay ? weekdayName(weekdays[topWeekday]) : "—",
             note: biggestDay ? t("{amount} on average", { amount: fmt(byWeekday[topWeekday]) }) : undefined,
           },
         ]}
       />
-      <Panel title={t("Spending by day")}>
+      <Panel title={t("Spending by Day")}>
         {calendar.from && calendar.to ? (
           <HeatCalendar
             from={calendar.from}
@@ -729,7 +700,7 @@ export function SpendingCalendar({ scope }: { scope: Scope }) {
         )}
       </Panel>
       <div className="report-pair">
-        <Panel title={t("By day of the week")} aside={<span className="muted">{t("Average spent")}</span>}>
+        <Panel title={t("By Day of the Week")} aside={<span className="muted">{t("Average spent")}</span>}>
           <ColumnChart
             months={weekdays.map(String)}
             series={[{ key: "avg", label: t("Average"), color: SERIES(0), values: byWeekday }]}
@@ -746,14 +717,14 @@ export function SpendingCalendar({ scope }: { scope: Scope }) {
               ` ${t("Below zero, more came back than was spent on that day, on average: a large refund, or money returned to a category, such as a sale.")}`}
           </p>
         </Panel>
-        <Panel title={t("Biggest days")}>
+        <Panel title={t("Highest-Spending Days")}>
           <ReportTable>
             <table className="fixed" style={table.style}>
               {table.cols}
               <thead>
                 <tr>
                   <th>{t("Date")}{table.grip("label", "Date")}</th>
-                  <th>{t("Day")}{table.grip("value", "Day")}</th>
+                  <th>{t("Weekday")}{table.grip("value", "Weekday")}</th>
                   <th className="num">{t("Spent")}{table.grip("value", "amount")}</th>
                   <th aria-hidden />
                 </tr>

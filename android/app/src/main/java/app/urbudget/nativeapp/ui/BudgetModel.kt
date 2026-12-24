@@ -3,6 +3,7 @@ package app.urbudget.nativeapp.ui
 import androidx.compose.runtime.Immutable
 import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.CategoryStatuses
+import app.urbudget.nativeapp.Snooze
 import app.urbudget.nativeapp.R
 import app.urbudget.nativeapp.Words
 import app.urbudget.nativeapp.Uncategorized
@@ -10,7 +11,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** How a category's line under its name reads: muted, amber, red or green. */
-internal enum class Tone { Muted, Warning, Negative, Positive }
+internal enum class Tone { Muted, Warning, Negative, Positive, Snoozed }
 
 /**
  * One category as the budget list draws it. Plain values with value equality, so after an edit
@@ -33,6 +34,9 @@ internal data class CategoryRowModel(
     val spare: String? = null,
     /** It has a target (a linked loan goal too): its long press offers Edit target, else Create target (Request 71). */
     val hasTarget: Boolean = false,
+    /** What its long press does for the month: true to end its snooze, false to snooze it, null for neither; and whether that's a linked loan's extra payment. */
+    val snooze: Boolean? = null,
+    val loan: Boolean = false,
 )
 
 /**
@@ -61,7 +65,8 @@ internal data class BudgetModel(
     val monthNote: String?,
     /** The longest figures each column must fit, for measuring its width once. */
     val widestAssigned: List<String>,
-    val widestAvailable: List<String>,
+    /** The widest figures in the Available pills, and in the groups' totals over them, which have no pill round them. */
+    val widestAvailable: List<String>, val widestAvailableTotal: List<String>,
 )
 
 /** The budget's groups in budget order, empty ones included (desktop's groupNames with empty). */
@@ -92,8 +97,15 @@ internal fun spendingGroupNames(budget: JSONObject, keeping: String? = null): Li
  * The engine's one Needs-a-category set through [today] (`needsCategory`, attention.rs), or null when
  * it couldn't be read: what needs a category is never counted any other way.
  */
-internal suspend fun BudgetViewModel.needsCategory(today: String = java.time.LocalDate.now().toString()): Uncategorized.Counts? =
-    await("needsCategory", JSONObject().put("asOfDate", today)).getOrNull()?.let(Uncategorized.Counts::of)
+internal suspend fun BudgetViewModel.needsCategory(today: String = java.time.LocalDate.now().toString()): Uncategorized.Counts? {
+    // Budget and Accounts use the same engine result. The register requests a different
+    // date range and keeps its own lines. A stale-query retry can move to a newer snapshot.
+    val snapshot = state.value.budget ?: return null
+    return pages.updating<Uncategorized.Counts?>("needsCategoryThrough", snapshot, today) {
+        await("needsCategory", JSONObject().put("asOfDate", today)).getOrNull()
+            ?.takeIf { state.value.budget === snapshot }?.let(Uncategorized.Counts::of)
+    }
+}
 
 /**
  * Builds the list's model off the main thread, once per budget snapshot and month. [needsCategory] is
@@ -137,7 +149,7 @@ internal fun buildBudgetModel(budget: JSONObject, summary: JSONObject, month: St
             tone = when (state.status) {
                 "negative", "credit" -> Tone.Negative
                 "underfunded" -> Tone.Warning
-                else -> if (line?.kind == "onTrack") Tone.Positive else Tone.Muted
+                else -> if (line?.kind == "onTrack") Tone.Positive else if (state.snoozed && words == null && spare == null) Tone.Snoozed else Tone.Muted
             },
             snoozed = state.snoozed, progress = state.progress, status = state.status, indicator = state.indicator,
             optionalBalance = state.eventually > 0,
@@ -147,6 +159,7 @@ internal fun buildBudgetModel(budget: JSONObject, summary: JSONObject, month: St
             // as "more than needed" does (Request 69).
             needs = state.status != "credit" && state.status != "negative" && words != null,
             spare = spare, hasTarget = total?.optBoolean("hasTarget") == true,
+            snooze = Snooze.isOn(total), loan = Snooze.isLoan(total),
         )
     }
     val byGroup = rows.filterNot { it.hidden }.groupBy { it.group }
@@ -167,7 +180,8 @@ internal fun buildBudgetModel(budget: JSONObject, summary: JSONObject, month: St
         futureAssigned = summary.optLong("futureAssigned"), futureReadyToAssign = summary.optLong("futureReadyToAssign"),
         monthNote = note,
         widestAssigned = widest(rows.map { it.assignedText } + groupTotals.map { it.first } + money(0, currency)),
-        widestAvailable = widest(rows.map { it.availableText } + groupTotals.map { it.second } + money(summary.optLong("uncategorized"), currency)),
+        widestAvailable = widest(rows.map { it.availableText } + money(summary.optLong("uncategorized"), currency)),
+        widestAvailableTotal = widest(groupTotals.map { it.second }),
     )
 }
 

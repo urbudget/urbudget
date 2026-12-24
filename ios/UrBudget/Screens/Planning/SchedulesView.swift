@@ -141,7 +141,7 @@ struct SchedulesView: View {
                 }
             }
             if !model.coming.isEmpty {
-                Section("Coming up") { ForEach(model.coming) { row($0, currency, marked: marked) } }
+                Section("Coming Up") { ForEach(model.coming) { row($0, currency, marked: marked) } }
             }
             if !model.paused.isEmpty {
                 Section("Paused") { ForEach(model.paused) { row($0, currency, marked: marked) } }
@@ -157,11 +157,13 @@ struct SchedulesView: View {
             }
         }
         .groupedList()
+        #if DEBUG
         .onAppear {
-            // Debug builds can open the first schedule's form (`-open schedules -edit schedule`), for screenshots.
+            // Debug builds can open the first schedule's form (`-open schedules -editSchedule`), for screenshots.
             guard ProcessInfo.processInfo.arguments.contains("-editSchedule"), editing == nil, let first = model.coming.first ?? model.due.first else { return }
             editing = ScheduleEditorRequest(schedule: first.schedule)
         }
+        #endif
         .navigationTitle("Scheduled")
         .inlineTitle()
         .toolbar {

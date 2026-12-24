@@ -51,6 +51,9 @@ final class PageLoadingGuardTests: XCTestCase {
         "Screens/Budget/GuideJourney.swift:GuideCheckinSheet.body": "Lets the transaction form over the register finish closing before the check-in comes back once everything has a category.",
         "Screens/Budget/GuideLearn.swift:GuideLearnView.body": "Lets Learn lay out its lessons and terms before scrolling to the one search opened it on.",
         "Screens/Transactions/TransactionsList.swift:TransactionsList.focus": "Lets the register take the rows it just reached before scrolling to the transaction search opened it on.",
+        "Screens/Budget/PlanAheadView.swift:PlanPager.body": "A finger sliding along the planner's bars passes many months: the page shows the one it rests on, rather than building each.",
+        "Screens/Budget/PlanAheadView.swift:PlanPager.prepare": "The planner's pages either side are made ready once the swipe or the fade before them is over, one at a time, so none is built while one moves.",
+        "Screens/Budget/PlanAheadParts.swift:LitWhenChanged.body": "How long a figure that just changed stays lit.",
         "Screens/Budget/BudgetView.swift:BudgetView.openCheckin": "Lets Settings (Help) or a sheet over Budget finish closing before the weekly check-in's sheet rises in its place.",
     ]
 

@@ -3,10 +3,11 @@
 use super::*;
 mod decisions;
 mod history;
-mod recording;
+pub(super) mod recording;
+mod result;
+pub(super) use result::Saved;
 // Preserve older queue semantics even when the private codec advances.
-pub(super) const DECISIONS: u8 = 6;
-const CURRENT: u8 = DECISIONS;
+pub(super) const CURRENT: u8 = 6;
 pub(crate) mod legacy;
 mod owners;
 pub(super) use owners::{mechanical_paths, record as record_writers};
@@ -43,6 +44,10 @@ struct Legs {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Action {
+    // Local execution evidence is carried separately from the wire action.
+    // It cannot change an existing edit proof or be supplied by a peer.
+    #[serde(skip)]
+    pub(super) saved: Option<std::sync::Arc<Saved>>,
     pub(super) version: u8,
     pub(super) action_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -65,7 +70,7 @@ pub(crate) struct Action {
     then: Vec<Operation>,
 }
 
-// Only the codec knows the flat v1-v4 shape. A category replacement and
+// The wire representation is flat. A category replacement and
 // ordinary row writes cannot coexist inside an executable operation.
 #[derive(Clone, Debug, PartialEq)]
 enum Operation {
@@ -155,9 +160,6 @@ impl Operation {
     fn kind(&self) -> &'static str {
         self.rows().map_or("replaceCategory", RowWrites::kind)
     }
-    fn has_structural_command(&self) -> bool {
-        self.rows().is_none_or(RowWrites::has_structural_command)
-    }
     fn schema(&self) -> Option<u32> {
         match self {
             Self::Records(rows) => rows.patch.schema_version,
@@ -204,8 +206,8 @@ struct RowWrites {
     transactions: Records,
     legs: BTreeMap<String, Legs>,
     extras: Fields,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    assignment_guards: BTreeMap<String, i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    assignment_guards: Option<BTreeMap<String, i64>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     required_expenses: Vec<Transaction>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -418,6 +420,71 @@ impl Action {
         std::iter::once(&self.first).chain(&self.then)
     }
 
+    // Audit the immutable instruction. A local result is independent
+    // evidence, compared separately when the publication is frozen.
+    #[cfg(feature = "test-support")]
+    fn same_instruction(&self, mut expected: Self) -> bool {
+        expected.saved = self.saved.clone();
+        self == &expected
+    }
+
+    // Exact whitelist. Even an additional guard, secondary command or
+    // empty legacy lifetime field changes what the interpreter may read.
+    #[cfg(feature = "test-support")]
+    pub(crate) fn plain_memo<'a>(&'a self, writers: &Writers) -> Option<&'a str> {
+        let rows = self.first.rows()?;
+        let (id, fields) = rows.transactions.first_key_value()?;
+        let Write::Set(Value::String(_)) = fields.get("memo")? else { return None };
+        if fields.len() != 1 || writers.contains_key(&decisions::lifetime(id)) {
+            return None;
+        }
+        let expected = Self {
+            version: CURRENT,
+            action_id: self.action_id.clone(),
+            first: Operation::Records(Box::new(RowWrites {
+                lifetimes: Some(Writers::new()),
+                transactions: BTreeMap::from([(id.clone(), fields.clone())]),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        self.same_instruction(expected).then_some(id)
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(in crate::ordered_edits) fn posting_target(&self) -> Option<&str> {
+        self.first.rows()?.transactions.first_key_value()
+            .map(|(id, _)| id.as_str())
+    }
+
+    // Recreate exactly the decision made by the one-command posting
+    // editor. An extra guard, a reversal or a second step changes equality.
+    #[cfg(feature = "test-support")]
+    pub(in crate::ordered_edits) fn matches_posting(
+        &self,
+        field: crate::store::PostingField,
+        before: &Transaction,
+        after: &Transaction,
+        owners: &Writers,
+    ) -> bool {
+        if self.version != CURRENT
+            || self.action_id.is_empty()
+            || owners.contains_key(&decisions::lifetime(&before.id))
+        {
+            return false;
+        }
+        let template = Self {
+            version: CURRENT,
+            action_id: self.action_id.clone(),
+            ..Default::default()
+        };
+        let Ok(mut exact) = template.populate_posting(field, before, after) else {
+            return false;
+        };
+        exact.bind_lifetimes(owners);
+        self.same_instruction(exact)
+    }
+
     pub(crate) fn is_unproven(&self) -> bool {
         self.unproven_predecessor
     }
@@ -436,7 +503,6 @@ impl Action {
         let mut parts = parts.into_iter();
         let mut save = parts.next()?;
         for part in parts {
-            save.version = save.version.max(part.version);
             save.then.push(part.first);
             save.then.extend(part.then);
         }
@@ -573,7 +639,7 @@ impl RowWrites {
 // an order hint and a write to a deleted record cannot resurrect it.
 // Narrow the operation in place to the fields that actually passed their
 // guards. Never infer acceptance from a value comparison after the write.
-fn update(row: &mut Object, fields: &mut Fields, version: u8) -> Result<()> {
+fn update(row: &mut Object, fields: &mut Fields) -> Result<()> {
     let mut skipped = Vec::new();
     for (key, write) in fields.iter_mut() {
         match write {
@@ -591,9 +657,9 @@ fn update(row: &mut Object, fields: &mut Fields, version: u8) -> Result<()> {
                     .as_object_mut()
                 {
                     let requested = !child.is_empty();
-                    update(object, child, version)?;
+                    update(object, child)?;
                     if requested && child.is_empty() {
-                        if missing && version >= DECISIONS {
+                        if missing {
                             row.remove(key);
                         }
                         skipped.push(key.clone());
@@ -618,10 +684,10 @@ fn update(row: &mut Object, fields: &mut Fields, version: u8) -> Result<()> {
                 };
                 let (prior, mut items) = rows(key, list).ok_or("Expected durable row IDs")?;
                 edits.retain(|key, op| items.contains_key(key) || !matches!(op, Write::Object(_)));
-                update(&mut items, edits, version)?;
+                update(&mut items, edits)?;
                 if edits.is_empty() && order.is_none() && !*remove_empty {
                     // A stale child edit must not materialize its missing list.
-                    if missing && version >= DECISIONS {
+                    if missing {
                         row.remove(key);
                     }
                     skipped.push(key.clone());
@@ -657,7 +723,6 @@ fn update(row: &mut Object, fields: &mut Fields, version: u8) -> Result<()> {
 fn change_records<T: Keyed + Serialize + serde::de::DeserializeOwned>(
     rows: &mut [T],
     fields: &mut Records,
-    version: u8,
 ) -> Result<()> {
     if fields.is_empty() {
         return Ok(());
@@ -669,7 +734,6 @@ fn change_records<T: Keyed + Serialize + serde::de::DeserializeOwned>(
             update(
                 original.as_object_mut().ok_or("Expected record")?,
                 &mut edits,
-                version,
             )?;
             if !edits.is_empty() {
                 fields.insert(row.key().to_owned(), edits);
@@ -684,7 +748,6 @@ fn write_posting(
     t: &mut Transaction,
     mut fields: Fields,
     guards: Legs,
-    version: u8,
 ) -> Result<Option<(BTreeSet<String>, Fields, Vec<facts::EvidenceEdit>)>> {
     if fields.contains_key("splits") {
         named(t);
@@ -745,41 +808,15 @@ fn write_posting(
             fields.remove("status");
         }
     }
-    update(&mut row, &mut fields, version)?;
+    update(&mut row, &mut fields)?;
     let combined = routes(&row);
     if let Some(source) = combined.get(SRC) {
         for (key, dest) in &combined {
             if key == SRC || dest != source {
                 continue;
             }
-            // A route precondition failed. The stale companion is not a
-            // write. Historical pages retain their original replay semantics.
-            if version >= DECISIONS {
-                return Ok(None);
-            }
-            let companion = if guards.route.get(SRC) == Some(source) {
-                key.as_str()
-            } else {
-                SRC
-            };
-            let Some(valid) = guards.route.get(companion).or_else(|| prior.get(companion)) else {
-                continue;
-            };
-            let (owner, status, generation) = location(companion);
-            if let Some(data) = target(&mut row, companion) {
-                data.insert(owner.into(), json!(valid));
-                data.insert(status.into(), json!("uncleared"));
-                data.insert(
-                    generation.into(),
-                    json!(crate::financial::operation_id(&json!([
-                        &t.id,
-                        companion,
-                        data.get(generation),
-                        source,
-                        valid
-                    ]))),
-                );
-            }
+            // A stale companion is never a write.
+            return Ok(None);
         }
     }
     if let Some(lines) = row
@@ -996,6 +1033,25 @@ impl Trace {
     }
 }
 
+/// Capture the accepted operations during the same execution that checks
+/// the local candidate. No second interpretation at publish time.
+pub(super) fn author(
+    budget: Budget,
+    action: &Action,
+    writers: &mut Writers,
+    trace: &mut Vec<Trace>,
+) -> Result<(Budget, Option<Saved>)> {
+    let mut page = Vec::new();
+    let mut index = HashMap::new();
+    let scope = action.read_set(&budget, &mut index, writers);
+    let parent = scope.parent(&budget)?;
+    let whole = Attempt { aside: &BTreeSet::new(), check_each: false };
+    let next = attempt(budget, std::slice::from_ref(action), writers, Some(trace), false,
+        Some(super::effects::Wire { page: &mut page, view: None }), whole, &mut None)?;
+    let save = page.pop().ok_or("Missing local effect")?;
+    Ok((next.budget, Saved::new(action, parent, save)))
+}
+
 /// A new local save, which has to apply exactly as written or not at all.
 pub(super) fn replay(
     budget: Budget,
@@ -1020,8 +1076,9 @@ pub(super) fn run(
     writers: &mut Writers,
     trace: Option<&mut Vec<Trace>>,
     keep_reversals: bool,
-    resolved: Option<&mut Vec<super::effects::Save>>,
+    resolved: Option<super::effects::Wire>,
 ) -> Result<Projection> {
+    let view = resolved.as_ref().and_then(|wire| wire.view);
     let mut aside = BTreeSet::new();
     let mut check_each = false;
     loop {
@@ -1029,13 +1086,15 @@ pub(super) fn run(
         let mut log = Vec::new();
         let mut page = Vec::new();
         let mut at = None;
+        #[cfg(feature = "test-support")]
+        crate::test_support::sync_metrics::count("interpreter_clone_rows", budget.transactions.len());
         let result = attempt(
             budget.clone(),
             actions,
             &mut owners,
             trace.is_some().then_some(&mut log),
             keep_reversals,
-            resolved.is_some().then_some(&mut page),
+            resolved.is_some().then_some(super::effects::Wire { page: &mut page, view }),
             Attempt { aside: &aside, check_each },
             &mut at,
         );
@@ -1045,8 +1104,8 @@ pub(super) fn run(
                 if let Some(trace) = trace {
                     trace.append(&mut log);
                 }
-                if let Some(resolved) = resolved {
-                    resolved.append(&mut page);
+                if let Some(wire) = resolved {
+                    wire.page.append(&mut page);
                 }
                 return Ok(done);
             }
@@ -1080,11 +1139,12 @@ fn attempt(
     writers: &mut Writers,
     mut trace: Option<&mut Vec<Trace>>,
     keep_reversals: bool,
-    mut resolved: Option<&mut Vec<super::effects::Save>>,
+    mut resolved: Option<super::effects::Wire>,
     how: Attempt,
     at: &mut Option<usize>,
 ) -> Result<Projection> {
     let mut broken = None;
+    let view = resolved.as_ref().and_then(|wire| wire.view);
     let targets: BTreeSet<_> = actions
         .iter()
         .filter_map(|a| a.reverse_of.as_deref())
@@ -1096,11 +1156,7 @@ fn attempt(
     let mut index = HashMap::new();
     for (position, action) in actions.iter().enumerate() {
         *at = None;
-        if !matches!(action.version, 1..=CURRENT)
-            || action.action_id.is_empty()
-            || (!action.then.is_empty()
-                && (action.version < 3 || (action.version < 5 && action.requires.is_some())))
-        {
+        if action.version != CURRENT || action.action_id.is_empty() {
             return Err("UPDATE_REQUIRED: Unknown action format".into());
         }
         if let Some(previous) = seen.insert(&action.action_id, action) {
@@ -1127,26 +1183,16 @@ fn attempt(
         // Evaluate guards against the same parent, before any part of this
         // save writes. Earlier formats only had a single all-or-nothing guard.
         let eligible = action.eligibility(writers);
+        let recorded = action.results_for(&budget, &mut index, writers)?;
+
         let mut operations = vec![];
         for (ordinal, op) in action.operations().enumerate() {
-            if (action.version < 4 && op.has_structural_command())
-                || (action.version < DECISIONS
-                    && op.rows().is_some_and(|r| {
-                        r.lifetimes.is_some()
-                            || r.bank.is_some()
-                            || !r.bank_links.is_empty()
-                            || !r.compensations.is_empty()
-                    }))
-            {
-                *at = None;
-                return Err("UPDATE_REQUIRED: Invalid operation version".into());
-            }
-            let scope = recording::Scope::for_operation(&budget, op, action.version, &mut index);
+            let scope = recording::Scope::for_operation(&budget, op, &mut index, writers);
             // Multi-row operations may discover additional writes (e.g.
             // releasing a bank claim restores an earlier posting). Record
             // them during projection too, so page cuts cannot change owners.
-            let mechanical = action.version >= DECISIONS
-                && (!scope.is_local() || op.rows().is_some_and(|r| !r.legs.is_empty()));
+            let mechanical = !matches!(scope, recording::Scope::Posting(_))
+                || op.rows().is_some_and(|r| !r.legs.is_empty());
             let before =
                 (mechanical || capture || resolved.is_some()).then(|| scope.snapshot(&budget));
             let mut effect = Effect {
@@ -1159,16 +1205,24 @@ fn attempt(
             } else if action.unproven_predecessor {
                 Some("unproven predecessor")
             } else if eligible[ordinal] {
-                apply_one(
-                    &mut budget,
-                    writers,
-                    op.clone(),
-                    action.version,
-                    &mut effect.written,
-                    &mut index,
-                    &mut displaced,
-                    &scope,
-                )?
+                scope.execute(&mut budget, &mut index, op, |budget, index, scope| {
+                    if let Some(group) = recorded.as_ref().and_then(|groups| groups.get(ordinal)) {
+                        #[cfg(feature = "test-support")]
+                        crate::test_support::sync_metrics::count("stored_operation", 1);
+                        group.restore(budget, scope, index, &mut effect.written)?;
+                        Ok(None)
+                    } else {
+                        execution_v6::apply(
+                            budget,
+                            writers,
+                            op.clone(),
+                            &mut effect.written,
+                            index,
+                            &mut displaced,
+                            scope,
+                        )
+                    }
+                })?
             } else {
                 Some("later writer")
             };
@@ -1190,7 +1244,7 @@ fn attempt(
             if effect.reason.is_none() {
                 if let Some(changes) = forward.as_ref().filter(|p| !p.is_empty()) {
                     let preceding = before.as_ref().unwrap();
-                    let links = if action.version >= DECISIONS && changes.accounts.is_some() {
+                    let links = if changes.accounts.is_some() {
                         recording::changed_links(preceding, after)
                     } else {
                         BTreeSet::new()
@@ -1208,17 +1262,30 @@ fn attempt(
                 }
             }
             let materialized = if mechanical || resolved.is_some() {
+                // The others in a shared budget get their own capture of the same step. What it
+                // leaves out isn't in the group, its owners or its reason.
+                let theirs = view.map(|view| super::effects::Group::capture(
+                    before.as_ref().unwrap(), after, forward.clone().unwrap(),
+                    effect.written.clone(), effect.reason, Some(view),
+                )).transpose()?;
                 let mut group = super::effects::Group::capture(
                     before.as_ref().unwrap(),
                     after,
                     forward.unwrap(),
                     effect.written.clone(),
                     effect.reason,
+                    None,
                 )?;
                 if mechanical {
                     group.complete(&mut effect.written);
                 }
-                Some(group)
+                Some(match (theirs, view) {
+                    (Some(mut theirs), Some(view)) => {
+                        if mechanical { theirs.own(&effect.written, view); }
+                        theirs
+                    }
+                    _ => group,
+                })
             } else {
                 None
             };
@@ -1250,8 +1317,8 @@ fn attempt(
                 }
             }
         }
-        if let Some(out) = resolved.as_deref_mut() {
-            out.push(super::effects::Save {
+        if let Some(wire) = resolved.as_mut() {
+            wire.page.push(super::effects::Save {
                 id: action.action_id.clone(),
                 groups,
             });
@@ -1332,440 +1399,4 @@ fn attempt(
     })
 }
 
-// Plan changes on just the touched rows. A superseded operation has made
-// no writes. Unexpected errors invalidate the entire candidate prefix.
-fn apply_one(
-    b: &mut Budget,
-    writers: &Writers,
-    operation: Operation,
-    version: u8,
-    written: &mut BTreeSet<String>,
-    index: &mut HashMap<String, usize>,
-    displaced: &mut BTreeSet<(String, &'static str)>,
-    scope: &recording::Scope,
-) -> Result<Option<&'static str>> {
-    let mut action = match operation {
-        Operation::Records(rows) => *rows,
-        Operation::ReplaceCategory { request, schema } => {
-            let Some(mut next) = request.execute(b, version)? else {
-                return Ok(Some("category replacement unavailable"));
-            };
-            next.assignments
-                .sort_by(|a, b| (&a.month, &a.category_id).cmp(&(&b.month, &b.category_id)));
-            crate::format::raise_to_floor(
-                &mut next,
-                schema.unwrap_or(b.schema_version).max(b.schema_version),
-            );
-            // A replacement can affect references added since it was authored.
-            // Own exactly the changed references, cells and history on this base.
-            written.extend(Action::record(b, &next)?.paths());
-            *b = next;
-            index.clear();
-            return Ok(None);
-        }
-    };
-    if !action.same_lifetimes(writers) {
-        return Ok(Some("posting replaced"));
-    }
-    if let Some(link) = action.bank.take() {
-        return link.execute(b, written);
-    }
-    if version >= DECISIONS && !action.valid_settings(b) {
-        return Ok(Some("number format changed"));
-    }
-    action.resolve_structural(b, writers)?;
-    if version >= DECISIONS && !action.after_delete.is_empty() {
-        for t in action.patch.transactions.iter().flat_map(|r| &r.upsert) {
-            if action
-                .after_delete
-                .contains_key(&owners::child("transactions", &t.id))
-            {
-                written.insert(decisions::lifetime(&t.id));
-            }
-        }
-    }
-    let mut claims = Vec::new();
-    let mut staged = BTreeMap::new();
-    // v1/v2 inferred ownership from the original request. Current writes
-    // start empty and accumulate only accepted fields and side effects.
-    let mut effects = if version < 3 {
-        action.clone()
-    } else {
-        RowWrites::default()
-    };
-    if !action.transactions.is_empty() && index.is_empty() {
-        index.extend(
-            b.transactions
-                .iter()
-                .enumerate()
-                .map(|(n, t)| (t.id.clone(), n)),
-        );
-    }
-    for (id, fields) in std::mem::take(&mut action.transactions) {
-        let Some(&n) = index.get(&id) else {
-            effects.transactions.remove(&id);
-            effects.legs.remove(&id);
-            continue;
-        };
-        let prior = &b.transactions[n];
-        let mut next = prior.clone();
-        let guards = action.legs.remove(&id).unwrap_or_default();
-        let Some((added, accepted, evidence)) = write_posting(&mut next, fields, guards, version)?
-        else {
-            return Ok(Some("posting route changed"));
-        };
-        for key in added {
-            claims.push((id.clone(), key));
-        }
-        // A valid endpoint change and a valid conversion can compose into
-        // an invalid route. Keep the preceding posting intact in that case.
-        if version >= 4 && next.splits.is_empty() {
-            if let Some(to) = &next.transfer_account_id {
-                let on_budget = |id: &str| {
-                    b.accounts
-                        .iter()
-                        .chain(action.required_accounts.iter())
-                        .find(|account| account.id == id)
-                        .map(|account| account.on_budget())
-                };
-                if matches!((on_budget(&next.account_id), on_budget(to)), (Some(x), Some(y)) if x != y)
-                {
-                    return Ok(Some("posting route changed"));
-                }
-            }
-        }
-        if version >= 4
-            && next.transfer_account_id.is_some()
-            && next
-                .splits
-                .iter()
-                .any(|s| crate::ledger::transfer(s).is_some())
-        {
-            return Ok(Some("posting form changed"));
-        }
-        if next.transfer_account_id.is_none() && next.splits.is_empty() && !prior.splits.is_empty()
-        {
-            return Ok(Some("last required split"));
-        }
-        if next.splits.len() > 100 && prior.splits.len() <= 100 {
-            return Ok(Some("split capacity"));
-        }
-        if version >= 3 {
-            // Keep explicit writes that passed the guards, even if another
-            // device already set that value. Also own derived changes.
-            effects.transactions.insert(id.clone(), accepted);
-            if !evidence.is_empty() {
-                effects.legs.entry(id.clone()).or_default().evidence = evidence;
-            }
-            if *prior != next {
-                let (fields, legs) = posting(prior, &next)?;
-                let mut derived = RowWrites::default();
-                derived.transactions.insert(id.clone(), fields);
-                derived.legs.insert(id.clone(), legs);
-                written.extend(derived.paths());
-            }
-        } else if *prior != next {
-            let (writes, legs) = posting(prior, &next)?;
-            effects.transactions.insert(id.clone(), writes);
-            effects.legs.insert(id.clone(), legs);
-        } else if effects.legs.get(&id).is_some_and(|l| {
-            !l.status.is_empty() || l.reconciliation.is_some() || !l.evidence.is_empty()
-        }) {
-            effects.transactions.remove(&id);
-            effects.legs.remove(&id);
-        }
-        staged.insert(id, next);
-    }
-    let exists = |id: &str| {
-        b.categories.iter().any(|c| c.id == id)
-            || action
-                .patch
-                .categories
-                .iter()
-                .flat_map(|c| &c.upsert)
-                .any(|c| c.id == id)
-    };
-    if action
-        .patch
-        .assignments
-        .iter()
-        .flat_map(|c| &c.upsert)
-        .any(|a| !exists(&a.category_id))
-    {
-        return Ok(Some("retired category"));
-    }
-    let deletes = |rows: Option<&Vec<String>>| rows.is_some_and(|ids| !ids.is_empty());
-    let scheduled = if deletes(action.patch.accounts.as_ref().map(|c| &c.delete))
-        || deletes(action.patch.categories.as_ref().map(|c| &c.delete))
-    {
-        schedules::others(b, &action.extras)?
-    } else {
-        vec![]
-    };
-    // Evaluate deletions against the proposed membership of the entire
-    // save, including removals later in the same command.
-    let removed = |id: &String| {
-        action
-            .patch
-            .transactions
-            .as_ref()
-            .is_some_and(|rows| rows.delete.contains(id))
-    };
-    if let Some(accounts) = action
-        .patch
-        .accounts
-        .as_ref()
-        .filter(|c| !c.delete.is_empty())
-    {
-        let used = b
-            .transactions
-            .iter()
-            .filter(|t| !removed(&t.id))
-            .map(|t| staged.get(&t.id).unwrap_or(t))
-            .chain(action.patch.transactions.iter().flat_map(|r| &r.upsert))
-            .flat_map(accounts_used)
-            .chain(scheduled.iter().flat_map(|s| accounts_used(&s.transaction)));
-        let retiring: BTreeSet<_> = accounts.delete.iter().map(String::as_str).collect();
-        if used.into_iter().any(|id| retiring.contains(id)) {
-            return Ok(Some("account still referenced"));
-        }
-    }
-    let in_use = |id: &String| {
-        b.transactions
-            .iter()
-            .filter(|t| !removed(&t.id))
-            .map(|t| staged.get(&t.id).unwrap_or(t))
-            .chain(action.patch.transactions.iter().flat_map(|r| &r.upsert))
-            .flat_map(|t| &t.splits)
-            .chain(scheduled.iter().flat_map(|s| &s.transaction.splits))
-            .any(|l| l.category_id.as_ref() == Some(id))
-            || b.assignments.iter().any(|row| {
-                &row.category_id == id
-                    && !action
-                        .patch
-                        .assignments
-                        .iter()
-                        .flat_map(|r| &r.delete)
-                        .any(|k| &k.category_id == id && k.month == row.month)
-            })
-    };
-    if action
-        .patch
-        .categories
-        .iter()
-        .flat_map(|c| &c.delete)
-        .any(in_use)
-    {
-        return Ok(Some("category still referenced"));
-    }
-    // Funding commands are explicit, including sums that happen to be equal.
-    // Stage the command after applying structural inserts where necessary.
-    if action
-        .funding
-        .iter()
-        .flat_map(|f| f.targets())
-        .any(|(_, id)| !exists(id))
-    {
-        return Ok(Some("retired funding target"));
-    }
-    let templates = schedules::apply(b, &mut action.extras, version)?;
-    let own_schedules = action.extras.remove("schedules");
-    // Only supply definitions still required by an actual resulting posting.
-    // A stale edit to a removed transaction must never recreate its account.
-    let posting_rows = || {
-        staged
-            .values()
-            .chain(action.patch.transactions.iter().flat_map(|r| &r.upsert))
-            .chain(&templates)
-    };
-    for account in std::mem::take(&mut action.required_accounts) {
-        if !b.accounts.iter().any(|c| c.id == account.id)
-            && posting_rows()
-                .flat_map(accounts_used)
-                .any(|id| id == account.id)
-        {
-            effects
-                .patch
-                .accounts
-                .get_or_insert_with(|| Collection {
-                    upsert: vec![],
-                    delete: vec![],
-                    order: None,
-                })
-                .upsert
-                .push(account.clone());
-            b.accounts.push(account);
-        }
-    }
-    for category in std::mem::take(&mut action.required_categories) {
-        let payment_needed = category.payment_account().is_some_and(|id| {
-            posting_rows()
-                .flat_map(accounts_used)
-                .any(|account| account == id)
-                && !b.categories.iter().any(|c| c.payment_account() == Some(id))
-                && !action
-                    .patch
-                    .categories
-                    .iter()
-                    .flat_map(|r| &r.upsert)
-                    .any(|c| c.payment_account() == Some(id))
-        });
-        if !b.categories.iter().any(|c| c.id == category.id)
-            && (payment_needed
-                || posting_rows()
-                    .flat_map(|t| &t.splits)
-                    .any(|s| s.category_id.as_ref() == Some(&category.id)))
-        {
-            effects
-                .patch
-                .categories
-                .get_or_insert_with(|| Collection {
-                    upsert: vec![],
-                    delete: vec![],
-                    order: None,
-                })
-                .upsert
-                .push(category.clone());
-            b.categories.push(category);
-        }
-    }
-    if rules::replace_installments(b, &action.installments, displaced) {
-        index.clear();
-    }
-    for expense in std::mem::take(&mut action.required_expenses) {
-        if !b.transactions.iter().any(|t| t.id == expense.id) {
-            if version >= 4 {
-                written.insert(owners::child("transactions", &expense.id));
-            }
-            b.transactions.push(expense);
-            index.clear();
-        }
-    }
-    if let Some(change) = &mut action.patch.transactions {
-        if !change.delete.is_empty() && !action.unlinked_deletes.is_empty() {
-            let requested = change.delete.iter().map(String::as_str).collect::<BTreeSet<_>>();
-            let linked = linked_expenses(
-                b.transactions
-                    .iter()
-                    .filter(|t| !requested.contains(t.id.as_str()))
-                    .map(|t| staged.get(&t.id).unwrap_or(t)),
-            );
-            change.delete.retain(|id| {
-                !action.unlinked_deletes.contains(id) || !linked.contains(id.as_str())
-            });
-        }
-        if let Some(legacy) = &mut effects.patch.transactions {
-            legacy.delete.clone_from(&change.delete);
-        }
-        for t in &change.upsert {
-            for id in legacy::claims(t)?.into_values() {
-                claims.push((t.id.clone(), id));
-            }
-        }
-    }
-    rules::payment_links(b, &action.patch, displaced);
-    if version == 1 {
-        rules::assignments(b, &action.patch, &action.assignment_guards, displaced);
-    }
-    change_records(&mut b.accounts, &mut action.accounts, version)?;
-    change_records(&mut b.categories, &mut action.categories, version)?;
-    rules::distinct_payees(b, &mut action.extras);
-    update(&mut b.extra, &mut action.extras, version)?;
-    action.extras.extend(own_schedules.map(|write| ("schedules".to_owned(), write)));
-    if version >= DECISIONS
-        && action.extras.contains_key("flagNames")
-        && b.extra
-            .get("flagNames")
-            .and_then(Value::as_object)
-            .is_some_and(Map::is_empty)
-    {
-        b.extra.remove("flagNames");
-    }
-    if version >= 3 {
-        // These collections have been narrowed in place. All transaction
-        // writes were consumed above, so only structural rows remain here.
-        action.legs.clear();
-        written.extend(action.paths());
-    }
-    for (id, t) in staged {
-        if let Some(&n) = index.get(&id) {
-            b.transactions[n] = t;
-        } else if let Some(row) = b.transactions.iter_mut().find(|r| r.id == id) {
-            *row = t;
-        }
-    }
-    let postings = action.patch.transactions.is_some() || !effects.transactions.is_empty();
-    if action.patch.transactions.is_some() {
-        index.clear();
-    }
-    let assignments = action.patch.assignments.is_some() || !action.funding.is_empty();
-    let has_schema = action.patch.schema_version.is_some();
-    let movements = action
-        .movement
-        .take()
-        .into_iter()
-        .chain(action.compensations)
-        .map(|row| -> Result<_> {
-            let month = row["month"]
-                .as_str()
-                .ok_or("Invalid movement month")?
-                .to_owned();
-            let prior = crate::workflows::assigned_in(b, &month);
-            Ok((row, month, prior))
-        })
-        .collect::<Result<Vec<_>>>()?;
-    action.patch.apply(b);
-    if !crate::commands::Funding::apply_all(b, &action.funding)? {
-        return Err("Missing funding target after structural writes".into());
-    }
-    for (mut row, month, prior) in movements {
-        let changes = crate::workflows::movement_changes(b, &month, &prior);
-        // Quick Assign can explicitly approve an unchanged allocation.
-        // Retain that approval even when this parent needs zero cents.
-        if !changes.is_empty() || row["kind"] == "quickAssign" {
-            row["changes"] = Value::Array(changes);
-            let id = row["operationId"]
-                .as_str()
-                .ok_or("Missing movement identity")?;
-            let moves = b
-                .extra
-                .entry("moneyMoves")
-                .or_insert_with(|| json!([]))
-                .as_array_mut()
-                .ok_or("Invalid movement history")?;
-            if !moves.iter().any(|r| r["operationId"] == id) {
-                written.insert(owners::child("extras/moneyMoves", id));
-                // Appending elsewhere cannot block a guarded reversal.
-                moves.push(row);
-            }
-        }
-    }
-    if assignments {
-        b.assignments
-            .sort_by(|a, b| (&a.month, &a.category_id).cmp(&(&b.month, &b.category_id)));
-    }
-    rules::apply_funding(
-        b,
-        if version >= 3 {
-            &action.categories
-        } else {
-            &effects.categories
-        },
-    );
-    if scope.is_local() {
-        written.extend(effects.paths());
-        return Ok(written.is_empty().then_some("target unavailable"));
-    }
-    if postings {
-        let prior = b.transactions.len();
-        ownership(b, &claims, displaced)?;
-        if prior != b.transactions.len() {
-            index.clear();
-        }
-        facts::resume(b)?;
-    }
-    let floor = b.schema_version;
-    crate::format::raise_to_floor(b, floor);
-    written.extend(effects.paths());
-    Ok((version >= 3 && written.is_empty() && !has_schema).then_some("target unavailable"))
-}
+mod execution_v6;

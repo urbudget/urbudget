@@ -92,6 +92,56 @@ class PlannerModelTest {
         assertEquals(listOf(other, rent, listOf(PlanEdit.Remove("food", "2027-03"))), PlanSteps.without(steps, "food", entry(true, "2027-03", "2027-04"), saved))
     }
 
+    /** December 2026 on, with food snoozed in the [asleep] months, as the engine lists them. */
+    private fun sleeping(asleep: List<String>): BudgetPlan = parsePlan(JSONObject().put("currentMonth", "2026-12")
+        .put("months", JSONArray().apply {
+            PlanPeriods.months("2026-12", "2027-04").forEach { m ->
+                val on = m in asleep
+                put(JSONObject().put("month", m).put("planned", m > "2026-12").put("categories", JSONArray().put(JSONObject().put("id", "food").put("monthTarget", if (on) 0 else 50000)
+                    .put("hasTarget", true).put("snooze", if (on) "on" else "can").put("snoozed", on).put("snoozedUntil", if (on) "2027-04" else JSONObject.NULL))))
+            }
+        })
+        .put("snoozes", JSONObject().put("food", JSONArray().apply { asleep.forEach { put(JSONObject().put("from", it).put("through", it).put("pending", false).put("removed", false)) } })))
+
+    @Test fun aSnoozedMonthSaysSoAndShowsTheMoon() {
+        val plan = sleeping(listOf("2027-02"))
+        val row = plan.row("2027-02", "food")!!
+        assertEquals(PlanCell.Snoozed, PlannerRules.cell(row))
+        assertEquals("Snoozed", PlannerRules.words(PlanCell.Snoozed, true))
+        assertEquals(true, row.snooze)
+        assertEquals("2027-04", row.snoozedUntil)
+        assertTrue(PlannerRules.asleep(PlanShow.Target, row))
+        assertTrue(PlannerRules.asleep(PlanShow.Status, row))
+        // Its other figures are still figures.
+        assertFalse(PlannerRules.asleep(PlanShow.Available, row))
+        val awake = plan.row("2027-03", "food")!!
+        assertEquals(false, awake.snooze)
+        assertFalse(PlannerRules.asleep(PlanShow.Target, awake))
+        assertTrue(PlannerRules.moved(PlanShow.Status, row, sleeping(emptyList()).row("2027-02", "food"), false))
+        // Money over comes first, as on the Budget page.
+        assertEquals(PlanCell.Overfunded, PlannerRules.cell(row.copy(surplus = 100)))
+    }
+
+    @Test fun aSnoozeMadeHereIsTakenBackAndASavedOneEnded() {
+        fun step(from: String, through: String, on: Boolean) = listOf<PlanEdit>(PlanEdit.Snooze("food", from, through, on))
+        val awake = sleeping(emptyList())
+        val made = PlanSteps.withSnooze(emptyList(), "food", "2027-02", "2027-02", true, awake)
+        assertEquals(listOf(step("2027-02", "2027-02", true)), made)
+        assertEquals(emptyList<PlanStep>(), PlanSteps.withSnooze(made, "food", "2027-02", "2027-02", false, awake))
+        // One the budget has takes a step of its own, which snoozing it again takes back.
+        val saved = sleeping(listOf("2027-02"))
+        val ended = PlanSteps.withSnooze(emptyList(), "food", "2027-02", "2027-02", false, saved)
+        assertEquals(listOf(step("2027-02", "2027-02", false)), ended)
+        assertEquals(emptyList<PlanStep>(), PlanSteps.withSnooze(ended, "food", "2027-02", "2027-02", true, saved))
+        // March alone woken, after two were snoozed: both steps stay.
+        val two = PlanSteps.withSnooze(emptyList(), "food", "2027-02", "2027-03", true, awake)
+        assertEquals(listOf(step("2027-02", "2027-03", true), step("2027-03", "2027-03", false)), PlanSteps.withSnooze(two, "food", "2027-03", "2027-03", false, awake))
+        // Taking away the first of two that overlap would leave February snoozed: it's ended by a step instead.
+        val both = PlanSteps.withSnooze(PlanSteps.withSnooze(emptyList(), "food", "2027-02", "2027-02", true, awake), "food", "2027-01", "2027-03", true, awake)
+        assertEquals(3, PlanSteps.withSnooze(both, "food", "2027-02", "2027-02", false, awake).size)
+        assertEquals(made, PlanSteps.read(PlanSteps.write(made)))
+    }
+
     @Test fun howTheForecastCountsATargetReplacesAnEarlierChoice() {
         val steps = PlanSteps.withTreatment(emptyList(), "food", "everyday", "automatic")
         assertEquals("everyday", PlanSteps.treatment(steps, "food"))
@@ -232,7 +282,7 @@ class PlannerModelTest {
 
     @Test fun aMonthDayByDayAddsUp() {
         val forecast = parseForecast(JSONObject().put("opening", 100000).put("line", JSONArray((0..41).map { i -> if (i >= 10) 90000 - i * 100 else 100000 - i * 100 }))
-            .put("ahead", JSONObject().put("change", JSONArray((0..41).map { -it * 100 })).put("planned", JSONArray()))
+            .put("ahead", JSONObject().put("change", JSONArray((0..41).map { -it * 100 })).put("planned", JSONArray()).put("incomeSource", "expected"))
             .put("events", JSONArray().put(JSONObject().put("date", "2027-01-01").put("amount", -10000).put("payee", "Rent").put("accountId", "a")))
             .put("comingUp", JSONArray().put(JSONObject().put("date", "2027-01-01").put("amount", -10000).put("event", 0).put("balance", 89000)))
             .put("pastDays", JSONArray().put(JSONObject().put("date", "2026-12-03").put("moneyIn", 5000).put("moneyOut", 2000))))
@@ -246,12 +296,42 @@ class PlannerModelTest {
         val of = january.figures.associate { it.label to it.amount }
         // What it starts with, less what's known, and what the plan spreads over the days, is what it ends with.
         assertEquals(of.getValue(R.string.balance_at_the_end),
-            of.getValue(R.string.balance_at_the_start) + of.getValue(R.string.report_known_money_in) - of.getValue(R.string.report_known_money_out) + of.getValue(R.string.expected_income_less_everyday_spending))
+            of.getValue(R.string.balance_at_the_start) + of.getValue(R.string.report_known_money_in) - of.getValue(R.string.report_known_money_out) + of.getValue(R.string.reports_everyday))
         assertEquals("2027-01-31", january.days.last().date)
         // The lowest day is the last: nothing lower to point at before it.
         assertNull(january.lowest)
         val asked = PlanDays.params("2026-12", "2026-12-22")
         assertEquals(listOf("2026-12-22", "2026-12-31", "2026-12-01"), listOf("today", "through", "from").map { asked.getString(it) })
         assertFalse(PlanDays.params("2027-01", "2026-12-22").has("from"))
+    }
+
+    @Test fun aMonthNothingComesInToHasNoBalanceToFall() {
+        fun days(month: String, ahead: JSONObject = JSONObject(), pay: Boolean = false) = PlanDays.of(month, "2026-12-22", parseForecast(JSONObject().put("opening", 100000).put("line", JSONArray((0..41).map { 100000 - it * 5000 }))
+            .put("ahead", ahead.put("change", JSONArray((0..41).map { -it * 5000 })).put("planned", JSONArray()))
+            .put("events", JSONArray().put(JSONObject().put("date", "2027-01-05").put("amount", -10000).put("payee", "Rent").put("accountId", "a")).put(JSONObject().put("date", "2026-12-28").put("amount", 300000).put("payee", "Work").put("accountId", "a")))
+            .put("comingUp", JSONArray().put(JSONObject().put("date", "2027-01-05").put("amount", -10000).put("event", 0).put("balance", 0)).apply { if (pay) put(JSONObject().put("date", "2026-12-28").put("amount", 300000).put("event", 1).put("balance", 0)) }))) { null }
+        val january = days("2027-01")
+        assertTrue(january.noIncome)
+        assertTrue(january.days.all { it.balance == null })
+        assertEquals(0, january.below)
+        assertNull(january.lowest)
+        // What goes out is still there, and nothing says what's left of it.
+        assertEquals("Rent", january.days[4].items.single().name)
+        assertEquals(listOf(R.string.report_known_money_in, R.string.report_known_money_out, R.string.reports_everyday), january.figures.map { it.label })
+        // This month starts from what's in the accounts.
+        val december = days("2026-12")
+        assertTrue(december.noIncome)
+        assertEquals(100000L, december.days[21].balance)
+        assertEquals(55000L, december.days[30].balance)
+        // A figure typed (0 too), what came in lately or something scheduled is income to count on.
+        listOf(days("2027-01", JSONObject().put("incomeSource", "expected")), days("2027-01", JSONObject().put("incomeSource", "history").put("incomeMonthly", 300000)),
+            days("2027-01", JSONObject().put("income", 300000)), days("2027-01", pay = true)).forEach {
+            assertFalse(it.noIncome)
+            assertEquals(50000L, it.days[0].balance)
+        }
+        // None came in over the last months either.
+        assertTrue(days("2027-01", JSONObject().put("incomeSource", "history")).noIncome)
+        // Income with no payday is in what's spread over the days, and said to be.
+        assertTrue(days("2027-01", JSONObject().put("income", 300000)).figures.any { it.label == R.string.expected_income_less_everyday_spending })
     }
 }

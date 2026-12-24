@@ -38,6 +38,10 @@
   /* The attention colour as a mark on the page (icons, rings): yellow that still shows on white. */
   --attention-ink: #9a6b00;
   --zero-soft: #f1f1f4;
+  /* A target snoozed for the month: asleep, neither done nor wanting. Dusk violet, apart from the
+     green, orange and red a target that's awake shows. */
+  --snooze: #5a4bc4;
+  --snooze-soft: #efedfc;
   /* Transaction flags (register.css): Apple's system hues, as fills beside a name, never as text. */
   --flag-red: #ff3b30;
   --flag-orange: #ff9500;
@@ -123,6 +127,8 @@
     --on-attention: #14161a;
     --attention-ink: #e2b44a;
     --zero-soft: #252b32;
+    --snooze: #b3a7ff;
+    --snooze-soft: #282543;
     --flag-red: #e5484d;
     --flag-orange: #f76b15;
     --flag-yellow: #e2a336;
@@ -177,6 +183,8 @@
   --on-attention: #14161a;
   --attention-ink: #e2b44a;
   --zero-soft: #252b32;
+  --snooze: #b3a7ff;
+  --snooze-soft: #282543;
   --flag-red: #e5484d;
   --flag-orange: #f76b15;
   --flag-yellow: #e2a336;

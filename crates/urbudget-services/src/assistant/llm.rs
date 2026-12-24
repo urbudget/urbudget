@@ -21,10 +21,23 @@ pub enum Provider {
     /// A model the user runs on their own computer or network, through a server that speaks
     /// OpenAI's chat completions (Ollama, LM Studio, llama.cpp and the like). No key.
     Local,
+    /// Any other AI service that speaks OpenAI's chat completions, at an address the user types,
+    /// with their own key for it.
+    Custom,
+}
+impl Provider {
+    /// Whose records of its own replies (`Item::Raw`) the service's requests carry back.
+    pub fn records(self) -> &'static str {
+        match self {
+            Provider::Anthropic => "anthropic",
+            Provider::Custom => "custom",
+            Provider::Chatgpt | Provider::Openai | Provider::Local => "openai",
+        }
+    }
 }
 
-/// What a request is sent with: the service, its bearer token or key, and for a local server
-/// its address (empty otherwise).
+/// What a request is sent with: the service, its bearer token or key, and for a local server or
+/// a service the user added its address (empty otherwise).
 pub struct Credentials {
     pub provider: Provider,
     pub secret: String,
@@ -160,7 +173,7 @@ pub async fn respond(
     match credentials.provider {
         Provider::Chatgpt | Provider::Openai => openai::respond(client, credentials, request, on_delta).await,
         Provider::Anthropic => anthropic::respond(client, credentials, request, on_delta).await,
-        Provider::Local => local::respond(client, credentials, request, on_delta).await,
+        Provider::Local | Provider::Custom => local::respond(client, credentials, request, on_delta).await,
     }
 }
 
@@ -175,7 +188,7 @@ pub async fn models(client: &reqwest::Client, credentials: &Credentials) -> Resu
     match credentials.provider {
         Provider::Chatgpt | Provider::Openai => openai::models(client, credentials).await,
         Provider::Anthropic => anthropic::models(client, credentials).await,
-        Provider::Local => local::models(client, credentials).await,
+        Provider::Local | Provider::Custom => local::models(client, credentials).await,
     }
 }
 

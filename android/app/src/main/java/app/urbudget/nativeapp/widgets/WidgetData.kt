@@ -125,11 +125,8 @@ internal data class WidgetFormat(val decimal: String = ".", val group: String = 
         fun ofBudget(budget: JSONObject, symbolOf: (String) -> String): WidgetFormat {
             val currency = budget.optString("currency", "SAR")
             val symbol = symbolOf(currency)
-            val saved = budget.optJSONObject("numberFormat")
-            return WidgetFormat(
-                saved?.optString("decimal")?.takeIf { it in setOf(".", ",") } ?: ".",
-                saved?.optString("group")?.takeIf { it in setOf(",", ".", " ", "'", "") && saved.has("group") } ?: ",",
-                saved?.optString("symbol")?.takeIf { it in setOf("before", "after", "none") } ?: if (symbol == currency) "after" else "before",
+            val style = Money.formatOf(budget, if (symbol == currency) "after" else "before")
+            return WidgetFormat(style.decimal, style.group, style.symbol,
                 symbol, currency, budget.optString("dateFormat", "iso"))
         }
     }

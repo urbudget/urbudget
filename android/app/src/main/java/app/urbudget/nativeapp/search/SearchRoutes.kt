@@ -136,7 +136,7 @@ object SearchRoutes {
             "budget.quickAssign" -> SearchRoute.Budget("quickAssign", month = month)
             "budget.reduceOverfunding" -> SearchRoute.Budget("reduceOverfunding", month = month)
             "budget.onlyAvailable" -> SearchRoute.Budget("onlyAvailable", month = month)
-            "budget.snooze" -> if (category != null) SearchRoute.Budget("category", category, month, "target") else SearchRoute.Budget("month", month = month)
+            "budget.snooze" -> if (category != null) SearchRoute.Budget("category", category, month, "main") else SearchRoute.Budget("month", month = month)
             "budget.newGroup" -> SearchRoute.Budget("newGroup")
             "budget.newCategory" -> SearchRoute.Budget("newCategory", d.text("group"))
             "budget.subcategories" -> if (category != null) SearchRoute.Budget("category", category, month, "subcategories") else SearchRoute.Budget("month", month = month)

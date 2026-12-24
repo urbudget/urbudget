@@ -46,7 +46,7 @@ pub async fn dispatch(
         "assistant_cancel_sign_in" => { assistant_cancel_sign_in(assistant); Ok(Value::Null) }
         "assistant_sign_out" => encoded(assistant_sign_out(assistant).await?),
         "assistant_settings" => encoded(assistant_settings(assistant, argument(&params, "change")?)?),
-        "assistant_set_key" => encoded(assistant_set_key(assistant, argument(&params, "provider")?, argument(&params, "key")?).await?),
+        "assistant_set_key" => encoded(assistant_set_key(assistant, argument(&params, "provider")?, argument(&params, "key")?, optional(&params, "at")?).await?),
         "assistant_forget_key" => encoded(assistant_forget_key(assistant, argument(&params, "provider")?)?),
         "assistant_models" => encoded(assistant_models(assistant, optional(&params, "refresh")?).await?),
         "assistant_threads" => encoded(assistant_threads(db, assistant)?),

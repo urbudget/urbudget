@@ -7,7 +7,7 @@ import { percent, useLoanActions } from "./Planning";
 import { span } from "./LoanPlanner";
 import type { Comparison, Strategy } from "./loanQuote";
 import { today, type Budget } from "./types";
-import { t } from "./i18n";
+import { t, tc } from "./i18n";
 import { PrivateAmountInput, useMasked } from "./ui/privacy";
 import "./loans.css";
 
@@ -15,7 +15,7 @@ const EXCLUDED = {
   noTerms: () => t("No loan details yet"),
   needsRepair: () => t("Its details need repair"),
   newerVersion: () => t("Set up in a newer version"),
-  paidOff: () => t("Paid off"),
+  paidOff: () => tc("status", "Paid off"),
 };
 
 /**

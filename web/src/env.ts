@@ -31,10 +31,17 @@ export interface Env {
   REVIEW_ACCOUNTS?: string;
   /** "1" in local development: sign-in responses include the code, and emails are only logged. */
   DEV_LOGIN_CODES?: string;
-  /** Enables first-time sync v2 setup/migration only. Absent in production until approved. */
+  /** Durable Object binding for live sync notifications. */
   SYNC_LIVE?: DurableObjectNamespace;
   SYNC_LIVE_ENABLED?: string;
-  SYNC_ACTIONS_ENABLED?: string;
+  SYNC_SHARING_ENABLED?: string;
+  /** New sponsoring owners only. Absent, invalid or zero keeps enrollment closed. */
+  SYNC_SHARING_PERCENT?: string;
+  /** Stop ordinary shared financial writes without stopping reads, rotation or private sync. */
+  SYNC_SHARED_WRITES_PAUSED?: string;
+  SYNC_ADMISSIONS_ENABLED?: string;
+  /** Which budgets may move to the new format: "1" any, "updated" those of an account whose devices
+   *  all have an app that opens it, and "0" none. What has moved keeps syncing. */
   SYNC_EFFECTS_ENABLED?: string;
   SYNC_LIVE_PERCENT?: string;
   SYNC_LIVE_SHADOW?: string;

@@ -35,6 +35,8 @@ object ReportColors {
     /** The same two, lighter: what's planned beside what happened (a category's plan). */
     const val PLANNED_POSITIVE = -5
     const val PLANNED_NEGATIVE = -6
+    /** A category's spending with no subcategory: a grey of its own, as Other's can be beside it. */
+    const val PLAIN = -7
     const val DIVERGING_POSITIVE = 0
     const val DIVERGING_NEGATIVE = 7
     /** A line over columns (net worth, net flow, the surplus): a series colour of its own, never the grid's ink. */
@@ -266,7 +268,47 @@ data class ReportFigures(
     val cashAgeChange: Long? = null, val cashAgeHighest: Long? = null, val cashAgeLowest: Long? = null,
     /** "nothing", "about", "spendingMore" or "spendingLess". */
     val incomeLead: String = "nothing",
+    /** Each category that has subcategories, by its id: what they spent over the range. */
+    val subcategories: Map<String, ReportSubcategories> = emptyMap(),
 )
+
+/**
+ * A category's spending over the range by subcategory (figures.rs `Subcategories`): a row per child
+ * with any, most first, then No subcategory. They add up to the category's spending. [other] is the
+ * children past the seventh together, as the folds put groups; null when nothing is folded.
+ */
+@Immutable
+data class ReportSubcategories(val rows: List<Row> = emptyList(), val averagePerDay: Long? = null, val other: FoldOther? = null) {
+    /**
+     * A child ([id]), or No subcategory (null). [slot] is its colour, 0 to 6, null when it's folded
+     * into Other and for No subcategory; [months] are in the report's own order; [change] is the
+     * last month against the average before it, null when nothing changed.
+     */
+    @Immutable
+    data class Row(val id: String?, val name: String, val archived: Boolean, val slot: Int?, val amount: Long, val months: List<Long>, val average: Long = 0,
+                   val change: MonthChange? = null) {
+        /** Its key in the charts and lists, and which of the category's lines it opens ([SubcategoryChoice]). */
+        val key: String get() = id ?: SubcategoryChoice.PLAIN
+        val color: Int get() = if (id == null) ReportColors.PLAIN else slot ?: ReportColors.OTHER
+    }
+    /** The children with activity in the range (not No subcategory). */
+    val children: List<Row> get() = rows.filter { it.id != null }
+}
+
+private fun parseSubcategories(json: JSONObject?): Map<String, ReportSubcategories> = json?.let { o ->
+    o.keys().asSequence().associateWith { id ->
+        val category = o.getJSONObject(id)
+        ReportSubcategories(
+            category.list("rows").map { row ->
+                ReportSubcategories.Row(subcategoryId(row), subcategoryName(row), row.optBoolean("archived"), if (row.isNull("slot")) null else row.optInt("slot"),
+                    row.optLong("amount"), row.longs("months"), row.optLong("average"), row.optJSONObject("change")?.let { MonthChange(it.optLong("change"), it.optLong("average")) })
+            },
+            category.long("averagePerDay"),
+            category.optJSONObject("other")?.let { other ->
+                FoldOther(other.optJSONArray("keys")?.let { k -> List(k.length()) { k.optString(it) } }.orEmpty().toSet(), other.optLong("amount"), other.longs("months"), other.optLong("average"))
+            })
+    }
+}.orEmpty()
 
 @Immutable
 data class ReportData(
@@ -363,7 +405,7 @@ fun parseReport(json: JSONObject): ReportData {
 }
 
 /** The engine's figures beside a report's totals (reports/figures.rs `Figures`, flattened into the report). */
-private fun parseFigures(json: JSONObject): ReportFigures {
+internal fun parseFigures(json: JSONObject): ReportFigures {
     val calendar = json.optJSONObject("calendar") ?: JSONObject()
     val biggestDay = calendar.optJSONObject("biggestDay")
     val cashAge = json.optJSONObject("cashAge") ?: JSONObject()
@@ -401,6 +443,7 @@ private fun parseFigures(json: JSONObject): ReportFigures {
         },
         cashAgeChange = cashAge.long("change"), cashAgeHighest = cashAge.long("highest"), cashAgeLowest = cashAge.long("lowest"),
         incomeLead = json.str("incomeLead").ifEmpty { "nothing" },
+        subcategories = parseSubcategories(json.optJSONObject("subcategories")),
     )
 }
 
@@ -428,6 +471,7 @@ fun sectionLabel(section: String): String = when (section) {
     OTHER_INVESTMENTS -> Words[R.string.section_other_investments]
     "property" -> Words[R.string.section_property]
     "vehicles" -> Words[R.string.section_vehicles]
+    "termDeposits" -> Words[R.string.account_type_term_deposit]
     "receivables" -> Words[R.string.section_receivables]
     "otherAssets" -> Words[R.string.section_other_assets]
     "creditCards" -> Words[R.string.section_credit_cards]
@@ -446,10 +490,21 @@ data class ReportAccount(val id: String, val name: String, val archived: Boolean
 @Immutable
 data class ReportCategory(val id: String, val name: String, val group: String, val payment: Boolean)
 
-/** What reports need from a budget snapshot: names, groups in order, accounts and the first month with data. */
+/** Cards only format figures returned by the engine. Opening the overview never needs
+ * account filters, group labels or the first transaction date of a detailed report. */
+@Immutable
+open class ReportMoney(val currency: String) {
+    fun money(cents: Long): String = Money.format(cents, currency)
+    fun money(cents: Double): String = Money.format(Math.round(cents), currency)
+    fun signed(cents: Long) = Money.signed(cents, currency)
+}
+
+internal fun reportMoney(budget: JSONObject) = ReportMoney(budget.str("currency"))
+
+/** The additional context for a detailed report, including the bounds for its date picker. */
 @Immutable
 class ReportBudget(
-    val currency: String,
+    currency: String,
     val accounts: List<ReportAccount>,
     /** The budget's own categories, in their saved order (no report-only bucket). */
     val categories: List<ReportCategory>,
@@ -463,13 +518,10 @@ class ReportBudget(
     val holdings: Set<String> = emptySet(),
     /** Each transfer schedule's two accounts (its own, the other), by schedule id: a scheduled transfer's name. */
     val scheduleTransfers: Map<String, Pair<String, String>> = emptyMap(),
-) {
+) : ReportMoney(currency) {
     val accountsById: Map<String, ReportAccount> = accounts.associateBy { it.id }
     /** The spending-without-a-category group's name, in the language these reports were built in. */
     val needsCategory: String = Words[R.string.category_needed]
-    fun money(cents: Long): String = Money.format(cents, currency)
-    fun money(cents: Double): String = Money.format(Math.round(cents), currency)
-    fun signed(cents: Long) = Money.signed(cents, currency)
     /** A group as reports show it: the person's own name, or the spending that still needs a category. */
     fun groupLabel(group: String) = if (group == UNCATEGORIZED_BUCKET) needsCategory else group
     fun accountName(id: String?): String = accountsById[id]?.name.orEmpty()
@@ -506,7 +558,7 @@ fun parseReportBudget(budget: JSONObject, today: LocalDate): ReportBudget {
         val t = s.optJSONObject("transaction") ?: return@mapNotNull null
         t.str("transferAccountId").takeIf { it.isNotBlank() }?.let { s.str("id") to (t.str("accountId") to it) }
     }.toMap()
-    return ReportBudget(budget.str("currency"), accounts, categories, groupOf, nameOf, spending.toList(), earliest.take(7), holdingAccountIds(budget), transfers)
+    return ReportBudget(budget.str("currency"), accounts, categories, groupOf, nameOf, spending.toList(), earliest.take(7), holdingAccountIds(budget) + budget.list("accounts").filter { it.str("accountType") == "termDeposit" }.map { it.str("id") }, transfers)
 }
 
 
@@ -757,16 +809,18 @@ data class StripModel(
     /** How a single month compares with the one before it. */
     val note: String? = null,
 ) {
-    fun labelled(index: Int): Boolean = (months.lastIndex - index) % max(1, labelStep) == 0
+    /** Whether a column is named, at [step] columns to a name: more than [labelStep] where large text leaves less room, and then counted from the month shown. */
+    fun labelled(index: Int, step: Int = labelStep): Boolean =
+        ((if (step > labelStep) selected?.last ?: months.lastIndex else months.lastIndex) - index) % max(1, step) == 0
 }
 
 /**
- * The strip over a report: each month's spending (or, while a [group] is open, that group's), the
- * report's own months marked, and for a single month how it compares with the one before.
+ * The strip over a report: each month's spending (or, while a [group] or [category] is open, its
+ * own), the report's own months marked, and for a single month how it compares with the one before.
  */
-fun stripModel(months: List<ReportMonth>, ctx: ReportBudget, from: String, to: String, today: String, group: String? = null): StripModel {
+fun stripModel(months: List<ReportMonth>, ctx: ReportBudget, from: String, to: String, today: String, group: String? = null, category: String? = null): StripModel {
     val keys = months.map { it.month }
-    val values = if (group == null) months.map { it.spending } else months.map { it.groups[group] ?: 0L }
+    val values = months.map { if (category != null) it.categories[category] ?: 0L else if (group != null) it.groups[group] ?: 0L else it.spending }
     val labels = keys.map(::monthAbbrev)
     val inside = keys.indices.filter { keys[it] in from..to }
     val at = keys.indexOf(from)
@@ -849,9 +903,13 @@ data class ColumnModel(
     val partial: Int = -1,
     /** How the axis writes a value, to relabel it when series are hidden. */
     val axis: ((Double) -> String)? = null,
+    /** The column to open on where the latest says nothing: a week opens on its busiest day. */
+    val opensOn: Int? = null,
 ) {
+    /** Nothing to draw: every column is zero. */
+    val empty: Boolean get() = series.all { s -> s.values.all { it == 0.0 } }
     /** The column a chart opens on: the latest, unless it's the month still under way. */
-    val opening: Int get() = if (partial == keys.lastIndex && keys.size > 1) keys.lastIndex - 1 else keys.lastIndex
+    val opening: Int get() = opensOn ?: if (partial == keys.lastIndex && keys.size > 1) keys.lastIndex - 1 else keys.lastIndex
 }
 
 @Immutable data class LineSeries(val key: String, val label: String, val color: Int, val values: List<Double?>, val dashed: Boolean = false)
@@ -881,24 +939,31 @@ fun columnModel(
     label: String, keys: List<String>, series: List<ColumnSeries>, format: (Double) -> String, axis: (Double) -> String, unit: String?,
     grouped: Boolean = false, line: LineOverlay? = null, average: Pair<String, Double>? = null,
     xTick: (String, Int) -> XTick? = { k, _ -> monthXTick(k) }, title: (String) -> String = ::monthTitle,
-    current: String? = YearMonth.now().toString(),
+    current: String? = YearMonth.now().toString(), opensOn: Int? = null,
 ): ColumnModel {
     fun at(s: ColumnSeries, i: Int) = s.values.getOrElse(i) { 0.0 }
     val ticks = columnTicks(keys.size, series, grouped, line, average?.second)
     val partial = partialIndex(keys, current)
     val readouts = keys.indices.map { i ->
         buildList {
-            series.filter { at(it, i) != 0.0 }.forEach { add(Readout(it.label, format(at(it, i)), it.color)) }
+            val drawn = series.filter { at(it, i) != 0.0 }
+            drawn.forEach { add(Readout(it.label, format(at(it, i)), it.color)) }
             val total = series.sumOf { at(it, i) }
             val overlay = line?.values?.getOrNull(i)
-            // A line that is the stack's total (net worth) is its total already.
-            if (series.size > 1 && !grouped && (overlay == null || kotlin.math.abs(overlay - total) >= 0.005)) add(Readout(Words[R.string.report_total], format(total), null))
+            // A line that is the stack's total (net worth) is its total already, and so is a part on its own.
+            if (drawn.size != 1 && series.size > 1 && !grouped && (overlay == null || kotlin.math.abs(overlay - total) >= 0.005)) add(Readout(Words[R.string.report_total], format(total), null))
             overlay?.let { add(Readout(line.label, format(it), line.color, line = true)) }
         }
     }
     return ColumnModel(label, keys, series, grouped, line, average?.second, average?.let { Words[R.string.report_average_line, it.first, format(it.second)] }, ticks,
-        ticks.map(axis), unit, keys.mapIndexed { i, k -> xTick(k, i) }, keys.mapIndexed { i, k -> if (i == partial) soFar(title(k)) else title(k) }, readouts,
-        partial, axis)
+        axisLabels(ticks, axis), unit, keys.mapIndexed { i, k -> xTick(k, i) }, keys.mapIndexed { i, k -> if (i == partial) soFar(title(k)) else title(k) }, readouts,
+        partial, axis, opensOn)
+}
+
+/** An axis's words, without a second "0" above the line where there's nothing to draw. */
+private fun axisLabels(ticks: List<Double>, axis: (Double) -> String): List<String> {
+    val zero = axis(0.0)
+    return ticks.map { if (it != 0.0 && zero != AmountPrivacy.MASK && axis(it) == zero) "" else axis(it) }
 }
 
 /** A column chart's scale: its stacks (or tallest bars, grouped) and line, with zero. */
@@ -948,7 +1013,7 @@ fun linesModel(
         series.mapNotNull { s -> s.values.getOrNull(i)?.let { Readout(s.label, format(it), s.color, line = true, dashed = s.dashed) } }
     }
     val ends = series.map { s -> if (series.size <= 4) s.values.lastOrNull { it != null }?.let(format) else null }
-    return LinesModel(label, keys, series, wash, ticks, ticks.map(axis), unit, keys.mapIndexed { i, k -> xTick(k, i) },
+    return LinesModel(label, keys, series, wash, ticks, axisLabels(ticks, axis), unit, keys.mapIndexed { i, k -> xTick(k, i) },
         keys.mapIndexed { i, k -> if (i == partial) soFar(title(k)) else title(k) }, readouts, ends, partial, axis)
 }
 
@@ -979,8 +1044,12 @@ data class BarRowModel(val key: String, val label: String, val valueText: String
     val color: Int = ReportColors.OTHER,
 )
 
-/** What a report figure's transactions are: a category, payee, day or income source over a range. */
-@Immutable data class DrillTarget(val title: String, val dimension: String, val key: String, val from: String? = null, val to: String? = null)
+/**
+ * What a report figure's transactions are: a category, payee, day or income source over a range. A
+ * category's open on [choice] of its lines ([SubcategoryChoice]); its sheet can choose others.
+ */
+@Immutable data class DrillTarget(val title: String, val dimension: String, val key: String, val from: String? = null, val to: String? = null,
+                                  val choice: String = SubcategoryChoice.ALL)
 
 /** How a row of a report's list reads; a Note is a sentence of small print between the rows, More the "Show all" of the rows folded above it. */
 enum class RowStyle { Plain, Section, Group, Child, Total, Net, Muted, Note, More }
@@ -1078,7 +1147,21 @@ data class CategoryView(
     val rows: List<BarRowModel>, val help: String, val changes: ChangesView?,
     /** Every category on one ring, in place of the groups. */
     val flat: Boolean = false,
+    /** The category opened on its subcategories, which the rows and slices then are. */
+    val category: String? = null,
+    /** The categories among the rows that open on their subcategories; the others open their transactions. */
+    val deeper: Set<String> = emptySet(),
+    /** The group an open category was opened from, as it's named; null from the list of every category. */
+    val groupLabel: String? = null,
+    /** An open category's months by subcategory, over a range of several. */
+    val months: SubcategoryMonths? = null,
 ) : ReportView { override val id get() = "categories" }
+
+/**
+ * An open category's spending month by month, stacked by subcategory; [picked] is what each month
+ * was spent on, each row opening its transactions that month.
+ */
+@Immutable data class SubcategoryMonths(val chart: ColumnModel, val legend: List<LegendItem>, val picked: Map<String, List<FigureRow>>)
 
 @Immutable data class PayeeRow(val key: String, val name: String, val label: String, val amountText: String, val detail: String)
 
@@ -1089,10 +1172,19 @@ data class PayeeView(
     val legend: List<LegendItem> = emptyList(),
 ) : ReportView { override val id get() = "payees" }
 
+/**
+ * What a month's spending was made of, as its row under the chart draws it: [parts] in the chart's
+ * colours along a bar [fraction] of the longest month's, [spoken] what the bar says, and [figures]
+ * the parts written out, for the month picked.
+ */
+@Immutable data class SpendingSplit(val parts: List<Pair<Int, Float>>, val fraction: Float, val spoken: String, val figures: List<Readout>)
+
 @Immutable
 data class OverTimeView(val byGroup: Boolean, val tiles: List<Tile>, val chart: ColumnModel, val legend: List<LegendItem>, val rows: List<FigureRow>,
     /** A pinned month's categories, largest first, each opening its transactions that month (as the desktop's Over time). */
-    val monthCategories: Map<String, List<FigureRow>> = emptyMap()) : ReportView { override val id get() = "trends" }
+    val monthCategories: Map<String, List<FigureRow>> = emptyMap(),
+    /** Each row's bar, by the row's key: the months', and their average's. */
+    val splits: Map<String, SpendingSplit> = emptyMap()) : ReportView { override val id get() = "trends" }
 
 @Immutable data class HeatMonth(val index: Int, val text: String)
 
@@ -1244,14 +1336,15 @@ fun flatCategoryView(data: ReportData, ctx: ReportBudget, today: LocalDate): Cat
         Tile(Words[R.string.report_spending], ctx.money(total), spanNote(data)),
         averageTile(data, ctx),
         Tile(Words[R.string.report_biggest_category], top?.label ?: "—", top?.let { "${ctx.money(it.value)} · ${share(it.value, total)}" }),
-        Tile(Words[R.string.report_categories_with_spending], f.categoriesWithSpending.toString()),
+        Tile(Words[R.string.report_categories_with_spending], Money.count(f.categoriesWithSpending.toLong())),
     )
+    val deeper = opening(rows.map { it.key }, f)
     return CategoryView(null, tiles,
         ringed.filter { it.value > 0 }.map { SliceModel(it.key, it.label, it.value, it.color, ctx.money(it.value), share(it.value, positiveTotal), it.tint) },
         ctx.money(total), Words[R.string.report_spent],
-        rows.map { BarRowModel(it.key, it.label, ctx.money(it.value), share(it.value, total), it.color, (max(0L, it.value).toDouble() / most).toFloat(), drill = true, note = it.group, tint = it.tint) },
-        Words[R.string.report_categories_help_group] + " " + Words[R.string.report_categories_help_refunds],
-        changesView(data, ctx, null, YearMonth.from(today).toString(), flat = true), flat = true)
+        rows.map { BarRowModel(it.key, it.label, ctx.money(it.value), share(it.value, total), it.color, (max(0L, it.value).toDouble() / most).toFloat(), drill = true,
+            note = Money.joined(listOfNotNull(it.group, subcategoryCount(it.key, f))), tint = it.tint) },
+        categoriesHelp(deeper), changesView(data, ctx, null, YearMonth.from(today).toString(), flat = true), flat = true, deeper = deeper)
 }
 
 /** How many months the total is over; one month says nothing, its name being over the report. */
@@ -1297,13 +1390,89 @@ fun categoryView(data: ReportData, ctx: ReportBudget, group: String?, today: Loc
         averageTile(data, ctx, group),
         Tile(Words[if (group != null) R.string.report_biggest_category else R.string.report_biggest_group], top?.label ?: "—", top?.let { "${ctx.money(it.value)} · ${share(it.value, total)}" }),
         Tile(Words[if (group != null) R.string.report_categories_with_spending else R.string.report_groups_with_spending],
-            (if (group != null) rows.count { it.value > 0 } else f.groupsWithSpending).toString()),
+            Money.count((if (group != null) rows.count { it.value > 0 } else f.groupsWithSpending).toLong())),
     )
     val colors = rows.associate { it.key to it.color }
-    val help = Words[if (group != null) R.string.report_categories_help_group else R.string.report_categories_help_all] + " " + Words[R.string.report_categories_help_refunds]
+    val deeper = if (group != null) opening(rows.map { it.key }, f) else emptySet()
     return CategoryView(group, tiles, slices, ctx.money(total), group?.let(ctx::groupLabel) ?: Words[R.string.report_spent],
-        barRows(rows.map { Triple(it.key, it.label, it.value) }, { colors[it] }, total, ctx, drill = true), help,
-        changesView(data, ctx, group, YearMonth.from(today).toString()))
+        barRows(rows.map { Triple(it.key, it.label, it.value) }, { colors[it] }, total, ctx, drill = true)
+            .map { if (group != null) it.copy(note = subcategoryCount(it.key, f)) else it },
+        categoriesHelp(deeper.takeIf { group != null }), changesView(data, ctx, group, YearMonth.from(today).toString()), deeper = deeper)
+}
+
+/**
+ * The categories that open on their subcategories: some of their spending in the range is under one.
+ * Any other opens its transactions.
+ */
+fun opening(categories: List<String>, f: ReportFigures): Set<String> = categories.filter { f.subcategories[it]?.children?.isNotEmpty() == true }.toSet()
+
+/** How many subcategories a category's spending is under ("3 subcategories"); null with none. */
+private fun subcategoryCount(category: String, f: ReportFigures): String? =
+    f.subcategories[category]?.children?.size?.takeIf { it > 0 }?.let { Words.count(R.plurals.subcategory_count, it.toLong()) }
+
+/** What a row of the list opens, [deeper] being the categories with subcategories (null for groups), and how refunds count. */
+private fun categoriesHelp(deeper: Set<String>?): String = Words[when {
+    deeper == null -> R.string.report_categories_help_all
+    deeper.isEmpty() -> R.string.report_categories_help_group
+    else -> R.string.report_categories_help_detail
+}] + " " + Words[R.string.report_categories_help_refunds]
+
+/**
+ * A category opened: where its spending went by subcategory, as a group shows its categories. The
+ * rows, their months, averages and change are the report's own ([ReportSubcategories]).
+ */
+fun subcategoryView(data: ReportData, ctx: ReportBudget, category: String, group: String?, today: LocalDate): CategoryView {
+    val f = data.figures
+    val name = ctx.nameOf[category] ?: category
+    val figures = f.subcategories[category] ?: ReportSubcategories()
+    val total = data.categories[category] ?: 0L
+    val children = figures.children
+    val plain = figures.rows.firstOrNull { it.id == null }
+    // The ring keeps the category's own order, so a slice stays in its place from one period to the
+    // next: the coloured ones, Other, and No subcategory last. The list ranks them.
+    val coloured = children.filter { it.slot != null }.sortedBy { it.slot }
+    val parts = coloured.map { Triple(it.key, it.name, it.amount) to it.color } +
+        listOfNotNull(figures.other?.let { Triple("__other", Words[R.string.report_other], it.amount) to ReportColors.OTHER }, plain?.let { Triple(it.key, it.name, it.amount) to it.color })
+    val positive = parts.filter { it.first.third > 0 }
+    val positiveTotal = positive.sumOf { it.first.third }
+    val slices = positive.map { (part, color) -> SliceModel(part.first, part.second, part.third, color, ctx.money(part.third), share(part.third, positiveTotal)) }
+    val top = children.firstOrNull { it.amount > 0 }
+    val tiles = listOf(
+        Tile(Words[R.string.report_spent_in, name], ctx.money(total), Words[R.string.report_of_all_spending, share(total, data.spending)]),
+        if (data.months.size == 1) Tile(Words[R.string.report_average_a_day], figures.averagePerDay?.let(ctx::money) ?: "—")
+        else Tile(Words[R.string.report_monthly_average], ctx.money(f.averages.categories[category] ?: 0L)),
+        Tile(Words[R.string.report_biggest_subcategory], top?.name ?: "—", top?.let { "${ctx.money(it.amount)} · ${share(it.amount, total)}" }),
+        Tile(Words[R.string.report_subcategories_with_spending], Money.count(children.count { it.amount > 0 }.toLong())),
+    )
+    val rows = barRows(figures.rows.map { Triple(it.key, it.name, it.amount) }, { key -> figures.rows.first { it.key == key }.color }, total, ctx, drill = true)
+        .zip(figures.rows) { bar, row -> if (row.archived) bar.copy(note = Words[R.string.reports_subcategory_archived]) else bar }
+    return CategoryView(group, tiles, slices, ctx.money(total), name, rows,
+        Words[R.string.report_subcategories_help] + " " + Words[R.string.report_subcategories_help_refunds],
+        f.changes?.let { c -> changesOf(c, figures.rows.mapNotNull { row -> row.change?.let { Triple(row.key, row.name, it) } }, ctx, YearMonth.from(today).toString()) },
+        category = category, groupLabel = group?.let(ctx::groupLabel), months = if (data.months.size > 1 && figures.rows.isNotEmpty()) subcategoryMonths(data, ctx, category, name, figures, coloured) else null)
+}
+
+private fun subcategoryMonths(data: ReportData, ctx: ReportBudget, category: String, name: String, figures: ReportSubcategories,
+                              coloured: List<ReportSubcategories.Row>): SubcategoryMonths {
+    fun values(months: List<Long>) = data.months.indices.map { (months.getOrNull(it) ?: 0L).toDouble() }
+    // As the ring orders them, so a colour is in the same place on both.
+    val series = (coloured.map { ColumnSeries(it.key, it.name, it.color, values(it.months)) } +
+        listOfNotNull(figures.other?.let { ColumnSeries("__other", Words[R.string.report_other], ReportColors.OTHER, values(it.months)) },
+            figures.rows.firstOrNull { it.id == null }?.let { ColumnSeries(it.key, it.name, it.color, values(it.months)) }))
+        .filter { s -> s.values.any { it != 0.0 } }
+    val chart = columnModel(Words[R.string.report_chart_spending_by_month], data.months.map { it.month }, series, { ctx.money(it) }, moneyAxis, ctx.axisUnit,
+        average = Words[R.string.report_average] to (data.figures.averages.categories[category] ?: 0L).toDouble())
+    val picked = data.months.withIndex().associate { (i, month) ->
+        val spent = figures.rows.map { it to (it.months.getOrNull(i) ?: 0L) }.filter { it.second != 0L }.sortedByDescending { it.second }
+        // No shares once a refund makes the month's figures signed, as Over time's.
+        val signed = spent.any { it.second < 0 }
+        val total = month.categories[category] ?: 0L
+        month.month to spent.map { (row, value) ->
+            FigureRow(row.key, row.name, ctx.money(value), if (signed) null else share(value, total), if (value < 0) Tone.Positive else Tone.None,
+                drill = DrillTarget(name, "category", category, firstDay(month.month), lastDay(month.month), row.key))
+        }
+    }
+    return SubcategoryMonths(chart, series.map { LegendItem(it.label, it.color) }, picked)
 }
 
 /**
@@ -1315,10 +1484,13 @@ fun changesView(data: ReportData, ctx: ReportBudget, group: String?, todayMonth:
     val changes = data.figures.changes ?: return null
     val byCategory = group != null || flat
     val picked = if (byCategory) changes.categories.filterKeys { group == null || ctx.groupOf[it] == group } else changes.groups
+    return changesOf(changes, picked.map { (key, c) -> Triple(key, if (byCategory) ctx.nameOf[key] ?: key else ctx.groupLabel(key), c) }, ctx, todayMonth)
+}
+
+/** The ten rows (key, name and change) that changed the most: groups, categories or a category's subcategories. */
+private fun changesOf(changes: MonthChanges, picked: List<Triple<String, String, MonthChange>>, ctx: ReportBudget, todayMonth: String): ChangesView {
     data class Row(val key: String, val label: String, val value: Long, val detail: String)
-    val rows = picked.map { (key, c) ->
-        Row(key, if (byCategory) ctx.nameOf[key] ?: key else ctx.groupLabel(key), c.change, Words[R.string.report_avg, ctx.money(c.average)])
-    }.sortedByDescending { abs(it.value) }.take(10)
+    val rows = picked.map { (key, label, c) -> Row(key, label, c.change, Words[R.string.report_avg, ctx.money(c.average)]) }.sortedByDescending { abs(it.value) }.take(10)
     val most = max(1L, rows.maxOfOrNull { abs(it.value) } ?: 1L)
     val partial = changes.month == todayMonth
     return ChangesView(
@@ -1412,19 +1584,27 @@ fun overTimeView(data: ReportData, ctx: ReportBudget, byGroup: Boolean): OverTim
     val chart = columnModel(Words[if (byGroup) R.string.report_chart_spending_by_group else R.string.report_chart_spending_by_month], keys,
         if (byGroup) shown else listOf(ColumnSeries("total", Words[R.string.report_spending], 0, totals.map { it.toDouble() })), fmt, moneyAxis, ctx.axisUnit,
         average = Words[R.string.report_average] to average.toDouble())
-    val rows = data.months.mapIndexed { i, m ->
-        FigureRow(m.month, reportMonthName(m.month, short = true), ctx.money(m.spending),
-            if (byGroup) shown.filter { it.values[i] != 0.0 }.joinToString(" · ") { "${Money.own(it.label)} ${ctx.money(it.values[i])}" }.ifEmpty { null } else null)
-    } + FigureRow("__average", Words[R.string.report_average], ctx.money(average),
-        if (byGroup) shown.joinToString(" · ") { s -> "${Money.own(s.label)} ${ctx.money(averages[s.key] ?: 0L)}" }.ifEmpty { null } else null,
-        style = RowStyle.Total)
+    val rows = data.months.map { FigureRow(it.month, reportMonthName(it.month, short = true), ctx.money(it.spending)) } +
+        FigureRow("__average", Words[R.string.report_average], ctx.money(average), style = RowStyle.Total)
+    // Each month as a bar in the chart's colours, as long as its spending beside the longest month's:
+    // the groups' figures in words made a paragraph of every row.
+    fun parts(value: (ColumnSeries) -> Double) = chart.series.map { it to value(it) }.filter { it.second != 0.0 }
+    val rowParts = data.months.mapIndexed { i, m -> m.month to parts { it.values[i] } } +
+        ("__average" to parts { (averages[it.key] ?: average).toDouble() })
+    fun length(parts: List<Pair<ColumnSeries, Double>>) = parts.sumOf { max(0.0, it.second) }
+    val longest = rowParts.maxOf { length(it.second) }
+    val splits = rowParts.filter { length(it.second) > 0 }.associate { (key, parts) ->
+        key to SpendingSplit(parts.filter { it.second > 0 }.map { (s, v) -> s.color to v.toFloat() }, (length(parts) / longest).toFloat(),
+            if (byGroup) parts.joinToString(" · ") { (s, v) -> "${Money.own(s.label)} ${ctx.money(v)}" } else "",
+            if (byGroup) parts.map { (s, v) -> Readout(s.label, ctx.money(v), s.color) } else emptyList())
+    }
     val monthCategories = data.months.associate { m -> m.month to overTimeMonthCategories(m, ctx) }
     return OverTimeView(byGroup, listOf(
         Tile(Words[R.string.report_monthly_average], ctx.money(average)),
         Tile(Words[R.string.report_highest_month], highest?.let { ctx.money(it.spending) } ?: "—", highest?.let { reportMonthName(it.month) }),
         Tile(Words[R.string.report_lowest_month], lowest?.let { ctx.money(it.spending) } ?: "—", lowest?.let { reportMonthName(it.month) }),
         trendTile(data.figures.trend),
-    ), chart, if (byGroup) shown.map { LegendItem(it.label, it.color) } else emptyList(), rows, monthCategories)
+    ), chart, if (byGroup) shown.map { LegendItem(it.label, it.color) } else emptyList(), rows, monthCategories, splits)
 }
 
 /**
@@ -1483,7 +1663,7 @@ fun calendarView(data: ReportData, ctx: ReportBudget, scope: ReportScope): Calen
     }
     val weekdayChart = columnModel(Words[R.string.report_chart_weekdays], weekdays.map { it.toString() },
         listOf(ColumnSeries("avg", Words[R.string.report_average], 0, byWeekday.map { it.toDouble() })), { ctx.money(it) }, moneyAxis, ctx.axisUnit,
-        xTick = { k, _ -> plainTick(weekdayName(k.toInt(), short = true)) }, title = { weekdayName(it.toInt()) })
+        xTick = { k, _ -> plainTick(weekdayName(k.toInt(), short = true)) }, title = { weekdayName(it.toInt()) }, opensOn = top.takeIf { spent })
     return CalendarView(tiles, heat, weekdayChart, c.biggestDays.map { (d, amount) ->
         FigureRow(d, Money.date(d), ctx.money(amount), weekdayName(jsWeekday(LocalDate.parse(d)), short = true),
             drill = DrillTarget(dayTitle(d), "day", d, d, d))
@@ -1509,7 +1689,7 @@ fun incomeExpenseView(data: ReportData, ctx: ReportBudget, someCategories: Boole
     val tiles = listOf(
         Tile(income, ctx.money(data.income), Words[R.string.report_a_month, ctx.money(f.incomePerMonth)]),
         Tile(spending, ctx.money(data.spending), Words[R.string.report_a_month, ctx.money(f.spendingPerMonth)]),
-        Tile(surplus, ctx.money(kept), Words[R.string.report_a_month, ctx.signed(f.surplusPerMonth)], if (kept < 0) Tone.Negative else Tone.Positive),
+        Tile(surplus, ctx.money(kept), Words[R.string.report_a_month, ctx.signed(f.surplusPerMonth)], toned(kept)),
         Tile(surplusRate, rateText, Words[R.string.report_surplus_share_of_income]),
         Tile(Words[R.string.report_positive_surplus_months], Words[R.string.report_x_of_y, "${f.surplusMonths}", "${data.months.size}"], f.bestMonth?.let { Words[R.string.report_best_month, reportMonthName(it)] }),
     )
@@ -1603,8 +1783,8 @@ fun cashFlowView(data: ReportData, ctx: ReportBudget, someCategories: Boolean = 
     val totalIn = f.inflow
     val totalOut = f.outflow
     val fmt: (Double) -> String = { ctx.money(it) }
-    val moneyIn = Words[R.string.report_money_in]
-    val moneyOut = Words[R.string.report_money_out]
+    val moneyIn = Words[R.string.report_cash_in]
+    val moneyOut = Words[R.string.report_cash_out]
     val netFlow = Words[R.string.report_net_flow]
     val chart = columnModel(Words[R.string.report_chart_cash_flow], keys, listOf(
         ColumnSeries("in", moneyIn, 0, inflow.map { it.toDouble() }),
@@ -1618,7 +1798,7 @@ fun cashFlowView(data: ReportData, ctx: ReportBudget, someCategories: Boolean = 
     return CashFlowView(listOf(
         Tile(moneyIn, ctx.money(totalIn), Words[R.string.report_a_month, ctx.money(f.inflowPerMonth)]),
         Tile(moneyOut, ctx.money(totalOut), Words[R.string.report_a_month, ctx.money(f.outflowPerMonth)]),
-        Tile(netFlow, ctx.money(f.netFlow), tone = if (f.netFlow < 0) Tone.Negative else Tone.Positive),
+        Tile(netFlow, ctx.money(f.netFlow), tone = toned(f.netFlow)),
         Tile(Words[R.string.report_months_in_black], Words[R.string.report_x_of_y, "${f.flowMonths}", "${keys.size}"]),
     ), chart, listOf(LegendItem(moneyIn, 0), LegendItem(moneyOut, 1), LegendItem(netFlow, ReportColors.LINE, line = true)),
         linesModel(Words[R.string.report_chart_net_flow_cumulative], keys, listOf(LineSeries("running", Words[R.string.report_running_total], 2, cumulative.map { it.toDouble() })), fmt, moneyAxis, ctx.axisUnit),
@@ -1657,7 +1837,7 @@ fun netWorthView(data: ReportData, ctx: ReportBudget, accounts: Set<String>, por
     // With investments, each month's change is what markets did and everything else (saving, debt paid down).
     val split = data.months.any { it.market != 0L }
     val markets = f.market
-    val marketsName = Words[R.string.report_markets]
+    val marketsName = Words[R.string.report_from_markets]
     val restName = Words[R.string.report_everything_else]
     val signedMoney: (Double) -> String = { ctx.signed(Math.round(it)) }
     val monthRows = data.months.mapIndexed { i, month ->
@@ -1666,7 +1846,7 @@ fun netWorthView(data: ReportData, ctx: ReportBudget, accounts: Set<String>, por
             FigureRow("__opening", Words[R.string.report_start], ctx.money(month.netWorth - monthly[i])),
             FigureRow("__markets", marketsName, ctx.signed(month.market)),
             FigureRow("__rest", restName, ctx.signed(month.otherChange)),
-            FigureRow("__networth", netWorth, ctx.money(month.netWorth), style = RowStyle.Total),
+            FigureRow("__networth", Words[R.string.report_end], ctx.money(month.netWorth), style = RowStyle.Total),
         )
         month.month to changeRows + shownAccounts.map { a ->
             val start = previous[a.id] ?: 0L
@@ -1680,7 +1860,7 @@ fun netWorthView(data: ReportData, ctx: ReportBudget, accounts: Set<String>, por
         Tile(Words[R.string.report_change], ctx.signed(change),
             f.netWorthChangeRate?.let { Words[R.string.report_since_began_percent, reportMonthName(first.month), signedPercent(it / 1000.0, 1)] }
                 ?: Words[R.string.report_since_began, reportMonthName(first.month)],
-            if (change < 0) Tone.Negative else Tone.Positive),
+            toned(change)),
         Tile(assets, ctx.money(last.assets)),
         // What's owed as a share of what's owned, in the Balance sheet's words.
         Tile(debts, ctx.money(last.debt), if (last.assets > 0) Words[R.string.report_of_assets, share(last.debt, last.assets)] else null),
@@ -1864,7 +2044,7 @@ fun balanceSheetView(sheet: BalanceSheetData, ctx: ReportBudget, today: LocalDat
             notes.forEachIndexed { i, text -> add(FigureRow("note:$key:$i", text, style = RowStyle.Note)) }
         }
         part("Assets", Words[R.string.report_assets], sheet.assetSections, sheet.assets, Words[R.string.report_total_assets], sheet.totalAssets, notes)
-        part("Liabilities", Words[R.string.report_liabilities_owed], sheet.debtSections, sheet.debts, Words[R.string.report_total_liabilities], sheet.totalDebts)
+        part("Liabilities", Words[R.string.report_debts], sheet.debtSections, sheet.debts, Words[R.string.report_total_liabilities], sheet.totalDebts)
         add(FigureRow("__net", netWorth, ctx.money(net.end), subtitle(net.start, net.end, null), if (net.end < 0) Tone.Negative else Tone.None, RowStyle.Net))
         if (sheet.apart.isNotEmpty()) {
             add(FigureRow("h:apart", Words[R.string.report_not_counted], style = RowStyle.Section))
@@ -2012,7 +2192,7 @@ fun ageView(data: ReportData): AgeView {
             val prior = values.getOrNull(i - 1)
             val delta = if (prior != null) values[i]?.minus(prior) else null
             FigureRow(m, reportMonthName(m, short = true), values[i]?.toString() ?: "—",
-                delta?.let { Words[R.string.report_change] + " " + (if (it > 0) "+" else "") + it })
+                delta?.let { Words[R.string.report_age_change, Money.ltr("${if (it > 0) "+" else ""}$it")] })
         })
 }
 
@@ -2133,6 +2313,8 @@ data class Portfolio(
     val allocation: Allocation, val holdings: List<MergedHolding>, val income: PortfolioIncome,
     /** Open investment accounts nothing fills: they have a balance, and no known gain. */
     val unfilled: List<String>,
+    val depositValues: Map<String, Long> = emptyMap(),
+    val depositGain: Long? = null,
 )
 
 private fun JSONObject.amount(key: String): Long? = if (isNull(key)) null else optLong(key)
@@ -2188,6 +2370,8 @@ fun parsePortfolio(json: JSONObject): Portfolio {
                 it.list("byMonth").map { r -> HoldingMonth(r.str("month"), r.optLong("dividends"), r.optLong("tax"), r.fraction("yield")) }) },
             income.optLong("earned"), income.optLong("costs"), income.optLong("net"), income.amount("commissionsByMonth")),
         json.strings("unfilled"),
+        json.optJSONObject("termDeposits")?.list("months")?.associate { it.str("month") to it.optLong("balance") }.orEmpty(),
+        json.optJSONObject("termDeposits")?.optJSONObject("totals")?.optLong("gain"),
     )
 }
 
@@ -2278,7 +2462,7 @@ internal fun holdingFacts(gain: Long?, cost: Long?, rate: Double?, shareLabel: S
     else if (rate != null || cost != null) add(FigureRow("rate", Words[R.string.report_return_on_cost], rate?.let { percentText(it, true) } ?: "—", onCost,
         rate?.let { toned(Math.round(it * 1e6)) } ?: Tone.None))
     // Its share of the whole, with the whole it's a share of under it.
-    if (shareLabel != null && share != null) add(FigureRow("share", Words[R.string.holdings_share_label], share, shareLabel))
+    if (shareLabel != null && share != null) add(FigureRow("share", Words[R.string.holdings_weight], share, shareLabel))
 }
 
 private fun securityDetails(p: Portfolio, ctx: ReportBudget, assets: Long? = null, color: (MergedHolding) -> Int = { 0 }): Map<String, SecurityInfo> {
@@ -2365,11 +2549,11 @@ fun performanceView(p: Portfolio, ctx: ReportBudget, today: LocalDate): Performa
     val stale = p.accounts.filter { current && Investments.stale(it.asOf, today) }
     val tiles = listOf(
         if (current) Tile(Words[R.string.report_value_now], ctx.money(p.total.end), p.allocation.asOf.takeIf { it.isNotEmpty() }?.let { Words[R.string.ibkr_prices_from_date, Money.date(it)] })
-        else Tile(Words[R.string.ibkr_value], ctx.money(p.total.end), Words[R.string.report_end_of, reportMonthName(p.to)]),
+        else Tile(Words[R.string.report_ending_value], ctx.money(p.total.end), Words[R.string.report_end_of, reportMonthName(p.to)]),
         // Where a statement lists its trades, the gain's note says how much of it was taken by selling.
         Tile(Words[R.string.ibkr_gain], ctx.signed(p.total.gain),
             p.total.realised?.let { Words[R.string.report_realised, ctx.signed(it)] } ?: Words.count(R.plurals.report_over_months, p.months.size.toLong()), toned(p.total.gain)),
-        Tile(Words[R.string.ibkr_return], p.total.rate?.let { percentText(it, true) } ?: "—", p.total.yearly?.let { Words[R.string.report_rate_a_year, percentText(it, true)] },
+        Tile(Words[R.string.report_total_return], p.total.rate?.let { percentText(it, true) } ?: "—", p.total.yearly?.let { Words[R.string.report_rate_a_year, percentText(it, true)] },
             p.total.rate?.let { toned(Math.round(it * 1e6)) } ?: Tone.None),
         Tile(putIn, ctx.signed(p.total.put)),
     )
@@ -2592,7 +2776,8 @@ fun investmentsView(id: String, p: Portfolio, ctx: ReportBudget, scope: ReportSc
 fun reportView(id: String, data: ReportData, ctx: ReportBudget, scope: ReportScope, options: ReportOptions, portfolio: Portfolio? = null, sheet: BalanceSheetData? = null): ReportView? {
     if (data.months.isEmpty()) return null
     return when (id) {
-        "categories" -> if (options.flat && options.group == null) flatCategoryView(data, ctx, scope.today) else categoryView(data, ctx, options.group, scope.today)
+        "categories" -> if (options.category != null) subcategoryView(data, ctx, options.category, options.group, scope.today)
+            else if (options.flat && options.group == null) flatCategoryView(data, ctx, scope.today) else categoryView(data, ctx, options.group, scope.today)
         "payees" -> payeeView(data, ctx)
         "trends" -> overTimeView(data, ctx, options.byGroup)
         "calendar" -> calendarView(data, ctx, scope)
@@ -2607,11 +2792,13 @@ fun reportView(id: String, data: ReportData, ctx: ReportBudget, scope: ReportSco
     }
 }
 
-/** A report's own choices: the group drilled into, by group or total, the accounts on the chart, what the allocation's ring is by. */
+/** A report's own choices: the group or category drilled into, by group or total, the accounts on the chart, what the allocation's ring is by. */
 @Immutable
 data class ReportOptions(val group: String? = null, val byGroup: Boolean = true, val chartAccounts: Map<String, Int>? = null, val by: String = "kind",
                          /** Every category on one ring, on the Category view. */
-                         val flat: Boolean = false)
+                         val flat: Boolean = false,
+                         /** The category opened on its subcategories. */
+                         val category: String? = null)
 
 // ---------- Overview (the six cards Reports opens on) ----------
 
@@ -2629,13 +2816,13 @@ data class OverviewCard(val report: String, val figure: String, val tone: Tone, 
 @Immutable data class OverviewModel(val cards: List<OverviewCard>)
 
 /** The Investments card: what they're worth now, their gain over the months shown, and their value each month. */
-fun investmentsCard(p: Portfolio, ctx: ReportBudget): OverviewCard? {
-    if (p.accounts.isEmpty() || p.months.isEmpty()) return null
+fun investmentsCard(p: Portfolio, ctx: ReportMoney): OverviewCard? {
+    if ((p.accounts.isEmpty() && p.depositGain == null) || p.months.isEmpty()) return null
     val keys = p.months.map { it.month }
     val partial = partialIndex(keys, YearMonth.now().toString())
-    val values = p.months.map { it.value }
-    return OverviewCard(INVESTMENTS_REPORT, ctx.money(p.total.end), Tone.None,
-        Money.joined(listOfNotNull("${Words[R.string.ibkr_gain]} ${ctx.signed(p.total.gain)}", p.total.rate?.let { percentText(it, true) })),
+    val values = p.months.map { it.value + (p.depositValues[it.month] ?: 0L) }
+    return OverviewCard(INVESTMENTS_REPORT, ctx.money(p.total.end + (p.depositValues[p.to] ?: 0L)), Tone.None,
+        p.depositGain?.let { Words[R.string.account_type_term_deposit] + " · " + Words[R.string.ibkr_gain] + " " + ctx.signed(it) } ?: Money.joined(listOfNotNull("${Words[R.string.ibkr_gain]} ${ctx.signed(p.total.gain)}", p.total.rate?.let { percentText(it, true) })),
         MiniBarsModel(keys.map(::monthAbbrev), listOf(MiniSeries(Words[R.string.ibkr_value], 0, values)),
             keys.mapIndexed { i, m -> if (i == partial) soFar(reportMonthName(m)) else reportMonthName(m) },
             listOf(values.map { ctx.money(it) }), listOf(values.map { compactMoney(it.toDouble()) }), partial))
@@ -2645,7 +2832,7 @@ fun investmentsCard(p: Portfolio, ctx: ReportBudget): OverviewCard? {
  * The Forecast card, from the forecast the report reads: the lowest the budget accounts' balance
  * gets in the months ahead and when, over the balance at the end of each of those months.
  */
-fun forecastCard(data: ForecastData, ctx: ReportBudget, today: LocalDate): OverviewCard? {
+fun forecastCard(data: ForecastSummary, ctx: ReportMoney, today: LocalDate): OverviewCard? {
     if (data.balances.isEmpty()) return null
     val low = data.lowest
     val lowest = low?.balance ?: data.opening
@@ -2678,7 +2865,7 @@ internal fun unbrokenParts(parts: List<String>) =
 
 private val SIGN_BEFORE_FIGURE = Regex("([+\\-\u2212])(?=[^\\s\u00A0\u2060])")
 
-fun overviewModel(data: ReportData, ctx: ReportBudget, portfolio: Portfolio? = null, forecast: ForecastData? = null, today: LocalDate = LocalDate.now()): OverviewModel? {
+fun overviewModel(data: ReportData, ctx: ReportMoney, portfolio: Portfolio? = null, forecast: ForecastSummary? = null, today: LocalDate = LocalDate.now()): OverviewModel? {
     val months = data.months
     val last = months.lastOrNull() ?: return null
     val labels = months.map { monthAbbrev(it.month) }
@@ -2696,7 +2883,7 @@ fun overviewModel(data: ReportData, ctx: ReportBudget, portfolio: Portfolio? = n
             Money.joined(listOf(reportMonthName(last.month), "${Words[R.string.report_monthly_average]} ${ctx.money(f.spendingPerMonth)}")),
             bars(Words[R.string.report_spending], spending)),
         OverviewCard("income", ctx.signed(kept), if (kept < 0) Tone.Negative else Tone.None, incomeLead(f.incomeLead),
-            MiniBarsModel(labels, listOf(MiniSeries(Words[R.string.report_income], ReportColors.POSITIVE, months.map { it.income }), MiniSeries(Words[R.string.report_spending], 0, spending)),
+            MiniBarsModel(labels, listOf(MiniSeries(Words[R.string.report_income], 0, months.map { it.income }), MiniSeries(Words[R.string.report_spending], 1, spending)),
                 titles, listOf(money(months.map { it.income }), money(spending)), emptyList(), partial)),
         OverviewCard("networth", ctx.money(last.netWorth), if (last.netWorth < 0) Tone.Negative else Tone.None, Words[R.string.report_in_this_period, ctx.signed(change)],
             bars(Words[R.string.net_worth], months.map { it.netWorth })),
@@ -2759,18 +2946,36 @@ data class ForecastAhead(
 /** A line of Coming up: a known transaction ([event]) or a bill or income from the plan ([planned]), with the [balance] after it and every line before. */
 @Immutable data class ForecastItem(val date: String, val amount: Long, val event: ForecastEvent?, val planned: PlannedEvent?, val balance: Long = 0)
 
+/** The subset used by the overview. Keep this independent of the month being viewed
+ * and of the display settings. The same figures feed all the month cards for one day. */
+interface ForecastSummary {
+    val balances: Map<String, Long>
+    val opening: Long
+    val lowest: ForecastPoint?
+    val monthEnds: List<ForecastPoint>
+}
+
+private class OverviewForecast(json: JSONObject) : ForecastSummary {
+    override val balances = json.optJSONObject("balances").amounts()
+    override val opening = json.optLong("opening")
+    override val lowest = json.optJSONObject("lowest")?.point()
+    override val monthEnds = json.list("monthEnds").map { it.point() }
+}
+
+internal fun parseForecastSummary(json: JSONObject): ForecastSummary = OverviewForecast(json)
+
 /**
  * What the engine's forecast says for the accounts asked for (reports/figures.rs `ForecastFigures`):
  * their balance at the end of today ([opening]), the known money in and out after it, the known
  * balance ([known]) and the forecast's ([line]) at the end of each day from today, the line's lowest
  * day and last balance, its month ends, and Coming up with its running balance.
  */
-@Immutable data class ForecastData(val balances: Map<String, Long>, val events: List<ForecastEvent>, val ahead: ForecastAhead = ForecastAhead(),
+@Immutable data class ForecastData(override val balances: Map<String, Long>, val events: List<ForecastEvent>, val ahead: ForecastAhead = ForecastAhead(),
     val dueNow: List<ForecastDue> = emptyList(), val incomplete: Boolean = false,
-    val accountCount: Int = 0, val opening: Long = 0, val knownIn: Long = 0, val knownOut: Long = 0, val known: List<Long> = emptyList(), val line: List<Long> = emptyList(),
-    val lowest: ForecastPoint? = null, val end: Long = 0, val monthEnds: List<ForecastPoint> = emptyList(), val comingUp: List<ForecastItem> = emptyList(),
+    val accountCount: Int = 0, override val opening: Long = 0, val knownIn: Long = 0, val knownOut: Long = 0, val known: List<Long> = emptyList(), val line: List<Long> = emptyList(),
+    override val lowest: ForecastPoint? = null, val end: Long = 0, override val monthEnds: List<ForecastPoint> = emptyList(), val comingUp: List<ForecastItem> = emptyList(),
     /** What came in and went out on each day through today, when asked from an earlier day (forecast_past.rs). */
-    val pastDays: List<ForecastPastDay> = emptyList())
+    val pastDays: List<ForecastPastDay> = emptyList()) : ForecastSummary
 
 /** A day's money in and out through today, between the budget's accounts and the world (forecast_past.rs `PastDay`). */
 @Immutable data class ForecastPastDay(val date: String, val moneyIn: Long, val moneyOut: Long)
@@ -2793,16 +2998,17 @@ fun parseForecast(json: JSONObject): ForecastData {
                 it.str("loanAccountId").ifEmpty { null }, it.str("dueDate").ifEmpty { null }, it.optInt("count", 1).coerceAtLeast(1)) },
             a.longs("change"))
     } ?: ForecastAhead()
+    val summary = parseForecastSummary(json)
     return ForecastData(
-        json.optJSONObject("balances").amounts(), events, ahead,
+        summary.balances, events, ahead,
         json.list("dueNow").map { d ->
             ForecastDue(d.str("kind"), d.str("scheduleId").ifEmpty { null }, d.str("loanAccountId").ifEmpty { null }, d.str("payee"), d.str("accountId"),
                 d.str("categoryId").ifEmpty { null }, d.optLong("amount"), d.str("dueDate"), d.str("latest"), d.optInt("count", 1).coerceAtLeast(1),
                 d.str("date").ifEmpty { null })
         },
         json.optBoolean("incomplete"),
-        json.optInt("accountCount"), json.optLong("opening"), json.optLong("knownIn"), json.optLong("knownOut"), json.longs("known"), json.longs("line"),
-        json.optJSONObject("lowest")?.point(), json.optLong("end"), json.list("monthEnds").map { it.point() },
+        json.optInt("accountCount"), summary.opening, json.optLong("knownIn"), json.optLong("knownOut"), json.longs("known"), json.longs("line"),
+        summary.lowest, json.optLong("end"), summary.monthEnds,
         // Each line names its event or planned bill by its place in those lists.
         json.list("comingUp").map { c ->
             ForecastItem(c.str("date"), c.optLong("amount"), c.long("event")?.let { events.getOrNull(it.toInt()) },
@@ -3005,21 +3211,31 @@ object SubcategoryChoice {
     fun has(budget: JSONObject, parent: String): Boolean = SubcategoryIndex.of(budget).let { it.canHaveChildren(parent) && it.children(parent).isNotEmpty() }
 }
 
-/** A row of a category's breakdown: a child, or its spending with none ([id] null). */
-@Immutable data class SubcategoryRow(val id: String?, val name: String, val archived: Boolean, val amount: String, val count: Int, val negative: Boolean)
+/** An engine row's child, or null for No subcategory. */
+private fun subcategoryId(row: JSONObject): String? = row.str("subcategoryId").takeIf { it.isNotEmpty() && !row.isNull("subcategoryId") }
 
-/** The rows of a `subcategoryBreakdown` answer, as the engine orders them (plain last). */
-fun subcategoryRows(json: JSONObject, ctx: ReportBudget): List<SubcategoryRow> = json.list("rows").map { row ->
-    val id = row.str("subcategoryId").takeIf { it.isNotEmpty() && !row.isNull("subcategoryId") }
+/** A row's name as every read of the engine's rows says it: the child's, numbered when another has the same one, or No subcategory. */
+private fun subcategoryName(row: JSONObject): String {
+    if (subcategoryId(row) == null) return Words[R.string.reports_no_subcategory]
     val ordinal = row.optInt("ordinal", 0)
-    val name = if (id == null) Words[R.string.reports_no_subcategory] else row.str("name").let { if (ordinal > 1) "$it ($ordinal)" else it }
-    SubcategoryRow(id, name, row.optBoolean("archived"), ctx.money(row.optLong("amount")), row.optInt("transactionCount"), row.optLong("amount") < 0)
+    return if (ordinal > 1) Words[R.string.subcategory_numbered, row.str("name"), Money.count(ordinal.toLong())] else row.str("name")
 }
+
+/** A row of a category's breakdown: a child, or its spending with none ([id] null). */
+@Immutable data class SubcategoryRow(val id: String?, val name: String, val archived: Boolean, val amount: String)
+
+/** A category's breakdown over its transactions: the whole category's spending, and a row per child, then its spending with none. */
+@Immutable data class CategoryBreakdown(val total: String, val rows: List<SubcategoryRow>)
+
+/** A `subcategoryBreakdown` answer, its rows as the engine orders them (plain last). */
+fun categoryBreakdown(json: JSONObject, ctx: ReportBudget): CategoryBreakdown = CategoryBreakdown(ctx.money(json.optLong("total")), json.list("rows").map { row ->
+    SubcategoryRow(subcategoryId(row), subcategoryName(row), row.optBoolean("archived"), ctx.money(row.optLong("amount")))
+})
 
 /**
  * An ordinary category's Spending by subcategory beside its budget month's Activity (Request 35, plan
- * section 4.2): the engine's breakdown for that month, every eligible account and no report's
- * exclusions. [total] is Spending (positive spent, refunds negative); [excluded] is the Activity it
+ * section 4.2): the engine's `subcategoryActivity` for that month, every eligible account and no
+ * report's exclusions. [total] is Spending (positive spent, refunds negative); [excluded] is the Activity it
  * leaves out (money moved to or from investments), signed as Activity is, zero when there's none;
  * [own] is the category's own row (its Activity less what the subcategories spent). Never a child's available, assigned or progress: those are the category's alone.
  */
@@ -3028,24 +3244,18 @@ fun subcategoryRows(json: JSONObject, ctx: ReportBudget): List<SubcategoryRow> =
     @Immutable data class Row(val choice: String, val name: String, val archived: Boolean, val amount: Long)
 }
 
-/** The breakdown request for [parent]'s Activity in [month] ("YYYY-MM"): every account, every category. */
-fun activitySpendingRequest(parent: String, month: String): JSONObject = subcategoryRequest(month, month, emptyList(), emptyList(), parent)
-
 /**
- * [answer] (`subcategoryBreakdown` with no account or category filter): its rows, what Activity
- * counts that Spending leaves out (`excluded`), and the category's own row beside its subcategories
- * (`own`, as spending), as the engine works them out from the month's Activity.
+ * The engine's `subcategoryActivity` for a budget month: every category with subcategories, by its
+ * id, its Activity beside its Spending, over every account.
  */
-fun activitySpending(answer: JSONObject): ActivitySpending {
-    val total = answer.optLong("total")
-    val rows = answer.list("rows").map { row ->
-        val id = row.str("subcategoryId").takeIf { it.isNotEmpty() && !row.isNull("subcategoryId") }
-        val ordinal = row.optInt("ordinal", 0)
-        val name = if (id == null) Words[R.string.reports_no_subcategory] else row.str("name").let { if (ordinal > 1) "$it ($ordinal)" else it }
-        ActivitySpending.Row(id ?: SubcategoryChoice.PLAIN, name, row.optBoolean("archived"), row.optLong("amount"))
+fun activitySpending(answer: JSONObject): Map<String, ActivitySpending> = answer.optJSONObject("categories")?.let { o ->
+    o.keys().asSequence().associateWith { id ->
+        val category = o.getJSONObject(id)
+        ActivitySpending(category.optLong("total"), category.list("rows").map { row ->
+            ActivitySpending.Row(subcategoryId(row) ?: SubcategoryChoice.PLAIN, subcategoryName(row), row.optBoolean("archived"), row.optLong("amount"))
+        }, category.optLong("excluded"), category.optLong("own"))
     }
-    return ActivitySpending(total, rows, answer.optLong("excluded"), answer.optLong("own"))
-}
+}.orEmpty()
 
 /** The request a category drill's breakdown and its export are made from: the report's months, accounts and categories. */
 fun subcategoryRequest(from: String, to: String, accounts: List<String>, categories: List<String>, parent: String, choice: String = SubcategoryChoice.ALL): JSONObject =

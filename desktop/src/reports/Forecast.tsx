@@ -365,7 +365,7 @@ export function Forecast({
   if (!view || !data)
     return (
       <div className="report-body" ref={room.ref} style={room.style}>
-        <Panel title={t("Balance ahead")} aside={rangeControl}>
+        <Panel title={t("Projected Balance")} aside={rangeControl}>
           {error ? <p className="form-error" role="alert">{error} <button className="link-button" onClick={retry}>{t("Retry forecast")}</button></p>
             : <Placeholder height={280} />}
         </Panel>
@@ -430,37 +430,37 @@ export function Forecast({
             note: tn(view.accountCount, "in {count} budget account", "in {count} budget accounts"),
           },
           {
-            label: t("Lowest point"),
+            label: t("Lowest Balance"),
             value: <button className="link-button" onClick={() => point.onSelect(lowest.date)}>{fmt(lowest.balance)}</button>,
             tone: lowest.balance < 0 ? "negative" : undefined,
             note: lowest.date === start ? t("today") : formatDate(lowest.date),
           },
           {
-            label: tn(Number(ahead), "In {count} months", "In {count} months"),
+            label: tn(Number(ahead), "In {count} month", "In {count} months"),
             value: fmt(end),
             tone: end < 0 ? "negative" : undefined,
             note: t("{amount} from today", { amount: signed(end - view.opening) }),
           },
-          { label: t("Known money in"), value: fmt(view.knownIn), note: t("scheduled or entered") },
-          { label: t("Known money out"), value: fmt(view.knownOut), note: t("scheduled or entered") },
+          { label: t("Known Cash In"), value: fmt(view.knownIn), note: t("scheduled or entered") },
+          { label: t("Known Cash Out"), value: fmt(view.knownOut), note: t("scheduled or entered") },
         ]}
       />
       </Held>
       <Panel
-        title={t("Balance ahead")}
+        title={t("Projected Balance")}
         aside={rangeControl}
       >
         <Held when={held}>
-        <PointControls point={point} daily>{point.index >= 0 && <>{t("Forecast")} {money(forecast[point.index])} · {t("Known transactions only")} {money(view.known[point.index])}</>}</PointControls>
+        <PointControls point={point} daily>{point.index >= 0 && <>{t("Forecast")} {money(forecast[point.index])} · {t("Known Transactions Only")} {money(view.known[point.index])}</>}</PointControls>
         <LinesChart selection={point}
           keys={view.days}
           series={[
             { key: "forecast", label: t("Forecast"), color: SERIES(0), values: forecast },
-            ...(showKnown ? [{ key: "known", label: t("Known transactions only"), color: SERIES(1), values: view.known, dashed: true }] : []),
+            ...(showKnown ? [{ key: "known", label: t("Known Transactions Only"), color: SERIES(1), values: view.known, dashed: true }] : []),
           ]}
           label={tn(
             Number(ahead),
-            "Forecast balance of budget accounts for the next {count} months",
+            "Forecast balance of budget accounts for the next {count} month",
             "Forecast balance of budget accounts for the next {count} months",
           )}
           format={fmt}
@@ -478,32 +478,36 @@ export function Forecast({
         <Legend
           items={[
             { label: t("Forecast"), color: SERIES(0), line: true },
-            { key: "known", label: t("Known transactions only"), color: SERIES(1), line: true, dashed: true,
+            { key: "known", label: t("Known Transactions Only"), color: SERIES(1), line: true, dashed: true,
               visible: showKnown, toggle: () => setShowKnown(v => !v) },
           ]}
         />
         <div className="forecast-assumption">
-          <div className="forecast-assumed">
-            <AssumedAmount label={t("Everyday spending a month")} amount={monthly} disabled={!assumed.wholeBudget} onSave={saveEveryday} />
-            {typed && monthly !== assumed.suggested && (
-              <button className="link-button" onClick={() => saveEveryday(null)}>
-                {t("Use the suggested {amount}", { amount: money(assumed.suggested) })}
-              </button>
-            )}
+          <div>
+            <div className="forecast-assumed">
+              <AssumedAmount label={t("Monthly Everyday Spending")} amount={monthly} disabled={!assumed.wholeBudget} onSave={saveEveryday} />
+              {typed && monthly !== assumed.suggested && (
+                <button className="link-button" onClick={() => saveEveryday(null)}>
+                  {t("Use the suggested {amount}", { amount: money(assumed.suggested) })}
+                </button>
+              )}
+            </div>
+            {(typed || everydayHelp(assumed)) && <p className="help">{typed ? t("Typed by you, and kept with the budget.") : everydayHelp(assumed)}</p>}
           </div>
-          {(typed || everydayHelp(assumed)) && <p className="help">{typed ? t("Typed by you, and kept with the budget.") : everydayHelp(assumed)}</p>}
-          <div className="forecast-assumed">
-            <AssumedAmount label={t("Income a month")} amount={incomeShown} disabled={!assumed.wholeBudget} onSave={saveIncome} />
-            <label className="field inline">
-              <span>{t("Payday")}</span>
-              <select aria-label={t("Payday")} value={assumed.payday ?? 0} disabled={!assumed.wholeBudget}
-                onChange={(e) => savePayday(Number(e.target.value))}>
-                <option value={0}>{t("Spread over the month")}</option>
-                {Array.from({ length: 31 }, (_, i) => <option key={i} value={i + 1}>{dayName(i + 1)}</option>)}
-              </select>
-            </label>
+          <div>
+            <div className="forecast-assumed">
+              <AssumedAmount label={t("Expected Monthly Income")} amount={incomeShown} disabled={!assumed.wholeBudget} onSave={saveIncome} />
+              <label className="field inline">
+                <span>{t("Payday")}</span>
+                <select aria-label={t("Payday")} value={assumed.payday ?? 0} disabled={!assumed.wholeBudget}
+                  onChange={(e) => savePayday(Number(e.target.value))}>
+                  <option value={0}>{t("Spread over the month")}</option>
+                  {Array.from({ length: 31 }, (_, i) => <option key={i} value={i + 1}>{dayName(i + 1)}</option>)}
+                </select>
+              </label>
+            </div>
+            {incomeHelp(assumed) && <p className="help">{incomeHelp(assumed)}</p>}
           </div>
-          {incomeHelp(assumed) && <p className="help">{incomeHelp(assumed)}</p>}
           {!assumed.wholeBudget && (
             <p className="help">{t("What you type here, expected income and targets count only when the forecast shows all budget accounts.")}</p>
           )}
@@ -511,7 +515,7 @@ export function Forecast({
         </Held>
       </Panel>
       {(view.dueNow.length > 0 || view.incomplete) && (
-        <Panel title={t("Due now")} aside={<span className="muted">{t("Not entered yet")}</span>}>
+        <Panel title={t("Due Now")} aside={<span className="muted">{t("Not entered yet")}</span>}>
           <Held when={held}>
             <DueNowList items={view.dueNow} name={name} category={category} transferName={transferName} />
             {view.incomplete && <p className="notice warning" role="status">{t("A planned loan couldn't be projected, so its payments are missing here.")}</p>}
@@ -519,7 +523,7 @@ export function Forecast({
         </Panel>
       )}
       <Panel
-        title={t("Coming up")}
+        title={t("Coming Up")}
         aside={<span className="muted">{tn(view.rows.length, "{count} transaction", "{count} transactions")}</span>}
       >
         <Held when={held}>

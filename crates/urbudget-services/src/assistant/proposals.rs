@@ -165,6 +165,7 @@ pub fn type_label(account_type: &str) -> String {
         "creditCard" => t!("credit card"),
         "lineOfCredit" => t!("line of credit"),
         "investment" => t!("investment account"),
+        "termDeposit" => t!("Term deposits"),
         "retirement" => t!("retirement account"),
         "property" => t!("property"),
         "vehicle" => t!("vehicle"),
@@ -274,6 +275,7 @@ pub enum Change {
     /// Money moved into or out of an investment account, as its broker listed it
     /// (`investments::pending`), brought into the budget.
     Deposits { account: String, picks: Vec<Pick> },
+    TermDeposit { params: Value, seed: String },
     /// What an investment account holds on a day, read from a file the user gave or told in
     /// words (`investments::record`).
     Holdings { account: String, snapshot: investments::Snapshot },
@@ -691,7 +693,7 @@ impl Change {
             Change::Categories { .. } => "categories",
             Change::Schedules { .. } => "schedules",
             Change::Delete { .. } => "delete",
-            Change::Deposits { .. } => "transactions",
+            Change::TermDeposit { .. } | Change::Deposits { .. } => "transactions",
             Change::Holdings { .. } => "transactions",
         }
     }
@@ -926,9 +928,9 @@ impl Change {
                                     // The apps' target editor, filled in as a person would in `since`
                                     // (`target_changes::form`): as it opens, with the behaviour asked for
                                     // and a by-date's date. What that leaves as it was stays as stored.
-                                    // Snooze off: a target the assistant sets counts again.
+                                    // A month's snooze stays, as an editor leaves it (snooze.rs).
                                     let mut form = Form { fields: Fields::opening(None, since, from.as_deref()), opened: None, amount: *amount,
-                                        month: since.clone(), from: from.clone(), new_change: false, snoozed: Some(false) };
+                                        month: since.clone(), from: from.clone(), new_change: false };
                                     let opened = Fields::opening(stored(c, &form).goal.as_ref(), since, from.as_deref());
                                     let mut fields = opened.clone();
                                     match kind.as_str() {
@@ -1004,6 +1006,7 @@ impl Change {
                 }
                 b = workflows::apply(b, &json!({ "type": "bulk", "operation": "delete", "ids": ids }))?;
             }
+            Change::TermDeposit { params, seed } => urbudget_core::deposits::apply_seeded(&mut b, params, seed)?,
             Change::Deposits { account, picks } => {
                 let rows = waiting(&b, account)?;
                 let mut choices = vec![];
@@ -1377,6 +1380,7 @@ impl Change {
             Change::Categories { ops } => ops.is_empty(),
             Change::Schedules { ops } => ops.is_empty(),
             Change::Delete { ids } => ids.is_empty(),
+            Change::TermDeposit { .. } => false,
             Change::Deposits { picks, .. } => picks.is_empty(),
             Change::Holdings { snapshot, .. } => snapshot.positions.is_empty() && snapshot.total.trim().is_empty() && snapshot.cash.trim().is_empty(),
         }
@@ -1562,6 +1566,7 @@ impl Change {
             }
             Change::Schedules { ops } => Change::Schedules { ops: ops.iter().enumerate().filter(|(i, _)| !r.skips(&format!("h:{i}"))).map(|(_, op)| op.clone()).collect() },
             Change::Delete { ids } => Change::Delete { ids: ids.iter().filter(|id| !r.skips(&format!("t:{id}"))).cloned().collect() },
+            Change::TermDeposit { .. } => self.clone(),
             Change::Deposits { account, picks } => Change::Deposits { account: account.clone(), picks: picks.iter().filter(|p| !r.skips(&format!("d:{}", p.row))).cloned().collect() },
             Change::Holdings { account, snapshot } => {
                 let mut kept = snapshot.clone();
@@ -2106,6 +2111,7 @@ fn card_as(change: &Change, before: &Budget, after: &Budget, single: Option<bool
                 ..Card::default()
             })
         }
+        Change::TermDeposit { params, .. } => super::tools::term_deposits::card(params, before, after),
         Change::Deposits { account, picks } => {
             let was = Names::new(before);
             let waiting = waiting(before, account)?;
@@ -2264,7 +2270,7 @@ pub fn build_import(
     }).count();
     let mut problems = vec![];
     if let Some(n) = expected.count.filter(|n| *n != file.rows.len()) {
-        problems.push(t!("{expected} rows expected, {found} found", expected = n, found = file.rows.len()));
+        problems.push(t!("{expected|# row|# rows} expected, {found} found", expected = n, found = file.rows.len()));
     }
     if let Some(x) = expected.outflow.filter(|x| *x != outflow) {
         problems.push(t!("money out {expected} expected, {found} found", expected = money(x), found = money(outflow)));

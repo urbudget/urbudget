@@ -250,18 +250,10 @@ enum SubcategoryRows {
     /// included (the same rule as the category sheet's breakdown).
     static func reads(_ index: SubcategoryIndex, _ categoryId: String) -> Bool { SubcategoryChoice.has(index, parent: categoryId) }
 
-    /// The categories whose month to read: those with subcategories that are open, and those whose
-    /// chevron waits on the read (only archived ones, which show with spending). `skip` leaves out
-    /// categories that aren't shown (hidden ones while Hidden isn't, those of a folded group).
-    static func wanted(_ index: SubcategoryIndex, closed: Set<String>, skip: (String) -> Bool = { _ in false }) -> [String] {
-        var seen: Set<String> = []
-        var out: [String] = []
-        for s in index.list where seen.insert(s.categoryId).inserted {
-            let id = s.categoryId
-            guard reads(index, id), !skip(id) else { continue }
-            if !closed.contains(id) || index.activeChildren(id).isEmpty { out.append(id) }
-        }
-        return out
+    /// Whether anything shown needs the month's read: a category with subcategories. `skip` leaves
+    /// out categories that aren't shown (hidden ones while Hidden isn't, those of a folded group).
+    static func wanted(_ index: SubcategoryIndex, skip: (String) -> Bool = { _ in false }) -> Bool {
+        Set(index.list.map(\.categoryId)).contains { reads(index, $0) && !skip($0) }
     }
 
     /// The categories whose rows can't be seen, so whose month isn't read: hidden ones while
@@ -377,60 +369,16 @@ enum SubcategoryFolds {
     }
 }
 
-/// This month's spending by subcategory for the budget's categories that read it: the engine's
-/// `subcategoryBreakdown` for the month on every eligible account, the read the category sheet
-/// makes (`ReportMath.activitySpendingRequest`), beside the category's Activity.
+/// The budget month's spending by subcategory, every category's from the engine's one read
+/// (`subcategoryActivity`): the read the category sheet makes too, beside its Activity.
 struct SubcategorySpending: Equatable, Sendable {
-    var byCategory: [String: ActivitySpending] = [:]
-    /// Categories whose read failed: they show no rows.
-    var failed: Set<String> = []
+    /// Nil until something open needs the month read; empty when the read failed.
+    var byCategory: [String: ActivitySpending]?
 
+    /// A category the read has nothing for shows no rows, never guessed ones.
     func read(_ categoryId: String) -> SubcategoryRead {
-        if let done = byCategory[categoryId] { return .done(done) }
-        return failed.contains(categoryId) ? .failed : .pending
-    }
-}
-
-/// One read per category, month and revision, reused until the revision changes: opening another
-/// category reads only that one.
-@MainActor final class SubcategorySpendingReads {
-    private var stamp: AnyHashable?
-    private var kept: [String: ActivitySpending] = [:]
-    private var failed: Set<String> = []
-
-    /// `wanted`'s spending for the snapshot `stamp` names (owner, month, revision), each read once.
-    func spending(_ wanted: [String], stamp: AnyHashable, read: (String) async throws -> ActivitySpending) async throws -> SubcategorySpending {
-        if stamp != self.stamp {
-            self.stamp = stamp
-            kept = [:]
-            failed = []
-        }
-        var out = SubcategorySpending()
-        for id in wanted {
-            if let known = kept[id] {
-                out.byCategory[id] = known
-                continue
-            }
-            guard !failed.contains(id) else {
-                out.failed.insert(id)
-                continue
-            }
-            do {
-                let value = try await read(id)
-                try Task.checkCancellation()
-                guard stamp == self.stamp else { throw CancellationError() }
-                kept[id] = value
-                out.byCategory[id] = value
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                if Task.isCancelled { throw CancellationError() }
-                // A read that fails shows no rows for that category, never guessed ones.
-                failed.insert(id)
-                out.failed.insert(id)
-            }
-        }
-        return out
+        guard let byCategory else { return .pending }
+        return byCategory[categoryId].map(SubcategoryRead.done) ?? .failed
     }
 }
 

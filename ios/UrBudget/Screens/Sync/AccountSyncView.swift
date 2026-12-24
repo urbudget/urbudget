@@ -54,9 +54,22 @@ struct AccountSyncView: View {
     private var devices: [SyncDevice] { listed.value ?? [] }
     /// Counts devices added from here, so the list is asked for again, and the times it was asked
     /// again for a new device's name.
+    @State private var removingDevice: SyncDevice?
     @State private var devicesAdded = 0
     @State private var devicesAsked = 0
-    @State private var showingLibrary = false
+    /// An invitation to a shared budget that arrived as a link or was scanned here.
+    @State private var joining: JoinLink?
+    private struct JoinLink: Identifiable { let id = UUID(); var code: String }
+    /// One accepted before sync was set up here, which finishes joining once it is.
+    private var held: HeldInvitation? { sync.heldInvitation.flatMap { $0.account == signedIn ? $0 : nil } }
+    private var household: Bool {
+        overview?["sync"].flag("household") == true && overview?["user"].text("email") == signedIn
+    }
+    /// They've just joined a budget from here: Shared budgets follows, where it is and opens.
+    @State private var joined = false
+    /// The page open from this one.
+    @State private var opened: Opened?
+    private enum Opened: Hashable { case library, shared }
     @State private var confirmSignOut = false
     @State private var deletingAccount = false
     @State private var moving = false
@@ -76,7 +89,10 @@ struct AccountSyncView: View {
 
     var body: some View {
         CompactForm {
-            if signedIn.isEmpty {
+            if signedIn.isEmpty, let link = sync.scannedLink, SyncKey.isInvitation(link) {
+                Notice(text: String(localized: "You're invited to a budget. Sign in with the email address the invitation was sent to."), tone: "info", icon: "person.2.fill")
+                    .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+            } else if signedIn.isEmpty {
                 Section {
                     Text("Your budgets stay on this device. Sync is optional, and budgets are encrypted before they leave it.")
                         .font(.subheadline).foregroundStyle(Color.secondary)
@@ -84,9 +100,33 @@ struct AccountSyncView: View {
                 }
             }
             if let notice { Notice(text: notice, tone: "info").listRowInsets(EdgeInsets()).listRowBackground(Color.clear) }
+            if held != nil && !sync.unlocked {
+                Notice(text: String(localized: "Turn on or unlock sync on this device, and you'll join right after."), tone: "info", icon: "person.2.fill")
+                    .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+            }
             if let error { FormErrorView(message: error) }
+            if held?.failed == true && sync.unlocked { Button("Finish joining") { finishJoining(asked: true) }.disabled(looksBusy) }
             accountSection
             if !signedIn.isEmpty {
+                if household {
+                    Section {
+                        Button { opened = .shared } label: {
+                            HStack(spacing: 8) {
+                                Label {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("Shared budgets").foregroundStyle(Color.primary)
+                                        Text("Invite people, and join budgets shared with you.").font(.footnote).foregroundStyle(Color.secondary)
+                                    }
+                                } icon: {
+                                    Image(systemName: "person.2").foregroundStyle(Color.urAccent)
+                                }
+                                Spacer(minLength: 0)
+                                Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(Color.urTertiary).accessibilityHidden(true)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                    }
+                }
                 SyncSubscriptionSection(overview: overview, reload: { planReads += 1 })
                 syncSection
                 if stage == .unlocked { devicesSection }
@@ -101,7 +141,34 @@ struct AccountSyncView: View {
         // A budget coming to need something after a sync, or the line counting those that sync,
         // makes room for itself.
         .animation(.snappy, value: budgetsShown)
-        .navigationDestination(isPresented: $showingLibrary) { LibraryView() }
+        .sheet(item: $joining) { link in
+            JoinBudgetSheet(account: signedIn, invitation: link.code) { held in
+                if !held {
+                    joined = true
+                    Task { _ = try? await sync.syncNow() }
+                }
+                // Being in someone's budget lets sync be turned on without a plan.
+                planReads += 1
+                keyReads += 1
+            }
+        }
+        .onChange(of: signedIn) {
+            joining = nil
+            joined = false
+            if opened == .shared { opened = nil }
+            if held == nil { sync.heldInvitation = nil }
+        }
+        .task(id: "\(held != nil)|\(sync.unlocked)|\(busy)") { finishJoining() }
+        // Not over a recovery code: that is saved first.
+        .onChange(of: joined && recoveryCode == nil) { if joined && recoveryCode == nil { opened = .shared } }
+        .onChange(of: opened) { if opened != .shared { joined = false } }
+        // One destination for both: with two, the page open closed itself when the phone went light or dark.
+        .navigationDestination(item: $opened) { page in
+            switch page {
+            case .library: LibraryView()
+            case .shared: SharedBudgetsView(joined: joined)
+            }
+        }
         .navigationTitle("Account & sync")
         .inlineTitle()
         .pageProgress(updating: looksBusy)
@@ -169,7 +236,7 @@ struct AccountSyncView: View {
         }
         .sheet(isPresented: $addingDevice) { AddDeviceSheet { deviceAdded() } }
         .sheet(isPresented: $scanning, onDismiss: {
-            if let scanned { unlock(scanned) }
+            if let scanned { if SyncKey.isInvitation(scanned) { joining = JoinLink(code: scanned) } else { unlock(scanned) } }
             scanned = nil
         }) {
             CodeScannerSheet { scanned = $0 }
@@ -182,14 +249,15 @@ struct AccountSyncView: View {
                 notice = String(localized: "This account now uses the new sync.")
             }
         }
-        .sheet(isPresented: $deletingAccount) { DeleteAccountSheet(email: signedIn, appStore: overview?["subscription"].text("provider") == "apple") { confirm in
-            _ = try await store.service("account_delete", ["confirm": .string(confirm)])
+        .sheet(isPresented: $deletingAccount) { DeleteAccountSheet(email: signedIn, closesShared: !ownedShares.isEmpty, appStore: overview?["subscription"].text("provider") == "apple") { confirm in
+            _ = try await store.service("account_delete", ["confirm": .string(confirm), "closeOwned": .text(orNull: ownedShares.isEmpty ? nil : ownedShares)])
             await sync.refreshStatus()
         } }
         .confirmationDialog("Sign out of UrBudget?", isPresented: $confirmSignOut, titleVisibility: .visible) {
             Button("Sign out", role: .destructive) { run { _ = try await store.service("account_sign_out") } }
         } message: {
-            Text("Sync stops on this iPhone and it forgets the sync key. Your budgets here stay as they are.")
+            Text("Sync stops on this device and it forgets the sync key. Your budgets here stay as they are.")
+                + (sync.shared.isEmpty ? Text(verbatim: "") : Text(verbatim: "\n\n") + Text("Shared budgets close here until you sign in again."))
         }
         .alert("Make a new recovery code?", isPresented: $confirmingNewCode) {
             Button("Make a new code") { makeRecoveryCode() }
@@ -308,14 +376,19 @@ struct AccountSyncView: View {
                 lockedRows
             case .none:
                 // Nothing to choose or type: the key is made here, and its recovery code comes back to show.
-                Text("Budgets are encrypted with a key only your devices hold. UrBudget can't read or recover them.")
-                    .font(.subheadline).foregroundStyle(Color.secondary)
+                Group {
+                    if household {
+                        Text("Budgets are encrypted before uploading. Only your devices, and the people you share a budget with, can open them.")
+                    } else {
+                        Text("Budgets are encrypted with a key only your devices hold. UrBudget can't read or recover them.")
+                    }
+                }.font(.subheadline).foregroundStyle(Color.secondary)
                 Button(action: turnOn) {
-                    Label("Turn on sync", systemImage: "key").fontWeight(.semibold).frame(maxWidth: .infinity)
+                    Label("Turn on sync", systemImage: "key").labelStyle(.titleAndIcon).foregroundStyle(Color.white).fontWeight(.semibold).frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
                 .listRowSeparator(.hidden)
-                .disabled(looksBusy || overview?["sync"]["active"] == JSON.bool(false))
+                .disabled(looksBusy || SyncPlan.canSync(overview) == false)
             case .asking:
                 if let keyInfoError {
                     FormErrorView(message: keyInfoError)
@@ -364,7 +437,8 @@ struct AccountSyncView: View {
         case .failed(let message):
             return message.isEmpty ? String(localized: "The last sync didn't finish. Try Sync now.") : message
         case .waiting:
-            return String(localized: "Sync is on. Changes are waiting to sync.")
+            let why = sync.lastReport?.text("message") ?? ""
+            return why.isEmpty ? String(localized: "Sync is on. Changes are waiting to sync.") : why
         case .on(nil):
             return String(localized: "Sync is on.")
         case .on(let last?):
@@ -376,23 +450,29 @@ struct AccountSyncView: View {
 
     // MARK: Devices
 
-    /// The devices that sync, to look at: taking one off this list wouldn't take back the key it
-    /// holds, so the line under it says what does.
     @ViewBuilder private var devicesSection: some View {
         Section {
             ForEach(devices) { device in
-                Label {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(deviceTitle(device))
-                        TimelineView(.periodic(from: .now, by: 30)) { clock in
-                            if let detail = deviceDetail(device, now: clock.date) {
-                                Text(detail).font(.footnote).foregroundStyle(Color.secondary)
+                HStack {
+                    Label {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(deviceTitle(device))
+                            TimelineView(.periodic(from: .now, by: 30)) { clock in
+                                if let detail = deviceDetail(device, now: clock.date) {
+                                    Text(detail).font(.footnote).foregroundStyle(Color.secondary)
+                                }
                             }
                         }
+                    } icon: {
+                        Image(systemName: device.current ? (Self.isPad ? "ipad" : "iphone") : "laptopcomputer.and.iphone")
+                            .foregroundStyle(Color.secondary)
                     }
-                } icon: {
-                    Image(systemName: device.current ? (Self.isPad ? "ipad" : "iphone") : "laptopcomputer.and.iphone")
-                        .foregroundStyle(Color.secondary)
+                    if !device.current {
+                        Spacer()
+                        Button("Remove", role: .destructive) { removingDevice = device }
+                            .buttonStyle(.borderless)
+                            .disabled(looksBusy)
+                    }
                 }
             }
             Button { addingDevice = true } label: { Label("Add a device", systemImage: "plus") }
@@ -401,6 +481,18 @@ struct AccountSyncView: View {
             Text("Devices")
         } footer: {
             Text("To stop a device syncing, sign out on it. To cut off a device you no longer have, reset sync.")
+        }
+        .alert("Remove this device?", isPresented: Binding(get: { removingDevice != nil }, set: { if !$0 { removingDevice = nil } }), presenting: removingDevice) { device in
+            Button("Remove", role: .destructive) {
+                run {
+                    _ = try await store.service("sync_remove_device", ["id": .string(device.id)])
+                    devicesAdded += 1
+                    _ = try await sync.syncNow()
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { device in
+            Text(deviceTitle(device)) + Text(verbatim: "\n\n") + Text("Only remove an old installation. This lets sync proceed without waiting for it to update. It keeps its local budgets and key. An updated app can register again.")
         }
     }
 
@@ -482,7 +574,7 @@ struct AccountSyncView: View {
         Text("To unlock sync here, open Account & sync on a device that already syncs and choose Add a device. Then scan the code it shows.")
             .font(.subheadline).foregroundStyle(Color.secondary)
         Button { scanning = true } label: {
-            Label("Scan a code", systemImage: "qrcode.viewfinder").fontWeight(.semibold).frame(maxWidth: .infinity)
+            Label("Scan a code", systemImage: "qrcode.viewfinder").labelStyle(.titleAndIcon).foregroundStyle(Color.white).fontWeight(.semibold).frame(maxWidth: .infinity)
         }
         .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
         .listRowSeparator(.hidden)
@@ -569,7 +661,7 @@ struct AccountSyncView: View {
             .buttonStyle(.bordered)
         // A copy kept after a reset is brought back in the library.
         case .library:
-            Button("Budget library") { showingLibrary = true }
+            Button("Budget library") { opened = .library }
                 .buttonStyle(.bordered)
         case .none:
             EmptyView()
@@ -642,13 +734,32 @@ struct AccountSyncView: View {
         // waiting: taken now, its unlock would be turned away and the code lost.
         guard let link = sync.scannedLink, !signedIn.isEmpty, !busy else { return }
         sync.scannedLink = nil
-        if SyncKey.isRequest(link) {
+        if SyncKey.isInvitation(link) {
+            joining = JoinLink(code: link)
+        } else if SyncKey.isRequest(link) {
             if sync.unlocked { approvingLink = link }
             else { store.error = String(localized: "Unlock sync on this device first, then scan the computer's code again.") }
         } else if sync.unlocked {
             store.error = String(localized: "This device already syncs. Scan that code with the device you're adding.")
         } else {
             unlock(link)
+        }
+    }
+
+    /// Sync was set up for an invitation already accepted: that finishes joining. It tries once by
+    /// itself, and again when asked.
+    private func finishJoining(asked: Bool = false) {
+        guard let held, sync.unlocked, !busy, asked || !held.failed else { return }
+        run {
+            do {
+                _ = try await store.service("sync_membership", householdRequest(["action": "accept"], account: held.account, code: held.code))
+            } catch {
+                sync.heldInvitation?.failed = true
+                throw error
+            }
+            sync.heldInvitation = nil
+            joined = true
+            try await sync.syncNow()
         }
     }
 
@@ -685,8 +796,11 @@ struct AccountSyncView: View {
     /// What a reset does: this device uploads the budgets it was syncing by itself, and every
     /// other device receives them and keeps its own copy to recover from the budget library. An
     /// account still on protocol 1 moves to the new sync with its new key (sync.rs `sync_reset`).
+    private var ownedShares: String { overview?["sync"].text("ownedShares") ?? "" }
     private var resetMessage: String {
         var parts = [String(localized: "Sync gets a new key and a new recovery code, and the cloud copies made with the old key are deleted. This device uploads the budgets it was syncing again, and they keep syncing. Your other devices are unlocked with the new recovery code, or added from this device. Each of them then receives those budgets and keeps its own copy in the budget library, where Recover as a new budget brings back anything only that device had.")]
+        parts.append(String(localized: "Recover unsent shared edits on your other devices first. After a reset, a local copy may need your previous passphrase or recovery code."))
+        if !ownedShares.isEmpty { parts.append(String(localized: "This also closes every shared budget you own. Everyone loses access. Transfer ownership first to keep a budget shared.")) }
         // Asked from a device that can't unlock: there may be a way that deletes nothing.
         if !sync.unlocked {
             parts.append(String(localized: "If another device of yours still syncs, add this device from it instead. Nothing is deleted that way."))
@@ -700,7 +814,7 @@ struct AccountSyncView: View {
 
     private func reset() {
         run {
-            recoveryCode = RecoveryCode(try await store.service("sync_reset")) ?? recoveryCode
+            recoveryCode = RecoveryCode(try await store.service("sync_reset", ownedShares.isEmpty ? [:] : ["closeOwned": .string(ownedShares)])) ?? recoveryCode
             typedSecret = ""
             try await sync.syncNow()
         }
@@ -790,6 +904,7 @@ private struct MoveSyncSheet: View {
 /// Deleting the account needs its email typed, as on Android.
 private struct DeleteAccountSheet: View {
     var email: String
+    var closesShared: Bool
     /// Sync is an App Store subscription, which only its subscriber can cancel.
     var appStore: Bool
     var delete: (String) async throws -> Void
@@ -801,6 +916,7 @@ private struct DeleteAccountSheet: View {
             try await delete(confirmation)
         } content: {
             Section {
+                if closesShared { Text("This also closes every shared budget you own. Everyone loses access. Transfer ownership first to keep a budget shared.") }
                 TextField("Type \(email) to confirm", text: $confirmation).emailKeyboard().autocorrectionDisabled()
             } footer: {
                 Text(appStore

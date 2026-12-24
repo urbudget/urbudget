@@ -403,7 +403,7 @@ function QuickAssignDialog({
   const shortfalls = after?.futureShortfalls ?? [];
   const overspent = after?.overspentAfter ?? 0;
   const scope = all
-    ? tn(count, "All {count} visible category in {month}", "All {count} visible categories in {month}", { month: monthOnly(month) })
+    ? tn(count, "The {count} visible category in {month}", "All {count} visible categories in {month}", { month: monthOnly(month) })
     : tn(count, "{count} selected category in {month}", "{count} selected categories in {month}", { month: monthOnly(month) });
   if (!visible) return null;
   return (

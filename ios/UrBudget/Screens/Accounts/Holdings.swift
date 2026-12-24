@@ -150,8 +150,7 @@ enum Investments {
 
     /// "820 USD": cash in its own currency.
     static func cashLine(_ cash: JSON) -> String {
-        if AmountPrivacy.shared.hidden { return AmountPrivacy.mask }
-        return AppLanguage.leftToRight("\(plain(cash.text("amount"), places: 2)) \(cash.text("currency"))")
+        HoldingsPage.ownText(cash.text("amount"), code: cash.text("currency"))
     }
 
     /// A gain or loss with its sign: "+1,300.00 SAR", "-320.00 SAR".
@@ -226,7 +225,7 @@ enum Investments {
             let id = account.text("id")
             guard let type = accounts?.account(id)?.type else { return false }
             return account.text("kind") == "tracking" && !account.flag("archived") && !filled.contains(id)
-                && accounts?.types[type]?.liability == false
+                && type != "termDeposit" && accounts?.types[type]?.liability == false
         }
     }
 

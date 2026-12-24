@@ -13,12 +13,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material.icons.outlined.Savings
+import androidx.compose.material.icons.outlined.TrackChanges
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -57,12 +59,15 @@ import app.urbudget.nativeapp.PlanFigures
 import app.urbudget.nativeapp.PlanMonth
 import app.urbudget.nativeapp.PlanPeriods
 import app.urbudget.nativeapp.PlanRow
+import app.urbudget.nativeapp.PlanShow
+import app.urbudget.nativeapp.PlanSnooze
 import app.urbudget.nativeapp.PlanSteps
 import app.urbudget.nativeapp.PlanUsual
 import app.urbudget.nativeapp.PlannerRules
 import app.urbudget.nativeapp.R
 import app.urbudget.nativeapp.Readout
 import app.urbudget.nativeapp.ReportColors
+import app.urbudget.nativeapp.barLabel
 import app.urbudget.nativeapp.columnModel
 import app.urbudget.nativeapp.compactMoney
 import app.urbudget.nativeapp.expectedLines
@@ -73,12 +78,14 @@ import org.json.JSONObject
 
 /*
  * A category's plan (Request 72): its months over the period with the later ones planned from its
- * target, whether they run short and what covers it, and its changes ahead. A month is changed in the
- * calendar's own editor, and every change is one not applied yet, as there.
+ * target, whether they run short and what covers it, and its changes ahead. Beside the grid a month is
+ * changed in the grid's own editor, and every change is one not applied yet, as there. On a phone it
+ * opens on its year as bars, a tap or a slide from changing a month or several, and each change is
+ * saved at once.
  */
 
 /** A month of the plan with the category in it, and what it was before the changes. */
-private class CategoryMonth(val month: PlanMonth, val row: PlanRow, val was: PlanRow?)
+private data class CategoryMonth(val month: PlanMonth, val row: PlanRow, val was: PlanRow?)
 
 @Composable
 internal fun CategoryPlanPage(view: PlannerView, category: JSONObject, list: LazyListState, side: LazyListState, page: PageState<BudgetPlan>, foot: Dp, beside: Split?, back: () -> Unit) {
@@ -92,24 +99,25 @@ internal fun CategoryPlanPage(view: PlannerView, category: JSONObject, list: Laz
         view.vm.await("forecastTreatment", forecastTreatmentParams(id, view.today, null)).getOrThrow()
     }.value
     LaunchedEffect(id) { list.scrollToItem(0); side.scrollToItem(0) }
-    // The month being changed stays in view over the panel at the page's foot.
-    val editing = state.editor?.takeIf { it.kind == PlanEditing.Month }?.from
-    LaunchedEffect(editing, foot) {
-        if (editing == null || beside != null) return@LaunchedEffect
-        val item = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "month:$editing" } ?: return@LaunchedEffect
-        val end = list.layoutInfo.viewportEndOffset - list.layoutInfo.afterContentPadding
-        if (item.offset + item.size > end) list.animateScrollBy((item.offset + item.size - end).toFloat())
-    }
     val first: LazyListScope.() -> Unit = {
         page.error?.let { item(key = "error") { PageError(it, page.retry) } }
-        item(key = "figures") { Box(pageItem()) { PlanFigureCard(view, category, card) } }
-        item(key = "notice") { Box(pageItem()) { PlanNotice(view, category, months.lastOrNull()?.month?.month) } }
-        if (months.isNotEmpty()) item(key = "chart") { Box(pageItem()) { PlanChart(view, months, pick) } }
-        if (PlannerRules.plannable(category)) item(key = "tools") { Box(pageItem()) { PlanToolList(view, id) } }
-        view.base.changes[id]?.takeIf { it.isNotEmpty() }?.let { item(key = "changes") { Box(pageItem()) { ChangesAhead(view, id, it) } } }
+        val notice = { item(key = "notice") { Box(pageItem()) { PlanNotice(view, category, months.lastOrNull()?.month?.month) } } }
+        if (view.pocket) {
+            if (months.isNotEmpty()) item(key = "year") { Box(pageItem()) { CategoryYear(view, category, months) } }
+            notice()
+            if (PlannerRules.plannable(category)) item(key = "ways") { Box(pageItem()) { PlanWays(view, id) } }
+        } else {
+            item(key = "figures") { Box(pageItem()) { PlanFigureCard(view, category, card) } }
+            notice()
+            if (months.isNotEmpty()) item(key = "chart") { Box(pageItem()) { PlanChart(view, months, pick) } }
+            if (PlannerRules.plannable(category)) item(key = "tools") { Box(pageItem()) { PlanToolList(view, id) } }
+        }
+        val changes = view.base.changes[id].orEmpty()
+        val snoozes = view.base.snoozes[id].orEmpty()
+        if (changes.isNotEmpty() || snoozes.isNotEmpty()) item(key = "changes") { Box(pageItem()) { ChangesAhead(view, id, snoozes, changes) } }
     }
     val second: LazyListScope.() -> Unit = {
-        planMonths(view, category, months, card, pick)
+        if (!view.pocket) planMonths(view, category, months, card, pick)
         view.saved.usualFor(id)?.let { item(key = "recent") { Box(pageItem()) { RecentMonths(view, category, it) } } }
         item(key = "expected") { Box(pageItem()) { ExpectedSpending(view, id, treatment) } }
     }
@@ -119,7 +127,7 @@ internal fun CategoryPlanPage(view: PlannerView, category: JSONObject, list: Laz
             RoundIconButton(Icons.Outlined.KeyboardArrowUp, stringResource(R.string.previous_category), { view.switchTo(view.planned[at - 1].text("id")) }, enabled = at > 0)
             RoundIconButton(Icons.Outlined.KeyboardArrowDown, stringResource(R.string.next_category), { view.switchTo(view.planned[at + 1].text("id")) }, enabled = at >= 0 && at < view.planned.lastIndex)
         }
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Gutter, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!view.pocket) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Gutter, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PeriodChip(view)
             CategoryChip(view, id)
         }
@@ -140,6 +148,50 @@ internal fun CategoryPlanPage(view: PlannerView, category: JSONObject, list: Laz
         }
     }
 }
+
+// ---------- A phone's ----------
+
+/** Its year as bars: where Available ends each month for one that keeps money, else what its target asks for. A tap changes a month, a slide several. */
+@Composable
+private fun CategoryYear(view: PlannerView, category: JSONObject, months: List<CategoryMonth>) {
+    val id = category.text("id")
+    val plannable = PlannerRules.plannable(category)
+    val keeps = !plannable || months.mapTo(HashSet()) { it.row.available }.size > 1
+    val short = view.plan.shortfall(id)?.month
+    val masked = amountsMasked()
+    val good = if (keeps) ur.positive else ur.accent; val low = ur.negative
+    val bars = remember(months, short, masked, languageKey(), view.currency, good, low) {
+        months.map { (month, row) ->
+            val value = if (keeps) row.available else row.monthTarget
+            PlanBar(month.month, value, if (value < 0) low else good, barLabel(value), PlannerRules.words(PlannerRules.cell(row), true) + ", " + view.money(value), warns = short == month.month, asleep = row.snoozedUntil != null)
+        }
+    }
+    // The months a finger is sliding over, or those being changed.
+    var marking by remember { mutableStateOf<IntRange?>(null) }
+    val editor = view.state.editor?.takeIf { it.kind == PlanEditing.Month && it.categoryId == id }
+    val editing = editor?.let { e -> months.indexOfFirst { it.month.month == e.from }.takeIf { it >= 0 }?.let { from -> from..months.indexOfLast { it.month.month <= e.end }.coerceAtLeast(from) } }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        ListCard {
+            Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 11.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(if (keeps) R.string.available_at_the_end_of_each_month else R.string.target_each_month), color = ur.text, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                PlanBars(bars, marking ?: editing, height = 150.dp, drop = { marking = null }) { from, to, done ->
+                    val range = minOf(from, to)..maxOf(from, to)
+                    if (done) { marking = null; view.edit(id, months[range.first].month.month, months[range.last].month.month) } else marking = range
+                }
+            }
+        }
+        if (plannable) Text(stringResource(R.string.tap_a_month_to_change_it_or_slide_across), Modifier.padding(horizontal = 4.dp), color = ur.muted, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+/** Saving up for something in it, and the target itself. */
+@Composable
+private fun PlanWays(view: PlannerView, id: String) = ListCard {
+    if (view.base.addsUp(id, shiftMonth(view.current, 1))) ListRow(stringResource(R.string.save_up_for_something), icon = Icons.Outlined.Savings, onClick = { view.open(PlanEditing.Save, id) }, divider = true)
+    ListRow(stringResource(R.string.target_edit), icon = Icons.Outlined.TrackChanges, onClick = { view.cancel(); view.editTarget(id) })
+}
+
+// ---------- Beside the grid ----------
 
 /** Goes to another category's plan: the app's own picker, over the categories that have one. */
 @Composable
@@ -212,7 +264,7 @@ private fun PlanFigure(label: String, value: String, modifier: Modifier, delta: 
 
 /**
  * Whether the target covers what's expected. When a later month would end short, two ways to cover
- * it: each is shown in the plan first (a phone has no pointer to hover with), then kept.
+ * it: a phone's button saves one, with Undo; beside the grid each is shown in the plan first, then kept.
  */
 @Composable
 private fun PlanNotice(view: PlannerView, category: JSONObject, last: String?) {
@@ -237,7 +289,7 @@ private fun PlanNotice(view: PlannerView, category: JSONObject, last: String?) {
                     val untilWords = stringResource(R.string.cover_it_from_to_month, monthAbbrev(short.from), monthAbbrev(short.month))
                     val onWords = stringResource(R.string.raise_it_from_from_on, monthAbbrev(short.from))
                     // A change being typed isn't replaced by one looked at.
-                    val look = { way: PlanEdit -> view.cancel(); state.covering = way }
+                    val look = { way: PlanEdit -> if (view.pocket) view.add(way) else { view.cancel(); state.covering = way } }
                     if (covering == null) EvenOrStacked(Modifier.fillMaxWidth()) {
                         SecondaryButton(onWords, { look(on) })
                         PrimaryButton(untilWords, { look(until) })
@@ -332,7 +384,7 @@ private fun LazyListScope.planMonths(view: PlannerView, category: JSONObject, mo
             Box(pageItem().joined(i > 0).clip(shape).background(ur.surface)) {
                 val editor = view.state.editor
                 val lit = editor != null && editor.kind == PlanEditing.Month && m.month.month >= editor.from && m.month.month <= editor.end || pick.month == m.month.month
-                MonthRow(view, m, card, now = m.month.month == view.current, lit = lit, opens = plannable && m.month.planned, last = i == months.lastIndex) { view.edit(id, m.month.month) }
+                MonthRow(view, m, card, now = m.month.month == view.current, lit = lit, opens = plannable && m.month.planned || m.row.snooze != null, last = i == months.lastIndex) { view.edit(id, m.month.month) }
             }
         }
     }
@@ -362,7 +414,9 @@ private fun MonthRow(view: PlannerView, m: CategoryMonth, card: Boolean, now: Bo
     val planned = m.month.planned
     val fill by animateColorAsState(if (lit) ur.accentSoft else Color.Transparent, label = "month")
     val was = m.was
-    val moved = was != null && (was.available != m.row.available || was.monthTarget != m.row.monthTarget || was.spending != m.row.spending)
+    val moved = was != null && (was.available != m.row.available || was.monthTarget != m.row.monthTarget || was.spending != m.row.spending || was.snoozedUntil != m.row.snoozedUntil)
+    // The moon for a snoozed month's target, which asks for nothing.
+    val asleep = PlannerRules.asleep(PlanShow.Target, m.row)
     val ltr = LocalLayoutDirection.current == LayoutDirection.Ltr
     val said = PlannerRules.words(cell, planned)
     Column(Modifier.background(fill).clickable(role = Role.Button, onClick = open).semantics(mergeDescendants = true) { contentDescription = said }) {
@@ -377,9 +431,16 @@ private fun MonthRow(view: PlannerView, m: CategoryMonth, card: Boolean, now: Bo
                 }
                 val target = view.money(m.row.monthTarget)
                 val spent = view.money(if (card) m.row.activity else m.row.spending)
-                val line = listOfNotNull(stringResource(R.string.search_answer_balance_of, stringResource(R.string.target_label), target).takeIf { m.row.hasTarget || m.row.monthTarget != 0L },
+                val line = listOfNotNull(stringResource(R.string.search_answer_balance_of, stringResource(R.string.target_label), target).takeIf { !asleep && (m.row.hasTarget || m.row.monthTarget != 0L) },
                     stringResource(R.string.search_answer_balance_of, stringResource(if (card) R.string.budget_activity else R.string.report_spending), spent)).joinToString(" · ")
-                Rolling(line) { Text(it, Modifier.spokenAmounts(it), color = ur.muted, style = MaterialTheme.typography.bodySmall.merge(Tabular)) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (asleep) {
+                        Icon(Icons.Filled.Bedtime, null, Modifier.size(13.dp), tint = ur.snooze)
+                        Text(stringResource(R.string.category_snoozed), Modifier.padding(start = 4.dp), color = ur.snooze, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                        Text(" · ", color = ur.muted, style = MaterialTheme.typography.bodySmall)
+                    }
+                    Rolling(line) { Text(it, Modifier.spokenAmounts(it), color = ur.muted, style = MaterialTheme.typography.bodySmall.merge(Tabular)) }
+                }
                 if (was != null && was.monthTarget != m.row.monthTarget) {
                     val before = stringResource(R.string.search_answer_balance_of, stringResource(R.string.target_label), stringResource(R.string.was_amount, view.money(was.monthTarget)))
                     Text(before, Modifier.spokenAmounts(before), color = ur.accent, style = MaterialTheme.typography.bodySmall.merge(Tabular))
@@ -402,12 +463,32 @@ private fun MonthRow(view: PlannerView, m: CategoryMonth, card: Boolean, now: Bo
 
 // ---------- Changes ahead, recent months, what's expected ----------
 
-/** The changes from later months, saved and not applied yet: one for some months only is one, with the change that puts the target back. */
+/** The months snoozed, and the changes from later months, saved and not applied yet: a change for some months only is one, with the change that puts the target back. */
 @Composable
-private fun ChangesAhead(view: PlannerView, id: String, entries: List<PlanEntry>) {
+private fun ChangesAhead(view: PlannerView, id: String, snoozes: List<PlanSnooze>, entries: List<PlanEntry>) {
     Column {
         CardHeading(stringResource(R.string.target_changes_ahead))
         ListCard {
+            snoozes.forEachIndexed { i, snooze ->
+                val said = if (snooze.through == snooze.from) stringResource(R.string.only_month, monthLabel(snooze.from))
+                    else stringResource(R.string.from_to_through, shortMonthLabel(snooze.from), shortMonthLabel(snooze.through))
+                val color = if (snooze.removed) ur.muted else ur.snooze
+                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(said, color = if (snooze.removed) ur.muted else ur.text, style = MaterialTheme.typography.bodyLarge, textDecoration = if (snooze.removed) TextDecoration.LineThrough else null)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Icon(Icons.Filled.Bedtime, null, Modifier.size(13.dp), tint = color)
+                            Text(stringResource(R.string.category_snoozed), color = color, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                        }
+                        if (snooze.pending && view.marks) NotApplied()
+                    }
+                    if (snooze.removed) Text(stringResource(R.string.assistant_removed), Modifier.padding(end = 10.dp), color = ur.muted, style = MaterialTheme.typography.bodyMedium)
+                    else TextButton({ view.snooze(id, snooze.from, snooze.through, false) }, contentPadding = PaddingValues(horizontal = 10.dp)) {
+                        Text(stringResource(R.string.end_snooze), color = ur.accent, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                if (i < snoozes.lastIndex || entries.isNotEmpty()) Hairline(start = 16.dp)
+            }
             entries.forEachIndexed { i, entry ->
                 val through = entry.through
                 val said = when (through) {
@@ -421,10 +502,7 @@ private fun ChangesAhead(view: PlannerView, id: String, entries: List<PlanEntry>
                     Column(Modifier.weight(1f)) {
                         Text(said, color = if (entry.removed) ur.muted else ur.text, style = MaterialTheme.typography.bodyLarge, textDecoration = if (entry.removed) TextDecoration.LineThrough else null)
                         if (words != null && !entry.removed) Text(words, color = ur.muted, style = MaterialTheme.typography.bodySmall)
-                        if (entry.pending || entry.removed) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            ChangedMark()
-                            Text(stringResource(R.string.not_applied), color = ur.accent, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
-                        }
+                        if ((entry.pending || entry.removed) && view.marks) NotApplied()
                     }
                     if (entry.removed) Text(stringResource(R.string.assistant_removed), Modifier.padding(end = 10.dp), color = ur.muted, style = MaterialTheme.typography.bodyMedium)
                     else {
@@ -437,6 +515,13 @@ private fun ChangesAhead(view: PlannerView, id: String, entries: List<PlanEntry>
             }
         }
     }
+}
+
+/** By a change that isn't saved yet. */
+@Composable
+private fun NotApplied() = Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+    ChangedMark()
+    Text(stringResource(R.string.not_applied), color = ur.accent, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
 }
 
 /** What it usually spends against its target, and raising the target to it; how later months count everyday spending is chosen here too. */
@@ -457,7 +542,7 @@ private fun RecentMonths(view: PlannerView, category: JSONObject, usual: PlanUsu
                         val amount = view.money(usual.amount)
                         Text(amount, Modifier.spokenAmounts(amount), color = ur.text, style = MaterialTheme.typography.titleMedium.merge(Tabular), fontWeight = FontWeight.Bold)
                     }
-                }) { if (usual.overRunning > 0) Text(countText(R.plurals.over_its_target_count_months_running, usual.overRunning), color = ur.warning, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold) }
+                }) { if (usual.overRunning > 0) Text(if (usual.overRunning == 1) stringResource(R.string.over_its_target_last_month) else countText(R.plurals.over_its_target_count_months_running, usual.overRunning), color = ur.warning, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold) }
                 if (PlannerRules.plannable(category) && view.base.addsUp(id, next) && raise > view.base.target(id, next))
                     SecondaryButton(stringResource(R.string.raise_the_target_to_amount, view.money(raise)), { view.add(PlanEdit.Target(id, next, null, raise)) }, Modifier.fillMaxWidth())
                 val label = stringResource(R.string.plan_everyday_spending)
@@ -503,7 +588,7 @@ private fun ExpectedSpending(view: PlannerView, id: String, treatment: JSONObjec
         CardHeading(stringResource(R.string.expected_from_today))
         if (field != null) {
             val saved = field.text("saved").ifEmpty { "automatic" }
-            ForecastTreatmentField(field, PlanSteps.treatment(view.state.steps, id) ?: saved, view.currency) { view.cancel(); view.state.steps = PlanSteps.withTreatment(view.state.steps, id, it, saved) }
+            ForecastTreatmentField(field, PlanSteps.treatment(view.state.steps, id) ?: saved, view.currency) { view.treat(id, it, saved) }
         }
         if (lines.isNotEmpty()) ListCard {
             lines.forEachIndexed { i, line ->

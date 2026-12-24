@@ -788,7 +788,7 @@ struct LoanEditor: View {
             ForEach($draft.rates) { $row in
                 VStack(alignment: .leading, spacing: 8) {
                     // Not a month another rate change has: the save keeps one rate per month (Request 65).
-                    MonthRow(title: String(localized: "From"), month: $row.month,
+                    MonthRow(title: String(localized: "target.change.fromLabel", defaultValue: "From", comment: "Month a rate change starts."), month: $row.month,
                              limits: MonthLimits(taken: Set(draft.rates.filter { $0.id != row.id }.map(\.month))))
                     LabeledContent("New annual rate (%)") {
                         TextField("0", text: $row.rate).decimalKeyboard().multilineTextAlignment(.trailing).monospacedDigit()
@@ -1205,7 +1205,7 @@ struct LoanPaymentSheet: View {
                         Notice(text: String(localized: "Add a cash account in your budget to pay the loan from."), tone: "info")
                     } else {
                         NavigationLink(value: LoanPaymentRoute.from) {
-                            PlanningPickerRow(icon: "building.columns", label: String(localized: "From"), value: source?.text("name"),
+                            PlanningPickerRow(icon: "building.columns", label: String(localized: "from.source", defaultValue: "From"), value: source?.text("name"),
                                               placeholder: String(localized: "Choose account"))
                         }
                     }

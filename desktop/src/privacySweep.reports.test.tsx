@@ -56,9 +56,8 @@ it("masks a category's subcategory rows and tiles, the person's subcategory name
       { subcategoryId: "sc-groceries", name: "Groceries", amount: BIG, transactionCount: 2, lineCount: 2 },
       { subcategoryId: "sc-coffee", name: "Coffee", amount: SMALL, transactionCount: 1, lineCount: 1 },
     ],
-    lines: [],
   };
-  const figures = { folds: noFigures.folds, months: [], categories: { food: BIG + SMALL }, incomeSources: {}, income: 0, spending: BIG + SMALL, ageOfMoney: null, ageOfMoneyByMonth: {} };
+  const figures = { folds: noFigures.folds, subcategories: {}, months: [], categories: { food: BIG + SMALL }, incomeSources: {}, income: 0, spending: BIG + SMALL, ageOfMoney: null, ageOfMoneyByMonth: {} };
   // The engine's answers; the figure's lines (reportDrill) aren't what this checks.
   read.mockImplementation(async (_b: unknown, method: string) => (method === "subcategoryBreakdown" ? breakdown : method === "reportDrill" ? drillOf([]) : figures));
   hideAmounts(true);
@@ -80,7 +79,7 @@ it("masks what's due now and conceals the Forecast's chart, payees and dates kep
   read.mockResolvedValue(forecast);
   hideAmounts(true);
   render(<Window>{() => <Forecast budget={{ ...structuredClone(dueNowFixture.budget) as unknown as Budget, currency: "USD" }} accounts={new Set(["cash", "savings"])} inspect={vi.fn()} />}</Window>);
-  expect(await screen.findByRole("heading", { name: "Due now" })).toBeTruthy();
+  expect(await screen.findByRole("heading", { name: "Due Now" })).toBeTruthy();
   expect(screen.getByText("Phone Co", { selector: ".due-now-list strong" })).toBeTruthy();
   expect(screen.getAllByRole("img", { name: "Chart hidden while amounts are hidden" }).length).toBeGreaterThan(0);
   expectNoFigures();

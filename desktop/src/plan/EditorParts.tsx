@@ -4,7 +4,7 @@
 import { ArrowRight, Minus, Plus } from "lucide-react";
 import type { ReactNode } from "react";
 import { editableAmount, monthName } from "../format";
-import { ltr, t } from "../i18n";
+import { ltr, t, tc } from "../i18n";
 import type { Category } from "../types";
 import { SlowSpinner } from "../ui";
 import { PrivateAmountInput, useMoney } from "../ui/privacy";
@@ -53,7 +53,7 @@ export function AmountStepper({
         }}
         onChange={(e) => onText(e.target.value)}
       />
-      <button type="button" className="icon-button bordered" aria-label={t("More")} onClick={() => step(true)}>
+      <button type="button" className="icon-button bordered" aria-label={tc("amount", "More")} onClick={() => step(true)}>
         <Plus size={14} />
       </button>
     </div>

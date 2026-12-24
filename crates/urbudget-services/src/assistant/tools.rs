@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 
 mod labels;
+pub(super) mod term_deposits;
 
 /// Everything a tool call can see.
 pub struct Context<'a> {
@@ -211,6 +212,8 @@ fn listed() -> Vec<Spec> {
             parameters: object(json!({ "accountId": { "type": "string", "description": "One account. Left out, every investment account a broker fills." } }), &[]),
             proposes: false,
         },
+        term_deposits::read_spec(),
+        term_deposits::proposal_spec(),
         Spec {
             name: "get_investments_report",
             description: "Report investment performance over a month range and current holdings across the selected accounts. Monthly balances follow net worth. Deposits and opening values brought into tracking are additions. Gain includes realised gains. Returns are cumulative and time-weight deposits. Current allocation is independent of the period. Positive balances determine shares. Net statement value already includes shorts and margin. Reconcile it to today's ledger by account using dated transfers. The 25 largest holdings include positions by account and known costs. Income and costs include reported dividends, withholding, fees and commissions. Untied dividends have no identified payer. Missing figures are unknown. Amounts use the budget currency unless marked otherwise. Returns and shares are percentages. Use get_holdings for one account. Explain results without buy or sell advice.",
@@ -949,7 +952,7 @@ pub fn truncate(text: &str, max: usize) -> String {
     s
 }
 pub(super) fn hidden(c: &Category) -> bool {
-    c.extra.get("hidden") == Some(&json!(true))
+    c.hidden()
 }
 /// A month as the panel and cards name it: "October 2026", in the app's language.
 pub(super) fn month_label(month: &str) -> String {
@@ -1001,6 +1004,8 @@ pub fn call(name: &str, args: &Value, ctx: &Context) -> Outcome {
         "get_setup" => get_setup(args, ctx),
         "get_bank_sync" => get_bank_sync(ctx),
         "get_holdings" => get_holdings(args, ctx),
+        "get_term_deposits" => term_deposits::get(args, ctx),
+        "propose_term_deposit" => term_deposits::proposal(args, ctx),
         "get_investments_report" => get_investments_report(args, ctx),
         "get_app_guide" => read(super::guide::lookup(args, ctx.platform), tr("Looked at the app guide").to_owned()),
         "project_loan" => project_loan(args, ctx),
@@ -1052,7 +1057,7 @@ pub fn working(name: &str) -> String {
         "get_month" => t!("Looking at the month"),
         "find_transactions" => t!("Looking up transactions"),
         "payee_history" => t!("Checking payees"),
-        "get_report" | "get_investments_report" => t!("Adding up the numbers"),
+        "get_term_deposits" | "get_report" | "get_investments_report" => t!("Adding up the numbers"),
         "get_forecast" => t!("Looking ahead"),
         "get_setup" => t!("Looking at your accounts"),
         "get_bank_sync" => t!("Checking bank sync"),
@@ -1115,7 +1120,7 @@ fn get_month(args: &Value, ctx: &Context) -> Result<Outcome, String> {
         }
         if r.needed > 0 {
             row["needed"] = json!(money(r.needed));
-            underfunded += 1;
+            if c.eligible_for_attention() { underfunded += 1; }
         }
         if r.upcoming > 0 {
             row["upcomingScheduled"] = json!(money(r.upcoming));
@@ -1126,7 +1131,7 @@ fn get_month(args: &Value, ctx: &Context) -> Result<Outcome, String> {
         if let Some(card) = c.payment_account() {
             row["paysCreditCard"] = json!(names.account(card));
         }
-        if r.available < 0 {
+        if r.available < 0 && c.eligible_for_attention() {
             overspent.push(json!({ "id": c.id, "name": c.name, "available": money(r.available) }));
         }
         match groups.iter_mut().find(|(g, _)| g == &c.group) {
@@ -1162,6 +1167,7 @@ fn get_month(args: &Value, ctx: &Context) -> Result<Outcome, String> {
         "activity": money(s.activity),
         "available": money(s.available),
         "income": money(s.income),
+        "termDepositProfitIncluded": money(s.deposit_income), "termDepositPrincipalThroughUnassigned": money(s.deposit_transfers),
         "netWorth": money(s.net_worth),
         "overspent": overspent,
         "groups": groups.into_iter().map(|(group, categories)| json!({ "group": group, "categories": categories })).collect::<Vec<_>>(),
@@ -1565,7 +1571,7 @@ fn get_holdings(args: &Value, ctx: &Context) -> Result<Outcome, String> {
         .collect();
     let mut output = json!({ "currency": b.currency, "accounts": accounts });
     if accounts.is_empty() {
-        output["note"] = json!("No investment account is filled by a broker. The user can connect Interactive Brokers in the desktop app (get_app_guide, topic investments).");
+        output["note"] = json!("No investment account is filled by a broker. The user can connect Interactive Brokers in UrBudget (get_app_guide, topic investments).");
     }
     read(output, t!("Looked at your holdings"))
 }
@@ -1753,6 +1759,12 @@ fn get_investments_report(args: &Value, ctx: &Context) -> Result<Outcome, String
         output["note"] = json!("No investment account has holdings. The user can set one up in the app (get_app_guide, topic investments).");
     }
     let range = if from == to { month_label(&from) } else { t!("{from} to {to}", from = month_label(&from), to = month_label(&to)) };
+    if b.accounts.iter().any(|a| urbudget_core::deposits::is_account(a) && (filter.account_ids.is_empty() || filter.account_ids.contains(&a.id))) {
+        let mut deposits = r.term_deposits.clone().unwrap_or_default();
+        term_deposits::display(&mut deposits);
+        output["termDeposits"] = json!({"totals":deposits["totals"],"combined":deposits["combined"],"allocation":deposits["allocation"],"ladder":deposits["ladder"]});
+        output["note"] = json!("Term deposits are shown separately. Only brokerage accounts contribute to market performance and brokerage returns.");
+    }
     read(output, t!("Ran an investments report: {range}", range))
 }
 
@@ -1830,7 +1842,7 @@ fn get_bank_sync(ctx: &Context) -> Result<Outcome, String> {
                 "purchasesArriveAsMoneyIn": link["flipSigns"].as_bool().unwrap_or(false),
                 "balance": balances.map(|s| money(s.balance)),
                 "clearedBalance": balances.map(|s| money(s.cleared)),
-                "waitingForApproval": b.transactions.iter().filter(|t| t.account_id == a.id && t.extra.get("approved") == Some(&json!(false))).count(),
+                "waitingForApproval": b.transactions.iter().filter(|t| t.account_id == a.id && t.awaiting_approval_by(ctx.today)).count(),
             });
             match listed.iter().find(|l| l["id"] == link["id"]) {
                 Some(l) => {
@@ -2122,7 +2134,7 @@ fn read_attachment(args: &Value, ctx: &Context) -> Result<Outcome, String> {
         "rows": rows,
         "more": table.rows.iter().filter(|r| r.number >= start).count() > count,
     });
-    read(output, t!("Read {n} rows from \"{sheet}\" in {file}", n = rows.len(), sheet = table.sheet, file = file.name))
+    read(output, t!("Read {n|# row|# rows} from \"{sheet}\" in {file}", n = rows.len(), sheet = table.sheet, file = file.name))
 }
 
 // ---------- Proposals ----------
@@ -2413,7 +2425,7 @@ fn propose_transactions(args: &Value, ctx: &Context) -> Result<Outcome, String> 
     } else if n == 1 {
         t!("Add {payee} · {amount}", payee = transactions[0].payee, amount = money(transactions[0].amount.abs()))
     } else {
-        t!("Add {n} transactions to {account}", n, account = a.name)
+        t!("Add {n|# transaction|# transactions} to {account}", n, account = a.name)
     };
     propose(
         Change::Add { account: account.to_owned(), transactions, from_file },
@@ -3321,6 +3333,26 @@ pub mod tests {
         assert_eq!(call("no_such_tool", &json!({}), &ctx(&b, &files)).step, "Couldn't look that up");
     }
 
+    #[test]
+    fn term_deposits_share_postings_and_review_ids() {
+        let mut b=sample();
+        b.accounts.push(serde_json::from_value(json!({"id":"cd","kind":"tracking","accountType":"termDeposit","name":"Bank CD","archived":false,"openingBalance":0})).unwrap());
+        let files=Files::empty();
+        let args=json!({"mode":"open","accountId":"cd","destination":"checking","reference":"0021","date":"2026-09-16","principal":"300","maturity":"2026-10-16","quoted":"12.55","plan":"redeem"});
+        let p=call("propose_term_deposit",&args,&ctx(&b,&files)).proposal.unwrap();
+        let change=p.change.as_ref().unwrap();
+        let after=change.run(b.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&after).unwrap(),serde_json::to_value(change.run(b.clone()).unwrap()).unwrap());
+        let d=call("get_term_deposits",&json!({}),&ctx(&after,&files)).output;
+        assert_eq!(d["totals"]["principal"],"300.00");
+        let term=&d["certificates"][0];
+        let pay=json!({"mode":"redeem","accountId":"cd","id":term["id"],"revision":term["revision"],"date":"2026-10-16","profit":"12.55"});
+        let p=call("propose_term_deposit",&pay,&ctx(&after,&files)).proposal.unwrap();
+        let paid=p.change.unwrap().run(after).unwrap();
+        let inv=call("get_investments_report",&json!({}),&ctx(&paid,&files)).output;
+        assert_eq!(inv["termDeposits"]["totals"]["gain"],"12.55");
+    }
+
     fn ctx<'a>(b: &'a Budget, files: &'a Files) -> Context<'a> {
         Context { budget: b, today: "2026-10-16", month: "2026-10", share_memos: true, files, bank_sync: &Value::Null, import: None, platform: super::super::guide::Platform::Desktop, selected: &[] }
     }
@@ -3956,7 +3988,7 @@ pub mod tests {
     }
 
     /// The assistant fills in the apps' target editor (`target_changes::form`), so a target it sets
-    /// is the one a person would save there: a plain amount stays plain, a snooze ends, a new kind
+    /// is the one a person would save there: a plain amount stays plain, a snooze stays, a new kind
     /// starts in this month, and a balance by a date takes its date.
     #[test]
     fn a_target_the_assistant_sets_is_the_one_the_target_editor_saves() {
@@ -3973,7 +4005,7 @@ pub mod tests {
         let cat = |id: &str| after.categories.iter().find(|c| c.id == id).unwrap();
         assert_eq!((cat("coffee").target, cat("coffee").extra.get("goal")), (25000, None));
         assert_eq!(cat("dining").extra["goal"], json!({ "goal_type": "NEED", "goal_cadence": 1, "goal_cadence_frequency": 1,
-            "goal_needs_whole_amount": false, "goal_creation_month": "2026-01-01", "goal_target": 1200000, "goal_snoozed_at": null }));
+            "goal_needs_whole_amount": false, "goal_creation_month": "2026-01-01", "goal_target": 1200000, "goal_snoozed_at": "2026-10-01" }));
         assert_eq!(cat("groceries").extra["goal"], json!({ "goal_type": "TBD", "goal_target": 3000000, "goal_creation_month": "2026-10-01",
             "goal_target_date": "2027-03-31" }));
     }

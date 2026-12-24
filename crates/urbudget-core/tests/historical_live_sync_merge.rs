@@ -1,3 +1,6 @@
+#[path = "common/historical_approval.rs"]
+mod historical_approval;
+
 use serde_json::json;
 use urbudget_core::{
     commands,
@@ -157,7 +160,7 @@ fn repeated_transfers() {
         }
     }
 }
-use urbudget_core::{quick_assign, store::Store, workflows};
+use urbudget_core::store::Store;
 fn roundtrip(l: &Budget, r: &Budget, merged: &Budget) -> Budget {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("probe.db");
@@ -168,22 +171,8 @@ fn roundtrip(l: &Budget, r: &Budget, merged: &Budget) -> Budget {
     drop(s);
     Store::open(&path).unwrap().load().unwrap().budget
 }
-fn approve_from_preview(b: &Budget, month: &str, c: &str) -> Budget {
-    let ids = vec![c.to_string()];
-    let q = quick_assign::underfunded_preview(b, month, &ids, true, None).unwrap();
-    assert!(q.future_shortfalls.is_empty());
-    assert!(q.unassigned_after >= 0);
-    let mut action = json!({"type":"autoAssign","mode":"underfunded","month":month,"categories":ids,"limitToAvailable":true,
- "expectedChanges":q.changes,"expectedUnassignedAfter":q.unassigned_after,"expectedAsOfMonth":q.as_of_month,
- "expectedFunding":{"capacity":q.capacity,"futureReadyToAssign":q.future_ready_to_assign,"futureShortfalls":q.future_shortfalls}});
-    if let Some(day) = q.as_of_date {
-        action["expectedAsOfDate"] = json!(day);
-    }
-    let mut v = workflows::apply(b.clone(), &action).unwrap();
-    v.extra
-        .insert("calculationAsOfMonth".into(), json!(q.as_of_month));
-    v
-}
+use historical_approval::underfunded as approve_from_preview;
+
 fn cat(b: &mut Budget, id: &str, target: i64) {
     b.categories.push(
         serde_json::from_value(

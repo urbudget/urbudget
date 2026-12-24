@@ -224,28 +224,22 @@ final class SubcategoryJoinTests: XCTestCase {
     // MARK: Item 3: Spending by subcategory beside Activity
 
     func testActivityBySubcategoryIsTheMonthsSpendingWithWhatItLeavesOut() throws {
-        let request = ReportMath.activitySpendingRequest(parent: "food", month: "2026-10")
-        XCTAssertEqual(request.text("from"), "2026-10")
-        XCTAssertEqual(request.text("to"), "2026-10")
-        XCTAssertEqual(request["accountIds"].array.count, 0)
-        XCTAssertEqual(request["categoryIds"].array.count, 0)
-        XCTAssertEqual(request.text("parentCategoryId"), "food")
-        XCTAssertFalse(request.has("subcategory"))
         // The engine's answer for A3, with Activity as the budget counts it.
         let budget = try budget("A3")
-        let answer = try NativeCore.engine("subcategoryBreakdown", budget: budget, params: request)
-        let spending = ReportMath.activitySpending(answer)
+        let answer = try NativeCore.engine("subcategoryActivity", budget: budget, params: ["month": "2026-10"])
+        let spending = try XCTUnwrap(ReportMath.activitySpending(answer)["food"])
         XCTAssertEqual(spending.total, 51_500)
         XCTAssertEqual(spending.excluded, 0)
         XCTAssertEqual(spending.own, 51_500 - spending.rows.filter { $0.choice != .plain }.reduce(0) { $0 + $1.amount })
         XCTAssertEqual(spending.rows.first { $0.choice == .child("sc-coffee") }?.amount, 6_500)
         XCTAssertEqual(spending.rows.first { $0.choice == .child("sc-groceries") }?.amount, 45_000)
         // Money moved to an investment account counts in Activity, not in Spending: said, not hidden.
-        var moved = answer
-        moved["excluded"] = -2_000
-        XCTAssertEqual(ReportMath.activitySpending(moved).excluded, -2_000)
-        let named = ReportMath.activitySpending(["total": 100, "rows": [["subcategoryId": "sc-old", "name": "Old label", "archived": true, "amount": 100],
-                                                                        ["subcategoryId": .null, "amount": 0]], "activity": -100, "excluded": 0, "own": 0])
+        let read = ReportMath.activitySpending(["month": "2026-10", "categories": ["food":
+            ["total": 100, "rows": [["subcategoryId": "sc-old", "name": "Old label", "archived": true, "amount": 100], ["subcategoryId": .null, "amount": 0]],
+             "activity": -2_100, "excluded": -2_000, "own": 2_000]]])
+        let named = try XCTUnwrap(read["food"])
+        XCTAssertEqual(named.excluded, -2_000)
+        XCTAssertEqual(named.own, 2_000)
         XCTAssertEqual(named.rows.map(\.name), ["Old label", "No subcategory"])
         XCTAssertEqual(named.rows.map(\.choice), [.child("sc-old"), .plain])
         XCTAssertEqual(named.rows.map(\.archived), [true, false])

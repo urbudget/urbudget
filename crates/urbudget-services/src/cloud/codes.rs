@@ -10,6 +10,7 @@
 //! See docs/plans/2026-11-24-sync-device-approval.md.
 use super::crypto;
 use crate::t;
+use base64::{engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD}, Engine as _};
 use sha2::{Digest, Sha256};
 
 pub(super) const LEN: usize = 15;
@@ -86,6 +87,9 @@ pub(super) fn decode(text: &str) -> Option<Code> {
 /// without the account's signed-in session, and a request only asks to be approved.
 pub(super) const OFFER: &str = "urbudget://pair/1/";
 pub(super) const REQUEST: &str = "urbudget://ask/1/";
+/// An invitation to a shared budget, which its owner sends or shows. It lets in only the person
+/// it was made for, whose sign-in the server checks, and asks them before it does anything.
+const JOIN: &str = "urbudget://join/1/";
 /// What a code held before it was a link. Still read.
 const PLAIN_OFFER: &str = "URBUDGET-PAIR:1:";
 const PLAIN_REQUEST: &str = "URBUDGET-ASK:1:";
@@ -121,6 +125,9 @@ pub(super) enum Entry {
 pub(super) fn typo() -> String {
     t!("That code has a typo. Check each character and try again.")
 }
+fn newer() -> String {
+    t!("A newer UrBudget made that code. Update UrBudget on this device first.")
+}
 fn unreadable() -> String {
     t!("That isn't an UrBudget code. Scan the code UrBudget shows on your other device.")
 }
@@ -140,7 +147,7 @@ pub(super) fn read(text: &str) -> Result<Entry, String> {
         }
     }
     if after(trimmed, "urbudget://").is_some() || trimmed.starts_with("URBUDGET-") {
-        return Err(t!("A newer UrBudget made that code. Update UrBudget on this device first."));
+        return Err(newer());
     }
     Ok(match decode(trimmed) {
         Some(code) => match kind(&code) {
@@ -152,10 +159,35 @@ pub(super) fn read(text: &str) -> Result<Entry, String> {
     })
 }
 
+pub(super) fn invitation(content: &[u8]) -> String {
+    format!("{JOIN}{}", URL_SAFE_NO_PAD.encode(content))
+}
+/// The invitation somewhere in `text`: the message it was sent in, pasted whole, or the link
+/// alone. `None` when there is none, or it was cut short beyond reading.
+pub(super) fn invitation_in(text: &str) -> Result<Option<Vec<u8>>, String> {
+    // A message is a few lines around one short link.
+    if text.len() > 8192 { return Ok(None); }
+    let link = text.split_whitespace().find_map(|word| {
+        let at = word.to_ascii_lowercase().find("urbudget://join/")?;
+        word.get(at..)
+    });
+    match link {
+        Some(link) => match after(link, JOIN) {
+            // Quotes and full stops people's apps put around a link.
+            Some(rest) => Ok(URL_SAFE_NO_PAD.decode(rest.trim_end_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_')).ok()),
+            None => Err(newer()),
+        },
+        // Before it was a link.
+        None => Ok(STANDARD.decode(text.trim()).ok().filter(|content| !content.is_empty())),
+    }
+}
+
 /// The QR code's squares, row by row: `1` is dark. Each app draws them itself, so the three
 /// draw the same code.
 pub(super) fn qr(prefix: &str, code: &Code) -> Result<serde_json::Value, String> {
-    let payload = format!("{prefix}{}", compact(code));
+    drawn(&format!("{prefix}{}", compact(code)))
+}
+pub(super) fn drawn(payload: &str) -> Result<serde_json::Value, String> {
     let grid = qrcode::QrCode::with_error_correction_level(payload.as_bytes(), qrcode::EcLevel::M)
         .map_err(|e| e.to_string())?;
     let modules: String =
@@ -191,6 +223,22 @@ mod tests {
         for wrong in ["", "0123-4567-89AB-CDEF-GHJK-MNQ", "0123-4567-89AB-CDEF-GHJK-MNG8R", "0123-4567-89AB-CDEF-GHJK-MNQU", "0123-4567-89AB-CDEF-GHJK-MNQ!"] {
             assert_eq!(decode(wrong), None, "{wrong}");
         }
+    }
+
+    #[test]
+    fn an_invitation_is_found_in_whatever_it_was_sent_in() {
+        let content = br#"{"uid":"u","secret":"+/="}"#;
+        let link = invitation(content);
+        let found = |text: &str| invitation_in(text).unwrap();
+        for text in [link.clone(), format!("  {link}\n"), format!("Join my budget:\n\n{link}\n\nSent from my phone"),
+            format!("<{link}>."), link.replacen("urbudget", "UrBudget", 1), STANDARD.encode(content)] {
+            assert_eq!(found(&text).as_deref(), Some(&content[..]), "{text}");
+        }
+        for text in ["", "hello", "0123-4567-89AB-CDEF-GHJK-MNG8", &"x".repeat(9000)] {
+            assert_eq!(found(text), None, "{text}");
+        }
+        assert!(invitation_in("urbudget://join/2/abc").unwrap_err().contains("newer"));
+        assert!(drawn(&link).unwrap()["size"].as_u64().unwrap() > 20);
     }
 
     #[test]

@@ -118,3 +118,11 @@ describe("recent months", () => {
     expect(container.querySelectorAll("li.over").length).toBe(2);
   });
 });
+
+it("removes the same income entry from either end, even when changes alternate", () => {
+  const b = budget({ expectedIncome: 500000, expectedIncomeChanges: [
+    { from: "2027-08", amount: 600000 }, { from: "2027-06", amount: 600000 }, { from: "2027-07", amount: 500000 },
+  ] });
+  expect(incomeChangesWith(b, "2027-07")).toEqual(["2027-06", "2027-07"]);
+  expect(incomeChangesWith(b, "2027-08")).toEqual(["2027-08"]);
+});

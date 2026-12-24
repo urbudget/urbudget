@@ -231,8 +231,8 @@ enum LibraryCurrencies {
 
     static func entry(_ code: String) -> LibraryCurrency {
         let symbol = Money.currencySymbol(code)
-        // Names in the app's language (English as before, Arabic in Arabic); the code and symbol stay as budgets write them.
-        let names = AppLanguage.isRightToLeft ? Locale.app : english
+        // Names in the app's language; the code and symbol stay as budgets write them.
+        let names = AppLanguage.code != "en" ? Locale.app : english
         return LibraryCurrency(code: code, name: names.localizedString(forCurrencyCode: code) ?? code, symbol: symbol == code ? "" : symbol)
     }
 

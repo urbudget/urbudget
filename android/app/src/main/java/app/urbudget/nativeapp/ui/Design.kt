@@ -421,7 +421,7 @@ internal fun TitleWithHelp(side: Dp, modifier: Modifier = Modifier, title: @Comp
  */
 @Composable
 internal fun BesideOrUnder(modifier: Modifier = Modifier, gap: Dp = 10.dp, startLines: Int? = 2, underAtEnd: Boolean = false,
-                           fits: ((room: Int) -> Boolean)? = null, start: @Composable () -> Unit, end: @Composable () -> Unit) {
+                           fits: ((room: Int) -> Boolean)? = null, whole: Boolean = false, start: @Composable () -> Unit, end: @Composable () -> Unit) {
     androidx.compose.ui.layout.Layout(contents = listOf(start, end), modifier = modifier) { (starts, ends), constraints ->
         val first = starts.firstOrNull()
         val second = ends.firstOrNull()
@@ -429,7 +429,7 @@ internal fun BesideOrUnder(modifier: Modifier = Modifier, gap: Dp = 10.dp, start
             (first?.maxIntrinsicWidth(Int.MAX_VALUE) ?: 0) + (second?.maxIntrinsicWidth(Int.MAX_VALUE) ?: 0) + gap.roundToPx()
         val endWidth = minOf(second?.maxIntrinsicWidth(Int.MAX_VALUE) ?: 0, width)
         val room = width - endWidth - (if (second != null) gap.roundToPx() else 0)
-        val beside = first == null || second == null || room > 0 && (fits?.invoke(room) ?: (first.minIntrinsicWidth(Int.MAX_VALUE) <= room && (startLines == null || run {
+        val beside = first == null || second == null || room > 0 && (if (whole) first.maxIntrinsicWidth(Int.MAX_VALUE) <= room else fits?.invoke(room) ?: (first.minIntrinsicWidth(Int.MAX_VALUE) <= room && (startLines == null || run {
             val oneLine = first.minIntrinsicHeight(first.maxIntrinsicWidth(Int.MAX_VALUE).coerceAtLeast(1))
             first.minIntrinsicHeight(room) <= oneLine * startLines + oneLine / 2
         })))
@@ -519,10 +519,10 @@ internal fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier
 
 @Composable
 internal fun SecondaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
-                             icon: ImageVector? = null, color: Color = ur.text) {
+                             icon: ImageVector? = null, color: Color = ur.text, sides: Dp = 18.dp) {
     OutlinedButton(onClick, modifier.heightIn(min = 46.dp), enabled = enabled, shape = RoundedCornerShape(23.dp),
         border = BorderStroke(1.dp, ur.borderStrong), colors = ButtonDefaults.outlinedButtonColors(containerColor = ur.surface, contentColor = color),
-        contentPadding = PaddingValues(horizontal = 18.dp)) {
+        contentPadding = PaddingValues(horizontal = sides)) {
         if (icon != null) { Icon(icon, null, Modifier.size(19.dp)); Spacer(Modifier.width(8.dp)) }
         Text(text, Modifier.spokenAmounts(text), fontWeight = FontWeight.SemiBold)
     }
@@ -762,10 +762,12 @@ internal fun Segmented(options: List<Pair<String, String>>, selected: String, on
         val style = LocalTextStyle.current
         val measurer = rememberTextMeasurer()
         val room = with(LocalDensity.current) { (each - 8.dp).toPx() }
-        val size = remember(options, room, style, measurer) {
-            (30 downTo 22).firstOrNull { half -> options.all { (_, label) ->
+        // At large text the names go no larger than fits, though never smaller than they'd be drawn at the default size.
+        val least = minOf(22, with(LocalDensity.current) { 12.5.dp.toSp().value * 2 }.toInt())
+        val size = remember(options, room, style, measurer, least) {
+            (30 downTo least).firstOrNull { half -> options.all { (_, label) ->
                 measurer.measure(label, style.merge(TextStyle(fontSize = (half / 2f).sp, fontWeight = FontWeight.Bold)), softWrap = false, maxLines = 1).size.width <= room
-            } } ?: 22
+            } } ?: least
         } / 2f
         if (index >= 0) Box(Modifier.offset { androidx.compose.ui.unit.IntOffset((each.toPx() * at).roundToInt(), 0) }.width(each).height(36.dp)
             .clip(RoundedCornerShape(9.dp)).background(if (ur.dark) Color(0xFF2A2F47) else Color.White))
@@ -801,14 +803,17 @@ internal fun SmallAction(text: String, onClick: () -> Unit, primary: Boolean = f
     }
 }
 
-/** A filter chip that shows whether it's on. */
+/** A filter chip that shows whether it's on; [figure] is what it comes to, after its name. */
 @Composable
-internal fun FilterPill(text: String, active: Boolean, onClick: () -> Unit, icon: ImageVector? = null) {
-    Row(Modifier.heightIn(min = 34.dp).clip(RoundedCornerShape(17.dp)).background(if (active) ur.accentSoft else ur.surface)
+internal fun FilterPill(text: String, active: Boolean, onClick: () -> Unit, icon: ImageVector? = null, figure: String? = null, enabled: Boolean = true,
+                        modifier: Modifier = Modifier) {
+    Row(modifier.heightIn(min = 34.dp).clip(RoundedCornerShape(17.dp)).background(if (active) ur.accentSoft else ur.surface)
         .border(1.dp, if (active) ur.accent.copy(alpha = .35f) else ur.border, RoundedCornerShape(17.dp))
-        .clickable(onClick = onClick).padding(horizontal = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+        .clickable(enabled, onClick = onClick).padding(horizontal = 13.dp), verticalAlignment = Alignment.CenterVertically) {
         if (icon != null) { Icon(icon, null, Modifier.size(16.dp), tint = if (active) ur.accent else ur.text2); Spacer(Modifier.width(5.dp)) }
         Text(text, Modifier.spokenAmounts(text), color = if (active) ur.accent else ur.text2, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        if (figure != null) Text(figure, Modifier.padding(start = 7.dp).spokenAmounts(figure), color = if (active) ur.accent else ur.muted,
+            style = Tabular, fontSize = 14.sp, maxLines = 1)
     }
 }
 
@@ -865,9 +870,19 @@ internal fun FlagDot(color: String, modifier: Modifier = Modifier, size: Dp = 12
 /** A label over a figure, for summary strips. */
 @Composable
 internal fun Figure(label: String, value: String, modifier: Modifier = Modifier, color: Color = ur.text, alignEnd: Boolean = false, lines: Int = 1) {
-    Column(modifier, horizontalAlignment = if (alignEnd) Alignment.End else Alignment.Start) {
+    val words: @Composable () -> Unit = {
         Text(Money.own(label), style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = 1)
         Text(maskArrows(value), Modifier.spokenAmounts(value), style = MaterialTheme.typography.titleMedium.merge(Tabular), color = color, maxLines = lines)
+    }
+    if (!alignEnd) Column(modifier) { words() }
+    // To the end of a column of its own; on a line of its own ([EvenOrStacked] stacked) it starts where the others do.
+    else androidx.compose.ui.layout.Layout(words, modifier) { cells, constraints ->
+        val placed = cells.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
+        val width = if (constraints.hasFixedWidth) constraints.maxWidth else placed.maxOf { it.width }
+        layout(width, placed.sumOf { it.height }) {
+            var y = 0
+            placed.forEach { it.placeRelative(if (constraints.hasFixedWidth) width - it.width else 0, y); y += it.height }
+        }
     }
 }
 
@@ -929,10 +944,11 @@ internal fun FullScreenDialog(onDismiss: () -> Unit, content: @Composable () -> 
  * its own, so it covers the whole app (the app's side beside the assistant), drawn under the system
  * bars in the app's theme. Back calls [onDismiss]; its own sheets and dialogs still rise over it.
  * It keeps the pages' readable width, centred, unless it's [wide]: a page that lays itself out for a
- * large screen (an account's Holdings page, in two columns or either side of a hinge).
+ * large screen (an account's Holdings page, in two columns or either side of a hinge). [under]: its
+ * lists run on under the navigation bar, and it keeps what stands at its foot clear of that itself.
  */
 @Composable
-internal fun ScreenWindow(onDismiss: () -> Unit, wide: Boolean = false, content: @Composable () -> Unit) {
+internal fun ScreenWindow(onDismiss: () -> Unit, wide: Boolean = false, under: Boolean = false, content: @Composable () -> Unit) {
     val dark = ur.dark
     PanelWindow(LocalAppArea.current) {
         val view = androidx.compose.ui.platform.LocalView.current
@@ -945,7 +961,7 @@ internal fun ScreenWindow(onDismiss: () -> Unit, wide: Boolean = false, content:
             val shown = remember { androidx.compose.animation.core.MutableTransitionState(false).apply { targetState = true } }
             androidx.compose.animation.AnimatedVisibility(shown, enter = androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(240)) { it / 6 } +
                 androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(200))) {
-                Box(Modifier.fillMaxSize().background(ur.bg).windowInsetsPadding(RailInsets), contentAlignment = Alignment.TopCenter) {
+                Box(Modifier.fillMaxSize().background(ur.bg).windowInsetsPadding(if (under) RailInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal) else RailInsets), contentAlignment = Alignment.TopCenter) {
                     Box(Modifier.then(if (wide) Modifier else Modifier.widthIn(max = ReadableWidth)).fillMaxSize()) { content() }
                 }
             }

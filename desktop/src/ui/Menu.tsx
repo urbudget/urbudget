@@ -7,6 +7,8 @@ export type MenuItem =
       onSelect: () => void;
       icon?: ReactNode;
       hint?: string;
+      /** What choosing it means, in small print under it. */
+      detail?: string;
       danger?: boolean;
       disabled?: boolean;
     }
@@ -58,7 +60,7 @@ export function Menu({
             <button
               key={i}
               role="menuitem"
-              className={`menu-item${item.danger ? " danger" : ""}`}
+              className={`menu-item${item.danger ? " danger" : ""}${item.detail ? " detailed" : ""}`}
               aria-disabled={item.disabled || undefined}
               disabled={item.disabled}
               onClick={() => {
@@ -67,7 +69,7 @@ export function Menu({
               }}
             >
               <span className="menu-icon">{item.icon}</span>
-              <span>{item.label}</span>
+              <span>{item.label}{item.detail && <small>{item.detail}</small>}</span>
               {item.hint && <kbd>{item.hint}</kbd>}
             </button>
           ),

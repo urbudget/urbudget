@@ -216,8 +216,8 @@ export function YnabImport({
     const seconds = (r.elapsedMs / 1000).toFixed(2);
     const values = {
       name: r.snapshot.budget.name,
-      accounts: tn(r.snapshot.budget.accounts.length, "{count} accounts", "{count} accounts"),
-      transactions: tn(r.snapshot.budget.transactions.length, "{count} transactions", "{count} transactions"),
+      accounts: tn(r.snapshot.budget.accounts.length, "{count} account", "{count} accounts"),
+      transactions: tn(r.snapshot.budget.transactions.length, "{count} transaction", "{count} transactions"),
       seconds,
     };
     setMessage(

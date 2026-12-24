@@ -261,6 +261,10 @@ nav > .nav-reveal {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Beside a row of tabs the title stays whole, and the tabs scroll. */
+.header-title:has(+ .header-slot:not(:empty)) {
+  flex: none;
+}
 /* A page's own controls just after its title (HeaderSlot in ui/headerSlot.tsx), such as the
    reports' tabs. They can shrink, and a row of tabs then scrolls. */
 .header-slot {
@@ -551,6 +555,14 @@ nav > .nav-reveal {
   line-height: 17px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.budget-switcher-text small {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 14px;
 }
 .collapse-button {
   color: var(--muted);

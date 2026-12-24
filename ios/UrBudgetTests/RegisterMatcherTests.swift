@@ -54,6 +54,26 @@ final class RegisterMatcherTests: XCTestCase {
         }
     }
 
+    func testRetainedRowsResolveAgainstTheirOwnSnapshotAndKeepTieOrder() throws {
+        func base(_ b: JSON) -> RegisterBase {
+            RegisterBase(index: RegisterIndex(budget: b, reads: .init()), account: "", budget: b, today: "2026-12-17")
+        }
+        let original = base(budget)
+        let old = original.shown(.init(), schedules: []).sections.flatMap(\.lines)
+        var next = budget
+        var transactions = next.rows("transactions")
+        transactions[0]["payee"] = "Edited payee"
+        next["transactions"] = .array(transactions)
+        let fresh = base(next).shown(.init(), schedules: []).sections.flatMap(\.lines)
+        let retained = try XCTUnwrap(old.first { $0.id == "other" })
+        let updated = try XCTUnwrap(fresh.first { $0.id == "other" })
+        XCTAssertEqual(retained.formatted.payee, "Maple Market Express")
+        XCTAssertEqual(updated.formatted.payee, "Edited payee")
+        XCTAssertNotEqual(retained, updated)
+        let oldest = original.shown(.init(order: "oldest"), schedules: []).sections.flatMap(\.lines)
+        XCTAssertEqual(oldest.filter { $0.date == "2026-12-15" }.map(\.id), ["dinner", "hotel"])
+    }
+
     func testReserveInSavingsShowsTheThirtyLegAlone() throws {
         let base = RegisterBase(index: RegisterIndex(budget: budget), account: "savings", budget: budget, today: "2026-12-17")
         // As the engine answers "Reserve" on Savings (the fixture's S02 case): the movement, its line 1.
@@ -61,7 +81,9 @@ final class RegisterMatcherTests: XCTestCase {
         filter.matched = RegisterMatched(key: "reserve", revision: "r1", receipts: ["legs"], lines: ["legs": [1]], schedules: [], count: 1)
         let rows = base.shown(filter, schedules: []).sections.flatMap(\.lines)
         XCTAssertEqual(rows.map(\.id), ["legs"], "one movement")
-        let leg = try XCTUnwrap(rows.first)
+        let receipt = try XCTUnwrap(rows.first)
+        XCTAssertEqual(receipt.amount, 3000, "selection uses just the matched transfer leg")
+        let leg = receipt.formatted
         XCTAssertEqual(leg.amount, 3000)
         XCTAssertEqual(leg.memo, "Reserve")
         XCTAssertEqual(leg.flag, "red")
@@ -69,14 +91,14 @@ final class RegisterMatcherTests: XCTestCase {
         XCTAssertEqual(leg.chips.count, 1)
         // Both legs matched: the movement of 50 as it is, with both.
         filter.matched = RegisterMatched(key: "both", revision: "r1", receipts: ["legs"], lines: [:], schedules: [], count: 1)
-        let whole = try XCTUnwrap(base.shown(filter, schedules: []).sections.flatMap(\.lines).first)
+        let whole = try XCTUnwrap(base.shown(filter, schedules: []).sections.flatMap(\.lines).first).formatted
         XCTAssertEqual(whole.amount, 5000)
         XCTAssertEqual(whole.chips.count, 2)
         // On the sending side a match on one line keeps the receipt's amount and names the line.
         let checking = RegisterBase(index: RegisterIndex(budget: budget), account: "", budget: budget, today: "2026-12-17")
         filter = RegisterIndex.Filter(search: "apples")
         filter.matched = RegisterMatched(key: "apples", revision: "r1", receipts: ["mixed"], lines: ["mixed": [0]], schedules: [], count: 1)
-        let mixed = try XCTUnwrap(checking.shown(filter, schedules: []).sections.flatMap(\.lines).first)
+        let mixed = try XCTUnwrap(checking.shown(filter, schedules: []).sections.flatMap(\.lines).first).formatted
         XCTAssertEqual(mixed.amount, -7240)
         XCTAssertEqual(mixed.chips.count, 2, "the matched line, then +1")
         XCTAssertEqual(mixed.chips.last?.text.contains("+1"), true)

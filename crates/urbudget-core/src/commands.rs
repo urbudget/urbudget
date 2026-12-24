@@ -17,7 +17,7 @@ pub struct Outcome {
 
 /// A step of an edit: a plain patch, or a command. Never both: a step's fields decide which it is,
 /// and an unknown field would otherwise drop the other half without a word.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum Step {
     Patch {
@@ -103,6 +103,7 @@ enum Writer { Workflow, Transaction, Account, Posting, Schedule, Import, Reconci
 const WRITERS: &[(&str, Writer)] = &[
     ("workflow", Writer::Workflow),
     ("saveTransaction", Writer::Transaction),
+    ("termDeposit", Writer::Posting),
     ("holdingsRecord", Writer::Posting),
     ("reimburse", Writer::Posting),
     ("unreimburse", Writer::Posting),
@@ -283,6 +284,7 @@ fn record(mut budget: Budget, method: &str, p: &Value, writes: &mut CommandWrite
             budget = accounts::card_payment(budget, payment)?;
         }
         // An account with its payment category, and an edit to one with it (`accounts::create`, `update`).
+        "termDeposit" => crate::deposits::apply(&mut budget, p)?,
         "accountCreate" => {
             budget = accounts::create(budget, serde_json::from_value(p.clone()).map_err(|error| format!("Invalid account: {error}"))?)?;
         }
@@ -305,6 +307,9 @@ fn record(mut budget: Budget, method: &str, p: &Value, writes: &mut CommandWrite
         && budget.schema_version < 4
         && budget.transactions.iter().any(|t| t.extra.contains_key(crate::posting_facts::KEY)) {
         budget.schema_version = 4;
+    }
+    if method=="termDeposit" || matches!(method,"accountCreate"|"accountUpdate") && p["accountType"]=="termDeposit" {
+        budget.schema_version=budget.schema_version.max(5);
     }
     if matches!(owner, Writer::Workflow | Writer::Account) {
         writes.capture_controls(&budget,method,p)?;
@@ -348,6 +353,8 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
         )?),
         // A parent's spending by subcategory and its CSV (spending/breakdown.rs).
         "subcategoryBreakdown" => encode(crate::spending::breakdown(budget, &crate::spending::Request::read(p)?)?),
+        // Every category's spending by subcategory in a budget month, beside its Activity.
+        "subcategoryActivity" => encode(crate::spending::activity(budget, &required::<String>(p, "month")?)?),
         "subcategoryCsv" => encode(crate::spending::csv(budget, &crate::spending::Request::read(p)?)?),
         // A category's moves in a month and the "Earlier changes" line (search/moves.rs).
         "categoryMoves" => encode(crate::search::moves::category_moves_read(budget, &required::<String>(p, "categoryId")?, &required::<String>(p, "month")?)?),
@@ -569,6 +576,10 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
         "reimbursementPreview" => encode(reimburse::preview(budget, &serde_json::from_value(p.clone()).map_err(|e| format!("Invalid reimbursement: {e}"))?)?),
         // The accounts as every client lists and uses them, with where a purchase in `purchase`'s
         // context starts (accounts.rs `view_with`).
+        "termDepositAlerts" => crate::deposits::alerts(budget, p),
+        "termDepositPage" => crate::deposits::page(budget, p),
+        "termDepositForm" => crate::deposits::form(budget, p),
+        "termDepositReport" => crate::deposits::report(budget, p),
         "accountView" => encode(accounts::view_with(budget, &optional::<accounts::PurchaseContext>(p, "purchase")?.unwrap_or_default())?),
         // What an account edit touches; a card payment's sources and figures.
         "accountUpdatePreview" => encode(accounts::update_impact(
@@ -683,7 +694,8 @@ pub(crate) struct Save {
 // structural workflows, bank claims and holdings revaluation.
 impl Step {
     fn ledger_targets(&self, before: &Budget) -> Result<Option<Vec<String>>, String> {
-        if before.extra.contains_key(crate::investments::KEY)
+        if before.extra.contains_key(crate::deposits::KEY)
+            || before.extra.contains_key(crate::investments::KEY)
             || before.extra.contains_key(crate::posting_facts::WAITING)
         {
             return Ok(None);
@@ -712,7 +724,7 @@ impl Step {
                 Writer::Workflow => match p["action"]["type"].as_str() {
                     Some(
                         "assignAmount" | "moveMoney" | "autoAssign" | "setTarget" | "removeTarget"
-                        | "setTargetChange" | "removeTargetChange",
+                        | "setTargetChange" | "removeTargetChange" | "snoozeTarget",
                     ) => Some(vec![]),
                     Some("bulk") if p["action"]["operation"] == "status" => {
                         Some(required(&p["action"], "ids")?)
@@ -888,7 +900,7 @@ impl CommandWrites {
                     .categories
                     .iter()
                     .find(|c| c.id == cat)
-                    .ok_or("Unknown category")?;
+                    .ok_or_else(|| t!("Unknown category"))?;
                 keys.push(if choice == "organizeCategory" {
                     "group"
                 } else {
@@ -914,7 +926,7 @@ impl CommandWrites {
                         .categories
                         .iter()
                         .find(|c| c.id == cat)
-                        .ok_or("Unknown category")?;
+                        .ok_or_else(|| t!("Unknown category"))?;
                     (
                         FieldOwner::Category(cat.into()),
                         crate::target_changes::KEY,
@@ -1221,7 +1233,7 @@ mod tests {
         // and loan fixtures. New writers must extend the tested contract.
         let covered = [
             "workflow", "saveTransaction", "reconcile", "applySchedules", "applyLoanPayments", "bankApply",
-            "investmentImport", "holdingsRecord", "smsBatchApply", "reimburse", "unreimburse", "cardPayment", "accountCreate", "accountUpdate",
+            "investmentImport", "holdingsRecord", "termDeposit", "smsBatchApply", "reimburse", "unreimburse", "cardPayment", "accountCreate", "accountUpdate",
             "loanSavePlan", "loanRemoveTerms", "loanRecordPayment", "loanAllocate", "loanRematch", "loanWaive",
             "loanRestoreWaiver", "loanRepairCharge", "loanConfirmPayoff", "loanPause", "loanResume", "loanPostResidual",
             "loanReshapePayment", "loanKeepCoverage",

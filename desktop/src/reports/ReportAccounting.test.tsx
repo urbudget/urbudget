@@ -47,7 +47,7 @@ it("keeps signed payee refunds in totals, search and drilldowns, with a separate
   const s = scope();
   render(<ByPayee scope={s} />);
   expect(tile("Spending")).toBe("$70.00");
-  expect(tile("Average per transaction")).toBe("$35.00");
+  expect(tile("Average per Transaction")).toBe("$35.00");
   const table = screen.getByRole("table", { name: "Payee spending" });
   const refund = within(table).getByRole("button", { name: "RefundStore" });
   expect(refund.closest("tr")?.textContent).toContain("-$30.00");
@@ -63,7 +63,7 @@ it("shows negative-only payee totals and retains fully offset payees", () => {
   render(<ByPayee scope={scope({ spending: -3000, transactionCount: 3, payeeSpending: 0, payeeRefunds: 3000, topFivePayees: 0, averagePerTransaction: -1000,
     payees: { RefundStore: { amount: -3000, count: 1, average: -3000 }, Offset: { amount: 0, count: 2, average: 0 } } })} />);
   expect(tile("Spending")).toBe("-$30.00");
-  expect(tile("Average per transaction")).toBe("-$10.00");
+  expect(tile("Average per Transaction")).toBe("-$10.00");
   const table = screen.getByRole("table", { name: "Payee spending" });
   expect(within(table).getByRole("button", { name: "RefundStore" })).toBeTruthy();
   expect(within(table).getByRole("button", { name: "Offset" })).toBeTruthy();
@@ -74,7 +74,7 @@ it("keeps refunded-to-zero payees and their transaction counts without a spuriou
   render(<ByPayee scope={scope({ spending: 0, transactionCount: 2, payeeSpending: 0, payeeRefunds: 0, topFivePayees: 0, averagePerTransaction: 0,
     payees: { Offset: { amount: 0, count: 2, average: 0 } } })} />);
   expect(tile("Spending")).toBe("$0.00");
-  expect(tile("Average per transaction")).toBe("$0.00");
+  expect(tile("Average per Transaction")).toBe("$0.00");
   const row = screen.getByRole("button", { name: "Offset" }).closest("tr")!;
   expect(within(row).getAllByRole("cell").map((cell) => cell.textContent)).toEqual(["Offset", "$0.00", "—", "2", "$0.00"]);
 });
@@ -84,7 +84,7 @@ it("retains missing-category spending in category totals and gives it a drilldow
     groups: { Living: 7000, [UNCATEGORIZED_CATEGORY]: 2000 }, groupsWithSpending: 2 });
   render(<ByCategory scope={s} />);
   expect(tile("Spending")).toBe("$90.00");
-  const groups = screen.getByRole("list", { name: "Spending by group" });
+  const groups = screen.getByRole("list", { name: "Spending by Group" });
   fireEvent.click(within(groups).getByRole("button", { name: /^Needs a category/ }));
   const ring = screen.getByRole("group", { name: "Spending in Needs a category by category" });
   fireEvent.click(within(ring).getByRole("button", { name: /^Needs a category:/ }));
@@ -100,10 +100,10 @@ it("shows filtered income/expense reports without hiding income or calling budge
   render(<IncomeExpense scope={s} />);
   expect(tile("Income")).toBe("$100.00");
   expect(tile("Spending")).toBe("$70.00");
-  expect(tile("Budget surplus")).toBe("$30.00");
-  expect(tile("Budget surplus rate")).toBe("30.0%");
-  expect(tile("Positive-surplus months")).toBe("1 of 1");
-  expect(screen.getByRole("heading", { name: "Cumulative budget surplus" })).toBeTruthy();
+  expect(tile("Budget Surplus")).toBe("$30.00");
+  expect(tile("Surplus Rate")).toBe("30.0%");
+  expect(tile("Surplus Months")).toBe("1 of 1");
+  expect(screen.getByRole("heading", { name: "Cumulative Surplus" })).toBeTruthy();
   expect(screen.getByText(/Income stays included; spending reflects the chosen categories/)).toBeTruthy();
   expect(screen.queryByText("Savings rate")).toBeNull();
   expect(screen.queryByText(/Clear the Categories filter/)).toBeNull();
@@ -113,15 +113,15 @@ it("shows filtered income/expense reports without hiding income or calling budge
   cleanup();
   render(<IncomeExpense scope={scope({ incomePerMonth: 4321, surplusPerMonth: -1234 })} />);
   expect(note("Income")).toContain("$43.21 a month");
-  expect(note("Budget surplus")).toContain("a month");
-  expect(note("Budget surplus")).toContain("12.34");
+  expect(note("Budget Surplus")).toContain("a month");
+  expect(note("Budget Surplus")).toContain("12.34");
 });
 
 it("retains income breakdown under category scope and explains signed income separately from its positive chart", () => {
   const s = scope({ income: 7500, incomeSources: { Employer: 10000, Adjustment: -2500 }, incomeTakenOut: 2500 }); s.someCategories = true;
   render(<IncomeBreakdown scope={{ ...s, data: { ...s.data, incomePerMonth: 7500 } }} />);
   expect(tile("Income")).toBe("$75.00");
-  expect(tile("Monthly average")).toBe("$75.00");
+  expect(tile("Monthly Average")).toBe("$75.00");
   expect(screen.getByRole("button", { name: "Adjustment" })).toBeTruthy();
   expect(screen.getByText(/income total and source table include amounts taken out/)).toBeTruthy();
   expect(screen.queryByText(/Clear the Categories filter/)).toBeNull();
@@ -129,14 +129,14 @@ it("retains income breakdown under category scope and explains signed income sep
 
 it("describes cash flow as account-boundary movement including credit purchases, not gross split amounts", () => {
   render(<CashFlow scope={scope({ inflowPerMonth: 13001, outflowPerMonth: 9999, netFlowPerMonth: 2999 })} />);
-  expect(tile("Money in")).toBe("$130.00");
+  expect(tile("Cash In")).toBe("$130.00");
   // A month's flows are the engine's (figures.rs `inflowPerMonth`, `outflowPerMonth`, `netFlowPerMonth`).
   const note = (label: string) => [...document.querySelectorAll(".report-tiles > div")]
     .find((node) => node.querySelector("dt")?.textContent === label)?.textContent ?? "";
-  expect(note("Money in")).toContain("$130.01 a month");
-  expect(note("Money out")).toContain("$99.99 a month");
+  expect(note("Cash In")).toContain("$130.01 a month");
+  expect(note("Cash Out")).toContain("$99.99 a month");
   expect([...document.querySelectorAll("tfoot th")].map((cell) => cell.textContent).slice(0, 4)).toEqual(["Average", "$130.01", "$99.99", "$29.99"]);
-  expect(tile("Money out")).toBe("$100.00");
+  expect(tile("Cash Out")).toBe("$100.00");
   expect(screen.getByText(/including credit-card purchases and transfers to tracking accounts/)).toBeTruthy();
   expect(screen.getByText(/Split inflows and outflows may be netted/)).toBeTruthy();
   expect(screen.queryByText(/before netting/)).toBeNull();

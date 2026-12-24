@@ -204,7 +204,7 @@ export function MonthStrip({
   today,
   stale = false,
   slow = false,
-  label = t("Spending by month"),
+  label = t("Spending by Month"),
   onPick,
 }: {
   months: { month: string; spending: number }[];

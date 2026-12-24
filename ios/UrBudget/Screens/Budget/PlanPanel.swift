@@ -1,24 +1,18 @@
 import SwiftUI
 
-// What's being changed in the planner: a month's target (or several months'), the income expected
-// in one, or one of a plan page's tools. On a phone it stands under the page, which keeps the square
-// in view and shows the plan with what's typed as it's typed; on a wide window or a fold it has the
-// side beside the page.
+// What's being changed beside the grid: a month's target (or several months'), the income expected
+// in one, or one of a plan page's tools. The grid shows the plan with what's typed as it's typed.
+// A phone has its own (PlanAheadEditor.swift), made of the same parts.
 
 struct PlannerPanelView: View {
     var planner: Planner
     var panel: PlannerPanel
-    /// As tall as it may stand under the page; nil beside it, where it has the whole height.
-    var room: CGFloat?
     /// The Budget page's target form for a category, at this month.
     var editTarget: (String) -> Void
-    @State private var height: CGFloat = 0
-    @State private var chrome: CGFloat = 0
 
     var body: some View {
         let amount = panel.amount
         VStack(spacing: 0) {
-            if room != nil { Hairline() }
             ScrollView {
                 Group {
                     switch panel {
@@ -28,33 +22,28 @@ struct PlannerPanelView: View {
                     }
                 }
                 .padding(.horizontal, 16)
-                .padding(.top, room == nil ? 20 : 12)
+                .padding(.top, 20)
                 .padding(.bottom, 8)
                 .frame(maxWidth: 560)
                 .frame(maxWidth: .infinity)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
             }
             .scrollIndicators(.hidden)
             .scrollBounceBehavior(.basedOnSize)
-            .frame(height: room.map { min(height, max(120, $0 - chrome)) })
-            VStack(spacing: 0) {
-                if amount.keypad {
-                    AmountKeypad(pad: amount.pad) { finish() }
-                        .frame(maxWidth: 560)
-                        .frame(maxWidth: .infinity)
-                        .background(Color(light: 0xD1D3D9, dark: 0x1D2133).ignoresSafeArea())
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                } else {
-                    PlanPanelActions(planner: planner, panel: panel, finish: finish)
-                        .padding(.horizontal, 16)
-                        .padding(.top, 6)
-                        .padding(.bottom, room == nil ? 12 : 4)
-                        .frame(maxWidth: 560)
-                }
+            if amount.keypad {
+                AmountKeypad(pad: amount.pad) { finish() }
+                    .frame(maxWidth: 560)
+                    .frame(maxWidth: .infinity)
+                    .background(Color.keypadBackground.ignoresSafeArea())
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else {
+                PlanPanelActions(planner: planner, panel: panel, finish: finish)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 6)
+                    .padding(.bottom, 12)
+                    .frame(maxWidth: 560)
             }
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { chrome = $0 }
         }
-        .frame(maxHeight: room == nil ? .infinity : nil, alignment: .top)
+        .frame(maxHeight: .infinity, alignment: .top)
         .background(Color.groupedBackground.ignoresSafeArea())
         .animation(.snappy(duration: 0.25), value: amount.keypad)
         .onChange(of: amount.pad.text) { _, _ in amount.problem = nil }
@@ -66,7 +55,7 @@ struct PlannerPanelView: View {
     private func finish() {
         let amount = panel.amount
         switch panel {
-        case .month(let edit) where !edit.can: planner.cancel()
+        case .month(let edit) where !edit.can || edit.asleep: planner.cancel()
         case .tool(let edit) where edit.value == 0: amount.problem = String(localized: "Enter an amount.")
         case .tool(let edit) where edit.value != nil && edit.refusal != nil: amount.problem = edit.refusal
         case .income: amount.keypad = false
@@ -79,25 +68,14 @@ struct PlannerPanelView: View {
 /// The panel's one button: Keep this change once there's one, else Done; Save for income, which is
 /// saved at once.
 private struct PlanPanelActions: View {
-    @Environment(BudgetStore.self) private var store
     var planner: Planner
     var panel: PlannerPanel
     var finish: () -> Void
-    @State private var saving = false
 
     var body: some View {
         if case .income(let edit) = panel {
-            HStack(spacing: 10) {
-                if edit.starts {
-                    Button("Remove this month's change") { save(edit, amount: nil) }.buttonStyle(.bordered)
-                }
-                Button { save(edit, amount: edit.value) } label: { wide(Text("Save")) }
-                    .buttonStyle(.borderedProminent)
-            }
-            .buttonBorderShape(.capsule)
-            .controlSize(.large)
-            .lockedWhileSaving(saving)
-        } else if case .month(let edit) = panel, !edit.can {
+            PlanIncomeActions(planner: planner, edit: edit)
+        } else if case .month(let edit) = panel, !edit.can || edit.asleep {
             Button { planner.cancel() } label: { wide(Text("Close")) }
                 .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large)
         } else {
@@ -107,24 +85,40 @@ private struct PlanPanelActions: View {
     }
 
     private func wide(_ text: Text) -> some View { text.fontWeight(.semibold).lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity) }
+}
 
-    /// Expected income is the budget's own, not the plan's: saved at once, with Undo. The changes
-    /// not applied yet stay as they are.
-    private func save(_ edit: PlanIncomeEdit, amount: Int64?) {
-        if amount == nil, !edit.starts || edit.value == nil, edit.value == nil || !edit.starts {
-            edit.problem = String(localized: "Enter an amount.")
-            return
+/// Expected income is the budget's own, not the plan's: saved at once, with Undo. The changes not
+/// applied yet stay as they are.
+struct PlanIncomeActions: View {
+    @Environment(BudgetStore.self) private var store
+    var planner: Planner
+    var edit: PlanIncomeEdit
+    @State private var saving = false
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Button {
+                if let value = edit.value { save(value) } else { edit.problem = String(localized: "Enter an amount.") }
+            } label: { Text("Save").fontWeight(.semibold).frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent)
+            if edit.starts { Button { save(nil) } label: { Text("Remove this month's change").frame(maxWidth: .infinity) }.buttonStyle(.bordered) }
         }
+        .buttonBorderShape(.capsule)
+        .controlSize(.large)
+        .lockedWhileSaving(saving)
+    }
+
+    /// Nil takes the month's change away.
+    private func save(_ amount: Int64?) {
         if let amount, amount == edit.was, edit.starts || !edit.later { return planner.cancel() }
         saving = true
         Task {
             defer { saving = false }
             do {
-                let change = try await store.plan(from: planner.period.from, to: planner.period.to,
-                                                  edits: [PlanEdit.income(month: edit.month, amount: amount, only: edit.only)])
+                let change = try await store.plan(from: planner.asked.from, to: planner.asked.to,
+                                                  edits: [PlanEdit.income(month: edit.month, amount: amount, only: edit.only).json])
                 try await store.committing(change.steps.map { ($0.text("method"), $0["params"]) })
                 store.showToast(String(localized: "Expected income saved"), undo: true)
-                planner.cancel()
+                planner.settled()
             } catch {
                 edit.problem = error.localizedDescription
             }
@@ -152,7 +146,13 @@ private struct PlanMonthEditor: View {
                           close: planner.cancel) {
                 if !several, let row { StatePill(state: row.state, planned: edit.from > current) }
             }
-            if edit.can {
+            if edit.asleep, let until = edit.row?.snoozedUntil {
+                SnoozeNote(until: until, loan: edit.row?.loan == true, bills: edit.row?.state == .underfunded) {
+                    SnoozeButton(label: String(localized: "End snooze"), on: true) { snooze(false) }
+                }
+                .padding(12)
+                .background(Color.urSnooze.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            } else if edit.can {
                 PlanAmountField(label: several ? String(localized: "Target each month") : String(localized: "Target"), amount: edit, base: edit.base)
                 if several, let low = edit.targets.min(), let high = edit.targets.max(), low != high {
                     Text(amounts: String(localized: "Now from \(money(low, store.currency)) to \(money(high, store.currency))"))
@@ -179,11 +179,18 @@ private struct PlanMonthEditor: View {
                     .font(.footnote).foregroundStyle(Color.secondary)
             }
             if !edit.keypad {
+                if edit.snoozable {
+                    SnoozeButton(label: edit.row?.loan == true ? String(localized: "Snooze extra payment")
+                        : several ? String(localized: "Snooze these months") : String(localized: "Snooze this month"), on: false, wide: true) { snooze(true) }
+                }
                 if !several, let row { figures(category, row, month: month, current: current) }
                 links(category, current: current)
             }
         }
     }
+
+    /// Among the changes not applied yet at once, as the calendar behind then shows.
+    private func snooze(_ on: Bool) { planner.snooze(edit.category, from: edit.from, through: edit.span.through, on: on) }
 
     private func monthsCount(_ count: Int) -> String { String(localized: "\(count) months", locale: .app) }
 
@@ -304,7 +311,7 @@ private struct PlanToolEditor: View {
             PlanAmountField(label: edit.kind == .change ? String(localized: "New target") : edit.kind == .oneOff ? String(localized: "Extra in that month") : String(localized: "What it costs"),
                             amount: edit, base: edit.kind == .change ? edit.target : 0)
             if edit.kind == .change { QuickAmounts(amount: edit, choices: PlanMonthEdit.tenPercent(edit.target)) }
-            MonthRow(title: edit.kind == .change ? String(localized: "From") : edit.kind == .oneOff ? String(localized: "Month") : String(localized: "Needed by"),
+            MonthRow(title: edit.kind == .change ? String(localized: "target.change.fromLabel", defaultValue: "From", comment: "Month a target change starts.") : edit.kind == .oneOff ? String(localized: "Month") : String(localized: "Needed by"),
                      month: $edit.month, limits: MonthLimits(earliest: edit.next))
             FormErrorView(message: edit.problem ?? (edit.value ?? 0 > 0 ? edit.refusal : nil))
             PlanOutcome(planner: planner, category: edit.category, before: edit.before) { lead }
@@ -316,7 +323,7 @@ private struct PlanToolEditor: View {
         switch edit.kind {
         case .change: String(localized: "Its kind of target stays the same; the amount changes from that month on.")
         case .oneOff: String(localized: "That month's target goes up by this much, and back the month after.")
-        case .save: String(localized: "Spread over the months until then, and back after.")
+        case .save: String(localized: "Split over the months until you need it, then back to normal.")
         }
     }
 
@@ -339,7 +346,7 @@ private struct PlanToolEditor: View {
 // MARK: - Parts
 
 /// The panel's heading: what's being changed, and the way out that takes it back.
-private struct PlanPanelHead<Mark: View>: View {
+struct PlanPanelHead<Mark: View>: View {
     var title: String
     var detail: String?
     var close: () -> Void
@@ -370,7 +377,10 @@ struct StatePill: View {
     var planned: Bool
 
     var body: some View {
-        Text(state.words(planned: planned))
+        HStack(spacing: 4) {
+            if state == .snoozed { Image(systemName: "moon.zzz.fill").accessibilityHidden(true) }
+            Text(state.words(planned: planned))
+        }
             .font(.caption.weight(.semibold))
             .foregroundStyle(state == .none || state == .empty ? Color.secondary : state.color)
             .lineLimit(2).multilineTextAlignment(.trailing)
@@ -392,7 +402,7 @@ struct PlanAmountField: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label).font(.footnote).foregroundStyle(Color.secondary).accessibilityHidden(true)
             HStack(spacing: 8) {
-                step("minus", "Less", up: false)
+                step("minus", String(localized: "Less"), up: false)
                 Button { amount.keypad.toggle() } label: {
                     PadAmount(pad: amount.pad, currency: currency, color: amount.keypad ? .urAccent : .primary)
                         .frame(maxWidth: .infinity).frame(height: 48)
@@ -411,13 +421,13 @@ struct PlanAmountField: View {
                     @unknown default: break
                     }
                 }
-                step("plus", "More", up: true)
+                step("plus", String(localized: "reports.legend.more", defaultValue: "More", comment: "Step the amount up; opposite of Less."), up: true)
             }
         }
         .sensoryFeedback(.selection, trigger: amount.pad.text)
     }
 
-    private func step(_ symbol: String, _ label: LocalizedStringKey, up: Bool) -> some View {
+    private func step(_ symbol: String, _ label: String, up: Bool) -> some View {
         Button { amount.step(up: up, from: base) } label: {
             Image(systemName: symbol).font(.body.weight(.semibold)).foregroundStyle(Color.urAccent)
                 .frame(width: 48, height: 48)
@@ -430,7 +440,7 @@ struct PlanAmountField: View {
 }
 
 /// Amounts a tap away, the one that's typed lit.
-private struct QuickAmounts: View {
+struct QuickAmounts: View {
     var amount: PlanAmount
     var choices: [(label: String, value: Int64)]
 
@@ -463,7 +473,7 @@ private struct ChoiceChips<Value: Hashable>: View {
 }
 
 /// Chips on one line, which slides sideways where they don't fit; at accessibility sizes, on as many as they take.
-private struct ChipRow<Chips: View>: View {
+struct ChipRow<Chips: View>: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     /// The one to keep in view: a choice's selected chip.
     var shows: AnyHashable?
@@ -491,14 +501,20 @@ private struct ChipRow<Chips: View>: View {
     }
 }
 
-private struct ChoiceChip: View {
+struct ChoiceChip: View {
     var label: String
+    /// What the choice comes to, after its name.
+    var figure: String? = nil
     var on: Bool
     var action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            Text(label).font(.subheadline.weight(on ? .semibold : .medium)).lineLimit(1)
+            HStack(spacing: 6) {
+                Text(label).font(.subheadline.weight(on ? .semibold : .medium))
+                if let figure { Text(amounts: figure).font(.subheadline.weight(.semibold)).monospacedDigit() }
+            }
+                .lineLimit(1)
                 .foregroundStyle(on ? Color.urAccent : Color.primary)
                 .padding(.horizontal, 12).frame(minHeight: 34)
                 .background(on ? Color.urAccent.opacity(0.14) : Color.cardBackground, in: Capsule())
@@ -546,11 +562,13 @@ struct PlanChangeLine: View {
 /// What a change being tried does, under the fields: `lead` (what it changes, if the form says it)
 /// and the category's Available at the plan's end before and after, with the month it would end
 /// short, or the shortfall it covers.
-private struct PlanOutcome<Lead: View>: View {
+struct PlanOutcome<Lead: View>: View {
     @Environment(BudgetStore.self) private var store
     var planner: Planner
     var category: String
     var before: Plan
+    /// Says its Available at the plan's end, too.
+    var ends = true
     @ViewBuilder var lead: Lead
 
     var body: some View {
@@ -562,7 +580,7 @@ private struct PlanOutcome<Lead: View>: View {
             lead
             if trying, planner.slow {
                 ProgressRow("Working it out…", small: true)
-            } else if let now = plan?.end(category) {
+            } else if ends, let now = plan?.end(category) {
                 PlanChangeLine(title: String(localized: "Available at the end of \(Dates.shortMonthLabel(now.month))"),
                                from: trying ? before.end(category)?.available : nil, to: now.available)
             }

@@ -78,14 +78,16 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="${applicationId}" android:host="assistant" android:path="/sign-in" />
             </intent-filter>
-            <!-- The code that adds a device to sync, scanned with the phone's own camera: it opens
-                 Account & sync, which asks before approving anything (MainActivity.takeSyncLink). -->
+            <!-- The code that adds a device to sync, or an invitation to a shared budget, tapped or
+                 scanned with the phone's own camera: it opens Account & sync, which asks before
+                 approving or joining anything (MainActivity.takeSyncLink). -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="urbudget" android:host="pair" />
                 <data android:scheme="urbudget" android:host="ask" />
+                <data android:scheme="urbudget" android:host="join" />
             </intent-filter>
             <!-- A widget's, the Quick Settings tile's or a shortcut's place in the app (widgets/WidgetLinks.kt).
                  Money-changing places open their sheet filled in; nothing changes until it's confirmed there. -->

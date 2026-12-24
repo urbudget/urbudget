@@ -42,6 +42,10 @@ class SyncInvalidationTest {
         assertFalse(syncMoveOffered(null))
     }
     private fun library() = JSONObject("""{"activeId":"current","entries":[{"id":"former","path":"/former"},{"id":"current","path":"/current"}]}""")
+    @Test fun accessChangeRefreshesUnchangedContent() {
+        val report = JSONObject("""{"changedBudgets":[],"accessChanges":[{"id":"current","canWrite":false}]}""")
+        assertTrue(syncInvalidatesActive(report, library(), "/current", "same"))
+    }
     @Test fun targetedChangesDoNotRefreshAnUnrelatedSwitchedBudget() {
         val report = JSONObject("""{"openChanged":true,"changedBudgets":[{"id":"former","revision":"next"}]}""")
         assertFalse(syncInvalidatesActive(report, library(), "/current", "old"))
@@ -50,6 +54,15 @@ class SyncInvalidationTest {
         val report = JSONObject("""{"openChanged":false,"changedBudgets":[{"id":"current","revision":"next"}]}""")
         assertTrue(syncInvalidatesActive(report, library(), "/current", "old"))
         assertFalse(syncInvalidatesActive(report, library(), "/current", "next"))
+    }
+    @Test fun quietPassAfterBackgroundDeliveryStillUpdatesTheDisplayedRevision() {
+        val report = JSONObject("""{"changedBudgets":[],"activeRevision":"current:2:1"}""")
+        assertTrue(syncInvalidatesActive(report, library(), "/current", "current:1:1"))
+        assertFalse(syncInvalidatesActive(report, library(), "/current", "current:2:1"))
+        assertTrue(syncRefreshRevision(report, library(), "current:1:1") == "current:2:1")
+        report.put("activeRevision","other:2:1")
+        assertFalse(syncInvalidatesActive(report, library(), "/current", "current:1:1"))
+        assertTrue(syncRefreshRevision(report, library(), "current:1:1") == null)
     }
     @Test fun deletionToEmptyReloadsEvenWithoutReadableRevision() {
         assertTrue(syncInvalidatesActive(JSONObject("""{"openChanged":false,"changedBudgets":[]}"""), library().put("activeId", JSONObject.NULL), "/current", "old"))

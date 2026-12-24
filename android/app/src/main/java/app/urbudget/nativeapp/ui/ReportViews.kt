@@ -1,5 +1,10 @@
 package app.urbudget.nativeapp.ui
 
+import androidx.compose.ui.text.style.LineBreak
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.foundation.layout.fillMaxHeight
+import app.urbudget.nativeapp.AmountPrivacy
+import app.urbudget.nativeapp.SpendingSplit
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
@@ -189,6 +194,8 @@ internal class ReportActions(
     val setFlat: (Boolean) -> Unit = {},
     /** Brief 06: opens an account's register (a Balance sheet loan row's "Open register"). */
     val openRegister: ((String) -> Unit)? = null,
+    /** Opens a category on its subcategories, on the Category view; null goes back to the list it's in. */
+    val setCategory: (String?) -> Unit = {},
 )
 
 /**
@@ -239,6 +246,7 @@ internal class ChartPick {
 internal fun ChartPick.keepTo(view: ReportView) {
     val months = when (view) {
         is OverTimeView -> view.chart.keys
+        is CategoryView -> view.months?.chart?.keys.orEmpty()
         is IncomeExpenseView -> view.chart.keys
         is IncomeView -> view.monthly?.keys.orEmpty()
         is CashFlowView -> view.chart.keys
@@ -542,9 +550,11 @@ internal fun tileRowCount(tiles: List<Tile>, lead: Boolean = false) = tileRowsOf
  * A row of a report's list: its title over a detail line, and its figure. A row that opens its own
  * rows ([FigureRow.expand]) has a chevron that turns as it does; one that opens something else, a
  * chevron to it; one that pins its month on the chart ([pinned]) is marked while it's the one pinned.
+ * With a [split] it draws what the figure was made of, and says it in figures while it's pinned.
  */
 @Composable
-internal fun FigureRowView(row: FigureRow, onClick: (() -> Unit)?, divider: Boolean, expanded: Boolean = false, next: RowStyle? = null, pinned: Boolean? = null, bar: SheetBar? = null) {
+internal fun FigureRowView(row: FigureRow, onClick: (() -> Unit)?, divider: Boolean, expanded: Boolean = false, next: RowStyle? = null, pinned: Boolean? = null, bar: SheetBar? = null,
+                           split: SpendingSplit? = null) {
     val click = live(onClick)
     if (row.style == RowStyle.Section) {
         Text(row.title, Modifier.fillMaxWidth().background(ur.surface2).padding(horizontal = 16.dp, vertical = 8.dp),
@@ -584,17 +594,22 @@ internal fun FigureRowView(row: FigureRow, onClick: (() -> Unit)?, divider: Bool
                 Chevron(expanded, Modifier.size(20.dp))
                 Spacer(Modifier.width(4.dp))
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            FigureOverDetail(Modifier.weight(1f), wide = split != null, title = {
                 Text(Money.own(row.title), color = if (row.style == RowStyle.Muted) ur.muted else if (child) ur.text2 else ur.text,
                     style = if (child) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
                     fontWeight = if (strong) FontWeight.Bold else if (child) FontWeight.Normal else FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                row.subtitle?.let { Text(it, Modifier.spokenAmounts(it), color = ur.muted, style = MaterialTheme.typography.bodySmall.merge(Tabular), maxLines = 3, overflow = TextOverflow.Ellipsis) }
+            }, figure = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (row.value.isNotEmpty()) Text(row.value, Modifier.padding(start = 10.dp).spokenAmounts(row.value),
+                        color = when (row.tone) { Tone.Negative -> ur.negative; Tone.Positive -> ur.positive; Tone.None -> if (child) ur.text2 else ur.text },
+                        style = (if (child) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge).merge(Tabular),
+                        fontWeight = if (strong) FontWeight.Bold else if (child) FontWeight.Medium else FontWeight.SemiBold, maxLines = 1)
+                    if (onClick != null && row.expand == null && pinned == null) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.padding(start = 4.dp).size(18.dp), tint = ur.muted)
+                }
+            }) {
+                row.subtitle?.let { Text(it, Modifier.spokenAmounts(it), color = ur.muted, style = MaterialTheme.typography.bodySmall.merge(Tabular).copy(lineBreak = LineBreak.Heading), maxLines = 3, overflow = TextOverflow.Ellipsis) }
+                split?.let { SplitBar(it, open = pinned != false) }
             }
-            if (row.value.isNotEmpty()) Text(row.value, Modifier.padding(start = 10.dp).spokenAmounts(row.value),
-                color = when (row.tone) { Tone.Negative -> ur.negative; Tone.Positive -> ur.positive; Tone.None -> if (child) ur.text2 else ur.text },
-                style = (if (child) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge).merge(Tabular),
-                fontWeight = if (strong) FontWeight.Bold else if (child) FontWeight.Medium else FontWeight.SemiBold, maxLines = 1)
-            if (onClick != null && row.expand == null && pinned == null) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.padding(start = 4.dp).size(18.dp), tint = ur.muted)
         }
         if (bar != null) {
             val tint = if (bar.end < bar.zero) ur.negative else if (row.key.startsWith("s:Liabilities:")) reportPalette().color(1) else ur.accent
@@ -609,6 +624,51 @@ internal fun FigureRowView(row: FigureRow, onClick: (() -> Unit)?, divider: Bool
         }
         // A group and its own rows read as one block on their line: no rule between them, only after the last.
         if (divider && next != RowStyle.Child) Hairline(start = 16.dp)
+    }
+}
+
+/**
+ * A row's [title] and [figure] with its [detail] under the title: beside the figure while that's one
+ * line, else (or when it's [wide]) beneath both, the row's whole width, rather than wrapped into the title's column.
+ */
+@Composable
+private fun FigureOverDetail(modifier: Modifier, wide: Boolean, title: @Composable () -> Unit, figure: @Composable () -> Unit, detail: @Composable () -> Unit) {
+    androidx.compose.ui.layout.Layout(contents = listOf(title, figure, detail), modifier = modifier) { (titles, figures, details), constraints ->
+        val width = constraints.maxWidth
+        val loose = androidx.compose.ui.unit.Constraints(maxWidth = width)
+        val f = figures.first().measure(loose)
+        val room = (width - f.width).coerceAtLeast(0)
+        val t = titles.first().measure(androidx.compose.ui.unit.Constraints(maxWidth = room))
+        val beside = !wide && details.all { it.maxIntrinsicWidth(Int.MAX_VALUE) <= room }
+        val under = details.map { it.measure(if (beside) androidx.compose.ui.unit.Constraints(maxWidth = room) else loose) }
+        val gap = 2.dp.roundToPx()
+        val first = if (beside) t.height else maxOf(t.height, f.height)
+        val named = first + under.sumOf { it.height + gap }
+        val height = maxOf(named, f.height)
+        layout(width, height) {
+            var y = (height - named) / 2
+            t.placeRelative(0, y + (first - t.height) / 2)
+            f.placeRelative(width - f.width, if (beside) (height - f.height) / 2 else y + (first - f.height) / 2)
+            y += first
+            under.forEach { it.placeRelative(0, y + gap); y += it.height + gap }
+        }
+    }
+}
+
+/**
+ * What a month's figure was made of, as a bar in the chart's colours as long as the month beside
+ * the longest one; [open], its parts are written out under it. Hidden amounts (AmountPrivacy) leave
+ * the bar out, whose length would compare the months.
+ */
+@Composable
+private fun SplitBar(split: SpendingSplit, open: Boolean) {
+    val palette = reportPalette()
+    Column(Modifier.fillMaxWidth().animateContentSize(tween(220))) {
+        if (!AmountPrivacy.hidden) Row(Modifier.fillMaxWidth(split.fraction.coerceIn(.01f, 1f)).padding(top = 5.dp, bottom = 3.dp).height(8.dp).clip(RoundedCornerShape(3.dp))
+            .semantics { if (!open && split.spoken.isNotEmpty()) contentDescription = split.spoken }, horizontalArrangement = Arrangement.spacedBy(1.5.dp)) {
+            split.parts.forEach { (color, value) -> Box(Modifier.weight(value).fillMaxHeight().background(palette.color(color))) }
+        }
+        if (open && split.figures.isNotEmpty()) ReadoutFlow(split.figures, Modifier.padding(top = 4.dp, bottom = 2.dp))
     }
 }
 
@@ -689,9 +749,21 @@ private fun LazyListScope.categoryBody(v: CategoryView, a: ReportActions, pick: 
     val open: (String) -> Unit = { key ->
         if (key != "__other") {
             pick.key = null
-            // A group opens its categories; a category, its transactions.
-            if (v.group != null || v.flat) a.drill(DrillTarget(v.rows.firstOrNull { it.key == key }?.label ?: key, "category", key)) else a.setGroup(key)
+            // A group opens its categories; a category its subcategories, or its transactions with none; a subcategory its transactions.
+            when {
+                v.category != null -> a.drill(DrillTarget(v.centerLabel, "category", v.category, choice = key))
+                key in v.deeper -> a.setCategory(key)
+                v.group != null || v.flat -> a.drill(DrillTarget(v.rows.firstOrNull { it.key == key }?.label ?: key, "category", key))
+                else -> a.setGroup(key)
+            }
         }
+    }
+    val opens: @Composable (String?) -> String = { key ->
+        stringResource(when {
+            v.category == null && (if (key != null) key in v.deeper else v.deeper.isNotEmpty()) -> R.string.chart_see_subcategories
+            v.category != null || v.group != null || v.flat -> R.string.chart_see_transactions
+            else -> R.string.chart_see_categories
+        })
     }
     // A row in the "Other" slice is picked with it.
     val otherKeys = v.rows.filter { it.color == ReportColors.OTHER }.map { it.key }.toSet()
@@ -699,13 +771,11 @@ private fun LazyListScope.categoryBody(v: CategoryView, a: ReportActions, pick: 
     val chosen = pick.key?.takeIf { k -> v.rows.any { it.key == k } || v.slices.any { it.key == k } }
     fun pickedRow(key: String): Boolean? = chosen?.let { it == key || (it == "__other" && key in otherKeys) }
     card("categories:list", v.rows, { it.key }, "bar", fold = folds.of("categories:list"), head = {
-        if (v.group != null) Row(verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button) { a.setGroup(null) }.padding(end = 6.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, null, Modifier.size(20.dp), tint = ur.accent)
-                Text(stringResource(R.string.reports_all_groups), color = ur.accent, style = MaterialTheme.typography.titleMedium)
-            }
-            Text("/ ${v.centerLabel}", color = ur.text, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        } else {
+        if (v.category != null) {
+            // Back to the list it was opened from: its group's, or every category's.
+            OpenPath(v.groupLabel ?: stringResource(R.string.category_all), v.centerLabel) { a.setCategory(null) }
+        } else if (v.group != null) OpenPath(stringResource(R.string.reports_all_groups), v.centerLabel) { a.setGroup(null) }
+        else {
             PanelTitle(stringResource(if (v.flat) R.string.reports_spending_by_category else R.string.reports_spending_by_group))
             // The groups, or every category on the one ring.
             Segmented(listOf("group" to stringResource(R.string.group_label), "category" to stringResource(R.string.category_label)), if (v.flat) "category" else "group",
@@ -714,10 +784,15 @@ private fun LazyListScope.categoryBody(v: CategoryView, a: ReportActions, pick: 
         // The ring opens its slices even while a reload holds its taps back ([opens]), so a link under
         // it at large text keeps its line.
         if (v.rows.isNotEmpty()) Donut(v.slices, v.centerValue, v.centerLabel, chosen, { pick.key = it }, if (LocalStale.current) null else open, Modifier.align(Alignment.CenterHorizontally),
-            openLabel = stringResource(if (v.group != null || v.flat) R.string.chart_see_transactions else R.string.chart_see_categories), opens = true)
+            openLabel = opens(chosen), opens = true)
         else EmptyText(stringResource(R.string.reports_no_spending))
-    }, foot = { HelpText(v.help) }) { row, divider ->
-        BarRowView(row, 0, live { if (pickedRow(row.key) == true) open(row.key) else pick.key = row.key }, pickedRow(row.key))
+    }, foot = {
+        // An open category's transactions, whichever subcategory they're under.
+        if (v.category != null) SecondaryButton(stringResource(R.string.chart_see_transactions), live { a.drill(DrillTarget(v.centerLabel, "category", v.category)) } ?: {},
+            Modifier.fillMaxWidth().padding(bottom = 4.dp), icon = Icons.AutoMirrored.Outlined.ReceiptLong)
+        HelpText(v.help)
+    }) { row, divider ->
+        BarRowView(row, 0, live { if (pickedRow(row.key) == true) open(row.key) else pick.key = row.key }, pickedRow(row.key), opens(row.key))
         if (divider) Hairline(start = 16.dp)
     }
     v.changes?.let { c ->
@@ -728,6 +803,27 @@ private fun LazyListScope.categoryBody(v: CategoryView, a: ReportActions, pick: 
             DivergingRowView(row)
             if (divider) Hairline(start = 16.dp)
         }
+    }
+    // An open category's months, stacked by subcategory; a pinned one lists its own, each opening its transactions that month.
+    v.months?.let { m ->
+        val month = pick.month?.takeIf { !m.picked[it].isNullOrEmpty() }
+        card("categories:months", month?.let(m.picked::get).orEmpty(), { it.key }, "figure", head = {
+            PanelTitle(stringResource(R.string.report_chart_spending_by_month))
+            ColumnChart(m.chart, m.legend, pin = pick)
+            PointStepper(m.chart.keys, m.chart.titles, pick)
+        }) { row, divider -> FigureRowView(row, row.drill?.let { t -> { a.drill(t) } }, divider) }
+    }
+}
+
+/** Where an open group or category is: the list it was opened from, a tap back to it, then its own name. */
+@Composable
+private fun OpenPath(back: String, name: String, onBack: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f, fill = false).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = onBack).padding(end = 6.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, null, Modifier.size(20.dp), tint = ur.accent)
+            Text(Money.own(back), color = ur.accent, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Text("/ ${Money.own(name)}", Modifier.weight(1f, fill = false), color = ur.text, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -772,13 +868,23 @@ private fun LazyListScope.payeeBody(v: PayeeView, a: ReportActions, query: Strin
 
 private fun LazyListScope.overTimeBody(v: OverTimeView, a: ReportActions, folds: Folds, pick: ChartPick) {
     tileRows("trends", v.tiles)
-    card("trends:months", v.rows, { it.key }, "month", fold = folds.of("trends:months"), head = {
+    panel("trends:chart") {
         PanelTitle(stringResource(R.string.report_chart_spending_by_month))
         Segmented(listOf("groups" to stringResource(R.string.reports_by_group), "total" to stringResource(R.string.report_total)), if (v.byGroup) "groups" else "total", { a.setByGroup(it == "groups") })
-        ColumnChart(v.chart, v.legend, pin = pick)
-        PointStepper(v.chart.keys, v.chart.titles, pick)
-    }) { row, divider -> FigureRowView(row, null, divider) }
-    // The pinned month's categories, largest first, each opening its transactions that month (as on the desktop).
+        if (v.chart.empty) EmptyText(stringResource(R.string.reports_no_spending))
+        else {
+            ColumnChart(v.chart, v.legend, pin = pick)
+            PointStepper(v.chart.keys, v.chart.titles, pick)
+        }
+    }
+    if (v.chart.empty) return
+    // A month's row pins it on the chart, as a tap on the chart does; again, it lets go.
+    card("trends:months", v.rows, { it.key }, "month", fold = folds.of("trends:months"), head = { PanelTitle(stringResource(R.string.reports_by_month)) }) { row, divider ->
+        val month = row.style != RowStyle.Total
+        FigureRowView(row, if (month) ({ pick.month = row.key.takeUnless { pick.month == it } }) else null, divider,
+            pinned = if (month) pick.month == row.key else null, split = v.splits[row.key])
+    }
+    // The pinned month's categories, largest first, each opening its transactions that month (as on the desktop). After the months, so a tap on one leaves it where it is.
     val month = pick.month?.takeIf { !v.monthCategories[it].isNullOrEmpty() }
     if (month != null) card("trends:categories", v.monthCategories[month].orEmpty(), { it.key }, "figure", fold = folds.of("trends:categories"), head = {
         PanelTitle(stringResource(R.string.reports_spending_by_category), pinnedTitle(v.chart.keys, v.chart.titles, month))
@@ -967,7 +1073,7 @@ internal fun LazyListScope.balanceSheetBody(v: BalanceSheetView, folds: Folds, p
         SortedTitle(stringResource(R.string.reports_statement), v.dates, if (grouping.open) accountOrders() else listOf(
             RowOrder.LISTED to stringResource(R.string.inspect_asset_class), RowOrder.VALUE to stringResource(R.string.ibkr_value),
             RowOrder.CHANGE to stringResource(R.string.report_change), RowOrder.NAME to stringResource(R.string.name_label)), order, nameDefault = false)
-        Segmented(listOf("kind" to stringResource(R.string.inspect_asset_class), "account" to stringResource(R.string.reports_by_account)),
+        Segmented(listOf("kind" to stringResource(R.string.reports_by_kind), "account" to stringResource(R.string.reports_by_account)),
             if (grouping.open) "account" else "kind", { if ((it == "account") != grouping.open) grouping.toggle() })
     },
         foot = { HelpText(v.help) }) { row, divider ->
@@ -1122,7 +1228,7 @@ private fun LazyListScope.allocationBody(v: AllocationView, a: ReportActions, pi
     val matches = orderedHoldings(v.holdingsIn(selected), order.value)
     card("allocation:parts", v.bars, { it.key }, "bar", fold = folds.of("allocation:parts"), head = {
         PanelTitle(stringResource(R.string.ibkr_holdings_title), v.asOf)
-        Segmented(listOfNotNull("kind" to stringResource(R.string.reports_by_kind), if (v.hasType) "type" to stringResource(R.string.inspect_type) else null, "account" to stringResource(R.string.reports_by_account),
+        Segmented(listOfNotNull("kind" to stringResource(R.string.reports_by_kind), if (v.hasType) "type" to stringResource(R.string.reports_by_security_type) else null, "account" to stringResource(R.string.reports_by_account),
             "currency" to stringResource(R.string.reports_by_currency)), v.by, a.setBy)
         // One part is the whole of it: its row says so, without a full ring.
         if (v.slices.size > 1) Donut(v.slices, v.centerValue, v.centerLabel, selected, { pick.key = it }, null, Modifier.align(Alignment.CenterHorizontally), fixedCenter = true)
@@ -1136,7 +1242,7 @@ private fun LazyListScope.allocationBody(v: AllocationView, a: ReportActions, pi
     if (matches.isNotEmpty()) card("allocation:holdings", matches, { it.key }, "holding", fold = folds.of("allocation:holdings"), head = {
         SortedTitle(stringResource(if (order.value == RowOrder.VALUE) R.string.reports_largest_holdings else R.string.ibkr_holdings_title),
             if (selected == null) v.holdingsAside else null, listOf(RowOrder.VALUE to stringResource(R.string.ibkr_value), RowOrder.GAIN to stringResource(R.string.ibkr_gain),
-                RowOrder.RATE to stringResource(R.string.ibkr_return), RowOrder.NAME to stringResource(R.string.ibkr_holding)), order)
+                RowOrder.RATE to stringResource(R.string.report_return_on_cost), RowOrder.NAME to stringResource(R.string.ibkr_holding)), order)
         if (selected == null) v.onCost?.let { HelpText(it) }
     }) { row, divider -> HoldingRow(row, divider, grow = false, Modifier, onClick = live { pick.security = row.key.substringAfter(":") }) }
     if (v.prices.isNotEmpty()) card("allocation:prices", v.prices, { it.key }, "figure", fold = folds.of("allocation:prices"), head = { PanelTitle(stringResource(R.string.holdings_prices_from)) }) { row, divider ->
@@ -1342,7 +1448,7 @@ internal fun RangeSheet(range: MonthRange, earliest: String, onPick: (MonthRange
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             // From after To moves To with it; To's sheet starts at From (Request 65).
             Box(Modifier.weight(1f)) { MonthField(from, { from = it; to = customTo(it, to) }, stringResource(R.string.date_from)) }
-            Box(Modifier.weight(1f)) { MonthField(to, { to = it }, stringResource(R.string.move_to_label), customToLimits(from)) }
+            Box(Modifier.weight(1f)) { MonthField(to, { to = it }, stringResource(R.string.date_to), customToLimits(from)) }
         }
         HelpText(stringResource(R.string.reports_range_help))
     }

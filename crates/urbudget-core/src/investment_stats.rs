@@ -1074,6 +1074,9 @@ pub struct Portfolio {
     pub income: Income,
     /// Open investment and retirement accounts that nothing fills.
     pub unfilled: Vec<String>,
+    /// Ledger-backed term accounts are independent of broker pricing, performance and yield.
+    #[serde(rename = "termDeposits", skip_serializing_if = "Option::is_none")]
+    pub term_deposits: Option<serde_json::Value>,
 }
 
 /// An account's balance at a month's end by what it was in: the snapshot kept for that month,
@@ -1591,7 +1594,16 @@ pub fn portfolio_on(b: &Budget, f: &reports::Filter, today: Option<&str>) -> Res
         .filter(|a| a.extra.get("accountType").and_then(|v| v.as_str()).is_some_and(|kind| kind == "investment" || kind == "retirement"))
         .map(|a| a.id.clone())
         .collect();
-    Ok(Portfolio { from: f.from.clone(), to: f.to.clone(), total, months: by_month, accounts, allocation, holdings: merged, income, unfilled })
+    let term_deposits = if b.accounts.iter().any(|a| crate::deposits::is_account(a) && wanted(&a.id)) {
+        let mut data = crate::deposits::report(b, &serde_json::json!({"from":f.from,"to":f.to,"accountIds":f.account_ids,"today":allocation.balance_on}))?;
+        data["combined"] = serde_json::json!({
+            "brokerBalance": allocation.balance, "balance": allocation.balance + data["totals"]["balance"].as_i64().unwrap_or(0),
+            "brokerNetIncome": income.net, "netIncome": income.net + data["totals"]["gain"].as_i64().unwrap_or(0),
+            "unreportedBrokerIncome":income.silent.len(), "brokerAccounts":accounts.len(),
+        });
+        Some(data)
+    } else { None };
+    Ok(Portfolio { term_deposits, from: f.from.clone(), to: f.to.clone(), total, months: by_month, accounts, allocation, holdings: merged, income, unfilled })
 }
 
 /// The investments report as a CSV file: its months with each account's value, then today's
@@ -1603,8 +1615,8 @@ pub fn csv(b: &Budget, report: &Portfolio) -> Result<String, String> {
     // Columns for what trades realised and cost only where some statement listed its trades.
     let (realised, commissions) = (report.total.realised.is_some(), report.income.months.iter().any(|m| m.commissions.is_some()));
     let known = |amount: Option<i64>| amount.map(plain).unwrap_or_default();
-    let mut header: Vec<String> = ["Month", "Value", "Money put in", "Gain"].map(String::from).to_vec();
-    header.extend(realised.then(|| "Realised gain".to_string()));
+    let mut header: Vec<String> = ["Month", "Value", "Net contributions", "Gain"].map(String::from).to_vec();
+    header.extend(realised.then(|| "Realized gain".to_string()));
     header.extend(report.accounts.iter().map(|a| name(&a.account_id)));
     w.write_record(&header).map_err(|e| e.to_string())?;
     for m in &report.months {
@@ -1616,7 +1628,7 @@ pub fn csv(b: &Budget, report: &Portfolio) -> Result<String, String> {
     }
     if !report.holdings.is_empty() {
         w.write_record([""; 4]).map_err(|e| e.to_string())?;
-        w.write_record(["Holding", "Symbol", "Kind", "Currency", "Value", "Cost", "Unrealised gain", "Share", "Accounts"]).map_err(|e| e.to_string())?;
+        w.write_record(["Holding", "Symbol", "Asset class", "Currency", "Value", "Cost", "Unrealized gain", "Weight", "Accounts"]).map_err(|e| e.to_string())?;
         for h in &report.holdings {
             w.write_record([
                 h.name.clone(),
@@ -1661,6 +1673,9 @@ pub fn csv(b: &Budget, report: &Portfolio) -> Result<String, String> {
             let earned = h.yielded.map(|rate| format!("{:.2}%", rate * 100.0)).unwrap_or_default();
             w.write_record([h.name.clone(), h.symbol.clone(), plain(h.dividends), plain(h.tax), known(h.value), earned]).map_err(|e| e.to_string())?;
         }
+    }
+    if let Some(cd) = &report.term_deposits {
+        crate::deposits::write_csv(&mut w, cd)?;
     }
     String::from_utf8(w.into_inner().map_err(|e| e.to_string())?).map_err(|e| e.to_string())
 }
@@ -2666,10 +2681,10 @@ mod tests {
         assert!(crate::commands::read(&b, "investmentsReport", &json!({"from": "2026-01"})).is_err());
         let file = crate::commands::read(&b, "investmentsCsv", &params).unwrap();
         let lines: Vec<&str> = file.as_str().unwrap().lines().collect();
-        assert_eq!(lines[0], "Month,Value,Money put in,Gain,Realised gain,Long term,Pension,Trading,Euro funds");
+        assert_eq!(lines[0], "Month,Value,Net contributions,Gain,Realized gain,Long term,Pension,Trading,Euro funds");
         // An account's column is empty until it joins, and what trades realised where no statement listed them.
         assert_eq!((lines[1], lines[11]), ("2026-01,61800.00,0.00,800.00,,41800.00,20000.00,,", "2026-11,103770.00,1700.00,3700.00,0.00,53000.00,23000.00,12500.00,15270.00"));
-        assert_eq!(&lines[12..15], [",,,", "Holding,Symbol,Kind,Currency,Value,Cost,Unrealised gain,Share,Accounts", "World fund,VWRA,Funds,USD,39000.00,33500.00,5500.00,37.5%,\"Long term, Trading\""]);
+        assert_eq!(&lines[12..15], [",,,", "Holding,Symbol,Asset class,Currency,Value,Cost,Unrealized gain,Weight,Accounts", "World fund,VWRA,Funds,USD,39000.00,33500.00,5500.00,37.5%,\"Long term, Trading\""]);
         assert_eq!(&lines[21..24], [",,,", "Month,Dividends,Interest,Tax,Fees,Other,Commissions", "2026-01,0.00,0.00,0.00,0.00,0.00,"]);
         assert_eq!((lines[25], lines[32]), ("2026-03,40.00,0.00,-6.00,0.00,0.00,", "2026-10,7.00,0.00,-1.05,0.00,0.00,-1.50"));
         assert_eq!(&lines[34..38], [",,,", "Account,Dividends,Interest,Tax,Fees,Other,Commissions", "Long term,85.00,8.00,-12.75,-10.00,0.00,-23.50", "Trading,7.00,0.00,-1.05,0.00,0.00,-4.20"]);
@@ -2681,7 +2696,7 @@ mod tests {
         }
         let file = crate::commands::read(&quiet, "investmentsCsv", &params).unwrap();
         let lines: Vec<&str> = file.as_str().unwrap().lines().collect();
-        assert_eq!((lines[0], lines[22], lines.len()), ("Month,Value,Money put in,Gain,Long term,Pension,Trading,Euro funds", "Month,Dividends,Interest,Tax,Fees,Other", 38));
+        assert_eq!((lines[0], lines[22], lines.len()), ("Month,Value,Net contributions,Gain,Long term,Pension,Trading,Euro funds", "Month,Dividends,Interest,Tax,Fees,Other", 38));
     }
 
     /// The fixture the desktop's, Android's and iPhone's report tests build their view models

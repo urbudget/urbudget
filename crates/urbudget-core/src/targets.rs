@@ -89,18 +89,20 @@ impl<'a> Goal<'a> {
     pub(crate) fn kind(self) -> &'a str { self.0["goal_type"].as_str().unwrap_or("MF") }
     pub(crate) fn cadence(self) -> u64 { self.0["goal_cadence"].as_u64().unwrap_or(1) }
     pub(crate) fn frequency(self) -> u32 { self.0["goal_cadence_frequency"].as_u64().unwrap_or(1).clamp(1, 100) as u32 }
+    pub(crate) fn monthly(self) -> bool { self.cadence() == 1 && self.frequency() == 1 }
     pub(crate) fn due(self) -> Option<&'a str> {
         self.0["goal_target_date"].as_str().or_else(|| self.0["goal_target_month"].as_str())
     }
     fn created(self) -> Option<NaiveDate> { self.0["goal_creation_month"].as_str().and_then(month_date) }
     /// Snoozed for `month` ("YYYY-MM"): only the snooze's month counts, whatever form it has.
-    pub(crate) fn snoozed(self, month: &str) -> bool { self.0["goal_snoozed_at"].as_str().is_some_and(|d| d.starts_with(month)) }
-    fn refill(self) -> bool { self.0["goal_needs_whole_amount"].as_bool() == Some(false) }
+    fn snoozed(self, month: &str) -> bool { self.0["goal_snoozed_at"].as_str().is_some_and(|d| d.starts_with(month)) }
+    pub(crate) fn refill(self) -> bool { self.0["goal_needs_whole_amount"].as_bool() == Some(false) }
 }
 
-/// Whether `c`'s target is snoozed for `month`: the one place the engine reads a snooze.
+/// Whether `c`'s target (the month's version) is snoozed for `month`: the one place the engine
+/// reads a snooze, wherever it's kept (snooze.rs).
 pub(crate) fn snoozed_in(c: &Category, month: &str) -> bool {
-    Goal::read(c).is_some_and(|g| g.snoozed(month))
+    Goal::read(c).is_some_and(|g| g.snoozed(month)) || crate::snooze::listed(c, month)
 }
 
 fn month_date(s: &str) -> Option<NaiveDate> {
@@ -162,7 +164,7 @@ pub fn weekly_funding_checkpoints(
     if c.target <= 0 { return Some(vec![]); }
     let date = month_date(month)?;
     let created = g["goal_creation_month"].as_str().and_then(month_date).unwrap_or(date);
-    if date < created || Goal(g).snoozed(month) {
+    if date < created || snoozed_in(c, month) {
         return Some(vec![]);
     }
     let inherited = if g["goal_needs_whole_amount"].as_bool() == Some(false) && month <= as_of { carry } else { 0 };
@@ -290,8 +292,8 @@ pub(crate) fn funding_with_available(
     // Moving carried money out is not a funding obligation when there is no target.
     // The engine separately accounts for overspending, schedules, and card debt.
     if c.target <= 0 { return Funding::default(); }
+    if snoozed_in(c, month) { return Funding::default(); }
     let Some(goal) = Goal::read(c) else { return Funding::monthly(c.target, assigned, 0) };
-    if goal.snoozed(month) { return Funding::default(); }
     let Some(date) = month_date(month) else { return Funding::default() };
     let created = goal.created().unwrap_or(date);
     if date < created {

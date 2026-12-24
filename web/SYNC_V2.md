@@ -11,18 +11,86 @@ deletion and recovery of already stored content remain available without it.
 
 At release apply migrations [0022](migrations/0022_sync_actions.sql),
 [0023](migrations/0023_sync_edit_receipts.sql), [0024](migrations/0024_sync_effects.sql),
-[0025](migrations/0025_legacy_conversion.sql) and [0026](migrations/0026_budget_identity.sql)
+[0025](migrations/0025_legacy_conversion.sql), [0026](migrations/0026_budget_identity.sql),
+[0027](migrations/0027_shared_resources.sql), [0028](migrations/0028_invitation_recipient.sql),
+[0029](migrations/0029_invitation_lookup.sql), [0030](migrations/0030_updated_devices.sql), [0031](migrations/0031_sharing_lifetime.sql),
+[0032](migrations/0032_shared_recovery.sql), [0033](migrations/0033_effect_writers.sql)
+and [0034](migrations/0034_sync_update_turns.sql)
 in order before deploying this Worker. Apply only migrations that are outstanding.
 Migration 0026 assigns one resource ID to every existing head, including retained
 trash. Its insert trigger covers older Workers and legacy imports during rollout.
 Check that every head has exactly one identity before switching Workers.
-No ciphertext, event, receipt, encrypted context or key needs rewriting.
-`SYNC_EFFECTS_ENABLED="1"` is safe to deploy before any app that reads format 10 is out:
-each budget moves on its own. Released apps go on syncing a budget among themselves until
-an updated device saves to it. That save converts the budget, and from then on a released
-app is refused there: it keeps its own edits, says to update, and sends them after it does.
-Release the stores together, so no device is told to update before it can. The live
-notification switch is independent.
+Migration 0027 carries forward the stable budget IDs and existing ordered receipt positions.
+Migration 0028 invalidates unaddressed preview invitations. Owners must reissue those invitations
+to the intended email. Active grants survive. A database with an earlier experimental variant
+of 0027 requires its own migration assessment before reuse. Verify on an isolated copy first.
+Migration 0029 indexes the exact recipient and expiry lookup. Addressed invitations survive.
+Migration 0031 removes abandoned invitation cells and obsolete receipts. It retains a
+per-account, per-budget version floor when personal records are removed. The floor holds
+only a number and follows account and budget deletion. Updated guests attach a second
+proof covering when they answered. The Worker checks expiry at acceptance and allows
+five minutes of clock skew for the dated proof. An offline owner can honor a timely,
+verified answer later. Without that proof, the previous expiration rule applies.
+Rehearse the migration on an isolated copy before opening admissions.
+Migration 0032 retains references to superseded encrypted shared checkpoints.
+Migration 0033 updates the active stream and receipt triggers.
+Migration 0034 adds an empty table for short-lived publication turns. Older Workers
+ignore it. Leave it in place during a rollback. No client database, upload journal,
+encrypted payload or enrollment setting changes with this migration. Keep the prior
+migration files for upgrades. Install the schema before starting a new Worker
+and update every object cleanup worker before opening sharing.
+No legacy budget content needs to be decrypted for these schema changes.
+`SYNC_EFFECTS_ENABLED` decides which budgets move to format 10, which released apps can't open.
+A budget moves when an updated app first saves to it, and never moves back.
+
+| Value | What moves |
+| --- | --- |
+| `updated` | The budgets of an account whose devices in use all have an updated app. This is how the release goes out: before any app that reads format 10, and with the stores in any order. |
+| `1` | Any budget. A released app is then refused there: it keeps its own edits, says to update, and sends them after it does. |
+| `0` | Nothing more. What has moved goes on syncing. |
+
+A device is in use when it was seen in the last 14 days, and updated when it sends
+`X-Sync-Resources: 1` (`updated` in `sync_installations_v2`, migration 0030). An app installed
+again gets its own identity. An older installation with the same name still counts until removed or inactive. While an account
+waits, its released apps go on syncing among themselves, and an updated app receives their
+changes, keeps its own and says it waits for the other devices. Once one budget has moved the
+account never waits again, so an old app that turns up later is told to update. Nobody has to
+turn a switch. The live notification switch is independent.
+
+### Local sharing and upgrades
+
+Keep sharing disabled for rollout. The native account page reads `sync.household` from
+`/me`. Missing means hidden. Existing members and owners retain management when admissions
+are paused. A guest can claim an addressed invitation without personal sync, then set up or
+unlock sync and accept again. A claim never supplies a content key.
+
+The [local Stage 6 harness](../docs/plans/2026-12-22-shared-budgets/stage-6.md) enables
+sharing and admissions with a 100% cohort only on its isolated loopback Worker.
+For local upgrade tests the default is `updated`. The tagged-client tests age only
+inactive legacy fixtures past the 14-day window and verify their return. The approval
+suite also covers a recent installation which must still block promotion. Set
+`SYNC_QA_PROMOTED=1` only for a separate rehearsal of unconditional activation on a
+local Worker. Leave it unset when testing the waiting rule.
+Production configuration stays unchanged.
+
+| Control | Effect |
+| --- | --- |
+| `SYNC_SHARING_ENABLED=1` and `SYNC_SHARING_PERCENT` | Select sponsoring accounts deterministically, independently of live delivery. Use whole percentages 0 through 100. Missing or invalid percentages keep enrollment closed. Check eligibility at first promotion and commit and on new invitations. Previously promoted heads retain their keys and grants. |
+| `SYNC_ADMISSIONS_ENABLED=1` | Allow new invitations, claims, acceptance and first delivery of a member key. An already issued invitation may still be used after the sponsoring cohort shrinks if admissions stay open. An addressed invitation by itself gives neither a subscription nor read access. |
+| `SYNC_SHARED_WRITES_PAUSED=1` | Hold ordinary shared updates including at the final commit. Resolve frozen requests by receipt, preserve unpublished edits, and continue private saves, authorized reads, withdrawals and maintenance. This narrow switch permits owner key checkpoints and lifecycle operations. |
+| `SYNC_FAST_SAVES`, `SYNC_LIVE_ENABLED` | Change sender pacing and live hints independently. Keep authoritative HTTP catch-up available. |
+
+To stop new households, close admissions and set the sponsoring percentage to zero.
+An unfinished first promotion waits for re-enrollment. For a shared publication incident
+also pause shared writes. Keep the resource-aware Worker and tables. A device that missed
+the pause may have an accepted receipt. Resolve that request before replaying any work.
+Never restore an older writer over the new schema or drop membership tables as a rollback.
+The global publication pause affects private sync and key checkpoints too.
+
+Test the shipped snapshot reader separately from the later effects reader. The first needs
+an update after conversion of an individual private budget. The second can read private
+effects but needs an update for a promoted budget. Keep both devices' local files and
+pending journals during upgrades. Resume with the same account and sync key.
 
 New accounts and updated apps use v2 only. [Protocol 1's routes](src/sync-v1.ts) stay for
 released apps on accounts that never left it, and answer HTTP 426 once an account has. An
@@ -90,11 +158,50 @@ receipt replay, cancellation, trash, and purge continue. Existing staged leases
 can expire normally with a terminal receipt. Remove the pause to resume. Never
 drop tombstones/receipts, reopen legacy writes, or rewind D1 independently of R2.
 
+## Recovering a damaged shared checkpoint
+
+An active owner can see the available range in `/sharing/resources?manage=1`.
+The content route takes the current head version, incarnation, the earlier
+version in `at` and `recovery=1`. The normal history endpoint still stops at
+the current checkpoint. Recovery reads require current owner access and
+the same budget, incarnation and key epoch. Superseding a checkpoint pins
+its complete encrypted stream in the same transaction. The two most
+recent predecessor streams expire individually 30 days after replacement.
+Trash, key rotation, handoff or deletion ends that access earlier.
+
+An owner must confirm restoration. The engine tries the latest verified
+state first, discards dependent changes after a damaged page, and republishes
+what it verified under a fresh key. Later edits can be lost. A missing object
+or transport error stops the operation. Retry the same delivery after an
+interruption. See [Stage 6.9](../docs/plans/2026-12-22-shared-budgets/stage-6.9.md)
+for the local fallback, reset behavior and release checks.
+
+## Concurrent publication
+
+After a version conflict, [the Worker](src/sync-v2/turns.ts) gives the oldest waiting
+writer the next opportunity to prepare an ordinary update to that ordered budget.
+The losing request gets a terminal conflict receipt and a turn in the same database
+transaction. Other writers can keep editing locally and use the existing retry path.
+A successful commit consumes its turn alongside the receipt. A request that already
+prepared still passes all the normal checks at commit, including the parent version.
+
+The Worker checks the budget identity, incarnation, roster, key epoch, device and
+current editing grant again when choosing a turn. An expired or ineligible turn
+stops counting immediately, even if maintenance has yet to delete it. A turn lasts
+six seconds, allowing for four-second batches on clients with fast saves disabled
+and two seconds for the next read and prepare. A new attempt that catches up to a newer parent can refresh that
+interval. Duplicate delivery and repeated attempts at the same version cannot.
+A client that goes to sleep or takes longer between retries can lose its place.
+After an update conflict the native coordinator schedules a fallback pass in
+half a second. A live notification or an explicit sync can run sooner. Restart
+reconstructs pending work from the durable queue without needing a timer or turn.
+Legacy writes, changes to access or keys, trash, restore and reset bypass this queue.
+
 ## What each encrypted update contains
 
 The shared [publication policy](../crates/urbudget-services/src/cloud/v2/publish.rs)
-writes only format 10. Enrollment needs `SYNC_EFFECTS_ENABLED="1"` and server
-support for edit proofs and receipts. It is independent of `SYNC_ACTIONS_ENABLED`.
+writes only format 10. Enrollment needs `SYNC_EFFECTS_ENABLED` to allow the account and server
+support for edit proofs and receipts.
 While enrollment is off, new and unconverted budgets keep pending edits locally.
 Existing effects streams continue without downgrade. A small delta can skip
 checkpoint compression if the serialized recovery image fits a conservative
@@ -122,6 +229,16 @@ with several steps has one ID and one Undo boundary. A failed step rolls back
 the entire save. The Rust service takes a contiguous prefix of that queue,
 checks that applying it to the confirmed budget reproduces the saved revision,
 then freezes one immutable encrypted request for the entire prefix.
+
+For independent transaction inserts, the Rust engine indexes existing IDs once per
+replay and executes each insert against its referenced accounts, categories and
+schema floor. It verifies the exact appended rows before installing them. A reused
+ID, deletion marker, bank claim, missing definition or deferred work sends the
+operation through the full ledger rules. Structural writes invalidate the index.
+The local saved result binds the action and the dependency fingerprint together.
+Earlier clients treat the `append-1:` fingerprint as a cache miss and replay the
+same version 6 action. Newer clients verify older fingerprints against the full
+parent. The edit, its inverse and its saved result still commit together.
 
 A **save** owns one journal ID, one receipt and one local inverse. Each
 **operation** in it has a stable ordinal. The first operation uses the
@@ -152,11 +269,9 @@ The authenticated `context.writer` identifies the encrypted payload.
 
 | Writer | Content | Publication rule |
 | --- | --- | --- |
-| Absent or `ordered-1` | Legacy checkpoint | Historical input and pre-cutover retries. |
+| Absent | Snapshot formats 1 through 4 | Released clients and upgrade inputs. |
 | `effects-1` | Format 10, accepted writes in save and group order | Append only to an existing effects stream with its exact parent. |
 | `effects-base-1` | Format 10, complete state and confirmed owners | Create, conversion, rotation, restore or large update. |
-| `actions-1` | Historical format 9, an ordered array of actions | Historical input and pre-cutover retries. |
-| `actions-base-1` | Format 9, a complete checkpoint and the last edit ID for each written property | Historical input and pre-cutover retries. |
 
 Each accepted page advances the budget version by one. The sender orders
 the actions within that page. D1 checks the expected parent during prepare
@@ -164,7 +279,7 @@ and checks again inside the commit transaction. If a peer wins the race,
 the sender reads that version and reapplies its remaining original actions
 in order. It retries automatically with a fresh request identity. An old
 receipt beyond the cursor still triggers the historical gap reader.
-Format 8, 9 and 10 deltas require an authenticated parent of exactly `version - 1`.
+Format 10 deltas require an authenticated parent of exactly `version - 1`.
 
 The service uses the existing prepare, blob and commit routes. D1 writes
 the head, catalog event and installation receipt in one transaction.
@@ -238,22 +353,14 @@ file imports its pending changes once from its verified ancestor.
 A missing queue on an upgraded, acknowledged file with unexplained
 changes is an integrity error. Protocol 1 is migration-only in this client.
 
-Readers accept legacy action envelopes 6 through 9 and effects envelope 10. Save versions 1 through 4
-keep their original replay rules. Version 3 introduced ordered operations
-and ownership of accepted writes whose value already matches. Version 4
-keeps those rules and records create-only transaction rows, category
-replacement requests, guarded schedule advances and atomic changes of
-transaction form. Version 5 allows independently guarded Undo and Redo
-operations in a save. It also distinguishes a stale replacement from a
-failed calculation. New private saves use version 6. They preserve observed
-transaction lifetimes, feed assignments, selected posting legs and movement
-compensation. The private save version is independent of envelope 10. Older
-pending saves keep their original execution rules. An effects upload that
-includes one uses a full checkpoint, since old journals can lack the complete
-set of secondary writes. An older reader
-must stop on an unsupported save version and retain its own queue.
-Distribute the reader update before enabling new action streams. Turning
-off live notifications does not downgrade an existing stream.
+Cloud envelopes 5 through 9 and local edits 1 through 5 existed only in
+development. The current edit version is 6. The importer records older
+snapshot changes as current edits, including the original funding guards.
+The engine preserves observed transaction lifetimes, feed assignments,
+selected posting legs and movement compensation. A reader stops on an
+unsupported version and keeps the local queue. An unsupported request
+already staged at upgrade receives a terminal rejection on commit. A
+previously committed request still returns its immutable receipt.
 
 The engine applies each save locally before commit and again at its
 position in the server order. An existing transaction ID keeps its row.
@@ -325,14 +432,14 @@ trace. Check `fetchThrough` for a current gap. The command omits
 financial values, record identifiers, paths, keys, payloads and drafts.
 On device, `sync_edit_log` links original paths to their observed writers
 before and after each acknowledged save. The local trace records the
-accepted paths and skip reason per operation. A partially applied save
-keeps its original input for recovery. When a save or part of it was set
+accepted paths and skip reason per operation. It may contain a copy of the
+original input. All diagnostic entries age out after 256 edits, including
+rejected edits. Pending edits, recovery copies and notices have separate
+lifetimes. When a save or part of it was set
 aside, the device that made it also stores one sentence naming what it
 changed as a notice on the budget (`ordered_edits::acknowledged`), shown until
 the person dismisses it. An Undo of something changed since, and an entry or
-deletion another device already made, store none. Ordinary entries age out after
-256 receipts. Superseded actions retain their original input locally until
-the binding is cleared. Treat this database as sensitive budget data.
+deletion another device already made, store none. Treat this database as sensitive budget data.
 
 | Observation | What it means |
 | --- | --- |
@@ -516,9 +623,8 @@ both enter this same path.
 ## Ordered edit regression tests
 
 Run `node web/scripts/sync-v2-checks.mjs --structural --execution` after
-building the native QA client. Add `--live-off`, `--snapshot-live` or
-`--compat` for each remaining configuration. These switches vary notifications
-and the old actions flag independently. All current clients still write effects.
+building the native QA client. Add `--live-off` to disable notifications and
+fast saves for a repair-only run. The current writer uses effects.
 `PAUSE` exercises disabled effects enrollment. The matrix covers a disconnect
 before commit and a lost successful response.
 
@@ -526,6 +632,20 @@ From the project root, run the storage tests and the three-client scenarios
 with the web dependencies installed. Linux also needs the D-Bus development
 headers and pkg-config. On Ubuntu, install `libdbus-1-dev` and `pkg-config`.
 The scenarios start a local Worker and use synthetic accounts.
+
+To check sustained contention, run the following with the current `sync_qa`
+example built. The first run records each device's pending queue every seven
+saves and checks for progress while all three writers are active. It advances
+the disposable rate-limit window if the accelerated run exhausts it. The second
+checks progress at the slower four-second publication cadence. The third
+uses a pre-change binary that supports the existing upload journal, switches
+versions with a rejected commit pending, loses a retry reply and restarts.
+
+```sh
+node web/scripts/sync-v2-instances.mjs --rounds 1000 --contention --large-transactions 50000 --discard-fixture
+node web/scripts/sync-v2-instances.mjs --rounds 42 --contention --race-interval-ms 4000 --discard-fixture
+SYNC_QA_BEFORE_TURNS=/path/to/2aca5277/sync_qa node web/scripts/sync-v2-instances.mjs --rounds 10 --discard-fixture
+```
 
 ```sh
 cargo test --locked --manifest-path crates/Cargo.toml -p urbudget-core --test ordered_storage --test ordered_edits --test atomic_operations
@@ -535,17 +655,24 @@ node web/scripts/sync-v2-checks.mjs --actions
 node web/scripts/sync-v2-checks.mjs --actions --live-off
 node web/scripts/sync-v2-checks.mjs --atomic
 node web/scripts/sync-v2-checks.mjs --atomic --live-off
-node web/scripts/sync-v2-checks.mjs --atomic --compat
 sh docs/plans/2026-12-21-sync-architecture-audit/replay.sh
 node web/scripts/sync-v2-checks.mjs --ordered
 node web/scripts/sync-v2-checks.mjs --ordered --live-off
 node web/scripts/sync-v2-checks.mjs --only PAUSE,WIRE,FACTS-REBASE
 node web/scripts/sync-v2-checks.mjs --only LEGACY-NINE
-# X02 also needs the path to a released QA binary via --old.
-node web/scripts/sync-v2-checks.mjs --only X02
+# Set SYNC_QA_TAGGED to sync_qa built at 6353eee2 and SYNC_QA_RELEASED to
+# sync_qa at 58125b25. The Linux workflow builds both using their lockfiles.
+node web/scripts/sync-v2-checks.mjs --only X02,FIELD-UPGRADE --old "${SYNC_QA_TAGGED:?}"
+URBUDGET_OLD_QA="$SYNC_QA_TAGGED" node web/scripts/sync-v2-approval.mjs
+SYNC_QA_RECOVERY=1 SYNC_QA_CONTINUITY=1 node web/scripts/sync-v2-instances.mjs --sharing --live
 node web/scripts/sync-v2-instances.mjs --live
 node web/scripts/sync-v2-protocol.mjs
 ```
+
+For local preview comparisons, `SYNC_QA_PREVIOUS` must point to a sharing client
+from before the upload journal. The continuity upgrade uses a different client,
+`SYNC_QA_PRE_CONTINUITY`, which already reads journals but predates shared receipt
+validation. Leave both unset to run current-client checks without preview builds.
 
 ## Foreground change notifications
 

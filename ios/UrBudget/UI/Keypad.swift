@@ -106,7 +106,7 @@ struct AmountKeypad: View {
         .environment(\.layoutDirection, .leftToRight)
         .padding(8)
         .fixedSize(horizontal: false, vertical: true)
-        .background(Color(light: 0xD1D3D9, dark: 0x1D2133))
+        .background(Color.keypadBackground)
         .sensoryFeedback(.selection, trigger: pad.text)
         // Up to change the amount: the figure it opened with shows while amounts are hidden.
         .onAppear { pad.reveal() }

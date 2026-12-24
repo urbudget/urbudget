@@ -157,7 +157,7 @@ class SearchRoutesTest {
         assertEquals(SearchTitles.PARTS.getValue("budget.snooze").last(), ui["snooze"])
         assertEquals(SearchTitles.PARTS.getValue("budget.forecastTreatment").last(), ui["forecastTreatment"])
         // With a category, they open its target and the treatment, as before.
-        assertEquals(SearchRoute.Budget("category", "rent", "2026-12", "target"), SearchRoutes.route(SearchDestination("budget.snooze", JSONObject().put("categoryId", "rent").put("month", "2026-12"))))
+        assertEquals(SearchRoute.Budget("category", "rent", "2026-12", "main"), SearchRoutes.route(SearchDestination("budget.snooze", JSONObject().put("categoryId", "rent").put("month", "2026-12"))))
         assertTrue(SearchRoutes.route(SearchDestination("budget.forecastTreatment", JSONObject().put("categoryId", "rent"))) is SearchRoute.Budget)
     }
 
@@ -179,7 +179,7 @@ class SearchRoutesTest {
         assertTrue("Go to destinations", listed.size > 80)
         val byTitle = listed.groupBy(::title).filterValues { it.size > 1 }
         assertEquals("Go to rows that read alike", emptyMap<String, List<String>>(), byTitle)
-        assertEquals("Spending › Over time", title("report.spending.trends"))
+        assertEquals("Spending › Over Time", title("report.spending.trends"))
     }
 
     @Test fun learnItemsArePreviewsByKind() {

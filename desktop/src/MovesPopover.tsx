@@ -7,16 +7,10 @@ import { Masked } from "./ui/privacy";
 import { engineRead } from "./bridge";
 import { moveLines, type CategoryMove, type CategoryMovesRead } from "./moves";
 import type { Budget } from "./types";
-import { localDateTime, monthNames, t, useLanguage } from "./i18n";
+import { localDate, localDateTime, t, useLanguage } from "./i18n";
 
-/** A move's day, as "15 Oct" (Arabic names the month in full). */
-export const moveDay = (at: string) => {
-  const date = new Date(at);
-  const months = monthNames();
-  return months
-    ? `${date.getDate()} ${months[date.getMonth()]}`
-    : date.toLocaleDateString(undefined, { day: "numeric", month: "short" });
-};
+/** A move's day, as "15 Oct" (in the language in use). */
+export const moveDay = (at: string) => localDate(new Date(at), { day: "numeric", month: "short" });
 /** When exactly, for a tooltip. */
 const when = (at: string) => localDateTime(new Date(at), { dateStyle: "medium", timeStyle: "short" });
 const signed = (n: number) => {

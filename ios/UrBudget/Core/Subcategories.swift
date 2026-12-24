@@ -49,10 +49,10 @@ func subcategoryNameKey(_ name: String) -> String {
 
 /// Rust's account types (investments.rs `ACCOUNT_TYPES`), for the type an account states.
 private let statedTypes: Set<String> = [
-    "checking", "savings", "cash", "creditCard", "lineOfCredit", "investment", "retirement", "property", "vehicle",
+    "checking", "savings", "cash", "creditCard", "lineOfCredit", "investment", "termDeposit", "retirement", "property", "vehicle",
     "receivable", "otherAsset", "mortgage", "autoLoan", "studentLoan", "personalLoan", "medicalDebt", "otherDebt", "otherLiability",
 ]
-private let investedTypes: Set<String> = ["investment", "retirement", "otherAsset"]
+private let investedTypes: Set<String> = ["investment", "termDeposit", "retirement", "otherAsset"]
 
 /// A field's text, or nil when it is missing, null or not text (Rust reads only strings).
 private func stringAt(_ value: JSON, _ key: String) -> String? {
@@ -148,7 +148,7 @@ struct SubcategoryIndex: Sendable {
     func displayName(_ s: Subcategory) -> String {
         let key = subcategoryNameKey(s.name)
         let same = (byParent[s.categoryId] ?? []).filter { subcategoryNameKey($0.name) == key }.count
-        return same > 1 ? String(localized: "\(s.name) (\(ordinal(s).formatted()))", comment: "Two subcategories of one category with the same name (added offline on two devices): its place among them, \"Coffee (2)\".") : s.name
+        return same > 1 ? String(localized: "\(s.name) (\(ordinal(s).formatted(.number.locale(.app))))", comment: "Two subcategories of one category with the same name (added offline on two devices): its place among them, \"Coffee (2)\".") : s.name
     }
 
     /// "Food & Drinks › Coffee", each name isolated for right-to-left text.

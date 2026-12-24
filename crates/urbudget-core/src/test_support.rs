@@ -2,6 +2,9 @@
 use crate::domain::*;
 use serde_json::Map;
 
+#[cfg(feature = "test-support")]
+pub use crate::ordered_edits::effects::comparison::MemoComparison;
+pub mod sync_metrics;
 pub mod invariant;
 pub mod search_workload;
 

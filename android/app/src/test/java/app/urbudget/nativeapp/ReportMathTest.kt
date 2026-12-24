@@ -178,6 +178,9 @@ class ReportMathTest {
         // Long month names are written under every second column, the last among them.
         val wide = october.copy(labelStep = 2)
         assertEquals(listOf(1, 3), wide.months.indices.filter(wide::labelled))
+        // Large text leaves room for fewer: counted from the month shown, so it keeps its name.
+        assertEquals(listOf(october.selected!!.last % 3, october.selected!!.last % 3 + 3).filter { it < october.months.size },
+            october.months.indices.filter { october.labelled(it, 3) })
     }
 
     /** Every category on one ring: the ring keeps each group's categories together, in tints of the group's colour; the list ranks them all, each with its group. */
@@ -210,7 +213,7 @@ class ReportMathTest {
         assertEquals(listOf(0f, .2f, -.15f, .4f, -.3f), (0..4).map { categoryTint(it, 5) })
         assertEquals(0f, categoryTint(0, 1))
         assertEquals("27.00", view.centerValue)
-        assertEquals(listOf("Spending", "Monthly average", "Biggest category", "Categories with spending"), view.tiles.map { it.label })
+        assertEquals(listOf("Spending", "Monthly Average", "Top Category", "Categories With Spending"), view.tiles.map { it.label })
         assertEquals("13.50", view.tiles[1].value)
         assertEquals("Rent" to "18.00 · 66.7%", view.tiles[2].value to view.tiles[2].note)
         assertEquals("3", view.tiles[3].value)
@@ -289,6 +292,57 @@ class ReportMathTest {
         assertNull(changesView(data(listOf(month("2026-10"))), ctx, null, "2026-10"))
     }
 
+    /** The shared `subcategories` figures of a category's page, as the iPhone's test has them. */
+    @Test fun aCategoryOpensOnItsSubcategories() {
+        val ctx = parseReportBudget(budget(listOf(Triple("c1", "Groceries", "Food"), Triple("c2", "Takeaway", "Food"))), today)
+        val subcategories = parseFigures(JSONObject().put("subcategories", JSONObject().put("c1", JSONObject("""
+            {"rows":[{"subcategoryId":"s-fresh","name":"Fresh food","slot":1,"amount":500,"months":[200,300],"average":250,"change":{"change":100,"average":200}},
+              {"subcategoryId":"s-old","name":"Baby","archived":true,"slot":0,"amount":200,"months":[200,0],"average":100,"change":{"change":-200,"average":200}},
+              {"subcategoryId":"s-many","name":"Snacks","ordinal":2,"slot":null,"amount":100,"months":[0,100],"average":50},
+              {"subcategoryId":"s-back","name":"Household","slot":2,"amount":-50,"months":[0,-50],"average":-25},
+              {"subcategoryId":null,"slot":null,"amount":50,"months":[0,50],"average":25}],
+             "averagePerDay":13,"other":{"keys":["s-many"],"amount":100,"months":[0,100],"average":50}}""")))).subcategories
+        val months = listOf(month("2026-09", spending = 400, categories = mapOf("c1" to 400L), groups = mapOf("Food" to 400L)),
+            month("2026-10", spending = 1_400, categories = mapOf("c1" to 400L, "c2" to 1_000L), groups = mapOf("Food" to 1_400L)))
+        val figures = ReportFigures(groups = mapOf("Food" to 1_800L), averages = ReportAverages(categories = mapOf("c1" to 400L, "c2" to 500L)),
+            changes = MonthChanges("2026-10", 1, emptyMap(), emptyMap()), subcategories = subcategories)
+        val report = data(months, figures = figures, folds = groupFold(months, listOf("Food")))
+        // The group's list says which of its categories go deeper, and how they do.
+        val food = categoryView(report, ctx, "Food", today)
+        assertEquals(setOf("c1"), food.deeper)
+        assertEquals(listOf(null, "4 subcategories"), food.rows.map { it.note })
+        assertTrue(food.help.startsWith("Select a category to see its subcategories, or its transactions when it has none."))
+        assertEquals(listOf("Food", "Food · 4 subcategories"), flatCategoryView(report, ctx, today).rows.map { it.note })
+
+        val scope = ReportScope("2026-09", "2026-10", emptySet(), false, today, 1)
+        val view = reportView("categories", report, ctx, scope, ReportOptions(group = "Food", category = "c1")) as CategoryView
+        assertEquals("c1" to "Food", view.category to view.groupLabel)
+        assertEquals(listOf("Spent in Groceries", "Monthly Average", "Top Subcategory", "Subcategories With Spending"), view.tiles.map { it.label })
+        assertEquals(listOf("8.00", "4.00", "Fresh food", "3"), view.tiles.map { it.value })
+        assertEquals("44.4% of all spending", view.tiles[0].note)
+        // The list ranks them, No subcategory last; the ring keeps their own order, a refund's net left out.
+        assertEquals(listOf("Fresh food", "Baby", "Snacks (2)", "Household", "No subcategory"), view.rows.map { it.label })
+        assertEquals(listOf(null, "Archived", null, null, null), view.rows.map { it.note })
+        assertEquals(listOf(1, 0, ReportColors.OTHER, 2, ReportColors.PLAIN), view.rows.map { it.color })
+        assertEquals(listOf("Baby", "Fresh food", "Other", "No subcategory"), view.slices.map { it.label })
+        assertEquals(listOf("Baby", "Fresh food"), view.changes?.rows?.map { it.label })
+        // The months stack them in the ring's order; a pinned one lists its own, each opening that month's lines.
+        val chart = view.months!!
+        assertEquals(listOf("Baby", "Fresh food", "Household", "Other", "No subcategory"), chart.chart.series.map { it.label })
+        val october = chart.picked.getValue("2026-10")
+        assertEquals(listOf("Fresh food", "Snacks (2)", "No subcategory", "Household"), october.map { it.title })
+        assertNull("No shares beside a refund", october[0].subtitle)
+        assertEquals(listOf<String?>("50.0%", "50.0%"), chart.picked.getValue("2026-09").map { it.subtitle })
+        assertEquals(DrillTarget("Groceries", "category", "c1", "2026-10-01", "2026-10-31", "s-fresh"), october[0].drill)
+        assertEquals(SubcategoryChoice.PLAIN, october[2].drill?.choice)
+        // One month has an average a day, and no months to stack.
+        val one = subcategoryView(data(listOf(months[1]), figures = figures), ctx, "c1", null, today)
+        assertEquals("0.13", one.tiles[1].value)
+        assertNull(one.months)
+        // The strip is the category's own spending.
+        assertEquals(listOf(400L, 400L), stripModel(months, ctx, "2026-10", "2026-10", "2026-11", "Food", "c1").values)
+    }
+
     @Test fun groupsPastTheSeventhShareTheOtherColour() {
         val categories = (1..8).map { Triple("c$it", "Cat $it", "G$it") }
         val ctx = parseReportBudget(budget(categories), today)
@@ -305,7 +359,7 @@ class ReportMathTest {
         assertEquals("2", view.tiles[3].value)
         // One month's average is a day's: the engine's, September's 15.00 over its 30 days. Its total says nothing of how many months.
         assertNull(view.tiles[0].note)
-        assertEquals("Average a day" to "0.50", view.tiles[1].label to view.tiles[1].value)
+        assertEquals("Daily Average" to "0.50", view.tiles[1].label to view.tiles[1].value)
         // A month with no days yet has no average a day.
         assertEquals("—", categoryView(data(listOf(september)), ctx, null, today).tiles[1].value)
         val trends = overTimeView(data(listOf(september), folds = folds), ctx, byGroup = true)
@@ -331,6 +385,27 @@ class ReportMathTest {
         // A category opened from the report's own list reads the report's months.
         assertNull(drillMonths(DrillTarget("Rent", "category", "c3")))
         assertNull(drillMonths(DrillTarget("1 Sep", "day", "2026-09-01", "2026-09-01", "2026-09-01")))
+    }
+
+    @Test fun overTimesMonthsAreBarsInTheChartsColours() {
+        val ctx = parseReportBudget(budget(listOf(Triple("c1", "Groceries", "Food"), Triple("c3", "Rent", "Bills")), groupOrder = listOf("Bills", "Food")), today)
+        val months = listOf(month("2026-09", spending = 1500, categories = mapOf("c1" to 500L, "c3" to 1000L), groups = mapOf("Food" to 500L, "Bills" to 1000L)),
+            month("2026-10", spending = 300, categories = mapOf("c1" to 300L), groups = mapOf("Food" to 300L)), month("2026-11"))
+        val trends = overTimeView(data(months, folds = groupFold(months, listOf("Bills", "Food"))), ctx, byGroup = true)
+        // The rows say the month and what it came to; what it was made of is its bar.
+        assertTrue(trends.rows.all { it.subtitle == null })
+        val colours = trends.chart.series.associate { it.label to it.color }
+        val september = trends.splits.getValue("2026-09")
+        assertEquals(listOf(colours["Bills"] to 1000f, colours["Food"] to 500f), september.parts)
+        assertEquals(1f, september.fraction)
+        assertEquals(listOf("Bills" to "10.00", "Food" to "5.00"), september.figures.map { it.label to it.value })
+        // A shorter month is a shorter bar, of its own groups alone; one with no spending has none.
+        val october = trends.splits.getValue("2026-10")
+        assertEquals(.2f, october.fraction)
+        assertEquals(listOf("Food"), october.figures.map { it.label })
+        assertNull(trends.splits["2026-11"])
+        // In total there's one part, which the row's own figure says.
+        assertEquals(emptyList<Readout>(), overTimeView(data(months), ctx, byGroup = false).splits.getValue("2026-09").figures)
     }
 
     @Test fun overTimesHighestAndLowestMonthsAreTheEngines() {
@@ -393,11 +468,11 @@ class ReportMathTest {
         val ctx = parseReportBudget(budget(accounts = sideAccounts), today)
         val view = balanceSheetView(sides(), ctx, today)
         // Net worth leads, its change its note; what's owed says its share of what's owned.
-        assertEquals(listOf("Net worth", "Total assets", "Total liabilities"), view.tiles.map { it.label })
+        assertEquals(listOf("Net Worth", "Total Assets", "Total Debts"), view.tiles.map { it.label })
         assertEquals(listOf("36.00", "53.00", "17.00"), view.tiles.map { it.value })
         assertEquals(listOf("+5.00 in this period", null, "32.1% of assets"), view.tiles.map { it.note })
         // The cash, part by part: nothing at a broker without investments, and no other cash where there's none.
-        assertEquals(SheetCash("50.00", listOf(FigureRow("cash:budget", "Budget cash", "50.00")), "Budget cash covers 2.5 months of budget spending."), view.cash)
+        assertEquals(SheetCash("50.00", listOf(FigureRow("cash:budget", "Budget Cash", "50.00")), "Budget cash covers 2.5 months of budget spending."), view.cash)
         assertTrue(view.statement.any { it.title == "Invest · other investments" })
         assertTrue(view.help.endsWith("whatever their type."))
         assertTrue(view.help.startsWith("Balances at the start of October 2026 and the end of October 2026."))
@@ -536,7 +611,7 @@ class ReportMathTest {
         assertEquals("Income 1,000.00 · Spending 800.00 · Rate 20%", view.months[0].subtitle)
         assertEquals("Income 0.00 · Spending 300.00 · Rate —", view.months[1].subtitle)
         assertEquals(Tone.Negative, view.months[1].tone)
-        assertEquals(listOf("Income", "Employer", "Total income", "Spending", "Food", "Total spending", "Budget surplus", "Budget surplus rate"), view.table.map { it.title })
+        assertEquals(listOf("Income", "Employer", "Total Income", "Spending", "Food", "Total Spending", "Budget Surplus", "Surplus Rate"), view.table.map { it.title })
         assertEquals(listOf("Groceries"), view.children["Food"]?.map { it.title })
         assertEquals("1,100.00" to "avg 550.00 a month", view.table.single { it.key == "g:Food" }.let { it.value to it.subtitle })
     }
@@ -572,6 +647,15 @@ class ReportMathTest {
         // A finished range opens on its last month; a plan ahead has none under way.
         assertEquals(2, columnModel("Chart", keys, series, { "" }, { "" }, null, current = "2026-11").opening)
         assertEquals(-1, linesModel("Plan", keys, listOf(LineSeries("a", "A", 0, listOf(1.0, 2.0, 3.0))), { "" }, { "" }, null, current = null).partial)
+    }
+
+    @Test fun aPartOnItsOwnIsItsOwnTotalAndAChartCanOpenElsewhere() {
+        val keys = listOf("2026-09", "2026-10")
+        val series = listOf(ColumnSeries("a", "Bills", 0, listOf(100.0, 50.0)), ColumnSeries("b", "Food", 1, listOf(20.0, 0.0)))
+        val chart = columnModel("Chart", keys, series, { it.toLong().toString() }, { it.toLong().toString() }, null, current = null, opensOn = 0)
+        assertEquals(listOf("100", "20", "120"), chart.readouts[0].map { it.value })
+        assertEquals(listOf("Bills"), chart.readouts[1].map { it.label })
+        assertEquals(0, chart.opening)
     }
 
     @Test fun hidingASeriesRescalesTheRestAndDropsTheTotal() {
@@ -758,6 +842,35 @@ class ReportMathTest {
         assertEquals("t3", details.records.keys.single())
     }
 
+    @Test fun overviewNeedsOnlyCurrencyAndTheHeadlineForecastFields() {
+        val source = object : JSONObject() {
+            override fun opt(name: String): Any? {
+                check(name == "currency") { "Overview read budget field $name" }
+                return super.opt(name)
+            }
+        }.put("currency", "USD")
+        val totals = JSONObject().put("balances", JSONObject().put("checking", 12345))
+            .put("opening", 2000).put("lowest", JSONObject().put("date", "2026-10-22").put("balance", -70))
+            .put("monthEnds", JSONArray().put(JSONObject().put("date", "2026-10-31").put("balance", 250)))
+        val summary = parseForecastSummary(totals)
+        // No retained JSON. Later changes to a response cannot change the other months' cards.
+        totals.put("events", JSONArray().put(JSONObject().put("date", "2026-10-22").put("payee", "Rent")))
+        val full = parseForecast(totals)
+        totals.getJSONObject("balances").put("checking", 0)
+        totals.getJSONArray("monthEnds").getJSONObject(0).put("balance", 0)
+        assertEquals(12345L, summary.balances.getValue("checking"))
+        assertEquals(250L, summary.monthEnds.single().balance)
+        assertEquals(ForecastPoint("2026-10-22", -70), summary.lowest)
+        assertEquals(2000L, summary.opening)
+        assertEquals("Rent", full.events.single().payee)
+        val money = reportMoney(source)
+        val detail = parseReportBudget(budget(), today)
+        val report = data(listOf(month("2026-10", income = 2000, spending = 250)))
+        assertEquals(overviewModel(report, detail, forecast = full, today = today),
+            overviewModel(report, money, forecast = summary, today = today))
+        assertNull(forecastCard(parseForecastSummary(JSONObject()), money, today))
+    }
+
     @Test fun theOverviewHasACardForEachReport() {
         val ctx = parseReportBudget(budget(listOf(Triple("c1", "Groceries", "Food")), listOf(account("b1", "Checking", "cash"))), today)
         // Net worth before the range: the engine's balances just before it.
@@ -777,7 +890,7 @@ class ReportMathTest {
         assertTrue(model.cards.all { card -> ReportPlaces.any { it.id == card.report } })
         val (spending, income, worth, sheet, ahead) = model.cards
         // Spending: this month's, with the monthly average as its note, over spending by month.
-        assertEquals("90.00" to "October 2026 · Monthly average 45.50", spending.figure to spending.note)
+        assertEquals("90.00" to "October 2026 · Monthly Average 45.50", spending.figure to spending.note)
         assertEquals(listOf("1.00", "90.00"), spending.bars!!.texts[0])
         // Income: income less spending over the months, against the two month by month.
         assertEquals(listOf("-89.00", Tone.Negative, "On average, you're spending more than you make."), listOf(income.figure, income.tone, income.note))
@@ -787,16 +900,16 @@ class ReportMathTest {
         assertEquals("5.00" to "+1.00 in this period", worth.figure to worth.note)
         assertEquals("5", worth.bars!!.short[0][1])
         // The Balance sheet: what is owned, with what is owed as the note and beside it in one bar.
-        assertEquals("10.00" to "Total assets · Total liabilities 5.00", sheet.figure to sheet.note)
+        assertEquals("10.00" to "Total Assets · Total Debts 5.00", sheet.figure to sheet.note)
         assertEquals(listOf("Assets" to 1000L, "Debts" to 500L), sheet.split.map { it.label to it.weight })
         assertNull(sheet.bars)
         // The forecast: the lowest the balance gets ahead and when, over the balance at each month's end.
-        assertEquals(listOf("-500.00", Tone.Negative, "Lowest balance ahead · 2026-11-05"), listOf(ahead.figure, ahead.tone, ahead.note))
+        assertEquals(listOf("-500.00", Tone.Negative, "Lowest Projected Balance · 2026-11-05"), listOf(ahead.figure, ahead.tone, ahead.note))
         assertEquals(listOf("1,000.00", "-500.00", "1,500.00"), ahead.bars!!.texts[0].take(3))
         assertEquals(7, ahead.bars!!.labels.size)
         assertEquals("2026-10-31", ahead.bars!!.titles[0])
         // Today is the lowest point when nothing ahead takes the balance lower; with no forecast read there is no card for it.
-        assertEquals("Lowest balance ahead · today", forecastCard(ForecastData(mapOf("b1" to 100L), emptyList()), ctx, today)!!.note)
+        assertEquals("Lowest Projected Balance · today", forecastCard(ForecastData(mapOf("b1" to 100L), emptyList()), ctx, today)!!.note)
         assertEquals(listOf("spending", "income", "networth", "balance"), overviewModel(report, ctx)!!.cards.map { it.report })
         assertNull(overviewModel(data(emptyList()), ctx))
         assertEquals("Nothing earned or spent in these months.", incomeLead("nothing"))
@@ -905,12 +1018,13 @@ class ReportMathTest {
             {"subcategoryId":"sc-old","name":"Old label","archived":true,"amount":0,"transactionCount":1,"lineCount":2},
             {"subcategoryId":"sc-coffee","name":"Coffee","ordinal":2,"amount":-500,"transactionCount":1,"lineCount":1},
             {"subcategoryId":null,"amount":1000,"transactionCount":1,"lineCount":1}]}""")
-        val rows = subcategoryRows(answer, ctx)
+        val breakdown = categoryBreakdown(answer.put("total", 4500), ctx)
+        val rows = breakdown.rows
+        assertEquals("45.00", breakdown.total)
         assertEquals(listOf("sc-groceries", "sc-old", "sc-coffee", null), rows.map { it.id })
         assertEquals(listOf("Groceries", "Old label", "Coffee (2)", "No subcategory"), rows.map { it.name })
         assertEquals(listOf(false, true, false, false), rows.map { it.archived })
         assertEquals(listOf("40.00", "0.00", "-5.00", "10.00"), rows.map { it.amount })
-        assertEquals(listOf(false, false, true, false), rows.map { it.negative })
         // The request is the report's own scope; a choice adds its selector.
         val request = subcategoryRequest("2026-10", "2026-10", listOf("card"), emptyList(), "food", "sc-coffee")
         assertEquals(listOf("2026-10", "2026-10", "[\"card\"]", "[]", "food", "id", "sc-coffee"), listOf(request.getString("from"), request.getString("to"),

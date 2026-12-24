@@ -281,7 +281,7 @@ enum HoldingsPage {
             return String(localized: "Cash Transactions: without it deposits, dividends, interest and fees aren't known, and money you put in can be counted as a gain.")
         case "Cash Report": return String(localized: "Cash Report: without it cash and the commissions on trades aren't shown.")
         case "Transfers": return String(localized: "Transfers: without it money moved in from another account is only estimated, from jumps in the value.")
-        case "Trades": return String(localized: "Trades: without it realised gains and commissions on trades aren't shown by month.")
+        case "Trades": return String(localized: "Trades: without it realized gains and trade commissions aren't shown by month.")
         default: return nil
         }
     }
@@ -421,7 +421,7 @@ extension HoldingsPage {
     /// period began: the gap between the two lines is the gain. The axis fits the values.
     private static func valueChart(_ series: Series, label: String, currency: String) -> ReportLinesModel {
         let value = ReportLineSeries(key: "value", label: String(localized: "Value"), color: 0, values: series.values.map { Double($0) })
-        let earlier = ReportLineSeries(key: "before", label: String(localized: "Value before gains"), color: ReportColors.other, values: before(series), dashed: true)
+        let earlier = ReportLineSeries(key: "before", label: String(localized: "Contributions Baseline"), color: ReportColors.other, values: before(series), dashed: true)
         // The dashed line goes down first, so the value and its end dot are drawn over it where they meet.
         let lines = [earlier, value]
         let known = lines.flatMap { $0.values.compactMap { $0 } }
@@ -505,16 +505,16 @@ extension HoldingsPage {
             view.periodStats.append(HoldingsStat(label: String(localized: "Change on \(asOf)"), value: signed(change.long("amount")), tone: tone(change.long("amount"))))
         }
         if let did {
-            view.periodStats.append(HoldingsStat(label: String(localized: "Money put in"), value: signed(did.long("put")), note: String(localized: "Since \(from)")))
+            view.periodStats.append(HoldingsStat(label: String(localized: "Net Contributions"), value: signed(did.long("put")), note: String(localized: "Since \(from)")))
             let moves = did["swings"]
             if moves.isObject {
                 let best = moves["best"]
                 if best.isObject {
-                    view.periodStats.append(HoldingsStat(label: String(localized: "Best day"), value: signed(best.long("amount")), note: Money.date(best.text("date")), tone: .positive))
+                    view.periodStats.append(HoldingsStat(label: String(localized: "Best Day"), value: signed(best.long("amount")), note: Money.date(best.text("date")), tone: .positive))
                 }
                 let worst = moves["worst"]
                 if worst.isObject {
-                    view.periodStats.append(HoldingsStat(label: String(localized: "Worst day"), value: signed(worst.long("amount")), note: Money.date(worst.text("date")), tone: .negative))
+                    view.periodStats.append(HoldingsStat(label: String(localized: "Worst Day"), value: signed(worst.long("amount")), note: Money.date(worst.text("date")), tone: .negative))
                 }
                 let drop = moves["drop"]
                 if drop.isObject {
@@ -522,12 +522,12 @@ extension HoldingsPage {
                     let end = Money.date(drop.text("to"))
                     let span = String(localized: "\(start) to \(end)")
                     let note = number(drop, "rate").map { "\(percentText($0, signed: true)) · \(span)" } ?? span
-                    view.periodStats.append(HoldingsStat(label: String(localized: "Largest drop"), value: signed(drop.long("amount")), note: note, tone: .negative))
+                    view.periodStats.append(HoldingsStat(label: String(localized: "Largest Drop"), value: signed(drop.long("amount")), note: note, tone: .negative))
                 }
                 let moved = Int(moves.long("moved"))
                 let up = Int(moves.long("up"))
                 if moved > 0 {
-                    view.periodStats.append(HoldingsStat(label: String(localized: "Days up"), value: percentText(Double(up) / Double(moved)),
+                    view.periodStats.append(HoldingsStat(label: String(localized: "Days Up"), value: percentText(Double(up) / Double(moved)),
                                                          note: String(localized: "\(up) of \(moved) days", locale: .app)))
                 }
             }
@@ -564,7 +564,7 @@ extension HoldingsPage {
         if let unrealised = amount(sums, "unrealised") {
             let rate = number(sums, "unrealisedRate").map { percentText($0, signed: true) } ?? "—"
             let cost = money(sums.long("cost"), currency)
-            view.holdStats.append(HoldingsStat(label: String(localized: "Gain on what you hold"), value: signed(unrealised),
+            view.holdStats.append(HoldingsStat(label: String(localized: "Unrealized Gain"), value: signed(unrealised),
                                                note: String(localized: "\(rate) on a cost of \(cost)"), tone: tone(unrealised)))
         }
         let cash = sums.long("cash")
@@ -572,9 +572,9 @@ extension HoldingsPage {
                                            note: number(page, "cashShare").map { ofAccount(percentText($0)) }))
         let biggest = page["biggest"]
         if biggest.isObject, let share = number(biggest, "rate") {
-            view.holdStats.append(HoldingsStat(label: String(localized: "Largest holding"), value: percentText(share), note: biggest.text("name")))
+            view.holdStats.append(HoldingsStat(label: String(localized: "Top Holding"), value: percentText(share), note: biggest.text("name")))
         }
-        for (key, label) in [("best", String(localized: "Best performer")), ("worst", String(localized: "Worst performer"))] {
+        for (key, label) in [("best", String(localized: "Best Performer")), ("worst", String(localized: "Worst Performer"))] {
             let named = page[key]
             guard named.isObject, let rate = number(named, "rate") else { continue }
             view.holdStats.append(HoldingsStat(label: label, value: percentText(rate, signed: true), note: named.text("name"),
@@ -601,13 +601,13 @@ extension HoldingsPage {
                                           subtitle: [asOfDate, line(row)].filter { !$0.isEmpty }.joined(separator: " · "))]
             // Its share next, then what it cost and has gained, in the order a report's holding has them.
             if let share = number(row, "share") {
-                facts.append(ReportFigureRow(key: "share", title: String(localized: "reports.share", defaultValue: "Share", comment: "A holding's part of everything held, before its percentage."),
-                                             value: percentText(share), subtitle: String(localized: "Positive balances")))
+                facts.append(ReportFigureRow(key: "share", title: String(localized: "Weight"),
+                                             value: percentText(share), subtitle: String(localized: "Long Holdings Total")))
             }
             if let cost = amount(row, "cost") { facts.append(ReportFigureRow(key: "cost", title: String(localized: "Cost"), value: money(cost, currency))) }
-            if let gain = rowGain { facts.append(ReportFigureRow(key: "gain", title: String(localized: "Unrealised gain"), value: signed(gain), tone: tone(gain))) }
+            if let gain = rowGain { facts.append(ReportFigureRow(key: "gain", title: String(localized: "Unrealized Gain"), value: signed(gain), tone: tone(gain))) }
             if let rate = number(row, "rate") {
-                facts.append(ReportFigureRow(key: "rate", title: String(localized: "Return on cost"), value: percentText(rate, signed: true),
+                facts.append(ReportFigureRow(key: "rate", title: String(localized: "Return on Cost"), value: percentText(rate, signed: true),
                                              tone: rate > 0 ? .positive : rate < 0 ? .negative : .none))
             }
             let detail = SecurityDetail(title: label, kind: row.text("group"), instrument: what, currency: row.text("currency"), rows: facts, positions: [], payments: [])
@@ -639,12 +639,12 @@ extension HoldingsPage {
             // Each as a share of the account, to a tenth: none where the engine has none.
             func share(_ key: String) -> String? { number(paid, key).map { ofAccount(figure(tenths($0))) } }
             view.incomeStats = [
-                HoldingsStat(label: String(localized: "Dividends and interest"), value: signed(income), note: share("incomeShare"), tone: tone(income)),
-                HoldingsStat(label: String(localized: "Fees, tax and commissions"), value: signed(costs), note: share("costsShare"), tone: costs < 0 ? .negative : .none),
+                HoldingsStat(label: String(localized: "Dividends & Interest"), value: signed(income), note: share("incomeShare"), tone: tone(income)),
+                HoldingsStat(label: String(localized: "Fees, Tax & Commissions"), value: signed(costs), note: share("costsShare"), tone: costs < 0 ? .negative : .none),
             ]
             let rows: [(String, String, String?)] = [
-                (String(localized: "Dividends"), "dividends", nil), (String(localized: "Interest"), "interest", nil), (String(localized: "Tax withheld"), "tax", nil),
-                (String(localized: "Fees"), "fees", String(localized: "Market data, advisers and other charges apart from trades")), (String(localized: "Other"), "other", nil),
+                (String(localized: "Dividends"), "dividends", nil), (String(localized: "Interest"), "interest", nil), (String(localized: "Tax Withheld"), "tax", nil),
+                (String(localized: "Account Fees"), "fees", String(localized: "Market data, advisers and other charges apart from trades")), (String(localized: "Other"), "other", nil),
             ]
             for (label, key, note) in rows where paid.long(key) != 0 {
                 view.income.append(HoldingsIncomeLine(label: label, note: note, amount: signed(paid.long(key)), tone: tone(paid.long(key))))
@@ -652,7 +652,7 @@ extension HoldingsPage {
             if commissions.isObject {
                 let start = Money.date(commissions.text("from"))
                 let end = Money.date(commissions.text("to"))
-                view.income.append(HoldingsIncomeLine(label: String(localized: "Commissions on trades"), note: String(localized: "\(start) to \(end)"),
+                view.income.append(HoldingsIncomeLine(label: String(localized: "Trade Commissions"), note: String(localized: "\(start) to \(end)"),
                                                       amount: signed(commissions.long("amount")), tone: tone(commissions.long("amount"))))
             }
             let first = ReportMath.monthName(paid.text("from"), short: true)
@@ -819,7 +819,7 @@ struct HoldingsPageView: View {
     @ViewBuilder private func end(_ view: HoldingsPageModel, withMonths: Bool = false) -> some View {
         // Nothing of what it holds for an account whose value alone is known.
         if !view.holdings.isEmpty || !view.others.isEmpty {
-            Text("What it holds").font(.title3.weight(.semibold))
+            Text("Holdings").font(.title3.weight(.semibold))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 4)
                 .padding(.top, 8)
@@ -863,7 +863,7 @@ struct HoldingsPageView: View {
                     ReportLegendView(items: [ReportLegendItem(label: String(localized: "Gain"), color: gains.series.first?.color ?? ReportColors.positive, line: true)])
                 } else if charted {
                     ReportLegendView(items: [ReportLegendItem(label: String(localized: "Value"), color: 0, line: true),
-                                             ReportLegendItem(label: String(localized: "Value before gains"), color: ReportColors.other, line: true, dashed: true)])
+                                             ReportLegendItem(label: String(localized: "Contributions Baseline"), color: ReportColors.other, line: true, dashed: true)])
                 }
                 Picker("Period", selection: periodChoice) {
                     ForEach(HoldingsPage.periods, id: \.self) { id in Text(HoldingsPage.periodName(id)).tag(id) }
@@ -914,16 +914,16 @@ struct HoldingsPageView: View {
         }
         return VStack(alignment: .leading, spacing: 16) {
             Picker("Show", selection: $grouping) {
-                Text("By kind").tag("kind")
-                if !view.types.isEmpty { Text("Type").tag("type") }
-                Text("By currency").tag("currency")
+                Text("By Asset Class").tag("kind")
+                if !view.types.isEmpty { Text("By Security Type").tag("type") }
+                Text("By Currency").tag("currency")
             }.pickerStyle(.segmented).onChange(of: grouping) { kind = nil }
             if let only = groups.first, groups.count == 1 { LabeledContent { Text(amounts: only.valueText) } label: { Text(only.label) } }
             if kind != nil { Button("All holdings") { pick(nil) } }
             if groups.count > 1 {
                 HStack(alignment: .center, spacing: 16) {
                     ReportDonut(slices: groups, centerValue: weight(groups[0]), centerLabel: groups[0].label,
-                                picked: kind, onPick: { pick($0) }, openLabel: String(localized: "What the account is made of, by kind"), largest: 128, clearOnTapAway: false)
+                                picked: kind, onPick: { pick($0) }, openLabel: String(localized: "What the account is made of, by asset class"), largest: 128, clearOnTapAway: false)
                         .frame(width: 128)
                     VStack(alignment: .leading, spacing: 10) {
                         ForEach(groups) { part in
@@ -1009,7 +1009,7 @@ struct HoldingsPageView: View {
 
     /// The order the holdings are listed in, as a small menu by their count.
     private var sortMenu: some View {
-        let options = [("value", String(localized: "Value")), ("gain", String(localized: "Gain")), ("rate", String(localized: "Return")), ("name", String(localized: "Holding"))]
+        let options = [("value", String(localized: "Value")), ("gain", String(localized: "Gain")), ("rate", String(localized: "Return on Cost")), ("name", String(localized: "Holding"))]
         let name = options.first { $0.0 == sort }?.1 ?? ""
         return Menu {
             Picker("Sort", selection: sortChoice) {
@@ -1031,7 +1031,7 @@ struct HoldingsPageView: View {
         Group {
             if let months = view.months {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Month by month").font(.subheadline.weight(.semibold)).padding(.horizontal, 4).accessibilityAddTraits(.isHeader)
+                    Text("By Month").font(.subheadline.weight(.semibold)).padding(.horizontal, 4).accessibilityAddTraits(.isHeader)
                     ReportColumnChart(model: months, height: 180, readout: false)
                 }
                 .padding(EdgeInsets(top: 14, leading: 12, bottom: 10, trailing: 12))
@@ -1046,7 +1046,7 @@ struct HoldingsPageView: View {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
-                        Text("Income and costs").font(.subheadline.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                        Text("Income & Fees").font(.subheadline.weight(.semibold)).accessibilityAddTraits(.isHeader)
                         Spacer(minLength: 8)
                         if let span = view.incomeSpan { Text(span).font(.footnote).foregroundStyle(Color.secondary) }
                     }

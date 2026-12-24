@@ -1,5 +1,6 @@
 package app.urbudget.nativeapp
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -12,6 +13,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
+import org.json.JSONObject
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -336,6 +338,226 @@ class PageKeepTest {
         assertFalse(warmer.waiting("after"))
         settle()
         assertEquals(0, loads)
+    }
+
+    @Test
+    fun onlyVisitedPagesRefreshAfterAnEditAndOnlyForTheSameChoices() = runTest {
+        val (warmer, keep) = warmer()
+        fun keys(n: Int, query: String = "") = listOf(Fresh.of(n), query)
+        fun warm(n: Int, query: String = "") =
+            warmer.warm("register", october, keys(n, query), tab = true) { n }
+        warm(1)
+        settle()
+        warm(2)
+        settle()
+        assertEquals(1, keep["register", october]?.value)
+        val slot = PageSlot(keep, "register")
+        slot.ask(october, keys(1))
+        assertNull(slot.start(october, keys(1)))
+        warm(2)
+        warm(3)
+        settle()
+        assertEquals(3, keep["register", october]?.value)
+        warm(4, "coffee")
+        settle()
+        assertEquals(3, keep["register", october]?.value)
+        warm(5)
+        slot.ask(october, keys(6))
+        slot.put(october, keys(6), 6)
+        settle()
+        assertEquals(6, keep["register", october]?.value)
+    }
+
+    @Test
+    fun aLateIndexCannotOverwriteAnotherSnapshotOrRepopulateAForgottenBudget() = runTest {
+        val keep = PageKeep()
+        val old = JSONObject()
+        val current = JSONObject()
+        keep.updating<String>("index", old) {
+            keep.updating<String>("index", current) { "current" }
+            "old"
+        }
+        assertEquals("current", keep.updating<String>("index", current) { error("rebuilt") })
+        keep.updating<String>("index", old) { previous ->
+            assertEquals("current", previous)
+            keep.forget()
+            "late"
+        }
+        assertNull(keep["index", Fresh.snapshot(old)])
+    }
+
+    @Test
+    fun tabsWaitForForegroundThenStartWithoutAnIdleTimerAndKeepBoundedConcurrency() = runTest {
+        val (warmer, keep) = warmer()
+        val release = CompletableDeferred<Unit>()
+        val running = mutableListOf<Int>()
+        warmer.front(true)
+        repeat(3) { n ->
+            warmer.warm("tab$n", null, listOf(snapshot), tab = true) {
+                running += n
+                release.await()
+                n
+            }
+        }
+        warmer.warm("month", november, listOf(snapshot)) { "later" }
+        runCurrent()
+        assertTrue(running.isEmpty())
+        warmer.front(false)
+        runCurrent()
+        assertEquals(listOf(0, 1), running)
+        release.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(0, 1, 2), running)
+        assertEquals(2, keep["tab2", null]?.value)
+        assertNull(keep["month", november])
+        settle()
+        assertEquals("later", keep["month", november]?.value)
+    }
+
+    @Test
+    fun aTabJoinsTheExactLoadAndPromotesRemainingQueries() = runTest {
+        val (warmer, keep) = warmer()
+        val release = CompletableDeferred<Unit>()
+        val keys = listOf(Fresh.snapshot(snapshot), "food")
+        var calls = 0
+        var promoted = false
+        fun warm() = warmer.warm("tab", october, keys, tab = true) {
+            calls++
+            release.await()
+            promoted = kotlin.coroutines.coroutineContext[BackgroundWork]?.adopted == true
+            "prepared"
+        }
+        warm()
+        runCurrent()
+        warm()
+        val slot = PageSlot(keep, "tab")
+        slot.ask(october, keys)
+        assertTrue(slot.start(october, keys) != null)
+        val visible = launch {
+            warmer.front(true)
+            try {
+                warmer.awaitRunning("tab", october, listOf(Fresh.snapshot(snapshot), "food"))
+                assertNull(slot.start(october, keys))
+            } finally { warmer.front(false) }
+        }
+        runCurrent()
+        assertTrue(visible.isActive)
+        release.complete(Unit)
+        visible.join()
+        assertEquals(1, calls)
+        assertTrue(promoted)
+        assertEquals("prepared", slot.shown()?.value)
+        assertTrue(slot.shown()!!.visited)
+    }
+
+    @Test
+    fun queuedWorkAndMismatchedFiltersNeverBlockAVisit() = runTest {
+        val (warmer, keep) = warmer()
+        warmer.warm("month", october, listOf(snapshot)) { "idle" }
+        warmer.awaitRunning("month", october, listOf(snapshot))
+        assertEquals(0L, testScheduler.currentTime)
+        assertFalse(warmer.waiting("month"))
+        for (wanted in listOf(listOf(snapshot, "rent"), listOf(edited, "food"))) {
+            warmer.warm("tab", october, listOf(snapshot, "food"), tab = true) {
+                kotlinx.coroutines.awaitCancellation()
+            }
+            runCurrent()
+            warmer.awaitRunning("tab", october, wanted)
+            runCurrent()
+            assertFalse(warmer.waiting("tab"))
+            assertNull(keep["tab", october])
+        }
+        settle()
+        assertNull(keep["month", october])
+    }
+
+    @Test
+    fun anAdoptedFailureIsRetriedByTheVisibleSlotAndNeverCached() = runTest {
+        val (warmer, keep) = warmer()
+        val keys = listOf(snapshot)
+        warmer.warm("tab", october, keys, tab = true) {
+            kotlinx.coroutines.delay(10)
+            error("offline")
+        }
+        runCurrent()
+        warmer.awaitRunning("tab", october, keys)
+        val slot = PageSlot(keep, "tab")
+        slot.ask(october, keys)
+        val start = slot.start(october, keys)!!
+        slot.loaded(start, october, keys, "retry")
+        assertEquals("retry", keep["tab", october]?.value)
+        assertFalse(warmer.waiting("tab"))
+    }
+
+    @Test
+    fun aReplacementOrAnActionWinsOverAnInFlightTab() = runTest {
+        val (warmer, keep) = warmer()
+        val keys = listOf(snapshot)
+        fun start() = warmer.warm("tab", october, keys, tab = true) {
+            kotlinx.coroutines.delay(10)
+            "stale"
+        }
+        start()
+        runCurrent()
+        keep.put("tab", Kept(october, keys, "action"))
+        warmer.awaitRunning("tab", october, keys)
+        assertEquals("action", keep["tab", october]?.value)
+        warmer.forget()
+        keep.forget()
+        start()
+        runCurrent()
+        warmer.forget()
+        keep.forget()
+        settle()
+        assertNull(keep["tab", october])
+        warmer.warm("tab", october, keys, tab = true) { "replacement" }
+        runCurrent()
+        assertEquals("replacement", keep["tab", october]?.value)
+    }
+
+    @Test
+    fun onlyActiveViewersPromoteOutstandingQueries() = runTest {
+        val (warmer, keep) = warmer()
+        val keys = listOf(snapshot)
+        val marker = CompletableDeferred<BackgroundWork>()
+        val finish = CompletableDeferred<Unit>()
+        warmer.warm("tab", october, keys, tab = true) {
+            marker.complete(kotlin.coroutines.coroutineContext[BackgroundWork]!!)
+            finish.await()
+            "ready"
+        }
+        val work = marker.await()
+        val a = launch { warmer.awaitRunning("tab", october, keys) }
+        val b = launch { warmer.awaitRunning("tab", october, keys) }
+        runCurrent()
+        assertTrue(work.adopted)
+        a.cancel(); a.join()
+        assertTrue(work.adopted)
+        b.cancel(); b.join()
+        assertFalse(work.adopted)
+        finish.complete(Unit)
+        runCurrent()
+        assertEquals("ready", keep["tab", october]?.value)
+    }
+
+    @Test
+    fun snapshotReadsAreSharedOnlyForTheSameDayAndSuccessfulResults() = runTest {
+        val keep = PageKeep()
+        val first = JSONObject()
+        val next = JSONObject()
+        var reads = 0
+        suspend fun read(snapshot: JSONObject, day: String, fail: Boolean = false) =
+            keep.updating<Int?>("counts", snapshot, day) {
+                reads++
+                if (fail) null else reads
+            }
+        assertNull(read(first, october, fail = true))
+        assertEquals(2, read(first, october))
+        assertEquals(2, read(first, october))
+        assertEquals(3, read(first, november))
+        assertEquals(4, read(next, november))
+        keep.forget()
+        assertEquals(5, read(next, november))
     }
 
     private fun TestScope.warmer(): Pair<PageWarmer, PageKeep> {

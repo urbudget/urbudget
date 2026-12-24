@@ -6,7 +6,7 @@ import { engineRead } from "./bridge";
 import { TransactionLines, type ActivityLine } from "./TransactionLines";
 import type { Budget } from "./types";
 import { subcategoryIndex, type SubcategorySelector } from "./categories";
-import { hasDetail, rowName, selectorOf, type SubcategoryBreakdown, type SubcategoryRequest } from "./reports/subcategoryBreakdown";
+import { rowName, selectorOf, type SubcategoryRow } from "./reports/subcategoryBreakdown";
 import { t, tn, useLanguage } from "./i18n";
 
 export type { ActivityLine };
@@ -68,35 +68,32 @@ export function monthDetail(b: Budget, month: string): MonthDetail | null {
   return { archivedSpent };
 }
 
-/** The read behind a category's Activity by subcategory for a budget month (plan section 4.2):
- * the engine's `subcategoryBreakdown` for that month, every eligible account and no report's
- * exclusions. The Activity popover and the budget's subcategory rows share it, one read per
- * category, month and revision (`BREAKDOWN_PAGE`, `breakdownDeps`). With no account or category
- * filter, the engine adds the category's budget Activity beside its Spending (breakdown.rs). */
-export type MonthBreakdown = SubcategoryBreakdown & {
-  /** The parent's budget Activity over the months (spending negative). */
-  activity?: number;
+/** A category's spending by subcategory in a budget month beside its Activity (breakdown.rs
+ * `CategoryActivity`): every eligible account and no report's exclusions. */
+export type CategorySpending = {
+  total: number;
+  rows: SubcategoryRow[];
+  /** The category's budget Activity (spending negative). */
+  activity: number;
   /** What Activity counts that Spending leaves out (money moved to or from investments): `activity + total`. */
-  excluded?: number;
-  /** The parent's own row beside its subcategories, as spending: its Activity less what they spent. */
-  own?: number;
+  excluded: number;
+  /** The category's own row beside its subcategories, as spending: its Activity less what they spent. */
+  own: number;
 };
-export const monthBreakdownRequest = (categoryId: string, month: string): SubcategoryRequest =>
-  ({ from: month, to: month, accountIds: [], categoryIds: [], parentCategoryId: categoryId });
-export const BREAKDOWN_PAGE = "activity-subcategories";
-/** What a breakdown is worked out from: not assignments, so typing an amount reads nothing again. */
-export const breakdownDeps = (b: Budget): readonly unknown[] => [b.transactions, b.accounts, b.categories, b.subcategories, b.investments];
-
+export type MonthSpending = { month: string; categories: Record<string, CategorySpending> };
 /**
- * What an ordinary category's Activity reads by subcategory for a budget month (Request 35, plan
- * section 4.2): `monthBreakdownRequest`. Null for a card payment category, or one with no
- * subcategory detail.
+ * The month's spending by subcategory of every category that has any (Request 35, plan section
+ * 4.2): one read (`subcategoryActivity`), shared by the budget's rows and the Activity popover
+ * however many categories are open. Read again when what it's worked out from changes: not
+ * assignments, so typing an amount reads nothing. No month reads nothing.
  */
-export function activityRequest(b: Budget, categoryId: string, month: string): SubcategoryRequest | null {
-  const category = b.categories.find((c) => c.id === categoryId);
-  if (!category || category.paymentAccountId || !subcategoryIndex(b).canHaveChildren(categoryId) || !hasDetail(b, categoryId)) return null;
-  return monthBreakdownRequest(categoryId, month);
-}
+export const useMonthSpending = (budget: Budget, month: string | null) =>
+  usePageData<MonthSpending>(
+    "subcategory-activity",
+    month,
+    month === null ? null : (signal) => engineRead<MonthSpending>(budget, "subcategoryActivity", { month }, signal),
+    [budget.transactions, budget.accounts, budget.categories, budget.subcategories, budget.investments],
+  );
 
 /**
  * The Activity a category's budget figure links to: its lines and total as the budget counts them,
@@ -140,15 +137,10 @@ export function ActivityPopover({
     );
   }, [activity.lines, budget.accounts, language]);
   const total = lines?.reduce((n, l) => n + l.amount, 0) ?? 0;
-  const request = useMemo(() => activityRequest(budget, categoryId, month), [budget, categoryId, month]);
-  const spending = usePageData<MonthBreakdown>(
-    BREAKDOWN_PAGE,
-    JSON.stringify(request),
-    request ? (signal) => engineRead<MonthBreakdown>(budget, "subcategoryBreakdown", request, signal) : null,
-    breakdownDeps(budget),
-  );
+  const detailed = subcategoryIndex(budget).children(categoryId).length > 0;
+  const spending = useMonthSpending(budget, detailed ? month : null);
   const [selected, setSelected] = useState<SubcategorySelector | undefined>(undefined);
-  const data = request ? spending.data : undefined;
+  const data = spending.data?.categories[categoryId];
   // A child that's gone from the rows (relabeled meanwhile) falls back to the whole category.
   const chosen = selected && data?.rows.some((r) => same(selected, r.subcategoryId)) ? selected : undefined;
   // What Activity counts that Spending leaves out (money moved to or from investments), the engine's.
@@ -159,7 +151,7 @@ export function ActivityPopover({
         <strong>{categoryName}</strong>
         <span className="muted">{t("Activity in {month}", { month: monthName(month) })}</span>
       </div>
-      {request && (
+      {detailed && (
         <ActivitySpending
           data={data}
           current={spending.current}
@@ -208,7 +200,7 @@ function ActivitySpending({
   onSelect,
   onRetry,
 }: {
-  data: SubcategoryBreakdown | undefined;
+  data: CategorySpending | undefined;
   current: boolean;
   error: string | undefined;
   excluded: number;
@@ -235,7 +227,7 @@ function ActivitySpending({
     </button>
   );
   return (
-    <div className="activity-spending" role="group" aria-label={t("Spending by subcategory")} aria-busy={!current || undefined}>
+    <div className="activity-spending" role="group" aria-label={t("Spending by Subcategory")} aria-busy={!current || undefined}>
       {option("all", t("Spending"), data.total, !selected, () => onSelect(undefined))}
       {data.rows.map((row) =>
         option(row.subcategoryId ?? "", rowName(row), row.amount, same(selected, row.subcategoryId), () => onSelect(same(selected, row.subcategoryId) ? undefined : selectorOf(row)), row.archived),

@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 vi.mock("./bridge", async () => ({ api: {}, engineRead: (await import("./testEngine")).engineApi.engineRead }));
 import { demoBudget } from "./demo.fixture";
 import { byAdded } from "./order";
-import { Register, registerEntries } from "./Register";
+import { Register, registerData, registerEntries } from "./Register";
 import { TransactionsDialog } from "./reports/TransactionsDialog";
 import { TransactionEditor } from "./TransactionRow";
 import { ToastProvider } from "./ui";
@@ -40,6 +40,22 @@ const payees = () =>
     .getAllByRole("row")
     .filter((r) => r.hasAttribute("aria-selected"))
     .map((r) => r.querySelector("[data-field=Payee]")?.textContent);
+
+it("reuses the register on a tab switch and invalidates balances and edited rows independently", () => {
+  const b = sameDay();
+  const first = registerData(b, "checking");
+  const renamed = { ...b, accounts: b.accounts.map((a) => ({ ...a, name: "New name" })) };
+  expect(registerData(renamed, "checking").entries).toBe(first.entries);
+  const changed = { ...b, accounts: b.accounts.map((a) => ({ ...a, openingBalance: a.openingBalance + 500 })) };
+  const next = registerData(changed, "checking");
+  expect(next.existing).toBe(first.existing);
+  expect(next.entries[0].balance).toBe(first.entries[0].balance + 500);
+  const edited = { ...b, transactions: b.transactions.map((t) => ({ ...t, memo: "Updated" })) };
+  const current = registerData(edited, "checking");
+  expect(current.entries[0].t.memo).toBe("Updated");
+  expect(current.existing.get(current.entries[0].t.id)?.memo).toBe("Updated");
+  expect(first.entries[0].t.memo).toBe("");
+});
 
 it("shows the transaction added second above the first on their date, and below it oldest first", () => {
   const b = sameDay();
@@ -90,4 +106,9 @@ it("keeps when a transaction was added when the row editor saves an edit", async
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(onSave).toHaveBeenCalled());
   expect(onSave.mock.calls[0][0]).toMatchObject({ memo: "Edited", createdAt: "2026-10-15T09:00:00.100Z" });
+});
+
+it("sorts same-day untimed IDs in the engine's order on every locale", () => {
+  const rows = ["a", "Z", "😀", "\ue000"].map((id) => ({ id, date: "2026-12-22" }));
+  expect(rows.sort(byAdded).map((row) => row.id)).toEqual(["Z", "a", "\ue000", "😀"]);
 });

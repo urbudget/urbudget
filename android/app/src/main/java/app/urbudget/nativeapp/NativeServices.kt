@@ -171,8 +171,9 @@ object NativeServices {
         // Device approval (cloud/pairing.rs, cloud/recovery.rs): what the account's key is, the recovery code this device
         // still holds unsaved, and whether a shown code is still waiting. Making, using or taking back a code is a command.
         "sync_key_info", "sync_recovery_unsaved", "sync_pair_state",
-        // The devices that sync with the account, as Account & sync lists them (cloud/v2.rs).
-        "sync_devices",
+        // The devices that sync with the account, as Account & sync lists them, and its shared budgets and
+        // their people (cloud/v2.rs). Inviting, joining and every other answer is a command: sync_membership.
+        "sync_devices", "sync_household",
         "native_budget_status", "database_status", "library_snapshot", "list_backups", "backup_retention",
         "simplefin_status", "simplefin_accounts", "simplefin_sync", "ynab_tokens", "ynab_plans", "ibkr_status", "ibkr_review_compact")
     /** Joined reads about the open budget as it is: a bank's review (`simplefin_sync`) and the store's own state. */
@@ -193,7 +194,7 @@ object NativeServices {
             // Each changes the statement Interactive Brokers' status and review read from.
             "ibkr_connect", "ibkr_fetch", "ibkr_file", "ibkr_disconnect",
             // Each changes the account's sync key or the recovery code kept here, which sync_key_info and sync_recovery_unsaved read.
-            "sync_setup", "sync_unlock", "sync_reset", "sync_recovery_create", "sync_recovery_saved")
+            "sync_setup", "sync_unlock", "sync_reset", "sync_lock", "sync_now", "sync_membership", "sync_recovery_create", "sync_recovery_saved")
         if (changesReadContext) readEpoch.incrementAndGet()
         try {
             val request = "{\"version\":1,\"method\":${JSONObject.quote(method)},\"params\":$params}"
@@ -244,6 +245,7 @@ object NativeServices {
         val status = call("cloud_status") as JSONObject
         val entries = (call("library_snapshot") as JSONObject).getJSONArray("entries")
         status.put("libraryPending", (0 until entries.length()).any { entries.getJSONObject(it).optBoolean("pending") })
+        status.put("shared", sharedEntries(entries))
         syncStatusSource.value = status
         application?.let { SyncWorker.configure(it, syncBackgroundEligible(status)) }
     }

@@ -73,11 +73,11 @@ export function HoldingDetails({ h, budget, portfolio, basis, denominator, close
   const tone = (n: number) => (n < 0 ? "negative" : n > 0 ? "positive" : undefined);
   const figures = [
     { label: t("Value"), value: money(h.value), note: own(h) },
-    // Its share, and of what: "Share 5.9%" over "Total assets $153,670.00".
-    ...(denominator > 0 && h.value > 0 ? [{ label: t("Share"), value: share(h.value, denominator), note: `${basis} ${money(denominator)}` }] : []),
+    // Its share, and of what: "Weight 5.9%" over "Total Assets $153,670.00".
+    ...(denominator > 0 && h.value > 0 ? [{ label: t("Weight"), value: share(h.value, denominator), note: `${basis} ${money(denominator)}` }] : []),
     ...(h.cost != null ? [{ label: t("Cost"), value: money(h.cost) }] : []),
-    ...(h.cost != null && h.gain != null ? [{ label: t("Unrealised gain"), value: signed(h.gain), tone: tone(h.gain) }] : []),
-    ...(h.cost != null && h.rate != null ? [{ label: t("Return on cost"), value: ltr(percent(h.rate, true)), tone: tone(h.rate) }] : []),
+    ...(h.cost != null && h.gain != null ? [{ label: t("Unrealized Gain"), value: signed(h.gain), tone: tone(h.gain) }] : []),
+    ...(h.cost != null && h.rate != null ? [{ label: t("Return on Cost"), value: ltr(percent(h.rate, true)), tone: tone(h.rate) }] : []),
   ];
   const accounts = h.byAccount ?? [];
   return (
@@ -93,11 +93,11 @@ export function HoldingDetails({ h, budget, portfolio, basis, denominator, close
             </div>
           ))}
         </dl>
-        {h.cost == null && <p className="muted">{accounts.length > 1 ? t("Not every account gives a cost and gain, so they aren't added up here.") : t("Cost unavailable")}</p>}
+        {h.cost == null && <p className="muted">{accounts.length > 1 ? t("Cost basis isn't available for every account holding this, so gain and return aren't shown.") : t("Cost unavailable")}</p>}
         {accounts.length > 0 && (
           <section>
             {/* One account's figures are the ones above: only where it is held, and its prices' date. */}
-            <h3>{accounts.length > 1 ? t("By account") : t("Account")}</h3>
+            <h3>{accounts.length > 1 ? t("By Account") : t("Account")}</h3>
             <table className="holding-table">
               <tbody>
                 {accounts.map((row, i) => (
@@ -111,7 +111,7 @@ export function HoldingDetails({ h, budget, portfolio, basis, denominator, close
                       <td className="num">
                         {money(row.value)}
                         {row.cost != null && (
-                          <small>{[`${t("Cost")} ${money(row.cost)}`, row.gain != null && `${t("Unrealised gain")} ${signed(row.gain)}`].filter(Boolean).join(" · ")}</small>
+                          <small>{[`${t("Cost")} ${money(row.cost)}`, row.gain != null && `${t("Unrealized Gain")} ${signed(row.gain)}`].filter(Boolean).join(" · ")}</small>
                         )}
                       </td>
                     )}
@@ -134,7 +134,7 @@ export function HoldingDetails({ h, budget, portfolio, basis, denominator, close
                     </td>
                     <td className="num">
                       {money(r.dividends)}
-                      {r.tax !== 0 && <small>{t("Tax withheld")} {money(r.tax)}</small>}
+                      {r.tax !== 0 && <small>{t("Tax Withheld")} {money(r.tax)}</small>}
                     </td>
                   </tr>
                 ))}

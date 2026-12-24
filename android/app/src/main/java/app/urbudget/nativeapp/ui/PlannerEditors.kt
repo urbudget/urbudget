@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Remove
@@ -66,36 +67,14 @@ import org.json.JSONObject
 import java.time.YearMonth
 
 /*
- * What's changed in the planner, the same way wherever it's changed: a month's target (or several
- * months') from the calendar or a category's plan, the plan's tools, and a month's expected income.
- * The amount has − and + beside it and amounts a tap away; the plan behind shows it as it changes,
- * and the editor says what it does to the category's Available (Request 73).
+ * What's changed beside the grid, the same way wherever it's changed: a month's target (or several
+ * months') from the grid or a category's plan, the plan's tools, and a month's expected income. The
+ * amount has − and + beside it and amounts a tap away; the plan behind shows it as it changes, and the
+ * editor says what it does to the category's Available (Request 73). A phone has its own
+ * (PlanAheadEditors.kt), made of the same parts.
  */
 
-/**
- * The editor on a phone: a panel at the page's foot with the page still in use over it, neither
- * dimmed nor held. It grows to [max]; on a table ([flat]) it's the whole flat half. [height] hears how
- * much of the page it covers, so the page keeps what's being changed in view above it.
- */
-@Composable
-internal fun EditorPanel(view: PlannerView?, editor: PlanEditor?, modifier: Modifier, max: Dp, flat: Boolean, height: (Dp) -> Unit) {
-    // What was open stays drawn, as it was, while the panel slides away.
-    val last = remember { arrayOfNulls<Pair<PlannerView, PlanEditor>>(1) }
-    if (editor != null && view != null) last[0] = view to editor
-    val label = stringResource(R.string.sheet_pane)
-    AnimatedVisibility(editor != null && view != null, modifier, enter = slideInVertically(tween(PanelIn)) { it } + fadeIn(tween(PanelIn)), exit = slideOutVertically(tween(PanelOut)) { it } + fadeOut(tween(PanelOut))) {
-        val (seen, open) = last[0] ?: return@AnimatedVisibility
-        val density = LocalDensity.current
-        if (editor != null) BackHandler { if (editor.typing) editor.typing = false else view?.cancel() }
-        Column(Modifier.fillMaxWidth().then(if (flat) Modifier.height(max) else Modifier.heightIn(max = max)).onSizeChanged { height(with(density) { it.height.toDp() }) }
-            .padding(start = 8.dp, end = 8.dp, top = if (flat) 6.dp else 0.dp, bottom = 8.dp).widthIn(max = ReadableWidth).floatingPanel(ur.surface, ur.dark, ur.border)
-            .semantics { paneTitle = label }.testTag("planner-panel").padding(top = 10.dp)) {
-            CompositionLocalProvider(LocalSheet provides true, LocalSheetFills provides flat, LocalEditorRoom provides max, LocalContentColor provides ur.text) { EditorContent(seen, open) }
-        }
-    }
-}
-
-/** What's in the editor, in a panel or a pane alike: what it's for, its fields, what it does, and keeping it. */
+/** What's in the editor: what it's for, its fields, what it does, and keeping it. */
 @Composable
 internal fun ColumnScope.EditorContent(view: PlannerView, editor: PlanEditor) = key(editor) {
     val category = view.categories[editor.categoryId]
@@ -109,11 +88,11 @@ internal fun ColumnScope.EditorContent(view: PlannerView, editor: PlanEditor) = 
 
 /** "January 2027", or "Jan 2027 to Mar 2027 · 3 months". */
 @Composable
-private fun spanName(from: String, through: String): String = if (from == through) monthLabel(from)
+internal fun spanName(from: String, through: String): String = if (from == through) monthLabel(from)
     else stringResource(R.string.from_to_through, shortMonthLabel(from), shortMonthLabel(through)) + " · " + countText(R.plurals.span_months, PlanPeriods.between(from, through) + 1)
 
 @Composable
-private fun EditorHead(title: String, detail: String?, close: () -> Unit, pill: (@Composable () -> Unit)? = null) {
+internal fun EditorHead(title: String, detail: String?, close: () -> Unit, pill: (@Composable () -> Unit)? = null) {
     Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(Money.own(title), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium, color = ur.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -129,19 +108,23 @@ private fun EditorHead(title: String, detail: String?, close: () -> Unit, pill: 
 internal fun StatePill(cell: PlanCell, planned: Boolean) {
     val color by animateColorAsState(planColor(cell), label = "state")
     val words = PlannerRules.words(cell, planned)
-    Text(words, Modifier.clip(RoundedCornerShape(8.dp)).background(color.copy(alpha = .14f)).padding(horizontal = 9.dp, vertical = 4.dp),
+    Row(Modifier.clip(RoundedCornerShape(8.dp)).background(color.copy(alpha = .14f)).padding(horizontal = 9.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (cell == PlanCell.Snoozed) Icon(Icons.Filled.Bedtime, null, Modifier.size(12.dp), tint = color)
+        Text(words,
         color = if (cell == PlanCell.None || cell == PlanCell.Empty) ur.text2 else color, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1)
+    }
 }
 
 /** The fields between an editor's head and its buttons: they scroll when the panel hasn't room for them all. */
 @Composable
-private fun ColumnScope.EditorBody(content: @Composable ColumnScope.() -> Unit) =
+internal fun ColumnScope.EditorBody(content: @Composable ColumnScope.() -> Unit) =
     Column(Modifier.weight(1f, fill = LocalSheetFills.current).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(top = 8.dp, bottom = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
 
 /** The keypad while an amount is typed, else [buttons]. */
 @Composable
-private fun EditorFoot(editor: PlanEditor, buttons: @Composable () -> Unit) {
+internal fun EditorFoot(editor: PlanEditor, buttons: @Composable () -> Unit) {
     if (editor.typing) AmountKeypad(editor.pad, { editor.typing = false }, keyHeight = if (LocalEditorRoom.current < ShortRoom) 38.dp else 50.dp)
     else Box(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 14.dp)) { buttons() }
 }
@@ -154,11 +137,11 @@ internal val ShortRoom = 480.dp
 
 /** Whether only what's typed, and what it does, shows over the keypad: there's room for the rest in a tall pane. */
 @Composable
-private fun close(editor: PlanEditor): Boolean = editor.typing && LocalEditorRoom.current < 640.dp
+internal fun close(editor: PlanEditor): Boolean = editor.typing && LocalEditorRoom.current < 640.dp
 
 /** Whether there's no height even for the head over the keypad (a phone on its side): the amount's label says what it's for. */
 @Composable
-private fun bare(editor: PlanEditor): Boolean = editor.typing && LocalEditorRoom.current < 360.dp
+internal fun bare(editor: PlanEditor): Boolean = editor.typing && LocalEditorRoom.current < 360.dp
 
 /** A month's target, or several months'; for one that can't change here, how the month stands and why. */
 @Composable
@@ -171,12 +154,16 @@ private fun ColumnScope.MonthEditor(view: PlannerView, editor: PlanEditor, categ
     val row = view.plan.row(from, id)
     val month = view.plan.month(from)
     val card = PlannerRules.isCard(category)
+    // Any of the months can still be snoozed; or they're all snoozed already, and ask for no amount to change.
+    val open = PlanPeriods.months(from, editor.end).mapNotNull { base.row(it, id) }
+    val snoozable = open.any { it.snooze == false }
+    val asleep = !snoozable && open.any { it.snooze == true }
+    val until = open.lastOrNull()?.snoozedUntil
     // Until it's touched the amount is the target in the month, as the changes kept so far leave it.
     val target = base.target(id, from)
     LaunchedEffect(target, editor.touched) { if (!editor.touched && editor.pad.cents != target) editor.pad.set(target) }
     val tight = close(editor)
-    val bare = bare(editor)
-    if (!bare) EditorHead(view.name(id), spanName(from, editor.end), { view.cancel() }) { if (single && row != null) StatePill(PlannerRules.cell(row), month?.planned == true) }
+    EditorHead(view.name(id), spanName(from, editor.end), { view.cancel() }) { if (single && row != null) StatePill(PlannerRules.cell(row), month?.planned == true) }
     EditorBody {
         if (!tight && single && row != null) {
             val ending = month?.ending?.get(id)?.takeIf { from == view.current && it != row.available }
@@ -189,10 +176,12 @@ private fun ColumnScope.MonthEditor(view: PlannerView, editor: PlanEditor, categ
                 if (ending != null) add(MonthFigure(stringResource(R.string.available_at_the_end_of_month, monthAbbrev(from)), ending, tone = true))
             }, view)
         }
-        if (can) {
+        if (asleep && until != null) SnoozeNote(until, open.last().loan, open.last().status == "underfunded", Modifier.clip(RoundedCornerShape(14.dp))) {
+            SnoozeButton(stringResource(R.string.end_snooze), true, { view.snooze(id, from, editor.end, false) })
+        } else if (can) {
             val adds = base.addsUp(id, from)
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                AmountStepper(if (bare) view.name(id) + " · " + spanName(from, editor.end) else stringResource(if (single) R.string.target_label else R.string.target_each_month), editor, view.currency, target)
+                AmountStepper(stringResource(if (single) R.string.target_label else R.string.target_each_month), editor, view.currency, target)
                 val targets = if (single) emptyList() else PlanPeriods.months(from, editor.end).map { base.target(id, it) }
                 if (targets.toSet().size > 1) QuietWords(stringResource(R.string.now_from_low_to_high, view.money(targets.min()), view.money(targets.max())))
             }
@@ -202,7 +191,6 @@ private fun ColumnScope.MonthEditor(view: PlannerView, editor: PlanEditor, categ
                 QuickAmounts(editor, buildList {
                     if (previous != target) add(stringResource(R.string.same_as_month, monthAbbrev(before)) to previous)
                     addAll(PlanAmounts.tenPercent(target))
-                    if (adds && editor.span != PlanSpan.On) add(stringResource(if (single) R.string.skip_this_month else R.string.skip_these_months) to 0L)
                 })
             }
             if (adds) {
@@ -220,6 +208,8 @@ private fun ColumnScope.MonthEditor(view: PlannerView, editor: PlanEditor, categ
             Outcome(view, id)
         } else Text(PlannerRules.notPlanned(category) ?: if (from <= view.current) stringResource(R.string.what_happened_or_is_happening_now_targets_can, monthLabel(shiftMonth(view.current, 1)))
             else stringResource(R.string.its_target_saves_up_by_a_date_so_it_changes_from), color = ur.text2, style = MaterialTheme.typography.bodyMedium)
+        if (!tight && snoozable) SnoozeButton(stringResource(if (open.last().loan) R.string.snooze_extra_payment else if (single) R.string.target_snooze else R.string.snooze_these_months), false,
+            { view.snooze(id, from, editor.end, true) }, Modifier.fillMaxWidth())
         if (!tight) Links(buildList {
             // This month's target, or a first one, is the Budget page's to change: a card's and a linked loan's come from the card and the loan.
             if (single && !card && !PlannerRules.isLoan(category) && (from == view.current || !PlannerRules.plannable(category)))
@@ -229,7 +219,7 @@ private fun ColumnScope.MonthEditor(view: PlannerView, editor: PlanEditor, categ
         })
     }
     EditorFoot(editor) {
-        if (!can) SecondaryButton(stringResource(R.string.common_close), { view.cancel() }, Modifier.fillMaxWidth()) else KeepButtons(view)
+        if (!can || asleep) SecondaryButton(stringResource(R.string.common_close), { view.cancel() }, Modifier.fillMaxWidth()) else KeepButtons(view)
     }
 }
 
@@ -279,7 +269,7 @@ private fun FigureGrid(figures: List<MonthFigure>, view: PlannerView) {
 
 /** An amount typed on the keypad (a tap on it), or stepped by − and + to the next round figure from what it is, or from [from] while nothing's typed. */
 @Composable
-private fun AmountStepper(label: String, editor: PlanEditor, currency: String, from: Long) {
+internal fun AmountStepper(label: String, editor: PlanEditor, currency: String, from: Long) {
     val step = { up: Boolean -> editor.choose(PlanAmounts.stepped(editor.amount ?: from, up)) }
     LaunchedEffect(editor.pad.text) { editor.problem = null }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -291,14 +281,14 @@ private fun AmountStepper(label: String, editor: PlanEditor, currency: String, f
                 .clickable(role = Role.Button, onClickLabel = label) { editor.typing = !editor.typing }.padding(horizontal = 10.dp).testTag("planner-amount"), contentAlignment = Alignment.Center) {
                 PadAmount(editor.pad, currency, color = if (editor.typing) ur.accent else ur.text, large = 26.sp)
             }
-            RoundIconButton(Icons.Outlined.Add, stringResource(R.string.tab_more), { step(true) })
+            RoundIconButton(Icons.Outlined.Add, stringResource(R.string.chart_more), { step(true) })
         }
     }
 }
 
 /** Amounts a tap away, under the amount: the one that's typed lit. */
 @Composable
-private fun QuickAmounts(editor: PlanEditor, choices: List<Pair<String, Long>>) {
+internal fun QuickAmounts(editor: PlanEditor, choices: List<Pair<String, Long>>) {
     if (choices.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         choices.forEach { (label, amount) ->
             val lit = editor.touched && editor.amount == amount
@@ -308,23 +298,24 @@ private fun QuickAmounts(editor: PlanEditor, choices: List<Pair<String, Long>>) 
 }
 
 /**
- * What a change being tried does, under its fields: [lead] (what it changes, if the form says it) and
- * the category's Available at the plan's end before and after, with the month it would end short, or
- * the shortfall it covers. With nothing tried, where Available ends up as it is.
+ * What a change being tried does, under its fields: [lead] (what it changes, if the form says it) and,
+ * where it [ends], the category's Available at the plan's end before and after, with the month it would
+ * end short, or the shortfall it covers. With nothing tried, where Available ends up as it is.
  */
 @Composable
-internal fun Outcome(view: PlannerView, categoryId: String, lead: (@Composable () -> Unit)? = null) {
+internal fun Outcome(view: PlannerView, categoryId: String, ends: Boolean = true, lead: (@Composable () -> Unit)? = null) {
     val was = view.base.outcome(categoryId)
     val now = view.plan.outcome(categoryId)
     val trying = view.trial != null
     val slow = heldFor(view.working)
     val short = now.short
     val covered = was.short
+    val end = now.endMonth.takeIf { ends }
+    if (lead == null && end == null && view.problem == null && !slow && short == null && !(trying && covered != null)) return
     val fill by animateColorAsState(when { trying && short != null -> ur.negativeSoft; trying && covered != null -> ur.positiveSoft; else -> fieldFill() }, label = "outcome")
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(fill).animateContentSize().padding(horizontal = 14.dp, vertical = 10.dp)
         .semantics { liveRegion = LiveRegionMode.Polite }.testTag("planner-outcome"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (trying) lead?.invoke()
-        val end = now.endMonth
+        lead?.invoke()
         when {
             view.problem != null -> Text(stringResource(R.string.this_can_t_be_applied_reason, view.problem), color = ur.negative, style = MaterialTheme.typography.bodySmall)
             slow -> QuietWords(stringResource(R.string.working_it_out))
@@ -340,7 +331,7 @@ internal fun Outcome(view: PlannerView, categoryId: String, lead: (@Composable (
 
 /** A figure going from one amount to another: the old one quiet, an arrow, the new one in bold. */
 @Composable
-private fun Change(from: Long?, to: Long, view: PlannerView) {
+internal fun Change(from: Long?, to: Long, view: PlannerView) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         if (from != null && from != to) {
             QuietWords(view.money(from))
@@ -361,7 +352,7 @@ private fun ColumnScope.ToolEditor(view: PlannerView, editor: PlanEditor, catego
     if (kind == PlanEditing.Change) LaunchedEffect(target, editor.touched) { if (!editor.touched && editor.pad.cents != target) editor.pad.set(target) }
     val amount = editor.amount
     val tight = close(editor)
-    if (!bare(editor)) EditorHead(stringResource(when (kind) { PlanEditing.Change -> R.string.change_the_target_from_a_month; PlanEditing.OneOff -> R.string.add_a_one_off; else -> R.string.save_up_for_something }),
+    EditorHead(stringResource(when (kind) { PlanEditing.Change -> R.string.change_the_target_from_a_month; PlanEditing.OneOff -> R.string.add_a_one_off; else -> R.string.save_up_for_something }),
         category.text("name"), { view.cancel() })
     EditorBody {
         if (!tight) QuietWords(stringResource(when (kind) {
@@ -372,13 +363,13 @@ private fun ColumnScope.ToolEditor(view: PlannerView, editor: PlanEditor, catego
         AmountStepper(stringResource(when (kind) { PlanEditing.Change -> R.string.new_target; PlanEditing.OneOff -> R.string.extra_in_that_month; else -> R.string.what_it_costs }), editor, view.currency,
             if (kind == PlanEditing.Change) target else 0)
         if (kind == PlanEditing.Change && !tight) QuickAmounts(editor, PlanAmounts.tenPercent(target))
-        MonthField(editor.from, { editor.from = it }, stringResource(when (kind) { PlanEditing.Change -> R.string.date_from; PlanEditing.OneOff -> R.string.period_month; else -> R.string.target_needed_by }),
+        MonthField(editor.from, { editor.from = it }, stringResource(when (kind) { PlanEditing.Change -> R.string.target_change_from_label; PlanEditing.OneOff -> R.string.period_month; else -> R.string.target_needed_by }),
             MonthLimits(earliest = YearMonth.parse(next)))
         // Something extra adds to a target that asks for an amount each month, in the month it's for.
         val adds = kind == PlanEditing.Change || base.addsUp(id, if (kind == PlanEditing.Save) next else editor.from)
         FormError(editor.problem ?: if (adds) null else stringResource(R.string.a_one_off_adds_to_a_target_that_asks_for_an))
         Outcome(view, id) {
-            if (amount != null) {
+            if (amount != null && view.trial != null) {
                 if (kind == PlanEditing.Save) stringResource(R.string.amount_more_a_month_from_from_through_month_then, view.money(PlanAmounts.perMonth(amount, next, editor.from)), shortMonthLabel(next), shortMonthLabel(editor.from)).let {
                     Text(it, Modifier.spokenAmounts(it), color = ur.text, style = MaterialTheme.typography.bodyMedium)
                 } else BesideOrUnder(Modifier.fillMaxWidth(), start = { QuietWords(stringResource(if (kind == PlanEditing.Change) R.string.from_month_on else R.string.only_month, shortMonthLabel(editor.from))) }) {
@@ -407,15 +398,9 @@ private fun ColumnScope.ToolEditor(view: PlannerView, editor: PlanEditor, catego
 private fun ColumnScope.IncomeEditor(view: PlannerView, editor: PlanEditor) {
     val month = editor.from
     val later = month > view.current
-    val was = view.income(month)
-    var busy by remember { mutableStateOf(false) }
+    val was = view.saved.income(month)
     val entry = view.saved.incomeChanges.firstOrNull { !it.removed && month in it.froms }
-    fun save(amount: Long?) {
-        busy = true
-        editor.problem = null
-        view.saveIncome(PlanEdit.Income(month, amount, later && editor.span == PlanSpan.Only)) { busy = false; editor.problem = it }
-    }
-    if (!bare(editor)) EditorHead(if (later) stringResource(R.string.income_expected_in_month, monthLabel(month)) else stringResource(R.string.expected_income), null, { view.cancel() })
+    EditorHead(if (later) stringResource(R.string.income_expected_in_month, monthLabel(month)) else stringResource(R.string.expected_income), null, { view.cancel() })
     EditorBody {
         if (!later) {
             QuietWords(stringResource(R.string.the_income_you_expect_each_month_to_compare_with))
@@ -425,15 +410,25 @@ private fun ColumnScope.IncomeEditor(view: PlannerView, editor: PlanEditor) {
         if (later) Segmented(listOf(PlanSpan.Only.name to stringResource(R.string.only_month, monthAbbrev(month)), PlanSpan.On.name to stringResource(R.string.from_month_on, monthAbbrev(month))),
             editor.span.name, { editor.span = PlanSpan.valueOf(it) })
         FormError(editor.problem)
-        if (later && entry != null && !editor.typing) Links(listOf(stringResource(R.string.remove_this_month_s_change) to { if (!busy) save(null) }))
+        if (later && entry != null && !editor.typing) Links(listOf(stringResource(R.string.remove_this_month_s_change) to { if (!editor.busy) editor.save(view, null) }))
     }
     EditorFoot(editor) {
         EvenOrStacked(Modifier.fillMaxWidth()) {
             SecondaryButton(stringResource(R.string.common_cancel), { view.cancel() })
-            PrimaryButton(stringResource(R.string.common_save), {
-                val amount = editor.amount
-                if (amount == null) editor.problem = Words[R.string.assistant_amount_required] else if (amount == was) view.cancel() else save(amount)
-            }, enabled = !busy)
+            PrimaryButton(stringResource(R.string.common_save), { editor.save(view) }, enabled = !editor.busy)
         }
     }
+}
+
+/** Saves the income typed, or says why it can't. */
+internal fun PlanEditor.save(view: PlannerView) {
+    val typed = amount
+    if (typed == null) problem = Words[R.string.assistant_amount_required] else if (typed == view.saved.income(from)) view.cancel() else save(view, typed)
+}
+
+/** Saves [amount] as the income expected in the month; null takes that month's change away. */
+internal fun PlanEditor.save(view: PlannerView, amount: Long?) {
+    busy = true
+    problem = null
+    view.saveIncome(PlanEdit.Income(from, amount, from > view.current && span == PlanSpan.Only)) { busy = false; problem = it }
 }

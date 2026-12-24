@@ -14,6 +14,7 @@ Search UrBudget finds anything in your budget or the app from one field, and ans
 - Questions in plain words: "How much did I spend on groceries last month?", "How much is left in groceries?", "What's due in the next 7 days?", "Did I pay rent?", "When will I finish my mortgage?", "What needs attention?" and more. The answer comes first, with the dates it covers and a link to the transactions behind it, from the same figures as Budget, Reports and the register. A name that fits more than one thing asks which you mean.
 - Opening a form or an action from search only opens it, filled in, to check and confirm there: searching never changes your budget. After opening a result, Back (Alt+Left, ⌘[ on a Mac, or the mouse's back button) returns to the search as you left it.
 - It stays on this computer: search reads only the open budget, sends nothing over the network or to the assistant, and keeps no history of what you typed. With Hide amounts on, amounts stay hidden in the results (Show amounts in this answer shows one answer's), and a match in a memo says Matched memo without showing it.
+- The assistant can use another AI service that works with OpenAI's API: in Settings › Assistant, choose Another AI service (OpenAI-compatible), enter its address and your API key, and choose a model. The key is sent only to that address.
 - Search all of UrBudget under the search fields of Payees & rules and Learn's glossary, and Search Learn in each page's help. Settings › Shortcuts lists it.
 
 ### Changed

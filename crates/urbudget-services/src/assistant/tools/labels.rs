@@ -118,16 +118,16 @@ pub(super) fn report(args: &Value, ctx: &Context) -> Result<Outcome, String> {
         "lines": breakdown.line_count,
         "subcategories": breakdown.rows.iter().map(|r| {
             let mut row = json!({
-                "subcategoryId": r.subcategory_id,
-                "subcategory": r.name,
+                "subcategoryId": r.bucket.subcategory_id,
+                "subcategory": r.bucket.name,
                 "spent": money(r.amount),
                 "transactions": r.transaction_count,
                 "lines": r.line_count,
             });
-            if r.archived {
+            if r.bucket.archived {
                 row["archived"] = json!(true);
             }
-            if let Some(n) = r.ordinal {
+            if let Some(n) = r.bucket.ordinal {
                 row["ordinal"] = json!(n);
             }
             row

@@ -1,5 +1,5 @@
 //! Identity-specific invalidations derived from committed state, including a partial failed pass.
-use super::sync::{ChangedBudget, Report};
+use super::sync::{AccessChange,ChangedBudget, Report};
 use crate::{store::Store, Database, Library};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) struct Snapshot {
     entries: BTreeMap<String, (String, String)>,
     version: String,
+    access:BTreeMap<String,(String,String,bool)>,
 }
 
 pub(super) fn capture(db: &Database, library: &Library) -> Result<Snapshot, String> {
@@ -15,6 +16,7 @@ pub(super) fn capture(db: &Database, library: &Library) -> Result<Snapshot, Stri
         (catalog.sync_entries()?, catalog.version()?)
     };
     let mut states = BTreeMap::new();
+    let mut access=BTreeMap::new();
     for entry in entries {
         // Opening an absent or evicted file here would manufacture a local budget.
         let token = if entry.availability == "local" && !entry.missing {
@@ -32,6 +34,9 @@ pub(super) fn capture(db: &Database, library: &Library) -> Result<Snapshot, Stri
         } else {
             String::new()
         };
+        if let Some(a)=entry.access{
+            access.insert(entry.id.clone(),(a.access_revision,a.role,a.can_read));
+        }
         let signature = json!({"token":token,"lifecycle":entry.lifecycle,
             "availability":entry.availability,"accountId":entry.account_id,
             "incarnation":entry.incarnation})
@@ -40,6 +45,7 @@ pub(super) fn capture(db: &Database, library: &Library) -> Result<Snapshot, Stri
     }
     Ok(Snapshot {
         entries: states,
+        access,
         version,
     })
 }
@@ -66,6 +72,10 @@ pub(super) fn finish(
         .chain(after.entries.keys())
         .cloned()
         .collect();
+    let access_changes:Vec<_>=ids.iter().filter(|id|before.access.get(*id)!=after.access.get(*id)).map(|id|{
+        let (access_revision,role,can_read)=after.access.get(id).cloned().unwrap_or_else(||("removed".into(),String::new(),false));
+        AccessChange{id:(*id).clone(),access_revision,can_read,can_write:can_read && matches!(role.as_str(),"owner"|"editor"),can_manage:role=="owner"}
+    }).collect();
     let changed: Vec<_> = ids
         .into_iter()
         .filter(|id| before.entries.get(id) != after.entries.get(id))
@@ -80,14 +90,16 @@ pub(super) fn finish(
         .collect();
     let mut report = match result {
         Ok(report) => report,
-        Err(error) if changed.is_empty() => return Err(error),
+        Err(error) if changed.is_empty() && access_changes.is_empty() => return Err(error),
         Err(error) => Report::new("error", Some(error)),
     };
     // Compatibility boolean reflects the identity open now, not a window captured before HTTP.
-    report.open_changed |= db
-        .store()
-        .ok()
-        .is_some_and(|s| changed.iter().any(|c| c.id == s.id()));
+    if let Ok(store) = db.store() {
+        report.open_changed |= changed.iter().any(|c| c.id == store.id());
+        report.active_revision = after.entries.get(store.id())
+            .map(|(_, token)| token.clone()).filter(|token| !token.is_empty());
+    }
+    report.access_changes=access_changes;
     report.changed_budgets = Some(changed);
     report.library_version = Some(after.version);
     Ok(report)
@@ -100,6 +112,19 @@ mod tests {
     fn call(runtime: &Runtime, method: &str, params: serde_json::Value) -> serde_json::Value {
         crate::block_on(runtime.dispatch(method, params)).unwrap()
     }
+    #[test]
+    fn a_quiet_pass_still_carries_the_current_open_revision() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = Runtime::new(dir.path()).unwrap();
+        let id = call(&runtime, "create_budget", json!({"budget":urbudget_core::test_support::sample()}));
+        call(&runtime, "library_open", json!({"id":id}));
+        let before = capture(&runtime.db, &runtime.library).unwrap();
+        let report = finish(&runtime.db, &runtime.library, before, Ok(Report::new("ok", None))).unwrap();
+        assert!(!report.open_changed);
+        assert!(report.changed_budgets.unwrap().is_empty());
+        assert_eq!(report.active_revision.unwrap(), runtime.db.store().unwrap().status().unwrap().token);
+    }
+
     #[test]
     fn closed_budget_capture_is_readonly_for_another_open_window() {
         let dir = tempfile::tempdir().unwrap();

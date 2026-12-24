@@ -1,5 +1,10 @@
 package app.urbudget.nativeapp.ui
 
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.isSpecified
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.expandHorizontally
@@ -150,10 +155,10 @@ private data class BudgetScope(val budget: String?, val replaced: Int, val scope
 internal fun BudgetViewModel.pageScope(scope: Any?): Any = BudgetScope(state.value.budgetIdentity, replacements, scope)
 
 /** Works [name]'s content for [scope] out ahead (PageWarmer), in the scope and keys a page of this budget would ask for it. */
-internal fun BudgetViewModel.warm(name: String, scope: Any?, keys: List<Any?>, lane: String = name, scopes: Int = 4, load: suspend () -> Any?) =
+internal fun BudgetViewModel.warm(name: String, scope: Any?, keys: List<Any?>, lane: String = name, scopes: Int = 4, tab: Boolean = false, load: suspend () -> Any?) =
     pageScope(scope).let { scoped ->
         // Worked out with the setting it's kept under, or not kept (AmountPrivacy).
-        warmer.warm(name, scoped, keys.map(::pageKey), lane, scopes) { load().also { check((scoped as BudgetScope).hidden == AmountPrivacy.hidden) } }
+        warmer.warm(name, scoped, keys.map(::pageKey), lane, scopes, tab) { load().also { check((scoped as BudgetScope).hidden == AmountPrivacy.hidden) } }
     }
 
 @Composable
@@ -172,16 +177,22 @@ private fun <T> rememberScoped(vm: BudgetViewModel, name: String, scope: Any, wa
     slot.ask(scope, wanted)
     val shown = slot.shown()
     val attempt = slot.attempt
-    LaunchedEffect(name, scope, wanted, attempt) {
-        vm.warmer.stop(name, scope)
-        val start = slot.start(scope, wanted)
-        changes++
-        if (start == null) return@LaunchedEffect
+    if (LocalTabVisible.current) LaunchedEffect(name, scope, wanted, attempt) {
+        // A ready page needs no second composition. Only invalidate if a result arrived
+        // between composition and this effect.
+        val initial = slot.start(scope, wanted)
+        if (initial == null) {
+            vm.warmer.stop(name, scope)
+            if (shown !== slot.onScreen) changes++
+            return@LaunchedEffect
+        }
         // Work ahead for other pages waits while this page in front works.
         vm.warmer.front(true)
         try {
             if (BuildConfig.DEBUG && PageTiming.debugDelay > 0) delay(PageTiming.debugDelay)
             if (BuildConfig.DEBUG && attempt == 0 && (name in PageTiming.debugFail || "all" in PageTiming.debugFail)) error("Couldn't load $name (debug failPages)")
+            vm.warmer.awaitRunning(name, scope, wanted)
+            val start = slot.start(scope, wanted) ?: return@LaunchedEffect
             val value = withContext(Dispatchers.Default) { latest() }
             slot.loaded(start, scope, wanted, value)
         } catch (cancel: CancellationException) {
@@ -223,7 +234,7 @@ internal suspend fun BudgetViewModel.serve(method: String, params: JSONObject = 
 internal suspend fun BudgetViewModel.await(method: String, params: JSONObject, anyRevision: Boolean = false): Result<JSONObject> {
     val response = CompletableDeferred<Result<JSONObject>>()
     // Work done ahead asks with a permit of its own, so the page in front never waits behind it.
-    val background = currentCoroutineContext()[BackgroundWork] != null
+    val background = currentCoroutineContext()[BackgroundWork]?.adopted == false
     val request = query(method, params, anyRevision = anyRevision, background = background,
         onError = { response.complete(Result.failure(IllegalStateException(it))) }) { response.complete(Result.success(it)) }
     return try { response.await() } finally { request.cancel() }
@@ -384,7 +395,7 @@ internal fun KeepAtTop(list: LazyListState, leading: Any?) {
 @Composable
 internal fun SlidingLabel(
     text: String, order: String, modifier: Modifier = Modifier, style: TextStyle = MaterialTheme.typography.titleLarge,
-    color: Color = ur.text, millis: Int = 240,
+    color: Color = ur.text, millis: Int = 240, smallest: TextUnit = TextUnit.Unspecified,
 ) {
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val last = remember { arrayOf(order) }
@@ -393,7 +404,11 @@ internal fun SlidingLabel(
     val shift = remember(order) { Animatable(from) }
     LaunchedEffect(order) { shift.animateTo(0f, tween(millis, easing = FastOutSlowInEasing)) }
     // A short way, within the padding round it, so no letter is cut by the button's rounded edge.
-    Text(text, modifier.graphicsLayer { translationX = shift.value * SlideDistance.toPx() }, style = style, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    val sliding = modifier.graphicsLayer { translationX = shift.value * SlideDistance.toPx() }
+    // With a [smallest] size, a name too long for its place steps down to it before it's cut.
+    if (smallest.isSpecified) BasicText(text, sliding, style = style.copy(color = color), maxLines = 1, overflow = TextOverflow.Ellipsis,
+        autoSize = TextAutoSize.StepBased(minFontSize = smallest, maxFontSize = style.fontSize, stepSize = 1.sp))
+    else Text(text, sliding, style = style, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
 /** How far a heading's new name slides in from. */

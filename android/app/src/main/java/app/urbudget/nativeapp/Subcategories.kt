@@ -51,10 +51,10 @@ private fun JSONArray?.objectList(): List<JSONObject> =
 
 /** Rust's account types (investments.rs `ACCOUNT_TYPES`), for the type an account states. */
 private val STATED_TYPES = setOf(
-    "checking", "savings", "cash", "creditCard", "lineOfCredit", "investment", "retirement", "property", "vehicle",
+    "checking", "savings", "cash", "creditCard", "lineOfCredit", "investment", "termDeposit", "retirement", "property", "vehicle",
     "receivable", "otherAsset", "mortgage", "autoLoan", "studentLoan", "personalLoan", "medicalDebt", "otherDebt", "otherLiability",
 )
-private val INVESTED_TYPES = setOf("investment", "retirement", "otherAsset")
+private val INVESTED_TYPES = setOf("investment", "termDeposit", "retirement", "otherAsset")
 
 /** Rust orders ids by their UTF-8 bytes, which is code point order (not UTF-16's). */
 private val byCodePoints = Comparator<String> { a, b ->

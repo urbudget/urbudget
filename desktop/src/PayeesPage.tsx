@@ -364,7 +364,7 @@ function PayeeManager({ budgetId = "", budget, transform, undo, payees }: Props 
                   {recent.map((tx) => (
                     <tr key={tx.transactionId}>
                       <td>{formatDate(tx.date)}</td>
-                      <td className="muted">{accountName.get(tx.accountId)}</td>
+                      <td className="muted payee-account">{accountName.get(tx.accountId)}</td>
                       <td>{lineName(tx)}</td>
                       <td className={`num ${tone(tx.amount)}`}>{money(tx.amount)}</td>
                     </tr>

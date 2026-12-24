@@ -1,8 +1,10 @@
 # Releasing
 
 One repository holds three apps, and each is released on its own: its own version, its own tag
-and its own release workflow. The website (`web/`) has no tag: a push to `main` that changes it
-deploys it ([deploy.yml](.github/workflows/deploy.yml), see the [website guide](web/README.md)).
+and its own release workflow. The website and server (`web/`) have no tag: the **Deploy site**
+workflow puts `main` live ([deploy.yml](.github/workflows/deploy.yml), see the
+[website guide](web/README.md)). It's started by hand until the
+[December 2026 release](#the-december-2026-release) is out.
 
 | App | Version is in | Tag | Workflow | Where it goes |
 | --- | --- | --- | --- | --- |
@@ -30,8 +32,9 @@ the version already in the source.
 
 For changes to financial behavior, add a regression that follows the affected user action
 through the engine. Reopen saved data where persistence matters. The
-[stabilization tests](crates/urbudget-core/tests/review/stabilization.rs) include reproducible
-generated budgets and checks across projection, posting and sync. When clients share a
+[history tests](crates/urbudget-services/tests/random_history.rs) and
+[sync upgrade tests](crates/urbudget-services/tests/random_synced.rs) exercise saved edits,
+reopening and replay. When clients share a
 confirmation format, exercise the same data on each client and in the engine, as in
 [the Quick Assign fixture](shared/fixtures/assignment-confirmation.json).
 
@@ -62,6 +65,58 @@ confirmation format, exercise the same data on each client and in the engine, as
 The native apps in `android/` and `ios/` replaced the Tauri phone builds `desktop/` used to have,
 with the same app IDs (`app.urbudget`). Neither Tauri phone app was published, and their
 configuration was removed from `desktop/` on 21 October 2026.
+
+## The December 2026 release
+
+This release changes how budgets are stored on the server, and the apps from before it can't open a
+budget that has moved. One server serves both. The server goes first, the apps after it, and nobody
+turns a switch on the day: an account moves once all its devices have the new app
+([SYNC_V2.md](web/SYNC_V2.md#deployment-boundary)).
+
+1. **Server.** Run **Deploy site** on `main`. It applies pending migrations through [0034](web/migrations/0034_sync_update_turns.sql) and then deploys.
+   If it stops halfway, the server that's live goes on working on the new database. The site's
+   pages go live with it, so a few help sentences describe the new apps before they're out.
+   Released apps should notice nothing. Check that before going on: sign in, edit and sync with one.
+2. **Send all three stores for review, held.** Reviewers use the live server, which is why it goes
+   first: an account that only has new apps syncs at once.
+   - iOS: **Manually release this version**.
+   - Android: turn on **Managed publishing** (Play Console → Publishing overview), then send it for
+     Production.
+   - Microsoft: make the submission by hand in Partner Center with the `.msix` from the GitHub
+     draft, held until **Publish now**. Run `gh workflow disable store.yml`, or publishing the draft
+     submits the package a second time.
+3. **Release day, once all three are approved.** **Publish now** in Partner Center, publish the
+   GitHub draft (the installers), **Release this version** in App Store Connect, **Publish changes**
+   in Play Console. The order doesn't matter and minutes don't either: someone whose phone updates
+   first keeps that phone's changes on it, with the reason, until their computer is updated.
+4. **Afterwards.** `gh workflow enable store.yml`, turn Managed publishing off, put back the push
+   trigger in `deploy.yml`, and tell whoever asked for something in it
+   (`npm run requests -- show <id>`).
+
+**If something is wrong**
+
+- Set `SYNC_EFFECTS_ENABLED` to `0` to stop further format changes. Accounts that have
+  moved keep syncing. Hold any unreleased apps in their stores.
+- Before any budget has been shared, a rollback to an older server is an option only if it
+  supports the migrated database and the platform permits rollback. Budgets that have moved
+  may have to keep new edits on each device until a compatible server is back.
+- Once sharing has begun, keep a resource-aware server compatible with migrations through 0034.
+  Close admissions and set the sponsoring percentage to zero. Pause ordinary shared writes
+  if needed. Preserve access checks, withdrawals, pending receipts and key maintenance.
+  Follow the [sharing controls](web/SYNC_V2.md#local-sharing-and-upgrades) and roll forward
+  with a compatible fix. Never restore an earlier database to undo a deployment.
+
+Schedule shared budgets and live updates separately. The Durable Object needed for live
+updates has its own deployment and rollback boundary. Local history trials do not enable
+file conversion or authorize a release.
+
+**Term deposits and older devices**
+
+Creating a term deposit account requires budget schema 5 and SQLite protocol 7.
+Test the first edit with a copy of an older budget and verify the pre-upgrade backup.
+Older apps must update before they can write that budget again, even after undo.
+Opening an ordinary budget leaves its format unchanged. Protocol 6 remains reserved
+for the retired history experiment. Keep those files out of the upgrade path.
 
 ## One-time setup for the phone apps
 

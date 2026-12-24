@@ -36,7 +36,7 @@ enum SearchWords {
         switch answer.summary {
         case "spentAcross":
             let n = count("count")
-            return both({ String(localized: "\($0) spent across \(n) transactions", comment: "Search answer: an amount and a count of transactions.") }, amount("spent"))
+            return both({ String(localized: "\($0) spent across \(n) transactions", locale: .app, comment: "Search answer: an amount and a count of transactions.") }, amount("spent"))
         case "availableIn", "availableInParent":
             return both({ String(localized: "\($0) available in \(subject)", comment: "Search answer: what's available in a category.") }, amount("available"))
         case "balanceOf":
@@ -57,7 +57,7 @@ enum SearchWords {
             return both({ String(localized: "\(subject): \($0) left to pay", comment: "Search answer: a loan's balance, before an extra payment.") }, amount("balance"))
         case "payeeChoice":
             let names = answer.figures.compactMap { $0.subject }.filter { $0.kind != "payee" }.map { name(of: $0, budget: budget) }
-            let list = names.formatted(.list(type: .and))
+            let list = AppLanguage.list(names)
             let line: String
             switch figure("source")?.detail ?? answer.figures.first(where: { $0.detail != nil })?.detail {
             case "savedDefault": line = String(localized: "\(subject) gets \(list) (its saved default).")
@@ -67,15 +67,15 @@ enum SearchWords {
             return Sentence(shown: line, spoken: line)
         case "refunds":
             let n = answer.figures.filter { $0.amount != nil }.count
-            let line = String(localized: "\(n) refunds in \(period)", comment: "Search answer: a count of refunds in a period.")
+            let line = String(localized: "\(n) refunds in \(period)", locale: .app, comment: "Search answer: a count of refunds in a period.")
             return Sentence(shown: line, spoken: line)
         case "billsDue":
             let n = count("count")
-            let line = String(localized: "\(n) bills due \(period)", comment: "Search answer: bills due in a period.")
+            let line = String(localized: "\(n) bills due \(period)", locale: .app, comment: "Search answer: bills due in a period.")
             return Sentence(shown: line, spoken: line)
         case "shortBills":
             let n = count("count")
-            let line = String(localized: "\(n) bills are short", comment: "Search answer: bills not yet covered.")
+            let line = String(localized: "\(n) bills are short", locale: .app, comment: "Search answer: bills not yet covered.")
             return Sentence(shown: line, spoken: line)
         case "noShortBills":
             let line = String(localized: "No short bills \(period)")
@@ -94,7 +94,7 @@ enum SearchWords {
         case "loanPayoff":
             let month = figure("date")?.date.map { Dates.monthLabel(String($0.prefix(7))) } ?? ""
             let n = count("count")
-            let line = String(localized: "Paid off in \(month), \(n) payments", comment: "Search answer: when a loan is paid off.")
+            let line = String(localized: "Paid off in \(month), \(n) payments", locale: .app, comment: "Search answer: when a loan is paid off.")
             return Sentence(shown: line, spoken: line)
         case "planlessLoan":
             let line = String(localized: "No payoff plan: monthly requirement unavailable")
@@ -142,18 +142,18 @@ enum SearchWords {
     /// the words agree with the number ("1 needs a category", "2 need a category").
     static func attentionCount(_ role: String, _ n: Int) -> String {
         switch role {
-        case "overspent": return String(localized: "\(n) overspent", comment: "Search answer, attention: how many categories are overspent.")
-        case "underfunded": return String(localized: "\(n) underfunded", comment: "Search answer, attention: how many categories are underfunded.")
-        case "overdueBills": return String(localized: "\(n) overdue bills", comment: "Search answer, attention: how many bills are overdue.")
-        case "loanRepairs": return String(localized: "\(n) loans to review", comment: "Search answer, attention: how many loans need a look.")
-        case "fundingReview": return String(localized: "\(n) bills to fund", comment: "Search answer, attention: how many bills still need money.")
-        case "incompleteForecast": return String(localized: "\(n) forecast gaps", comment: "Search answer, attention: how many gaps the forecast shows.")
-        case "needsCategory": return String(localized: "\(n) need a category", comment: "Search answer, attention: how many transactions need a category.")
-        case "unapproved": return String(localized: "\(n) need approval", comment: "Search answer, attention: how many transactions need approval.")
-        case "flagged": return String(localized: "\(n) flagged", comment: "Search answer, attention: how many transactions are flagged.")
-        case "savedViewRepair": return String(localized: "\(n) saved views to repair", comment: "Search answer, attention: how many saved views need repair.")
-        case "syncReview": return String(localized: "\(n) syncs to review", comment: "Search answer, attention: how many synced changes wait for review.")
-        default: return String(localized: "\(n) to review", comment: "Search answer, attention: how many other things need a look.")
+        case "overspent": return String(localized: "\(n) overspent", locale: .app, comment: "Search answer, attention: how many categories are overspent.")
+        case "underfunded": return String(localized: "\(n) underfunded", locale: .app, comment: "Search answer, attention: how many categories are underfunded.")
+        case "overdueBills": return String(localized: "\(n) overdue bills", locale: .app, comment: "Search answer, attention: how many bills are overdue.")
+        case "loanRepairs": return String(localized: "\(n) loans to review", locale: .app, comment: "Search answer, attention: how many loans need a look.")
+        case "fundingReview": return String(localized: "\(n) bills to fund", locale: .app, comment: "Search answer, attention: how many bills still need money.")
+        case "incompleteForecast": return String(localized: "\(n) forecast gaps", locale: .app, comment: "Search answer, attention: how many gaps the forecast shows.")
+        case "needsCategory": return String(localized: "\(n) need a category", locale: .app, comment: "Search answer, attention: how many transactions need a category.")
+        case "unapproved": return String(localized: "\(n) need approval", locale: .app, comment: "Search answer, attention: how many transactions need approval.")
+        case "flagged": return String(localized: "\(n) flagged", locale: .app, comment: "Search answer, attention: how many transactions are flagged.")
+        case "savedViewRepair": return String(localized: "\(n) saved views to repair", locale: .app, comment: "Search answer, attention: how many saved views need repair.")
+        case "syncReview": return String(localized: "\(n) syncs to review", locale: .app, comment: "Search answer, attention: how many synced changes wait for review.")
+        default: return String(localized: "\(n) to review", locale: .app, comment: "Search answer, attention: how many other things need a look.")
         }
     }
 
@@ -332,7 +332,7 @@ enum SearchWords {
         } else if let excerpt = hit.fields.excerpt, !hidden {
             parts.append(excerpt)
         }
-        if let n = hit.fields.count, hit.fields.date == nil { parts.append(String(localized: "\(n) transactions")) }
+        if let n = hit.fields.count, hit.fields.date == nil { parts.append(String(localized: "\(n) transactions", locale: .app)) }
         if hit.fields.inactive { parts.append(String(localized: "Inactive")) }
         return parts.joined(separator: " · ")
     }
@@ -347,7 +347,7 @@ enum SearchWords {
             // The engine sends the resolved child (Request 57, S08); the budget keeps children apart from their parent.
             if let child = subject.subcategoryId,
                let sub = budget?.rows("subcategories").first(where: { $0.text("id") == child && $0.text("categoryId") == subject.categoryId }) {
-                return "\(category.text("name")) › \(sub.text("name"))"
+                return subcategoryPath(category.text("name"), sub.text("name"))
             }
             return category.text("name")
         case "payee": return subject.payee ?? ""

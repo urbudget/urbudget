@@ -28,6 +28,8 @@ class SyncV2RuntimeTest {
         val context = instrumentation.targetContext
         require(BuildConfig.DEBUG && context.packageName in setOf("app.urbudget.nativeapp", "app.urbudget.syncqa"))
         Os.setenv("URBUDGET_API", origin!!, true)
+        // Instrumentation starts before the activity installs its string resources.
+        Words.source = ResourceWords(context.resources)
         NativeServices.initialize(context)
         assertEquals(origin, (NativeServices.call("cloud_status") as JSONObject).getString("site"))
         /** The open budget renamed, as Settings › Budget saves it: one edit. Its reply has the new token. */
@@ -135,6 +137,73 @@ class SyncV2RuntimeTest {
         assertEquals("uncleared", restoredSms.getString("status"))
         val restoredSources = restoredBudget.getJSONArray("smsImportedMessageIds")
         assertTrue("SMS duplicate protection must survive a cloud-only restore", (0 until restoredSources.length()).any { restoredSources.getString(it) == sms.id })
+        // Use the same displayed actions and scope as the account screen, through JNI.
+        fun household() = NativeServices.call("sync_household", JSONObject().put("forEmail", email)) as JSONObject
+        fun firstRow() = household().getJSONArray("rows").getJSONObject(0)
+        fun act(row: JSONObject, name: String, role: String? = null): JSONObject {
+            val actions = row.getJSONArray("actions")
+            val request = (0 until actions.length()).map { actions.getJSONObject(it).getJSONObject("request") }
+                .first { it.getString("action") == name && (role == null || it.optString("role") == role) }
+            val params = app.urbudget.nativeapp.ui.householdRequest(request, email, "guest@example.test", "")
+            return NativeServices.call("sync_membership", params) as JSONObject
+        }
+        assertTrue((NativeServices.call("account_overview") as JSONObject).getJSONObject("sync").getBoolean("household"))
+        act(firstRow(), "promote")
+        repeat(3) { NativeServices.call("sync_now") }
+        val invitation = act(firstRow(), "invite", "editor").getString("invitation")
+        assertTrue(invitation.isNotBlank())
+        val peerKey = args.getString("peerKey")
+        fun peer(step: String, body: String = "") {
+            val connection = java.net.URL("http://127.0.0.1:8791/$step").openConnection() as java.net.HttpURLConnection
+            try {
+                connection.instanceFollowRedirects = false
+                connection.connectTimeout = 5000
+                connection.readTimeout = 45000
+                connection.setRequestProperty("Authorization", "Bearer $peerKey")
+                connection.requestMethod = "POST"
+                connection.doOutput = true
+                connection.outputStream.use { it.write(body.toByteArray()) }
+                assertEquals(step, 204, connection.responseCode)
+            } finally {
+                connection.disconnect()
+            }
+        }
+        if (peerKey != null) {
+            peer("accept", invitation)
+            repeat(3) { NativeServices.call("sync_now") }
+            peer("edit")
+            repeat(3) { NativeServices.call("sync_now") }
+            val shared = (NativeServices.call("load_budget") as JSONObject).getJSONObject("budget")
+            assertEquals("Edited on desktop", shared.getString("name"))
+            val sources = shared.getJSONArray("smsImportedMessageIds")
+            assertTrue((0 until sources.length()).any { sources.getString(it) == sms.id })
+            val repository = BudgetRepository(SqliteBudgetStorage(context))
+            val shown = runBlocking { repository.load() }
+            val from = requireNotNull(shown.revision)
+            peer("transaction")
+            val report = NativeServices.call("sync_now") as JSONObject
+            val library = NativeServices.call("library_snapshot") as JSONObject
+            val to = requireNotNull(syncRefreshRevision(report, library, from)) { report.toString() }
+            val delta = NativeServices.call("load_budget", JSONObject().put("light", true).put("sinceToken", from)) as JSONObject
+            assertNotNull(BudgetEdit.receive(delta, from, to))
+            val refreshed = runBlocking { repository.loadAfterSync(requireNotNull(shown.budget), from, to) }
+            assertEquals(to, refreshed.revision)
+            val next = requireNotNull(refreshed.budget)
+            assertNotNull(next.getJSONArray("transactions").let { rows ->
+                (0 until rows.length()).map(rows::getJSONObject).firstOrNull { it.optString("id") == "desktop-row" }
+            })
+            assertTrue(sameBudget(next, (NativeServices.call("load_budget", JSONObject().put("light", true)) as JSONObject).getJSONObject("budget")))
+        }
+        val person = firstRow().getJSONArray("people").getJSONObject(0)
+        assertEquals("guest@example.test", person.getString("title"))
+        act(person, "remove")
+        if (peerKey != null) {
+            repeat(3) { NativeServices.call("sync_now") }
+            peer("removed")
+        }
+        assertEquals(0, firstRow().getJSONArray("people").length())
+        NativeServices.call("sync_lock")
+        assertEquals(0, household().getJSONArray("rows").length())
         NativeServices.call("account_sign_out")
         val privateId = NativeServices.call("create_budget", JSONObject().put("budget", fixture)) as String
         val rows = (NativeServices.call("library_snapshot") as JSONObject).getJSONArray("entries")

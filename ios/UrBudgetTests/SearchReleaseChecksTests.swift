@@ -299,7 +299,7 @@ final class SearchReleaseChecksTests: XCTestCase {
         filter.matched = RegisterMatched(key: "reserve", prepared: prepared,
                                          matches: try matcher.query(handle: prepared.handle, query: query, account: "savings", today: "2026-12-17"))
         let base = RegisterBase(index: RegisterIndex(budget: budget), account: "savings", budget: budget, today: "2026-12-17")
-        let row = try XCTUnwrap(base.shown(filter, schedules: []).sections.flatMap(\.lines).first)
+        let row = try XCTUnwrap(base.shown(filter, schedules: []).sections.flatMap(\.lines).first).formatted
         XCTAssertEqual([row.id, "\(row.amount)", row.cleared, row.memo], ["legs", "3000", "uncleared", "Reserve"])
         XCTAssertEqual(row.legs, [1], "the row stands for the 30 leg")
 
@@ -361,7 +361,7 @@ final class SearchReleaseChecksTests: XCTestCase {
             filter.focus = RegisterIndex.Filter.focusLines(target.focus, target.focusLines)
             let base = RegisterBase(index: RegisterIndex(budget: budget), account: account, budget: budget, today: "2026-12-17")
             let rows = base.shown(filter, schedules: []).sections.flatMap(\.lines)
-            let row = try XCTUnwrap(rows.first { $0.id == "legs" })
+            let row = try XCTUnwrap(rows.first { $0.id == "legs" }).formatted
             XCTAssertEqual(rows.count, base.shown(registerFilter(RegisterTarget(account: account)), schedules: []).sections.flatMap(\.lines).count,
                            "\(account): every row still listed")
             if account == "savings" {

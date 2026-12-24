@@ -6,6 +6,23 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AccountTypesTest {
+    @Test fun badgeCountsEachTransferOncePerRegister() = runTest {
+        val budget = JSONObject("""{"transactions":[
+          {"approved":false,"accountId":"a","transferAccountId":"b"},
+          {"approved":false,"accountId":"a","splits":[{"transferAccountId":"b"},{"transferAccountId":"b"}]}]}""")
+        assertEquals(mapOf("a" to 2, "b" to 2), accountBadges(budget, null).approvals)
+    }
+
+    @Test fun openingBalanceRequiresTheMarkerAndTheOriginalPosting() {
+        val t = JSONObject("""{"accountId":"a","payee":"Starting Balance","startingBalance":true,"splits":[{"amount":2500}]}""")
+        val budget = JSONObject("""{"accounts":[{"id":"a","kind":"cash"}]}""")
+        val line = t.getJSONArray("splits").getJSONObject(0)
+        val rules = Uncategorized(budget)
+        assertFalse(rules.unassigned(t, line))
+        t.remove("startingBalance")
+        assertTrue(rules.unassigned(t, line))
+    }
+
     private fun account(json: String) = JSONObject(json)
 
     /** The engine's `accountView` as it answers (accounts.rs `View`): what the app reads of it. */
@@ -32,7 +49,7 @@ class AccountTypesTest {
 
     @Test fun theTypesAreTheEngines() {
         val view = testAccountView()
-        assertEquals(17, view.types.size)
+        assertEquals(18, view.types.size)
         assertEquals("tracking", view.kindOf("otherDebt"))
         assertEquals("credit", view.kindOf("lineOfCredit"))
         assertNull(view.kindOf("weird"))

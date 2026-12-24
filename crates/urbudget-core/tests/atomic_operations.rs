@@ -383,29 +383,22 @@ fn generated_histories_survive_retries_checkpoints_and_restarts() {
 }
 
 #[test]
-fn old_receipts_replay_with_old_ownership_and_reject_new_operation_lists() {
+fn preview_edits_are_refused_without_advancing_ownership() {
     let (_d, mut s, b) = fixture();
     commit(
         &mut s,
         json!([{"method":"workflow","params":{"action":{"type":"bulk","ids":["t"],"operation":"status","value":"cleared"}}}]),
     );
     let mut old = s.ordered_publication().unwrap();
-    old[0]["version"] = json!(2);
-    // Only historical fields can be interpreted with historical semantics.
-    assert!(Store::apply_actions(&b.base, old.clone()).is_err());
     old[0].as_object_mut().unwrap().remove("lifetimes");
-    let publication = Store::resolve_upload(&b, old.clone(), true).unwrap();
-    assert!(publication.page().is_none(), "legacy edits require a checkpoint");
-    let mut writers = Default::default();
-    let after = Store::apply_tracked(b.base.clone(), old.clone(), &mut writers).unwrap();
-    assert_eq!(publication.budget(), &after);
-    let first = writers.clone();
-    old[0]["actionId"] = json!("old-peer");
-    Store::apply_tracked(after.clone(), old.clone(), &mut writers).unwrap();
-    assert_eq!(writers, first);
-    let op = old[0].clone();
-    old[0]["then"] = json!([op]);
-    assert!(Store::apply_actions(&after, old).is_err());
+    for version in 1..=5 {
+        old[0]["version"] = json!(version);
+        assert!(Store::resolve_upload(&b, old.clone(), true).is_err());
+        let mut writers = urbudget_core::sync_storage::Writers::new();
+        let error = Store::apply_tracked(b.base.clone(), old.clone(), &mut writers).unwrap_err();
+        assert!(error.starts_with("UPDATE_REQUIRED"), "{error}");
+        assert!(writers.is_empty());
+    }
 }
 
 #[test]
@@ -433,7 +426,7 @@ fn an_edit_to_a_retired_split_cannot_claim_its_fields() {
 }
 
 #[test]
-fn create_is_idempotent_across_a_checkpoint_but_v3_upserts_keep_their_old_meaning() {
+fn create_is_idempotent_across_a_checkpoint_and_rejects_preview_upserts() {
     let (_dir, mut s, b) = fixture();
     let mut added = b.base.transactions[0].clone();
     added.id = "bank:stable".into();
@@ -460,15 +453,15 @@ fn create_is_idempotent_across_a_checkpoint_but_v3_upserts_keep_their_old_meanin
 
     duplicate[0]["version"] = json!(3);
     assert!(Store::apply_actions(&first, duplicate.clone()).is_err());
-    // A real historical page uses the old patch format. Its result is immutable.
+    // A preview upsert must never overwrite the corrected memo.
     let old = duplicate[0]
         .as_object_mut()
         .unwrap()
         .remove("create")
         .unwrap();
     duplicate[0]["patch"]["transactions"] = json!({"upsert":old});
-    let historical = Store::apply_actions(&first, duplicate).unwrap();
-    assert_eq!(historical.transactions[1].memo, "");
+    assert!(Store::apply_tracked(first, duplicate, &mut after).is_err());
+    assert_eq!(owners, after);
 }
 
 #[test]
@@ -722,9 +715,30 @@ fn a_failed_page_cannot_advance_ownership_or_hide_a_replacement_error() {
     assert!(error.starts_with("UPDATE_REQUIRED"));
     assert!(writers.is_empty());
     page[1]["version"] = json!(4);
+    assert!(Store::apply_tracked(b.base.clone(), page.clone(), &mut writers).is_err());
+    assert!(writers.is_empty());
+    page[1]["version"] = json!(6);
     let applied = Store::apply_tracked(b.base, page, &mut writers).unwrap();
     assert_eq!(applied.transactions[0].memo, "prefix");
     assert_eq!(applied.categories.len(), 1);
+}
+
+#[test]
+fn diagnostic_limit_also_covers_rejected_actions() {
+    let (dir, mut s, b) = fixture();
+    commit(&mut s, json!([form(json!({"id":"t","memo":"one"}))]));
+    let (_, mut receipt) = prepare_page(&mut s, &b, false);
+    receipt["outcome"] = json!("accepted");
+    receipt["budget"] = json!({"version":"2"});
+    let db = rusqlite::Connection::open(dir.path().join("budget.db")).unwrap();
+    urbudget_core::test_support::register_current_writer(&db).unwrap();
+    db.execute_batch("WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<300)
+        INSERT INTO sync_edit_log(edit_id,revision,version,ordinal,outcome,path_count,recovery)
+        SELECT 'old-'||i,0,'1',i,'rejected',0,x'00' FROM seq").unwrap();
+    s.acknowledge_upload("page-1", "immutable", Some("2"), &receipt).unwrap();
+    let counts: (i64,i64) = db.query_row("SELECT count(*), count(recovery) FROM sync_edit_log",
+        [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    assert_eq!(counts, (256, 255));
 }
 
 #[test]
@@ -1360,6 +1374,29 @@ fn a_changed_parent_cannot_freeze_private_evidence_from_a_different_execution() 
         .prepare_publication(intent(execution), &status.token)
         .unwrap();
     assert_eq!(store.pending_upload().unwrap().unwrap().digest, "immutable");
+}
+
+/// Two devices snooze different months of one target, and a third its amount: every one stays.
+#[test]
+fn snoozes_of_different_months_merge() {
+    let (_dir, mut store, binding) = fixture();
+    let flow = |month: &str, snoozed: bool| {
+        json!([{"method":"workflow","params":{"action":
+            {"type":"snoozeTarget","categoryId":"food","month":month,"snoozed":snoozed}}}])
+    };
+    commit(&mut store, json!([{"method":"workflow","params":{"action":
+        {"type":"setTarget","categoryId":"food","target":500}}}]));
+    commit(&mut store, flow("2098-09", true));
+    commit(&mut store, flow("2098-10", true));
+    commit(&mut store, flow("2098-10", false));
+    let mine = store.ordered_publication().unwrap();
+    let mut parent = binding.base;
+    let food = parent.categories.iter_mut().find(|c| c.id == "food").unwrap();
+    food.target = 900;
+    food.extra.insert("targetSnoozes".into(), json!({"2098-11": true}));
+    let (merged, _, _) = Store::resolve_page(&parent, mine, &Default::default()).unwrap();
+    let food = merged.categories.iter().find(|c| c.id == "food").unwrap();
+    assert_eq!(food.extra["targetSnoozes"], json!({"2098-09": true, "2098-11": true}));
 }
 
 #[test]
