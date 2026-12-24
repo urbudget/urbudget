@@ -118,7 +118,7 @@ private const val AccountsPage = "accounts"
 /** Works the Accounts page out ahead while another is open (App.kt), as the page itself keeps it. */
 internal fun warmAccounts(vm: BudgetViewModel, budget: JSONObject, summary: JSONObject?, language: Any?) {
     val today = LocalDate.now().toString()
-    vm.warm(AccountsPage, language to today, listOf(budget, summary)) { accountSections(budget, summary, vm.needsCategory(today), vm.accountView()) }
+    vm.warm(AccountsPage, language to today, listOf(budget, summary), tab = true) { accountSections(budget, summary, vm.needsCategory(today), vm.accountView()) }
     // The account facts the register, the account form and the loan cards read (rememberAccountView).
     vm.warm("accountView", Unit, listOf(budget)) { vm.accountView() }
 }
@@ -152,7 +152,9 @@ internal fun AccountsScreen(budget: JSONObject, summary: JSONObject?, open: (JSO
         }
     }
     // Brief 01: a close or reopen that touches more than the account, said first.
-    var closing by remember { mutableStateOf<Triple<AccountLine, Boolean, List<String>>?>(null) }
+    val visible = LocalTabVisible.current
+    var closing by remember(visible) { mutableStateOf<Triple<AccountLine, Boolean, List<String>>?>(null) }
+    KeepSettledTab(page.current && closing == null)
     // Closing and reopening are one engine edit (accounts.rs update), with its Undo the same edit back.
     fun closeNow(line: AccountLine, archived: Boolean) = withCurrentBudget(budget, vm) {
         vm.saveAccountChange("accountUpdate", JSONObject().put("id", line.id).put("archived", archived))
@@ -171,7 +173,7 @@ internal fun AccountsScreen(budget: JSONObject, summary: JSONObject?, open: (JSO
             if (lines.isEmpty()) closeNow(line, archived) else closing = Triple(line, archived, lines)
         }
     }
-    closing?.let { (line, archived, lines) ->
+    if (visible) closing?.let { (line, archived, lines) ->
         AlertDialog(onDismissRequest = { closing = null },
             title = { Text(if (archived) stringResource(R.string.account_close_title, line.name) else stringResource(R.string.account_reopen_title, line.name)) },
             text = { Text(lines.joinToString("\n")) },
@@ -185,7 +187,7 @@ internal fun AccountsScreen(budget: JSONObject, summary: JSONObject?, open: (JSO
             PhoneTopBar(stringResource(R.string.tab_accounts), subtitle = if (practicing) stringResource(R.string.guide_practice_budget) else null, actions = {
                 PageHelpButton(PageHelp.ACCOUNTS)
                 RoundIconButton(Icons.Outlined.Add, stringResource(R.string.account_add), add, Modifier.tourTarget(pageTarget(PageHelp.ACCOUNTS, "add")))
-                bar()
+                if (visible) bar()
             })
             PageProgress(page)
         }) { PageContent(page) {
@@ -239,7 +241,7 @@ internal fun AccountsScreen(budget: JSONObject, summary: JSONObject?, open: (JSO
 @Composable
 private fun AccountRow(line: AccountLine, modifier: Modifier, divider: Boolean, open: () -> Unit, edit: () -> Unit, reconcile: () -> Unit, loan: (() -> Unit)?,
                        moveUp: (() -> Unit)?, moveDown: (() -> Unit)?, toggleClosed: () -> Unit) {
-    var menu by remember { mutableStateOf(false) }
+    var menu by remember(LocalTabVisible.current) { mutableStateOf(false) }
     val outside = !line.inNetWorth
     Box(modifier) {
         ListRow(line.name, subtitle = line.subtitle, icon = iconForType(line.type, line.kind),

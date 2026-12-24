@@ -38,18 +38,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.layer.CompositingStrategy
-import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 
 /** What a glass top shares with the page under it: the room the top takes, and how far the page has scrolled. */
@@ -126,6 +128,29 @@ private fun glassRoom(key: Any, scroll: () -> Int): Dp {
 }
 
 /**
+ * A small image pyramid filters only the strip behind the bar. Each half-size layer
+ * combines neighbouring texels of the preceding layer. Drawing that filtered image back
+ * at the bar size spreads the colours under the glass without a platform blur effect.
+ * The page and the controls themselves are drawn at native resolution.
+ */
+internal object GlassSample {
+    const val divisor = 4
+    fun size(width: Int, height: Int) = IntSize((width + divisor - 1) / divisor, (height + divisor - 1) / divisor)
+    fun half(size: IntSize) = IntSize((size.width + 1) / 2, (size.height + 1) / 2)
+}
+
+/** Force a real intermediate texture for each filter pass. Without it the renderer can
+ * concatenate the transforms and the final image would still be sharp. */
+private fun DrawScope.reduce(layer: GraphicsLayer, source: GraphicsLayer, target: IntSize, tint: Color, factor: Float) {
+    layer.compositingStrategy = CompositingStrategy.Offscreen
+    layer.clip = true
+    layer.record(target) {
+        drawRect(tint)
+        scale(1f / factor, pivot = Offset.Zero) { drawLayer(source) }
+    }
+}
+
+/**
  * A page whose top part (its bar, and whatever stands under it, such as a search field) floats over
  * its content: clear while the content is at its start, frosted glass once it has scrolled under
  * the top. The content's list asks for [glassRoom] and keeps it as content padding. Content that
@@ -144,6 +169,9 @@ internal fun GlassTop(modifier: Modifier = Modifier, padded: Boolean = false, ba
     val page = remember { GlassPage() }
     page.guess = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + bar
     val under = rememberGraphicsLayer()
+    val strip = rememberGraphicsLayer()
+    val half = rememberGraphicsLayer()
+    val quarter = rememberGraphicsLayer()
     val frost = rememberGraphicsLayer()
     val faded = rememberGraphicsLayer()
     // A page opened already scrolled (come back to, or a tab whose list kept its place) has its glass
@@ -160,8 +188,8 @@ internal fun GlassTop(modifier: Modifier = Modifier, padded: Boolean = false, ba
     }
     val edge = ur.border
     val blurs = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val radius = with(density) { 18.dp.toPx() }
-    val feather = with(density) { 20.dp.toPx() }
+    val factor = if (blurs) GlassSample.divisor.toFloat() else 1f
+    val feather = with(density) { 20.dp.toPx() } / factor
     Box(modifier) {
         Box(Modifier.fillMaxSize().then(if (padded) Modifier.padding(top = page.room) else Modifier).drawWithContent {
             under.record { this@drawWithContent.drawContent() }
@@ -171,30 +199,37 @@ internal fun GlassTop(modifier: Modifier = Modifier, padded: Boolean = false, ba
         Column(Modifier.fillMaxWidth().onSizeChanged { page.measured = with(density) { it.height.toDp() } }.pointerInput(Unit) {}.drawWithContent {
             val amount = fade.amount(page)
             if (amount > 0f) {
+                val sample = if (blurs) GlassSample.size(size.width.toInt(), size.height.toInt())
+                    else IntSize(size.width.toInt(), size.height.toInt())
+                if (blurs) {
+                    page.scroll()
+                    val mid = GlassSample.half(sample)
+                    val small = GlassSample.half(mid)
+                    reduce(strip, under, sample, tint, factor)
+                    reduce(half, strip, mid, tint, 2f)
+                    reduce(quarter, half, small, tint, 2f)
+                    reduce(frost, quarter, GlassSample.half(small), tint, 2f)
+                    frost.alpha = amount
+                }
                 val glass: DrawScope.() -> Unit = {
-                    if (blurs) {
-                        page.scroll()
-                        frost.renderEffect = BlurEffect(radius, radius, TileMode.Clamp)
-                        frost.clip = true
-                        frost.alpha = amount
-                        // Over the page's own colour: words that stand straight on the page blur into it, rather than
-                        // showing sharp through a blur that has nothing solid in it.
-                        frost.record { drawRect(tint); drawLayer(under) }
-                        drawLayer(frost)
-                    }
+                    if (blurs) scale(8f, pivot = Offset.Zero) { drawLayer(frost) }
                     drawRect(tint, alpha = amount * if (blurs) .72f else .96f)
                 }
                 if (soft) {
-                    // Drawn apart and then masked: solid down to the last stretch, then fading to nothing.
                     faded.compositingStrategy = CompositingStrategy.Offscreen
-                    faded.record {
+                    faded.record(sample) {
                         glass()
                         val from = ((size.height - feather) / size.height).coerceIn(0f, 1f)
                         drawRect(Brush.verticalGradient(0f to Color.Black, from to Color.Black, 1f to Color.Transparent), blendMode = BlendMode.DstIn)
                     }
-                    drawLayer(faded)
-                } else {
-                    glass()
+                }
+                // Round the sample outwards for odd window sizes. Clip the last partial texel.
+                clipRect {
+                    scale(factor, pivot = Offset.Zero) {
+                        if (soft) drawLayer(faded) else glass()
+                    }
+                }
+                if (!soft) {
                     val line = 1.dp.toPx()
                     drawLine(edge, Offset(0f, size.height - line / 2), Offset(size.width, size.height - line / 2), line, alpha = amount)
                 }

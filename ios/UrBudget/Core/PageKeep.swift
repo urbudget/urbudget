@@ -3,6 +3,10 @@ import Foundation
 import UIKit
 #endif
 
+/// A page whose rows reference a whole snapshot. Keep multiple scopes for the current
+/// version only, including when the value comes from a type-erased background load.
+protocol SnapshotBackedPage {}
+
 /// What each page last showed, so going back to one opens on its content rather than on a blank
 /// or a spinner (UI/PageLoading.swift). A value is kept under the page's name and its scope (the
 /// month, the account, the filters it was worked out for) with the snapshot it came from:
@@ -90,7 +94,8 @@ import UIKit
                      onlyThisVersion: Bool = false) {
         guard owner == self.owner else { return }
         var list = entries[name] ?? []
-        list.removeAll { $0.scope == scope || onlyThisVersion && $0.version != version }
+        let dropOlder = onlyThisVersion || value is any SnapshotBackedPage
+        list.removeAll { $0.scope == scope || dropOlder && $0.version != version }
         list.insert(Entry(scope: scope, version: version, value: value), at: 0)
         entries[name] = Array(list.prefix(depth))
     }

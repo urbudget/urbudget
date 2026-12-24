@@ -155,10 +155,10 @@ private data class BudgetScope(val budget: String?, val replaced: Int, val scope
 internal fun BudgetViewModel.pageScope(scope: Any?): Any = BudgetScope(state.value.budgetIdentity, replacements, scope)
 
 /** Works [name]'s content for [scope] out ahead (PageWarmer), in the scope and keys a page of this budget would ask for it. */
-internal fun BudgetViewModel.warm(name: String, scope: Any?, keys: List<Any?>, lane: String = name, scopes: Int = 4, load: suspend () -> Any?) =
+internal fun BudgetViewModel.warm(name: String, scope: Any?, keys: List<Any?>, lane: String = name, scopes: Int = 4, tab: Boolean = false, load: suspend () -> Any?) =
     pageScope(scope).let { scoped ->
         // Worked out with the setting it's kept under, or not kept (AmountPrivacy).
-        warmer.warm(name, scoped, keys.map(::pageKey), lane, scopes) { load().also { check((scoped as BudgetScope).hidden == AmountPrivacy.hidden) } }
+        warmer.warm(name, scoped, keys.map(::pageKey), lane, scopes, tab) { load().also { check((scoped as BudgetScope).hidden == AmountPrivacy.hidden) } }
     }
 
 @Composable
@@ -177,16 +177,22 @@ private fun <T> rememberScoped(vm: BudgetViewModel, name: String, scope: Any, wa
     slot.ask(scope, wanted)
     val shown = slot.shown()
     val attempt = slot.attempt
-    LaunchedEffect(name, scope, wanted, attempt) {
-        vm.warmer.stop(name, scope)
-        val start = slot.start(scope, wanted)
-        changes++
-        if (start == null) return@LaunchedEffect
+    if (LocalTabVisible.current) LaunchedEffect(name, scope, wanted, attempt) {
+        // A ready page needs no second composition. Only invalidate if a result arrived
+        // between composition and this effect.
+        val initial = slot.start(scope, wanted)
+        if (initial == null) {
+            vm.warmer.stop(name, scope)
+            if (shown !== slot.onScreen) changes++
+            return@LaunchedEffect
+        }
         // Work ahead for other pages waits while this page in front works.
         vm.warmer.front(true)
         try {
             if (BuildConfig.DEBUG && PageTiming.debugDelay > 0) delay(PageTiming.debugDelay)
             if (BuildConfig.DEBUG && attempt == 0 && (name in PageTiming.debugFail || "all" in PageTiming.debugFail)) error("Couldn't load $name (debug failPages)")
+            vm.warmer.awaitRunning(name, scope, wanted)
+            val start = slot.start(scope, wanted) ?: return@LaunchedEffect
             val value = withContext(Dispatchers.Default) { latest() }
             slot.loaded(start, scope, wanted, value)
         } catch (cancel: CancellationException) {
@@ -228,7 +234,7 @@ internal suspend fun BudgetViewModel.serve(method: String, params: JSONObject = 
 internal suspend fun BudgetViewModel.await(method: String, params: JSONObject, anyRevision: Boolean = false): Result<JSONObject> {
     val response = CompletableDeferred<Result<JSONObject>>()
     // Work done ahead asks with a permit of its own, so the page in front never waits behind it.
-    val background = currentCoroutineContext()[BackgroundWork] != null
+    val background = currentCoroutineContext()[BackgroundWork]?.adopted == false
     val request = query(method, params, anyRevision = anyRevision, background = background,
         onError = { response.complete(Result.failure(IllegalStateException(it))) }) { response.complete(Result.success(it)) }
     return try { response.await() } finally { request.cancel() }

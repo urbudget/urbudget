@@ -305,7 +305,7 @@ class BudgetViewModel internal constructor(application: Application, private val
             val replacement = replacing.getAndSet(false) || replaced
             if (snapshot.identity != mutableState.value.budgetIdentity || replacement) {
                 if (replacement) replacements++
-                pages.forget(); warmer.forget()
+                warmer.forget(); pages.forget()
                 // A change declined at its review was for that content.
                 declined.forget()
                 // Another budget ends every reveal of hidden amounts.

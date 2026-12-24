@@ -70,7 +70,7 @@ class ReimbursementsTest {
         assertFalse(entries.getValue("dinner").reimbursement)
         assertNull(entries.getValue("bank").back)
         // Before the engine's marks are read, none.
-        assertFalse(RegisterIndex.build(b).select(null, "", "newest").any { it.reimbursement || it.back != null })
+        assertFalse(RegisterIndex.build(b, previous = index).select(null, "", "newest").any { it.reimbursement || it.back != null })
     }
 
     /**

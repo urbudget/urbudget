@@ -22,6 +22,25 @@ class RegisterPickTest {
     private fun matches(members: Set<String>, lines: Map<String, List<Int>> = emptyMap()) =
         RegisterReads.Matches("h1", "r1", members.size, 0, members, lines, emptySet(), emptyMap())
 
+    @Test fun theWarmRegisterAndTheDefaultTabUseOneKeyButMatchesAndFocusStayDistinct() {
+        val filter = RegisterIndex.Filter()
+        val warm = registerKeys(budget, filter)
+        val local = RegisterAsk(revision = "r1", budgetKey = "b")
+        assertEquals(warm, registerKeys(budget, filter, local))
+        assertTrue(warm != registerKeys(budget, filter, local.copy(focus = "a")))
+        assertTrue(warm != registerKeys(budget, filter, local.copy(ids = emptySet())))
+        val matching = local.copy(query = "{}")
+        assertTrue(registerKeys(budget, filter, matching) != registerKeys(budget, filter, matching.copy(revision = "r2")))
+    }
+
+    @Test fun exportUsesEveryMatchWithoutASelectionAndSkipsTheScanForTheWholeRegister() {
+        val all = RegisterIndex.Filter()
+        assertTrue(!exportRequest("", all, false) { error("unneeded scan") }.has("ids"))
+        val filtered = exportRequest("", all.copy(search = "tea"), false) { listOf("a", "b") }
+        assertEquals(listOf("a", "b"), filtered.getJSONArray("ids").let { listOf(it.getString(0), it.getString(1)) })
+        assertEquals(0, exportRequest("", all, true) { emptyList() }.getJSONArray("ids").length())
+    }
+
     @Test fun aSearchChosenOnSearchsFocusedReceiptIsTheMatchersMembership() = runTest {
         val index = RegisterIndex.build(budget)
         val asked = mutableListOf<String>()

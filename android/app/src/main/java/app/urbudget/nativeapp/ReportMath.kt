@@ -489,10 +489,21 @@ data class ReportAccount(val id: String, val name: String, val archived: Boolean
 @Immutable
 data class ReportCategory(val id: String, val name: String, val group: String, val payment: Boolean)
 
-/** What reports need from a budget snapshot: names, groups in order, accounts and the first month with data. */
+/** Cards only format figures returned by the engine. Opening the overview never needs
+ * account filters, group labels or the first transaction date of a detailed report. */
+@Immutable
+open class ReportMoney(val currency: String) {
+    fun money(cents: Long): String = Money.format(cents, currency)
+    fun money(cents: Double): String = Money.format(Math.round(cents), currency)
+    fun signed(cents: Long) = Money.signed(cents, currency)
+}
+
+internal fun reportMoney(budget: JSONObject) = ReportMoney(budget.str("currency"))
+
+/** The additional context for a detailed report, including the bounds for its date picker. */
 @Immutable
 class ReportBudget(
-    val currency: String,
+    currency: String,
     val accounts: List<ReportAccount>,
     /** The budget's own categories, in their saved order (no report-only bucket). */
     val categories: List<ReportCategory>,
@@ -506,13 +517,10 @@ class ReportBudget(
     val holdings: Set<String> = emptySet(),
     /** Each transfer schedule's two accounts (its own, the other), by schedule id: a scheduled transfer's name. */
     val scheduleTransfers: Map<String, Pair<String, String>> = emptyMap(),
-) {
+) : ReportMoney(currency) {
     val accountsById: Map<String, ReportAccount> = accounts.associateBy { it.id }
     /** The spending-without-a-category group's name, in the language these reports were built in. */
     val needsCategory: String = Words[R.string.category_needed]
-    fun money(cents: Long): String = Money.format(cents, currency)
-    fun money(cents: Double): String = Money.format(Math.round(cents), currency)
-    fun signed(cents: Long) = Money.signed(cents, currency)
     /** A group as reports show it: the person's own name, or the spending that still needs a category. */
     fun groupLabel(group: String) = if (group == UNCATEGORIZED_BUCKET) needsCategory else group
     fun accountName(id: String?): String = accountsById[id]?.name.orEmpty()
@@ -2803,7 +2811,7 @@ data class OverviewCard(val report: String, val figure: String, val tone: Tone, 
 @Immutable data class OverviewModel(val cards: List<OverviewCard>)
 
 /** The Investments card: what they're worth now, their gain over the months shown, and their value each month. */
-fun investmentsCard(p: Portfolio, ctx: ReportBudget): OverviewCard? {
+fun investmentsCard(p: Portfolio, ctx: ReportMoney): OverviewCard? {
     if (p.accounts.isEmpty() || p.months.isEmpty()) return null
     val keys = p.months.map { it.month }
     val partial = partialIndex(keys, YearMonth.now().toString())
@@ -2819,7 +2827,7 @@ fun investmentsCard(p: Portfolio, ctx: ReportBudget): OverviewCard? {
  * The Forecast card, from the forecast the report reads: the lowest the budget accounts' balance
  * gets in the months ahead and when, over the balance at the end of each of those months.
  */
-fun forecastCard(data: ForecastData, ctx: ReportBudget, today: LocalDate): OverviewCard? {
+fun forecastCard(data: ForecastSummary, ctx: ReportMoney, today: LocalDate): OverviewCard? {
     if (data.balances.isEmpty()) return null
     val low = data.lowest
     val lowest = low?.balance ?: data.opening
@@ -2852,7 +2860,7 @@ internal fun unbrokenParts(parts: List<String>) =
 
 private val SIGN_BEFORE_FIGURE = Regex("([+\\-\u2212])(?=[^\\s\u00A0\u2060])")
 
-fun overviewModel(data: ReportData, ctx: ReportBudget, portfolio: Portfolio? = null, forecast: ForecastData? = null, today: LocalDate = LocalDate.now()): OverviewModel? {
+fun overviewModel(data: ReportData, ctx: ReportMoney, portfolio: Portfolio? = null, forecast: ForecastSummary? = null, today: LocalDate = LocalDate.now()): OverviewModel? {
     val months = data.months
     val last = months.lastOrNull() ?: return null
     val labels = months.map { monthAbbrev(it.month) }
@@ -2933,18 +2941,36 @@ data class ForecastAhead(
 /** A line of Coming up: a known transaction ([event]) or a bill or income from the plan ([planned]), with the [balance] after it and every line before. */
 @Immutable data class ForecastItem(val date: String, val amount: Long, val event: ForecastEvent?, val planned: PlannedEvent?, val balance: Long = 0)
 
+/** The subset used by the overview. Keep this independent of the month being viewed
+ * and of the display settings. The same figures feed all the month cards for one day. */
+interface ForecastSummary {
+    val balances: Map<String, Long>
+    val opening: Long
+    val lowest: ForecastPoint?
+    val monthEnds: List<ForecastPoint>
+}
+
+private class OverviewForecast(json: JSONObject) : ForecastSummary {
+    override val balances = json.optJSONObject("balances").amounts()
+    override val opening = json.optLong("opening")
+    override val lowest = json.optJSONObject("lowest")?.point()
+    override val monthEnds = json.list("monthEnds").map { it.point() }
+}
+
+internal fun parseForecastSummary(json: JSONObject): ForecastSummary = OverviewForecast(json)
+
 /**
  * What the engine's forecast says for the accounts asked for (reports/figures.rs `ForecastFigures`):
  * their balance at the end of today ([opening]), the known money in and out after it, the known
  * balance ([known]) and the forecast's ([line]) at the end of each day from today, the line's lowest
  * day and last balance, its month ends, and Coming up with its running balance.
  */
-@Immutable data class ForecastData(val balances: Map<String, Long>, val events: List<ForecastEvent>, val ahead: ForecastAhead = ForecastAhead(),
+@Immutable data class ForecastData(override val balances: Map<String, Long>, val events: List<ForecastEvent>, val ahead: ForecastAhead = ForecastAhead(),
     val dueNow: List<ForecastDue> = emptyList(), val incomplete: Boolean = false,
-    val accountCount: Int = 0, val opening: Long = 0, val knownIn: Long = 0, val knownOut: Long = 0, val known: List<Long> = emptyList(), val line: List<Long> = emptyList(),
-    val lowest: ForecastPoint? = null, val end: Long = 0, val monthEnds: List<ForecastPoint> = emptyList(), val comingUp: List<ForecastItem> = emptyList(),
+    val accountCount: Int = 0, override val opening: Long = 0, val knownIn: Long = 0, val knownOut: Long = 0, val known: List<Long> = emptyList(), val line: List<Long> = emptyList(),
+    override val lowest: ForecastPoint? = null, val end: Long = 0, override val monthEnds: List<ForecastPoint> = emptyList(), val comingUp: List<ForecastItem> = emptyList(),
     /** What came in and went out on each day through today, when asked from an earlier day (forecast_past.rs). */
-    val pastDays: List<ForecastPastDay> = emptyList())
+    val pastDays: List<ForecastPastDay> = emptyList()) : ForecastSummary
 
 /** A day's money in and out through today, between the budget's accounts and the world (forecast_past.rs `PastDay`). */
 @Immutable data class ForecastPastDay(val date: String, val moneyIn: Long, val moneyOut: Long)
@@ -2967,16 +2993,17 @@ fun parseForecast(json: JSONObject): ForecastData {
                 it.str("loanAccountId").ifEmpty { null }, it.str("dueDate").ifEmpty { null }, it.optInt("count", 1).coerceAtLeast(1)) },
             a.longs("change"))
     } ?: ForecastAhead()
+    val summary = parseForecastSummary(json)
     return ForecastData(
-        json.optJSONObject("balances").amounts(), events, ahead,
+        summary.balances, events, ahead,
         json.list("dueNow").map { d ->
             ForecastDue(d.str("kind"), d.str("scheduleId").ifEmpty { null }, d.str("loanAccountId").ifEmpty { null }, d.str("payee"), d.str("accountId"),
                 d.str("categoryId").ifEmpty { null }, d.optLong("amount"), d.str("dueDate"), d.str("latest"), d.optInt("count", 1).coerceAtLeast(1),
                 d.str("date").ifEmpty { null })
         },
         json.optBoolean("incomplete"),
-        json.optInt("accountCount"), json.optLong("opening"), json.optLong("knownIn"), json.optLong("knownOut"), json.longs("known"), json.longs("line"),
-        json.optJSONObject("lowest")?.point(), json.optLong("end"), json.list("monthEnds").map { it.point() },
+        json.optInt("accountCount"), summary.opening, json.optLong("knownIn"), json.optLong("knownOut"), json.longs("known"), json.longs("line"),
+        summary.lowest, json.optLong("end"), summary.monthEnds,
         // Each line names its event or planned bill by its place in those lists.
         json.list("comingUp").map { c ->
             ForecastItem(c.str("date"), c.optLong("amount"), c.long("event")?.let { events.getOrNull(it.toInt()) },

@@ -848,15 +848,16 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState, setup: Setu
     // The register and Reports split into list and detail (ListDetail) with room for both, and have it.
     val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
     // The budget splits only while a category is open (BudgetScreen docks it beside the budget).
-    val splitList = if (split && morePage.isEmpty() && tab in 0..3 && tab != 2) {
+    fun pageSplit(index: Int) = if (split && morePage.isEmpty() && index in 0..3 && index != 2) {
         when {
             hinge != null && hingeRoom != null -> Split(hingeRoom, hinge.width, hinge = true)
             // Reports' list is the reports by name; the report beside it takes the room.
-            tab == 3 -> Split(reportsListWidth(room))
-            tab == 0 -> Split(budgetListWidth(room))
+            index == 3 -> Split(reportsListWidth(room))
+            index == 0 -> Split(budgetListWidth(room))
             else -> Split(splitListWidth(room, fontScale))
         }
     } else null
+    val splitList = pageSplit(tab)
     val pageWidth = when {
         hingeRoom != null && splitList != null -> androidx.compose.ui.unit.Dp.Infinity
         hingeRoom != null -> minOf(hingeRoom, ReadableWidth)
@@ -959,7 +960,7 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState, setup: Setu
         wasCategorizing = categorizing
     }
     CompositionLocalProvider(LocalToast provides toast, LocalToasts provides toasts, LocalLoanActions provides loanActions, LocalInvestmentActions provides investmentActions,
-        LocalSplitList provides splitList, LocalAssistantAsk provides askAssistant, LocalPageAnchor provides pageAnchor,
+        LocalAssistantAsk provides askAssistant, LocalPageAnchor provides pageAnchor,
         LocalImportSaid provides importSaid, LocalTour provides tour, LocalGuide provides guide, LocalGuideAct provides guideActs) {
     Box(Modifier.fillMaxSize().background(ur.bg)) {
     // The app's own screen: the whole window, or its start side while the assistant shares it. Under the
@@ -1042,11 +1043,12 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState, setup: Setu
                 if (account != null) pageStates.SaveableStateProvider("holdings:$openId") {
                     HoldingsScreen(account, budget, vm, onBack = { holdingsFor = "" }, bar = common)
                 }
-            else pageStates.SaveableStateProvider(if (tab == 1) "register:$accountFilter|$categoryFilter|$subcategoryFilter|$rangeFrom|$rangeThrough|$rangeSearch|${if (handoff != null) "search:$handoffKey" else ""}" else "tab:$tab") {
+            else TabViewport(tab, budget, state.summary, state.month, vm.replacements, ::pageSplit) { index ->
+            pageStates.SaveableStateProvider(if (index == 1) "register:$accountFilter|$categoryFilter|$subcategoryFilter|$rangeFrom|$rangeThrough|$rangeSearch|${if (handoff != null) "search:$handoffKey" else ""}" else "tab:$index") {
             // Search's temporary register view keeps nothing in saved state: no text or ids in a Bundle.
             androidx.compose.runtime.CompositionLocalProvider(androidx.compose.runtime.saveable.LocalSaveableStateRegistry provides
-                if (tab == 1 && handoff != null) null else androidx.compose.runtime.saveable.LocalSaveableStateRegistry.current) {
-                when (tab) {
+                if (index == 1 && handoff != null) null else androidx.compose.runtime.saveable.LocalSaveableStateRegistry.current) {
+                when (index) {
                 0 -> BudgetScreen(budget, state.summary, state.month, vm::selectMonth, vm, common,
                     onTransactions = { target -> openRegister(target, 0) },
                     onPayCard = { card -> openEditor("cardPayment", JSONObject().put("id", card)) }, addAccount = { openEditor("account") }, showing = showing,
@@ -1073,6 +1075,7 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState, setup: Setu
                     setUpHoldings = { account -> if (account.isEmpty()) openPage("Investments") else holdingsSetup.choose(account) },
                     editing = editor != null, returned = reportsReturns, request = reportRequest) { openEditor("transaction", it) }
             } } }
+            }
             }
             }
         }
@@ -1335,9 +1338,9 @@ private fun TabButton(index: Int, active: Boolean, onTab: (Int) -> Unit, modifie
 @Composable
 private fun WarmPages(vm: BudgetViewModel, budget: JSONObject, summary: JSONObject?, month: String, tab: Int, registerOpen: Boolean) {
     val language = languageKey()
+    LaunchedEffect(budget, language, registerOpen) { if (!registerOpen) warmRegister(vm, budget, language) }
     LaunchedEffect(budget, month, language, tab == 3) { warmReportsOverview(vm, budget, month, language, open = tab == 3) }
     LaunchedEffect(budget, summary, language, tab == 2) { if (tab != 2) warmAccounts(vm, budget, summary, language) }
-    LaunchedEffect(budget, language, registerOpen) { if (!registerOpen) warmRegister(vm, budget, language) }
     LaunchedEffect(budget, summary, month, language, tab == 0) { warmBudgetMonths(vm, budget, summary, month, language, open = tab == 0) }
 }
 

@@ -125,6 +125,9 @@ import app.urbudget.nativeapp.PayeeView
 import app.urbudget.nativeapp.Portfolio
 import app.urbudget.nativeapp.RangePreset
 import app.urbudget.nativeapp.ReportBudget
+import app.urbudget.nativeapp.ForecastSummary
+import app.urbudget.nativeapp.parseForecastSummary
+import app.urbudget.nativeapp.reportMoney
 import app.urbudget.nativeapp.ReportData
 import app.urbudget.nativeapp.ReportOptions
 import app.urbudget.nativeapp.ReportScope
@@ -338,10 +341,7 @@ internal fun ReportsScreen(budget: JSONObject, report: JSONObject?, summary: JSO
     var range by rememberSaveable(stateSaver = RangeSaver) { mutableStateOf<MonthRange?>(null) }
     var accounts by rememberSaveable(stateSaver = IdSetSaver) { mutableStateOf(emptySet<String>()) }
     var categories by rememberSaveable(stateSaver = IdSetSaver) { mutableStateOf(emptySet<String>()) }
-    val today = remember { LocalDate.now() }
-    val cache = remember { ReportBudgetCache() }
-    // Names, groups and accounts for the filters; the last snapshot's stay until the next is read.
-    val context = rememberPrepared(budget, languageKey()) { cache.get(budget, today) }
+    val today = LocalDate.now()
     // The report a "Use report settings" came from, while the one it opened is showing: Back goes there rather than to the overview.
     var origin by rememberSaveable(stateSaver = OriginSaver) { mutableStateOf<ReportOrigin?>(null) }
     // The same, on its way back: the page takes what was pinned and open from it as it opens, then lets it go.
@@ -358,7 +358,8 @@ internal fun ReportsScreen(budget: JSONObject, report: JSONObject?, summary: JSO
     val holdings = remember(budget) { holdingAccountIds(budget).isNotEmpty() }
     // A report search opened (Request 57): its view, over its months when it has them. Taken once.
     var requestDone by remember { mutableIntStateOf(0) }
-    LaunchedEffect(request?.key) {
+    val visible = LocalTabVisible.current
+    if (visible) LaunchedEffect(request?.key) {
         val asked = request?.takeIf { it.key != requestDone } ?: return@LaunchedEffect
         requestDone = asked.key
         val view = asked.view ?: return@LaunchedEffect overview()
@@ -382,6 +383,10 @@ internal fun ReportsScreen(budget: JSONObject, report: JSONObject?, summary: JSO
     val shownPage: @Composable () -> Unit = {
         if (info != null && place != null) {
             // On its own a report has a way back to the overview; beside the list it needs one only to go back to where it was opened from.
+            // Own the filter cache here. Returning to a retained overview must release
+            // the detailed report's reference to the snapshot and its date-range index.
+            val cache = remember(today) { ReportBudgetCache() }
+            val context = rememberPrepared(budget, languageKey(), today) { cache.get(budget, today) }
             val back = goBack.takeIf { LocalSplitList.current == null || origin != null }
             ReportPage(ViewInfo(place.second), info, budget, vm, bar, cache, context, today, month, range, { range = it }, accounts, { accounts = it }, categories, { categories = it },
                 chooseView, openFrom, restoring, { restoring = null }, back, openRegister, openHoldings, setUpHoldings, holdings, editTransaction, editing, returned)
@@ -389,8 +394,8 @@ internal fun ReportsScreen(budget: JSONObject, report: JSONObject?, summary: JSO
     }
     ListDetail(
         single = {
-            BackHandler(open != null) { goBack() }
-            if (info == null || place == null) ReportsOverview(budget, month, onMonth, vm, bar, cache, today, openReport, holdings, overviewList)
+            BackHandler(visible && open != null) { goBack() }
+            if (info == null || place == null) ReportsOverview(budget, month, onMonth, vm, bar, today, openReport, holdings, overviewList)
             else reportPage(shownPage)
         },
         // Side by side the list is the overview and the six reports by name, and the wide side shows
@@ -398,14 +403,14 @@ internal fun ReportsScreen(budget: JSONObject, report: JSONObject?, summary: JSO
         // returns to the overview, or to the report it was opened from.
         list = { ReportsIndex(info?.id, openReport, holdings, overview) },
         detail = {
-            BackHandler(open != null) { goBack() }
-            if (info == null || place == null) ReportsOverview(budget, month, onMonth, vm, bar, cache, today, openReport, holdings, overviewList,
+            BackHandler(visible && open != null) { goBack() }
+            if (info == null || place == null) ReportsOverview(budget, month, onMonth, vm, bar, today, openReport, holdings, overviewList,
                 title = stringResource(R.string.reports_overview))
             else reportPage(shownPage)
         },
     )
     // Over the report and whatever it has open, as the report's other pages are; an account that's gone closes it.
-    if (holdingsOf.isNotEmpty()) {
+    if (visible && holdingsOf.isNotEmpty()) {
         val account = budget.row("accounts", holdingsOf)
         if (account == null) LaunchedEffect(Unit) { holdingsOf = "" }
         else ScreenWindow({ holdingsOf = "" }, wide = true) {
@@ -447,18 +452,24 @@ private val OverviewCardRoom = 276.dp
 private const val OverviewPage = "overview"
 
 /** What the overview's cards are worked out from; null when the engine couldn't say. */
-private suspend fun loadOverview(vm: BudgetViewModel, budget: JSONObject, scope: OverviewScope, cache: ReportBudgetCache): OverviewModel? = coroutineScope {
+private suspend fun loadOverview(vm: BudgetViewModel, budget: JSONObject, scope: OverviewScope): OverviewModel? = coroutineScope {
     val filter = JSONObject().put("today", scope.today.toString()).put("from", shiftMonth(scope.month, -5)).put("to", scope.month).put("accountIds", JSONArray()).put("categoryIds", JSONArray())
     // The investments and the forecast have figures of their own; without them the other cards still show.
     val held = async { if (scope.holdings) vm.await("investmentsReport", filter).getOrNull() else null }
     val ahead = async {
-        vm.await("forecast", JSONObject().put("today", scope.today.toString()).put("through", scope.today.plusMonths(6).toString()).put("accountIds", JSONArray())).getOrNull()
+        // The six-month all-account forecast is independent of the month on the overview.
+        // Share only the raw summary. Amount masking and localisation still happen per page.
+        vm.pages.updating<ForecastSummary?>("overviewForecast", budget, scope.today) {
+            vm.await("forecast", JSONObject().put("today", scope.today.toString())
+                .put("through", scope.today.plusMonths(6).toString()).put("accountIds", JSONArray())).getOrNull()
+                ?.takeIf { vm.state.value.budget === budget }?.let(::parseForecastSummary)
+        }
     }
     val json = vm.await("reports", filter).getOrElse { held.cancel(); ahead.cancel(); throw IllegalStateException(it.message ?: Words[R.string.reports_failed]) }
     val portfolio = held.await()
     val forecast = ahead.await()
     withContext(Dispatchers.Default) {
-        overviewModel(parseReport(json), cache.get(budget, scope.today), portfolio?.let(::parsePortfolio), forecast?.let(::parseForecast), scope.today)
+        overviewModel(parseReport(json), reportMoney(budget), portfolio?.let(::parsePortfolio), forecast, scope.today)
     }
 }
 
@@ -474,24 +485,25 @@ internal fun warmReportsOverview(vm: BudgetViewModel, budget: JSONObject, month:
     val months = listOfNotNull(if (open) null else "this" to month, "before" to shown.minusMonths(1).toString(), "after" to shown.plusMonths(1).toString())
     for ((lane, which) in months) {
         val scope = OverviewScope(which, language, holdings, today)
-        vm.warm(OverviewPage, scope, listOf(budget), lane = "$OverviewPage:$lane") { loadOverview(vm, budget, scope, ReportBudgetCache()) }
+        vm.warm(OverviewPage, scope, listOf(budget), lane = "$OverviewPage:$lane", tab = lane == "this") { loadOverview(vm, budget, scope) }
     }
 }
 
 @Composable
 private fun ReportsOverview(budget: JSONObject, month: String, onMonth: (String) -> Unit, vm: BudgetViewModel, bar: @Composable RowScope.() -> Unit,
-                            cache: ReportBudgetCache, today: LocalDate, onOpen: (String) -> Unit, holdings: Boolean, list: LazyListState,
+                            today: LocalDate, onOpen: (String) -> Unit, holdings: Boolean, list: LazyListState,
                             title: String = stringResource(R.string.tab_reports)) {
     // The cards last worked out for this month stand in while this snapshot's are, so the page opens on
     // them rather than blank; another month's never do. The months either side are worked out ahead.
     val scope = OverviewScope(month, languageKey(), holdings, today)
-    val page = rememberPage(vm, OverviewPage, scope, budget) { loadOverview(vm, budget, scope, cache) }
+    val page = rememberPage(vm, OverviewPage, scope, budget) { loadOverview(vm, budget, scope) }
+    KeepSettledTab(page.current)
     val failed = page.error
     val model = page.value
     GlassTop(Modifier.fillMaxSize(), top = {
         // Learn's practice budget says so on every page.
         val practicing = remember(budget) { app.urbudget.nativeapp.isPracticeBudget(budget) }
-        PhoneTopBar(title, subtitle = if (practicing) stringResource(R.string.guide_practice_budget) else null, actions = { PageHelpButton(PageHelp.REPORTS); bar() })
+        PhoneTopBar(title, subtitle = if (practicing) stringResource(R.string.guide_practice_budget) else null, actions = { PageHelpButton(PageHelp.REPORTS); if (LocalTabVisible.current) bar() })
         // Only a slow update says so; the cards it's updating are on the page meanwhile.
         PageProgress(page)
     }) {
@@ -546,8 +558,9 @@ private fun ReportsOverview(budget: JSONObject, month: String, onMonth: (String)
 @Composable
 private fun OverviewCardView(card: OverviewCard, modifier: Modifier, onOpen: (String) -> Unit) {
     val info = ReportList.firstOrNull { it.id == card.report } ?: return
-    var picked by remember(card) { mutableIntStateOf(-1) }
-    OnTapAway { picked = -1 }
+    val visible = LocalTabVisible.current
+    var picked by remember(card, visible) { mutableIntStateOf(-1) }
+    if (visible) OnTapAway { picked = -1 }
     val title = stringResource(info.name)
     CardPart(top = true, bottom = true, modifier) {
         Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

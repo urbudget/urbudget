@@ -842,6 +842,35 @@ class ReportMathTest {
         assertEquals("t3", details.records.keys.single())
     }
 
+    @Test fun overviewNeedsOnlyCurrencyAndTheHeadlineForecastFields() {
+        val source = object : JSONObject() {
+            override fun opt(name: String): Any? {
+                check(name == "currency") { "Overview read budget field $name" }
+                return super.opt(name)
+            }
+        }.put("currency", "USD")
+        val totals = JSONObject().put("balances", JSONObject().put("checking", 12345))
+            .put("opening", 2000).put("lowest", JSONObject().put("date", "2026-10-22").put("balance", -70))
+            .put("monthEnds", JSONArray().put(JSONObject().put("date", "2026-10-31").put("balance", 250)))
+        val summary = parseForecastSummary(totals)
+        // No retained JSON. Later changes to a response cannot change the other months' cards.
+        totals.put("events", JSONArray().put(JSONObject().put("date", "2026-10-22").put("payee", "Rent")))
+        val full = parseForecast(totals)
+        totals.getJSONObject("balances").put("checking", 0)
+        totals.getJSONArray("monthEnds").getJSONObject(0).put("balance", 0)
+        assertEquals(12345L, summary.balances.getValue("checking"))
+        assertEquals(250L, summary.monthEnds.single().balance)
+        assertEquals(ForecastPoint("2026-10-22", -70), summary.lowest)
+        assertEquals(2000L, summary.opening)
+        assertEquals("Rent", full.events.single().payee)
+        val money = reportMoney(source)
+        val detail = parseReportBudget(budget(), today)
+        val report = data(listOf(month("2026-10", income = 2000, spending = 250)))
+        assertEquals(overviewModel(report, detail, forecast = full, today = today),
+            overviewModel(report, money, forecast = summary, today = today))
+        assertNull(forecastCard(parseForecastSummary(JSONObject()), money, today))
+    }
+
     @Test fun theOverviewHasACardForEachReport() {
         val ctx = parseReportBudget(budget(listOf(Triple("c1", "Groceries", "Food")), listOf(account("b1", "Checking", "cash"))), today)
         // Net worth before the range: the engine's balances just before it.

@@ -109,11 +109,12 @@ import java.util.Locale
 import java.util.UUID
 import kotlin.math.abs
 
-/** A day's band, or a transaction under it, ready to draw. */
+/** A cheap description of a lazy list item. Only composed items get display strings. */
 private sealed interface RegisterLine
 
 /** The selection's count and total as its bar last showed them, for the bar to keep while it fades away. */
 private class LastSelection { var count = 0; var total = 0L }
+private class Selection(val ids: Set<String> = emptySet(), val total: Long = 0L, val all: Boolean = false, val unapproved: Boolean = false)
 
 /**
  * What a register is of: an account or a category (or neither, for all of them), and the dates and
@@ -136,10 +137,15 @@ internal data class RegisterAsk(
     val focus: String? = null, val lineKeys: List<String> = emptyList(), val empty: Boolean = false,
 )
 
+/** Both background and foreground loads use this key. Only a matcher read uses the
+ * engine revision. Local filters, search handoffs and focus still distinguish the choices. */
+internal fun registerKeys(budget: JSONObject, filter: RegisterIndex.Filter, ask: RegisterAsk = RegisterAsk()) =
+    listOf(budget, filter, if (ask.query == null) ask.copy(revision = "", budgetKey = null) else ask)
+
 /** Where the register keeps its lines, for the last accounts or categories it showed. */
 private const val RegisterPage = "register"
 
-/** How many registers' lines are kept: each is a whole register's formatted lines. */
+/** How many registers' lines are kept: each holds the entries for one snapshot. */
 private const val RegisterScopes = 2
 
 /** Which receipts a register lists, with the lines to expand, before they're drawn ([registerPick]). */
@@ -173,7 +179,9 @@ internal suspend fun registerPick(index: RegisterIndex, filter: RegisterIndex.Fi
 
 /** The register's lines for [filter], from the snapshot's index (made once for each snapshot, whichever asks first). */
 private suspend fun registerContent(vm: BudgetViewModel, budget: JSONObject, filter: RegisterIndex.Filter, today: String, ask: RegisterAsk = RegisterAsk()): RegisterContent {
-    val index = vm.pages.derived("registerIndex", budget) { traced("ui.registerIndex") { RegisterIndex.build(budget, reimbursementsOf(vm, budget), needsCategoryLinesOf(vm, budget)) } }
+    val index = vm.pages.updating<RegisterIndex>("registerIndex", budget) { previous ->
+        traced("ui.registerIndex") { RegisterIndex.build(budget, reimbursementsOf(vm, budget), needsCategoryLinesOf(vm, budget), previous) }
+    }
     val awaiting = index.awaitingApproval(filter.account)
     if (ask.empty) return RegisterContent(emptyList(), awaiting, matcher = true)
     val pick = registerPick(index, filter, ask) { query ->
@@ -186,10 +194,10 @@ private suspend fun registerContent(vm: BudgetViewModel, budget: JSONObject, fil
 }
 
 /** What Export asks the engine for, of what the list shows: an account's own transactions, and with a search or a filter on, the lines it leaves ([ids]). */
-private fun exportRequest(account: String, filter: RegisterIndex.Filter, ids: List<String>, narrowed: Boolean = false): JSONObject {
+internal fun exportRequest(account: String, filter: RegisterIndex.Filter, narrowed: Boolean, ids: () -> List<String>): JSONObject {
     val shown = JSONObject()
     if (account.isNotBlank()) shown.put("accountId", account)
-    if (narrowed || filter != RegisterIndex.Filter()) shown.put("ids", JSONArray(ids))
+    if (narrowed || filter != RegisterIndex.Filter()) shown.put("ids", JSONArray(ids()))
     return shown
 }
 
@@ -200,7 +208,8 @@ private fun exportRequest(account: String, filter: RegisterIndex.Filter, ids: Li
 internal fun warmRegister(vm: BudgetViewModel, budget: JSONObject, language: Any?) {
     val today = LocalDate.now().toString()
     val filter = RegisterIndex.Filter()
-    vm.warm(RegisterPage, RegisterScope("", "", "", "", "", language, today), listOf(budget, filter), scopes = RegisterScopes) { registerContent(vm, budget, filter, today) }
+    vm.warm(RegisterPage, RegisterScope("", "", "", "", "", language, today), registerKeys(budget, filter),
+        scopes = RegisterScopes, tab = true) { registerContent(vm, budget, filter, today) }
 }
 
 /**
@@ -225,13 +234,13 @@ private class ApprovalWatch {
 
 /** Of [approving], the ones [lines] still show waiting for approval: approved here, ahead of the save. */
 private fun approvedAhead(lines: List<RegisterLine>?, approving: Set<String>): Set<String> =
-    if (approving.isEmpty() || lines == null) emptySet() else lines.mapNotNullTo(HashSet()) { line -> (line as? TxLine)?.takeIf { !it.approved && it.id in approving }?.id }
+    if (approving.isEmpty() || lines == null) emptySet() else lines.mapNotNullTo(HashSet()) { line -> (line as? Receipt)?.takeIf { !it.approved && it.id in approving }?.id }
 
 /** [lines] without the transactions in [gone], and without a day's band that's left with none under it. */
 private fun withoutApproved(lines: List<RegisterLine>?, gone: Set<String>): List<RegisterLine>? {
     if (lines == null || gone.isEmpty()) return lines
-    val kept = lines.filterNot { it is TxLine && it.id in gone }
-    return kept.filterIndexed { index, line -> line !is DayLine || kept.getOrNull(index + 1) is TxLine }
+    val kept = lines.filterNot { it is Receipt && it.id in gone }
+    return kept.filterIndexed { index, line -> line !is DayLine || kept.getOrNull(index + 1) is Receipt }
 }
 
 /**
@@ -264,9 +273,13 @@ private fun ApprovalNotice(count: Int, review: () -> Unit, modifier: Modifier) {
         }
     }
 }
-@Immutable private data class DayLine(val date: String, val label: String) : RegisterLine
+@Immutable private data class DayLine(val date: String, val monthFirst: Boolean) : RegisterLine
+private class Receipt(val entry: RegisterIndex.Entry, val display: RegisterDisplay) : RegisterLine {
+    val id get() = entry.id
+    val approved get() = entry.approved
+}
 @Immutable private data class TxChip(val text: String, val kind: Int)
-/** One transaction as the register draws it: everything formatted once, off the main thread. */
+/** One transaction as the register draws it, remembered for the life of the composed row. */
 @Immutable private data class TxLine(
     val id: String, val date: String, val payee: String, val transfer: Boolean, val card: Boolean, val otherAccount: String,
     val amount: Long, val amountText: String, val chips: List<TxChip>, val accountName: String, val memo: String,
@@ -275,7 +288,7 @@ private fun ApprovalNotice(count: Int, review: () -> Unit, modifier: Modifier) {
     val matched: List<MatchedLine> = emptyList(),
     /** The receipt search opened the register on: scrolled to and highlighted for a moment, never selected. */
     val focused: Boolean = false,
-) : RegisterLine
+)
 
 /** A matched line under its receipt: its category or transfer, its own amount, memo and flag. */
 @Immutable private data class MatchedLine(val label: String, val amountText: String, val memo: String, val flag: String)
@@ -291,21 +304,31 @@ private fun dayLabel(iso: String, monthFirst: Boolean) = runCatching {
     LocalDate.parse(iso).format(Money.pattern(Words[if (monthFirst) R.string.date_pattern_weekday_month_first else R.string.date_pattern_weekday_day_first]))
 }.getOrDefault(iso)
 
-/** Turns the matching entries into lines: day bands when sorted by date, and each transaction formatted. */
+/** Group on the worker. Keep the display context with each row so held rows always use their own snapshot. */
 private fun registerLines(entries: List<RegisterIndex.Entry>, order: String, accountFilter: String, budget: JSONObject, today: String,
                           matchedLines: Map<String, List<Int>> = emptyMap(), focus: String? = null): List<RegisterLine> {
-    val currency = budget.text("currency")
-    val monthFirst = budget.text("dateFormat") == "mdy"
-    val accounts = budget.rows("accounts").associateBy { it.text("id") }
-    val categories = budget.rows("categories").associate { it.text("id") to it.text("name") }
-    val uncategorized = Uncategorized(budget)
-    // A line with a subcategory shows its path, "Food & Drinks › Coffee" (Request 35).
-    val subcategories = SubcategoryIndex.of(budget)
+    val display = RegisterDisplay(budget, today, accountFilter, matchedLines, focus)
     val lines = ArrayList<RegisterLine>(entries.size + 64)
     val byDay = order == "newest" || order == "oldest"
     var day = ""
     entries.forEach { entry ->
-        if (byDay && entry.date != day) { day = entry.date; lines.add(DayLine(day, dayLabel(day, monthFirst))) }
+        if (byDay && entry.date != day) { day = entry.date; lines.add(DayLine(day, display.monthFirst)) }
+        lines.add(Receipt(entry, display))
+    }
+    return lines
+}
+
+private class RegisterDisplay(budget: JSONObject, private val today: String, private val accountFilter: String,
+                              private val matchedLines: Map<String, List<Int>>, private val focus: String?) {
+    private val currency = budget.text("currency")
+    val monthFirst = budget.text("dateFormat") == "mdy"
+    private val accounts = budget.rows("accounts").associateBy { it.text("id") }
+    private val categories = budget.rows("categories").associate { it.text("id") to it.text("name") }
+    private val uncategorized = Uncategorized(budget)
+    // A line with a subcategory shows its path, "Food & Drinks › Coffee" (Request 35).
+    private val subcategories = SubcategoryIndex.of(budget)
+
+    fun format(entry: RegisterIndex.Entry, stale: Boolean): TxLine {
         val t = entry.transaction
         val amount = entry.amountFor(accountFilter)
         val transferId = t.text("transferAccountId")
@@ -339,15 +362,15 @@ private fun registerLines(entries: List<RegisterIndex.Entry>, order: String, acc
                 0 in entry.needsCategory && splits.size == 1 -> Words[R.string.category_needed]
                 else -> splitName(t, part, categories, uncategorized, subcategories)
             }
-            MatchedLine(label, Money.signed(lineAmount, currency), (if (leg) source?.text("memo") else null)?.ifBlank { null } ?: part.text("memo"),
+            MatchedLine(label, if (stale) "–" else Money.signed(lineAmount, currency), (if (leg) source?.text("memo") else null)?.ifBlank { null } ?: part.text("memo"),
                 if (leg) source?.text("flag_color").orEmpty() else "")
         }
         val legMatch = matched.firstOrNull { it.flag.isNotEmpty() || it.memo.isNotEmpty() }?.takeIf { accountFilter.isNotBlank() && side !== entry.primary }
-        lines.add(TxLine(
+        return TxLine(
             id = entry.id, date = entry.date,
             payee = if (transferId.isNotBlank()) Words[if (amount < 0) R.string.transfer_line_to else R.string.transfer_line_from, otherName] else t.text("payee").ifBlank { Words[R.string.payee_none] },
             transfer = transferId.isNotBlank(), card = transferId.isNotBlank() && otherAccount?.text("kind") == "credit", otherAccount = other,
-            amount = amount, amountText = Money.signed(amount, currency), chips = chips,
+            amount = amount, amountText = if (stale) "–" else Money.signed(amount, currency), chips = chips,
             accountName = if (accountFilter.isBlank()) accounts[t.text("accountId")]?.text("name").orEmpty() else "",
             memo = legMatch?.memo ?: side.memo,
             cleared = if (accountFilter.isBlank()) entry.status else entry.accountStatuses[accountFilter]?.firstOrNull() ?: entry.status,
@@ -356,9 +379,8 @@ private fun registerLines(entries: List<RegisterIndex.Entry>, order: String, acc
             approved = entry.approved,
             matched = matched,
             focused = entry.id == focus,
-        ))
+        )
     }
-    return lines
 }
 
 /** After the categories, what has come back for an expense, or that the transaction is money back for one. */
@@ -519,12 +541,13 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
     val ask = remember(filter, carried, handoff, revision, datePreset) {
         val state = SavedViews.State(accountFilter, filter.search, status, flagFilter, category, datePreset, from, through, minimumAmount, maximumAmount, order, subcategory, carried)
         val whole = filter.copy(order = "newest") == RegisterIndex.Filter(account = accountFilter) && carried.isEmpty()
-        RegisterAsk(query = if (whole || filter.invalidAmount) null else RegisterQueries.live(state).toString(), revision = revision,
-            budgetKey = vm.state.value.budgetIdentity, ids = handoff?.ids?.toSet(), focus = handoff?.focus, lineKeys = handoff?.lineKeys.orEmpty(),
+        val query = if (whole || filter.invalidAmount) null else RegisterQueries.live(state).toString()
+        RegisterAsk(query = query, revision = revision, budgetKey = vm.state.value.budgetIdentity,
+            ids = handoff?.ids?.toSet(), focus = handoff?.focus, lineKeys = handoff?.lineKeys.orEmpty(),
             empty = handoff?.empty == true)
     }
     val page = rememberPage(vm, RegisterPage, RegisterScope(accountFilter, categoryFilter, initialFrom, initialThrough, initialSearch, language, today),
-        budget, filter, ask, scopes = RegisterScopes) {
+        *registerKeys(budget, filter, ask).toTypedArray(), scopes = RegisterScopes) {
         registerContent(vm, budget, filter, today, ask)
     }
     // An edit made since the matches were read: the list holds its place, amounts it could change are
@@ -532,8 +555,7 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
     val stale = ask.query != null && page.value != null && !page.current
     // The receipt search opened the register on, highlighted for a moment once it's in view.
     var flash by remember { mutableStateOf(handoff?.focus) }
-    val worked = page.value?.lines?.let { lines -> if (!stale) lines else lines.map { line ->
-        if (line is TxLine) line.copy(amountText = "–", matched = line.matched.map { it.copy(amountText = "–") }) else line } }
+    val worked = page.value?.lines
     // The ones approved here that the lines still show waiting: ahead of the save. Once current lines show
     // them approved (or don't show them), they're let go.
     val ahead = remember(worked, approving) { approvedAhead(worked, approving) }
@@ -562,8 +584,10 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
             try {
                 val content = if (made.isNotEmpty()) made else {
                     val shown = snapshotFlow { latestPage }.first { it.current || it.error != null }
-                    val ids = shown.takeIf { it.current }?.value?.lines?.mapNotNull { (it as? TxLine)?.id } ?: error(context.getString(R.string.export_register_failed))
-                    vm.await("exportRegister", exportRequest(accountFilter, latestFilter, ids, handoff?.ids != null || carried.isNotEmpty())).getOrThrow().text("items")
+                    val rows = shown.takeIf { it.current }?.value?.lines ?: error(context.getString(R.string.export_register_failed))
+                    vm.await("exportRegister", exportRequest(accountFilter, latestFilter, handoff?.ids != null || carried.isNotEmpty()) {
+                        rows.mapNotNull { (it as? Receipt)?.id }
+                    }).getOrThrow().text("items")
                 }
                 withContext(Dispatchers.IO) { replacing { mode -> context.contentResolver.openOutputStream(uri, mode) }?.bufferedWriter()?.use { it.write(content) } ?: error(context.getString(R.string.export_destination_failed)) }
             } catch (cancel: kotlinx.coroutines.CancellationException) {
@@ -582,7 +606,7 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
     LaunchedEffect(handoff?.focus) {
         val focus = handoff?.focus ?: return@LaunchedEffect
         val shown = snapshotFlow { latestPage }.first { it.current || it.error != null }
-        val index = shown.takeIf { it.current }?.value?.lines?.indexOfFirst { it is TxLine && it.id == focus } ?: return@LaunchedEffect
+        val index = shown.takeIf { it.current }?.value?.lines?.indexOfFirst { it is Receipt && it.id == focus } ?: return@LaunchedEffect
         if (index < 0) return@LaunchedEffect
         repeat(2) { withFrameNanos { } }
         registerList.scrollToItem((index - 1).coerceAtLeast(0))
@@ -600,21 +624,39 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
         val unfiltered = RegisterIndex.Filter(account = accountFilter, category = categoryFilter)
         val whole = snapshotFlow { latestPage.takeIf { it.current && latestFilter.copy(order = "newest") == unfiltered } }.first { it != null }?.value?.lines.orEmpty()
         // One that has gone from the budget since the card was made isn't there to select.
-        val found = whole.mapNotNullTo(LinkedHashSet()) { line -> (line as? TxLine)?.id?.takeIf { it in wanted } }
+        val found = whole.mapNotNullTo(LinkedHashSet()) { line -> (line as? Receipt)?.id?.takeIf { it in wanted } }
         selected = found
         if (found.isEmpty()) return@LaunchedEffect
         // A frame for the selection to take the place of what stands above the lines, and one for the list to be laid out.
         repeat(2) { withFrameNanos { } }
         // With a selection open the lines are the list's only items: the day's band above the first of them comes into view with it.
-        registerList.scrollToItem((whole.indexOfFirst { it is TxLine && it.id in found } - 1).coerceAtLeast(0))
+        registerList.scrollToItem((whole.indexOfFirst { it is Receipt && it.id in found } - 1).coerceAtLeast(0))
     }
-    val visibleIds = remember(lines) { lines.orEmpty().mapNotNull { (it as? TxLine)?.id } }
-    // What's selected among the lines as they are now: one a sync took away, or a filter now hides, isn't acted on.
-    fun chosen(): Set<String> = selected intersect visibleIds.toSet()
+    // Export and select-all need every matching ID. Ordinary navigation needs neither a scan nor a copy.
+    fun matchingIds() = lines.orEmpty().mapNotNull { (it as? Receipt)?.id }
+    val selection = remember(selected, lines, accountFilter) {
+        if (!selecting) Selection() else {
+            val ids = linkedSetOf<String>()
+            var total = 0L
+            var all = true
+            var unapproved = false
+            lines.orEmpty().forEach { row ->
+                if (row is Receipt) {
+                    if (row.id in selected) {
+                        ids.add(row.id)
+                        total += row.entry.amountFor(accountFilter)
+                        if (!row.approved) unapproved = true
+                    } else all = false
+                }
+            }
+            Selection(ids, total, all, unapproved)
+        }
+    }
+    fun chosen(): Set<String> = selection.ids
     val lastSelection = remember { LastSelection() }
-    val allSelected = selecting && selected.size >= visibleIds.size && selected.containsAll(visibleIds)
-    val selectedTotal = remember(selected, lines) { lines.orEmpty().sumOf { if (it is TxLine && it.id in selected) it.amount else 0L } }
-    val anyUnapproved = remember(selected, lines) { lines.orEmpty().any { it is TxLine && it.id in selected && !it.approved } }
+    val allSelected = selection.all
+    val selectedTotal = selection.total
+    val anyUnapproved = selection.unapproved
     val toApprove = ((page.value?.awaiting ?: 0) - ahead.size).coerceAtLeast(0)
     // Approving the last one here shows the tick from the tap; the lines' own count then holds it a moment.
     val approvedHere = (approvedIn != null && said !== approvedIn || ahead.isNotEmpty()) && lines != null
@@ -675,7 +717,7 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
                     Text(selectedSum, Modifier.spokenAmounts(selectedSum), style = MaterialTheme.typography.bodySmall.merge(Tabular), color = ur.muted)
                 }
                 // All of the lines as they are, not as they were while new ones are worked out.
-                TextButton({ selected = if (allSelected) emptySet() else visibleIds.toSet() }, enabled = page.current) {
+                TextButton({ selected = if (allSelected) emptySet() else matchingIds().toSet() }, enabled = page.current) {
                     Text(if (allSelected) stringResource(R.string.selection_none) else stringResource(R.string.selection_all), color = ur.accent, fontWeight = FontWeight.Bold)
                 }
             } else PhoneTopBar(title, subtitle = account?.let { accountTypeLabel(it, accountsView) } ?: parentTitle ?: if (from.isNotBlank() || through.isNotBlank()) dateRangeLabel(from, through)
@@ -706,7 +748,7 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
                         FilterPill(stringResource(R.string.flag_flagged), flagFilter == "__any", { flagFilter = if (flagFilter == "__any") "" else "__any" }, Icons.Outlined.Flag)
                         // The export is of what the list shows: an account's own transactions, and with a search or a filter on, the lines it leaves.
                         if (!stale) FilterPill(stringResource(R.string.common_export), false, {
-                            vm.query("exportRegister", exportRequest(accountFilter, filter, visibleIds, ask.ids != null || carried.isNotEmpty())) { csv = it.text("items"); realValues.ask(RealValues.Export) { exporter.launch("urbudget-register.csv") } }
+                            vm.query("exportRegister", exportRequest(accountFilter, filter, ask.ids != null || carried.isNotEmpty(), ::matchingIds)) { csv = it.text("items"); realValues.ask(RealValues.Export) { exporter.launch("urbudget-register.csv") } }
                         }, Icons.Outlined.FileUpload)
                     }
                 }
@@ -772,7 +814,7 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
                     }
                 }
                 val list = lines
-                val firstLine = list?.firstOrNull { it is TxLine }
+                val firstLine = list?.firstOrNull { it is Receipt }
                 // Lines that are worked out quickly come in with nothing before them; only a slow start shows the bar.
                 page.error?.let { message -> item(key = "error", contentType = "notice") { PageError(message, page.retry, pageItem().padding(horizontal = cardInset).padding(bottom = 12.dp)) } }
                 // Search's states, each its own: missing (the receipt is gone), loading (no rows shown as matches yet), stale (an edit since).
@@ -814,42 +856,45 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
                         }
                     }
                 }
-                items(list.orEmpty(), key = { line -> when (line) { is DayLine -> "d:${line.date}"; is TxLine -> line.id } },
-                    contentType = { if (it is DayLine) 0 else 1 }) { line ->
+                items(list.orEmpty(), key = { line -> when (line) { is DayLine -> "d:${line.date}"; is Receipt -> line.id } },
+                    contentType = { if (it is DayLine) 0 else 1 }) { item ->
                     val edge = when {
                         !beside -> null
-                        line === list?.firstOrNull() && !scheduledShown -> PaneListShape
-                        line === list?.lastOrNull() -> PaneListFoot
+                        item === list?.firstOrNull() && !scheduledShown -> PaneListShape
+                        item === list?.lastOrNull() -> PaneListFoot
                         else -> null
                     }
                     // A line acts on what it says (cleared, approved, which transaction): not while it's being replaced.
                     // The first transaction is where the tour points to say a tap opens one.
-                    val first = line is TxLine && line === firstLine
+                    val first = item is Receipt && item === firstLine
                     Box(pageItem().then(if (edge != null) Modifier.clip(edge) else Modifier).heldBack(page)
-                        .then(if (first) Modifier.tourTarget(pageTarget(PageHelp.TRANSACTIONS, "row")) else Modifier)) { when (line) {
-                        is DayLine -> Band(line.label)
-                        is TxLine -> TransactionLine(line, selecting, line.id in selected || !selecting && (line.id == openId || line.id == flash),
-                            open = {
-                                if (selecting) selected = if (line.id in selected) selected - line.id else selected + line.id
-                                else budget.row("transactions", line.id)?.let(edit)
-                            },
-                            select = {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                selected = if (line.id in selected) selected - line.id else selected + line.id
-                            },
-                            toggleCleared = {
-                                if (line.cleared != "reconciled") withCurrentBudget(budget, vm) {
-                                    vm.runCommand("workflow", bulkAction(setOf(line.id), "status", if (line.cleared == "cleared") "uncleared" else "cleared", accountFilter))
-                                }
-                            },
-                            approve = {
-                                withCurrentBudget(budget, vm) {
-                                    haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-                                    approving = approving + line.id
-                                    vm.runCommand("workflow", bulkAction(setOf(line.id), "approve", "", accountFilter), onFailure = { approving = approving - line.id })
-                                }
-                            },
-                            jump = { if (line.otherAccount.isNotBlank()) openAccount(line.otherAccount) }, ahead = line.id in ahead)
+                        .then(if (first) Modifier.tourTarget(pageTarget(PageHelp.TRANSACTIONS, "row")) else Modifier)) { when (item) {
+                        is DayLine -> Band(remember(item, language) { dayLabel(item.date, item.monthFirst) })
+                        is Receipt -> {
+                            val line = remember(item, stale) { item.display.format(item.entry, stale) }
+                            TransactionLine(line, selecting, line.id in selected || !selecting && (line.id == openId || line.id == flash),
+                                open = {
+                                    if (selecting) selected = if (line.id in selected) selected - line.id else selected + line.id
+                                    else budget.row("transactions", line.id)?.let(edit)
+                                },
+                                select = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    selected = if (line.id in selected) selected - line.id else selected + line.id
+                                },
+                                toggleCleared = {
+                                    if (line.cleared != "reconciled") withCurrentBudget(budget, vm) {
+                                        vm.runCommand("workflow", bulkAction(setOf(line.id), "status", if (line.cleared == "cleared") "uncleared" else "cleared", accountFilter))
+                                    }
+                                },
+                                approve = {
+                                    withCurrentBudget(budget, vm) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                                        approving = approving + line.id
+                                        vm.runCommand("workflow", bulkAction(setOf(line.id), "approve", "", accountFilter), onFailure = { approving = approving - line.id })
+                                    }
+                                },
+                                jump = { if (line.otherAccount.isNotBlank()) openAccount(line.otherAccount) }, ahead = line.id in ahead)
+                        }
                     } }
                 }
             }

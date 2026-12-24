@@ -817,7 +817,7 @@ private fun budgetKeys(vm: BudgetViewModel, budget: JSONObject, summary: JSONObj
  */
 internal fun warmBudgetMonths(vm: BudgetViewModel, budget: JSONObject, summary: JSONObject?, month: String, language: Any?, open: Boolean) {
     val shown = runCatching { YearMonth.parse(month) }.getOrNull() ?: return
-    if (!open && summary != null) vm.warm(BudgetPage, month to language, budgetKeys(vm, budget, summary).toList(), lane = "$BudgetPage:this") {
+    if (!open && summary != null) vm.warm(BudgetPage, month to language, budgetKeys(vm, budget, summary).toList(), lane = "$BudgetPage:this", tab = true) {
         val needs = vm.needsCategory()
         traced("ui.budgetModel") { buildBudgetModel(budget, summary, month, needs) }
     }
