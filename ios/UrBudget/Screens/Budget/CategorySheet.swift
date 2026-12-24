@@ -1684,6 +1684,7 @@ private struct DeleteCategoryView: View {
             payees > 0 ? String(localized: "\(payees) payee defaults", locale: .app) : nil,
             rules > 0 ? String(localized: "\(rules) rules", locale: .app) : nil,
             loans > 0 ? String(localized: "\(loans) loans", locale: .app) : nil,
+            usage.long("termDeposits") > 0 ? String(localized: "Term deposits", locale: .app) : nil,
             usage.long("assignments") > 0 ? String(localized: "its assigned money") : nil,
         ].compactMap { $0 })
     }

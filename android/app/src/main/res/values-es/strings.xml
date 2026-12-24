@@ -4385,4 +4385,8 @@
     <string name="term_deposits_due">%1$s pendientes</string>
     <string name="term_deposits_from">Mes inicial</string>
     <string name="term_deposits_to">Mes final</string>
+    <string name="deposit_budget_help">Los depósitos incluidos en el presupuesto pueden financiar categorías. El saldo queda bloqueado hasta que el banco lo libere.</string>
+    <string name="deposit_in_budget">Incluir el depósito en el presupuesto</string>
+    <string name="deposit_liquidity">Liquidez</string>
+    <string name="savings_deposits">Ahorros y depósitos</string>
 </resources>

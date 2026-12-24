@@ -28,6 +28,7 @@ import { byAdded } from "./order";
 import { getPref, usePref } from "./prefs";
 import { frequencies, useLoanActions } from "./Planning";
 import { isLoanEstimate, plannedLoanPaid } from "./loanQuote";
+import { isSavingsAccount, onBudget as inBudget } from "./accounts";
 import { TermDeposits } from "./TermDeposits";
 import { LoanHeader } from "./LoanHeader";
 import { HoldingsHeader, holdingsOf } from "./Investments";
@@ -436,17 +437,18 @@ export function TransactionsPage({
   // An account a broker fills opens on what it holds, in a view of its own that scrolls; its
   // transactions are a tab away. Coming here for particular transactions opens on them.
   const deposits = account?.accountType === "termDeposit";
-  const held = deposits || (!!account && !!holdingsOf(budget, account.id));
-  const [view, setView] = useState<"holdings" | "transactions">(register.initialFilter ? "transactions" : "holdings");
+  const savings = !!account && isSavingsAccount(account);
+  const held = savings || deposits || (!!account && !!holdingsOf(budget, account.id));
+  const [view, setView] = useState<"holdings" | "transactions">(savings || register.initialFilter ? "transactions" : "holdings");
   // Before the frame is drawn, so another account never shows a frame of the last one's view.
-  useLayoutEffect(() => setView(register.initialFilter ? "transactions" : "holdings"), [accountId, register.initialFilter]);
+  useLayoutEffect(() => setView(savings || register.initialFilter ? "transactions" : "holdings"), [accountId, register.initialFilter, savings]);
   const views = held && (
     <Tabs<"holdings" | "transactions">
       label={t("View")}
       value={view}
       onChange={setView}
       tabs={[
-        { id: "holdings", label: deposits ? t("Term deposits") : t("Holdings") },
+        { id: "holdings", label: savings ? t("Savings") : deposits ? t("Term deposits") : t("Holdings") },
         { id: "transactions", label: t("Transactions") },
       ]}
       className="account-views"
@@ -511,7 +513,7 @@ export function TransactionsPage({
         {/* Not in the register's pinned header, which stays put: this scrolls as one page. */}
         <div className="holdings-page">
           {balances}
-          {deposits ? <>{views}<TermDeposits budget={budget} accountId={account.id} transform={register.transform} /></> :
+          {deposits || savings ? <>{views}<TermDeposits savings={savings} budget={budget} accountId={account.id} transform={register.transform} /></> :
             <HoldingsHeader budget={budget} account={account} balance={summary?.balance ?? account.openingBalance} views={views} />}
         </div>
       </div>
@@ -809,7 +811,7 @@ export function Register({
   const onBudget = useCallback(
     (id: string | null | undefined) => {
       const a = id ? accountsById.get(id) : undefined;
-      return !!a && a.kind !== "tracking" && a.onBudget !== false;
+      return !!a && inBudget(a);
     },
     [accountsById],
   );

@@ -2,7 +2,7 @@
 //! their own controls and currency formatters. All amounts on rows are cents.
 use super::*;
 use crate::i18n::{language, tr, Language};
-fn l(en: &'static str, ar: &'static str) -> &'static str {
+pub(crate) fn l(en: &'static str, ar: &'static str) -> &'static str {
     if language() == Language::Arabic {
         ar
     } else {
@@ -11,6 +11,10 @@ fn l(en: &'static str, ar: &'static str) -> &'static str {
 }
 fn label(mode: &str) -> &'static str {
     match mode {
+        "includeBudget" => l("Include in budget", "تضمين في الميزانية"),
+        "excludeBudget" => l("Exclude from budget", "استبعاد من الميزانية"),
+        "link" => l("Link category", "ربط فئة"),
+        "unlink" => l("Unlink category", "إلغاء ربط الفئة"),
         "batch" => l("Combined credit", "دفعة مجمّعة"),
         "open" => l("Open certificate", "ربط وديعة"),
         "existing" => l("Use existing balance", "من الرصيد الحالي"),
@@ -26,13 +30,13 @@ fn label(mode: &str) -> &'static str {
 fn action(mode: &str, account: &str, id: &str) -> Value {
     json!({"label":label(mode),"params":{"mode":mode,"accountId":account,"id":id}})
 }
-fn row(title: &str, detail: &str, amount: i64) -> Value {
+pub(crate) fn row(title: &str, detail: &str, amount: i64) -> Value {
     json!({"title":title,"detail":detail,"amount":amount,"actions":[]})
 }
-fn amount(v: &Value, k: &str) -> i64 {
+pub(crate) fn amount(v: &Value, k: &str) -> i64 {
     v[k].as_i64().unwrap_or(0)
 }
-fn section(sections: &mut Vec<Value>, title: &str, rows: Vec<Value>) {
+pub(crate) fn section(sections: &mut Vec<Value>, title: &str, rows: Vec<Value>) {
     if !rows.is_empty() {
         sections.push(json!({"title":title,"rows":rows}))
     }
@@ -49,11 +53,22 @@ pub fn page(b: &Budget, p: &Value) -> Result<Value, String> {
         let account = text(a, "accountId");
         let mut line = row(
             text(a, "name"),
-            l("Register balance", "رصيد الحساب"),
+            budget_label(a["onBudget"] == true),
             amount(a, "balance"),
         );
         if a["archived"] == false {
-            line["actions"] = json!([action("open", account, "")]);
+            line["actions"] = json!([
+                action("open", account, ""),
+                action(
+                    if a["onBudget"] == true {
+                        "excludeBudget"
+                    } else {
+                        "includeBudget"
+                    },
+                    account,
+                    ""
+                )
+            ]);
             if data["certificates"]
                 .as_array()
                 .unwrap()
@@ -184,7 +199,38 @@ pub fn page(b: &Budget, p: &Value) -> Result<Value, String> {
             .map(|m| action(m, text(t, "accountId"), id))
             .collect(),
         );
+        if t["onBudget"] == true {
+            let account = text(t, "accountId");
+            r["actions"]
+                .as_array_mut()
+                .unwrap()
+                .push(action("link", account, id));
+        }
         active.push(r);
+        if t["onBudget"] == true {
+            for link in t["links"].as_array().into_iter().flatten() {
+                let mut line = row(
+                    text(link, "name"),
+                    &format!(
+                        "{} · {}",
+                        text(t, "reference"),
+                        l("Linked principal", "الأصل المرتبط")
+                    ),
+                    amount(link, "amount"),
+                );
+                let mut actions = vec![];
+                for mode in ["link", "unlink"] {
+                    let mut a = action(mode, text(t, "accountId"), id);
+                    if mode == "link" {
+                        a["label"] = json!(l("Edit link", "تعديل الربط"))
+                    }
+                    a["params"]["categoryId"] = link["id"].clone();
+                    actions.push(a)
+                }
+                line["actions"] = json!(actions);
+                active.push(line);
+            }
+        }
     }
     section(&mut sections, l("Certificates", "شهادات الإيداع"), active);
     let span = format!("{} – {}", text(&data, "from"), text(&data, "to"));
@@ -237,15 +283,15 @@ pub fn page(b: &Budget, p: &Value) -> Result<Value, String> {
         json!({"sections":sections,"title":l("Term deposits","الودائع لأجل"),"save":l("Save","حفظ"),"cancel":l("Cancel","إلغاء")}),
     )
 }
-fn field(name: &str, label: &str, value: &str, kind: &str) -> Value {
+pub(crate) fn field(name: &str, label: &str, value: &str, kind: &str) -> Value {
     json!({"name":name,"label":label,"value":value,"kind":kind,"options":[]})
 }
-fn choice(name: &str, label: &str, value: &str, options: Vec<Value>) -> Value {
+pub(crate) fn choice(name: &str, label: &str, value: &str, options: Vec<Value>) -> Value {
     let mut f = field(name, label, value, "choice");
     f["options"] = Value::Array(options);
     f
 }
-fn option(id: &str, name: &str) -> Value {
+pub(crate) fn option(id: &str, name: &str) -> Value {
     json!({"id":id,"name":name})
 }
 fn display(n: Option<i64>) -> String {
@@ -255,6 +301,10 @@ pub fn form(b: &Budget, p: &Value) -> Result<Value, String> {
     let on = report::today(p)?;
     let account = text(p, "accountId");
     let mode = text(p, "mode");
+    if matches!(mode, "includeBudget" | "excludeBudget") {
+        return budgeting::membership_form(b, p);
+    }
+    let on_budget = budgeting::included(b, account);
     let opening = matches!(mode, "open" | "existing");
     let renewing = matches!(mode, "renewPrincipal" | "renewAll");
     let editing = mode == "edit";
@@ -262,6 +312,9 @@ pub fn form(b: &Budget, p: &Value) -> Result<Value, String> {
     let term = rows
         .iter()
         .find(|t| t.account_id == account && t.id == text(p, "id") && t.pending());
+    if matches!(mode, "link" | "unlink") {
+        return budgeting::link_form(b, term.ok_or(budgeting::STALE)?, p);
+    }
     if !opening && mode != "batch" && term.is_none() {
         return Err("This certificate is no longer active.".into());
     }
@@ -290,7 +343,8 @@ pub fn form(b: &Budget, p: &Value) -> Result<Value, String> {
             .map(|c| option(&c.id, &c.name)),
     );
     let mut fields = vec![];
-    let mut params = json!({"mode":mode,"accountId":account});
+    let mut params =
+        json!({"mode":mode,"accountId":account,"budgetStatus":if on_budget{"on"}else{"off"}});
     if let Some(t) = term {
         params["id"] = json!(t.id);
         params["revision"] = json!(revision(t))
@@ -552,7 +606,7 @@ pub fn form(b: &Budget, p: &Value) -> Result<Value, String> {
             "",
             "money",
         ));
-        if mode != "renewAll" {
+        if mode != "renewAll" || on_budget {
             fields.push(choice(
                 "feeCategoryId",
                 l("Fee category", "فئة الرسوم"),
@@ -561,7 +615,7 @@ pub fn form(b: &Budget, p: &Value) -> Result<Value, String> {
             ))
         }
     }
-    if matches!(mode, "open" | "redeem" | "partial") {
+    if !on_budget && matches!(mode, "open" | "redeem" | "partial") {
         let default = term
             .and_then(|t| t.category_id.as_deref())
             .filter(|id| categories.iter().any(|c| c["id"] == *id))

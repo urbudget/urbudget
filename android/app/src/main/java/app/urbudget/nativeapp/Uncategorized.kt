@@ -16,7 +16,7 @@ class Uncategorized(budget: JSONObject) {
         budget.optJSONArray("accounts")?.let { accounts ->
             for (i in 0 until accounts.length()) {
                 val a = accounts.optJSONObject(i) ?: continue
-                onBudget[a.optString("id")] = a.optString("kind") != "tracking" && a.optBoolean("onBudget", true)
+                onBudget[a.optString("id")] = AccountTypes.onBudget(a)
             }
         }
     }

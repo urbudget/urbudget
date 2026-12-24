@@ -8,3 +8,8 @@
 .td-fields { display:grid; gap:12px; grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr)); margin-bottom:18px; }
 .td-fields label { min-width:0; display:grid; gap:5px; align-content:end; }
 .td-fields :is(input,select) { width:100%; min-width:0; }
+.td-bar { grid-column:1/-1; height:5px; background:var(--border); border-radius:5px; }
+.td-bar > span { display:block; height:100%; border-radius:inherit; background:var(--accent); }
+.td-monitor { display:flex; flex-wrap:wrap; align-items:center; gap:6px 16px; width:100%; margin-block:6px; padding:10px 14px; border:1px solid var(--border); border-radius:var(--radius-lg); font-size:13px; font-variant-numeric:tabular-nums; }
+.td-monitor strong { color:var(--accent); margin-inline-end:auto; }
+.td-monitor.td-warning span:first-of-type { color:var(--negative); font-weight:600; }

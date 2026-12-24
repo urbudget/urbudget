@@ -76,6 +76,7 @@ fn action_change(k: &str, old: Option<&Value>, new: Option<&Value>) -> Write {
             | "loans"
             | "investments"
             | crate::deposits::KEY
+            | crate::savings::KEY
             | "schedules"
             | "subcategories"
     );
@@ -1552,4 +1553,21 @@ fn simultaneous_term_deposit_renewals_never_double_credit_profit(){
     assert_eq!(data["totals"]["balance"],80900);
     assert_eq!(data["totals"]["gain"],900);
     assert_eq!(data["certificates"].as_array().unwrap().len(),2);
+}
+
+#[test]
+fn simultaneous_savings_interest_credits_create_one_link_and_one_inflow() {
+    use crate::commands::{Step, execute_save};
+    use serde_json::json;
+    let before: Budget = serde_json::from_value(json!({"name":"Savings","currency":"USD","schemaVersion":5,"accounts":[
+        {"id":"bank","name":"Checking","kind":"cash","openingBalance":100000,"archived":false},
+        {"id":"save","name":"Savings","kind":"cash","accountType":"savings","openingBalance":50000,"archived":false}],
+        "categories":[],"assignments":[],"transactions":[]})).unwrap();
+    let credit = || execute_save(&before, vec![Step::Command { method:"savings".into(), params:
+        json!({"mode":"credit","accountId":"save","date":"2024-01-31","amount":"9.25","destination":"bank"}) }],true).unwrap().action.unwrap();
+    let merged = actions::execute(before.clone(),vec![credit(),credit()]).unwrap();
+    let data = crate::savings::report(&merged.budget,&json!({"today":"2024-02-10"})).unwrap();
+    assert_eq!(merged.budget.transactions.len(),1);
+    assert_eq!(data["savings"]["distributed"],925);
+    assert_eq!(data["combined"]["balance"],50000);
 }

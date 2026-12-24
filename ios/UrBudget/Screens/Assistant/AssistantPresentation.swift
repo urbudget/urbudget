@@ -1070,7 +1070,7 @@ enum AssistantStart {
     static func uncategorized(before: JSON, after: JSON) -> Imported {
         let known = Set(before.rows("transactions").map { $0.text("id") })
         var budgeted: [String: String] = [:]
-        for account in after.rows("accounts") where account.text("kind") != "tracking" && account.flag("onBudget", true) {
+        for account in after.rows("accounts") where AccountTypes.onBudget(account) {
             budgeted[account.text("id")] = account.text("name")
         }
         var placeholders: Set<String> = ["local-uncategorized"]

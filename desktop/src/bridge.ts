@@ -499,8 +499,8 @@ export const api = {
   investmentPage: (budget: Budget, accountId: string, signal?: AbortSignal) =>
     engineRead<HoldingsPage | null>(budget, "investmentPage", { accountId }, signal),
   /** Saves the investments report as CSV: its months, today's holdings, and the income by month. */
-  exportInvestments: (budget: Budget, filter: ReportFilter) =>
-    asked(() => read<string | null>(budget, "export_investments", { filter, today: today() })),
+  exportInvestments: (budget: Budget, filter: ReportFilter, savings = false) =>
+    asked(() => read<string | null>(budget, "export_investments", { filter, today: today(), savings })),
   /** One of the engine's reads (`engineRead`): a loan's figures, a target editor's fields, a report's lines. */
   engineRead,
   /** The schedules due in the `days` days from `today` (schedules.rs `schedulesSummary`). */

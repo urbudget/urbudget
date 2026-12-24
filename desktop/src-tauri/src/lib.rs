@@ -148,7 +148,13 @@ fn export_investments(
     patch: Option<Patch>,
     filter: reports::Filter,
     today: String,
+    savings: Option<bool>,
 ) -> Result<Option<String>, String> {
+    if savings == Some(true) {
+        let params = serde_json::json!({"today":today,"from":filter.from,"to":filter.to,"accountIds":filter.account_ids});
+        let data = runtime.db.read(patch, |b| urbudget_core::savings::csv(b, &params))?;
+        return save::file(&window, &save::dated("Savings and Deposits", "csv"), save::Kind::Csv, data.as_bytes());
+    }
     let data = runtime.db.read(patch, |b| urbudget_core::investment_stats::csv(b, &urbudget_core::investment_stats::portfolio_on(b, &filter, Some(&today))?))?;
     save::file(&window, &save::dated("Investments", "csv"), save::Kind::Csv, data.as_bytes())
 }

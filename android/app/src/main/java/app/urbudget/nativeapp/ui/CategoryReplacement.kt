@@ -239,5 +239,6 @@ private fun usageText(usage: JSONObject): String = listOfNotNull(
     usage.optInt("payees").takeIf { it > 0 }?.let { Words.countAs(R.plurals.category_usage_payees, it.toLong(), grouped(it)) },
     usage.optInt("rules").takeIf { it > 0 }?.let { Words.countAs(R.plurals.category_usage_rules, it.toLong(), grouped(it)) },
     usage.optInt("loans").takeIf { it > 0 }?.let { Words.countAs(R.plurals.category_usage_loans, it.toLong(), grouped(it)) },
+    if (usage.optInt("termDeposits") > 0) Words[R.string.account_type_term_deposit] else null,
     if (usage.optInt("assignments") > 0) Words[R.string.category_usage_assigned] else null,
 ).joinToString(Words[R.string.list_separator])

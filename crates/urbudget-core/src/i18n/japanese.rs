@@ -40,6 +40,7 @@ pub(super) const SERVER: &[(&str, &str)] = &[
 ];
 
 pub(super) const MESSAGES: &[(&str, &str)] = &[
+    ("Liquidity", "流動性"),
     ("Term deposits", "定期預金"),
     ("Owner", "所有者"),
     ("Editor", "編集者"),

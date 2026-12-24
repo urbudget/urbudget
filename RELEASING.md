@@ -110,9 +110,9 @@ Schedule shared budgets and live updates separately. The Durable Object needed f
 updates has its own deployment and rollback boundary. Local history trials do not enable
 file conversion or authorize a release.
 
-**Term deposits and older devices**
+**Term deposits, savings plans and older devices**
 
-Creating a term deposit account requires budget schema 5 and SQLite protocol 7.
+Creating a term deposit account or saving a savings plan requires budget schema 5 and SQLite protocol 7.
 Test the first edit with a copy of an older budget and verify the pre-upgrade backup.
 Older apps must update before they can write that budget again, even after undo.
 Opening an ordinary budget leaves its format unchanged. Protocol 6 remains reserved

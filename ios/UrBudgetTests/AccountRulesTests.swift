@@ -19,6 +19,38 @@ final class AccountRulesTests: XCTestCase {
         try NativeCore.engine("accountView", budget: budget, params: purchase.map { ["purchase": $0] } ?? [:])
     }
 
+    func testSavingsInterestIsForecastToCheckingAndStaysOutOfPostedEarnings() throws {
+        var budget = bare([["id": "bank", "kind": "cash"], ["id": "save", "kind": "cash", "accountType": "savings", "openingBalance": 3_650_000]])
+        budget["schemaVersion"] = 5
+        budget["savingsPlans"] = [["id": "save", "terms": [["id": "2024-01-01", "ratePpm": 10_000, "method": "daily365",
+            "frequency": 1, "payDay": 0, "destination": "bank"]]]]
+        let params: JSON = ["today": "2024-01-15"]
+        let data = try NativeCore.engine("savingsReport", budget: budget, params: params)
+        XCTAssertEqual(data["combined"].long("liquid"), 3_650_000)
+        XCTAssertEqual(data["estimates"][0].text("destination"), "bank")
+        XCTAssertEqual(data["estimates"][0].long("amount"), 3_100)
+        XCTAssertEqual(data["savings"].long("earned"), 0)
+        let page = try NativeCore.engine("savingsPage", budget: budget, params: ["accountId": "save", "today": "2024-01-15"])
+        XCTAssertEqual(page["sections"][0]["rows"][0].rows("actions").count, 3)
+    }
+
+    func testBudgetedCDIsLockedUntilRedemption() throws {
+        var budget = bare([["id": "bank", "kind": "cash", "openingBalance": 100_000],
+                           ["id": "cd", "kind": "tracking", "accountType": "termDeposit", "onBudget": true, "openingBalance": 250_000]])
+        budget["schemaVersion"] = 5
+        budget["termDeposits"] = [["id": "t", "accountId": "cd", "reference": "0007", "start": "2026-01-02",
+            "maturity": "2026-10-20", "principal": 250_000, "quoted": 8_325, "interval": 0, "destination": "bank", "plan": "redeem"]]
+        let params: JSON = ["today": "2026-10-16", "through": "2026-10-24"]
+        let data = try NativeCore.engine("liquidityReport", budget: budget, params: params)
+        XCTAssertTrue(AccountTypes.onBudget(budget["accounts"][1]))
+        XCTAssertEqual(data.long("liquid"), 100_000)
+        XCTAssertEqual(data.long("locked"), 250_000)
+        XCTAssertEqual(data.long("budgetFunds"), 350_000)
+        XCTAssertEqual(data.long("inflow"), 258_325)
+        let form = try NativeCore.engine("termDepositForm", budget: budget, params: ["mode": "excludeBudget", "accountId": "cd", "today": "2026-10-16"])
+        XCTAssertEqual(form["review"][0].long("before") - form["review"][0].long("after"), 250_000)
+    }
+
     func testTermDepositCashAndProfitUseTheCorrectCheckingAccounts() throws {
         var budget = bare([["id": "principal", "kind": "cash"], ["id": "profit", "kind": "cash"],
                            ["id": "cd", "kind": "tracking", "accountType": "termDeposit", "openingBalance": 250_000]])

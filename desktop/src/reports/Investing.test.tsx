@@ -412,3 +412,22 @@ it("shows only Trading's position and dated income when inspecting Trading", () 
   expect(dialog.textContent).toContain("$4.00");
   expect(dialog.textContent).not.toContain("$32,000.00");
 });
+
+it("opens Savings & Deposits without holdings and exports the combined account filter", async () => {
+  const budget = investingBudget();
+  budget.investments = [];
+  budget.accounts.push({ id: "reserve", name: "Reserve", kind: "cash", accountType: "savings", archived: false, openingBalance: 75000 });
+  mocked.read.mockImplementation(async (_budget: unknown, method: string) => {
+    if (method === "savingsReport") return { combined: { balance: 75000, liquid: 75000, depositBalance: 0 }, months: [] };
+    if (method === "savingsPage") return { sections: [{ title: "Balances today", rows: [{title: "Liquid savings", detail: "", amount: 75000, actions: []}] }] };
+    return method === "forecast" ? engineForecast() : investingReport();
+  });
+  reports(budget);
+  expect(reportTabs()).toContain("Savings & Deposits");
+  expect(reportTabs()).not.toContain("Investments");
+  fireEvent.click(screen.getByRole("tab", { name: "Savings & Deposits" }));
+  await screen.findByText("Liquid savings");
+  mocked.exportInvestments.mockClear();
+  fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
+  await waitFor(() => expect(mocked.exportInvestments).toHaveBeenCalledWith(budget, expect.objectContaining({ accountIds: [], categoryIds: [] }), true));
+});

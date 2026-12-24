@@ -100,12 +100,15 @@ pub struct Counts {
     /// Months with money assigned to the category (not counting empty assignments).
     pub assignments: usize,
     pub loans: usize,
+    /// Active certificates with a principal category or earmarked amount.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub term_deposits: Option<usize>,
     /// The category's own subcategories, which go with it.
     pub subcategories: usize,
 }
 impl Counts {
     fn used(&self) -> bool {
-        self.lines + self.schedules + self.payees + self.rules + self.assignments + self.loans + self.subcategories > 0
+        self.term_deposits.is_some() || self.lines + self.schedules + self.payees + self.rules + self.assignments + self.loans + self.subcategories > 0
     }
 }
 
@@ -120,6 +123,8 @@ fn usage(b: &Budget, id: &str) -> Counts {
     c.schedules = list(b, "schedules").filter(|s| splits_json(s).any(|p| p["categoryId"] == id)).count();
     c.payees = list(b, "payees").filter(|p| p["categoryId"] == id).count();
     c.rules = list(b, "payeeRules").filter(|r| r["categoryId"] == id).count();
+    let deposits = crate::deposits::category_usage(b, id);
+    c.term_deposits = (deposits > 0).then_some(deposits);
     c.loans = list(b, "loans").filter(|l| l["categoryId"] == id).count();
     // An empty assignment holds no money: it goes with the category.
     c.assignments = b.assignments.iter().filter(|a| a.category_id == id && a.amount != 0).count();
@@ -379,6 +384,9 @@ fn perform_checked(b: &mut Budget, r: &Request) -> Result<Counts, ReplacementFai
     }
     if let Some(definitions) = b.extra.get_mut(KEY).and_then(Value::as_array_mut) {
         definitions.retain(|d| d["categoryId"] != id);
+    }
+    if counts.term_deposits.is_some() {
+        crate::deposits::replace_category(b, id, replacement).map_err(ReplacementFailure::Execution)?;
     }
     crate::workflows::merge_assignments(b, id, replacement, &category.name, &r.at).map_err(ReplacementFailure::Execution)?;
     b.categories.retain(|c| c.id != id);

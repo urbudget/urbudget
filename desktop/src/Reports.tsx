@@ -21,7 +21,7 @@ import { NEEDS_CATEGORY } from "./uncategorized";
 import { groupNames } from "./categories";
 import { HeaderSlot, PageHidden, Placeholder, PageProgress, Popover, Tabs, useBack, useKeptRoom, usePageData, useToast, warmPage, type WarmOptions } from "./ui";
 import { today, type Budget } from "./types";
-import { reportGroupOf } from "./accounts";
+import { isSavingsAccount, reportGroupOf } from "./accounts";
 import type { RegisterFilter } from "./Register";
 import { NOTHING_OPEN, OTHER, SERIES, firstDay, fmt, groupLabel, lastDay, type Figure, type ReportData, type Scope } from "./reports/shared";
 import { TransactionsDialog, type LineQuery } from "./reports/TransactionsDialog";
@@ -41,7 +41,7 @@ import { customPeriod, defaultPeriod, period as periodOf, showsStrip, stepPeriod
 import { msg, t, tn, tnc, useLanguage } from "./i18n";
 import "./reports.css";
 
-// Six reports, each answering one question. A report's views are the report bodies that answer
+// Reports, each answering one question. A report's views are the report bodies that answer
 // it in different ways; the switch under its title chooses among them.
 
 /** A report body: one of a report's views. */
@@ -56,13 +56,14 @@ type ViewId =
   | "networth"
   | "balances"
   | "balance"
+  | "savingsDeposits"
   | "deposits"
   | "performance"
   | "allocation"
   | "earnings"
   | "forecast"
   | "age";
-export type ReportKey = "spending" | "income" | "networth" | "balance" | "investments" | "forecast";
+export type ReportKey = "spending" | "income" | "networth" | "balance" | "investments" | "savingsDeposits" | "forecast";
 /** Where Reports is: on the overview, or in a report. */
 type Place = "overview" | ReportKey;
 type ViewInfo = {
@@ -177,6 +178,13 @@ const REPORTS: ReportInfo[] = [
     ],
   },
   {
+    id: "savingsDeposits",
+    label: msg("Savings & Deposits"),
+    question: msg("Available balances, term deposits and earnings."),
+    icon: Landmark,
+    views: [{ id: "savingsDeposits", label: msg("Savings & Deposits"), blurb: msg("Available balances, term deposits and earnings."), own: true }],
+  },
+  {
     id: "forecast",
     label: msg("Forecast"),
     question: msg("What's coming up?"),
@@ -259,7 +267,7 @@ function accountGroupsOf(budget: Budget, investing: boolean, forecasting: boolea
     { id: "tracking", name: msg("Tracking") },
     { id: "closed", name: msg("Closed") },
   ] as const)
-    .map((g) => ({ ...g, items: budget.accounts.filter((a) => reportGroupOf(a) === g.id) }))
+    .map((g) => ({ ...g, items: budget.accounts.filter((a) => reportGroupOf(a) === g.id && (!forecasting || a.accountType !== "termDeposit")) }))
     // The forecast is of budget accounts, and the investment views of accounts with holdings.
     .map((g) => ({ ...g, items: g.items.filter((a) => !investing || held.has(a.id)) }))
     .filter((g) => g.items.length && (!forecasting || g.id === "budget"));
@@ -559,11 +567,13 @@ export function Reports({
   // The Investments report is there once an account has holdings.
   const held = useMemo(() => new Set(holdingAccounts(budget).map((a) => a.id)), [budget.accounts, budget.investments]);
   const depositIds = useMemo(() => new Set(budget.accounts.filter(a => a.accountType === "termDeposit").map(a => a.id)), [budget.accounts]);
+  const savingsIds = useMemo(() => new Set([...depositIds, ...budget.accounts.filter(isSavingsAccount).map(a => a.id)]), [budget.accounts, depositIds]);
   const reports = useMemo(() => {
-    if (!depositIds.size) return held.size ? REPORTS : REPORTS.filter(r => r.id !== "investments");
+    const visible = savingsIds.size ? REPORTS : REPORTS.filter(r => r.id !== "savingsDeposits");
+    if (!depositIds.size) return held.size ? visible : visible.filter(r => r.id !== "investments");
     const deposits: ViewInfo = { id: "deposits", label: msg("Term deposits"), blurb: msg("Upcoming maturities and deposit earnings."), own: true };
-    return REPORTS.map(r => r.id !== "investments" ? r : { ...r, views: held.size ? [...r.views, deposits] : [deposits] });
-  }, [held, depositIds]);
+    return visible.map(r => r.id !== "investments" ? r : { ...r, views: held.size ? [...r.views, deposits] : [deposits] });
+  }, [held, depositIds, savingsIds]);
   // Reports opens on the overview when the app starts, and afterwards where the person was.
   const [at, setAt] = useState<{ place: Place; views: Views }>(() => {
     const views = loadViews();
@@ -643,6 +653,7 @@ export function Reports({
   const openAccount = onOpenAccount && ((id: string, back?: string) => leave(() => onOpenAccount(id, back ?? here)));
 
   const investing = report?.id === "investments";
+  const savings = report?.id === "savingsDeposits";
   const forecasting = view?.id === "forecast";
   // The overview's first cards are of spending by category too, over its own six months.
   const byCategory = !view || !!view.categories;
@@ -655,7 +666,7 @@ export function Reports({
   const groupOf = useMemo(() => new Map(reportCategories.map((c) => [c.id, c.group])), [reportCategories]);
   const nameOf = useMemo(() => new Map(reportCategories.map((c) => [c.id, c.name])), [reportCategories]);
   const spendingGroups = useMemo(() => spendingGroupsOf(budget), [budget.categories, budget.groupOrder]);
-  const accountGroups: FilterGroup[] = accountGroupsOf(budget, investing, forecasting, view?.id === "deposits" ? depositIds : new Set([...held, ...depositIds]))
+  const accountGroups: FilterGroup[] = accountGroupsOf(budget, investing || savings, forecasting, savings ? savingsIds : view?.id === "deposits" ? depositIds : new Set([...held, ...depositIds]))
     .map((g) => ({ name: t(g.name), items: g.items.map((a) => ({ id: a.id, label: a.name })) }));
   const categoryGroups: FilterGroup[] = spendingGroups.map((g) => ({
     name: groupLabel(g),
@@ -785,7 +796,7 @@ export function Reports({
     if (inside.category !== null && !none) return exportSubcategories({ ...filter, parentCategoryId: inside.category });
     const fail = (e: unknown) => toast({ message: errorText(e), tone: "error" });
     try {
-      const path = await (investing ? api.exportInvestments : api.exportReports)(budget, filter);
+      const path = savings ? await api.exportInvestments(budget, filter, true) : await (investing ? api.exportInvestments : api.exportReports)(budget, filter);
       if (path) toast({ message: t("Report exported."), action: { label: t("Show in folder"), onClick: () => void api.reveal(path).catch(fail) } });
     } catch (e) {
       fail(e);
@@ -976,6 +987,8 @@ export function Reports({
         )}
         {forecasting ? (
             <Forecast key={budgetId} budget={budget} accounts={accounts} inspect={inspect} edit={edit} />
+          ) : savings ? (
+            <TermDeposits budget={budget} savings filter={filter} />
           ) : view.id === "deposits" ? (
             <TermDeposits budget={budget} filter={filter} />
           ) : investing ? (<>

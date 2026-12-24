@@ -273,7 +273,7 @@ pub fn calculate_on(b: &Budget, f: &Filter, today: Option<&str>) -> Result<Repor
     let mut days = BTreeMap::new();
     let mut income = 0;
     let mut spending = 0;
-    let profits = crate::deposits::profit_ids(b);
+    let profits = crate::savings::interest_and_deposit_ids(b);
     let mut invested = 0;
     let mut opening_accounts: BTreeMap<_, _> = b
         .accounts
@@ -344,14 +344,16 @@ pub fn calculate_on(b: &Budget, f: &Filter, today: Option<&str>) -> Result<Repor
                     *n -= t.amount;
                 }
             }
-            let Some(side) = scope.side(t) else { continue };
-            // Starting balances initialize the ledger rather than period cash flow.
-            let flow = scope.cash_flow(t, &side);
+            // Budget income includes reinvested profit. Cash flow follows the
+            // liquid side of a placement or withdrawal and excludes that profit.
+            let side = scope.side(t);
+            let flow = scope.liquid_flow(t, side.as_ref());
             if flow > 0 {
                 row.inflow += flow;
             } else {
                 row.outflow -= flow;
             }
+            let Some(side) = side else { continue };
             for part in &t.splits {
                 let payee_name = ledger::split_payee(t, part);
                 let (category, amount) = match scope.part(t, &side, part) {
@@ -548,6 +550,8 @@ pub struct Forecast {
     /// scheduled payment already due and not entered is here once, on the first future day, with
     /// its original due date (B02).
     pub events: Vec<ForecastEvent>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub savings_interest: Vec<crate::savings::Estimate>,
     /// What is due today or overdue and not entered, for the chosen accounts: each schedule's and
     /// each planned loan's, grouped, with whether the line counts it on the first future day.
     pub due_now: Vec<DueNow>,
@@ -606,15 +610,16 @@ pub(crate) fn project(b: &Budget, today: &str, through: &str, account_ids: &[Str
         return Err(t!("Choose up to five years ahead."));
     }
     let accounts: HashMap<_, _> = b.accounts.iter().map(|a| (a.id.as_str(), a)).collect();
-    let on_budget = |id: &str| accounts.get(id).is_some_and(|a| a.on_budget());
-    let investing = crate::investments::invested_accounts(b);
-    let deposit_profits = crate::deposits::profit_ids(b);
+    let on_budget = |id: &str| accounts.get(id).is_some_and(|a| a.in_cash_forecast());
+    let mut investing = crate::investments::invested_accounts(b);
+    investing.extend(b.accounts.iter().filter(|a| crate::deposits::is_account(a)).map(|a| a.id.as_str()));
+    let deposit_profits = crate::savings::interest_and_deposit_ids(b);
     let payment_categories: HashSet<_> = b.categories.iter().filter(|c| c.payment_account().is_some())
         .map(|c| c.id.as_str()).collect();
     let mut balances: BTreeMap<String, i64> = b
         .accounts
         .iter()
-        .filter(|a| a.on_budget())
+        .filter(|a| a.in_cash_forecast())
         .map(|a| (a.id.clone(), a.opening_balance))
         .collect();
     let entries = ledger::transactions(b);
@@ -716,7 +721,7 @@ pub(crate) fn project(b: &Budget, today: &str, through: &str, account_ids: &[Str
             }
             Ok(())
         };
-    let whole = b.accounts.iter().filter(|a| a.on_budget() && !a.archived).all(|a| ids.contains(&a.id));
+    let whole = b.accounts.iter().filter(|a| a.in_cash_forecast() && !a.archived).all(|a| ids.contains(&a.id));
     let tomorrow = start.succ_opt().ok_or_else(|| t!("Invalid date"))?.to_string();
     let counted = tomorrow.as_str() <= through;
     let mut due_now = vec![];
@@ -864,6 +869,14 @@ pub(crate) fn project(b: &Budget, today: &str, through: &str, account_ids: &[Str
         work.event(e.amount)?;
         events.push(e);
     }
+    let savings_interest = crate::savings::project(b, today, through, &balances, &events)?;
+    for payment in savings_interest.iter().filter(|e| e.offsets_income && ids.contains(&e.destination)) {
+        if let Some(n) = income_by_month.get_mut(&payment.date[..7]) { *n -= payment.amount; }
+    }
+    for payment in savings_interest.iter().filter(|e| !e.covered) {
+        work.event(payment.amount)?;
+        events.push(payment.event(b));
+    }
     let incomplete = loan.incomplete;
     let loans: Vec<_> = loan.payments.into_iter()
         .filter(|p| p.source_account_id.as_ref().map_or(whole, |a| ids.contains(a)))
@@ -925,6 +938,7 @@ pub(crate) fn project(b: &Budget, today: &str, through: &str, account_ids: &[Str
     Ok(Forecast {
         balances,
         closing_balances,
+        savings_interest,
         events,
         due_now,
         incomplete,

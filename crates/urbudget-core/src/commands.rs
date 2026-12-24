@@ -104,6 +104,7 @@ const WRITERS: &[(&str, Writer)] = &[
     ("workflow", Writer::Workflow),
     ("saveTransaction", Writer::Transaction),
     ("termDeposit", Writer::Posting),
+    ("savings", Writer::Posting),
     ("holdingsRecord", Writer::Posting),
     ("reimburse", Writer::Posting),
     ("unreimburse", Writer::Posting),
@@ -284,6 +285,7 @@ fn record(mut budget: Budget, method: &str, p: &Value, writes: &mut CommandWrite
             budget = accounts::card_payment(budget, payment)?;
         }
         // An account with its payment category, and an edit to one with it (`accounts::create`, `update`).
+        "savings" => crate::savings::apply(&mut budget, p)?,
         "termDeposit" => crate::deposits::apply(&mut budget, p)?,
         "accountCreate" => {
             budget = accounts::create(budget, serde_json::from_value(p.clone()).map_err(|error| format!("Invalid account: {error}"))?)?;
@@ -308,7 +310,7 @@ fn record(mut budget: Budget, method: &str, p: &Value, writes: &mut CommandWrite
         && budget.transactions.iter().any(|t| t.extra.contains_key(crate::posting_facts::KEY)) {
         budget.schema_version = 4;
     }
-    if method=="termDeposit" || matches!(method,"accountCreate"|"accountUpdate") && p["accountType"]=="termDeposit" {
+    if matches!(method, "termDeposit" | "savings") || matches!(method,"accountCreate"|"accountUpdate") && p["accountType"]=="termDeposit" {
         budget.schema_version=budget.schema_version.max(5);
     }
     if matches!(owner, Writer::Workflow | Writer::Account) {
@@ -576,6 +578,12 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
         "reimbursementPreview" => encode(reimburse::preview(budget, &serde_json::from_value(p.clone()).map_err(|e| format!("Invalid reimbursement: {e}"))?)?),
         // The accounts as every client lists and uses them, with where a purchase in `purchase`'s
         // context starts (accounts.rs `view_with`).
+        "savingsPage" => crate::savings::page(budget, p),
+        "savingsForm" => crate::savings::form(budget, p),
+        "savingsReport" => crate::savings::report(budget, p),
+        "savingsCsv" => encode(crate::savings::csv(budget, p)?),
+        "liquidityReport" => crate::deposits::liquidity::report(budget,p),
+        "liquidityPage" => crate::deposits::liquidity::page(budget,p),
         "termDepositAlerts" => crate::deposits::alerts(budget, p),
         "termDepositPage" => crate::deposits::page(budget, p),
         "termDepositForm" => crate::deposits::form(budget, p),
@@ -694,7 +702,7 @@ pub(crate) struct Save {
 // structural workflows, bank claims and holdings revaluation.
 impl Step {
     fn ledger_targets(&self, before: &Budget) -> Result<Option<Vec<String>>, String> {
-        if before.extra.contains_key(crate::deposits::KEY)
+        if before.extra.contains_key(crate::savings::KEY) || before.extra.contains_key(crate::deposits::KEY)
             || before.extra.contains_key(crate::investments::KEY)
             || before.extra.contains_key(crate::posting_facts::WAITING)
         {
@@ -1233,7 +1241,7 @@ mod tests {
         // and loan fixtures. New writers must extend the tested contract.
         let covered = [
             "workflow", "saveTransaction", "reconcile", "applySchedules", "applyLoanPayments", "bankApply",
-            "investmentImport", "holdingsRecord", "termDeposit", "smsBatchApply", "reimburse", "unreimburse", "cardPayment", "accountCreate", "accountUpdate",
+            "investmentImport", "holdingsRecord", "termDeposit", "savings", "smsBatchApply", "reimburse", "unreimburse", "cardPayment", "accountCreate", "accountUpdate",
             "loanSavePlan", "loanRemoveTerms", "loanRecordPayment", "loanAllocate", "loanRematch", "loanWaive",
             "loanRestoreWaiver", "loanRepairCharge", "loanConfirmPayoff", "loanPause", "loanResume", "loanPostResidual",
             "loanReshapePayment", "loanKeepCoverage",

@@ -1,3 +1,4 @@
+import { LiquidityMonitor } from "./TermDeposits";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type RefObject } from "react";
 import {
   Archive,
@@ -921,6 +922,7 @@ export function BudgetPage({
           />
           {/* Not on the sample or practice budgets: their milestones aren't anyone's. */}
           {cardsFree && !setupShown && !budget.sample && !inPractice && <JourneyCard budget={budget} budgetId={budgetId} month={month} />}
+          {budget.accounts.some(a => a.accountType === "termDeposit" && a.onBudget === true) && <LiquidityMonitor budget={budget} />}
           <div className="summary-strip">
             <button
               ref={rtaButton}

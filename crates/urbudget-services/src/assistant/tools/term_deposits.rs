@@ -2,15 +2,27 @@ use super::*;
 use proposals::{Card, Highlight, Row};
 use urbudget_core::deposits;
 
+pub(super) fn liquidity_spec() -> Spec {
+    Spec{name:"get_liquidity",description:"Budget-wide cash availability and liquidity risk. Read accessible cash, funded and locked amounts by category, CD links, unlinked principal, expected cash in and out, next maturities and receipts, and the first shortfall and lowest cash through a date. Defaults to 90 days. Scheduled shortfall excludes inferred spending and income. Projected shortfall includes those assumptions. Amounts are in budget currency. Do not count locked principal as cash before a planned release.",
+        parameters:object(json!({"through":{"type":"string","description":DATE}}),&[]),proposes:false}
+}
+pub(super) fn liquidity(args: &Value, ctx: &Context) -> Result<Outcome, String> {
+    let mut data = deposits::liquidity::report(
+        ctx.budget,
+        &json!({"today":ctx.today,"through":args["through"]}),
+    )?;
+    display(&mut data);
+    read(data, tr("Liquidity").into())
+}
 pub(super) fn read_spec() -> Spec {
-    Spec{name:"get_term_deposits", description:"Certificates of deposit, fixed deposits and term accounts. Posted earnings, fees, returned principal and net gain use the selected months. Allocation, amounts still locked, next payouts and the maturity ladder are as of today. Rate is an annual percentage. Quotes and upcoming payouts are estimates. An unknown amount needs review. All money is in budget currency. Use the returned certificate id and revision when proposing a change.",
+    Spec{name:"get_term_deposits", description:"Certificates of deposit, fixed deposits and term accounts with onBudget status and category links. Posted earnings, fees, returned principal and net gain use the selected months. Allocation, amounts still locked, next payouts and the maturity ladder are as of today. Rate is an annual percentage. Quotes and upcoming payouts are estimates. An unknown amount needs review. All money is in budget currency. Use the returned certificate id and revision when proposing a change.",
     parameters:object(json!({"accountIds":{"type":"array","items":{"type":"string"}},"from":{"type":"string","description":MONTH},"to":{"type":"string","description":MONTH}}),&[]), proposes:false}
 }
 
 pub(super) fn proposal_spec() -> Spec {
     let amount = json!({"type":"string","description":"Nonnegative decimal in budget currency, e.g. 120.50."});
     let mut fields = json!({
-        "mode":{"type":"string","enum":["open","existing","edit","payout","partial","redeem","renewPrincipal","renewAll","batch"]},
+        "mode":{"type":"string","enum":["open","existing","edit","payout","partial","redeem","renewPrincipal","renewAll","batch","includeBudget","excludeBudget","link","unlink"]},
         "accountId":{"type":"string","description":"Term deposit account."},
         "id":{"type":"string","description":"Active certificate id except for open and existing."},
         "revision":{"type":"string"},"date":{"type":"string","description":DATE},
@@ -24,13 +36,13 @@ pub(super) fn proposal_spec() -> Spec {
         "profitDestination":{"type":"string","description":"Separate cash account for profit. Empty means the same as destination. A payout uses destination directly."},
         "profitTransactionId":{"type":"string","description":"Existing separate profit credit in profitDestination."},
         "allocations":{"type":"array","items":object(json!({"id":{"type":"string"},"revision":{"type":"string"},"profit":amount}),&["id","revision","profit"])},
-        "categoryId":{"type":"string","description":"Principal category id or empty for Unassigned."},
+        "categoryId":{"type":"string","description":"Category id for a link or an off-budget principal transfer."},"amount":amount,
         "feeCategoryId":{"type":"string"},"transactionId":{"type":"string","description":"Confirmed matching register entry, to avoid recording it twice."}
     });
     for name in ["principal", "profit", "fee", "quoted", "total"] {
         fields[name] = amount.clone()
     }
-    Spec{name:"propose_term_deposit",description:"Propose one reviewed term deposit action. First read get_term_deposits. Open with a cash transfer or use existing for principal already in the tracking balance. Give date, principal and terms. Terms for open, existing, edit or a renewal are reference, destination, maturity, plan, interval and optional rate or quoted total profit. Preserve unchanged terms on edits. For an active term supply id and revision. Give date and confirmed actual profit (including explicit zero) for every payment. Partial also requires withdrawn principal. Include fee and feeCategoryId if charged. Redeem returns all remaining principal. RenewPrincipal pays profit out and renewAll retains it. For one combined credit, use batch with date, destination, total and allocations for at least two confirmed full redemptions. Never assume a deposit has paid or renewed. Check for existing entries first.",
+    Spec{name:"propose_term_deposit",description:"Propose one reviewed term deposit action. First read get_term_deposits. Use includeBudget or excludeBudget with only accountId for a reviewed full-history change. Use link with active id, revision, categoryId and amount to set a locked portion. Use unlink with id, revision and categoryId. Links do not move funds. Open with a cash transfer or use existing for principal already in the tracking balance. Give date, principal and terms. Terms for open, existing, edit or a renewal are reference, destination, maturity, plan, interval and optional rate or quoted total profit. Preserve unchanged terms on edits. For an active term supply id and revision. Give date and confirmed actual profit (including explicit zero) for every payment. Partial also requires withdrawn principal. Include fee and feeCategoryId if charged. Redeem returns all remaining principal. RenewPrincipal pays profit out and renewAll retains it. For one combined credit, use batch with date, destination, total and allocations for at least two confirmed full redemptions. Never assume a deposit has paid or renewed. Check for existing entries first.",
     parameters:object(fields,&["mode","accountId"]),proposes:true}
 }
 
@@ -47,7 +59,16 @@ pub(super) fn display(v: &mut Value) {
                 if let Some(n) = field.as_i64() {
                     if !matches!(
                         key.as_str(),
-                        "interval" | "unknown" | "brokerAccounts" | "unreportedBrokerIncome"
+                        "days"
+                            | "frequency"
+                            | "payDay"
+                            | "progress"
+                            | "annualPercent"
+                            | "yieldPercent"
+                            | "interval"
+                            | "unknown"
+                            | "brokerAccounts"
+                            | "unreportedBrokerIncome"
                     ) {
                         *field = json!(money(n))
                     }
@@ -107,15 +128,28 @@ pub(super) fn proposal(args: &Value, ctx: &Context) -> Result<Outcome, String> {
         params[k] = v.clone();
     }
     let mode = args["mode"].as_str().unwrap_or_default();
-    if !matches!(mode, "open" | "existing" | "batch") && params["revision"].is_null() {
+    if !matches!(
+        mode,
+        "open" | "existing" | "batch" | "includeBudget" | "excludeBudget"
+    ) && params["revision"].is_null()
+    {
         return Err("Read the current certificate with get_term_deposits first.".into());
     }
-    if !matches!(mode, "open" | "existing" | "edit" | "batch")
-        && params["profit"]
-            .as_str()
-            .unwrap_or_default()
-            .trim()
-            .is_empty()
+    if !matches!(
+        mode,
+        "open"
+            | "existing"
+            | "edit"
+            | "batch"
+            | "includeBudget"
+            | "excludeBudget"
+            | "link"
+            | "unlink"
+    ) && params["profit"]
+        .as_str()
+        .unwrap_or_default()
+        .trim()
+        .is_empty()
     {
         return Err("Confirm the actual profit, including zero.".into());
     }
@@ -124,6 +158,11 @@ pub(super) fn proposal(args: &Value, ctx: &Context) -> Result<Outcome, String> {
     }
     params["today"] = json!(ctx.today);
     let form = deposits::form(ctx.budget, &params)?;
+    if matches!(mode, "includeBudget" | "excludeBudget") {
+        params = form["params"].clone();
+    } else if form["params"]["budgetStatus"].is_string() {
+        params["budgetStatus"] = form["params"]["budgetStatus"].clone();
+    }
     if mode == "batch" {
         for id in params["revisions"]
             .as_object()
@@ -151,21 +190,48 @@ pub(in crate::assistant) fn card(
     before: &Budget,
     after: &Budget,
 ) -> Result<Card, String> {
+    deposit_card(params, before, after, false)
+}
+pub(in crate::assistant) fn deposit_card(
+    params: &Value,
+    before: &Budget,
+    after: &Budget,
+    savings: bool,
+) -> Result<Card, String> {
     let names = Names::new(after);
     let account = params["accountId"].as_str().unwrap_or_default();
-    let form = deposits::form(before, params)?;
+    let form = if savings {
+        urbudget_core::savings::form(before, params)?
+    } else {
+        deposits::form(before, params)?
+    };
     let mut rows = vec![];
     if let Some(t) = before
         .extra
         .get("termDeposits")
         .and_then(Value::as_array)
-        .and_then(|ts| ts.iter().find(|t| t["id"] == params["id"]))
+        .and_then(|ts| ts.iter().find(|t| !savings && t["id"] == params["id"]))
     {
         rows.push(Row {
             label: t["reference"].as_str().unwrap_or_default().to_owned(),
             detail: Some(form["title"].as_str().unwrap_or_default().to_owned()),
             ..Row::default()
         });
+    }
+    if let Some(note) = form["message"].as_str() {
+        rows.push(Row {
+            label: form["title"].as_str().unwrap_or_default().to_owned(),
+            detail: Some(note.into()),
+            ..Row::default()
+        });
+    }
+    for change in form["review"].as_array().into_iter().flatten() {
+        rows.push(Row {
+            label: change["label"].as_str().unwrap_or_default().into(),
+            before: change["before"].as_i64(),
+            after: change["after"].as_i64(),
+            ..Row::default()
+        })
     }
     for field in form["fields"].as_array().into_iter().flatten() {
         let key = field["name"].as_str().unwrap_or_default();

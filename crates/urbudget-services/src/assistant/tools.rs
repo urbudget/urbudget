@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, HashMap};
 
 mod labels;
 pub(super) mod term_deposits;
+mod savings;
 
 /// Everything a tool call can see.
 pub struct Context<'a> {
@@ -213,7 +214,10 @@ fn listed() -> Vec<Spec> {
             proposes: false,
         },
         term_deposits::read_spec(),
+        term_deposits::liquidity_spec(),
         term_deposits::proposal_spec(),
+        savings::read_spec(),
+        savings::proposal_spec(),
         Spec {
             name: "get_investments_report",
             description: "Report investment performance over a month range and current holdings across the selected accounts. Monthly balances follow net worth. Deposits and opening values brought into tracking are additions. Gain includes realised gains. Returns are cumulative and time-weight deposits. Current allocation is independent of the period. Positive balances determine shares. Net statement value already includes shorts and margin. Reconcile it to today's ledger by account using dated transfers. The 25 largest holdings include positions by account and known costs. Income and costs include reported dividends, withholding, fees and commissions. Untied dividends have no identified payer. Missing figures are unknown. Amounts use the budget currency unless marked otherwise. Returns and shares are percentages. Use get_holdings for one account. Explain results without buy or sell advice.",
@@ -413,7 +417,7 @@ fn listed() -> Vec<Spec> {
         },
         Spec {
             name: "propose_transactions",
-            description: "Propose adding new transactions to one account, for example from a receipt, or a transfer to another of the user's accounts. Negative amounts are spending, or money leaving the account. Give splits when one purchase covers several categories. For a transfer give transferAccountId, the other account: it's one transaction seen from both accounts, with no category unless one of the two is a tracking account.",
+            description: "Propose adding new transactions to one account, for example from a receipt, or a transfer to another of the user's accounts. Negative amounts are spending, or money leaving the account. Give splits when one purchase covers several categories. For a transfer give transferAccountId, the other account: it's one transaction seen from both accounts, with a category only when the accounts have different onBudget status. Use propose_term_deposit for certificate actions.",
             parameters: object(
                 json!({
                     "accountId": { "type": "string" },
@@ -496,7 +500,7 @@ fn listed() -> Vec<Spec> {
         },
         Spec {
             name: "propose_account_changes",
-            description: "Propose changes to the user's accounts: add one (a bank account, cash, a credit card, or a tracking account such as an investment, a property or a loan), rename one, change its type, close it or open it again, set or remove a card's credit limit, or correct the balance it started with. get_setup lists the accounts with their ids and types. A new card gets its payment category by itself. A type can change only within its kind: checking, savings and cash are budget accounts; creditCard and lineOfCredit are credit; the rest are tracking accounts, outside the budget. Before closing an account, check its balance with get_month and say so if it isn't zero. Deleting an account for good, loan terms and linking a bank are done in the app.",
+            description: "Propose changes to the user's accounts: add one (a bank account, cash, a credit card, or a tracking account such as an investment, a property or a loan), rename one, change its type, close it or open it again, set or remove a card's credit limit, or correct the balance it started with. get_setup lists the accounts with their ids and types. A new card gets its payment category by itself. A type can change only within its kind: checking, savings and cash are budget accounts; creditCard and lineOfCredit are credit; termDeposit is off budget by default. Set onBudget true for a new CD only when requested. For an existing CD use propose_term_deposit to review changes to budget membership. Other tracking accounts are outside the budget. Before closing an account, check its balance with get_month and say so if it isn't zero. Deleting an account for good, loan terms and linking a bank are done in the app.",
             parameters: object(
                 json!({
                     "title": { "type": "string" },
@@ -505,6 +509,7 @@ fn listed() -> Vec<Spec> {
                         "type": { "type": "string", "enum": proposals::ACCOUNT_TYPES.iter().map(|(key, _)| *key).collect::<Vec<_>>() },
                         "balance": { "type": "number", "description": "What it holds today, before any transaction is added to it. Negative when overdrawn. Leave out for nothing." },
                         "owed": { "type": "number", "description": "For a credit card, a line of credit or a debt: what is owed today, as a positive number, in place of balance." },
+                        "onBudget": { "type": "boolean", "description": "Only for a new termDeposit. Include locked funds in the budget when explicitly requested." },
                         "creditLimit": { "type": "number", "description": "A card's credit limit, when the user gave it." },
                         "note": { "type": "string" }
                     }), &["name", "type"]) },
@@ -772,7 +777,7 @@ fn listed() -> Vec<Spec> {
         },
         Spec {
             name: "create_spreadsheet",
-            description: "Make an Excel spreadsheet the user can open or save, with one or more sheets. The app fills data sheets from the budget, so use them for any list or breakdown: transactions (every matching transaction, one row per split, oldest first; filters combine like find_transactions), budget (one month's categories: assigned, activity, available and target), spending (spending by category for each month in a range, with totals and the monthly average), months (income, spending, money moved into investments, net income and net worth by month) and, when an investment account has holdings, investments (the investment accounts' value, money put in and gain by month, with each account's value) and holdings (what they hold today, one held in two accounts counted once). Use a table sheet only for a short summary you worked out from figures you looked up. Don't repeat the data in chat; say it's ready.",
+            description: "Make an Excel spreadsheet the user can open or save, with one or more sheets. The app fills data sheets from the budget, so use them for any list or breakdown: transactions (every matching transaction, one row per split, oldest first; filters combine like find_transactions), budget (one month's categories: assigned, activity, available and target), spending (spending by category for each month in a range, with totals and the monthly average), savings (liquid savings, term deposits, balances and earnings by month), months (income, spending, money moved into investments, net income and net worth by month) and, when an investment account has holdings, investments (the investment accounts' value, money put in and gain by month, with each account's value) and holdings (what they hold today, one held in two accounts counted once). Use a table sheet only for a short summary you worked out from figures you looked up. Don't repeat the data in chat; say it's ready.",
             parameters: object(
                 json!({
                     "title": { "type": "string", "description": "Also the file name, like \"Groceries since June 2026\"." },
@@ -782,11 +787,11 @@ fn listed() -> Vec<Spec> {
                         "items": object(
                             json!({
                                 "name": { "type": "string", "description": "Sheet name, up to 31 characters." },
-                                "type": { "type": "string", "enum": ["transactions", "budget", "spending", "months", "investments", "holdings", "table"] },
+                                "type": { "type": "string", "enum": ["transactions", "budget", "spending", "months", "savings", "investments", "holdings", "table"] },
                                 "from": { "type": "string", "description": "transactions: first date, YYYY-MM-DD. spending, months and investments: first month, YYYY-MM." },
                                 "to": { "type": "string", "description": "transactions: last date, YYYY-MM-DD. spending, months and investments: last month, YYYY-MM." },
                                 "month": { "type": "string", "description": "budget: the month, YYYY-MM. Defaults to the month on screen." },
-                                "accountIds": id_list("transactions, spending, months, investments, holdings: only these accounts."),
+                                "accountIds": id_list("transactions, spending, months, savings, investments, holdings: only these accounts."),
                                 "categoryIds": id_list("transactions, spending: only these categories."),
                                 "payee": { "type": "string", "description": "transactions: exact payee name, any case." },
                                 "text": { "type": "string", "description": "transactions: words to find in payee, memo or category." },
@@ -1004,6 +1009,9 @@ pub fn call(name: &str, args: &Value, ctx: &Context) -> Outcome {
         "get_setup" => get_setup(args, ctx),
         "get_bank_sync" => get_bank_sync(ctx),
         "get_holdings" => get_holdings(args, ctx),
+        "get_savings_report" => savings::get(args, ctx),
+        "propose_savings" => savings::proposal(args, ctx),
+        "get_liquidity" => term_deposits::liquidity(args,ctx),
         "get_term_deposits" => term_deposits::get(args, ctx),
         "propose_term_deposit" => term_deposits::proposal(args, ctx),
         "get_investments_report" => get_investments_report(args, ctx),
@@ -1057,7 +1065,7 @@ pub fn working(name: &str) -> String {
         "get_month" => t!("Looking at the month"),
         "find_transactions" => t!("Looking up transactions"),
         "payee_history" => t!("Checking payees"),
-        "get_term_deposits" | "get_report" | "get_investments_report" => t!("Adding up the numbers"),
+        "get_liquidity" | "get_savings_report" | "get_term_deposits" | "get_report" | "get_investments_report" => t!("Adding up the numbers"),
         "get_forecast" => t!("Looking ahead"),
         "get_setup" => t!("Looking at your accounts"),
         "get_bank_sync" => t!("Checking bank sync"),
@@ -1167,7 +1175,7 @@ fn get_month(args: &Value, ctx: &Context) -> Result<Outcome, String> {
         "activity": money(s.activity),
         "available": money(s.available),
         "income": money(s.income),
-        "termDepositProfitIncluded": money(s.deposit_income), "termDepositPrincipalThroughUnassigned": money(s.deposit_transfers),
+        "savingsAndTermDepositIncomeIncluded": money(s.deposit_income), "termDepositPrincipalThroughUnassigned": money(s.deposit_transfers),
         "netWorth": money(s.net_worth),
         "overspent": overspent,
         "groups": groups.into_iter().map(|(group, categories)| json!({ "group": group, "categories": categories })).collect::<Vec<_>>(),
@@ -1458,6 +1466,9 @@ fn get_forecast(args: &Value, ctx: &Context) -> Result<Outcome, String> {
     }
     let output = json!({
         "through": through,
+        "estimatedSavingsInterestIncluded": f.savings_interest.iter().take(80).map(|e|json!({
+            "date":e.date,"amount":money(e.amount),"source":names.account(&e.account_id),"destination":names.account(&e.destination)
+        })).collect::<Vec<_>>(),
         "accounts": f.balances.iter().map(|(id, v)| json!({
             "account": names.account(id),
             "today": money(*v),
@@ -2608,8 +2619,12 @@ fn propose_account_changes(args: &Value, ctx: &Context) -> Result<Outcome, Strin
         if added.iter().any(|n| n.to_lowercase() == name.to_lowercase()) {
             return Err(format!("{name} is in the new accounts twice."));
         }
+        if a.get("onBudget").is_some() && (account_type != "termDeposit" || !a["onBudget"].is_boolean()) {
+            return Err("Choose budget membership only for a term deposit.".into());
+        }
         added.push(name.clone());
         ops.push(AccountOp::Add {
+            on_budget: a["onBudget"] == true,
             id: new_id("acct"),
             payment_category: new_id("cat"),
             name,
@@ -3331,6 +3346,66 @@ pub mod tests {
         assert_eq!(nothing.step, "Couldn't prepare that change: That wouldn't change anything.");
         assert_eq!(nothing.output["error"], "That wouldn't change anything.");
         assert_eq!(call("no_such_tool", &json!({}), &ctx(&b, &files)).step, "Couldn't look that up");
+    }
+
+    #[test]
+    fn savings_tools_use_report_revisions_and_the_same_ledger() {
+        let mut b=sample();
+        b.accounts.push(serde_json::from_value(json!({"id":"save","kind":"cash","accountType":"savings","name":"Rainy day","archived":false,"openingBalance":3650000})).unwrap());
+        let files=Files::empty();
+        let data=call("get_savings_report",&json!({}),&ctx(&b,&files)).output;
+        assert_eq!(data["combined"]["liquid"],"36500.00");
+        let config=json!({"accountId":"save","mode":"configure","revision":data["accounts"][0]["revision"],"date":"2026-09-01","rate":"1.5","frequency":"1","payDay":"0","destination":"checking","method":"daily365"});
+        let p=call("propose_savings",&config,&ctx(&b,&files)).proposal.unwrap();
+        let after=p.change.unwrap().run(b.clone()).unwrap();
+        let data=call("get_savings_report",&json!({}),&ctx(&after,&files)).output;
+        assert_eq!(data["accounts"][0]["current"]["annualPercent"],1.5);
+        assert_eq!(data["estimates"][0]["amount"],"46.50");
+        let args=json!({"accountId":"save","mode":"credit","revision":data["accounts"][0]["revision"],"date":"2026-10-01","through":"2026-09-30","amount":"42.02","destination":"checking"});
+        let p=call("propose_savings",&args,&ctx(&after,&files)).proposal.unwrap();
+        let change=p.change.unwrap();
+        let paid=change.run(after).unwrap();
+        assert_eq!(paid.transactions.len(),b.transactions.len()+1);
+        assert!(change.run(paid.clone()).is_err());
+        let r=call("get_savings_report",&json!({}),&ctx(&paid,&files)).output;
+        assert_eq!(r["savings"]["distributed"],"42.02");
+        assert_eq!(r["savings"]["growth"],"0.00");
+        let sheets = json!({"title":"Savings","sheets":[{"name":"Savings","type":"savings","from":"2026-09","to":"2026-10"}]});
+        assert!(call("create_spreadsheet",&sheets,&ctx(&paid,&files)).proposal.is_some());
+    }
+
+    #[test]
+    fn a_new_cd_can_be_on_budget_from_the_first_assistant_proposal() {
+        let b=sample();
+        let files=Files::empty();
+        let args=json!({"add":[{"name":"CD","type":"termDeposit","balance":300,"onBudget":true}]});
+        let proposed=call("propose_account_changes",&args,&ctx(&b,&files)).proposal.unwrap();
+        let updated=proposed.change.unwrap().run(b).unwrap();
+        let cd=updated.accounts.iter().find(|a|a.name=="CD").unwrap();
+        assert!(cd.on_budget());
+        assert!(!cd.in_cash_forecast());
+    }
+
+    #[test]
+    fn cd_membership_links_and_liquidity_use_the_reviewed_budget() {
+        let mut b=sample();
+        b.accounts.push(serde_json::from_value(json!({"id":"cd","kind":"tracking","accountType":"termDeposit","name":"CD","archived":false,"openingBalance":50000})).unwrap());
+        let files=Files::empty();
+        let run=|b:&Budget,args:Value|{
+            let o=call("propose_term_deposit",&args,&ctx(b,&files));
+            let p=o.proposal.unwrap_or_else(||panic!("{}",o.output));
+            p.change.unwrap().run(b.clone()).unwrap()
+        };
+        let b=run(&b,json!({"mode":"includeBudget","accountId":"cd"}));
+        let b=run(&b,json!({"mode":"existing","accountId":"cd","destination":"checking","reference":"01","date":"2026-09-01","maturity":"2026-12-01","principal":"500","plan":"redeem","quoted":"12"}));
+        let report=call("get_term_deposits",&json!({}),&ctx(&b,&files)).output;
+        let t=&report["certificates"][0];
+        assert_eq!(t["onBudget"],true);
+        let b=run(&b,json!({"mode":"link","accountId":"cd","categoryId":"dining","id":t["id"],"revision":t["revision"],"amount":"120"}));
+        let data=call("get_liquidity",&json!({}),&ctx(&b,&files)).output;
+        assert_eq!(data["linked"],"120.00");
+        assert_eq!(data["locked"],"500.00");
+        assert_eq!(data["categories"][0]["categoryId"],"dining");
     }
 
     #[test]

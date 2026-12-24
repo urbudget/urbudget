@@ -204,7 +204,7 @@ fn every_field_the_engine_names_has_an_audience() {
     // The ones named through a constant.
     use crate::*;
     for name in [ahead::INCOME_CHANGES, reconciled::SETTING, split_identity::LEG, target_changes::KEY, snooze::KEY, subcategories::KEY,
-        subcategories::REFERENCE, forecast_treatment::KEY, investments::KEY, deposits::KEY, reimburse::LINK, reimburse::NEW_DEPOSIT,
+        subcategories::REFERENCE, forecast_treatment::KEY, investments::KEY, deposits::KEY, savings::KEY, reimburse::LINK, reimburse::NEW_DEPOSIT,
         posting_facts::KEY, posting_facts::WAITING, posting_facts::SOURCE_GENERATION, posting_facts::DESTINATION_GENERATION,
         payee_rules::KEEP_CATEGORY, loan_records::keys::LOANS, loan_records::keys::PAYOFF_PLAN, loan_records::keys::PERIOD_ADJUSTMENTS,
         loan_records::keys::LOAN_ALLOCATIONS, loan_records::keys::LOAN_CHARGE, loan_records::keys::LOAN_PERIODS,

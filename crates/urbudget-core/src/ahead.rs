@@ -242,7 +242,7 @@ pub(crate) fn day_in(month: NaiveDate, day: u32) -> Option<NaiveDate> {
 /// The day of the largest income into these accounts in the latest of the last three months with
 /// any, or else in this month so far: a new budget's first salary.
 fn learned_payday(b:&Budget, entries: &[Cow<Transaction>], ids: &HashSet<String>, today: NaiveDate) -> Option<u32> {
-    let profits=crate::deposits::profit_ids(b);
+    let profits=crate::savings::interest_and_deposit_ids(b);
     let today_text = today.to_string();
     for back in [1, 2, 3, 0] {
         let month = today.with_day(1)?.checked_sub_months(Months::new(back))?.format("%Y-%m").to_string();
@@ -331,7 +331,7 @@ fn average_of(months: &[Month], pick: impl Fn(&Month) -> i64) -> i64 {
 }
 
 pub(crate) fn ahead(b: &Budget, k: &Known) -> Result<Ahead, String> {
-    let whole = b.accounts.iter().filter(|a| a.on_budget() && !a.archived).all(|a| k.ids.contains(&a.id));
+    let whole = b.accounts.iter().filter(|a| a.in_cash_forecast() && !a.archived).all(|a| k.ids.contains(&a.id));
     let this_month = k.today.with_day(1).ok_or_else(|| crate::t!("Invalid date"))?;
     let ahead_months = months(k.today, k.through);
     // The months the forecast spans, for a monthly share of what it knows: at least one.
@@ -348,7 +348,7 @@ pub(crate) fn ahead(b: &Budget, k: &Known) -> Result<Ahead, String> {
     let this_key = this_month.format("%Y-%m").to_string();
 
     // Full months of history: those that started on or after the budget's first transaction.
-    let on_budget: HashSet<&str> = b.accounts.iter().filter(|a| a.on_budget()).map(|a| a.id.as_str()).collect();
+    let on_budget: HashSet<&str> = b.accounts.iter().filter(|a| a.in_cash_forecast()).map(|a| a.id.as_str()).collect();
     let first = k.entries.iter()
         .filter(|t| on_budget.contains(t.account_id.as_str()) || t.transfer_account_id.as_deref().is_some_and(|p| on_budget.contains(p)))
         .map(|t| t.date.as_str()).min();

@@ -4106,4 +4106,8 @@
     <string name="term_deposits_due">%1$s 筆到期</string>
     <string name="term_deposits_from">起始月份</string>
     <string name="term_deposits_to">結束月份</string>
+    <string name="deposit_budget_help">納入預算的定期存款可以分配給各個類別。銀行解付前，餘額仍處於鎖定狀態。</string>
+    <string name="deposit_in_budget">將定期存款計入預算</string>
+    <string name="deposit_liquidity">流動性</string>
+    <string name="savings_deposits">儲蓄與定期存款</string>
 </resources>

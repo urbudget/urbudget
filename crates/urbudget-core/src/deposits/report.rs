@@ -15,6 +15,10 @@ struct Totals {
     gain: i64,
     other_change: i64,
     balance: i64,
+    on_budget_balance: i64,
+    off_budget_balance: i64,
+    on_budget_principal: i64,
+    off_budget_principal: i64,
     principal: i64,
     difference: i64,
 }
@@ -27,18 +31,18 @@ struct Due {
     renewing: i64,
     unknown: usize,
 }
-pub(super) fn today(p: &Value) -> Result<String, String> {
+pub(crate) fn today(p: &Value) -> Result<String, String> {
     let d = optional(p, "today").unwrap_or_else(crate::calendar::local_today);
     day(&d)?;
     Ok(d)
 }
-pub(super) fn includes(p: &Value, id: &str) -> bool {
+pub(crate) fn includes(p: &Value, id: &str) -> bool {
     (text(p, "accountId").is_empty() || p["accountId"] == id)
         && p["accountIds"]
             .as_array()
             .is_none_or(|a| a.is_empty() || a.iter().any(|i| i == id))
 }
-fn month_range(p: &Value, on: &str) -> Result<(String, String), String> {
+pub(crate) fn month_range(p: &Value, on: &str) -> Result<(String, String), String> {
     let from = optional(p, "from").unwrap_or_else(|| format!("{}-01", &on[..4]));
     let to = optional(p, "to").unwrap_or_else(|| on[..7].into());
     if !valid_month(&from) || !valid_month(&to) || from > to {
@@ -130,6 +134,19 @@ pub fn report(b: &Budget, p: &Value) -> Result<Value, String> {
         }
         let mut certificate = json!(t);
         certificate["bank"] = json!(account.name);
+        certificate["onBudget"] = json!(account.on_budget());
+        for link in certificate
+            .get_mut("links")
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            link["name"] = json!(b
+                .categories
+                .iter()
+                .find(|c| link["id"] == c.id)
+                .map(|c| &c.name));
+        }
         certificate["outstanding"] = json!(if t.pending() { t.remaining() } else { 0 });
         certificate["estimatedProfit"] = json!(t.outstanding());
         certificate["revision"] = json!(revision(t));
@@ -155,7 +172,14 @@ pub fn report(b: &Budget, p: &Value) -> Result<Value, String> {
     for (_, (a, balance, allocated)) in accounts {
         sums.balance += balance;
         sums.principal += allocated;
-        allocation.push(json!({"accountId":a.id,"name":a.name,"balance":balance,"principal":allocated,"difference":balance-allocated,"archived":a.archived}))
+        if a.on_budget() {
+            sums.on_budget_balance += balance;
+            sums.on_budget_principal += allocated
+        } else {
+            sums.off_budget_balance += balance;
+            sums.off_budget_principal += allocated
+        }
+        allocation.push(json!({"accountId":a.id,"name":a.name,"balance":balance,"principal":allocated,"difference":balance-allocated,"archived":a.archived,"onBudget":a.on_budget()}))
     }
     for e in &activity {
         let m = months.get_mut(&text(e, "date")[..7]).ok_or(LINK_ERROR)?;
@@ -272,6 +296,7 @@ pub(crate) fn write_csv(w: &mut csv::Writer<Vec<u8>>, data: &Value) -> Result<()
         "Balance today".into(),
         "Outstanding principal".into(),
         "Unallocated".into(),
+        "On budget".into(),
     ])?;
     for a in data["allocation"].as_array().into_iter().flatten() {
         write(vec![
@@ -279,7 +304,27 @@ pub(crate) fn write_csv(w: &mut csv::Writer<Vec<u8>>, data: &Value) -> Result<()
             n(a, "balance"),
             n(a, "principal"),
             n(a, "difference"),
+            a["onBudget"].to_string(),
         ])?;
+    }
+    write(vec![
+        "Certificate".into(),
+        "Budget category".into(),
+        "Locked amount".into(),
+    ])?;
+    for t in data["certificates"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|t| t["onBudget"] == true && t["closed"].is_null())
+    {
+        for link in t["links"].as_array().into_iter().flatten() {
+            write(vec![
+                safe(text(t, "reference")),
+                safe(text(link, "name")),
+                n(link, "amount"),
+            ])?;
+        }
     }
     write(
         [

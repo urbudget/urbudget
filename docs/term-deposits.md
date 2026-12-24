@@ -2,9 +2,33 @@
 
 Use **Term deposits** for certificates of deposit and other fixed-term bank deposits. Create one tracking account per bank or statement. Open the account and choose **Open certificate** for each agreement. Use a short reference you can recognize, such as the last four digits plus a nickname. Leading zeros are preserved. References must be distinct among the active certificates in an account.
 
+## Choosing which deposits back the budget
+
+New term deposit accounts default to off budget. Select **Include term deposit in budget** when creating an account to keep its balance available for assignments. The choice covers every certificate in that account. Use separate accounts for different treatment. The net worth setting is independent.
+
+For an existing account, open its **Term deposits** view and choose **Include in budget** or **Exclude from budget**. Review the changes to Unassigned, available category amounts and income before saving. This recalculates the account's entire history, including prior principal transfers and retained profit. Turning the option off reactivates earlier principal categories where present. Transfers without a category use Unassigned. Category links become inactive until the account rejoins the budget.
+
+| Event | Off budget | On budget |
+| --- | --- | --- |
+| Place principal | Reduces the chosen category or Unassigned | Keeps existing assignments intact |
+| Return principal | Restores funds to a category or Unassigned | Releases cash and leaves assignments intact |
+| Receive profit in checking or savings | Budget income once | Budget income once |
+| Reinvest profit inside the CD | Deposit earnings only | Gross budget income once, still locked |
+| Pay a fee inside the CD | Reduces deposit earnings | Reduces deposit earnings and counts once as budget spending |
+
+Both options keep locked principal out of accessible cash. Principal transfers change cash flow without creating income or spending. A fee charged to checking or savings needs a spending category in either case.
+
+## Linking categories and monitoring cash
+
+Choose **Link category** on an active on-budget certificate and enter the amount backing that category. Repeat for other categories up to the outstanding principal. A link describes an existing assignment. It never assigns money or creates a transaction. Edit or remove links independently. When you delete a category, its links move to the replacement category and combine with any existing links on the same certificate. Moving its history to Unassigned removes those links. A partial withdrawal releases unlinked principal first, then reduces links proportionally. A renewal carries links forward and leaves newly retained profit unlinked. Cashing out releases the links.
+
+Open **Budget → Liquidity** or the **Liquidity · All accounts** section of **Savings & Deposits**. The monitor covers the whole budget, even when the report is filtered. It shows accessible cash in open cash accounts, locked on-budget deposit balances, the next maturity and the next expected receipt. A planned renewal can have a maturity without a cash receipt. Each linked category shows its available amount less the amount locked across certificates, floored at zero. A funding gap flags a category whose links exceed its funding. Unlinked locked balances can still limit what the budget can pay.
+
+The default forecast covers the next 90 days. The scheduled shortfall uses dated cash movements, including expected receipts and card payments. The projected shortfall also includes the forecast's income and spending assumptions. Each warning gives the first negative day and the largest gap. For example, with 10,000 accessible and a 15,000 bill due before a planned redemption, the scheduled gap is 5,000 even if the certificate fully backs the bill's category.
+
 ## Funding and receiving accounts
 
-- **Fund from** selects the cash account the bank debits. Choose the principal category or Unassigned.
+- **Fund from** selects the cash account the bank debits. For an off-budget CD, choose the principal category or Unassigned.
 - **Pay into** selects the account that will receive the principal. It can differ from the funding account.
 - **Pay profit into** defaults to the same account. Choose another checking account if the bank distributes profit separately.
 - **Edit terms** changes the plan for future receipts. When recording a payment, check the actual destination and amount against the statement.
@@ -25,20 +49,22 @@ Review bank entries in the deposit account. A matching reference or a unique exp
 | Periodic profit | Record profit on the posting date. Principal stays locked. |
 | Cash out, including an early exit | Return the remaining principal. Enter actual profit and any fee. Choose a fee category when the bank charges budget cash. |
 | Renew principal | Enter only the distributed profit and new terms. The invested principal carries forward. |
-| Renew all | Record credited profit and any fee in the tracking account. The net credit increases the successor's principal. |
+| Renew all | Record credited profit and any fee in the tracking account. The net credit increases the successor's principal. Choose a fee category for an on-budget renewal. |
 | Bank credits checking and debits it again | Record the cash-out and the new placement separately to preserve both bank movements. |
 
 A partial withdrawal clears the old return estimate. Enter the revised terms when the bank provides them. Undo reverses a saved action together with its ledger entries. Linked amounts, dates and accounts are protected against independent register changes.
 
 ## Reports and forecasts
 
+[**Savings & Deposits**](savings.md) combines certificate principal, upcoming maturities and posted profit with liquid savings and its interest. Transfers between these accounts leave combined growth unchanged.
+
 **Reports → Investments** includes allocation, earnings and performance. The Term deposits view shows the maturity ladder, posted activity and differences between register balances and outstanding principal. On mobile, the Term deposits button in Reports opens the cross-bank list. The account register has the controls for managing individual certificates.
 
-The bank balance counts once toward net worth when included. Locked principal stays outside liquid cash. Principal movements affect available cash and the selected category without counting as spending or earnings. Only distributions entering the budget appear as budget income. Deposit earnings include distributed and retained profit by posting date, with fees deducted for net earnings. Brokerage performance rates cover brokerage holdings.
+The bank balance counts once toward net worth when included. Locked principal stays outside liquid cash. Deposit earnings include distributed and retained profit by posting date, with fees deducted for net earnings. Brokerage performance rates cover brokerage holdings.
 
 The forecast uses planned cash destinations. An exact quote overrides a simple annual rate calculated using actual days and a 365-day year. Periodic estimates spread total profit over the payment dates. Actual receipts reduce the remaining estimate. The app shows reminders for the next seven days and overdue receipts. Review uncertain terms before relying on projections. Estimated profit stays out of posted income.
 
-The in-app assistant can read certificates, expected receipts and posted results through `get_term_deposits`, and prepare a `propose_term_deposit` card for approval. The external read-only assistant interface exposes the report. Investment CSV exports and the assistant's investments worksheet include separate deposit figures.
+The in-app assistant reads certificates through `get_term_deposits` and checks liquidity through `get_liquidity`. It can propose a new account with `onBudget` through `propose_account_changes`. It uses `propose_term_deposit` for membership changes, category links and certificate actions. Review each proposal before applying it. The external read-only assistant interface exposes both reports. Investment CSV exports and the assistant's investments worksheet include separate deposit figures.
 
 ## Compatibility
 

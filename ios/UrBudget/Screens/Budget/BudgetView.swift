@@ -720,6 +720,9 @@ struct BudgetView: View {
                 UnassignedBanner(amount: model.readyToAssign, currency: currency, empty: store.budget?.rows("accounts").isEmpty == true) { sheet = .unassigned }
                     .guideTarget(.unassigned)
                     .id(sample || practice ? "unassigned" : Self.top)
+                if store.budget?.rows("accounts").contains(where: { $0.text("accountType") == "termDeposit" && AccountTypes.onBudget($0) }) == true {
+                    LiquidityEntry()
+                }
                 // One guide card at a time, on today's month only: what's left of setting up, else
                 // a tip that's due, else the first month, else the note to add an account (the
                 // first month says that too). They wait for what's left of setting up to be read,

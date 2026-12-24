@@ -4386,4 +4386,8 @@
     <string name="term_deposits_due">%1$s vencidos</string>
     <string name="term_deposits_from">Mês inicial</string>
     <string name="term_deposits_to">Mês final</string>
+    <string name="deposit_budget_help">Depósitos incluídos no orçamento podem financiar categorias. O saldo fica bloqueado até a liberação pelo banco.</string>
+    <string name="deposit_in_budget">Incluir o depósito no orçamento</string>
+    <string name="deposit_liquidity">Liquidez</string>
+    <string name="savings_deposits">Poupança e depósitos</string>
 </resources>

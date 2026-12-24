@@ -4806,4 +4806,8 @@
     <string name="term_deposits_due">К погашению %1$s</string>
     <string name="term_deposits_from">С месяца</string>
     <string name="term_deposits_to">По месяц</string>
+    <string name="deposit_budget_help">Суммы вкладов, включённых в бюджет, можно распределять по категориям. Средства остаются заблокированными, пока банк их не выдаст.</string>
+    <string name="deposit_in_budget">Включить вклад в бюджет</string>
+    <string name="deposit_liquidity">Ликвидность</string>
+    <string name="savings_deposits">Сбережения и вклады</string>
 </resources>

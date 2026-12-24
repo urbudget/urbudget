@@ -1,3 +1,4 @@
+import { onBudget as inBudget } from "./accounts";
 import { placeholder } from "./bankNames";
 import { today, type Budget, type Split, type Transaction } from "./types";
 import { isStartingBalance, leftUnassigned } from "./accounting";
@@ -24,7 +25,7 @@ export const NEEDS_CATEGORY = msg("Needs a category");
  * its `spent` is how much a transaction spends that way.
  */
 export function uncategorizedTest(b: Pick<Budget, "accounts" | "categories">, now = today()) {
-  const onBudget = new Map(b.accounts.map((a) => [a.id, a.kind !== "tracking" && a.onBudget !== false]));
+  const onBudget = new Map(b.accounts.map((a) => [a.id, inBudget(a)]));
   const empty = new Set(b.categories.filter((c) => placeholder(b, c.id)).map((c) => c.id)).add("local-uncategorized");
   // How much a line spends with no category: its money out, seen from the budget, or 0.
   const missing = (t: Transaction, s: Split) => {

@@ -4339,4 +4339,8 @@
     <string name="term_deposits_due">%1$s vadesi geldi</string>
     <string name="term_deposits_from">Başlangıç ayı</string>
     <string name="term_deposits_to">Bitiş ayı</string>
+    <string name="deposit_budget_help">Bütçeye dahil edilen mevduatlar kategorilere ayrılabilir. Banka serbest bırakana kadar bakiye bloke kalır.</string>
+    <string name="deposit_in_budget">Vadeli mevduatı bütçeye dahil et</string>
+    <string name="deposit_liquidity">Likidite</string>
+    <string name="savings_deposits">Birikimler ve mevduatlar</string>
 </resources>

@@ -4106,4 +4106,8 @@
     <string name="term_deposits_due">%1$s 笔到期</string>
     <string name="term_deposits_from">起始月份</string>
     <string name="term_deposits_to">结束月份</string>
+    <string name="deposit_budget_help">纳入预算的定期存款可以分配给各个类别。银行解付前，余额仍处于锁定状态。</string>
+    <string name="deposit_in_budget">将定期存款计入预算</string>
+    <string name="deposit_liquidity">流动性</string>
+    <string name="savings_deposits">储蓄与定期存款</string>
 </resources>

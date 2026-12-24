@@ -5410,4 +5410,8 @@
     <string name="term_deposits_due">\u2068%1$s\u2069 مستحقة</string>
     <string name="term_deposits_from">من شهر</string>
     <string name="term_deposits_to">إلى شهر</string>
+    <string name="deposit_budget_help">يمكن للودائع ضمن الميزانية تمويل الفئات. يظل الرصيد مربوطًا حتى يفرج عنه البنك.</string>
+    <string name="deposit_in_budget">تضمين الوديعة في الميزانية</string>
+    <string name="deposit_liquidity">السيولة</string>
+    <string name="savings_deposits">المدخرات والودائع</string>
 </resources>

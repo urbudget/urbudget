@@ -494,6 +494,7 @@ struct AccountForm: View {
     @State private var creditLimit: String
     @State private var note: String
     @State private var archived: Bool
+    @State private var includeCD = false
     @State private var netWorth: Bool
     /// F05 (brief 01): changes to its reconciled entries are reviewed first.
     @State private var protect: Bool
@@ -589,6 +590,7 @@ struct AccountForm: View {
                 var account: JSON = ["id": .string(UUID().uuidString.lowercased()), "name": .string(trimmed), "accountType": .string(type),
                                      "balance": .int(sized ? Int64(clamping: typed.magnitude) : typed), "balanceMode": .string(sized ? mode : "signed"),
                                      "note": .string(note), "netWorth": .bool(counted)]
+                if type == "termDeposit" { account["onBudget"] = .bool(includeCD) }
                 if let limit { account["creditLimit"] = .int(limit) }
                 try await store.committing("accountCreate", account)
                 store.showToast(String(localized: "Added \(trimmed)."))
@@ -601,7 +603,11 @@ struct AccountForm: View {
                 }
                 .guideField("type")
             } footer: {
-                Text(kind == "cash" ? "Its money is in your budget, ready to assign." : kind == "credit" ? "A category is made for it, to hold the money set aside for the card." : "Tracked outside the budget, in net worth.")
+                if type == "termDeposit" {
+                    Text("On-budget deposits can fund categories. The balance stays locked until the bank releases it.")
+                } else {
+                    Text(kind == "cash" ? "Its money is in your budget, ready to assign." : kind == "credit" ? "A category is made for it, to hold the money set aside for the card." : "Tracked outside the budget, in net worth.")
+                }
             }
             Section {
                 AmountField(title: balanceTitle(new: original == nil), text: $balance)
@@ -642,6 +648,9 @@ struct AccountForm: View {
             if kind == "tracking" || original != nil {
                 Section {
                     if kind == "tracking" {
+                        if type == "termDeposit", original == nil {
+                            Toggle("Include term deposit in budget", isOn: $includeCD)
+                        }
                         Toggle("Count in net worth", isOn: $netWorth)
                             .guideField("netWorth")
                     }

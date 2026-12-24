@@ -222,7 +222,7 @@ fn calculate_range_at(b: &Budget, month: &str, as_of: &str, day: Option<&str>, r
     let mut credit = vec![0i64; nc * nk];
     let mut credit_refunds = vec![0i64; nc * nk];
     let mut credit_purchases: Vec<Vec<(usize, i64)>> = vec![vec![]; nc];
-    let profits = crate::deposits::profit_ids(b);
+    let profits = crate::savings::interest_and_deposit_ids(b);
     let mut cd_activity = vec![0i64; nc];
     let mut activity = vec![0i64; nc];
     // What each card payment category paid toward its card this month (CategorySummary::paid).

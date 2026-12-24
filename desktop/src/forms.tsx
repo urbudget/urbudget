@@ -249,6 +249,7 @@ function AccountFields({
   const chosen = typeIn(view, type);
   const kind = chosen?.kind ?? "tracking";
   const [netWorth, setNetWorth] = useState(initial?.netWorth !== false);
+  const [budgetCD, setBudgetCD] = useState(initial?.accountType === "termDeposit" && initial.onBudget === true);
   const [balance, setBalance] = useState(
     editableAmount(initial?.openingBalance ?? 0),
   );
@@ -323,7 +324,7 @@ function AccountFields({
               accountType: type,
               // Only tracking accounts can stay out of net worth.
               netWorth: kind !== "tracking" || netWorth,
-              onBudget: kind !== "tracking" && initial?.onBudget !== false,
+              onBudget: type === "termDeposit" ? budgetCD : kind !== "tracking" && initial?.onBudget !== false,
               note: accountNote,
               openingBalance: sized ? signed(balance) : evaluateAmount(balance),
               archived,
@@ -422,12 +423,20 @@ function AccountFields({
           </p>
         )}
         <p className="help">
-          {kind === "tracking"
+          {type === "termDeposit"
+            ? `${t("On-budget deposits can fund categories. The balance stays locked until the bank releases it.")} `
+            : kind === "tracking"
             ? `${t("Tracking accounts hold things you own or owe outside the budget; their changes don't affect your categories.")} `
             : `${t("Budget accounts hold the money you give jobs to.")} `}
           {chosen?.liability && !sized ? `${t("Enter what you owe as a negative amount.")} ` : ""}
           {t("This balance is the starting point, before any transactions you add.")}
         </p>
+        {type === "termDeposit" && !initial && (
+          <label className="checkbox-label">
+            <input type="checkbox" checked={budgetCD} onChange={e => setBudgetCD(e.target.checked)} />
+            {t("Include term deposit in budget")}
+          </label>
+        )}
         {kind === "tracking" && (
           <label className="checkbox-label" data-form-stop="netWorth">
             <input type="checkbox" checked={netWorth} onChange={(e) => setNetWorth(e.target.checked)} />

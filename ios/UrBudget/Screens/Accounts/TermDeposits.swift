@@ -1,10 +1,24 @@
 import SwiftUI
+import UniformTypeIdentifiers
+
+extension JSON {
+    var isSavingsAccount: Bool {
+        let chosen = text("accountType")
+        let type = chosen.isEmpty ? self["source"].text("type") : chosen
+        return text("kind") == "cash" && flag("onBudget", true) && type == "savings"
+    }
+}
 
 /// The same engine projection backs the register's certificate list and the
 /// cross-bank ladder. Only the register offers posting actions.
 struct TermDepositEntry: View {
     @Environment(BudgetStore.self) private var store
     var account = ""
+    var savings = false
+    private var title: String {
+        if savings { return account.isEmpty ? String(localized: "Savings & Deposits") : String(localized: "Savings") }
+        return String(localized: "Term deposits")
+    }
     @State private var open = false
     @State private var alerts = Loaded<JSON>()
     private var due: Int64 { alerts.value?.long("due") ?? 0 }
@@ -12,18 +26,19 @@ struct TermDepositEntry: View {
     var body: some View {
         Button { open = true } label: {
             HStack {
-                Label("Term deposits", systemImage: "calendar.badge.clock")
+                Label(title, systemImage: savings ? "banknote" : "calendar.badge.clock")
                 Spacer()
                 if due > 0 { Text("\(String(due)) due").foregroundStyle(.secondary) }
                 else if let date = alerts.value?.rows("reminders").first?.text("date") { Text(date).foregroundStyle(.secondary) }
                 Image(systemName: "chevron.forward").font(.caption)
             }
         }
-        .loadPage("termDepositAlerts", scope: [account, Dates.today], version: store.version, into: $alerts) {
-            try await store.query("termDepositAlerts", ["accountId": .string(account), "today": .string(Dates.today)])
+        .loadPage("termDepositAlerts", scope: [account, Dates.today, savings ? "savings" : "termDeposit"], version: store.version, into: $alerts) {
+            if savings { return [:] }
+            return try await store.query("termDepositAlerts", ["accountId": .string(account), "today": .string(Dates.today)])
         }
         .sheet(isPresented: $open) {
-            NavigationStack { DepositList(account: account, month: store.month) }
+            NavigationStack { DepositList(account: account, month: store.month, title: title, savings: savings) }
         }
     }
 }
@@ -40,7 +55,23 @@ private struct DepositList: View {
     @State private var loading = false
     @State private var error: String?
 
-    init(account: String, month: String) {
+    let title: String
+    let savings: Bool
+    private var command: String { savings ? "savings" : "termDeposit" }
+    @State private var realValues: RealValuesRequest?
+    @State private var file: TextFile?
+    @State private var exporting = false
+
+    private var filter: JSON {
+        var p: JSON = ["from": .string(from), "to": .string(to), "today": .string(Dates.today)]
+        if !account.isEmpty { p["accountId"] = .string(account) }
+        else if !bank.isEmpty { p["accountIds"] = [.string(bank)] }
+        return p
+    }
+
+    init(account: String, month: String, title: String, savings: Bool) {
+        self.title = title
+        self.savings = savings
         self.account = account
         _bank = State(initialValue: account)
         _from = State(initialValue: account.isEmpty ? month : String(Dates.today.prefix(4)) + "-01")
@@ -53,13 +84,17 @@ private struct DepositList: View {
                 Section {
                     Picker("Account", selection: $bank) {
                         Text("All banks").tag("")
-                        let banks = store.budget?.rows("accounts").filter { $0.text("accountType") == "termDeposit" } ?? []
+                        let banks = store.budget?.rows("accounts").filter { $0.text("accountType") == "termDeposit" || (savings && $0.isSavingsAccount) } ?? []
                         ForEach(banks.indices, id: \.self) { i in
                             Text(banks[i].text("name")).tag(banks[i].text("id"))
                         }
                     }
                     monthPicker(String(localized: "From"), $from)
                     monthPicker(String(localized: "To"), $to)
+                    if savings {
+                        Button { exportReport() } label: { Label("Export CSV", systemImage: "square.and.arrow.up") }
+                            .disabled(loading || !loaded.current)
+                    }
                 }
             }
             if let error { Text(error).foregroundStyle(.red) }
@@ -75,17 +110,33 @@ private struct DepositList: View {
                 }
             }
         }
-        .navigationTitle("Term deposits")
+        .navigationTitle(title)
+        .fileExporter(isPresented: $exporting, document: file, contentType: .commaSeparatedText, defaultFilename: "urbudget-savings-\(from)-\(to).csv") { result in
+            if case .failure(let problem) = result { error = problem.localizedDescription }
+        }
+        .realValuesConfirmation($realValues)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         .pageProgress(loaded)
-        .loadPage("termDepositPage", scope: [bank, from, to, Dates.today], version: store.version, into: $loaded) {
-            try await store.query("termDepositPage", [
-                "accountId": .string(bank), "from": .string(from), "to": .string(to), "today": .string(Dates.today)
-            ])
+        .loadPage(command + "Page", scope: [account, bank, from, to, Dates.today], version: store.version, into: $loaded) {
+            try await store.query(command + "Page", filter)
         }
         .sheet(isPresented: Binding(get: { form != nil }, set: { if !$0 { form = nil } })) {
-            if let form { NavigationStack { DepositEditor(form: form) } }
+            if let form { NavigationStack { DepositEditor(form: form, command: command) } }
+        }
+    }
+
+    private func exportReport() {
+        let requested = filter
+        loading = true
+        Task {
+            defer { loading = false }
+            do {
+                let csv = try await store.query("savingsCsv", requested)
+                guard requested == filter else { return }
+                file = TextFile(data: Data(csv.string.utf8))
+                RealValuesRequest.ask(.export, into: $realValues) { exporting = true }
+            } catch { self.error = error.localizedDescription }
         }
     }
 
@@ -98,10 +149,19 @@ private struct DepositList: View {
             HStack {
                 Text(row.text("title")).fontWeight(.medium)
                 Spacer()
-                Text(amounts: money(row.long("amount"), store.currency)).monospacedDigit()
+                if row["hideAmount"] != true {
+                    Text(amounts: money(row.long("amount"), store.currency)).monospacedDigit()
+                }
             }
             if !row.text("detail").isEmpty {
                 Text(AmountPrivacy.shared.hidden ? AmountPrivacy.mask : row.text("detail")).font(.footnote).foregroundStyle(.secondary)
+            }
+            if case .int(let percent) = row["barPercent"], !AmountPrivacy.shared.hidden {
+                GeometryReader { proxy in
+                    Capsule().fill(Color.accentColor.opacity(0.14)).overlay(alignment: .leading) {
+                        Capsule().fill(Color.accentColor).frame(width: proxy.size.width * CGFloat(percent) / 100)
+                    }
+                }.frame(height: 5).accessibilityHidden(true)
             }
             if !account.isEmpty {
                 let actions = row.rows("actions")
@@ -129,7 +189,7 @@ private struct DepositList: View {
             do {
                 var params = action["params"]
                 params["today"] = .string(Dates.today)
-                form = try await store.query("termDepositForm", params)
+                form = try await store.query(command + "Form", params)
             } catch { self.error = error.localizedDescription }
         }
     }
@@ -143,7 +203,10 @@ private struct DepositEditor: View {
     @State private var saving = false
     @State private var error: String?
 
-    init(form: JSON) {
+    let command: String
+
+    init(form: JSON, command: String) {
+        self.command = command
         self.form = form
         var inputs = form["params"]
         for field in form.rows("fields") { inputs[field.text("name")] = field["value"] }
@@ -152,6 +215,14 @@ private struct DepositEditor: View {
 
     var body: some View {
         Form {
+            if !form.text("message").isEmpty { Text(form.text("message")).foregroundStyle(.secondary) }
+            ForEach(form.rows("review").indices, id: \.self) { i in
+                let review = form["review"][i]
+                LabeledContent(review.text("label")) {
+                    Text(amounts: money(review.long("before"), store.currency) + " → " + money(review.long("after"), store.currency))
+                        .monospacedDigit()
+                }
+            }
             ForEach(form.rows("fields").indices, id: \.self) { index in
                 control(form["fields"][index])
             }
@@ -167,7 +238,7 @@ private struct DepositEditor: View {
                     saving = true
                     Task {
                         defer { saving = false }
-                        do { try await store.committing("termDeposit", params); dismiss() }
+                        do { try await store.committing(command, params); dismiss() }
                         catch { self.error = error.localizedDescription }
                     }
                 }.disabled(saving)
@@ -194,7 +265,11 @@ private struct DepositEditor: View {
                     Text(hide ? text.components(separatedBy: " · ").dropLast().joined(separator: " · ") : text).tag(values[i].text("id"))
                 }
             }
-        case "date": DayPicker(title: label, iso: binding)
+        case "date":
+            DayPicker(title: label, iso: Binding(get: { binding.wrappedValue }, set: { value in
+                if name == "date" && params.text("through") == binding.wrappedValue { params["through"] = .string(value) }
+                binding.wrappedValue = value
+            }))
         case "money": AmountField(title: label, text: binding)
         default: TextField(label, text: binding).autocorrectionDisabled()
         }
@@ -229,6 +304,64 @@ struct DepositReportSection: View {
             var params = filter
             params["focus"] = .string(focus)
             return try await store.query("termDepositPage", params)
+        }
+    }
+}
+
+/// Uses today's full-budget projection independently of the month being edited.
+struct LiquidityEntry: View {
+    @Environment(BudgetStore.self) private var store
+    @State private var page = Loaded<JSON>()
+    @State private var open = false
+
+    var body: some View {
+        Button { open = true } label: {
+            HStack {
+                Label("Liquidity", systemImage: "banknote")
+                Spacer()
+                if let badge = page.value?["badge"] {
+                    VStack(alignment: .trailing) {
+                        Text(amounts: badge.text("label") + " " + money(badge.long("amount"), store.currency))
+                            .foregroundStyle(badge.flag("warning") ? Color.urNegative : Color.primary)
+                        Text(amounts: badge.text("lockedLabel") + " " + money(badge.long("locked"), store.currency))
+                            .foregroundStyle(.secondary)
+                    }.font(.footnote).monospacedDigit()
+                }
+                Image(systemName: "chevron.forward").font(.caption)
+            }
+        }.buttonStyle(.borderless)
+        .loadPage("liquidityPage", scope: Dates.today, version: store.version, into: $page) {
+            try await store.query("liquidityPage", ["today": .string(Dates.today)])
+        }
+        .sheet(isPresented: $open) {
+            NavigationStack {
+                List {
+                    if let problem = page.error { Text(problem).foregroundStyle(.red) }
+                    if let data = page.value {
+                        ForEach(data.rows("sections").indices, id: \.self) { i in
+                            let group = data["sections"][i]
+                            Section(group.text("title")) {
+                                ForEach(group.rows("rows").indices, id: \.self) { j in
+                                    let row = group["rows"][j]
+                                    VStack(alignment: .leading, spacing: 5) {
+                                        HStack {
+                                            Text(row.text("title"))
+                                            Spacer()
+                                            if !row.flag("hideAmount") {
+                                                Text(amounts: money(row.long("amount"), store.currency)).monospacedDigit()
+                                            }
+                                        }
+                                        Text(AmountPrivacy.shared.hidden ? AmountPrivacy.mask : row.text("detail"))
+                                            .font(.footnote).foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }.pageProgress(page)
+                .navigationTitle("Liquidity")
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { open = false } } }
+            }
         }
     }
 }

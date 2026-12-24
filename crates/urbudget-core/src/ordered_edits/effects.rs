@@ -499,6 +499,7 @@ fn install_saves(
         crate::format::check_schema(base.schema_version)?;
         crate::domain::validate_part(base, rest)?;
         crate::deposits::validate(base)?;
+        crate::savings::validate(base)?;
         crate::format::check_checkpoint(base, 10)?;
     }
     Ok(())

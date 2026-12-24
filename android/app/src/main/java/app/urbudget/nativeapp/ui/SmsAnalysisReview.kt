@@ -476,7 +476,7 @@ internal class SmsRowNames(val currency: String, val accounts: Map<String, Strin
     companion object {
         fun of(budget: JSONObject) = SmsRowNames(budget.text("currency"), budget.rows("accounts").associate { it.text("id") to it.text("name") },
             budget.rows("categories").associate { it.text("id") to it.text("name") },
-            budget.rows("accounts").filter { it.text("kind") == "tracking" || !it.optBoolean("onBudget", true) }.map { it.text("id") }.toSet(),
+            budget.rows("accounts").filter { !app.urbudget.nativeapp.AccountTypes.onBudget(it) }.map { it.text("id") }.toSet(),
             budget.rows("subcategories").associate { it.text("id") to it.text("name") },
             SubcategoryIndex.of(budget).let { index -> budget.rows("categories").map { it.text("id") }.filter { index.activeChildren(it).isNotEmpty() }.toSet() })
     }
