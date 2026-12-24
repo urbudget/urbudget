@@ -70,7 +70,7 @@ private fun span(from: String, through: String): String = if (through == from) W
 
 /** What a month, or all of them, comes to: a sentence, what's behind it, and what to do about it. */
 @Immutable
-data class PlanSay(/** Another when it says another thing, rather than the same of another amount. */ val key: String, val title: String, val detail: String, val act: Act? = null) {
+data class PlanSay(val title: String, val detail: String, val act: Act? = null) {
     sealed interface Act {
         data class Cover(val gap: PlanOutlook.Gap) : Act
         data object Income : Act
@@ -85,7 +85,7 @@ data class PlanSay(/** Another when it says another thing, rather than the same 
             val on = name(month ?: look.month ?: look.months.lastOrNull()?.month ?: plan.currentMonth)
             val gaps = look.gaps.filter { month == null || it.month == month }
             fun say(cents: Long) = Money.trimmed(cents, currency)
-            fun words(title: String, detail: String, act: Act? = null) = PlanSay("${month ?: "year"} $verdict ${gaps.firstOrNull()?.categoryId.orEmpty()}", title, detail, act)
+            fun words(title: String, detail: String, act: Act? = null) = PlanSay(title, detail, act)
             val nothing = words(Words[R.string.nothing_is_planned_yet], Words[R.string.give_your_categories_targets_to_see_the_months])
             return when (verdict) {
                 PlanOutlook.Verdict.Nothing -> nothing

@@ -4,6 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -31,6 +32,12 @@ class PlanOutlookTest {
     private fun say(plan: BudgetPlan, month: String? = null) = PlanSay.of(plan, month, "USD") { "Car insurance" }
 
     private val short = """[{"categoryId":"car","month":"2027-03","amount":94000,"from":"2027-01","perMonth":15700,"bill":{"date":"2027-03-14","amount":190000}}]"""
+
+    @Test fun unchangedSentenceHasTheSameIdentityAcrossMonths() {
+        val nothing = plan("nothing")
+        assertEquals(say(nothing, "2027-03"), say(nothing, "2027-04"))
+        assertNotEquals(say(nothing, "2027-03"), say(plan("noIncome"), "2027-03"))
+    }
 
     @Test fun theOutlookReadsAsTheEngineWritesIt() {
         val look = plan("runsOut", of = "2027-03", shorts = short, notes = """[{"kind":"onward","categoryId":"car","amount":330000,"was":300000,"told":true,"payee":""},

@@ -259,7 +259,6 @@ private struct PlanHead: View {
 /// How the months ahead stand, or one of them, and what to do about it.
 private struct PlanSentence: View {
     @Environment(BudgetStore.self) private var store
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var planner: Planner
     var plan: Plan
     var month: String?
@@ -272,12 +271,9 @@ private struct PlanSentence: View {
         ZStack(alignment: .topLeading) {
             // Room for the usual sentence, so the bars stay where they are from month to month.
             VStack(alignment: .leading, spacing: 4) { Text(verbatim: " ").font(.title2.weight(.bold)); Text(verbatim: " \n ").font(.subheadline) }.hidden()
-            words(say).id(say.key).padding(inset ? EdgeInsets(top: 8, leading: 8, bottom: 0, trailing: 8) : EdgeInsets())
-                .transition(reduceMotion ? .opacity : .asymmetric(insertion: .opacity.combined(with: .offset(y: 8)), removal: .opacity))
+            words(say).padding(inset ? EdgeInsets(top: 8, leading: 8, bottom: 0, trailing: 8) : EdgeInsets())
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        // A finger sliding along the bars changes it many times a second: it follows, with nothing left moving behind.
-        .animation(planner.sliding ? nil : .snappy(duration: 0.28), value: say)
     }
 
     private func words(_ say: PlanSay) -> some View {
