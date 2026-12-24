@@ -255,7 +255,12 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
         sharedPage = "joined"
         syncForSharing(vm)
     }
-    LaunchedEffect(held, unlocked, busy) { if (held != null && unlocked && !busy && !held.failed) finishJoining(held) }
+    // Joining can replace this screen. Keep the recovery code visible until
+    // its owner acknowledges it, including after a restart during setup.
+    val readyToJoin = unlocked && recoveryCode.isBlank() && (!unsaved || savedCode.isNotBlank())
+    LaunchedEffect(held, readyToJoin, busy) {
+        if (held != null && readyToJoin && !busy && !held.failed) finishJoining(held)
+    }
     val plan = planNotice(status, overview)
     val budgets = remember(status) { syncBudgets(status) }
     val newSync = sync?.optInt("protocol", 1) == 2
@@ -278,7 +283,7 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
         error?.let { item(key = "error") { Box(pageItem()) { FormError(it) } } }
         notice?.let { item(key = "notice") { Notice(it, pageItem(), tone = "info") } }
         if (held != null && !unlocked) item(key = "held") { Notice(stringResource(R.string.household_setup), pageItem(), tone = "info", icon = Icons.Outlined.Group) }
-        if (held?.failed == true && unlocked) item(key = "finish") { SecondaryButton(stringResource(R.string.household_finish), { finishJoining(held) }, pageItem().fillMaxWidth(), enabled = !busy) }
+        if (held?.failed == true && readyToJoin) item(key = "finish") { SecondaryButton(stringResource(R.string.household_finish), { finishJoining(held) }, pageItem().fillMaxWidth(), enabled = !busy) }
         // 1. The account: signed out, the email and then its code; signed in, the email with a quiet way out.
         if (known) item(key = "account:title") { Box(pageItem()) { SectionTitle(stringResource(R.string.cloud_account)) } }
         if (known) item(key = if (signedIn.isBlank()) "account:sign-in" else "account") { Box(pageItem().then(if (signedIn.isBlank()) Modifier else heldStatus)) {
@@ -304,6 +309,9 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
                 }) }
             } }
             // 2. The plan, only when there's something to do or to know. One in good standing is under More.
+            if (household && plan == PlanNotice.Subscribe) item(key = "guest-free") {
+                Notice(stringResource(R.string.household_free_join), pageItem(), tone = "info", icon = Icons.Outlined.Group)
+            }
             if (plan != PlanNotice.None) {
                 item(key = "plan:title") { Box(pageItem()) { SectionTitle(stringResource(R.string.cloud_subscription)) } }
                 item(key = "plan") { Box(pageItem().heldBack(overviewPage).then(heldStatus)) {
@@ -373,7 +381,7 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
                     }
                 } }
                 // One tap: the key is made here with its recovery code, which comes back to be shown. Without the plan there's nothing to turn on yet.
-                SyncKey.None -> item(key = "sync:off") { Box(pageItem().then(heldStatus)) {
+                SyncKey.None -> if (turnOn || !household || plan != PlanNotice.Subscribe) item(key = "sync:off") { Box(pageItem().then(heldStatus)) {
                     CloudCard {
                         if (turnOn) {
                             Text(stringResource(if (household) R.string.cloud_household_encrypted else R.string.cloud_encrypted_sync_detail), color = ur.text2, style = MaterialTheme.typography.bodyMedium)
@@ -392,7 +400,9 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
                 item(key = "devices") {
                     ListCard(pageItem().animateContentSize().heldBack(devicesPage)) {
                         devices.forEach { device ->
-                            ListRow(deviceTitle(device), subtitle = deviceDetail(device, now), icon = if (device.current) Icons.Outlined.Smartphone else Icons.Outlined.Devices,
+                            ListRow(deviceTitle(device), subtitle = deviceDetail(device, now),
+                                stackable = true, subtitleLines = if (device.updateNote != null) Int.MAX_VALUE else 3,
+                                icon = if (device.current) Icons.Outlined.Smartphone else Icons.Outlined.Devices,
                                 iconTint = ur.text2, iconFill = ur.zeroSoft, chevron = false, divider = true,
                                 trailing = if (device.current) null else ({
                                     TextButton({ removingDevice = device }, enabled = !busy) {
@@ -459,7 +469,7 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
                         overview?.optJSONObject("sync")?.let { standing ->
                             val day = planDay(overview, "endsAt")?.let { stringResource(R.string.cloud_plan_ends, Money.date(it.toString())) }
                                 ?: planDay(overview, "renewsAt")?.let { stringResource(R.string.cloud_plan_renews, Money.date(it.toString())) }
-                            if (standing.optBoolean("active") || canSync(overview) == false) ListRow(stringResource(if (standing.optBoolean("active")) R.string.cloud_subscription_active else R.string.cloud_subscription_needed), subtitle = day, chevron = false, divider = true)
+                            if (standing.optBoolean("active") || (!household && canSync(overview) == false)) ListRow(stringResource(if (standing.optBoolean("active")) R.string.cloud_subscription_active else R.string.cloud_subscription_needed), subtitle = day, chevron = false, divider = true)
                         }
                         ListRow(stringResource(R.string.cloud_manage_subscription), onClick = { work { billing.manage() } }, divider = true)
                         ListRow(stringResource(R.string.cloud_restore_purchases), onClick = { work { purchaseMessage(billing.restore()) } }, chevron = false, divider = true)

@@ -144,9 +144,12 @@ internal fun scannableSyncCode(text: String): Boolean = text.trim().let { it.sta
 
 /** The library's shared budgets, kept with the sync status for the open budget's pages: a budget is open under its path (`budgetIdentity`), never its library id. */
 internal fun sharedEntries(entries: JSONArray): JSONArray = JSONArray((0 until entries.length()).map(entries::getJSONObject).filter { it.optJSONObject("access") != null }
-    .map { JSONObject().put("id", it.optString("id")).put("path", it.optString("path")).put("canWrite", it.getJSONObject("access").optBoolean("canWrite", true)) })
+    .map { JSONObject().put("id", it.optString("id")).put("path", it.optString("path")).put("canWrite", it.getJSONObject("access").optBoolean("canWrite"))
+        .put("canManage", it.getJSONObject("access").optBoolean("canManage"))
+        .put("role", it.getJSONObject("access").optString("role"))
+        .put("revision", it.getJSONObject("access").optString("accessRevision")) })
 
-private fun openShared(status: JSONObject?, identity: String?): JSONObject? {
+internal fun openShared(status: JSONObject?, identity: String?): JSONObject? {
     val shared = status?.optJSONArray("shared") ?: return null
     return (0 until shared.length()).map(shared::getJSONObject).firstOrNull { !identity.isNullOrEmpty() && it.optString("path") == identity }
 }
@@ -204,14 +207,14 @@ internal fun lastSynced(then: Instant?, now: Instant): String? {
 }
 
 /** A device that syncs with the account (`sync_devices`). */
-internal class SyncDevice(val id: String, val name: String?, val added: Instant?, val lastSeen: Instant?, val current: Boolean)
+internal class SyncDevice(val id: String, val name: String?, val added: Instant?, val lastSeen: Instant?, val current: Boolean, val updateNote: String? = null)
 
 /** Reads `{devices: [{id, name, addedAt, lastSeenAt, current}]}` in the engine's order: this phone first, then the most recently seen. */
 internal fun syncDevices(answer: Any?): List<SyncDevice> {
     val rows = (answer as? JSONObject)?.optJSONArray("devices") ?: return emptyList()
     return (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }.map { row ->
         fun words(key: String) = if (row.isNull(key)) null else row.optString(key).trim().ifEmpty { null }
-        SyncDevice(row.optString("id"), words("name"), syncInstant(words("addedAt")), syncInstant(words("lastSeenAt")), row.optBoolean("current"))
+        SyncDevice(row.optString("id"), words("name"), syncInstant(words("addedAt")), syncInstant(words("lastSeenAt")), row.optBoolean("current"), words("updateNote"))
     }
 }
 
@@ -229,7 +232,8 @@ internal fun deviceTitle(device: SyncDevice, zone: java.time.ZoneId = java.time.
 
 /** The line under a device's name: "This phone" for the one in hand, when another last synced. */
 internal fun deviceDetail(device: SyncDevice, now: Instant): String? =
-    if (device.current) Words[R.string.sync_device_this].takeIf { device.name != null } else lastSynced(device.lastSeen, now)
+    if (device.current) Words[R.string.sync_device_this].takeIf { device.name != null } else
+        listOfNotNull(lastSynced(device.lastSeen, now), device.updateNote).joinToString(" · ").ifEmpty { null }
 
 /** What the plan part of the screen has to say. A plan in good standing says nothing there. */
 internal enum class PlanNotice {

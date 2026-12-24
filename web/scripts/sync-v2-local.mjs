@@ -89,12 +89,12 @@ INSERT INTO subscriptions(id,user_id,customer_id,status,updated_at,event_at) VAL
       await stopOwnedWorker(child, port);
       await launch(vars);
     },
-    // Advance only the offline legacy devices beyond the 14-day rollout window.
-    // Keep installation IDs, enrollment, receipts and actual capabilities intact.
-    async ageOldInstallations(user) {
+    // Reproduce a downgrade: an app has already advertised support, then
+    // an old executable returns with its offline profile. Never infer this
+    // capability from a last-seen timestamp, even in upgrade fixtures.
+    async simulateUpdateBeforeDowngrade(user) {
       if (!user.startsWith(accountId + "_") || !/^[a-zA-Z0-9_-]+$/.test(user)) throw new Error("Expected a local fixture account");
-      const then = new Date(Date.now() - 15 * 86400000).toISOString();
-      await this.execute(`UPDATE sync_installations_v2 SET last_seen_at='${then}' WHERE user_id='${user}' AND updated=0`);
+      await this.execute(`UPDATE sync_installations_v2 SET updated=1 WHERE user_id='${user}' AND updated=0`);
     },
     // The Worker writes to the same file, so one of them may have to wait for the other.
     execute: async sql => {

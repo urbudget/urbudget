@@ -120,6 +120,29 @@ it("shows who invited before joining, and finishes by itself once sync is set up
   expect(sent("decline")).toEqual([]);
 });
 
+it("checks an invitation again when it was withdrawn after preview", async () => {
+  const preview = { title: "owner@example.test", info: "Viewer", actions: [act("Join budget", { action: "accept" })] };
+  engine(() => ({ rows: [], join: "Invitation" }), {
+    preview: { preview },
+    accept: () => { throw new Error("This invitation was withdrawn."); },
+  });
+  render(view());
+  await press("Join a budget");
+  fireEvent.change(screen.getByLabelText(/Paste the invitation/), { target: { value: "original" } });
+  inDialog("Continue");
+  await screen.findByRole("dialog", { name: "owner@example.test invited you" });
+  inDialog("Join budget");
+  const input = await screen.findByLabelText(/Paste the invitation/);
+  expect((input as HTMLTextAreaElement).value).toBe("original");
+  expect(screen.getByText(/invitation was withdrawn/)).toBeTruthy();
+  fireEvent.change(input, { target: { value: "replacement" } });
+  expect(screen.queryByText(/invitation was withdrawn/)).toBeNull();
+  inDialog("Continue");
+  await screen.findByRole("dialog", { name: "owner@example.test invited you" });
+  expect(sent("preview").map(p => p?.invitation)).toEqual(["original", "replacement"]);
+  expect(sent("accept")).toHaveLength(1);
+});
+
 it("says what a guest may do, and why an action failed", async () => {
   const leave = act("Leave budget", { action: "leave", grant: "g" }, { confirm: "Leave “Trip”?", detail: "You will need a new invitation.", destructive: true });
   engine(() => ({ rows: [{ title: "Trip", shared: true, role: "viewer", info: "Viewer", summary: "Shared with you", about: "You can see everything.", actions: [leave], people: [] }], setup: "" }),
@@ -131,4 +154,16 @@ it("says what a guest may do, and why an action failed", async () => {
   await press("Leave budget");
   inDialog("Leave budget");
   expect((await within(screen.getByRole("dialog")).findByRole("alert")).textContent).toContain("Access changed");
+});
+
+it("targets the budget selected in the library without switching the open ledger", async () => {
+  const second = { ...family, uid:"u2", id:"other", title:"Trip" };
+  engine(() => ({ rows:[family, second], setup:"" }));
+  const open = vi.fn();
+  render(<ToastProvider><Household email={email} budgetId="b" sharingId="other"
+    unlocked changed={changed} open={open} /></ToastProvider>);
+  const card = await screen.findByRole("article", {name:"Trip"});
+  await waitFor(() => expect(document.activeElement).toBe(card));
+  expect(screen.getAllByRole("article")[0]).toBe(card);
+  expect(open).not.toHaveBeenCalled();
 });

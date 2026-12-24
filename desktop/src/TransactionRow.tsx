@@ -25,7 +25,7 @@ import {
   type CategoryChoice,
 } from "./payeeChoice";
 import { usePayeeChoices } from "./usePayeeChoices";
-import { publishEditorChoice } from "./editorCheckpoint";
+import { publishEditorChoice, purchaseDraft } from "./editorCheckpoint";
 import { keyLabel, os } from "./platform";
 import { msg, t, tn } from "./i18n";
 import { useAccountView } from "./accountView";
@@ -346,7 +346,13 @@ export function TransactionEditor({
   useEffect(() => {
     if (choices) setChoice((c) => (c.pending ? reevaluated(c, c.pending, choices) : c));
   }, [choices]);
-  useEffect(() => publishEditorChoice("inline", initial ? null : { ...choice, payee: committedPayee }), [choice, committedPayee]);
+  useEffect(() => publishEditorChoice("inline", initial ? null : { ...choice, payee: committedPayee,
+    purchase: !transfer && !lines && !(inflow && outflow) ? purchaseDraft({
+      purchaseId: draftId, account, date, payee, memo, status, flag, category: category ?? "",
+      child: choice.subcategoryId ?? "", unassigned: category === READY_TO_ASSIGN, repeat,
+      direction: inflow ? "in" : "out", amountExpression: inflow || outflow,
+    }, () => evaluateAmount(inflow || outflow)) : undefined,
+  }), [choice, committedPayee, initial, transfer, lines, inflow, outflow, draftId, account, date, payee, memo, status, flag, category, repeat]);
   useEffect(() => () => publishEditorChoice("inline", null), []);
   const takeSuggestion = () => {
     if (!suggestion) return;

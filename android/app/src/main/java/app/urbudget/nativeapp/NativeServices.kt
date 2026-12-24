@@ -205,10 +205,15 @@ object NativeServices {
             // Saved to the open budget (its revision moved), or to the library: there's something to upload. What sync
             // itself brings has come from the cloud. It's committed: a failure here must not read as a refusal.
             if ((answer.changed || (result is JSONObject && result.optBoolean("replayed"))) && !method.startsWith("sync_") || method in LIBRARY_WRITES) runCatching { notifySaved() }
-            if (method == "sync_now" && result is JSONObject) syncCompletedSource.tryEmit(result)
+            if (method == "sync_now" && result is JSONObject) {
+                // Publish the new permissions before a listener can dismiss an old editor.
+                runCatching { refreshSyncStatus() }
+                syncCompletedSource.tryEmit(result)
+            }
             // Each changes what the sync status says: who is signed in, whether this device holds the key, or the recovery code it keeps.
             if (method in setOf("account_verify", "account_sign_out", "account_delete", "sync_setup", "sync_unlock", "sync_upgrade", "sync_enable", "sync_reset", "sync_lock",
-                    "sync_recovery_create", "sync_recovery_saved")) refreshSyncStatus()
+                    "sync_recovery_create", "sync_recovery_saved", "library_open", "library_recover",
+                    "library_trash", "library_restore", "library_purge", "create_budget")) runCatching { refreshSyncStatus() }
             // Connecting an AI service, or signing out of one, changes no budget: the widgets hear of it here (widgets/WidgetRefresher.kt).
             if (method == "assistant_status" && result is JSONObject) application?.let { app.urbudget.nativeapp.widgets.WidgetRefresher.assistantSeen(it, result.optBoolean("ready")) }
             answer
@@ -232,20 +237,28 @@ object NativeServices {
         try {
             val status = call("cloud_status") as JSONObject
             if (!syncCanReconcile(status)) return null
-            return (call("sync_now", JSONObject().put("automatic", true)) as JSONObject).also {
-                refreshSyncStatus()
-            }
-        } finally {
+            return call("sync_now", JSONObject().put("automatic", true)) as JSONObject
+        } catch (error: Exception) {
             runCatching { refreshSyncStatus() }
+            throw error
+        } finally {
             automaticSyncRunning.set(false)
         }
     }
 
+    private val statusEpoch = AtomicLong()
     private fun refreshSyncStatus() {
+        val ticket = statusEpoch.incrementAndGet()
         val status = call("cloud_status") as JSONObject
-        val entries = (call("library_snapshot") as JSONObject).getJSONArray("entries")
+        val library = call("library_snapshot") as JSONObject
+        val entries = library.getJSONArray("entries")
+        status.put("hasSavedWork", library.optBoolean("hasSavedWork"))
+        status.put("libraryVersion", library.optString("version"))
+        status.put("activeId", library.optString("activeId", ""))
+        status.put("hasLibrary", entries.length() != 0 || !library.optBoolean("firstRun", true))
         status.put("libraryPending", (0 until entries.length()).any { entries.getJSONObject(it).optBoolean("pending") })
         status.put("shared", sharedEntries(entries))
+        if (ticket != statusEpoch.get()) return
         syncStatusSource.value = status
         application?.let { SyncWorker.configure(it, syncBackgroundEligible(status)) }
     }

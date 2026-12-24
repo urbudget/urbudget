@@ -13,6 +13,10 @@ struct LibraryView: View {
     /// Counts the reads asked for: each one reads the library again.
     @State private var reads = 0
     @State private var drafts: [JSON] = []
+    @State private var destination = ""
+    @State private var priorCopy: JSON?
+    @State private var previousSecret = ""
+    @State private var focusedBudget = ""
     @State private var working = false
     @State private var creating = false
     @State private var sharing = false
@@ -36,6 +40,8 @@ struct LibraryView: View {
     /// `read_recovery`'s reply ({ budget, matches }) when a save didn't finish.
     private struct LibraryState {
         var budgets: [JSON] = []
+        var canManage = false
+        var backupError: String?
         var backups: [LibraryBackup] = []
         var keep = 0
         var recovery: JSON?
@@ -68,13 +74,27 @@ struct LibraryView: View {
         let pruneTitle = String(localized: "Remove \(excess) older backups?", locale: .app)
         // One small function per section: Xcode 26's type checker gives up on the whole list at once.
         AppList {
+            if !destination.isEmpty {
+                Section("Saved work") {
+                    Button("Open recovered copy") {
+                        let id = destination
+                        run { try await store.perform { repository in ((), try await repository.open(id: id)) } }
+                    }
+                }
+            }
+            if !drafts.isEmpty { draftsSection }
             budgetsSection(busy: busy)
             if budgets.contains(where: LibraryTrash.holds) { trashSection(busy: busy) }
-            if !drafts.isEmpty { draftsSection }
-            freshStartSection(busy: busy)
-            if let recovery { recoverySection(recovery, busy: busy) }
-            backupSettingsSection(busy: busy)
-            backupsSection(busy: busy, name: name, excess: excess)
+            if library.value?.canManage == true {
+                freshStartSection(busy: busy)
+                if let recovery { recoverySection(recovery, busy: busy) }
+                if let error = library.value?.backupError {
+                    Section { FormErrorView(message: error) }
+                } else {
+                    backupSettingsSection(busy: busy)
+                    backupsSection(busy: busy, name: name, excess: excess)
+                }
+            }
             if let loadError = library.error { Section { FormErrorView(message: loadError) } }
         }
         .groupedList()
@@ -90,7 +110,18 @@ struct LibraryView: View {
             }
         }
         .refreshable { reads += 1 }
-        .navigationDestination(isPresented: $sharing) { SharedBudgetsView() }
+        .navigationDestination(isPresented: $sharing) { SharedBudgetsView(focus: focusedBudget) }
+        .onChange(of: sync.status?.text("email")) { _, _ in
+            drafts = []; destination = ""; priorCopy = nil; previousSecret = ""; sharing = false
+        }
+        .alert("Open recovered copy", isPresented: Binding(get: { priorCopy != nil }, set: { if !$0 { priorCopy = nil; previousSecret = "" } })) {
+            SecureField("Previous sync passphrase or recovery code", text: $previousSecret)
+            Button("Open") {
+                if let priorCopy { libraryAction("recover", priorCopy, secret: previousSecret) }
+                previousSecret = ""
+            }.disabled(previousSecret.isEmpty)
+            Button("Cancel", role: .cancel) { previousSecret = "" }
+        }
         .sheet(isPresented: $creating) { NewBudgetForm(currency: store.budget?.text("currency")) }
         .sheet(isPresented: $freshStarting) {
             FreshStartForm(defaultName: String(localized: "\(name ?? "") · Fresh start")) { freshStart(name: $0, asOf: $1) }
@@ -154,11 +185,40 @@ struct LibraryView: View {
     /// that CI builds with gave up type-checking it.)
     private var draftsSection: some View {
         Section("Unfinished edits") {
-            Text("Review these saved fields and re-enter the changes you want to keep.")
             ForEach(Array(drafts.enumerated()), id: \.offset) { _, draft in
-                Text(draft["draft"].serialized()).font(.caption).textSelection(.enabled)
+                let review = draft["review"]
+                if !AmountPrivacy.shared.hidden {
+                    Text(verbatim: review.text("summary")).textSelection(.enabled)
+                }
+                if review.text("note").isEmpty {
+                    Text("Review these saved fields and re-enter the changes you want to keep.")
+                } else { Text(verbatim: review.text("note")).font(.footnote) }
+                if review.flag("canResume") && !AmountPrivacy.shared.hidden {
+                    Button("Save purchase in private copy") { resume(draft) }.disabled(working)
+                }
                 Button("Discard these edits", role: .destructive) { discard(draft) }
             }
+        }
+    }
+
+    private func review(_ entry: JSON) {
+        let email = sync.status?.text("email")
+        run {
+            let saved = try await store.service("editor_recovery", ["budgetId": entry["id"]])
+            guard email == sync.status?.text("email") else { return }
+            drafts = saved.array
+            destination = ""
+            if drafts.isEmpty { store.showToast(String(localized: "No unfinished edits.")) }
+        }
+    }
+
+    private func resume(_ draft: JSON) {
+        let request: JSON = ["budgetId": draft["budgetId"], "id": draft["editorId"],
+                             "epoch": draft["epoch"], "revision": draft["review"]["revision"]]
+        run(String(localized: "Purchase saved in the private copy.")) {
+            _ = try await store.service("editor_resume", request)
+            drafts.removeAll { $0 == draft }
+            store.reload()
         }
     }
 
@@ -172,7 +232,26 @@ struct LibraryView: View {
 
     private func budgetsSection(busy: Bool) -> some View {
         Section {
-            ForEach(budgets.filter { !LibraryTrash.holds($0) }, id: \.idText) { (entry: JSON) in budgetRow(entry) }
+            ForEach(["attention", "mine", "guest"], id: \.self) { group in
+                let rows = budgets.filter { !LibraryTrash.holds($0) && ($0.text("group").isEmpty ? "mine" : $0.text("group")) == group }
+                if let first = rows.first {
+                    Text(verbatim: first.text("groupTitle")).font(.headline)
+                    ForEach(rows, id: \.idText) { (entry: JSON) in
+                        budgetRow(entry)
+                        if entry.flag("recoveryCopy") && entry.text("closed").isEmpty {
+                            Button("Review saved work") { review(entry) }
+                        }
+                    }
+                }
+            }
+            if store.budget == nil {
+                NavigationLink { AccountSyncView() } label: { Label("Account & sync", systemImage: "icloud") }
+            }
+            if !sync.shared.isEmpty {
+                Button { focusedBudget = store.openAccess?.id ?? ""; sharing = true } label: {
+                    Label("Shared budgets", systemImage: "person.2")
+                }
+            }
             Button { creating = true } label: { Label("New budget", systemImage: "plus") }
                 .disabled(busy)
         } header: {
@@ -263,9 +342,13 @@ struct LibraryView: View {
         let account = entry.text("scope") == "account"
         // Learn's practice budget: kept on this device, never offered to sync.
         let practice = GuidePractice.isPractice(entry: entry.text("id"))
-        return Button { if readable && !trashed && !recovery { open(entry) } } label: {
+        return Button {
+            if recovery && readable { libraryAction("recover", entry) }
+            else if readable && !trashed { open(entry) }
+        } label: {
             VStack(alignment: .leading) {
                 LibraryBudgetLabel(entry: entry)
+                if entry.flag("recoveryCopy") { Text(verbatim: entry.text("copyLabel")).font(.caption) }
                 if readable && !entry["access"].text("roleLabel").isEmpty {
                     Text(entry["access"].text("roleLabel")).font(.caption).foregroundStyle(Color.secondary)
                 }
@@ -274,7 +357,7 @@ struct LibraryView: View {
                 // Brief 01: made by a newer UrBudget, it stays closed here; every other budget still opens.
                 Text(entry.flag("updateRequired") && !trashed ? String(localized: "Update UrBudget on this device to open this budget. Your other budgets stay available.")
                      : !readable ? libraryStatus("locked")
-                     : recovery ? String(localized: "Kept copy. Hold to recover it as a new budget.")
+                     : recovery ? String(localized: "Tap to recover your saved work as a separate copy.")
                      : practice ? String(localized: "Practice budget") + " · " + String(localized: "The practice budget isn't synced.")
                      : libraryStatus(entry.text("status")))
                     .font(.caption).foregroundStyle(Color.secondary)
@@ -282,16 +365,14 @@ struct LibraryView: View {
         }
         .contextMenu {
             if !recovery && !remote && !entry.flag("missing") && entry["access"].flag("canWrite", true) {
-                Button("Recover unfinished edits") {
-                    run { drafts = try await store.service("editor_recovery", ["budgetId": entry["id"]]).array }
-                }
+                Button("Recover unfinished edits") { review(entry) }
             }
             if !trashed && !recovery {
                 if readable && !entry.flag("updateRequired") {
                     Button { open(entry) } label: { Label("Open", systemImage: "folder") }
                 }
                 if readable && !entry["access"].text("roleLabel").isEmpty {
-                    Button { sharing = true } label: { Label("Manage sharing", systemImage: "person.2") }
+                    Button { focusedBudget = entry.text("id"); sharing = true } label: { Label("Manage sharing", systemImage: "person.2") }
                 }
                 if readable && account && !remote && !entry.flag("pending") {
                     Button { libraryAction("evict", entry) } label: { Label("Remove download", systemImage: "icloud") }
@@ -340,10 +421,18 @@ struct LibraryView: View {
         }
     }
 
-    private func libraryAction(_ action: String, _ entry: JSON) {
+    private func libraryAction(_ action: String, _ entry: JSON, secret: String? = nil) {
+        if action == "recover" && entry.flag("previousKey") && secret == nil { priorCopy = entry; return }
+        let email = sync.status?.text("email")
         run {
-            let method = "library_" + action, params: JSON = ["id": entry["id"]]
-            _ = try await store.service(method, params)
+            var params: JSON = ["id": entry["id"]]
+            if let secret { params["previousSecret"] = .string(secret) }
+            let result = try await store.service("library_" + action, params)
+            if !result.text("recoveredId").isEmpty && email == sync.status?.text("email") {
+                destination = result.text("recoveredId")
+                let saved = try await store.service("editor_recovery", ["budgetId": result["recoveredId"]])
+                if email == sync.status?.text("email") { drafts = saved.array }
+            }
             // Gone for good: its saved views go too, for every profile (SavedViews).
             if action == "purge" { SavedViews.forget(.standard, budget: SavedViews.key(of: entry)) }
             store.reload()
@@ -414,12 +503,21 @@ struct LibraryView: View {
         var state = LibraryState()
         state.budgets = try await store.listBudgets()
         SavedViews.forgetPurged(.standard, entries: state.budgets)
-        if store.budget != nil {
+        guard store.budget != nil, LibraryAccess.canManageOpenBudget(state.budgets) else { return state }
+        state.canManage = true
+        do {
             state.backups = try await store.service("list_backups").array.filter(\.isObject).map(LibraryBackup.init)
             state.keep = Int(try await store.service("backup_retention").int)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as AppError where error.code == "OWNER_REQUIRED" {
+            // A permission change between reads must not hide the rest of the catalog.
+            state.canManage = false
+            return state
+        } catch {
+            state.backupError = error.localizedDescription
         }
-        // A recovery file that can't be read is left alone, as the desktop does after reporting it.
-        if store.budget != nil, let value = try? await store.service("read_recovery"), value["budget"].isObject { state.recovery = value }
+        if let value = try? await store.service("read_recovery"), value["budget"].isObject { state.recovery = value }
         return state
     }
 

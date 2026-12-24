@@ -14,7 +14,8 @@ class EditorCheckpoint(private val identity: String?, private val target: String
     private var epoch = 0L
     private var previous = ""
     @Volatile private var checkpointFailed = false
-    private var budgetId: String? = null
+    // Bind at presentation. A final callback may run after the library has retired the old path.
+    private var budgetId: String? = openShared(NativeServices.syncStatus.value, identity)?.optString("id")?.takeIf(String::isNotBlank)
     private var tail: Job? = null
     private fun enqueue(work: () -> Unit) {
         val before = tail
@@ -42,6 +43,7 @@ class EditorCheckpoint(private val identity: String?, private val target: String
             checkpointFailed = false }
     }
     fun discard(onlyIfActive: Boolean = false) {
+        if (epoch == 0L) return
         val savedEpoch = epoch
         enqueue {
             val budget = owner()

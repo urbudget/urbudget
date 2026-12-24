@@ -1,12 +1,12 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ManageBudgetsDialog, NewBudgetDialog } from "./BudgetDialogs";
-import { api } from "./bridge";
+import { api, libraryCall } from "./bridge";
 import { demoBudget } from "./demo.fixture";
 
 vi.mock("./bridge", async () => {
   const { templatesFixture } = await import("./budgetTemplates.fixture");
-  return { api: { createBudget: vi.fn(), listBudgets: vi.fn(), libraryAction: vi.fn(), budgetTemplates: vi.fn(async () => templatesFixture()) } };
+  return { libraryCall: vi.fn(), api: { createBudget: vi.fn(), listBudgets: vi.fn(), libraryAction: vi.fn(), budgetTemplates: vi.fn(async () => templatesFixture()) } };
 });
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
@@ -140,4 +140,39 @@ it("marks a fresh start as set up, so it's never offered the walkthrough", async
   fireEvent.click(screen.getByRole("radio", { name: /Start over from/ }));
   fireEvent.click(screen.getByRole("button", { name: "Create budget" }));
   await waitFor(() => expect(localStorage.getItem("lb:setup:fresh-id")).toBe(JSON.stringify({ card: false })));
+});
+
+it("opens the exact recovered copy even when another budget has its name", async () => {
+  const source = { id:"protected", name:"Family", currency:"USD", path:"", current:false, missing:false,
+    lastOpened:null, lifecycle:"recovery" as const, scope:"local" as const };
+  const recovered = { ...source, lifecycle:"active" as const, id:"copy-2", recoveryCopy:true };
+  const other = { ...recovered, id:"copy-1" };
+  vi.mocked(api.listBudgets).mockResolvedValue([source, other]);
+  vi.mocked(libraryCall).mockResolvedValue([]);
+  vi.mocked(api.libraryAction).mockResolvedValue({ active:null, recoveredId:recovered.id,
+    library:{ activeId:null, version:"next", entries:[other, recovered] } });
+  const open = vi.fn().mockResolvedValue(undefined);
+  render(<ManageBudgetsDialog open={open} close={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", {name:"Recover as a copy"}));
+  fireEvent.click(await screen.findByRole("button", {name:"Open recovered copy"}));
+  expect(libraryCall).toHaveBeenCalledWith("editor_recovery", {budgetId:"copy-2"});
+  expect(open).toHaveBeenCalledExactlyOnceWith("copy-2");
+});
+
+it("reviews only the chosen copy and allows cancelling a draft discard", async () => {
+  const copy = {id:"kept", name:"Family", path:"/copy", currency:"USD", current:false,
+    lastOpened:null, missing:false, recoveryCopy:true, copyLabel:"Recovered copy 2", lifecycle:"active" as const};
+  vi.mocked(api.listBudgets).mockResolvedValue([copy]);
+  const draft = {editorId:"e", epoch:"3", budgetId:"kept", review:{canResume:true, summary:"Coffee -0.08 USD", revision:"rev"}};
+  vi.mocked(libraryCall).mockResolvedValueOnce([draft, {...draft, budgetId:"other", review:{summary:"Other account"}}]);
+  render(<ManageBudgetsDialog open={vi.fn()} close={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", {name:"Recover unfinished edits"}));
+  await screen.findByText("Coffee -0.08 USD");
+  expect(screen.queryByText("Other account")).toBeNull();
+  fireEvent.click(screen.getByRole("button", {name:"Discard these edits"}));
+  fireEvent.click(screen.getByRole("button", {name:"Cancel"}));
+  expect(libraryCall).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button", {name:"Save purchase in private copy"}));
+  await waitFor(() => expect(libraryCall).toHaveBeenCalledWith("editor_resume",
+    {budgetId:"kept", id:"e", epoch:"3", revision:"rev"}));
 });

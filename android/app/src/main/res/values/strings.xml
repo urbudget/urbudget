@@ -1461,7 +1461,6 @@
     <string name="library_file_missing">File missing</string>
     <string name="library_on_device">On this device</string>
     <!-- Under a budget this phone kept as a copy when the account's budgets were replaced. It doesn't sync and can't be opened as it is. -->
-    <string name="library_kept_copy">Kept copy. Press and hold to recover it.</string>
     <string name="library_open_chip">Open</string>
     <string name="common_open">Open</string>
     <string name="library_new_budget">New budget</string>
@@ -4815,4 +4814,13 @@
     <string name="deposit_in_budget">Include term deposit in budget</string>
     <string name="deposit_liquidity">Liquidity</string>
     <string name="savings_deposits">Savings &amp; Deposits</string>
+    <string name="household_free_join">Joining an invited budget is free. A plan is needed to sponsor a budget.</string>
+    <string name="household_plan_link">View Sync plans</string>
+    <string name="library_open_copy">Open recovered copy</string>
+    <string name="library_previous_secret">Previous sync passphrase or recovery code</string>
+    <string name="library_resume_purchase">Save purchase in private copy</string>
+    <string name="library_saved_private">Purchase saved in the private copy.</string>
+    <string name="library_recover_by_tapping">Tap to recover your saved work as a separate copy.</string>
+    <string name="library_review_saved_work">Review saved work</string>
+    <string name="no_unfinished_edits">No unfinished edits.</string>
 </resources>

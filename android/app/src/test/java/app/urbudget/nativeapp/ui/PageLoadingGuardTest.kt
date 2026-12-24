@@ -55,6 +55,7 @@ class PageLoadingGuardTest {
 
     /** A hand-timed wait outside the shared pieces, by file and a piece of its line, with why. */
     private val waits = mapOf(
+        "AppRating.kt: delay(1500)" to "Let the transaction editor close before requesting the native Play review sheet.",
         "AssistantScreen.kt: delay(1500)" to "A reply's copy button shows a tick for a moment after copying.",
         "CloudScreen.kt: delay(5_000)" to "Account & sync asks for the sync status again every few seconds while it's in view.",
         "CloudScreen.kt: delay(30_00" to "\"Last synced 2 minutes ago\" counts on twice a minute.",

@@ -1,10 +1,13 @@
-//! Only resolved effects cross the wire. Released snapshots can be upgraded in place.
+//! One publication journal, with a wire representation chosen before freezing.
+//! A compatible private snapshot uses the same resolved execution and individual
+//! receipts as a checkpoint. A retry always uses its original durable bytes.
 use super::*;
 use serde::Serialize;
 
 #[derive(Debug, PartialEq)]
 pub(super) enum Plan {
     Deferred,
+    PrivateSnapshot,
     Checkpoint,
     Delta,
 }
@@ -19,11 +22,28 @@ impl Plan {
         if parent.is_some_and(|h| h.payload.as_ref().is_some_and(|p| p.context.get("writer").is_some()) && !effects_stream(h)) {
             return Err("UPDATE_REQUIRED: Unknown stream writer.".into());
         }
-        let promoted = parent.is_some_and(|h| h.version == version && effects_stream(h));
-        if !promoted && bootstrap["effects"] != true {
-            // Deployment or enrollment paused. Leave the journal editable and
-            // reconsider automatically on the next bootstrap, before freezing.
-            return Ok(Self::Deferred);
+        if parent.is_some_and(|h| h.version != version) || (parent.is_none() && version != "0") {
+            return Err("CONFLICT: Publication requires the current budget version.".into());
+        }
+        let promoted = parent.is_some_and(effects_stream);
+        if !promoted {
+            if parent.is_some_and(|h| h.access.is_some()) {
+                return Err("UPDATE_REQUIRED: A shared budget requires a resolved stream.".into());
+            }
+            if bootstrap["effects"] != true {
+                if bootstrap["snapshotEdits"] != 1 || bootstrap["editProofs"] != 1
+                    || bootstrap["editReceipts"] != 1
+                    // An imported protocol-1 head is already in the v2 catalog.
+                    // A real edit can replace it just as a released client would.
+                    // Never run background conversion while enrollment is closed.
+                    || parent.is_some_and(|h| !h.payload.as_ref().is_some_and(|p| {
+                        p.format == "v2" || (p.format == "legacy-v1" && p.context["budgetId"] == h.budget_id)
+                    }))
+                {
+                    return Ok(Self::Deferred);
+                }
+                return Ok(Self::PrivateSnapshot);
+            }
         }
         if bootstrap["editProofs"] != 1 || bootstrap["editReceipts"] != 1 {
             return Err("UPDATE_REQUIRED: The server must support resolved edits and per-edit receipts. Your edits are saved locally.".into());
@@ -34,6 +54,40 @@ impl Plan {
         } else {
             Self::Checkpoint
         })
+    }
+
+    /// Decide on the exact resolved prefix, including for restore. Never
+    /// strip new content, relax a stored schema floor, or send a private
+    /// checkpoint under a shared key. None leaves the journal untouched.
+    pub(super) fn seal(
+        &self,
+        key: &crypto::Key,
+        context: &mut Value,
+        budget: &Budget,
+        writers: &Writers,
+        page: Option<&Value>,
+    ) -> Result<Option<(Vec<u8>, Payload)>> {
+        match self {
+            Self::Deferred => Ok(None),
+            Self::PrivateSnapshot => {
+                if context.get("writer").is_some() || context["accountId"] == "resource"
+                    || page.is_some() || crate::store::HEAVY_EXTRAS.iter().any(|k| budget.extra.contains_key(*k))
+                {
+                    return Err("Invalid private snapshot inputs.".into());
+                }
+                if budget.schema_version != crate::format::DEFAULT_BUDGET_SCHEMA
+                    || crate::format::needs_newer_schema(budget)
+                {
+                    return Ok(None);
+                }
+                crate::format::check_checkpoint(budget, 2)?;
+                // Released readers consume format and budget. Updated peers
+                // can also read writer guards until an older device saves.
+                let image = pack(&Checkpoint { format: 2, budget, writers })?;
+                seal_page(key, context, budget, &image).map(Some)
+            }
+            Self::Checkpoint | Self::Delta => encode(key, context, budget, writers, page).map(Some),
+        }
     }
 
     pub(super) fn delta(&self) -> bool {
@@ -232,7 +286,7 @@ mod tests {
     }
 
     #[test]
-    fn no_downgrade_after_activation_and_no_new_legacy_uploads() {
+    fn private_snapshots_require_receipts_and_never_downgrade_a_promoted_budget() {
         let mut bootstrap =
             json!({"effects":true,"editProofs":1,"editReceipts":1,"live":false});
         let plan = |b: &Value, h: &Head, update| Plan::select(b, Some(h), &h.version, update);
@@ -257,9 +311,53 @@ mod tests {
         bootstrap["effects"] = json!(false);
         assert_eq!(plan(&bootstrap, &promoted, true).unwrap(), Plan::Delta);
         assert_eq!(plan(&bootstrap, &legacy, true).unwrap(), Plan::Deferred);
+        bootstrap["snapshotEdits"] = json!(1);
+        assert_eq!(plan(&bootstrap, &legacy, true).unwrap(), Plan::PrivateSnapshot);
+        assert_eq!(plan(&bootstrap, &legacy, false).unwrap(), Plan::PrivateSnapshot);
+        assert_eq!(Plan::select(&bootstrap, None, "0", false).unwrap(), Plan::PrivateSnapshot);
+        assert!(Plan::select(&bootstrap, Some(&promoted), "1", true).is_err());
+        assert_eq!(plan(&bootstrap, &promoted, false).unwrap(), Plan::Checkpoint);
+        for key in ["snapshotEdits", "editProofs", "editReceipts"] {
+            let mut older = bootstrap.clone();
+            older[key] = json!(0);
+            assert_eq!(plan(&older, &legacy, true).unwrap(), Plan::Deferred);
+        }
+        legacy.payload.as_mut().unwrap().format = "legacy-v1".into();
+        assert_eq!(plan(&bootstrap, &legacy, true).unwrap(), Plan::Deferred);
+        legacy.payload.as_mut().unwrap().context["budgetId"] = json!(legacy.budget_id);
+        assert_eq!(plan(&bootstrap, &legacy, true).unwrap(), Plan::PrivateSnapshot);
         bootstrap["editProofs"] = json!(0);
         assert!(plan(&bootstrap, &promoted, true).is_err());
     }
+    #[test]
+    fn private_snapshot_is_readable_and_cannot_drop_new_content() {
+        let mut budget = urbudget_core::test_support::sample();
+        budget.schema_version = 2;
+        let key = [3; 32];
+        let context = json!({"format":"v2","accountId":"a","budgetId":"b","keyGeneration":"1",
+            "incarnation":"i","operationId":"op","parentVersion":"2"});
+        let seal = |b: &Budget, mut c: Value| {
+            Plan::PrivateSnapshot.seal(&key, &mut c, b, &Writers::new(), None)
+        };
+        let (bytes, payload) = seal(&budget, context.clone()).unwrap().unwrap();
+        assert_eq!(payload.context, context);
+        let mut target = head("3", "none");
+        target.payload = Some(payload);
+        assert_eq!(decrypt(&key, "a", &target, &bytes).unwrap().0, budget);
+        let mut shared = context.clone();
+        shared["accountId"] = json!("resource");
+        assert!(seal(&budget, shared).is_err());
+        for schema in 3..=5 {
+            budget.schema_version = schema;
+            assert!(seal(&budget, context.clone()).unwrap().is_none());
+        }
+        budget.schema_version = 2;
+        budget.accounts[0].extra.insert("confirmReconciledChanges".into(), json!(true));
+        assert!(seal(&budget, context.clone()).unwrap().is_none());
+        budget.extra.insert(crate::store::HEAVY_EXTRAS[0].into(), json!([1]));
+        assert!(seal(&budget, context).is_err());
+    }
+
     #[test]
     fn only_one_representation_is_emitted_and_checkpoint_size_counts_escaped_text() {
         let mut b = urbudget_core::test_support::sample();

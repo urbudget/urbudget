@@ -1125,7 +1125,6 @@
     <string name="library_open_now">今すぐ開く</string>
     <string name="library_file_missing">ファイルが見つかりません</string>
     <string name="library_on_device">このデバイス内</string>
-    <string name="library_kept_copy">保持されたコピーです。長押しして復元できます。</string>
     <string name="library_open_chip">利用中</string>
     <string name="common_open">開く</string>
     <string name="library_new_budget">新しい予算</string>
@@ -4110,4 +4109,13 @@
     <string name="deposit_in_budget">定期預金を予算に含める</string>
     <string name="deposit_liquidity">流動性</string>
     <string name="savings_deposits">貯蓄と定期預金</string>
+    <string name="household_free_join">招待からの参加は無料です。予算を提供するにはプランが必要です。</string>
+    <string name="household_plan_link">同期プランを表示</string>
+    <string name="library_open_copy">復元したコピーを開く</string>
+    <string name="library_previous_secret">以前の同期パスフレーズまたは復旧コード</string>
+    <string name="library_resume_purchase">非公開のコピーに購入を保存</string>
+    <string name="library_saved_private">購入を非公開のコピーに保存しました。</string>
+    <string name="library_recover_by_tapping">タップすると保存済みの作業が別のコピーに復元されます。</string>
+    <string name="library_review_saved_work">保存済みの作業を確認</string>
+    <string name="no_unfinished_edits">未完了の編集はありません。</string>
 </resources>

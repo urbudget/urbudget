@@ -94,6 +94,7 @@ import app.urbudget.nativeapp.Words
 import app.urbudget.nativeapp.SavedViews
 import app.urbudget.nativeapp.GuideMemory
 import app.urbudget.nativeapp.NativeServices
+import app.urbudget.nativeapp.openForViewing
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -420,6 +421,8 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
     // Saved views are this budget's for the signed-in profile; one opened from another account's register starts this one on it.
     val budgetKey = remember(vm) { GuideMemory.budgetKey(vm.state.value.budgetIdentity) }
     val syncStatus by NativeServices.syncStatus.collectAsStateWithLifecycle()
+    val viewOnly = openForViewing(syncStatus, vm.state.value.budgetIdentity)
+    val viewerRows = if (viewOnly) 1 else 0
     val savedViews = rememberSavedViews(SavedViews.profileOf(syncStatus)?.let { SavedViews.Scope(it, budgetKey) })
     val opening = remember { SavedViews.take(budgetKey, accountFilter) }
     // A view search chose that can't open as saved: the views list opens on what it says of it.
@@ -611,7 +614,7 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
         val index = shown.takeIf { it.current }?.value?.lines?.indexOfFirst { it is Receipt && it.id == focus } ?: return@LaunchedEffect
         if (index < 0) return@LaunchedEffect
         repeat(2) { withFrameNanos { } }
-        registerList.scrollToItem((index - 1).coerceAtLeast(0))
+        registerList.scrollToItem((index + viewerRows - 1).coerceAtLeast(0))
         delay(1800); flash = null
     }
     var shownKey by rememberSaveable { mutableIntStateOf(0) }
@@ -632,7 +635,7 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
         // A frame for the selection to take the place of what stands above the lines, and one for the list to be laid out.
         repeat(2) { withFrameNanos { } }
         // With a selection open the lines are the list's only items: the day's band above the first of them comes into view with it.
-        registerList.scrollToItem((whole.indexOfFirst { it is Receipt && it.id in found } - 1).coerceAtLeast(0))
+        registerList.scrollToItem((whole.indexOfFirst { it is Receipt && it.id in found } + viewerRows - 1).coerceAtLeast(0))
     }
     // Export and select-all need every matching ID. Ordinary navigation needs neither a scan nor a copy.
     fun matchingIds() = lines.orEmpty().mapNotNull { (it as? Receipt)?.id }
@@ -665,7 +668,7 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
     // The notice (or the bands a selection put away) coming back while the list is at its top shows there,
     // rather than landing above the screen's edge as the list holds its first line in place.
     val noticeShown = (toApprove > 0 || approvedHere) && status != "approval" && selected.isEmpty()
-    KeepAtTop(registerList, noticeShown to selected.isEmpty())
+    KeepAtTop(registerList, Triple(viewOnly, noticeShown, selected.isEmpty()))
     val schedules = remember(budget, accountFilter, category) {
         if (category.isNotBlank()) emptyList() else budget.rows("schedules").filter { schedule ->
             // A schedule with no next date has finished.
@@ -703,7 +706,7 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
     }
     val practicing = remember(budget) { app.urbudget.nativeapp.isPracticeBudget(budget) }
     // On a large screen the register is the list, and a transaction opens beside it (the app puts the form there).
-    ListDetail(detail = { RegisterPaneHint() }, list = { Box(Modifier.fillMaxSize()) {
+    ListDetail(detail = { RegisterPaneHint(viewOnly) }, list = { Box(Modifier.fillMaxSize()) {
         // The bar, and the search under it while it's open, float over the register, glass once transactions have scrolled under them.
         GlassTop(Modifier.fillMaxSize(), top = {
             // A selection's bar takes the title bar's place with a fade, keeping the count it last had as it goes.
@@ -766,6 +769,9 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
             val scheduledShown = schedules.isNotEmpty() && !searching && !selecting
             LazyColumn(Modifier.fillMaxSize().then(if (beside) Modifier.padding(horizontal = 10.dp) else Modifier).testTag("register"), state = registerList,
                 contentPadding = PaddingValues(top = room, bottom = DockRoom)) {
+                if (viewOnly) item(key = "view-only", contentType = "notice") {
+                    ViewOnlyChip(pageItem().padding(horizontal = cardInset).padding(bottom = 8.dp))
+                }
                 if (account != null && summary != null) item(key = "summary", contentType = "summary") {
                     AccountSummaryCard(account, summary.rows("accounts").firstOrNull { it.text("id") == accountFilter }, currency,
                         { reconcile(account) }, { editAccount(account) }, if (accountsView?.get(accountFilter)?.cardDestination == true) ({ payCard(account.text("id")) }) else null,
@@ -883,11 +889,13 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
                                     else budget.row("transactions", line.id)?.let(edit)
                                 },
                                 select = {
+                                    if (vm.requireEditAccess()) {
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     selected = if (line.id in selected) selected - line.id else selected + line.id
+                                    }
                                 },
                                 toggleCleared = {
-                                    if (line.cleared != "reconciled") withCurrentBudget(budget, vm) {
+                                    if (vm.requireEditAccess() && line.cleared != "reconciled") withCurrentBudget(budget, vm) {
                                         vm.runCommand("workflow", bulkAction(setOf(line.id), "status", if (line.cleared == "cleared") "uncleared" else "cleared", accountFilter))
                                     }
                                 },
@@ -974,9 +982,9 @@ private fun MatchedLines(lines: List<MatchedLine>, chosen: Boolean) {
 
 /** Beside the register on a large screen, until a transaction is opened there. */
 @Composable
-private fun RegisterPaneHint() {
+private fun RegisterPaneHint(viewOnly: Boolean) {
     Box(Modifier.fillMaxSize().statusBarsPadding(), contentAlignment = Alignment.Center) {
-        EmptyState(stringResource(R.string.register_pane_title), stringResource(R.string.register_pane_detail))
+        EmptyState(stringResource(R.string.register_pane_title), stringResource(if (viewOnly) R.string.household_view_only_detail else R.string.register_pane_detail))
     }
 }
 
@@ -1339,6 +1347,11 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
     val checkpoint = remember { EditorCheckpoint(openedIdentity, "transaction", original ?: JSONObject(), vm::notifyError) }
     val cancel = { checkpoint.discard(); close() }
     val saved = { checkpoint.discard(); close() }
+    val requestRating = LocalRating.current
+    val posted = {
+        saved()
+        if (original == null && !fromGuide) requestRating()
+    }
     // A new transaction's id, made once for the form: saving it again saves the same one, never a second.
     val newId = remember { UUID.randomUUID().toString() }
     // Read once: the form doesn't follow every state emission while it's open.
@@ -1453,6 +1466,10 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
                 .put("transfer", it.transfer).put("payee", it.payee).put("transferStatus", it.transferStatus)
                 .also { line -> it.original.text("id").takeIf(String::isNotBlank)?.let { id -> line.put("line", id) } }
         }))
+    if (original == null && saveOverride == null) {
+        rawDraft.put("draftVersion", 1).put("purchaseId", newId).put("cents", pad.cents ?: JSONObject.NULL)
+            .put("child", choice.subcategory.orEmpty()).put("unassigned", category == Unassigned)
+    }
     SideEffect { checkpoint.save(rawDraft) }
     // Beside the register, the app asks before dropping changes when another row or tab is chosen. What
     // it opened with is kept wherever the form is, so folding and unfolding the phone doesn't forget it.
@@ -1504,7 +1521,7 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
                     // One schedule from this date: entered now when it's due, and repeating from there.
                     val id = record.text("id")
                     vm.saveRepeating(JSONObject().put("id", id).put("transaction", record).put("nextDate", date).put("anchorDate", date)
-                        .put("frequency", repeat).put("paused", false), entered = record.takeIf { date <= today }, editorGuard = BudgetEditGuard.record(openedBudget, openedIdentity, "schedules", id), onSuccess = saved)
+                        .put("frequency", repeat).put("paused", false), entered = record.takeIf { date <= today }, editorGuard = BudgetEditGuard.record(openedBudget, openedIdentity, "schedules", id), onSuccess = if (date <= today) posted else saved)
                     toast(if (date <= today) Words[R.string.transaction_saved_repeats, often] else Words[R.string.transaction_scheduled_repeating, often, Money.date(date)], false)
                 }
                 else -> {
@@ -1513,7 +1530,7 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
                     // A bank payee renamed by hand: offer to name that bank text the same way from now on.
                     val bankText = BankNames.renamed(original, record.text("payee"), transfer.isNotBlank())
                     vm.saveTransaction(record, BudgetEditGuard.record(openedBudget, openedIdentity, "transactions", record.getString("id"))) {
-                        saved()
+                        if (schedule) saved() else posted()
                         if (bankText != null && toasts != null) BankNames.offerRule(vm, toasts, toast, record.text("payee"), bankText)
                     }
                     if (schedule) toast(Words[R.string.transaction_scheduled_for, Money.date(date)], false)

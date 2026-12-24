@@ -95,7 +95,7 @@ struct WelcomeView: View {
                         Label { rowText("Import UrBudget backup", "A JSON backup from UrBudget on another device") } icon: { Image(systemName: "square.and.arrow.down") }
                     }
                     NavigationLink { AccountSyncView() } label: {
-                        Label { rowText("Sign in and sync", "Open the budgets in your UrBudget account, or join one you're invited to") } icon: { Image(systemName: "icloud.and.arrow.down") }
+                        Label { rowText("Sign in or join with an invitation", "Open the budgets in your UrBudget account, or join one you're invited to") } icon: { Image(systemName: "icloud.and.arrow.down") }
                     }
                 } header: {
                     Text("I already have a budget")

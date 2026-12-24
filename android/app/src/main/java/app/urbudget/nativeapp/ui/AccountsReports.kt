@@ -186,7 +186,8 @@ internal fun AccountsScreen(budget: JSONObject, summary: JSONObject?, open: (JSO
             val practicing = remember(budget) { app.urbudget.nativeapp.isPracticeBudget(budget) }
             PhoneTopBar(stringResource(R.string.tab_accounts), subtitle = if (practicing) stringResource(R.string.guide_practice_budget) else null, actions = {
                 PageHelpButton(PageHelp.ACCOUNTS)
-                RoundIconButton(Icons.Outlined.Add, stringResource(R.string.account_add), add, Modifier.tourTarget(pageTarget(PageHelp.ACCOUNTS, "add")))
+                if (!app.urbudget.nativeapp.openForViewing(app.urbudget.nativeapp.NativeServices.syncStatus.collectAsStateWithLifecycle().value, identity))
+                    RoundIconButton(Icons.Outlined.Add, stringResource(R.string.account_add), add, Modifier.tourTarget(pageTarget(PageHelp.ACCOUNTS, "add")))
                 if (visible) bar()
             })
             PageProgress(page)

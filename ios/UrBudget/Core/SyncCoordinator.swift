@@ -26,6 +26,9 @@ final class SyncCoordinator {
     var heldInvitation: HeldInvitation?
     /// The library's budgets shared with others.
     private(set) var shared: [SharedEntry] = []
+    private(set) var hasSavedWork = false
+    private(set) var hasLibrary = false
+    @ObservationIgnored private var refreshNumber = 0
 
     @ObservationIgnored private weak var store: BudgetStore?
     @ObservationIgnored private var listener: Task<Void, Never>?
@@ -42,6 +45,7 @@ final class SyncCoordinator {
 
     func attach(_ store: BudgetStore) {
         self.store = store
+        store.accessCoordinator = self
         store.onChange = { [weak self] in
             // A sync reload also changes the displayed revision: what waits to upload is what
             // the library says is pending. The commit itself wakes the engine's sync.
@@ -110,12 +114,24 @@ final class SyncCoordinator {
         }
     }
 
+    private func adoptLibrary(_ library: JSON) {
+        let entries = SharedEntry.all(library)
+        if entries != shared { shared = entries }
+        hasSavedWork = library.flag("hasSavedWork")
+        hasLibrary = !library.rows("entries").isEmpty || !library.flag("firstRun", true)
+        pending = library.rows("entries").contains { $0.flag("pending") }
+    }
+
     func refreshStatus() async {
-        if let next = try? await store?.service("cloud_status") { status = next }
-        if let library = try? await store?.service("library_snapshot") {
-            pending = library.rows("entries").contains { $0.flag("pending") }
-            let entries = SharedEntry.all(library)
-            if entries != shared { shared = entries }
+        refreshNumber += 1
+        let ticket = refreshNumber
+        let next = try? await store?.service("cloud_status")
+        if let library = try? await store?.service("library_snapshot"), ticket == refreshNumber {
+            if let next {
+                if let heldInvitation, heldInvitation.account != next.text("email") { self.heldInvitation = nil }
+                status = next
+            }
+            adoptLibrary(library)
             // A lock or sign-out closes the native file outside a sync pass.
             // Invalidate the screen and its widget copy even with no new report.
             if let store, store.identity != nil, library.has("activeId"), library["activeId"].isNull {
@@ -245,7 +261,10 @@ final class SyncCoordinator {
         let report: JSON
         do { report = try await store.service("sync_now", ["automatic": .bool(automatic)]) }
         catch { await refreshStatus(); throw error }
+        refreshNumber += 1
+        let ticket = refreshNumber
         let library = try await store.service("library_snapshot")
+        if ticket == refreshNumber { adoptLibrary(library) }
         consumedReport = report
         if syncInvalidatesActive(report, library: library, identity: store.identity, revision: store.revision) { store.reloadAfterSync(report, library: library) }
         await refreshStatus()
@@ -373,10 +392,15 @@ struct SharedEntry: Equatable {
     var id: String
     var path: String
     var canWrite: Bool
+    var canManage = false
+    var role = ""
+    var accessRevision = ""
 
     static func all(_ library: JSON) -> [SharedEntry] {
         library.rows("entries").filter { !$0["access"].object.isEmpty }.map {
-            SharedEntry(id: $0.text("id"), path: $0.text("path"), canWrite: $0["access"].flag("canWrite", true))
+            SharedEntry(id: $0.text("id"), path: $0.text("path"), canWrite: $0["access"].flag("canWrite"),
+                        canManage: $0["access"].flag("canManage"), role: $0["access"].text("role"),
+                        accessRevision: $0["access"].text("accessRevision"))
         }
     }
 }

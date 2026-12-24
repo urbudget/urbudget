@@ -25,18 +25,18 @@ fn role_label(person: &Value) -> Result<String> {
 /// What someone given `role` can do, said to the owner who gives it.
 fn role_about(role: &str) -> String {
     if role == "viewer" {
-        t!("Can see everything, but not change it.")
+        t!("Can view the full transaction history without changing it.")
     } else {
-        t!("Can add and change everything, but not share or delete it.")
+        t!("Can add and edit transactions and plans. Only the owner can share, export or delete the budget.")
     }
 }
 
 /// The same, said to the person who has it.
 fn my_role(role: &str) -> String {
     if role == "viewer" {
-        t!("You can see everything in this budget. Ask its owner if you need to change it.")
+        t!("You can view this budget and its history. Ask the owner for edit access.")
     } else {
-        t!("You can add and change everything. Only its owner can share, export or delete it.")
+        t!("You can edit transactions and plans. Only the owner can share, export or delete this budget.")
     }
 }
 
@@ -103,7 +103,7 @@ pub(super) fn preview(v: &Value) -> Result<Value> {
         .destructive();
     Ok(json!({"preview":{
         "title":string(v,"email")?, "role":role, "info":role_label(v)?, "about":my_role(&role),
-        "note":t!("Only join if you trust the sender. The owner can see your email address."),
+        "note":format!("{} {}", t!("Only join if you trust the sender. The owner can see your email address."), t!("Check the reference with the sender. The name appears after joining.")),
         "actions":[join.0, decline.0]
     }}))
 }
@@ -112,8 +112,16 @@ fn guest(r: &Value, title: &str, active: bool, paid: bool) -> Row {
     let mut row = Row { summary: vec![t!("Shared with you")], ..Row::default() };
     let grant = &r["grantId"];
     if r["offered"] == 1 {
-        row.note = Some(t!("You've been offered this budget. If you accept, you pay for sync and its owner loses access."));
-        if active && paid && r["consent"] == 0 {
+        row.note = Some(if r["consent"] == 1 {
+            t!("Ownership accepted. Keep syncing until the transfer finishes.")
+        } else if !active || r["rotating"] == 1 {
+            t!("Wait for access to update before accepting ownership.")
+        } else if !paid {
+            format!("{} {}", t!("You've been offered this budget. If you accept, you pay for sync and its owner loses access."), t!("An active Sync plan is required to accept."))
+        } else {
+            t!("You've been offered this budget. If you accept, you pay for sync and its owner loses access.")
+        });
+        if active && paid && r["consent"] == 0 && r["rotating"] != 1 && r["status"] == "active" {
             row.can(Act::on(r, t!("Accept ownership"), "consent", grant).asking(
                 t!("Take over “{budget}”?", budget = title),
                 t!("You pay for sync from now on, and the previous owner loses access."),
@@ -121,7 +129,7 @@ fn guest(r: &Value, title: &str, active: bool, paid: bool) -> Row {
         }
         row.can(Act::on(r, t!("Cancel transfer"), "cancel", grant));
     }
-    if r["status"] != "active" || r["rotating"] == 1 || r["consent"] == 1 {
+    if r["offered"] != 1 && (r["status"] != "active" || r["rotating"] == 1 || r["consent"] == 1) {
         row.note = Some(waiting());
     }
     row.can(Act::on(r, t!("Leave budget"), "leave", grant)
@@ -335,12 +343,14 @@ pub(in super::super) async fn load(
             } else {
                 row.can(Act::on(r, t!("Share budget"), "promote", &r["grantId"]).asking(
                     t!("Share “{budget}”?", budget = title),
-                    t!("Update all devices first. Older apps will stop syncing this budget. Members can see its full transaction history."),
+                    format!("{} {}", t!("Update all devices first. Older apps will stop syncing this budget. Members can see its full transaction history."), t!("Memos and account notes are shared. Bank connections and assistant notes stay private.")),
                 ));
             }
             row
         };
         rows.push(json!({"uid":uid,"id":entry.map(|e| &e.id),"title":title,"shared":shared,"role":r["role"],"info":role_label(r)?,
+            "needsPlan":r["offered"] == 1 && r["consent"] != 1 && !paid,
+            "waiting":r["status"] == "accepted" || r["rotating"] == 1,
             "about":about,"summary":row.summary.join(" · "),"note":row.note,"actions":row.actions,"people":row.people}));
     }
     if admitting && b["sharing"] == true {
@@ -394,5 +404,24 @@ mod tests {
         assert!(!note.contains('@') && actions[0]["detail"].as_str().unwrap().contains("Update UrBudget first"), "{note}");
         // Chosen already, it waits for the next pass.
         assert!(shown(json!("g"), false, true).1.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod ownership_guidance {
+    use super::*;
+
+    #[test]
+    fn offer_explains_payment_and_preserves_a_way_out() {
+        let mut r = json!({"grantId":"g","offered":1,"status":"active","rotating":0,"consent":0});
+        let has = |row:&Row, action: &str| row.actions.iter().any(|a| a["request"]["action"] == action);
+        let free = guest(&r,"Family",true,false);
+        assert!(free.note.as_ref().unwrap().contains("Sync plan"));
+        assert!(!has(&free,"consent") && has(&free,"cancel") && has(&free,"leave"));
+        assert!(has(&guest(&r,"Family",true,true),"consent"));
+        r["consent"] = json!(1);
+        let pending = guest(&r,"Family",true,true);
+        assert!(!has(&pending,"consent"));
+        assert!(pending.note.unwrap().contains("accepted"));
     }
 }

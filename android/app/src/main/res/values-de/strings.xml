@@ -1125,7 +1125,6 @@
     <string name="library_open_now">Jetzt öffnen</string>
     <string name="library_file_missing">Datei fehlt</string>
     <string name="library_on_device">Auf diesem Gerät</string>
-    <string name="library_kept_copy">Behaltene Kopie. Lange drücken, um sie wiederherzustellen.</string>
     <string name="library_open_chip">Offen</string>
     <string name="common_open">Öffnen</string>
     <string name="library_new_budget">Neues Budget</string>
@@ -4343,4 +4342,13 @@
     <string name="deposit_in_budget">Festgeld im Budget berücksichtigen</string>
     <string name="deposit_liquidity">Liquidität</string>
     <string name="savings_deposits">Sparen &amp; Festgeld</string>
+    <string name="household_free_join">Der Beitritt per Einladung ist kostenlos. Für das Bereitstellen eines Budgets brauchst du ein Abo.</string>
+    <string name="household_plan_link">Sync-Abos ansehen</string>
+    <string name="library_open_copy">Wiederhergestellte Kopie öffnen</string>
+    <string name="library_previous_secret">Bisherige Sync-Passphrase oder Wiederherstellungscode</string>
+    <string name="library_resume_purchase">Kauf in privater Kopie speichern</string>
+    <string name="library_saved_private">Kauf in der privaten Kopie gespeichert.</string>
+    <string name="library_recover_by_tapping">Tippe, um deine Arbeit als separate Kopie wiederherzustellen.</string>
+    <string name="library_review_saved_work">Gespeicherte Arbeit prüfen</string>
+    <string name="no_unfinished_edits">Keine unvollständigen Änderungen.</string>
 </resources>

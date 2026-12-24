@@ -79,7 +79,12 @@ const updateRequired = (e: unknown) => codeOf(e) === "UPDATE_REQUIRED";
 /** An error as people read it: without its code. */
 const plain = errorText;
 
-export function useBudget(month: string, editorOpen = false) {
+export function useBudget(month: string, editorOpen = false, readOnly?: { current: boolean }) {
+  // Commands captured by a shortcut, an old sheet or a calculation must
+  // consult today's role before changing even the optimistic window copy.
+  const requireWriter = () => {
+    if (readOnly?.current) throw new Error(t("You can view this budget, but not change it. Its owner can make you an editor."));
+  };
   const [budget, setBudget] = useState<Budget | null>(null);
   // The day as well as the month: a loan minimum can fall due overnight (funding.rs).
   const calculationDay = useCalculationDay();
@@ -394,6 +399,10 @@ export function useBudget(month: string, editorOpen = false) {
    */
   const edit: Edit = useCallback(
     (update: (draft: Budget) => void, steps?: Step[]) => {
+      if (readOnly?.current) {
+        setError(t("You can view this budget, but not change it. Its owner can make you an editor."));
+        return;
+      }
       if (!current.current || pendingRecovery.current || operationRef.current)
         return;
       const next = produce(current.current, update);
@@ -413,7 +422,7 @@ export function useBudget(month: string, editorOpen = false) {
    * Sent on its own, and the history starts again after it. */
   const settle = useCallback(
     (update: (draft: Budget) => void) => {
-      if (!current.current || pendingRecovery.current || operationRef.current) return;
+      if (readOnly?.current || !current.current || pendingRecovery.current || operationRef.current) return;
       const next = produce(current.current, update);
       if (next === current.current) return;
       pending.current.push({ update, quiet: true });
@@ -450,8 +459,10 @@ export function useBudget(month: string, editorOpen = false) {
    * A refusal saves nothing and is thrown to the form that sent it, as a decline is (ReviewDeclined). */
   const transform: Transform = (work) =>
     exclusive(msg("Saving changes…"), async () => {
+      requireWriter();
       const base = saved.current!;
       const made = typeof work === "function" ? await work(base) : work;
+      requireWriter();
       const steps = Array.isArray(made) ? made : patchSteps(base, made);
       if (!steps.length) return;
       try {
@@ -478,6 +489,7 @@ export function useBudget(month: string, editorOpen = false) {
     },
     commit: (method, params = {}) =>
       exclusive(msg("Saving changes…"), async () => {
+        requireWriter();
         try {
           const reply = await saveReviewed((where) => api.commit(saved.current!, method, { ...params, ...where }), true, "edit");
           show(reply.budget);
@@ -496,7 +508,7 @@ export function useBudget(month: string, editorOpen = false) {
   /** Whether Undo (or Redo) can go now: something to go to, and nothing else going on. Edits not
    * sent yet are sent first, so Undo takes them back. */
   const canTravel = (redo: boolean) =>
-    !!current.current && !pendingRecovery.current && !operationRef.current && !blocked.current &&
+    !readOnly?.current && !!current.current && !pendingRecovery.current && !operationRef.current && !blocked.current &&
     (redo ? stacks.current.redo && !dirty() : stacks.current.undo || dirty());
   /**
    * Undo (or Redo) through the engine's history. One that could change a protected reconciled
@@ -504,6 +516,7 @@ export function useBudget(month: string, editorOpen = false) {
    */
   const go = (redo: boolean) =>
     exclusive("", async (): Promise<"moved" | "declined"> => {
+      requireWriter();
       let moved: Edited;
       try {
         moved = await saveReviewed((where) => (redo ? api.redoBudget : api.undoBudget)(saved.current!, where), true, redo ? "redo" : "undo");

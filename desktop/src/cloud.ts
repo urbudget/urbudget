@@ -107,7 +107,7 @@ export type SyncKeyInfo = { exists: boolean; secret: "code" | "passphrase" | nul
 /** Sync was set up, unlocked or reset here. `recoveryCode` when that made a recovery code for the person to keep. */
 export type SyncUnlocked = { created: boolean; protocol?: number; recoveryCode?: string };
 /** A device that syncs with the account. `name` is null for one that registered before devices sent theirs, and `lastSeenAt` until it has synced. */
-export type SyncDevice = { id: string; name: string | null; addedAt: string; lastSeenAt: string | null; current: boolean };
+export type SyncDevice = { id: string; name: string | null; addedAt: string; lastSeenAt: string | null; current: boolean; updateNote?: string | null };
 /** A one-time code: its 24 characters, and the same as a QR code's squares row by row ("1" is dark). */
 export type PairingCode = { id: string; code: string; qr: { size: number; modules: string }; expiresAt: string };
 
@@ -163,16 +163,21 @@ export function useCloud(open: OpenBudget) {
   // A renderer can temporarily be unsafe even without a persisted editor checkpoint.
   const deferred = useRef<{email: string | null; budget?: string; reload: boolean} | null>(null);
 
+  const refreshTicket = useRef(0);
   const refresh = useCallback(async () => {
     if (!desktop) return null;
+    const ticket = ++refreshTicket.current;
     const budgetId = latest.current.budgetId;
     const [next, library] = await Promise.all([cloud.status(), api.library()]);
+    if (ticket !== refreshTicket.current) return statusRef.current;
     // Access can end while a form is open. Only close the view if Rust has
     // closed this exact budget. A normal remote edit still waits for the form.
     if (budgetId && latest.current.budgetId === budgetId && library.activeId === null) {
       await latest.current.closeUnreadable?.(budgetId);
     }
+    if (ticket !== refreshTicket.current) return statusRef.current;
     next.library = library;
+    statusRef.current = next;
     setStatus(next);
     return next;
   }, []);

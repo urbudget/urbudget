@@ -10,8 +10,6 @@ struct PlanSay: Equatable {
         case income
     }
 
-    /// Another when it says another thing, rather than the same of another amount.
-    var key: String
     var title: String
     var detail: String
     var act: Act?
@@ -25,7 +23,6 @@ struct PlanSay: Equatable {
         let when = Dates.monthName(month ?? look.month ?? last)
         let shorts = look.shorts.filter { month == nil || $0.month == month }
         func say(_ cents: Int64) -> String { Money.trimmed(cents, currency: currency) }
-        key = "\(month ?? "year") \(verdict.rawValue) \(shorts.first?.category ?? "")"
         title = String(localized: "Nothing is planned yet")
         detail = String(localized: "Give your categories targets to see the months ahead.")
 

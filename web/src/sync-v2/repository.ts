@@ -2,7 +2,7 @@ import { ownedShares } from "./resources";
 import { isEffects, supportedWriter } from "./protocol";
 import { depart, address, authorize, published, addressed, capture, endSharing, fanout, rekey } from "./resources";
 import { dispatch } from "./live";
-import { competes, queueTurn, releaseTurn, TURN_MS, yieldTurn } from "./turns";
+import { competes, queueTurn, releaseTurn, TURN_MS, yieldToLegacySnapshot, yieldTurn } from "./turns";
 import type { Env } from "../env";
 import { reclaimObjects } from "./objects";
 import { SYNC_STATUSES } from "../billing/provider";
@@ -100,17 +100,15 @@ export function checkSequence(row: Installation | null, sequence: string, digest
 }
 
 const newFormat = `json_extract(h.payload,'$.context.writer') IN ('effects-1','effects-base-1')`;
-/** Only the installation identity proves an update. Device names are display
- * labels. Reinstalls age out or can be removed like any other installation. */
-const waiting = `(EXISTS(SELECT 1 FROM sync_installations_v2 i WHERE i.user_id=$user AND i.status='active' AND i.cut_off=0
- AND i.updated=0 AND COALESCE(i.last_seen_at,i.created_at)>$recent
-)
- AND NOT EXISTS(SELECT 1 FROM sync_heads_v2 h WHERE h.user_id=$user AND ${newFormat}))`;
-const recently = () => new Date(Date.now() - 14 * 86_400_000).toISOString();
-/** Whether a budget of this account may move to the new format, and if not, whether it waits for a device. */
+// Promotion is irreversible per budget. Only a positive capability, retirement
+// or key reset releases a registration. Neither elapsed time nor a different
+// budget already using effects proves that this installation can read the next
+// checkpoint. The same predicate runs at bootstrap, prepare and commit.
+const waiting = `EXISTS(SELECT 1 FROM sync_installations_v2 i WHERE i.user_id=$user
+ AND i.status='active' AND i.cut_off=0 AND i.updated=0)`;
 export async function effects(env: Env, user: string) {
   const waits = env.SYNC_EFFECTS_ENABLED === "updated"
-    && !!(await statement(env.DB, `SELECT 1 WHERE ${waiting}`, { user, recent: recently() }).first());
+    && !!(await statement(env.DB, `SELECT 1 WHERE ${waiting}`, { user }).first());
   return { enabled: env.SYNC_EFFECTS_ENABLED === "1" || env.SYNC_EFFECTS_ENABLED === "updated" && !waits, waits };
 }
 export const entitlement = `EXISTS(SELECT 1 FROM subscriptions WHERE user_id=$user AND status IN (${SYNC_STATUSES.map(s => `'${s}'`).join(",")})
@@ -123,11 +121,12 @@ const appliedAccount = `EXISTS(SELECT 1 FROM sync_accounts_v2 WHERE user_id=$use
 function parameters(env: Env, user: string, id: string, seq: string, digest: string, m: Manifest, claim: string): Params {
   return { user, id, seq, previous: (BigInt(seq) - 1n).toString(), digest, claim, marker: claim, at: now(),
     turnUntil: new Date(Date.now() + TURN_MS).toISOString(),
+    turnAfter: new Date(Date.now() - TURN_MS).toISOString(),
     operationId: m.operationId, generation: m.keyGeneration, epoch: m.catalogEpoch, budget: m.budgetId ?? "", incarnation: m.incarnation ?? "",
     version: m.expectedVersion ?? "0", nextIncarnation: m.newIncarnation ?? m.incarnation ?? "", kind: m.kind,
     bytes: m.payload?.length ?? 0, payload: m.payload ? canonical(m.payload) : null, sha: m.payload?.sha256 ?? null,
     expectedProtocol: m.expectedProtocol ?? 2, salt: m.key?.salt ?? null, check: m.key?.check ?? null, secret: m.key?.secret ?? null,
-    sourceSha: m.source?.sha256 ?? null, effects: env.SYNC_EFFECTS_ENABLED ?? "0", recent: recently(), enabled: env.SYNC_V2_ENABLED === "1" ? 1 : 0,
+    sourceSha: m.source?.sha256 ?? null, effects: env.SYNC_EFFECTS_ENABLED ?? "0", enabled: env.SYNC_V2_ENABLED === "1" ? 1 : 0,
     maxBudgets: MAX_BUDGETS, maxBytes: MAX_TOTAL_BYTES, maxStaging: MAX_STAGING_BYTES, maxCounter: MAX_COUNTER.toString(),
     retained: new Date(Date.now() + RETENTION_MS).toISOString(), nextEpoch: randomId("epoch"),
   };
@@ -222,6 +221,7 @@ function decision(m: Manifest, commit: boolean) {
     }
   }
   if (!commit && competes(m)) checks += yieldTurn(m);
+  checks += yieldToLegacySnapshot(m);
   return `UPDATE sync_staging_v2 AS s SET decision=(SELECT CASE ${checks} ELSE 'ok' END FROM sync_accounts_v2 a WHERE a.user_id=$user)
     WHERE s.user_id=$user AND s.installation_id=$id AND s.claim=$claim`;
 }

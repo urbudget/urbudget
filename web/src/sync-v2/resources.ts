@@ -379,6 +379,8 @@ export async function membership(env: Env, caller: Caller, b: Record<string, unk
     // The owner's device names the grant, having already written it and its secret in its record.
     case "invite":
       if (!sponsoring(env, caller.user) || env.SYNC_ADMISSIONS_ENABLED !== "1") throw new ApiError(409, "activation_disabled", "Admissions paused.");
+      if (env.reviewRecipient && env.reviewRecipient !== p.email)
+        throw new ApiError(403, "review_recipient", "Use the paired review account for this invitation.");
       rule = `${owner} AND i.key_epoch>0 AND i.successor IS NULL
         AND NOT EXISTS(SELECT 1 FROM sync_readers r JOIN users u ON u.id=r.user_id WHERE r.budget_uid=$uid AND u.email=$email)
         AND NOT EXISTS(SELECT 1 FROM sync_invitations WHERE budget_uid=$uid AND recipient=$email AND expires_at>$at) AND ${active} AND ${entitlement} AND $role<>''

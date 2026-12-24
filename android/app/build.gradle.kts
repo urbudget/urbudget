@@ -30,8 +30,8 @@ android {
         minSdk = 26
         targetSdk = 37
         // Preserve Tauri Android's million-based version scheme for in-place upgrades.
-        versionCode = providers.gradleProperty("versionCode").orElse("1000011").get().toInt()
-        versionName = "1.0.11"
+        versionCode = providers.gradleProperty("versionCode").orElse("1001000").get().toInt()
+        versionName = "1.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += requestedAbis }
         // Whether the engine is a debug build, which talks to URBUDGET_API's local server instead of
@@ -158,6 +158,7 @@ tasks.named("preBuild").configure { dependsOn(buildRust) }
 
 dependencies {
     implementation("com.android.billingclient:billing:9.1.0")
+    implementation("com.google.android.play:review:2.0.2")
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("androidx.core:core-ktx:1.16.0")
     // Custom Tabs: pages the services open show over the app, and their close button comes back to it.

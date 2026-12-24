@@ -88,8 +88,10 @@ struct SharedBudget: Identifiable, Equatable {
     let note: String
     let actions: [SharingAction]
     let people: [SharedPerson]
+    let needsPlan: Bool
 
     init(_ value: JSON) {
+        needsPlan = value.flag("needsPlan")
         entry = value.text("id")
         id = value.text("uid").isEmpty ? entry : value.text("uid")
         title = value.text("title")
@@ -141,7 +143,8 @@ struct SharedBudgetsView: View {
     /// They've just joined a budget, which may still be on its way here.
     @State private var joined: Bool
 
-    init(joined: Bool = false) { _joined = State(initialValue: joined) }
+    private let focus: String
+    init(joined: Bool = false, focus: String = "") { self.focus = focus; _joined = State(initialValue: joined) }
 
     /// A question under way, and what a yes does.
     private struct Question {
@@ -163,7 +166,7 @@ struct SharedBudgetsView: View {
     private var rows: [SharedBudget] { panel.value?["rows"].array.map(SharedBudget.init) ?? [] }
 
     var body: some View {
-        let rows = rows
+        let rows = rows.sorted { !focus.isEmpty && $0.entry == focus && $1.entry != focus }
         let shared = rows.filter(\.shared), shareable = rows.filter { !$0.shared }
         CompactForm {
             if let error { FormErrorView(message: error) }
@@ -236,7 +239,8 @@ struct SharedBudgetsView: View {
                 Text(verbatim: budget.title).fontWeight(.semibold)
                 Text(verbatim: budget.summary).font(.footnote).foregroundStyle(Color.secondary)
                 if !budget.about.isEmpty { Text(verbatim: budget.about).font(.footnote).foregroundStyle(Color.secondary) }
-                if !budget.note.isEmpty { Text(verbatim: budget.note).font(.footnote).foregroundStyle(Color.urWarning) }
+                if !budget.note.isEmpty { Text(verbatim: budget.note).font(.footnote).foregroundStyle(Color.urWarning).fixedSize(horizontal: false, vertical: true) }
+                if budget.needsPlan { NavigationLink("View Sync plans") { AccountSyncView() } }
             }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
@@ -668,6 +672,7 @@ struct JoinBudgetSheet: View {
             TextField("Invitation", text: $code, prompt: Text("Paste the invitation you were sent"), axis: .vertical)
                 .lineLimit(3...6)
                 .plainTextEntry()
+                .onChange(of: code) { error = nil }
             // Side by side, or a line each at the text sizes where the two don't fit one.
             if typeSize.isAccessibilitySize {
                 pasteButton
@@ -695,14 +700,14 @@ struct JoinBudgetSheet: View {
                     Text("\(preview.text("title")) invited you").font(.headline)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(verbatim: preview.text("info")).fontWeight(.semibold)
-                        Text(verbatim: preview.text("about")).foregroundStyle(Color.secondary)
+                        Text(verbatim: preview.text("about")).foregroundStyle(Color.secondary).lineLimit(nil).fixedSize(horizontal: false, vertical: true)
                     }
                     .font(.subheadline)
                 }
             }
             .padding(.vertical, 4)
         } footer: {
-            Text(verbatim: preview.text("note"))
+            Text(verbatim: preview.text("note")).lineLimit(nil).fixedSize(horizontal: false, vertical: true)
         }
         Section {
             ForEach(actions, id: \.name) { action in
@@ -740,7 +745,13 @@ struct JoinBudgetSheet: View {
         let params = householdRequest(request(), account: account, code: code)
         Task {
             defer { busy = false }
-            do { done(try await store.service("sync_membership", params)) } catch { self.error = error.localizedDescription }
+            do { done(try await store.service("sync_membership", params)) }
+            catch {
+                // An invitation may have been withdrawn since preview. Keep
+                // the input for retry, but require a fresh preview to answer.
+                preview = nil
+                self.error = error.localizedDescription
+            }
         }
     }
 }

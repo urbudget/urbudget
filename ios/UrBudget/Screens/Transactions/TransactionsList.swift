@@ -984,6 +984,11 @@ struct TransactionsList: View {
         // Nothing is ever selected the list's way (selecting has its own marks): the binding only
         // lets the list tell which transaction a tap or a hold is on.
         return AppList(selection: .constant([])) {
+            if store.viewOnly {
+                ViewOnlyChip()
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.groupedBackground)
+            }
             if let account, !selecting {
                 Section {
                     AccountSummary(account: account, reconcile: { reconciling = account }, edit: { editAccount(account) },
@@ -1204,6 +1209,7 @@ struct TransactionsList: View {
 
     /// Opens a transaction's form: beside the list where there's room, else over the screen.
     private func edit(_ request: TransactionEditorRequest) {
+        guard store.requireEditAccess() else { return }
         if let pane { pane.open(request) } else { editing = request }
     }
 
@@ -1276,6 +1282,7 @@ struct TransactionsList: View {
     /// From the transaction as it is now, not as its row last showed it. A row narrowed to some of
     /// a movement's legs clears those legs alone: "Reserve" in Savings never clears the 20 leg.
     fileprivate static func toggleCleared(_ line: TransactionLine, account: String, in store: BudgetStore) {
+        guard store.requireEditAccess() else { return }
         if !line.legs.isEmpty, let t = store.budget?.row("transactions", id: line.id) {
             // Saved as an editor saves it, refused if it changed since; with no day to save
             // through, so a mark on a later day's transaction makes nothing a schedule.
@@ -2310,6 +2317,7 @@ private struct DockButtonStyle: ButtonStyle {
 /// use: another row takes its place (asking first if what's typed would be lost), and Cancel or
 /// Save leaves the list on its own again.
 struct RegisterTab: View {
+    @Environment(BudgetStore.self) private var store
     var target: RegisterTarget
     @Environment(\.fold) private var fold
     @State private var span = WindowSpan()
@@ -2323,7 +2331,7 @@ struct RegisterTab: View {
                 .environment(\.editorPane, split == nil ? nil : pane)
         } detail: {
             FarSide(pane: pane) {
-                PaneHint(title: "No transaction open", detail: "Tap one in the list to see or change it here.", symbol: "list.bullet.rectangle")
+                PaneHint(title: "No transaction open", detail: store.viewOnly ? "You can view this budget, but not change it. Its owner can make you an editor." : "Tap one in the list to see or change it here.", symbol: "list.bullet.rectangle")
             }
         }
         .measuringSpan($span)

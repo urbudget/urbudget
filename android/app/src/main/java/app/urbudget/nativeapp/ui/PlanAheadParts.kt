@@ -1,19 +1,11 @@
 package app.urbudget.nativeapp.ui
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -98,26 +90,20 @@ internal fun largeText(): Boolean = LocalDensity.current.fontScale >= 1.5f
 
 // ---------- The sentence ----------
 
-/** How the months ahead stand, or one of them, and what to do about it. Another sentence rises into the last one's place; while a finger is [passing] many, each just shows. */
+/** Keep the sentence mounted as months change. The pager already follows the gesture. */
 @Composable
-internal fun PlanSentence(say: PlanSay, waiting: Boolean, passing: () -> Boolean, modifier: Modifier = Modifier, act: (PlanSay.Act) -> Unit) {
+internal fun PlanSentence(say: PlanSay, waiting: Boolean, modifier: Modifier = Modifier, act: (PlanSay.Act) -> Unit) {
     val title = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold)
     val detail = MaterialTheme.typography.bodyMedium
     // Room for the usual sentence, so the bars stay where they are from month to month.
     val room = with(LocalDensity.current) { title.lineHeight.toDp() + detail.lineHeight.toDp() * 2 + 4.dp }
-    AnimatedContent(say, modifier.fillMaxWidth().heightIn(min = room), transitionSpec = {
-        if (passing()) EnterTransition.None togetherWith ExitTransition.None
-        else (fadeIn(tween(220, delayMillis = 40)) + slideInVertically(tween(280, easing = FastOutSlowInEasing)) { it / 10 }) togetherWith fadeOut(tween(120)) using SizeTransform(clip = false)
-    }, contentAlignment = Alignment.TopStart, label = "sentence", contentKey = { it.key }) { shown ->
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Rolling(shown.title) { Text(it, Modifier.spokenAmounts(it).semantics { heading() }.testTag("plan-sentence"), color = ur.text, style = title) }
-            val words = @Composable { Text(Money.unbroken(shown.detail), Modifier.spokenAmounts(shown.detail), color = ur.text2, style = detail) }
-            val todo = shown.act
-            val least = with(LocalDensity.current) { 170.dp.roundToPx() }
-            if (todo == null) words() else BesideOrUnder(Modifier.fillMaxWidth(), gap = 12.dp, fits = { it >= least }, start = words) {
-                // While something's being tried, what covers it is worked out with that in the plan.
-                PrimaryButton(stringResource(if (todo is PlanSay.Act.Income) R.string.add_income else R.string.cover_it), { act(todo) }, enabled = !waiting || todo is PlanSay.Act.Income)
-            }
+    Column(modifier.fillMaxWidth().heightIn(min = room), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(say.title, Modifier.spokenAmounts(say.title).semantics { heading() }.testTag("plan-sentence"), color = ur.text, style = title)
+        val words = @Composable { Text(Money.unbroken(say.detail), Modifier.spokenAmounts(say.detail), color = ur.text2, style = detail) }
+        val todo = say.act
+        val least = with(LocalDensity.current) { 170.dp.roundToPx() }
+        if (todo == null) words() else BesideOrUnder(Modifier.fillMaxWidth(), gap = 12.dp, fits = { it >= least }, start = words) {
+            PrimaryButton(stringResource(if (todo is PlanSay.Act.Income) R.string.add_income else R.string.cover_it), { act(todo) }, enabled = !waiting || todo is PlanSay.Act.Income)
         }
     }
 }

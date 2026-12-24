@@ -1,8 +1,6 @@
 package app.urbudget.nativeapp.ui
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.DragInteraction
@@ -28,7 +26,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -60,7 +57,6 @@ import app.urbudget.nativeapp.monthAbbrev
 import kotlinx.coroutines.delay
 import org.json.JSONObject
 import java.time.YearMonth
-import kotlin.math.abs
 
 /*
  * The months ahead on a phone (Requests 72 and 73), made for one: a sentence that says how they stand, a
@@ -147,7 +143,7 @@ private fun PlanTop(view: PlannerView, month: String?, back: () -> Unit) = Phone
 private fun PlanSaid(view: PlannerView, month: String?, modifier: Modifier = Modifier) {
     val masked = amountsMasked()
     val say = remember(view.plan, view.categories, month, view.currency, masked, languageKey()) { PlanSay.of(view.plan, month, view.currency, view::name) }
-    PlanSentence(say, waiting = view.trial != null, passing = { view.state.sliding }, modifier) { act ->
+    PlanSentence(say, waiting = view.trial != null, modifier = modifier) { act ->
         when (act) {
             is PlanSay.Act.Cover -> view.add(PlanEdit.Raise(act.gap.categoryId, act.gap.from, act.gap.month, act.gap.perMonth))
             PlanSay.Act.Income -> view.editIncome(view.current)
@@ -229,24 +225,23 @@ private fun PlanPager(view: PlannerView, page: PageState<BudgetPlan>, year: Bool
             state.at = month
         }
     }
+    // A swipe owns the pager until it settles. Its predicted destination can change
+    // repeatedly, including on a canceled swipe. Only the final page changes the plan.
     LaunchedEffect(pager) {
-        snapshotFlow { pager.targetPage to pager.isScrollInProgress }.collect { (at, moving) -> if (swiped) { turn(at); if (!moving) swiped = false } }
-    }
-    val seen = remember { Animatable(1f) }
-    LaunchedEffect(target) {
-        if (swiped && target == pager.targetPage) return@LaunchedEffect
-        swiped = false
-        // Under a finger sliding along the bars, a page shows only where it rests: the bars and the sentence keep up with it.
-        if (state.sliding) { delay(RestsAfter); seen.snapTo(1f); pager.scrollToPage(target) }
-        // The month next to it slides in; one further along fades in.
-        else if (abs(target - pager.currentPage) <= 1) { seen.snapTo(1f); pager.animateScrollToPage(target) }
-        else {
-            seen.snapTo(0f)
-            pager.scrollToPage(target)
-            seen.animateTo(1f, tween(200))
+        snapshotFlow { swiped && !pager.isScrollInProgress }.collect { settled ->
+            if (settled) {
+                swiped = false
+                turn(pager.settledPage)
+            }
         }
     }
-    HorizontalPager(pager, modifier.fillMaxWidth().graphicsLayer { alpha = seen.value }.testTag("plan-pages"), key = { if (it < lead) "year" else months[it - lead].month }) { at ->
+    // A bar selection is direct navigation. Never blank the page or scroll through
+    // intermediate months. While scrubbing the bars, wait for the finger to rest.
+    LaunchedEffect(target, state.sliding) {
+        if (state.sliding) delay(RestsAfter)
+        if (!swiped && pager.settledPage != target) pager.scrollToPage(target)
+    }
+    HorizontalPager(pager, modifier.fillMaxWidth().testTag("plan-pages"), key = { if (it < lead) "year" else months[it - lead].month }) { at ->
         val month = months.getOrNull(at - lead)
         if (month == null) PlanYearPage(view, page, head, lit = null, foot) else PlanMonthPage(view, page, month, head, bars = year, foot)
     }

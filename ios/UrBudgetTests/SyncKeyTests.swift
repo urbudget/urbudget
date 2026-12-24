@@ -132,6 +132,20 @@ final class SyncKeyTests: XCTestCase {
         XCTAssertNil(made?.qr)
     }
 
+    func testRoleOnlyUpdatesAreScopedToTheSharedBudget() {
+        for (index, role) in ["viewer", "editor", "viewer"].enumerated() {
+            let access: JSON = ["canWrite": .bool(role == "editor"), "role": .string(role),
+                                "accessRevision": .string(String(index)), "canManage": false]
+            let library: JSON = ["entries": [["id": "mine", "path": "/personal"],
+                                             ["id": "guest", "path": "/family", "access": access]]]
+            let entries = SharedEntry.all(library)
+            XCTAssertNil(entries.open("/personal"))
+            XCTAssertEqual(entries.open("/family")?.canManage, false)
+            XCTAssertEqual(entries.open("/family")?.canWrite, role == "editor")
+            XCTAssertEqual(entries.open("/family")?.accessRevision, String(index))
+        }
+    }
+
     /// Only the open budget's own access decides, found by the file it's open from: its library id
     /// is another name for it.
     func testABudgetSharedForViewingIsKnownWhileItIsOpen() throws {
@@ -426,7 +440,7 @@ final class SyncKeyTests: XCTestCase {
         let now = try XCTUnwrap(SyncKey.date("2026-11-24T10:00:00.000Z"))
         let answer = try JSON.parse(#"""
         {"devices":[
-          {"id":"b","name":"Ahmad's MacBook","addedAt":"2026-11-01T08:00:00.000Z","lastSeenAt":"2026-11-24T09:55:00.000Z","current":false},
+          {"id":"b","name":"Ahmad's MacBook","updateNote":"Open UrBudget.","addedAt":"2026-11-01T08:00:00.000Z","lastSeenAt":"2026-11-24T09:55:00.000Z","current":false},
           {"id":"a","name":"iPhone","addedAt":"2026-10-01T08:00:00.000Z","lastSeenAt":"2026-11-24T09:59:50.000Z","current":true},
           {"id":"c","name":null,"addedAt":"2026-11-03T08:00:00Z","lastSeenAt":null,"current":false},
           {"id":"d","name":"  ","addedAt":null,"lastSeenAt":"2026-11-24T09:59:30.000Z","current":false},
@@ -436,6 +450,8 @@ final class SyncKeyTests: XCTestCase {
         let devices = SyncDevice.list(answer)
         XCTAssertEqual(devices.map(\.id), ["a", "b", "c", "d"], "this device first, the engine's order after it")
 
+        XCTAssertTrue(devices[0].updateNote.isEmpty)
+        XCTAssertEqual(devices[1].updateNote, "Open UrBudget.")
         XCTAssertEqual(devices[0].title, .named("iPhone"))
         XCTAssertEqual(devices[0].detail(now: now), .thisDevice, "the device in hand says so, not when it synced")
         XCTAssertEqual(devices[1].title, .named("Ahmad's MacBook"))
@@ -545,6 +561,13 @@ final class SyncKeyTests: XCTestCase {
         let none = try overview(#"{"active":false}"#, "null")
         XCTAssertTrue(SyncPlan.needsAttention(none))
         XCTAssertTrue(SyncPlan.offered(none))
+        XCTAssertTrue(SyncPlan.showStatus(none), "older servers still require a subscription")
+        let joining = try overview(#"{"active":false,"available":false,"household":true}"#, "null")
+        XCTAssertTrue(SyncPlan.offered(joining))
+        XCTAssertFalse(SyncPlan.showStatus(joining), "joining a shared budget does not require a plan")
+        let paymentDue = try overview(#"{"active":false,"household":true}"#, #"{"provider":"apple","status":"unpaid"}"#)
+        XCTAssertTrue(SyncPlan.showStatus(paymentDue))
+        XCTAssertTrue(SyncPlan.showStatus(renewing))
         // In a budget someone else shares: it syncs on its owner's plan.
         let guest = try overview(#"{"active":false,"available":true}"#, "null")
         XCTAssertFalse(SyncPlan.needsAttention(guest))

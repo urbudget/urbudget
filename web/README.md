@@ -145,6 +145,21 @@ including any synthetic Sync passphrase, and maintain access while review is nee
 retiring the credential, remove/rotate the configuration and revoke that account's existing
 sessions; changing the credential alone does not invalidate sessions already issued.
 
+For isolated mixed-version checks and store walkthroughs, the optional
+`SYNC_REVIEW_FIXTURES` secret maps synthetic addresses to an object with
+`hash` (the same reviewer-code hash) and an optional `peer` address. Only
+`sync-<12 to 48 lowercase letters, digits or hyphens>@example.test` is valid.
+Use different randomly generated accounts and access codes for each store.
+An unpaired test account follows the ordinary rollout. Keep credentials out
+of the repository, workflow logs and public release notes.
+
+Only after qualification, set `SYNC_REVIEW_ENABLED` to `1` for a review that
+includes sharing. Each member of a reciprocal pair can invite only its peer.
+The paired accounts require compatible devices and the normal entitlement.
+Keep public admissions and format changes closed during review. Explain the
+test account limits in each store's review notes. To close the test window,
+set the flag back to `0`, retire the synthetic accounts and remove the secret.
+
 ## App Store purchases
 
 On iPhone and iPad, Sync is an auto-renewable App Store subscription bought with StoreKit 2 and

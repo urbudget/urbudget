@@ -68,15 +68,29 @@ configuration was removed from `desktop/` on 21 October 2026.
 
 ## The December 2026 release
 
-This release changes how budgets are stored on the server, and the apps from before it can't open a
-budget that has moved. One server serves both. The server goes first, the apps after it, and nobody
-turns a switch on the day: an account moves once all its devices have the new app
-([SYNC_V2.md](web/SYNC_V2.md#deployment-boundary)).
+The server goes first. A compatible private budget keeps syncing in both directions
+while any registered device still needs an update. Each budget can move on its next
+save after every active installation confirms support or is explicitly retired.
+This is a one-way change. Review the [deployment boundary](web/SYNC_V2.md#deployment-boundary)
+and the [mixed-version checks](web/SYNC_V2.md#mixed-app-versions) before rollout.
 
-1. **Server.** Run **Deploy site** on `main`. It applies pending migrations through [0034](web/migrations/0034_sync_update_turns.sql) and then deploys.
-   If it stops halfway, the server that's live goes on working on the new database. The site's
-   pages go live with it, so a few help sentences describe the new apps before they're out.
-   Released apps should notice nothing. Check that before going on: sign in, edit and sync with one.
+1. **Server.** Rehearse with synthetic data and continuous writes. Keep sharing closed
+   and explicitly set `SYNC_EFFECTS_ENABLED=0`. The **Deploy site** workflow combines
+   migration and deployment. Keep it off for this staged switch.
+   - Before applying migrations, install the [retention bridge](web/scripts/sync-retention-bridge.ts)
+     on the released Worker. Drain every earlier request and scheduled cleanup job.
+     Verify a replaced file survives both cleanup paths, then record the first
+     protected D1 bookmark. Earlier bookmarks may already have lost files.
+   - Apply the outstanding migrations through [0036](web/migrations/0036_sync_snapshot_reads.sql).
+     Check the migration ledger, identities, recovery records and two-way sync on the bridge.
+     Switch all handlers and cleanup jobs to the compatible Worker. Follow the
+     [file recovery procedure](web/SYNC_V2.md#encrypted-file-recovery).
+   - Verify both a released and an upgraded client can save and receive ordinary
+     private edits. Overlap reads with saves and prepare two edits against the
+     same version. Check the [contention behavior](web/SYNC_V2.md#concurrent-private-edits)
+     and compare both ledgers after retries. In a separate run verify `updated` eligibility,
+     including an old client returning with unsent edits. Keep the compatible Worker
+     once upgraded clients have outstanding snapshot receipts or any budget has moved.
 2. **Send all three stores for review, held.** Reviewers use the live server, which is why it goes
    first: an account that only has new apps syncs at once.
    - iOS: **Manually release this version**.
@@ -87,8 +101,9 @@ turns a switch on the day: an account moves once all its devices have the new ap
      submits the package a second time.
 3. **Release day, once all three are approved.** **Publish now** in Partner Center, publish the
    GitHub draft (the installers), **Release this version** in App Store Connect, **Publish changes**
-   in Play Console. The order doesn't matter and minutes don't either: someone whose phone updates
-   first keeps that phone's changes on it, with the reason, until their computer is updated.
+   in Play Console. Keep the compatible desktop downloads available when mobile updates go out.
+   Ordinary compatible edits continue in both directions. An edit requiring newer
+   features waits locally until the remaining installations update or retire.
 4. **Afterwards.** `gh workflow enable store.yml`, turn Managed publishing off, put back the push
    trigger in `deploy.yml`, and tell whoever asked for something in it
    (`npm run requests -- show <id>`).
@@ -97,10 +112,11 @@ turns a switch on the day: an account moves once all its devices have the new ap
 
 - Set `SYNC_EFFECTS_ENABLED` to `0` to stop further format changes. Accounts that have
   moved keep syncing. Hold any unreleased apps in their stores.
-- Before any budget has been shared, a rollback to an older server is an option only if it
-  supports the migrated database and the platform permits rollback. Budgets that have moved
-  may have to keep new edits on each device until a compatible server is back.
-- Once sharing has begun, keep a resource-aware server compatible with migrations through 0034.
+- Every rollback build must honor retained files. Never run the original unguarded
+  cleanup code against these buckets. Before upgraded writes, the released Worker
+  with the retention bridge can temporarily defer deletes while the schema permits it.
+  After upgraded writes, use a compatible fix that understands all receipts and formats.
+- Once sharing has begun, keep a resource-aware server compatible with migrations through 0036.
   Close admissions and set the sponsoring percentage to zero. Pause ordinary shared writes
   if needed. Preserve access checks, withdrawals, pending receipts and key maintenance.
   Follow the [sharing controls](web/SYNC_V2.md#local-sharing-and-upgrades) and roll forward

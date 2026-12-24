@@ -201,3 +201,67 @@ fn a_trashed_device_budget_is_deleted_for_good_and_trash_empties() {
     assert_eq!(emptied["active"]["budget"]["name"], budget.name);
     assert!(path(&ids[2]).unwrap().is_file());
 }
+
+#[test]
+fn saved_purchase_requires_a_reviewed_private_copy_and_cannot_post_twice() {
+    for nested in [false, true] {
+        let folder = tempfile::tempdir().unwrap();
+        let runtime = Runtime::new(folder.path()).unwrap();
+        let budget = urbudget_core::test_support::sample();
+        let account = budget.accounts.iter().find(|a| !a.archived).unwrap().id.clone();
+        let id = call(&runtime, "create_budget", json!({"budget":budget,"localOnly":true}));
+        call(&runtime, "library_open", json!({"id":id}));
+        let purchase = json!({"draftVersion":1,"purchaseId":"draft-coffee","account":account,"date":"2026-01-01",
+            "amountExpression":"8","cents":8,"direction":"out","status":"uncleared","category":"","unassigned":false,
+            "payee":"Coffee","memo":"Unfinished","flag":"","child":"","repeat":"never","splitMode":false,
+            "transfer":"","approved":true});
+        let values = if nested { json!({"purchase":purchase}) } else { purchase };
+        let checkpoint = json!({"budgetId":id,"id":"open","epoch":"2","target":if nested {"inline"} else {"transaction"},
+            "baseline":{},"values":values});
+        call(&runtime, "editor_checkpoint", checkpoint.clone());
+        let original = call(&runtime,"editor_recovery", json!({"budgetId":id}));
+        assert_eq!(original[0]["review"]["canResume"], false);
+        call(&runtime, "library_trash", json!({"id":id}));
+        let copy = call(&runtime, "library_recover", json!({"id":id}))["recoveredId"].clone();
+        let rows = call(&runtime,"library_snapshot", json!({}));
+        assert!(rows["entries"].as_array().unwrap().iter().any(|r| r["id"] == copy && r["recoveryCopy"] == true && r["group"] == "mine"));
+        let review = &call(&runtime,"editor_recovery", json!({"budgetId":copy}))[0]["review"];
+        assert_eq!(review["canResume"], true, "{review}");
+        assert!(review["summary"].as_str().unwrap().contains("Coffee"));
+        assert!(review["summary"].as_str().unwrap().contains("-0.08"));
+        let mut params = json!({"budgetId":copy,"id":"open","epoch":"2","revision":"stale"});
+        assert!(urbudget_services::block_on(runtime.dispatch("editor_resume", params.clone())).is_err());
+        params["revision"] = review["revision"].clone();
+        if nested {
+            // Inject a failure after the transaction commits but before the draft
+            // can be deleted. Reopening must find a receipt and retry cleanup only.
+            let row = rows["entries"].as_array().unwrap().iter().find(|r| r["id"] == copy).unwrap();
+            let conn = rusqlite::Connection::open(row["path"].as_str().unwrap()).unwrap();
+            conn.execute_batch("CREATE TRIGGER interrupt_cleanup BEFORE DELETE ON editor_checkpoints
+                BEGIN SELECT RAISE(ABORT, 'interrupted cleanup'); END;").unwrap();
+            let error = urbudget_services::block_on(runtime.dispatch("editor_resume", params.clone())).unwrap_err();
+            assert!(format!("{error:?}").contains("interrupted cleanup"), "{error:?}");
+            drop(runtime);
+            conn.execute_batch("DROP TRIGGER interrupt_cleanup").unwrap();
+            drop(conn);
+            let restarted = Runtime::new(folder.path()).unwrap();
+            let after = call(&restarted, "editor_recovery", json!({"budgetId":copy}));
+            assert_eq!(after[0]["review"]["completed"], true);
+            assert_eq!(after[0]["review"]["canResume"], false);
+            call(&restarted, "editor_resume", params.clone());
+        } else {
+            call(&runtime, "editor_resume", params.clone());
+            drop(runtime);
+        }
+        let runtime = Runtime::new(folder.path()).unwrap();
+        assert!(urbudget_services::block_on(runtime.dispatch("editor_resume", params.clone())).is_err());
+        let opened = call(&runtime, "library_open", json!({"id":copy}));
+        let tx = opened["budget"]["transactions"].as_array().unwrap();
+        let saved: Vec<_> = tx.iter().filter(|t| t["id"] == "draft-coffee").collect();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0]["amount"], -8);
+        assert_eq!(tx.len(), budget.transactions.len() + 1);
+        assert_eq!(call(&runtime,"editor_recovery",json!({"budgetId":copy})), json!([]));
+        assert_eq!(call(&runtime,"editor_recovery",json!({"budgetId":id}))[0]["draft"], values);
+    }
+}

@@ -17,16 +17,40 @@ struct Invitation {
     owner: Contact,
     secret: String,
 }
+// A display reference to match a message or QR to its preview. It is neither
+// an invitation credential nor evidence of membership. No budget name leaves the device.
+fn reference(grant: &str) -> String {
+    let digest = hash(format!("invitation-display/1/{grant}").as_bytes());
+    format!("{}-{}", &digest[..4], &digest[4..8]).to_ascii_uppercase()
+}
+
+fn check_recipient(person: &str, signed_in: Option<&str>, roster: &Value) -> Result<()> {
+    let matches = |email: &str| email.trim().eq_ignore_ascii_case(person);
+    if signed_in.is_some_and(matches) {
+        return Err(t!("This is your own address. Sign in on your other device instead."));
+    }
+    if let Some(row) = roster.as_array().into_iter().flatten()
+        .find(|p| p["email"].as_str().is_some_and(matches)) {
+        return Err(if row["status"] == "invited" {
+            t!("Already invited. Choose Show invitation or withdraw it first.")
+        } else {
+            t!("Already listed. Check their role.")
+        });
+    }
+    Ok(())
+}
+
 impl Invitation {
     /// What the owner passes on: a message to send, and a code to scan when the two are together.
     fn pass_on(&self, person: &str, expires: &str) -> Result<Value> {
+        let label = t!("Invitation {reference}", reference = reference(&self.grant));
         let link = codes::invitation(&serde_json::to_vec(self).map_err(|e| e.to_string())?);
         Ok(json!({
             "invitation": link,
             "qr": codes::drawn(&link)?,
             "person": person,
-            "message": format!("{}\n\n{link}", t!("Join my budget in UrBudget (urbudget.app). Sign in there as {person}, open Account & sync, then Shared budgets, choose Join a budget and paste this whole message.", person = person)),
-            "notice": t!("Send this to {person} privately. It works once, until {date}.", person = person, date = panel::day(expires)),
+            "message": format!("{label}\n{}\n\n{link}", t!("Join my budget in UrBudget (urbudget.app). Sign in there as {person}, open Account & sync, then Shared budgets, choose Join a budget and paste this whole message.", person = person)),
+            "notice": format!("{label}\n{} {}", t!("Send this to {person} privately. It works once, until {date}.", person = person, date = panel::day(expires)), t!("UrBudget won't send an email.")),
         }))
     }
     /// The one in what somebody pasted, scanned or opened.
@@ -286,7 +310,7 @@ pub(in super::super) async fn command(cloud: &Cloud, db: &Database, library: &Li
     let key = held_key(cloud, &account, &b).ok_or_else(|| t!("Unlock sync on this device first."))?;
     ensure(&transport, library, &mut b, &key).await?;
     let uid = string(c, "uid")?;
-    let list = query(&transport, &b, if action == "restore" { "/sharing/resources?manage=1" } else { "/sharing/resources" }).await?;
+    let list = query(&transport, &b, if matches!(action.as_str(), "restore" | "invite" | "code") { "/sharing/resources?manage=1" } else { "/sharing/resources" }).await?;
     let mine = list["resources"].as_array().into_iter().flatten().find(|r| r["uid"] == *uid).ok_or("That budget no longer exists.")?;
     // A confirmation made before a role change, rejoin or transfer is no longer valid.
     if c.get("roster").is_some_and(|n| n != &mine["roster"]) ||
@@ -347,6 +371,10 @@ pub(in super::super) async fn command(cloud: &Cloud, db: &Database, library: &Li
             Invitation { uid: uid.clone(), grant: grant.into(), owner, secret: offer.secret.clone() }.pass_on(person, &offer.expires)
         };
         if action == "code" {
+            let email = mine["people"].as_array().into_iter().flatten()
+                .find(|p| p["grant"] == grant && p["status"] == "invited")
+                .and_then(|p| p["email"].as_str()).ok_or_else(panel::changed)?;
+            if !email.eq_ignore_ascii_case(person) { return Err(panel::changed()); }
             return pass_on(&owner, &grant);
         }
         let secret = BASE64.encode(crypto::random::<32>()?);
@@ -354,6 +382,7 @@ pub(in super::super) async fn command(cloud: &Cloud, db: &Database, library: &Li
             if person.is_empty() || person.len() > 1024 {
                 return Err("invalid_email: Enter a valid email address.".into());
             }
+            check_recipient(person, cloud.email().as_deref(), &mine["people"])?;
             grant = budgets::new_id();
         }
         let now = chrono::Utc::now();
@@ -426,7 +455,13 @@ async fn answer_invitation(cloud: &Cloud, library: &Library, c: &Value, action: 
         return Err(invalid());
     }
     match action {
-        "preview" => return panel::preview(&preview),
+        "preview" => {
+            let mut result = panel::preview(&preview)?;
+            let label = t!("Invitation {reference}", reference = reference(grant));
+            let note = string(&result["preview"], "note")?;
+            result["preview"]["note"] = json!(format!("{label}\n{note}"));
+            return Ok(result);
+        },
         "decline" => return transport.json(Method::POST, "/sharing/decline", Some(json!({"grant":grant}))).await,
         _ => {}
     }
@@ -484,5 +519,22 @@ mod tests {
         assert!(!had("lina", "hers"), "closed until she signs in here");
         assert!(!had("sam", "hers"));
         assert!(!had("sam", "unknown"));
+    }
+}
+
+#[cfg(test)]
+mod invitation_guidance {
+    use super::*;
+
+    #[test]
+    fn rejects_self_and_existing_people_before_writing_an_offer() {
+        let rows = json!([{"email":"SAM@example.test","status":"invited"},{"email":"member@example.test","status":"active"}]);
+        let check = |person| check_recipient(person, Some("me@example.test"), &rows);
+        assert_eq!(check("ME@example.test").unwrap_err(), t!("This is your own address. Sign in on your other device instead."));
+        assert_eq!(check("sam@example.test").unwrap_err(), t!("Already invited. Choose Show invitation or withdraw it first."));
+        assert_eq!(check("member@example.test").unwrap_err(), t!("Already listed. Check their role."));
+        assert!(check("new@example.test").is_ok());
+        assert_ne!(reference("grantA"), reference("grantB"));
+        assert_eq!(reference("grantA"), reference("grantA"));
     }
 }

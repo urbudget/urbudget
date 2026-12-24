@@ -363,6 +363,8 @@ final class PlannerTests: XCTestCase {
 
     func testHowTheMonthsStandIsSaidInASentence() {
         func say(_ plan: Plan, _ month: String? = nil) -> PlanSay { PlanSay(plan, month: month, currency: "USD") { _ in "Car insurance" } }
+        let empty = outlook("nothing")
+        XCTAssertEqual(say(empty, "2027-03"), say(empty, "2027-04"))
         let short: JSON = [["categoryId": "car", "month": "2027-03", "amount": 94_000, "from": "2027-01", "perMonth": 15_700, "bill": ["date": "2027-03-14", "amount": 190_000]]]
         let runs = outlook("short", shorts: short, of: "2027-03")
         XCTAssertEqual(say(runs).title, "Car insurance runs short in March")

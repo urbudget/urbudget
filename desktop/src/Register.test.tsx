@@ -5,6 +5,7 @@ import { useState } from "react";
 import type { Budget, Transaction } from "./types";
 
 vi.mock("./bridge", async () => ({ api: (await import("./testEngine")).withEngine({}) }));
+import { BudgetAccess, budgetAccess } from "./budgetAccess";
 import { demoBudget } from "./demo.fixture";
 import { money } from "./format";
 import { Register, registerEntries, saveSchedule, saveTransaction, scheduledMessage } from "./Register";
@@ -1167,4 +1168,22 @@ it("lets go of what search said about its list once the list is removed", () => 
   expect(screen.getByText("1 of these transactions is no longer in the budget.")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Remove search results" }));
   expect(screen.queryByText("1 of these transactions is no longer in the budget.")).toBeNull();
+});
+
+it("updates the live register controls on role changes with no ledger change", () => {
+  onTheFifteenth();
+  const budget = demoBudget();
+  const page = (readOnly: boolean) =>
+    <BudgetAccess.Provider value={{ ...budgetAccess(), readOnly, canManage:false }}>
+      <ToastProvider><Register budget={budget} accountId="all" edit={vi.fn()}
+        transform={async () => {}} onEdit={vi.fn()} /></ToastProvider>
+    </BudgetAccess.Provider>;
+  const result = render(page(true));
+  const add = () => document.querySelector('[data-tour="transactions-add"]');
+  expect(add()).toBeNull();
+  result.rerender(page(false));
+  expect(add()).not.toBeNull();
+  expect(document.querySelector('[data-search-anchor="export"]')).toBeNull();
+  result.rerender(page(true));
+  expect(add()).toBeNull();
 });

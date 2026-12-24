@@ -509,9 +509,13 @@ export const api = {
 };
 
 export type OpenSnapshot = Omit<Snapshot, "budget"> & { budget: Budget | null };
-export type LibrarySnapshot = { firstRun?: boolean; version: string; activeId: string | null; entries: BudgetListing[] };
+export type LibrarySnapshot = { hasSavedWork?: boolean; firstRun?: boolean; version: string; activeId: string | null; entries: BudgetListing[] };
 export type LibraryMutation = { library: LibrarySnapshot; active: OpenSnapshot | null; recoveredId?: string };
 export type BudgetListing = {
+  recoveryCopy?: boolean;
+  copyLabel?: string;
+  group?: "attention" | "mine" | "guest" | "trash";
+  groupTitle?: string;
   previousKey?: boolean;
   /** Stable resource ID when published. Local commands continue to use id. */
   budgetUid?: string;

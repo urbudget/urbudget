@@ -1125,7 +1125,6 @@
     <string name="library_open_now">Otwórz teraz</string>
     <string name="library_file_missing">Brak pliku</string>
     <string name="library_on_device">Na tym urządzeniu</string>
-    <string name="library_kept_copy">Zachowana kopia. Przytrzymaj, aby ją odzyskać.</string>
     <string name="library_open_chip">Otwarte</string>
     <string name="common_open">Otwórz</string>
     <string name="library_new_budget">Nowy budżet</string>
@@ -4809,4 +4808,13 @@
     <string name="deposit_in_budget">Uwzględnij lokatę w budżecie</string>
     <string name="deposit_liquidity">Płynność</string>
     <string name="savings_deposits">Oszczędności i lokaty</string>
+    <string name="household_free_join">Dołączanie z zaproszenia jest bezpłatne. Do udostępnienia budżetu potrzebny jest plan.</string>
+    <string name="household_plan_link">Zobacz plany synchronizacji</string>
+    <string name="library_open_copy">Otwórz odzyskaną kopię</string>
+    <string name="library_previous_secret">Poprzednie hasło synchronizacji lub kod odzyskiwania</string>
+    <string name="library_resume_purchase">Zapisz zakup w prywatnej kopii</string>
+    <string name="library_saved_private">Zakup zapisano w prywatnej kopii.</string>
+    <string name="library_recover_by_tapping">Stuknij, aby odzyskać zapisaną pracę jako osobną kopię.</string>
+    <string name="library_review_saved_work">Sprawdź zapisaną pracę</string>
+    <string name="no_unfinished_edits">Brak niedokończonych zmian.</string>
 </resources>

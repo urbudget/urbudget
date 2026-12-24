@@ -99,6 +99,15 @@ impl<'a> Source<'a> {
 }
 
 impl Budgets {
+    /// Catalog-only identity for the library. Never open or decrypt copies to render the list.
+    pub fn recovered_destinations(&self) -> Result<std::collections::HashMap<String, i64>> {
+        let mut q = self.connection.prepare(
+            "SELECT destination, number FROM recovered_local_copies"
+        ).map_err(error)?;
+        let rows = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(error)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(error)
+    }
+
     /// Replaying the host command after an interrupted response must not
     /// require a sealed source that was consumed by the original commit.
     pub fn withdrawn_receipt(&self, account: &str, id: &str) -> Result<Option<String>> {
@@ -531,6 +540,30 @@ mod tests {
         assert!(catalog.withdrawn_unlock("guest", "old").unwrap().is_none());
         assert!(attempt(&mut catalog, &|| true).is_err());
         assert_eq!(catalog.try_list_all().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_published_copy_upgrades_once_and_keeps_its_number_when_opened() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut catalog = Budgets::load(dir.path()).unwrap();
+        let mut original = source(&mut catalog);
+        let id = catalog.recover_saved(&mut original, Some("other"), || true).unwrap();
+        // Reproduce a pre-upgrade catalog with an unacknowledged result.
+        catalog.connection.execute_batch("DROP TRIGGER remember_local_copy;
+            DROP TRIGGER forget_local_copy; DROP TRIGGER stop_local_copy;
+            DROP TABLE recovered_local_copies;").unwrap();
+        drop(catalog);
+        let mut catalog = Budgets::load(dir.path()).unwrap();
+        let label = catalog.recovered_destinations().unwrap()[&id];
+        catalog.set_current(&id).unwrap();
+        let receipts: i64 = catalog.connection.query_row(
+            "SELECT count(*) FROM recovery_copies WHERE destination=?1", [&id], |r| r.get(0)).unwrap();
+        assert_eq!(receipts, 0);
+        drop(catalog);
+        let catalog = Budgets::load(dir.path()).unwrap();
+        assert_eq!(catalog.recovered_destinations().unwrap()[&id], label);
+        catalog.connection.execute("UPDATE local_budgets SET account_id='new' WHERE id=?1", [&id]).unwrap();
+        assert!(!catalog.recovered_destinations().unwrap().contains_key(&id));
     }
 
     #[test]

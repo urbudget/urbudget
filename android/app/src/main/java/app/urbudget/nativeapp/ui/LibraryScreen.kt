@@ -33,7 +33,7 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
     val syncStatus by NativeServices.syncStatus.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var drafts by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var drafts by remember(syncStatus?.text("email")) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var revision by remember { mutableIntStateOf(0) }
     // The library as last read is kept, so coming back opens on it whole (taking no taps until it's read
     // again); the first time, the page waits for it rather than showing an empty list of budgets that
@@ -43,6 +43,7 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
     val syncPass = syncStatus?.optJSONObject("sync")?.optJSONObject("last")?.optString("at").orEmpty() to (syncStatus?.optBoolean("libraryPending") == true)
     val page = rememberPage(vm, "library", Unit, budget, Fresh.of(revision), Fresh.of(syncPass), remember { Fresh.of(Any()) }) { readLibrary(budget != null) }
     val loaded = page.value != null
+    val canManage = page.value?.canManage == true
     val entries = page.value?.entries.orEmpty()
     LaunchedEffect(entries) { SavedViews.forgetPurged(SavedViews.PreferenceStore(context), entries) }
     val backups = page.value?.backups.orEmpty()
@@ -92,8 +93,38 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
     val practiceId = LocalPreferences.current.practiceBudget
     val setup = LocalSetup.current
     var sharing by remember { mutableStateOf(false) }
+    var focusedBudget by remember { mutableStateOf("") }
     val account = syncStatus?.text("email").orEmpty()
-    if (sharing && account.isNotEmpty()) SharedBudgetsScreen(vm, account, syncStatus?.optJSONObject("sync")?.optBoolean("unlocked") == true) { sharing = false }
+    if (sharing && account.isNotEmpty()) SharedBudgetsScreen(vm, account, syncStatus?.optJSONObject("sync")?.optBoolean("unlocked") == true, focus = focusedBudget) { sharing = false }
+    var recoveredId by remember(account) { mutableStateOf("") }
+    var previous by remember { mutableStateOf("") }
+    fun review(id: String, recovered: Boolean = false) {
+        vm.service("editor_recovery", JSONObject().put("budgetId", id)) { reply ->
+            if (NativeServices.syncStatus.value?.text("email").orEmpty() == account) {
+                drafts = (reply as? JSONArray)?.objects().orEmpty()
+                recoveredId = if (recovered) id else ""
+                notice = if (!recovered && drafts.isEmpty()) context.getString(R.string.no_unfinished_edits) else null
+            }
+        }
+    }
+    fun recover(entry: JSONObject, secret: String? = null) {
+        if (entry.optBoolean("previousKey") && secret == null) {
+            selected = entry
+            dialog = "previousKey"
+            return
+        }
+        vm.service("library_recover", JSONObject().put("id", entry.text("id")).put("previousSecret", secret)) { result ->
+            revision++
+            (result as? JSONObject)?.text("recoveredId")?.takeIf { it.isNotEmpty() }?.let { review(it, recovered = true) }
+        }
+    }
+    LaunchedEffect(account) { drafts = emptyList(); previous = ""; selected = null; dialog = "" }
+    if (dialog == "previousKey") AlertDialog(onDismissRequest = { dialog = ""; previous = "" },
+        title = { Text(stringResource(R.string.library_recover_copy)) },
+        text = { OutlinedTextField(previous, { previous = it }, label = { Text(stringResource(R.string.library_previous_secret)) },
+            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), singleLine = true) },
+        confirmButton = { TextButton({ selected?.let { recover(it, previous) }; previous = ""; dialog = "" }, enabled = previous.isNotBlank()) { Text(stringResource(R.string.common_open)) } },
+        dismissButton = { TextButton({ previous = ""; dialog = "" }) { Text(stringResource(R.string.common_cancel)) } })
     @Composable fun BudgetRow(entry: JSONObject, divider: Boolean = true) {
         val current = entry.optBoolean("current")
         val practice = practiceId.isNotEmpty() && entry.text("id") == practiceId
@@ -111,17 +142,35 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
         var menu by remember { mutableStateOf(false) }
         Box {
             val role = access?.optString("roleLabel")?.takeIf { readable && it.isNotBlank() }
-            ListRow(entry.text("name"), subtitle = (role?.let { "$it · " } ?: "") + (if (practice) stringResource(R.string.guide_practice_budget) + " · " else "") + if (updateRequired) stringResource(R.string.library_update_required) else "${entry.text("currency")} · ${stringResource(if (resuming) R.string.sync_state_waiting else if (trashed) R.string.library_trash else if (!readable) R.string.sync_status_paused else if (recovery) R.string.library_kept_copy else if (entry.optBoolean("pending")) R.string.sync_state_waiting else if (remote) R.string.library_available_online else if (current) R.string.library_open_now else if (missing) R.string.library_file_missing else R.string.library_on_device)}",
+            val status = when {
+                updateRequired -> R.string.library_update_required
+                resuming -> R.string.sync_state_waiting
+                trashed -> R.string.library_trash
+                !readable -> R.string.sync_status_paused
+                recovery -> R.string.library_recover_by_tapping
+                entry.optBoolean("pending") -> R.string.sync_state_waiting
+                remote -> R.string.library_available_online
+                current -> R.string.library_open_now
+                missing -> R.string.library_file_missing
+                else -> R.string.library_on_device
+            }
+            val subtitle = listOfNotNull(
+                role,
+                if (practice) stringResource(R.string.guide_practice_budget) else null,
+                entry.text("currency").takeUnless { updateRequired || it.isBlank() },
+                stringResource(status)
+            ).joinToString(" · ")
+            ListRow(listOf(entry.text("name"), entry.text("copyLabel")).filter(String::isNotBlank).joinToString(" · "), subtitle = subtitle,
                 icon = Icons.Outlined.AccountBalanceWallet, iconTint = if (current) ur.accent else ur.text2, iconFill = if (current) ur.accentSoft else ur.zeroSoft,
-                onClick = { if (current && readable) dialog = "settings" else if (readable && !state.busy && !missing && !trashed && !recovery && !updateRequired) vm.service("library_open", JSONObject().put("id", entry.text("id"))) },
+                onClick = { if (recovery && readable && !state.busy) recover(entry) else if (current && readable && manageable) dialog = "settings" else if (current && role != null) { focusedBudget = entry.text("id"); sharing = true } else if (readable && !state.busy && !missing && !trashed && !recovery && !updateRequired) vm.service("library_open", JSONObject().put("id", entry.text("id"))) },
                 onLongClick = { menu = true }, chevron = !current,
                 trailing = if (current) ({ TagChip(stringResource(R.string.library_open_chip), fill = ur.accentSoft, color = ur.accent) }) else null, divider = divider)
             UrMenu(menu, { menu = false }) {
                 UrMenuItem(text = { Text(stringResource(R.string.common_open)) }, leadingIcon = { Icon(Icons.Outlined.FolderOpen, null) }, enabled = readable && !state.busy && !missing && !trashed && !recovery && !updateRequired,
                     onClick = { menu = false; vm.service("library_open", JSONObject().put("id", entry.text("id"))) })
-                if (role != null && !trashed) UrMenuItem(text = { Text(stringResource(R.string.household_sharing)) }, leadingIcon = { Icon(Icons.Outlined.Group, null) }, onClick = { menu = false; sharing = true })
+                if (role != null && !trashed) UrMenuItem(text = { Text(stringResource(R.string.household_sharing)) }, leadingIcon = { Icon(Icons.Outlined.Group, null) }, onClick = { menu = false; focusedBudget = entry.text("id"); sharing = true })
                 if (!recovery && !missing && !remote && access?.optBoolean("canWrite", true) != false) UrMenuItem(text = { Text(stringResource(R.string.library_unfinished_edits)) }, onClick = {
-                    menu = false; vm.service("editor_recovery", JSONObject().put("budgetId", entry.text("id"))) { drafts = (it as? JSONArray)?.objects().orEmpty() }
+                    menu = false; review(entry.text("id"))
                 })
                 if (readable && manageable && entry.text("lifecycle") == "trashed" && !resuming) UrMenuItem(text = { Text(stringResource(R.string.common_restore)) }, onClick = {
                     menu = false; vm.service("library_restore", JSONObject().put("id", entry.text("id"))) { revision++ }
@@ -130,7 +179,7 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
                     menu = false; vm.service("library_evict", JSONObject().put("id", entry.text("id"))) { revision++ }
                 })
                 if ((recovery && readable) || (readable && manageable && trashed && !missing && !remote)) UrMenuItem(text = { Text(stringResource(R.string.library_recover_copy)) }, onClick = {
-                    menu = false; vm.service("library_recover", JSONObject().put("id", entry.text("id"))) { revision++ }
+                    menu = false; recover(entry)
                 })
                 if (syncStatus?.optJSONObject("sync")?.optInt("protocol") == 2 && !account && !trashed && !recovery && !practice) UrMenuItem(text = { Text(stringResource(R.string.library_add_account)) }, onClick = {
                     menu = false; vm.service("sync_enable", JSONObject().put("enabled", true).put("ids", JSONArray().put(entry.text("id")))) { revision++ }
@@ -147,10 +196,31 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
         item(key = "progress") { PageProgress(page) }
         page.error?.let { item(key = "error") { PageError(it, page.retry, pageItem()) } }
         if (!loaded && page.error == null) item(key = "loading") { DelayedSpinner(Modifier.fillMaxWidth().height(240.dp)) }
+        if (recoveredId.isNotEmpty()) item(key = "recovered") {
+            PrimaryButton(stringResource(R.string.library_open_copy), {
+                vm.service("library_open", JSONObject().put("id", recoveredId))
+            }, pageItem().fillMaxWidth(), enabled = !state.busy)
+        }
         if (drafts.isNotEmpty()) item(key = "drafts") {
             ListCard(pageItem()) {
                 drafts.forEach { draft ->
-                    Text(draft.optJSONObject("draft")?.toString(2).orEmpty(), Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
+                    val review = draft.optJSONObject("review")
+                    Column(Modifier.padding(12.dp)) {
+                        Text(stringResource(R.string.library_unfinished_edits), fontWeight = FontWeight.SemiBold)
+                        if (!AmountPrivacy.hidden) Text(review?.text("summary").orEmpty())
+                        Text(review?.text("note").orEmpty(), style = MaterialTheme.typography.bodySmall)
+                        if (review?.optBoolean("canResume") == true && !AmountPrivacy.hidden) {
+                            TextButton({
+                                vm.service("editor_resume", JSONObject().put("budgetId", draft.getString("budgetId"))
+                                    .put("id", draft.getString("editorId")).put("epoch", draft.getString("epoch"))
+                                    .put("revision", review.getString("revision"))) {
+                                    drafts = drafts.filter { it !== draft }
+                                    revision++
+                                    notice = context.getString(R.string.library_saved_private)
+                                }
+                            }, enabled = !state.busy) { Text(stringResource(R.string.library_resume_purchase)) }
+                        }
+                    }
                     TextButton({ vm.service("editor_discard", JSONObject().put("budgetId", draft.getString("budgetId")).put("id", draft.getString("editorId")).put("epoch", draft.getString("epoch"))) { drafts = drafts.filter { it !== draft } } }) {
                         Text(stringResource(R.string.library_discard_edits))
                     }
@@ -164,7 +234,25 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
             // A budget added, opened elsewhere or moved to the trash grows or shrinks the card rather than jumping it.
             // Its rows act on the budgets as read: not while they're read again. New budget stays live.
             ListCard(pageItem().animateContentSize()) {
-                entries.filterNot(::inTrash).sortedBy { it.text("id") == practiceId }.forEach { entry -> key(entry.text("id")) { Box(Modifier.heldBack(page)) { BudgetRow(entry) } } }
+                val groups = entries.filterNot(::inTrash).sortedBy { it.text("id") == practiceId }.groupBy { it.text("group").ifBlank { "mine" } }
+                listOf("attention", "mine", "guest").forEach { group ->
+                    groups[group]?.let { rows ->
+                        if (groups.size > 1 || group != "mine") Text(rows.first().text("groupTitle"), Modifier.padding(12.dp), fontWeight = FontWeight.SemiBold)
+                        rows.forEach { entry -> key(entry.text("id")) {
+                            Box(Modifier.heldBack(page)) { BudgetRow(entry) }
+                            if (entry.optBoolean("recoveryCopy") && entry.text("closed").isBlank()) {
+                                TextButton({ review(entry.text("id")) }) { Text(stringResource(R.string.library_review_saved_work)) }
+                            }
+                        } }
+                    }
+                }
+                if (account.isNotEmpty() && entries.any { it.optJSONObject("access") != null })
+                    ListRow(stringResource(R.string.cloud_household), icon = Icons.Outlined.Group, onClick = {
+                        focusedBudget = entries.firstOrNull { it.optBoolean("current") }?.text("id").orEmpty()
+                        sharing = true
+                    })
+                if (budget == null) ListRow(stringResource(R.string.page_account_sync), icon = Icons.Outlined.CloudSync,
+                    onClick = { PageRequests.page.value = "Account & sync" })
                 ListRow(stringResource(R.string.library_new_budget), icon = Icons.Outlined.Add, titleColor = ur.accent, onClick = { if (!state.busy) { name = defaultName; currency = budget?.text("currency") ?: "SAR"; template = DEFAULT_TEMPLATE; dialog = "new" } }, chevron = false)
             }
         }
@@ -181,8 +269,8 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
                 }
             }
         }
-        item(key = "start:title") { Box(pageItem()) { SectionTitle(stringResource(R.string.library_start_new)) } }
-        item(key = "start") {
+        if (canManage) item(key = "start:title") { Box(pageItem()) { SectionTitle(stringResource(R.string.library_start_new)) } }
+        if (canManage) item(key = "start") {
             val freshName = stringResource(R.string.library_fresh_name, budget?.text("name").orEmpty())
             ListCard(pageItem()) {
                 ListRow(stringResource(R.string.library_fresh_start), subtitle = stringResource(R.string.library_fresh_start_detail),
@@ -211,16 +299,17 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
                 }
             }
         }
-        item(key = "backups:title") { Box(pageItem()) { SectionTitle(stringResource(R.string.library_backups), stringResource(R.string.library_backups_detail)) } }
+        page.value?.backupError?.let { item(key = "backup-error") { PageError(it, { revision++ }, pageItem()) } }
+        if (canManage) item(key = "backups:title") { Box(pageItem()) { SectionTitle(stringResource(R.string.library_backups), stringResource(R.string.library_backups_detail)) } }
         item(key = "backups:actions") {
             ListCard(pageItem()) {
-                ListRow(stringResource(R.string.library_create_backup), subtitle = stringResource(R.string.library_create_backup_detail), icon = Icons.Outlined.Backup,
+                if (canManage) ListRow(stringResource(R.string.library_create_backup), subtitle = stringResource(R.string.library_create_backup_detail), icon = Icons.Outlined.Backup,
                     onClick = { if (!state.busy && budget != null) vm.service("backup_database") { path -> exportPath = path as? String; revision++; if (exportPath != null) realValues.ask(RealValues.Export) { exportBackup.launch("UrBudget-${LocalDate.now()}.json") } } }, divider = true)
-                ListRow(stringResource(R.string.library_export_json), icon = Icons.Outlined.FileUpload, onClick = exportFile, divider = true)
+                if (canManage) ListRow(stringResource(R.string.library_export_json), icon = Icons.Outlined.FileUpload, onClick = exportFile, divider = true)
                 ListRow(stringResource(R.string.library_import_json), icon = Icons.Outlined.FileDownload, onClick = importFile)
             }
         }
-        if (budget != null) item(key = "backups:keep") { Box(pageItem()) { Choice(stringResource(R.string.library_keep_backups), keep, listOf("0" to stringResource(R.string.library_keep_all)) + listOf("5", "10", "30").map { it to stringResource(R.string.library_keep_newest, it) }, { value -> page.value?.let { read -> page.put(read.copy(keep = value)) }; vm.service("set_backup_retention", JSONObject().put("keep", value.toInt())) }) } }
+        if (canManage && page.value?.backupError == null) item(key = "backups:keep") { Box(pageItem()) { Choice(stringResource(R.string.library_keep_backups), keep, listOf("0" to stringResource(R.string.library_keep_all)) + listOf("5", "10", "30").map { it to stringResource(R.string.library_keep_newest, it) }, { value -> page.value?.let { read -> page.put(read.copy(keep = value)) }; vm.service("set_backup_retention", JSONObject().put("keep", value.toInt())) }) } }
         if (backups.isNotEmpty()) item(key = "backups") {
             ListCard(pageItem().animateContentSize().heldBack(page)) {
                 backups.forEachIndexed { index, backup ->
@@ -301,15 +390,36 @@ private fun deviceTrash(entry: JSONObject) = entry.text("lifecycle") in setOf("t
  * What the library page last read: its budgets, backups, the token a restore needs, how many backups
  * are kept and the open budget's unsaved changes.
  */
-private data class LibraryRead(val entries: List<JSONObject>, val backups: List<JSONObject>, val token: String, val keep: String, val recovery: JSONObject?)
+internal data class LibraryRead(
+    val entries: List<JSONObject>,
+    val canManage: Boolean = false,
+    val backups: List<JSONObject> = emptyList(),
+    val token: String = "",
+    val keep: String = "0",
+    val recovery: JSONObject? = null,
+    val backupError: String? = null,
+)
 
-/** The library as the page shows it; a budget's backups and unsaved changes only with one open. */
 private suspend fun readLibrary(open: Boolean): LibraryRead = withContext(Dispatchers.IO) {
-    val list = (NativeServices.call("library_snapshot") as JSONObject).getJSONArray("entries")
-    val backupList = if (open) NativeServices.call("list_backups") as JSONArray else JSONArray()
-    val status = NativeServices.call("native_budget_status") as JSONObject
-    val retention = if (open) NativeServices.call("backup_retention") else 0
-    // A recovery file that can't be read is left alone, as the desktop and the iPhone do.
-    val recovery = if (open) runCatching { NativeServices.call("read_recovery") as? JSONObject }.getOrNull()?.takeIf { it.optJSONObject("budget") != null } else null
-    LibraryRead(list.objects(), backupList.objects(), status.getString("token"), retention.toString(), recovery)
+    loadLibrary(open) { NativeServices.call(it) }
+}
+
+/** The catalog belongs to the user. Backup commands apply only to its open entry. */
+internal fun loadLibrary(open: Boolean, call: (String) -> Any?): LibraryRead {
+    val entries = (call("library_snapshot") as JSONObject).getJSONArray("entries").objects()
+    val current = entries.firstOrNull { it.optBoolean("current") }
+    if (!open || current == null || current.optJSONObject("access")?.optBoolean("canManage", true) == false)
+        return LibraryRead(entries)
+
+    val recovery = runCatching { call("read_recovery") as? JSONObject }.getOrNull()?.takeIf { it.optJSONObject("budget") != null }
+    return try {
+        val backups = (call("list_backups") as JSONArray).objects()
+        val token = (call("native_budget_status") as JSONObject).getString("token")
+        LibraryRead(entries, true, backups, token, call("backup_retention").toString(), recovery)
+    } catch (error: Exception) {
+        if (error is kotlinx.coroutines.CancellationException) throw error
+        // Permissions can change between the catalog read and the owner-only read.
+        if (error is ServiceError && error.code == "OWNER_REQUIRED") LibraryRead(entries)
+        else LibraryRead(entries, canManage = true, recovery = recovery, backupError = EngineCodes.readable(error.message.orEmpty()))
+    }
 }

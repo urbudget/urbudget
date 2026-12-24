@@ -24,7 +24,9 @@ struct SyncSubscriptionSection: View {
     var body: some View {
         if SyncPlan.needsAttention(overview) {
             Section {
-                SyncPlanStatus(overview: overview)
+                // Shared budgets already explains what needs a plan. Keep billing
+                // problems visible, without warning guests that sync is unavailable.
+                if SyncPlan.showStatus(overview) { SyncPlanStatus(overview: overview) }
                 if let notice { Text(notice).font(.subheadline) }
                 if let error { Text(error).font(.subheadline).foregroundStyle(Color.urNegative) }
                 if overview?["subscription"].text("provider") == "apple" { Button("Manage subscription") { managing = true }.disabled(busy) }

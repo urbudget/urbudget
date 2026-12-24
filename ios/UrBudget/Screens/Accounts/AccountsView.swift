@@ -184,8 +184,10 @@ struct AccountsView: View {
             .barTitle(Text("Accounts"))
             .toolbar {
                 ToolbarItem(placement: .trailingBar) {
-                    Button { form = AccountFormRequest() } label: { Image(systemName: "plus") }.accessibilityLabel("Add account")
-                        .guideTarget(GuideStop(page: "accounts", id: "add"))
+                    if !store.viewOnly {
+                        Button { if store.requireEditAccess() { form = AccountFormRequest() } } label: { Image(systemName: "plus") }
+                            .accessibilityLabel("Add account").guideTarget(GuideStop(page: "accounts", id: "add"))
+                    }
                 }
                 ToolbarItem(placement: .trailingBar) { GuidePageHelpButton(page: "accounts") }
                 ToolbarItem(placement: .trailingBar) { AssistantBarButton(page: "accounts") }
@@ -210,7 +212,7 @@ struct AccountsView: View {
                 case "networth": launchPage = .netWorth
                 case "loanRegister": launchPage = (store.budget?.rows("accounts").first { $0.text("kind") == "tracking" && $0.text("name").localizedCaseInsensitiveContains("loan") }?.text("id")).map { .register($0) }
                 case "cardRegister": launchPage = (store.budget?.rows("accounts").first { $0.text("kind") == "credit" }?.text("id")).map { .register($0) }
-                case "addAccount": form = AccountFormRequest()
+                case "addAccount": if store.requireEditAccess() { form = AccountFormRequest() }
                 case "editAccount": form = sections.first?.lines.first.map { AccountFormRequest(account: $0.account, editingType: $0.editingType) }
                 case "reconcile": reconciling = sections.first?.lines.first?.account
                 case "pay": paying = store.budget?.rows("accounts").first { $0.text("kind") == "credit" }?.text("id")

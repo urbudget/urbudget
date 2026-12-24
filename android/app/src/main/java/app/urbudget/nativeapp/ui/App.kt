@@ -54,6 +54,8 @@ import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.CardDone
 import app.urbudget.nativeapp.NativePreferences
 import app.urbudget.nativeapp.NativeServices
+import app.urbudget.nativeapp.openShared
+import app.urbudget.nativeapp.openForViewing
 import app.urbudget.nativeapp.PageRequests
 import app.urbudget.nativeapp.ProposalCards
 import app.urbudget.nativeapp.BudgetUiState
@@ -115,7 +117,7 @@ fun UrBudgetApp(vm: BudgetViewModel = viewModel()) {
     // Every form, picker and report belongs to one library entry, even when two budgets are identical.
     CompositionLocalProvider(LocalPreferences provides preferences, LocalSearch provides search, LocalSetup provides setup) {
         ProvideFold {
-            key(state.budgetIdentity) { BudgetContent(vm, state, setup) }
+            key(state.budgetIdentity) { RatingHost(vm, setup) { BudgetContent(vm, state, setup) } }
             SetupHost(setup, vm)
             SearchHost(search, state.budgetIdentity, profile)
         }
@@ -364,6 +366,7 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState, setup: Setu
         if (uri != null) vm.exportBudget { json -> replacing { mode -> resolver.openOutputStream(uri, mode) }?.use { it.write(json.toByteArray(Charsets.UTF_8)) } ?: error(notSaved) }
     }
     fun openEditor(kind: String, record: JSONObject? = null, fill: JSONObject? = null, fromGuide: Boolean = false) {
+        if (!vm.requireEditAccess()) return
         // The row already open beside the register stays as it is.
         if (formBeside && editor == "transaction" && kind == "transaction" && record != null && record.text("id") == selected?.text("id")) return
         leaveForm {
@@ -835,16 +838,35 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState, setup: Setu
     }
     // Captures only stable holders, so it stays the same lambda across state emissions.
     val cloudStatus by NativeServices.syncStatus.collectAsStateWithLifecycle()
+    val hasSavedWork = cloudStatus?.optBoolean("hasSavedWork") == true
+    val memberEntry = openShared(cloudStatus, state.budgetIdentity)?.optString("id").orEmpty()
+    val memberEmail = cloudStatus?.optString("email", "").orEmpty()
+    var manageShared by rememberSaveable(memberEmail, memberEntry) { mutableStateOf(false) }
+    if (manageShared && memberEmail.isNotEmpty() && memberEntry.isNotEmpty()) {
+        SharedBudgetsScreen(vm, memberEmail, cloudStatus?.optJSONObject("sync")?.optBoolean("unlocked") == true,
+            focus = memberEntry) { manageShared = false }
+    }
     val common: @Composable RowScope.() -> Unit = {
+        if (hasSavedWork) RoundIconButton(Icons.Outlined.Restore, stringResource(R.string.library_unfinished_edits), { openPage("Budget library") })
         RoundIconButton(Icons.AutoMirrored.Outlined.Chat, stringResource(R.string.assistant_title), { assistant = true })
         // Sync's state sits in the menu, so a narrow screen keeps room for the month beside these buttons.
         OverflowMenu(vm, if (cloudStatus?.isNull("email") == false) syncMenuLabel(cloudStatus) else null, { openPage("Account & sync") },
-            library = { openPage("Budget library") }) { openPage("Settings & data") }
+            library = { openPage("Budget library") },
+            sharing = if (memberEntry.isNotEmpty() && memberEmail.isNotEmpty()) ({ manageShared = true }) else null,
+            viewOnly = openForViewing(cloudStatus, state.budgetIdentity)) { openPage("Settings & data") }
     }
     val budget = state.budget
     // A transaction needs an account to go in: until there's an open one, "+ Transaction" would open a
     // form that can't be saved, so it isn't offered (Budget and Accounts ask for an account instead).
-    val canAddTransaction = remember(budget) { budget?.rows("accounts")?.any { !it.optBoolean("archived") } == true }
+    val viewOnly = openForViewing(cloudStatus, state.budgetIdentity)
+    LaunchedEffect(viewOnly, hasSavedWork, state.budgetIdentity) {
+        if (viewOnly && editor != null) {
+            editor = null
+            vm.notifyError(context.getString(R.string.household_view_only_detail))
+        }
+        if (budget == null && hasSavedWork && morePage.isEmpty()) morePage = "Budget library"
+    }
+    val canAddTransaction = !viewOnly && remember(budget) { budget?.rows("accounts")?.any { !it.optBoolean("archived") } == true }
     // The register and Reports split into list and detail (ListDetail) with room for both, and have it.
     val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
     // The budget splits only while a category is open (BudgetScreen docks it beside the budget).
@@ -986,7 +1008,7 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState, setup: Setu
             morePage == "Account & sync" && budget == null -> GlassTop(Modifier.fillMaxSize(), top = {
                 PhoneTopBar(pageTitle("Account & sync"), onBack = { morePage = ""; tab = 0 })
             }) { CloudScreen(vm) { morePage = "Budget library" } }
-            morePage == "Budget library" && budget == null -> GlassTop(Modifier.fillMaxSize(), top = {
+            (morePage == "Budget library" || morePage.isEmpty() && cloudStatus?.optBoolean("hasLibrary") == true) && budget == null -> GlassTop(Modifier.fillMaxSize(), top = {
                 PhoneTopBar(pageTitle("Budget library"), onBack = { morePage = ""; tab = 0 })
             }) { LibraryScreen(null, vm, importFile, exportFile) }
             // Below the status bar; the welcome page's own padding then has no inset left to add.
@@ -994,6 +1016,7 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState, setup: Setu
                 // A quiet way to the budgets this device has (kept copies, the trash, ones in the
                 // account), at the top's far end, lined up with the page: not a title over it.
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.End) {
+                    TextButton({ morePage = "Account & sync" }) { Text(stringResource(R.string.page_account_sync)) }
                     TextButton({ morePage = "Budget library" }) {
                         Icon(Icons.Outlined.FolderOpen, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
@@ -1370,7 +1393,7 @@ private fun BusyBar(vm: BudgetViewModel, modifier: Modifier) {
 
 /** The ⋯ menu: undo, redo, the budget library and Settings. It follows only the undo, redo and busy flags. */
 @Composable
-private fun OverflowMenu(vm: BudgetViewModel, sync: Int?, openSync: () -> Unit, library: () -> Unit, settings: () -> Unit) {
+private fun OverflowMenu(vm: BudgetViewModel, sync: Int?, openSync: () -> Unit, library: () -> Unit, sharing: (() -> Unit)?, viewOnly: Boolean, settings: () -> Unit) {
     val state by remember(vm) { vm.state.map { Triple(it.undoAvailable, it.redoAvailable, it.busy) }.distinctUntilChanged() }
         .collectAsStateWithLifecycle(Triple(false, false, false))
     val (undoAvailable, redoAvailable, busy) = state
@@ -1391,9 +1414,11 @@ private fun OverflowMenu(vm: BudgetViewModel, sync: Int?, openSync: () -> Unit, 
                     onClick = { openSync(); open = false })
                 MenuDivider()
             }
-            UrMenuItem(text = { Text(stringResource(R.string.common_undo)) }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Undo, null) }, enabled = undoAvailable && !busy,
+            if (sharing != null) UrMenuItem(text = { Text(stringResource(R.string.household_sharing)) },
+                leadingIcon = { Icon(Icons.Outlined.Group, null) }, onClick = { open = false; sharing() })
+            if (!viewOnly) UrMenuItem(text = { Text(stringResource(R.string.common_undo)) }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Undo, null) }, enabled = undoAvailable && !busy,
                 onClick = { vm.undo(); open = false })
-            UrMenuItem(text = { Text(stringResource(R.string.common_redo)) }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Redo, null) }, enabled = redoAvailable && !busy,
+            if (!viewOnly) UrMenuItem(text = { Text(stringResource(R.string.common_redo)) }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Redo, null) }, enabled = redoAvailable && !busy,
                 onClick = { vm.redo(); open = false })
             MenuDivider()
             // Hide amounts in the app (AmountPrivacy), from every page with this menu.

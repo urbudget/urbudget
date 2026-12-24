@@ -42,7 +42,7 @@ import {
   type CategoryChoice,
 } from "./payeeChoice";
 import { usePayeeChoices } from "./usePayeeChoices";
-import { publishEditorChoice } from "./editorCheckpoint";
+import { publishEditorChoice, purchaseDraft } from "./editorCheckpoint";
 import { BusyLabel, CategoryPicker, DateInput, PayeeInput, READY_TO_ASSIGN } from "./ui";
 import { editableAmount, errorText, evaluateAmount, money, monthName, tone } from "./format";
 import { getPref } from "./prefs";
@@ -976,7 +976,13 @@ function TransactionFields({
   useEffect(() => {
     if (choices) setChoice((c) => (c.pending ? reevaluated(c, c.pending, choices) : c));
   }, [choices]);
-  useEffect(() => publishEditorChoice("form", isNew ? { ...choice, payee: committedPayee } : null), [choice, committedPayee]);
+  useEffect(() => publishEditorChoice("form", isNew ? { ...choice, payee: committedPayee,
+    purchase: kind !== "transfer" && splits.length === 1 ? purchaseDraft({
+      purchaseId: transactionId, account, date, payee, memo, status, flag, category: choice.categoryId ?? "",
+      child: choice.subcategoryId ?? "", unassigned: choice.categoryId === READY_TO_ASSIGN, repeat,
+      direction: kind === "inflow" ? "in" : "out", amountExpression: amount,
+    }, () => evaluateAmount(amount)) : undefined,
+  } : null), [choice, committedPayee, isNew, kind, splits.length, transactionId, account, date, payee, memo, status, flag, repeat, amount]);
   useEffect(() => () => publishEditorChoice("form", null), []);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);

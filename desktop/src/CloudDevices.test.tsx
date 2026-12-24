@@ -38,7 +38,7 @@ const syncing = (budgets: BudgetSync[] = [], sync: Partial<CloudStatus["sync"]> 
   sync: { protocol: 2, unlocked: true, secret: "code", last: { at: minutesAgo(2), state: "ok", message: null, openChanged: false, budgets, ...report }, ...sync },
 });
 const mac: SyncDevice = { id: "mac", name: "Studio Mac", addedAt: "2026-11-01T09:00:00Z", lastSeenAt: minutesAgo(1), current: true };
-const phone: SyncDevice = { id: "phone", name: "Pixel 9", addedAt: "2026-11-02T09:00:00Z", lastSeenAt: minutesAgo(5), current: false };
+const phone: SyncDevice = { id: "phone", name: "Pixel 9", addedAt: "2026-11-02T09:00:00Z", lastSeenAt: minutesAgo(5), current: false, updateNote: "Open the latest version of UrBudget on this device." };
 const unnamed: SyncDevice = { id: "old", name: null, addedAt: "2026-11-03T09:00:00Z", lastSeenAt: null, current: false };
 const rows = async () => within(await screen.findByRole("list", { name: "Devices" })).getAllByRole("listitem");
 const headings = () => screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent!.trim());
@@ -94,6 +94,8 @@ it("lists the devices that sync: this computer, when the others last synced, and
   expect(within(first).queryByText(/Last synced/)).toBeNull();
   expect(within(second).getByText("Pixel 9")).toBeTruthy();
   expect(within(second).getByText("Last synced 5 min ago")).toBeTruthy();
+  expect(within(second).getByText(phone.updateNote!)).toBeTruthy();
+  expect(within(third).queryByText(phone.updateNote!)).toBeNull();
   expect(within(third).getByText(/^A device added on .*November/)).toBeTruthy();
   // When it last synced isn't known for a device that joined before the account kept that: nothing is said.
   expect(within(third).queryByText(/synced/)).toBeNull();

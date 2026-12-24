@@ -560,41 +560,39 @@ final class UsageCountsTests: XCTestCase {
     }
 }
 
-/// When the app asks for a rating (AppRating): after real use, four months apart, as a saved form closes.
 @MainActor
 final class AppRatingTests: XCTestCase {
-    func testItWaitsForRealUseAndFourMonthsBetweenAsks() {
-        let ready = { (days: Int, saves: Int, asked: String?) in
-            AppRating.ready(days: days, saves: saves, askedDay: asked, today: "2026-12-01")
-        }
-        XCTAssertTrue(ready(3, 5, nil))
-        XCTAssertFalse(ready(2, 5, nil), "fewer than three days of use")
-        XCTAssertFalse(ready(3, 4, nil), "fewer than five transactions saved")
-        XCTAssertFalse(ready(3, 5, "2026-08-04"), "asked 119 days ago")
-        XCTAssertTrue(ready(3, 5, "2026-08-03"), "asked 120 days ago")
-        XCTAssertFalse(ready(3, 5, "soon"), "a day it can't read never asks")
-    }
-
-    func testItCountsDaysOnceEachAndAsksOnlyAsTheFormCloses() throws {
+    func testFirstTransactionCanAskOnDayOneAndReopeningHonorsTheCooldown() throws {
         let suite = "AppRatingTests"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defaults.removePersistentDomain(forName: suite)
         defer { defaults.removePersistentDomain(forName: suite) }
         let rating = AppRating(defaults: defaults)
-        for day in ["2026-11-01", "2026-11-01", "2026-11-02", "2026-11-05"] { rating.opened(today: day) }
-        XCTAssertEqual(defaults.integer(forKey: AppRating.Key.days), 3)
-        for _ in 0..<4 { rating.saved(closing: true, today: "2026-11-05") }
+        rating.opened(today: "2026-12-01")
         XCTAssertFalse(rating.due)
-        rating.saved(closing: false, today: "2026-11-05")
-        XCTAssertFalse(rating.due, "Save & add another keeps the form open")
-        rating.saved(closing: true, today: "2026-11-05")
+        rating.editorClosed(today: "2026-12-01")
         XCTAssertTrue(rating.due)
-        XCTAssertEqual(defaults.string(forKey: AppRating.Key.askedDay), "2026-11-05")
-        rating.due = false
-        rating.saved(closing: true, today: "2026-11-06")
-        XCTAssertFalse(rating.due, "asked yesterday")
-        rating.saved(closing: true, today: "2027-03-05")
-        XCTAssertTrue(rating.due, "120 days on")
+        XCTAssertTrue(rating.takeRequest(canPresent: true, today: "2026-12-01"))
+        XCTAssertFalse(rating.takeRequest(canPresent: true, today: "2026-12-01"))
+        let restarted = AppRating(defaults: defaults)
+        restarted.editorClosed(today: "2027-03-30")
+        XCTAssertFalse(restarted.due)
+        restarted.editorClosed(today: "2027-03-31")
+        XCTAssertTrue(restarted.due)
+        XCTAssertFalse(AppRating.ready(askedDay: "malformed", today: "2026-12-01"))
+    }
+
+    func testInterruptedPresentationDoesNotStartTheCooldown() throws {
+        let suite = "AppRatingInterruptedTests"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let rating = AppRating(defaults: defaults)
+        rating.editorClosed(today: "2026-12-01")
+        XCTAssertFalse(rating.takeRequest(canPresent: false, today: "2026-12-01"))
+        XCTAssertNil(defaults.string(forKey: AppRating.Key.askedDay))
+        rating.editorClosed(today: "2026-12-01")
+        XCTAssertTrue(rating.takeRequest(canPresent: true, today: "2026-12-01"))
     }
 
     /// 1.0.8 and earlier kept the version they asked in, not the day.
@@ -604,14 +602,12 @@ final class AppRatingTests: XCTestCase {
         defaults.removePersistentDomain(forName: suite)
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set("1.0.8", forKey: AppRating.Key.askedVersion)
-        defaults.set(6, forKey: AppRating.Key.days)
-        defaults.set(12, forKey: AppRating.Key.saves)
         let rating = AppRating(defaults: defaults)
         rating.opened(today: "2026-12-10")
-        rating.saved(closing: true, today: "2026-12-10")
+        rating.editorClosed(today: "2026-12-10")
         XCTAssertFalse(rating.due)
         rating.opened(today: "2027-04-09")
-        rating.saved(closing: true, today: "2027-04-09")
+        rating.editorClosed(today: "2027-04-09")
         XCTAssertTrue(rating.due, "120 days after the update")
     }
 }

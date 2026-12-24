@@ -138,6 +138,52 @@ fn a_tls_protocol_failure_is_not_a_retryable_disconnect() {
 }
 
 #[test]
+fn only_a_scoped_content_conflict_can_restart_a_download() {
+    crate::block_on(async {
+        let boot = json!({"catalogEpoch":"e","keyGeneration":"1"});
+        let head: Head = serde_json::from_value(json!({
+            "budgetId":"b","incarnation":"i","version":"2","keyGeneration":"1",
+            "state":"active","updatedSequence":"1","updatedAt":"","device":"d"
+        })).unwrap();
+        let changed = r#"{"error":"version_changed"}"#;
+        let client = fixture(409, changed, false, false, false);
+        assert_eq!(client.page(&boot, &head, None).await.unwrap_err(),
+            urbudget_sync_transport::READ_VERSION_CHANGED);
+        let client = fixture(409, changed, false, false, false);
+        assert_eq!(client.recovery_page(&boot, &head, "1").await.unwrap_err(), "server 409");
+        let client = fixture(409, changed, false, false, false);
+        assert_eq!(client.catalog(&boot, false).await.unwrap_err(), "server 409");
+        for (status, body) in [(409, r#"{"error":"access_changed"}"#), (503, changed)] {
+            let client = fixture(status, body, false, false, false);
+            assert_eq!(client.page(&boot, &head, None).await.unwrap_err(), format!("server {status}"));
+        }
+        let client = fixture(409, changed, false, true, false);
+        assert_eq!(client.page(&boot, &head, None).await.unwrap_err(), "session changed");
+    });
+}
+
+#[test]
+fn refreshing_one_read_requires_forward_progress_inside_the_same_budget() {
+    let value = json!({
+        "budgetId":"b","budgetUid":"resource","incarnation":"i","version":"9","keyGeneration":"1",
+        "state":"active","updatedSequence":"1","updatedAt":"","device":"d",
+        "payload":{"format":"v2","meta":"","context":{},"length":3}
+    });
+    let head: Head = serde_json::from_value(value.clone()).unwrap();
+    let mut advanced = value;
+    advanced["version"] = json!("10");
+    assert!(newer_read_version(&head, &serde_json::from_value(advanced.clone()).unwrap()).unwrap());
+    for (field, other) in [
+        ("version","9"),("version","8"),("budgetId","c"),("budgetUid","other"),
+        ("incarnation","restored"),("state","trashed"),("keyGeneration","2"),
+    ] {
+        let mut wrong = advanced.clone();
+        wrong[field] = json!(other);
+        assert!(!newer_read_version(&head, &serde_json::from_value(wrong).unwrap()).unwrap());
+    }
+}
+
+#[test]
 fn catalog_and_content_distinguish_disconnects_from_invalid_data() {
     crate::block_on(async {
         let boot = json!({"catalogEpoch":"e","keyGeneration":"1"});

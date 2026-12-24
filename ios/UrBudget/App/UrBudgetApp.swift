@@ -85,7 +85,6 @@ struct RootView: View {
     /// Ends a covered search left in the background past its minute.
     @State private var searchExpiry: Task<Void, Never>?
 
-    /// Opens the budget this device used last when none is open and the library has one.
     /// What search needs of the scene: read each time it's asked.
     private func setUpSearch() {
         search.environment = { [store, sync] in
@@ -130,10 +129,16 @@ struct RootView: View {
         }
     }
 
-    private func openAnotherBudget() async {
+    /// Restore a budget only at startup. If sync closes the active file while
+    /// editing, the library must stay visible until the user chooses a budget.
+    private func restoreLastBudget() async {
         guard !store.loading, store.budget == nil, !welcomePreview,
-              let library = try? await store.service("library_snapshot") else { return }
-        let usable = library.rows("entries").filter { ["", "active"].contains($0.text("lifecycle")) }
+              let library = try? await store.service("library_snapshot"),
+              !Task.isCancelled, store.budget == nil, !library.flag("hasSavedWork") else { return }
+        let usable = library.rows("entries").filter {
+            ["", "active"].contains($0.text("lifecycle")) && $0.text("closed").isEmpty
+                && !$0.flag("updateRequired") && !$0.flag("missing")
+        }
         #if DEBUG
         // `-sample` on a fresh Simulator starts on the sample budget, so a `-open` route has a budget to show.
         if usable.isEmpty, ProcessInfo.processInfo.arguments.contains("-sample") {
@@ -160,6 +165,8 @@ struct RootView: View {
         Group {
             if store.loading {
                 Color.clear.pageProgress(updating: false, starting: slowStart).whenSlow(store.loading, $slowStart)
+            } else if store.budget == nil && sync.hasLibrary {
+                NavigationStack { LibraryView() }
             } else if store.budget == nil {
                 WelcomeView(openLibrary: { showingLibrary = true })
             } else {
@@ -224,7 +231,17 @@ struct RootView: View {
         .task { await showSampleToasts() }
         #endif
         .onChange(of: History(revision: store.revision, undo: store.undoAvailable)) { _, _ in offerUndo() }
-        .onChange(of: AppRating.shared.due) { _, due in if due { askForRating() } }
+        .task(id: AppRating.shared.due) {
+            guard AppRating.shared.due else { return }
+            // Let the editor dismiss. A canceled task never consumes the next review opportunity.
+            do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
+            let setup = SetupSession.shared
+            let canPresent = phase == .active && setup.request == nil && setup.waiting == nil
+                && !store.loading && !store.busy && store.error == nil && !showingLibrary
+                && !GuidePractice.isPractice(store.budget)
+                && store.budget.map({ !StarterBudget.isSample($0) }) == true
+            if AppRating.shared.takeRequest(canPresent: canPresent) { requestReview() }
+        }
         .onChange(of: phase) { _, phase in
             // Hidden amounts (AmountPrivacy): every reveal ends as the app leaves the screen.
             if phase != .active { AmountPrivacy.shared.remask() }
@@ -316,9 +333,7 @@ struct RootView: View {
         // The quick action and the Add a transaction shortcut, once a budget is open.
         .onChange(of: AppActions.shared.pending, initial: true) { _, _ in takeAction() }
         .onChange(of: store.budget == nil) { _, _ in takeAction() }
-        // The open budget can go away under the app: a reset or a deletion on another device closes
-        // it. With other budgets in the library, the first-run screen is the wrong place to land.
-        .task(id: store.loading || store.budget != nil) { await openAnotherBudget() }
+        .task(id: store.loading) { await restoreLastBudget() }
         .cover(item: $newTransaction) { TransactionEditor(request: $0) }
         .sheet(item: $opened) { file in
             if file.kind == .ynab { YnabImportView(files: [file.url]) } else { BankFileImportView(file: file.url) }
@@ -389,6 +404,7 @@ struct RootView: View {
         // A widget's payee comes with its category and account, where they're still in the budget.
         let asked = AppActions.shared.newTransaction
         AppActions.shared.newTransaction = .init()
+        guard store.requireEditAccess() else { return }
         newTransaction = TransactionEditorRequest(account: budget.row("accounts", id: asked.account) != nil ? asked.account : "",
                                                   payee: asked.payee,
                                                   category: budget.row("categories", id: asked.category) != nil ? asked.category : "",
@@ -450,72 +466,47 @@ struct RootView: View {
         AppRating.shared.opened()
     }
 
-    /// Asks for a rating with the system's own prompt once AppRating says it's time, a moment after
-    /// the form that was saved has closed.
-    private func askForRating() {
-        AppRating.shared.due = false
-        Task {
-            try? await Task.sleep(for: .seconds(1.5))
-            requestReview()
-        }
-    }
 }
 
-/// When to ask for a rating, with the system's prompt (StoreKit's, through SwiftUI's requestReview):
-/// only once the app has really been used, on at least three different days with five transactions
-/// saved, at most once in four months, and only as a saved transaction's form closes, never over
-/// something open. iOS shows the prompt at most three times a year and never where ratings are turned
-/// off, so asking may show nothing. No question of the app's own comes first: App Review doesn't
-/// allow one that sorts who gets asked.
+/// The first successful manual entry can request a review when its editor closes.
+/// Only an actual StoreKit request starts the cooldown. StoreKit decides whether to show it.
 @MainActor @Observable
 final class AppRating {
     static let shared = AppRating()
-
-    /// Set when it's time to ask; the root view asks and clears it.
-    var due = false
+    private(set) var due = false
 
     private let defaults: UserDefaults
     init(defaults: UserDefaults = .standard) { self.defaults = defaults }
 
     enum Key {
-        static let lastDay = "rating.lastDay", days = "rating.days", saves = "rating.saves"
-        /// The day it last asked.
         static let askedDay = "rating.askedDay"
-        /// What 1.0.8 and earlier kept in its place: the version they asked in, once each.
         static let askedVersion = "rating.askedVersion"
     }
 
-    /// Days of use and transactions saved before the first ask, and the days from one ask to the next.
-    static let minimumDays = 3, minimumSaves = 5, minimumGap = 120
-
-    /// The app came to the front today.
     func opened(today: String = Dates.today) {
-        // Asked by 1.0.8 or earlier, which kept no day: the wait for the next ask starts with this update.
+        // Versions through 1.0.8 kept the version but no date. Preserve their waiting period.
         if defaults.string(forKey: Key.askedDay) == nil, defaults.string(forKey: Key.askedVersion) != nil {
             defaults.set(today, forKey: Key.askedDay)
         }
-        guard defaults.string(forKey: Key.lastDay) != today else { return }
-        defaults.set(today, forKey: Key.lastDay)
-        defaults.set(defaults.integer(forKey: Key.days) + 1, forKey: Key.days)
     }
 
-    /// A transaction was saved by hand; `closing` when its form closes with it (not Save & add another).
-    func saved(closing: Bool, today: String = Dates.today) {
-        let saves = defaults.integer(forKey: Key.saves) + 1
-        defaults.set(saves, forKey: Key.saves)
-        guard closing, Self.ready(days: defaults.integer(forKey: Key.days), saves: saves,
-                                  askedDay: defaults.string(forKey: Key.askedDay), today: today) else { return }
+    func editorClosed(today: String = Dates.today) {
+        opened(today: today)
+        due = Self.ready(askedDay: defaults.string(forKey: Key.askedDay), today: today)
+    }
+
+    func takeRequest(canPresent: Bool, today: String = Dates.today) -> Bool {
+        guard due else { return false }
+        due = false
+        guard canPresent, Self.ready(askedDay: defaults.string(forKey: Key.askedDay), today: today) else { return false }
         defaults.set(today, forKey: Key.askedDay)
-        due = true
+        return true
     }
 
-    /// Whether it's time to ask, from what's been kept.
-    nonisolated static func ready(days: Int, saves: Int, askedDay: String?, today: String) -> Bool {
-        guard days >= minimumDays, saves >= minimumSaves else { return false }
+    nonisolated static func ready(askedDay: String?, today: String) -> Bool {
         guard let askedDay else { return true }
-        // Both are midnights in UTC, so whole days apart.
         guard let asked = Dates.day(askedDay), let now = Dates.day(today) else { return false }
-        return now.timeIntervalSince(asked) >= Double(minimumGap) * 86_400
+        return now.timeIntervalSince(asked) >= 120 * 86_400
     }
 
     nonisolated static var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "" }
@@ -912,6 +903,7 @@ struct AddTransactionButton: View {
     /// points and the 12 under it, the home indicator's 20 (the button keeps above it; a list's
     /// end can reach under it, as the budget's did beside an inspector on the 13-inch iPad, where
     /// the button covered "Category group") and 12 between.
+    @Environment(BudgetStore.self) private var store
     static let listClearance: CGFloat = 12 + 48 + 20 + 12
 
     var account = ""
@@ -933,7 +925,9 @@ struct AddTransactionButton: View {
 
     var body: some View {
         let compact = shrink?.compact ?? false
+        if !store.viewOnly {
         Button {
+            guard store.requireEditAccess() else { return }
             let request = TransactionEditorRequest(account: account)
             if let pane { pane.open(request) } else { editing = request }
         } label: {
@@ -967,6 +961,7 @@ struct AddTransactionButton: View {
         .keyboardShortcut("n", modifiers: .command)
         .sensoryFeedback(.impact(weight: .light), trigger: editing != nil)
         .cover(item: $editing) { TransactionEditor(request: $0) }
+        }
     }
 }
 
@@ -1029,7 +1024,7 @@ struct BudgetActionsMenu: View {
     @State private var asking: AssistantRequest?
 
     enum Page: String, Identifiable {
-        case library, settings, sync, assistant, help
+        case library, settings, sync, sharing, assistant, help
         var id: String { rawValue }
     }
 
@@ -1057,6 +1052,12 @@ struct BudgetActionsMenu: View {
                 AmountPrivacy.shared.hidden ? Label("Show amounts", systemImage: "eye") : Label("Hide amounts", systemImage: "eye.slash")
             }
             Divider()
+            if store.openAccess != nil {
+                Button { page = .sharing } label: { Label("Shared budgets", systemImage: "person.2") }
+            }
+            if sync.hasSavedWork {
+                Button { page = .library } label: { Label("Review saved work", systemImage: "tray.full") }
+            }
             Button { page = .library } label: { Label("Budgets", systemImage: "books.vertical") }
             // Also a button on the bar; here too, for a bar too crowded to show it (an iPad's, with its tabs).
             Button {
@@ -1088,11 +1089,12 @@ struct BudgetActionsMenu: View {
                 AssistantView(request: asking)
             case .help:
                 GuidePageHelp(page: help ?? "")
-            case .library, .settings, .sync:
+            case .library, .settings, .sync, .sharing:
                 NavigationStack {
                     Group {
                         switch page {
                         case .library: LibraryView()
+                        case .sharing: SharedBudgetsView(focus: store.openAccess?.id ?? "")
                         case .settings: SettingsView()
                         default: AccountSyncView()
                         }

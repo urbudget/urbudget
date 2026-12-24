@@ -1125,7 +1125,6 @@
     <string name="library_open_now">立即開啟</string>
     <string name="library_file_missing">找不到檔案</string>
     <string name="library_on_device">在此裝置上</string>
-    <string name="library_kept_copy">已保留副本。長按即可復原。</string>
     <string name="library_open_chip">使用中</string>
     <string name="common_open">開啟</string>
     <string name="library_new_budget">新增預算</string>
@@ -4110,4 +4109,13 @@
     <string name="deposit_in_budget">將定期存款計入預算</string>
     <string name="deposit_liquidity">流動性</string>
     <string name="savings_deposits">儲蓄與定期存款</string>
+    <string name="household_free_join">受邀加入預算免費。提供共享預算需要訂閱方案。</string>
+    <string name="household_plan_link">檢視同步方案</string>
+    <string name="library_open_copy">開啟已復原的副本</string>
+    <string name="library_previous_secret">先前的同步密碼短語或復原碼</string>
+    <string name="library_resume_purchase">將消費儲存至私人副本</string>
+    <string name="library_saved_private">消費已儲存至私人副本。</string>
+    <string name="library_recover_by_tapping">點一下即可將已儲存的工作復原為獨立副本。</string>
+    <string name="library_review_saved_work">核對已儲存的工作</string>
+    <string name="no_unfinished_edits">沒有未完成的編輯。</string>
 </resources>

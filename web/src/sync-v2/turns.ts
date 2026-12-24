@@ -11,6 +11,31 @@ export const competes = (m: Manifest) =>
 // quiet period for the next read and prepare, even on mixed client builds.
 export const TURN_MS = 4_000 + 2_000;
 
+// Released apps surface every rejected write. The updated publisher can
+// queue a rebase. Give an already-reserved legacy save of the same parent
+// one short turn, checked inside both prepare and commit. The reservation's
+// creation time is immutable: retries and crashes cannot renew this turn.
+// No sleeping, new lock or exception to the exact-parent compare-and-swap.
+export function yieldToLegacySnapshot(m: Manifest) {
+  if (m.kind !== "update" || m.resource || m.payload?.context.writer) return "";
+  return ` WHEN EXISTS(SELECT 1 FROM sync_installations_v2
+      WHERE user_id=$user AND installation_id=$id AND updated=1)
+    AND EXISTS(SELECT 1 FROM sync_staging_v2 peer
+      JOIN sync_installations_v2 i USING(user_id,installation_id)
+      JOIN sync_objects_v2 o ON o.object_key=peer.object_key
+      WHERE peer.user_id=$user AND peer.installation_id<>$id
+        AND i.updated=0 AND i.status='active' AND i.cut_off=0
+        AND o.state IN ('uploading','ready') AND o.created_at>$turnAfter AND peer.expires_at>$at
+        AND json_extract(peer.manifest,'$.kind')='update'
+        AND json_extract(peer.manifest,'$.resource') IS NULL
+        AND json_extract(peer.manifest,'$.payload.context.writer') IS NULL
+        AND json_extract(peer.manifest,'$.budgetId')=$budget
+        AND json_extract(peer.manifest,'$.keyGeneration')=$generation
+        AND json_extract(peer.manifest,'$.catalogEpoch')=$epoch
+        AND json_extract(peer.manifest,'$.incarnation')=$incarnation
+        AND json_extract(peer.manifest,'$.expectedVersion')=$version) THEN 'conflict'`;
+}
+
 const identity = (m: Manifest) => m.resource
   ? "i.budget_uid=$uid AND i.user_id=$owner AND i.budget_id=$address"
   : "i.user_id=$user AND i.budget_id=$budget AND i.key_epoch=0";

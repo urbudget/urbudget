@@ -221,7 +221,7 @@ pub async fn resources(cloud: &Cloud, db: &Database, library: &Library, command:
 }
 
 /// The devices that sync with the signed-in account, this one first, then the most recently
-/// seen: `{devices: [{id, name, addedAt, lastSeenAt, current}]}`. A device that registered
+/// seen: `{devices: [{id, name, addedAt, lastSeenAt, current, updateNote}]}`. A device that registered
 /// before the server kept names has none until its next sync. A name is
 /// never an identity. A reinstall may have the same name as the old one.
 pub async fn devices(cloud: &Cloud, library: &Library) -> Result<Value> {
@@ -235,6 +235,9 @@ pub async fn devices(cloud: &Cloud, library: &Library) -> Result<Value> {
         .map(|row| json!({
             "id": row["installationId"], "name": row["device"], "addedAt": row["createdAt"],
             "lastSeenAt": row["lastSeenAt"], "current": row["installationId"] == mine.as_str(),
+            // Unknown on an older Worker. Never infer a device's capability from its age.
+            "updateNote": (row["updated"] == 0 && row["installationId"] != mine.as_str())
+                .then(|| t!("Open the latest version of UrBudget on this device.")),
         }))
         .collect();
     devices.sort_by(|a, b| {
@@ -396,9 +399,10 @@ fn describe(cloud: &Cloud, catalog: &budgets::Budgets, status: &mut super::sync:
         .any(|r| r.state == "queued" || r.state == "waiting")
     {
         last.state = "waiting";
-        if state["bootstrap"]["waitsForUpdates"] == true {
-            // An older app on another device couldn't open this account's budgets once they moved.
-            last.message = Some(t!("Your changes are saved on this device. They sync once UrBudget is updated on your other devices."));
+        // Report the queue's actual blocker. A device still on the old app
+        // no longer holds every save, and a server upgrade is a separate wait.
+        if last.message.is_none() {
+            last.message = rows.iter().filter(|r| r.state == "queued").find_map(|r| r.message.clone());
         }
     } else if !status.unlocked {
         last.state = if cloud.token().is_none() {
@@ -897,6 +901,16 @@ async fn resume_resource(
     let resource = &slot.manifest["resource"];
     if resource["epoch"] == 0 { return Ok(None); }
     let id = &slot.manifest["budgetId"];
+    let head = scoped_head(transport, bootstrap, id).await?;
+    let access = &head["access"];
+    if ["grant", "writeRevision", "roster", "epoch"].iter().any(|field| access[*field] != resource[*field]) {
+        return cancel_slot(transport, slot).await.map(Some);
+    }
+    Ok(None)
+}
+
+/// Resolve just this alias without advancing the account's event cursor.
+async fn scoped_head(transport: &Transport<'_>, bootstrap: &Value, id: &Value) -> Result<Value> {
     let current = transport.read_json(
         transport.scoped(Method::POST, "/budgets/status", bootstrap)?
             .json(&json!({"ids":[id]})),
@@ -914,11 +928,7 @@ async fn resume_resource(
     {
         return Err("Incomplete resource status".into());
     }
-    let access = &status["head"]["access"];
-    if ["grant", "writeRevision", "roster", "epoch"].iter().any(|field| access[*field] != resource[*field]) {
-        return cancel_slot(transport, slot).await.map(Some);
-    }
-    Ok(None)
+    Ok(status["head"].clone())
 }
 
 async fn cancel_slot(transport: &Transport<'_>, slot: &budgets::DeliverySlot) -> Result<Value> {
@@ -2487,6 +2497,8 @@ fn upload_hint(store: &Store, desired: &RemoteIdentity, head: &Head)
 /// What sealing this copy's next upload came to.
 enum Sealed {
     Reconcile,
+    WaitingForServer,
+    WaitingForDevices,
     /// Nothing to send now.
     Nothing,
     /// The person's own fields changed, and their devices have to have them first.
@@ -2590,7 +2602,7 @@ async fn send_saved(
         let operation = budgets::new_id();
         let mut context = json!({"format":"v2","accountId":account,"keyGeneration":identity.key_generation,"budgetId":remote,"incarnation":incarnation,"operationId":operation,"parentVersion":expected});
         let plan = publish::Plan::select(bootstrap, parent_head, expected, expected != "0")?;
-        if plan == publish::Plan::Deferred { return Ok(Sealed::Nothing); }
+        if plan == publish::Plan::Deferred { return Ok(Sealed::WaitingForServer); }
         // What says who wrote an edit, and what seals the page.
         let (proves, named, seals) = match &resource {
             Some((uid, keys, secret, scope)) => {
@@ -2630,7 +2642,9 @@ async fn send_saved(
             }
         }
         let (budget, writers) = publication.wire();
-        let (bytes,payload) = publish::encode(seals, &mut context, budget, writers, publication.page())?;
+        let Some((bytes, payload)) = plan.seal(seals, &mut context, budget, writers, publication.page())? else {
+            return Ok(Sealed::WaitingForDevices);
+        };
         #[cfg(feature = "test-support")]
         if std::env::var_os("SYNC_QA_COMPARE_MEMO").is_some() && resource.is_none() {
             if let (Some((_, hint)), Some((_, proofs))) = (route, &receipts) {
@@ -2703,6 +2717,18 @@ async fn send_saved(
                 if tries < 3 { continue; }
                 outcome.state = "queued";
                 super::live::signal(transport.auth.cloud);
+                return Ok(());
+            }
+            Sealed::WaitingForServer => {
+                outcome.state = "queued";
+                outcome.message = Some(t!("The new sync isn't available for this account yet. Try again later."));
+                return Ok(());
+            }
+            Sealed::WaitingForDevices => {
+                outcome.state = "queued";
+                if bootstrap["waitsForUpdates"] == true {
+                    outcome.message = Some(t!("Your changes are saved on this device. They sync once UrBudget is updated on your other devices."));
+                }
                 return Ok(());
             }
             Sealed::Own(..) | Sealed::Nothing => {
@@ -2847,7 +2873,61 @@ fn preserve_divergence(
     Ok(report_entry(entry, "recovery", Some(t!("We couldn't verify all the edits in this budget. Recover this device's copy from the budget library to review them."))))
 }
 
+// Check the entire read scope. A lifecycle, access or key change belongs to
+// catalog reconciliation, not to a content retry. Never trust the 409 body
+// as the new head, or let a missing page at a stable version loop forever.
+fn newer_read_version(before: &Head, after: &Head) -> Result<bool> {
+    use urbudget_core::sync_storage::decimal;
+    Ok(before.state == "active" && after.state == "active"
+        && before.budget_id == after.budget_id && before.budget_uid == after.budget_uid
+        && before.key_generation == after.key_generation && before.incarnation == after.incarnation
+        && before.access == after.access && after.payload.is_some()
+        && decimal(&after.version)? > decimal(&before.version)?)
+}
+
 async fn process_budget(
+    transport: &Transport<'_>,
+    db: &Database,
+    library: &Library,
+    account: &str,
+    bootstrap: &Value,
+    key: &crypto::Key,
+    entry: &budgets::Listing,
+    access: ContentAccess,
+    clean: Option<&(RemoteIdentity, String)>,
+    open_clean: bool,
+    report: &mut super::sync::Report,
+) -> Result<super::sync::BudgetSync> {
+    // Restart this budget's normal read/merge, never a whole sync pass or
+    // an individual stream page. Re-open local state on each retry so edits
+    // made during the read still participate in the normal merge and CAS.
+    let mut retries = 0;
+    loop {
+        let result = process_budget_once(transport, db, library, account, bootstrap, key, entry,
+            access, if retries == 0 { clean } else { None }, open_clean, report).await;
+        if !matches!(&result, Err(e) if e == urbudget_sync_transport::READ_VERSION_CHANGED) {
+            return result;
+        }
+        let Some(id) = entry.remote_id.as_deref() else { return result };
+        let Some(before) = head_for(library, account, id)? else { return result };
+        let value = scoped_head(transport, bootstrap, &json!(id)).await?;
+        if value.is_null() { return result; }
+        let after: Head = serde_json::from_value(value).map_err(|e| e.to_string())?;
+        if !newer_read_version(&before, &after)? || bootstrap["keyGeneration"] != after.key_generation {
+            return result;
+        }
+        observe(library, account, bootstrap, Some(key), &after)?;
+        if retries == 2 {
+            // A continuously advancing writer can win every race. The
+            // verified base is unchanged. Resume from the observed head.
+            super::live::contested(transport.auth.cloud);
+            return Ok(report_entry(entry, "queued", None));
+        }
+        retries += 1;
+    }
+}
+
+async fn process_budget_once(
     transport: &Transport<'_>,
     db: &Database,
     library: &Library,
@@ -3495,7 +3575,8 @@ async fn drain_lifecycle(
                 library.lock().set_entry_status(local, "locked")?;
                 return Ok(());
             };
-            if publish::Plan::select(bootstrap, Some(&head), &head.version, false)? == publish::Plan::Deferred {
+            let plan = publish::Plan::select(bootstrap, Some(&head), &head.version, false)?;
+            if plan == publish::Plan::Deferred {
                 library.lock().set_entry_status(local,"queued")?;
                 return Ok(());
             }
@@ -3512,7 +3593,10 @@ async fn drain_lifecycle(
                 manifest["resource"] = resource;
                 Some(secret)
             } else { None };
-            let (sealed,payload)=publish::encode(fresh.as_deref().unwrap_or(key),&mut context,&budget,&Writers::new(),None)?;
+            let Some((sealed, payload)) = plan.seal(fresh.as_deref().unwrap_or(key), &mut context, &budget, &Writers::new(), None)? else {
+                library.lock().set_entry_status(local, "queued")?;
+                return Ok(());
+            };
             bytes = sealed;
             meta = payload.meta.clone();
             manifest["newIncarnation"] = json!(incarnation);

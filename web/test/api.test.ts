@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { signWebhook, verifyWebhook } from "../src/billing/polar";
 import { app } from "./legacy-worker";
 import { compareVersions } from "../src/releases";
+import { cleanupSyncObjects } from "../src/sync";
 import { utf8 } from "../src/util";
 import { testEnv, type TestEnv } from "./fakes";
 
@@ -242,7 +243,8 @@ describe("sync", () => {
     const stale = await upload(1, "stale");
     expect(stale.status).toBe(409);
     expect(await stale.json()).toMatchObject({ error: "conflict", revision: 2 });
-    expect(env.SYNC.objects.size).toBe(1);
+    expect(env.SYNC.objects.size).toBe(2);
+    expect(env.DB.sqlite.prepare("SELECT budget_id FROM sync_recovery_files").all()).toEqual([{budget_id:"b123"}]);
 
     const download = await call("/api/v1/sync/budgets/b123", { headers: desktop.headers });
     expect(download.headers.get("X-Revision")).toBe("2");
@@ -252,6 +254,8 @@ describe("sync", () => {
 
     // A new passphrase wipes what the old one encrypted.
     await call("/api/v1/sync/key", json("PUT", { ...key, check: "new", reset: true }, desktop.headers));
+    expect(env.DB.sqlite.prepare("SELECT * FROM sync_recovery_files").all()).toEqual([]);
+    await cleanupSyncObjects(env);
     expect(env.SYNC.objects.size).toBe(0);
 
     await webhook("subscription.revoked", subscription({ status: "canceled", ended_at: "2026-11-16T00:00:00Z" }));

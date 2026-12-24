@@ -1125,7 +1125,6 @@
     <string name="library_open_now">Abrir agora</string>
     <string name="library_file_missing">Arquivo ausente</string>
     <string name="library_on_device">Neste dispositivo</string>
-    <string name="library_kept_copy">Cópia mantida. Mantenha pressionado para recuperá-la.</string>
     <string name="library_open_chip">Aberta</string>
     <string name="common_open">Abrir</string>
     <string name="library_new_budget">Novo orçamento</string>
@@ -4390,4 +4389,13 @@
     <string name="deposit_in_budget">Incluir o depósito no orçamento</string>
     <string name="deposit_liquidity">Liquidez</string>
     <string name="savings_deposits">Poupança e depósitos</string>
+    <string name="household_free_join">Entrar por convite é grátis. É preciso ter um plano para oferecer um orçamento compartilhado.</string>
+    <string name="household_plan_link">Ver planos de sincronização</string>
+    <string name="library_open_copy">Abrir cópia recuperada</string>
+    <string name="library_previous_secret">Frase secreta de sincronização anterior ou código de recuperação</string>
+    <string name="library_resume_purchase">Salvar compra na cópia privada</string>
+    <string name="library_saved_private">Compra salva na cópia privada.</string>
+    <string name="library_recover_by_tapping">Toque para recuperar o trabalho salvo em uma cópia separada.</string>
+    <string name="library_review_saved_work">Revisar trabalho salvo</string>
+    <string name="no_unfinished_edits">Nenhuma edição não concluída.</string>
 </resources>

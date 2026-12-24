@@ -5,6 +5,7 @@ import { inNetWorth, typeName } from "./accounts";
 import { accountIn, SECTION_NAMES, useAccountView, type AccountSection } from "./accountView";
 import { workflow, type Step } from "./steps";
 import { useNeedsCategory } from "./needsCategory";
+import { useBudgetAccess, groupedBudgets } from "./budgetAccess";
 import { api, type BudgetListing } from "./bridge";
 import { errorText, formatDate, money, tone } from "./format";
 import { staleSync } from "./BankSync";
@@ -131,7 +132,10 @@ function BudgetSwitcher({
   // The library is read as the budget opens (it's quick, and local), so the menu opens on it at
   // once; each time it opens it's read again, in place. Another budget reads it afresh.
   const library = usePageData<BudgetListing[]>("budgetList", "", readBudgets, [], { service: true });
-  const budgets = library.data ?? (library.error ? [] : null);
+  const live = useBudgetAccess();
+  const budgets = live.library ? groupedBudgets(live.library.entries.filter(row =>
+    !row.closed && !["recovery", "trashed", "purged"].includes(row.lifecycle ?? "active")))
+    : library.data ?? (library.error ? [] : null);
   // Clicked before the first read is in: the menu opens once it is, rather than empty and growing.
   const [opening, setOpening] = useState(false);
   useEffect(() => {
@@ -140,11 +144,11 @@ function BudgetSwitcher({
     setOpen(true);
   }, [opening, budgets]);
   /** How the open budget is shared, if it is: what its owner lets this person do, or that it's theirs. */
-  const access = budgets?.find((b) => b.current)?.access;
+  const access = live.library ? live.access : budgets?.find((b) => b.current)?.access;
   const shared = access && (access.role === "owner" ? t("Shared") : access.roleLabel);
   const items: MenuItem[] = [
     ...(budgets ?? []).map((b) => ({
-      label: b.name,
+      label: b.copyLabel ? b.name + " · " + b.copyLabel : b.name,
       detail: b.access && (b.access.role === "owner" ? t("Shared") : b.access.roleLabel),
       icon: b.current ? <Check size={14} /> : undefined,
       hint: b.currency,
@@ -300,6 +304,7 @@ export function Sidebar({
 }) {
   const toast = useToast();
   const { collapsed } = layout;
+  const { readOnly } = useBudgetAccess();
   const sectionKey = `lb:sidebar:sections:v2:${budgetId}`;
   const [closedSections, setClosedSections] = useState<Set<string>>(() => foldedSections(budgetId));
   useEffect(() => {
@@ -372,7 +377,7 @@ export function Sidebar({
   };
   const menu = useContextMenu();
   const [menuFor, setMenuFor] = useState<{ account: Account; list: Account[] } | null>(null);
-  const menuItems = (a: Account, list: Account[]): MenuItem[] => [
+  const menuItems = (a: Account, list: Account[]): MenuItem[] => readOnly ? [] : [
     { label: t("Edit account…"), icon: <Pencil size={14} />, onSelect: () => onEditAccount(a) },
     { label: t("Reconcile…"), icon: <CheckCheck size={14} />, disabled: a.archived, onSelect: () => onReconcile(a) },
     ...(onLoan && accountIn(view, a.id)?.loanCapable
@@ -485,9 +490,9 @@ export function Sidebar({
           <div className="accounts" data-tour="accounts">
             <div className="accounts-heading">
               <span>{t("Accounts")}</span>
-              <button className="icon-button" data-tour="accounts-add" title={t("Add account")} aria-label={t("Add account")} onClick={onAddAccount}>
+              {!readOnly && <button className="icon-button" data-tour="accounts-add" title={t("Add account")} aria-label={t("Add account")} onClick={onAddAccount}>
                 <Plus size={15} />
-              </button>
+              </button>}
             </div>
             {sections
               .filter((s) => s.accounts.length)

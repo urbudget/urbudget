@@ -41,8 +41,12 @@ struct TransactionEditor: View {
     var host: EditorPane?
 
     @State private var checkpoint: EditorDraftCheckpoint?
+    @State private var nextPurchaseID: String?
+    private var purchaseID: String { nextPurchaseID ?? request.id.uuidString.lowercased() }
     /// The form as it opened, to tell the pane when something has been typed since.
     @State private var opening: JSON?
+    // Save & add another defers the review until this editor actually closes.
+    @State private var addedTransaction = false
     @State private var loaded = false
     @State private var account = ""
     @State private var payee = ""
@@ -219,6 +223,13 @@ struct TransactionEditor: View {
     private var rawDraft: JSON {
         var draft = fields
         draft["amountExpression"] = .string(pad.text)
+        if original == nil {
+            draft["draftVersion"] = .int(1)
+            draft["purchaseId"] = .string(purchaseID)
+            draft["cents"] = pad.cents.map(JSON.int) ?? .null
+            draft["child"] = .string(choice.subcategory ?? "")
+            draft["unassigned"] = .bool(category == Unassigned)
+        }
         return draft
     }
 
@@ -499,11 +510,19 @@ struct TransactionEditor: View {
             // whose pane still has it open: the window's split went or came back, and the form
             // made in the other place carries on with this draft.
             if host?.request?.id != request.id {
-                checkpoint?.discard(onlyIfActive: true)
+                if addedTransaction {
+                    addedTransaction = false
+                    if host?.request == nil { AppRating.shared.editorClosed() }
+                }
+                if !store.viewOnly { checkpoint?.discard(onlyIfActive: true) }
                 checkpoint = nil
             }
         }
+        .onChange(of: store.viewOnly, initial: true) { _, readOnly in
+            if readOnly { store.showToast(store.accessExplanation); close() }
+        }
         .onAppear {
+            guard !store.viewOnly else { return }
             // A form carrying on from another place has been seen already.
             let first = !loaded && host?.carried(for: request.id) == nil
             load()
@@ -860,7 +879,7 @@ struct TransactionEditor: View {
             guard transfer != account else { throw AppError(String(localized: "Choose a different transfer account.")) }
             let sign: Int64 = direction == "out" ? -1 : 1
             let cents = parsed * sign
-            var record = original ?? ["id": .string(UUID().uuidString.lowercased())]
+            var record = original ?? ["id": .string(purchaseID)]
             record["date"] = .string(date)
             record["accountId"] = .string(account)
             record["payee"] = .string(payee)
@@ -926,6 +945,7 @@ struct TransactionEditor: View {
                 let schedule: JSON = ["id": record["id"], "transaction": record, "nextDate": .string(date), "anchorDate": .string(date),
                                       "frequency": .string(repeatEvery), "paused": false]
                 try await store.saveRepeating(schedule: schedule, entered: date <= today ? record : nil)
+                if date <= today { addedTransaction = true }
                 let often = frequencies.first { $0.id == repeatEvery }?.label.lowercased() ?? repeatEvery
                 store.showToast(date <= today ? String(localized: "Saved. It repeats \(often).")
                                 : String(localized: "Scheduled \(often) from \(Money.date(date))."))
@@ -933,8 +953,7 @@ struct TransactionEditor: View {
                 // A new entry's category cleared on purpose stays cleared: no payee rule fills it in (brief 03b).
                 if needsCategory && !splitMode && PayeeChoices.clearedOnPurpose(final, isNew: original == nil) { record[PayeeChoices.keepCategory] = true }
                 try await store.saveTransaction(record, original: original)
-                // A new transaction saved by hand counts toward asking for a rating, which waits for the form to close.
-                if original == nil { AppRating.shared.saved(closing: !another) }
+                if original == nil && !scheduled { addedTransaction = true }
                 // A bank payee renamed by hand: offer to name that bank text the same way from now on.
                 if let bankText = BankNames.renamed(original: original, payee: payee, transfer: !transfer.isEmpty) {
                     await store.offerPayeeRule(payee: payee, bankText: bankText)
@@ -953,6 +972,7 @@ struct TransactionEditor: View {
 
     /// After Save & add another: a fresh transaction in the same account on the same date, as the desktop's.
     private func startAnother(saved: String) {
+        nextPurchaseID = UUID().uuidString.lowercased()
         payee = ""; memo = ""; transfer = ""; flag = ""
         choice = PayeeChoices.reset(); committedPayee = ""
         pad = PadState(nil)

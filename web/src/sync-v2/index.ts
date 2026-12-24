@@ -93,7 +93,10 @@ syncV2.get("/bootstrap", async c => {
     trust: capable(c) ? (await statement(c.env.DB,`SELECT budget_uid AS uid,version,sealed FROM sync_personal
       WHERE user_id=$user AND cell='trust' ORDER BY budget_uid`,{user:user(c)}).all()).results : [],
     admissions: c.env.SYNC_ADMISSIONS_ENABLED==="1", sharing: sponsor || guest, canSponsor: sponsor,
-    sharedWritesPaused: c.env.SYNC_SHARED_WRITES_PAUSED === "1", budgetIdentities: 1, editReceipts: 1, editProofs: 1, effects: moving.enabled, waitsForUpdates: moving.waits, convertLegacy: moving.enabled && c.env.SYNC_V2_PUBLICATION_PAUSED !== "1", live: enabled(c.env, user(c)), fastSaves: fastSaves(c.env, user(c)), accountId: user(c), protocol: a?.protocol ?? 1, keyGeneration,
+    sharedWritesPaused: c.env.SYNC_SHARED_WRITES_PAUSED === "1", budgetIdentities: 1, editReceipts: 1, editProofs: 1,
+    // This Worker records the same edit proofs on private v2 snapshots as on
+    // effects. Older Workers without that guarantee must never receive them.
+    snapshotEdits: 1, effects: moving.enabled, waitsForUpdates: moving.waits, convertLegacy: moving.enabled && c.env.SYNC_V2_PUBLICATION_PAUSED !== "1", live: enabled(c.env, user(c)), fastSaves: fastSaves(c.env, user(c)), accountId: user(c), protocol: a?.protocol ?? 1, keyGeneration,
     salt: a?.protocol === 2 ? a.salt : legacy?.salt ?? null, check: a?.protocol === 2 ? a.key_check : legacy?.key_check ?? null,
     // What the key is made from, so a device knows what to ask for: a recovery code the app made
     // ("code") or a passphrase someone chose. `recovery` is a replacement recovery code's copy of the key.
@@ -199,7 +202,7 @@ syncV2.post("/installations", async c => {
   return c.json({ installationId: body.installationId, lastSequence: row.last_sequence, receipt: row.receipt ? JSON.parse(row.receipt) : null });
 });
 syncV2.get("/installations", async c => {
-  const rows = await statement(c.env.DB, `SELECT installation_id AS installationId,status,created_at AS createdAt,last_sequence AS lastSequence,device,last_seen_at AS lastSeenAt,
+  const rows = await statement(c.env.DB, `SELECT installation_id AS installationId,status,created_at AS createdAt,last_sequence AS lastSequence,device,last_seen_at AS lastSeenAt,updated,
     EXISTS(SELECT 1 FROM sync_staging_v2 s WHERE s.user_id=i.user_id AND s.installation_id=i.installation_id) AS pending
     FROM sync_installations_v2 i WHERE user_id=$user AND status='active' AND cut_off=0 ORDER BY created_at,installation_id`, { user: user(c) }).all();
   return c.json({ installations: rows.results });
@@ -357,22 +360,35 @@ function contentIdentity(raw: string) {
 syncV2.get("/budgets/:id/content", async c => {
   const a = await scope(c);
   const expected = counter(c.req.query("version"), "version"), incarnation = c.req.query("incarnation");
-  const read = () => statement(c.env.DB, `SELECT h.object_key,${needsUpdate} AS newer,${visibleHead()} AS head FROM ${readable} WHERE r.user_id=$user AND r.alias=$budget AND r.generation=$generation AND r.epoch=$epoch
-    AND EXISTS(SELECT 1 FROM sessions WHERE id=$session AND user_id=$user AND expires_at>$at)`, { ...reader(c),generation:a.key_generation,epoch:a.catalog_epoch,budget: c.req.param("id") }).first<{ object_key: string | null; newer: number; head: string }>();
+  const at = c.req.query("at");
+  const recovery = c.req.query("recovery") === "1";
+  // Resolve the requested version and the caller's *current* access in one
+  // snapshot. A private save may have advanced since the catalog response.
+  // History, recovery, shared data and streams still require a current head.
+  const read = () => statement(c.env.DB, `SELECT h.object_key,${needsUpdate} AS newer,${visibleHead()} AS head,
+      s.object_key AS pinned_key,s.payload AS pinned_payload
+    FROM ${readable} LEFT JOIN sync_snapshot_reads s ON s.budget_uid=r.budget_uid
+      AND s.version=CAST($expected AS INTEGER) AND s.expires_at>unixepoch()
+      AND s.incarnation=h.incarnation AND s.generation=r.generation AND h.key_generation=r.generation
+      AND r.role='owner' AND r.key_epoch=0 AND h.state='active' AND $snapshot=1
+      AND CAST(h.version AS INTEGER)>s.version AND json_extract(h.payload,'$.context.writer') IS NULL
+    WHERE r.user_id=$user AND r.alias=$budget AND r.generation=$generation AND r.epoch=$epoch
+    AND EXISTS(SELECT 1 FROM sessions WHERE id=$session AND user_id=$user AND expires_at>$at)`,
+    { ...reader(c),generation:a.key_generation,epoch:a.catalog_epoch,budget:c.req.param("id"),expected,
+      snapshot:at === undefined && !recovery ? 1 : 0 })
+    .first<{ object_key: string | null; newer: number; head: string; pinned_key: string | null; pinned_payload: string | null }>();
   const row = await read();
   const head: (Head & {access?: {role: string}}) | null = row ? JSON.parse(row.head) : null;
   if (!head) throw new ApiError(404, "unknown_budget", "The account has no such budget identity.");
-  if (head.version !== expected || head.incarnation !== incarnation) throw new ApiError(409, "version_changed", "The budget head changed.", { head });
+  if ((head.version !== expected && !row!.pinned_key) || head.incarnation !== incarnation) throw new ApiError(409, "version_changed", "The budget head changed.", { head });
   if (!row!.object_key || head.state === "purged" || (head.state === "trashed" && (!head.retainedUntil || head.retainedUntil <= now()))) throw new ApiError(410, "gone", "The retained payload is no longer available.", { head });
   if (row!.newer) throw new ApiError(409, "UPDATE_REQUIRED", "Update UrBudget to open this budget.");
   // The current head check above fences concurrent restore and compaction.
   // A reader may walk back only within this authenticated incarnation.
-  const at = c.req.query("at");
-  const recovery = c.req.query("recovery") === "1";
   if (recovery && (at === undefined || head.state !== "active" || head.access?.role !== "owner"))
     throw new ApiError(403, "owner_required", "Only the owner can restore an earlier checkpoint.");
-  let key = row!.object_key;
-  let payload = head.payload;
+  let key = row!.pinned_key ?? row!.object_key;
+  let payload = row!.pinned_payload ? JSON.parse(row!.pinned_payload) : head.payload;
   if (at !== undefined) {
     const page = await statement(c.env.DB, recovery
       ? `SELECT h.object_key,h.payload FROM sync_shared_recovery h JOIN sync_access r USING(budget_uid)
@@ -392,15 +408,21 @@ syncV2.get("/budgets/:id/content", async c => {
   const latest = await read();
   // Personal cells have an independent cursor. A note advancing it cannot
   // invalidate these bytes. Re-check every other content and access field.
-  if (!latest || latest.object_key !== row!.object_key || latest.newer !== row!.newer ||
-      (latest.head !== row!.head && contentIdentity(latest.head) !== contentIdentity(row!.head))) {
+  // A concurrent private save can move the exact file just fetched from
+  // current to pinned. Re-resolve the same version after R2, including TTL.
+  const pinned = latest?.pinned_key === key && latest.pinned_payload !== null &&
+    JSON.parse(latest.head).budgetUid === head.budgetUid &&
+    JSON.stringify(JSON.parse(latest.pinned_payload)) === JSON.stringify(payload);
+  if (!pinned && (!latest || row!.pinned_key || latest.object_key !== row!.object_key || latest.newer !== row!.newer ||
+      (latest.head !== row!.head && contentIdentity(latest.head) !== contentIdentity(row!.head)))) {
+    await object?.body?.cancel();
     throw new ApiError(409, "version_changed", "The head changed while reading its payload.");
   }
   if (!object) {
     throw new ApiError(503, "storage_unavailable", "A referenced encrypted payload is temporarily unavailable; the budget has not been deleted.");
   }
   return new Response(object.body, { headers: { "Content-Type": "application/octet-stream", "Content-Length": String(object.size), "Cache-Control": "no-store",
-    "X-Sync-Generation": a.key_generation!, "X-Sync-Epoch": a.catalog_epoch, "X-Sync-Incarnation": head.incarnation, "X-Sync-Version": head.version,
+    "X-Sync-Generation": a.key_generation!, "X-Sync-Epoch": a.catalog_epoch, "X-Sync-Incarnation": head.incarnation, "X-Sync-Version": expected,
     "X-Sync-Payload": JSON.stringify(payload) } });
 });
 

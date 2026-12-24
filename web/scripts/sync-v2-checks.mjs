@@ -14,6 +14,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
+import { createHash } from "node:crypto";
 import { createInterface } from "node:readline";
 import { mkdir, readFile, chmod, readdir, rm, mkdtemp } from "node:fs/promises";
 import { delimiter, resolve, basename } from "node:path";
@@ -32,7 +33,7 @@ if (process.argv.includes("--compat") || process.argv.includes("--snapshot-live"
 }
 const structural = process.argv.includes("--structural");
 const selectedSuite = structural || ["--ordered", "--actions", "--atomic"].some(flag => process.argv.includes(flag));
-const legacyFixtures = !selectedSuite && (!only.size || only.has("X02") || only.has("LEGACY-NINE"));
+const legacyFixtures = !selectedSuite && (!only.size || only.has("X02") || only.has("LEGACY-NINE") || only.has("MIXED-IMPORT"));
 const local = await startLocal({ legacyFixtures, repairMode: process.argv.includes("--live-off") ? "off" : undefined, port: Number(process.env.SYNC_V2_CHECKS_PORT ?? 8790) });
 assert.ok(new URL(local.url).hostname === "127.0.0.1", "local Worker only");
 const passphrase = "correct horse battery staple";
@@ -58,7 +59,15 @@ async function proxy() {
       let bytes = Buffer.from(await upstream.arrayBuffer());
       if (upstream.ok && request.url.endsWith("/prepare")) {
         const m = JSON.parse(body);
-        if (m.payload) state.publications.push({kind:m.kind, writer:m.payload.context.writer, budgetId:m.budgetId, edits:m.editIds?.length});
+        if (m.payload) {
+          // A receipt probe can retransmit the exact frozen request after
+          // bootstrap changed. No new snapshot is allowed in that state.
+          const fingerprint = createHash("sha256").update(request.url).update(body).digest("hex");
+          const retry = state.publications.some(p => p.privateSnapshot && p.fingerprint === fingerprint);
+          const privateSnapshot = (state.allowSnapshot || retry) && !m.resource && m.payload.context.writer === undefined &&
+            (m.kind === "create" || m.kind === "restore" || (m.kind === "update" && m.editProofs?.length === m.editIds?.length));
+          state.publications.push({kind:m.kind,writer:m.payload.context.writer,budgetId:m.budgetId,edits:m.editIds?.length,privateSnapshot,fingerprint});
+        }
       }
       if (upstream.ok && request.url.endsWith("/commit")) {
         const receipt = JSON.parse(bytes).receipt;
@@ -72,6 +81,14 @@ async function proxy() {
       if (state.pauseEffects && request.url==="/api/v2/sync/bootstrap" && upstream.ok) {
         const info=JSON.parse(bytes);
         bytes=Buffer.from(JSON.stringify({...info,effects:false,convertLegacy:false}));
+      }
+      if (request.url==="/api/v2/sync/bootstrap" && upstream.ok) {
+        const info = JSON.parse(bytes);
+        if (state.beforeReceipts) {
+          for (const key of ["snapshotEdits", "editReceipts", "editProofs", "effects", "waitsForUpdates", "convertLegacy"]) delete info[key];
+          bytes = Buffer.from(JSON.stringify(info));
+        }
+        state.allowSnapshot = !info.effects && info.snapshotEdits === 1 && info.editReceipts === 1 && info.editProofs === 1;
       }
       state.requests.push({ method: request.method, path: request.url, status: upstream.status });
       const out = Object.fromEntries(upstream.headers); delete out["transfer-encoding"]; delete out["content-encoding"]; out["content-length"] = bytes.length;
@@ -115,7 +132,7 @@ async function fleet(scope, specs, { legacy = false } = {}) {
     const start = await d.call("account_start", { email }); await d.call("account_verify", { email, code: start.devCode });
     // On protocol 1 the account's key is set up as an app on it did (`cloud::legacy`, test
     // support only): the apps no longer sync there.
-    d.accountId = id; d.fault.legacy = legacy; await d.call(legacy ? "qa_legacy_setup" : "sync_setup", { passphrase });
+    d.accountId = id; d.email = email; d.fault.legacy = legacy; await d.call(legacy ? "qa_legacy_setup" : "sync_setup", { passphrase });
     out.push(d);
   }
   return out;
@@ -215,7 +232,7 @@ async function check(id, { protocol = "2", versions = "current", proves }, run) 
     await run(row);
     for (const d of live.filter(d=>d.started==="current" && d.version==="current")) {
       for(const p of d.fault.publications) {
-        assert.ok(p.writer==="effects-base-1" || (p.kind==="update" && p.writer==="effects-1"),"unexpected writer for "+p.kind);
+        assert.ok(p.privateSnapshot || p.writer==="effects-base-1" || (p.kind==="update" && p.writer==="effects-1"),"unexpected writer on "+d.name+" "+JSON.stringify(d.fault.publications.slice(-12)));
         if (p.kind==="update") assert.ok(p.edits>0);
       }
     }
@@ -311,10 +328,105 @@ async function ownership() {
 }
 
 async function runAll() {
-  await check("PAUSE", {proves:"Without enrollment a new save stays local, resumes automatically and receives one checkpoint."},async () => {
+  await check("MIXED", {versions:"current + released", proves:"Ordinary edits sync both ways. A lost receipt survives the final device upgrade."},async row=>{
+    if (!requireOld(row)) return;
+    const ds = await fleet("mixed",[["desktop",older("desktop")],["phone"],["tablet"]]);
+    const [desk,phone,tablet] = ds;
+    const remote = await share(desk,ds,budget("Personal",{transactions:[tx("first")],smsImportedMessageIds:["history"]}));
+    const reopen = async (d,program) => {
+      await d.restart(program);
+      await d.call("sync_unlock",{secret:passphrase});
+      await open(d,remote);
+    };
+    const verify = async (...expected) => {
+      await settle(ds);
+      const saved = await converged(ds,remote);
+      assert.deepEqual(saved.transactions.map(t=>t.id).sort(),["first",...expected].sort());
+      assert.deepEqual(saved.smsImportedMessageIds,["history"]);
+      for (const d of ds) assert.equal((await open(d,remote)).pending,false,d.name);
+    };
+    // A server without edit receipts must never be sent an unverified
+    // fallback. After restart the same queued edit drains on server upgrade.
+    phone.fault.beforeReceipts = true;
+    await steps(phone,[saveRow(tx("phone"))]);
+    await wake(phone);
+    const held = (await phone.call("cloud_status")).sync.last;
+    assert.equal(held.state,"waiting");
+    assert.match(held.message,/isn't available for this account/);
+    await reopen(phone);
+    await wake(phone);
+    assert.equal(phone.fault.publications.length,0);
+    assert.equal((await open(phone,remote)).pending,true);
+    phone.fault.beforeReceipts = false;
+    await verify("phone");
+    assert.equal((await phone.call("cloud_status")).sync.last.state,"ok");
+    await save(desk,b=>b.transactions.push(tx("computer")));
+    await verify("phone","computer");
+    // A long absence is not consent to migrate.
+    await local.execute(`UPDATE sync_installations_v2 SET last_seen_at='2000-01-01' WHERE user_id='${desk.accountId}' AND updated=0`);
+    await steps(tablet,[saveRow(tx("away"))]); await wake(tablet);
+    await verify("phone","computer","away");
+    assert.equal(tablet.fault.publications.at(-1).writer,undefined);
+    assert.equal(tablet.fault.publications.at(-1).edits,1);
+    // Race a released writer against a frozen update. The CAS loser must
+    // rebase without duplicating the purchase or losing the remote one.
+    await steps(phone,[saveRow(tx("race-new"))]);
+    await save(desk,b=>b.transactions.push(tx("race-old")));
+    phone.fault.beforeCommit=()=>wake(desk);
+    await wake(phone); assert.equal(phone.fault.beforeCommit,undefined);
+    await verify("phone","computer","away","race-new","race-old");
+    // The server committed, but the sender never received the response.
+    await steps(phone,[saveRow(tx("crash"))]);
+    phone.fault.dropCommitted=true;
+    await wake(phone).catch(()=>{});
+    assert.equal(phone.fault.dropCommitted,false);
+    assert.ok(phone.fault.publications.every(m=>m.privateSnapshot));
+    const lost = phone.fault.publications.at(-1).fingerprint;
+    const attempts = phone.fault.publications.length;
+    await reopen(desk,current);await settle([desk,tablet]);
+    assert.ok(find((await load(desk)).budget,"crash"));
+    await steps(desk,[saveRow(tx("promoted"))]);await wake(desk);
+    assert.equal(desk.fault.publications.at(-1).writer,"effects-base-1");
+    await reopen(phone,current);
+    for (const p of phone.fault.publications.slice(attempts)) assert.equal(p.fingerprint,lost);
+    await verify("phone","computer","away","race-new","race-old","crash","promoted");
+    await steps(phone,[saveRow(tx("after"))]);
+    await verify("phone","computer","away","race-new","race-old","crash","promoted","after");
+    assert.ok(phone.fault.publications.at(-1).writer?.startsWith("effects-"));
+  });
+  await check("MIXED-LIFECYCLE", {versions:"current + released", proves:"Snapshot create, restart, trash, restore and a newer feature held across a restart."},async row=>{
+    if (!requireOld(row)) return;
+    const ds = await fleet("mixed-life",[["phone"],["desktop",older("desktop")]]);
+    const [a,b] = ds;
+    const remote = await share(a,ds,budget("Shared between devices",{transactions:[tx("kept")]}));
+    assert.equal(a.fault.publications.at(-1).privateSnapshot,true);
+    const entry = await open(a,remote);
+    await a.call("library_trash",{id:entry.id});await settle(ds);
+    await a.restart();await a.call("sync_unlock",{secret:passphrase});
+    await a.call("library_restore",{id:entry.id});await settle(ds);
+    assert.equal(a.fault.publications.at(-1).kind,"restore");
+    assert.equal(a.fault.publications.at(-1).privateSnapshot,true);
+    assert.ok(find(await converged(ds,remote),"kept"));
+    // Schema-raising fields must not be stripped for an older app.
+    const sent = a.fault.publications.length;
+    await save(a,x=>{ withLabels(x);x.transactions.push(tx("labelled",{child:"sc-coffee"})); },{approve:true});
+    await wake(a);await a.restart();await a.call("sync_unlock",{secret:passphrase});await settle(ds);
+    assert.equal(a.fault.publications.length,sent);
+    assert.equal((await open(a,remote)).pending,true);
+    await open(b,remote);assert.equal(find((await load(b)).budget,"labelled"),undefined);
+    await save(b,x=>x.transactions.push(tx("compatible")));await settle([b,a]);
+    await open(a,remote);assert.ok(find((await load(a)).budget,"compatible"));
+    assert.equal(a.fault.publications.length,sent);
+    await b.restart(current);await b.call("sync_unlock",{secret:passphrase});await settle([b,a]);
+    const final=await converged(ds,remote);
+    assert.equal(final.transactions.length,3);
+    assert.equal(line(find(final,"labelled")).subcategoryId,"sc-coffee");
+    assert.equal(a.fault.publications.at(-1).writer,"effects-base-1");
+  });
+  await check("PAUSE", {proves:"An incompatible save stays local until enrollment resumes, then receives one checkpoint."},async () => {
     const [a,b]=await fleet("paused",[["writer"],["reader"]]);
     a.fault.pauseEffects=true;
-    const id=await a.call("create_budget",{budget:budget("Deferred",{transactions:[tx("paid")]})});
+    const id=await a.call("create_budget",{budget:budget("Deferred",{schemaVersion:3,transactions:[tx("paid")]})});
     await a.call("library_open",{id});
     await wake(a);
     assert.equal(a.fault.publications.length,0);
@@ -356,6 +468,32 @@ async function runAll() {
     assert.equal(sent.at(-1).kind,"restore");
     assert.equal(sent.at(-1).writer,"effects-base-1");
     assert.equal(sent.length,34);
+  });
+  await check("MIXED-IMPORT", {versions:"current + released",proves:"A private budget carried over from protocol 1 can sync on protocol 2 before effects enrollment."}, async row=>{
+    if (!requireOld(row)) return;
+    const [a]=await fleet("imported",[["upgrading"]],{legacy:true});
+    const id=await a.call("create_budget",{budget:budget("Imported",{transactions:[tx("original")]})});
+    await a.call("library_open",{id});
+    await a.call("qa_legacy_publish",{id});
+    a.fault.legacy=false;
+    a.fault.pauseEffects=true;
+    await a.call("sync_upgrade");
+    const b=await device("imported","released",older("desktop"));
+    const start=await b.call("account_start",{email:a.email});
+    await b.call("account_verify",{email:a.email,code:start.devCode});
+    await b.call("sync_setup",{passphrase});
+    await settle([a,b]);
+    assert.equal(a.fault.publications.length,0);
+    const remote=(await entries(a)).find(x=>x.name==="Imported" && x.lifecycle==="active").remoteId;
+    await open(b,remote);await open(a,remote);
+    await steps(a,[saveRow(tx("from-updated"))]);
+    await settle([a,b]);
+    assert.equal(a.fault.publications.at(-1)?.kind,"update");
+    assert.equal(a.fault.publications.at(-1).privateSnapshot,true);
+    assert.ok(find((await load(b)).budget,"from-updated"));
+    await save(b,x=>x.transactions.push(tx("from-old")));
+    await settle([b,a]);
+    assert.equal((await converged([a,b],remote)).transactions.length,3);
   });
   await check("LEGACY-NINE", { proves:"Seven active and two trashed encrypted budgets survive an interrupted conversion and a clean join." },async () => {
     const [first,join] = await fleet("nine",[["first"],["join"]],{legacy:true});
@@ -444,7 +582,7 @@ async function runAll() {
     const remote = await share(b,ds,budget("Evidence upgrade",{transactions:[tx("X",{payee:"Shop"})]}));
     await steps(b,[saveRow(tx("offline"))]);
     const prior = (await load(b)).budget;
-    await local.ageOldInstallations(b.accountId);
+    await local.simulateUpdateBeforeDowngrade(b.accountId);
     await steps(a,[match("checking",await preview(a,"checking","-10.00","guard"),"X")]);
     await settle([a,c]);
     assert.deepEqual(await format(c),{storage:5,schema:4});
@@ -585,7 +723,7 @@ async function runAll() {
       await change(n, "clear", "amount");
       await change(o, "amount", "clear");
       const prior = (await load(o)).budget;
-      if (first === n) await local.ageOldInstallations(o.accountId);
+      if (first === n) await local.simulateUpdateBeforeDowngrade(o.accountId);
       await wake(first);
       if (first === n) {
         const report = await wake(o);
@@ -595,7 +733,7 @@ async function runAll() {
         await wake(c);
         assert.equal(find((await load(c)).budget,"added-older"), undefined);
       } else {
-        await local.ageOldInstallations(o.accountId);
+        await local.simulateUpdateBeforeDowngrade(o.accountId);
         await wake(n);
       }
       await o.restart(current);
@@ -1146,7 +1284,7 @@ async function runAll() {
       await n.call("sync_unlock", { secret: passphrase });
       await open(n, remote);
       // The old installation must age out before the server admits the new writer.
-      await local.ageOldInstallations(o.accountId);
+      await local.simulateUpdateBeforeDowngrade(o.accountId);
       await save(n, both(withLabels, (x) => x.transactions.push(tx("labeled", { child: "sc-bakery" }))), { approve: true }); await wake(n);
       o.fault.offline = false;
       const told = await wake(o); assert.ok(refused(told).length >= 1, `refused: ${JSON.stringify(told.budgets)}`);

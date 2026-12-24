@@ -119,6 +119,7 @@ struct SyncDevice: Identifiable, Equatable {
     let lastSeenAt: Date?
     /// The device in hand.
     let current: Bool
+    let updateNote: String
 
     init?(_ row: JSON) {
         id = row.text("id")
@@ -127,6 +128,7 @@ struct SyncDevice: Identifiable, Equatable {
         addedAt = SyncKey.date(row.text("addedAt"))
         lastSeenAt = SyncKey.date(row.text("lastSeenAt"))
         current = row.flag("current")
+        updateNote = row.text("updateNote")
     }
 
     /// The rows of `sync_devices`' answer in the engine's order, the device in hand first.
@@ -295,6 +297,10 @@ enum SyncPlan {
     static func offered(_ overview: JSON?) -> Bool {
         guard let overview, overview["sync"].isObject else { return false }
         return canSync(overview) != true || overview["subscription"].text("provider") == "comp"
+    }
+
+    static func showStatus(_ overview: JSON?) -> Bool {
+        active(overview) || unpaid(overview) || overview?["sync"].flag("household") != true
     }
 
     /// The App Store couldn't take the payment.

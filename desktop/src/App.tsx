@@ -39,6 +39,7 @@ import { Reports, warmReports } from "./Reports";
 import { BudgetPage } from "./BudgetPage";
 import type { PlannerDrafts } from "./Planner";
 import { SettingsPage, type Tab as SettingsTab } from "./SettingsPage";
+import { BudgetAccess, budgetAccess } from "./budgetAccess";
 import { useCloud } from "./cloud";
 import { SyncChip, ViewOnlyChip } from "./CloudBadges";
 import { SyncSettings } from "./CloudSettings";
@@ -266,7 +267,8 @@ export default function App() {
   // The whole window renders again in a newly chosen language, keeping everything open.
   const language = useLanguage();
   const [month, setMonth] = useState(today().slice(0, 7));
-  const [dialog, setDialog] = useState<Dialog>(null);
+  const [dialog, showDialog] = useState<Dialog>(null);
+  const writeBlocked = useRef(false);
   // The setup walkthrough, when it has the window: on answers for a budget not made yet, or on the open budget.
   const [setup, setSetup] = useState<SetupSession | null>(null);
   const [planningEditor, setPlanningEditor] = useState(false);
@@ -278,10 +280,18 @@ export default function App() {
   const [plans, setPlans] = useState(() => new Map<string, PlannerDrafts["steps"]>());
   const [importing, setImporting] = useState<ImportState | null>(null);
   const toast = useToast();
+  const setDialog = useCallback((next: Dialog) => {
+    if (next && writeBlocked.current && ["account","transaction","category","reconcile","payment","loanPayment","bankSync"].includes(next.type)) {
+      toast({message: t("You can view this budget, but not change it. Its owner can make you an editor.")});
+      return;
+    }
+    showDialog(next);
+  }, [toast]);
   const model = useBudget(
     month,
     !!importing?.session || planningEditor ||
       (!!dialog && !["confirm", "newBudget", "manageBudgets", "planner", "loanWaiting"].includes(dialog.type)),
+    writeBlocked,
   );
   const { budget, summary: currentSummary, edit, sync, metadata, budgetId } = model;
   // What pages keep of what they showed is of the budget open: opening another forgets it, here,
@@ -342,6 +352,12 @@ export default function App() {
     canAdoptIncoming: model.canAdoptIncoming,
     budgetId,
   });
+  const permissions = budgetAccess(cloud.status?.library, budgetId);
+  writeBlocked.current = permissions.readOnly;
+  useEffect(() => {
+    if (!permissions.readOnly) return;
+    showDialog(prev => prev && ["account","transaction","category","reconcile","payment","loanPayment","bankSync"].includes(prev.type) ? null : prev);
+  }, [permissions.readOnly]);
   // Saved views are the open budget's for the signed-in profile; a budget removed for good takes its own along.
   const viewsProfile = desktop ? (cloud.status ? profileKey(cloud.status.email) : null) : "local";
   useEffect(() => { if (cloud.status?.library) forgetRemovedBudgets(cloud.status.library); }, [cloud.status?.library]);
@@ -455,9 +471,9 @@ export default function App() {
   const [highlight, setHighlight] = useState<Card["highlight"] | null>(null);
   /** The categories a card's "Show in the budget" went to, marked on the Budget page in that month until it's left. */
   const [shown, setShown] = useState<{ month: string; categories: string[] } | null>(null);
-  const [settingsTab, setSettingsTab] = useState<{ tab: SettingsTab; key: number } | null>(null);
-  const openSettings = (tab: SettingsTab) => {
-    setSettingsTab({ tab, key: Date.now() });
+  const [settingsTab, setSettingsTab] = useState<{ tab: SettingsTab; key: number; sharingId?: string } | null>(null);
+  const openSettings = (tab: SettingsTab, sharingId?: string) => {
+    setSettingsTab({ tab, key: Date.now(), sharingId });
     setPage("settings");
   };
   /** The tour points at Budget's controls, so it starts there. */
@@ -909,8 +925,12 @@ export default function App() {
   // An edit made while the month's totals are worked out again (an amount typed just after the
   // last) goes in: it changes the draft, which the engine works the totals out from, not the
   // figures on screen. Only a slow recalculation makes the page inert (above).
-  const editCalculated = edit;
-  const transformCalculated: typeof model.transform = (work) => currentSummary
+  const editCalculated: typeof edit = (...args) => {
+    if (writeBlocked.current) { toast({message: t("You can view this budget, but not change it. Its owner can make you an editor.")}); return; }
+    edit(...args);
+  };
+  const transformCalculated: typeof model.transform = (work) => writeBlocked.current
+    ? Promise.reject(new Error(t("You can view this budget, but not change it. Its owner can make you an editor."))) : currentSummary
     ? model.transform(work) : Promise.reject(new Error(t("Wait for the budget calculation to finish before changing these amounts.")));
   // A loan's actions, from its register, its payment category and its account menus. Without
   // details saved, each opens the account form at them.
@@ -1271,6 +1291,7 @@ export default function App() {
   const cloudChips = (
     <>
       <UpdateChip updates={updates} onOpen={() => openSettings("general")} />
+      {permissions.hasSavedWork && <button className="secondary" onClick={() => setDialog({type:"manageBudgets"})}>{t("Review saved work")}</button>}
       <ViewOnlyChip cloud={cloud} onOpen={() => openSettings("sync")} />
       <SyncChip cloud={cloud} onOpen={() => openSettings("sync")} />
     </>
@@ -1289,6 +1310,7 @@ export default function App() {
         ];
       }}
     >
+    <BudgetAccess.Provider value={permissions}>
     <HeaderSlotElements.Provider value={headerSlots}>
     <GuideActionsContext.Provider value={guideActions}>
     <LoanActionsContext.Provider value={loanActions}>
@@ -1327,13 +1349,13 @@ export default function App() {
         onEditAccount={(account) => setDialog({ type: "account", account })}
         // Kept while the month's totals are worked out, as the register's: the form shows once they're in.
         onReconcile={(account) => setDialog({ type: "reconcile", account })}
-        onExportAccount={exportAccount}
+        onExportAccount={permissions.canManage ? exportAccount : undefined}
         onSync={(account) => setDialog({ type: "bankSync", account })}
         onSyncDetails={(account) => setDialog({ type: "bankSyncDetails", account })}
         onLoan={loanActions.plan}
         onSetArchived={setAccountArchived}
         onSwitchBudget={(id) => void switchBudget(id).catch(() => {})}
-        onSharing={() => openSettings("sync")}
+        onSharing={() => openSettings("sync", budgetId)}
         onNewBudget={() => setDialog({ type: "newBudget" })}
         onManageBudgets={() => setDialog({ type: "manageBudgets" })}
       />
@@ -1545,6 +1567,7 @@ export default function App() {
             <SettingsPage
               key={settingsTab?.key}
               initialTab={settingsTab?.tab}
+              sharingId={settingsTab?.sharingId}
               onManageBudgets={() => setDialog({ type: "manageBudgets" })}
               budget={budget}
               sync={sync}
@@ -1661,7 +1684,7 @@ export default function App() {
           open={switchBudget}
           changed={model.refreshDatabase}
           onNew={() => setTimeout(() => setDialog({ type: "newBudget" }))}
-          onSharing={() => openSettings("sync")}
+          onSharing={(id) => openSettings("sync", id)}
         />
       )}
       {dialog?.type === "account" && (
@@ -1961,6 +1984,7 @@ export default function App() {
     </LoanActionsContext.Provider>
     </GuideActionsContext.Provider>
     </HeaderSlotElements.Provider>
+    </BudgetAccess.Provider>
     </SearchHost>
   );
 }
