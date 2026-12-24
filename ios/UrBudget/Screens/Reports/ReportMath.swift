@@ -625,7 +625,7 @@ enum ReportMath {
     /// holding is named as the Holdings page names it.
     private static let sheetSectionNames: [String: String] = [
         "cash": SheetSection.cash, otherInvestmentsKey: SheetSection.otherInvestments, "property": SheetSection.property,
-        "vehicles": SheetSection.vehicles, "receivables": SheetSection.receivables, "otherAssets": SheetSection.otherAssets,
+        "vehicles": SheetSection.vehicles, "receivables": SheetSection.receivables, "otherAssets": SheetSection.otherAssets, "termDeposits": String(localized: "Term deposits"),
         "inCredit": SheetSection.inCredit, "creditCards": SheetSection.creditCards, "linesOfCredit": SheetSection.linesOfCredit,
         "mortgages": SheetSection.mortgages, "loans": SheetSection.loans, "otherDebts": SheetSection.otherDebts, "overdrawn": SheetSection.overdrawn,
     ]
@@ -675,6 +675,7 @@ enum ReportMath {
         var context = ReportBudget(currency: budget.text("currency"), accounts: accounts, categories: categories, groupOf: groupOf, nameOf: nameOf,
                                    spendingGroups: spending, earliestMonth: String(earliest.prefix(7)))
         context.held = Set(budget.rows(Investments.key).map { $0.text("accountId") })
+        context.held.formUnion(budget.rows("accounts").filter { $0.text("accountType") == "termDeposit" }.map { $0.text("id") })
         for schedule in budget.rows("schedules") {
             let t = schedule["transaction"]
             if !t.text("transferAccountId").isEmpty { context.scheduleEnds[schedule.text("id")] = [t.text("accountId"), t.text("transferAccountId")] }

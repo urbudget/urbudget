@@ -6,7 +6,8 @@
 //!   misread or lose on its next save (subcategories, loan plans, reconciled-entry protection).
 //! - The **SQLite storage protocol** is `PRAGMA user_version` of a budget's file. Protocol 4 is a
 //!   protocol-3 file with a schema and writer fences. Schema 4 needs protocol 5 so older
-//!   writers cannot overwrite the evidence behind a displayed status.
+//!   writers cannot overwrite the evidence behind a displayed status. Schema 5 requires
+//!   protocol 7 for term deposits. Protocol 6 was an incompatible, retired local experiment.
 //!
 //! A budget's schema is its *floor*: the largest of what the file already says, what an incoming
 //! copy says and what its content requires. It never goes down, through a patch, a merge, a
@@ -29,11 +30,13 @@ pub const DEFAULT_BUDGET_SCHEMA: u32 = 2;
 /// from its first save. Copies, restores and cloud downloads keep the schema they say.
 pub const NEW_BUDGET_SCHEMA: u32 = 3;
 /// The newest schema this build reads and writes.
-pub const MAX_BUDGET_SCHEMA: u32 = 4;
+pub const MAX_BUDGET_SCHEMA: u32 = 5;
 /// The storage protocol of a file whose budget needs nothing newer.
 pub const DEFAULT_STORAGE_PROTOCOL: u32 = 3;
 /// The newest storage protocol this build reads and writes.
-pub const MAX_STORAGE_PROTOCOL: u32 = 5;
+pub const MAX_STORAGE_PROTOCOL: u32 = 7;
+/// Never open the experimental confirmed-history layout with the ordinary journal reader.
+const RETIRED_HISTORY_STORAGE: u32 = 6;
 /// Ordered journals require a newer writer even on a schema 2 or 3 file.
 /// Do not widen the on-disk formats accepted by the reader.
 pub(crate) const ORDERED_WRITER: u32 = 14;
@@ -45,11 +48,12 @@ pub fn storage_protocol_for(schema: u32) -> u32 {
     match schema {
         0..=2 => DEFAULT_STORAGE_PROTOCOL,
         3 => 4,
-        _ => 5,
+        4 => 5,
+        _ => 7,
     }
 }
 
-/// Why a budget needs schema 3. Serialized for the edit review's upgrade reasons.
+/// Why a budget needs a newer schema. Serialized for the edit review's upgrade reasons.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Reason {
@@ -67,6 +71,8 @@ pub enum Reason {
     ReconciledProtection,
     /// Independent manual decisions, bank claims and reconciliation evidence.
     PostingFacts,
+    /// Linked certificates require a writer that protects their ledger entries.
+    TermDeposits,
 }
 
 /// The schema some content needs, and why.
@@ -83,7 +89,7 @@ impl Default for Requirement {
 }
 impl Requirement {
     fn add(&mut self, reason: Reason) {
-        self.schema = self.schema.max(if reason == Reason::PostingFacts { 4 } else { 3 });
+        self.schema = self.schema.max(match reason { Reason::TermDeposits => 5, Reason::PostingFacts => 4, _ => 3 });
         self.reasons.insert(reason);
     }
     /// Both requirements at once.
@@ -114,6 +120,7 @@ fn rows<'a>(value: Option<&'a Value>) -> impl Iterator<Item = &'a Map<String, Va
 }
 
 fn account(a: &Account, r: &mut Requirement) {
+    if crate::deposits::is_account(a) { r.add(Reason::TermDeposits); }
     if a.extra.get("confirmReconciledChanges") == Some(&Value::Bool(true)) {
         r.add(Reason::ReconciledProtection);
     }
@@ -142,6 +149,7 @@ fn transaction(t: &Transaction, r: &mut Requirement) {
 }
 /// The budget-level extras, read through `get`. Only the keys below can raise the schema.
 fn extras_in<'a>(get: impl Fn(&str) -> Option<&'a Value>, r: &mut Requirement) {
+    if present(get(crate::deposits::KEY)) { r.add(Reason::TermDeposits); }
     // Archived subcategories count: a reference to one must still resolve.
     if present(get("subcategories")) {
         r.add(Reason::Subcategories);
@@ -194,7 +202,7 @@ pub fn required_schema(budget: &Budget) -> u32 {
         category(c, &mut r);
     }
     for t in &budget.transactions {
-        if newer(&r) { return r.schema; }
+        if r.schema >= 4 { return r.schema; }
         transaction(t, &mut r);
     }
     r.schema
@@ -249,6 +257,8 @@ pub fn raise_to_floor(budget: &mut Budget, current: u32) {
 /// rendered by the register. A down-level envelope must never hide new facts.
 pub fn check_checkpoint(budget: &Budget, envelope: u64) -> Result<(), String> {
     if budget.schema_version >= 4 && envelope < 4 { return Err(update_required()); }
+    if (budget.extra.contains_key(crate::deposits::KEY) || budget.accounts.iter().any(crate::deposits::is_account))
+        && (budget.schema_version < 5 || envelope < 5) {return Err(update_required())}
     for t in &budget.transactions {
         if t.extra.contains_key(crate::posting_facts::KEY) {
             if budget.schema_version < 4 { return Err(update_required()); }
@@ -273,7 +283,7 @@ pub fn check_schema(schema: u32) -> Result<(), String> {
 }
 /// Refuses a storage protocol this build can't read.
 pub fn check_storage(protocol: u32) -> Result<(), String> {
-    if protocol > MAX_STORAGE_PROTOCOL {
+    if protocol == RETIRED_HISTORY_STORAGE || protocol > MAX_STORAGE_PROTOCOL {
         Err(update_required())
     } else {
         Ok(())
@@ -375,6 +385,9 @@ mod tests {
         assert_eq!(storage_protocol_for(3), 4);
         assert!(check_schema(3).is_ok() && check_schema(1).is_ok());
         assert_eq!(storage_protocol_for(4), 5);
+        assert_eq!(storage_protocol_for(5), 7);
+        assert!(check_schema(5).is_ok() && check_storage(7).is_ok());
+        assert!(is_update_required(&check_storage(6).unwrap_err()));
         assert!(check_schema(4).is_ok() && check_storage(5).is_ok());
         assert!(is_update_required(&check_schema(MAX_BUDGET_SCHEMA + 1).unwrap_err()));
         assert!(is_update_required(&check_storage(MAX_STORAGE_PROTOCOL + 1).unwrap_err()));
@@ -678,6 +691,55 @@ mod storage {
     }
 
     #[test]
+    fn a_deposit_raises_the_floor_once_and_keeps_the_previous_file_recoverable() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("budget.sqlite3");
+        let original = sample();
+        let (mut store, token) = saved(&path, &original);
+        let before = file(&path);
+        let old = Connection::open(&path).unwrap();
+        old.create_scalar_function("urbudget_storage_protocol", 0,
+            rusqlite::functions::FunctionFlags::SQLITE_UTF8, |_| Ok(5i64)).unwrap();
+        let mut change = old.prepare("UPDATE accounts SET position=position WHERE id='cash'").unwrap();
+        let mut next = original.clone();
+        next.accounts.push(serde_json::from_value(json!({
+            "id":"cd", "kind":"tracking", "accountType":"termDeposit",
+            "name":"Deposit", "archived":false, "openingBalance":0
+        })).unwrap());
+        let patch = Patch::diff(&original, &next);
+        assert_eq!(required_by_patch(&patch).schema, 5);
+        store.edit_patch(&token, patch).unwrap();
+        assert_eq!(file(&path).0, 7);
+        assert_eq!(file(&path).1, Some(5));
+        assert!(change.execute([]).unwrap_err().to_string().contains("requires a newer UrBudget storage writer"));
+        let [backup] = backups(&path).try_into().unwrap();
+        drop(store);
+        let reopened = Store::open_budget(&path, "b").unwrap().load().unwrap().budget;
+        assert_eq!(reopened.schema_version, 5);
+        assert!(reopened.accounts.iter().any(crate::deposits::is_account));
+        // Check the directory before opening the backup can create SQLite sidecars.
+        assert_eq!(backups(&path), [backup.clone()]);
+        assert_eq!(file(&backup), before);
+        let restored = Store::read_only(&backup, "b", true).unwrap();
+        assert_eq!(restored.budget.unwrap().accounts, original.accounts);
+    }
+
+    #[test]
+    fn retired_history_files_stay_closed_without_migration() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("budget.sqlite3");
+        let (mut store, _) = saved(&path, &sample());
+        Connection::open(&path).unwrap().pragma_update(None, "user_version", 6).unwrap();
+        let before = (file(&path), layout(&path));
+        assert!(is_update_required(&store.load_light().unwrap_err()));
+        drop(store);
+        assert!(is_update_required(&Store::open_budget(&path, "b").err().unwrap()));
+        assert!(Store::read_only(&path, "b", false).unwrap().update_required);
+        assert_eq!((file(&path), layout(&path)), before);
+        assert!(backups(&path).is_empty());
+    }
+
+    #[test]
     fn a_file_from_a_newer_app_is_only_read() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("budget.sqlite3");
@@ -698,12 +760,12 @@ mod storage {
         assert_eq!(access.budget.unwrap().name, sample().name);
 
         // A schema this build doesn't know, at a protocol it does.
-        newer.execute_batch("ALTER TABLE metadata ADD COLUMN budget_schema INTEGER NOT NULL DEFAULT 2; UPDATE metadata SET budget_schema=5;").unwrap();
+        newer.execute_batch("ALTER TABLE metadata ADD COLUMN budget_schema INTEGER NOT NULL DEFAULT 2; UPDATE metadata SET budget_schema=6;").unwrap();
         newer.pragma_update(None, "user_version", 4).unwrap();
         assert!(is_update_required(&Store::open_budget(&path, "b").err().unwrap()));
         let access = Store::read_only(&path, "b", false).unwrap();
         assert!(access.update_required && access.budget.is_none());
-        assert_eq!((access.storage, access.schema), (4, 5));
+        assert_eq!((access.storage, access.schema), (4, 6));
     }
 
     #[test]

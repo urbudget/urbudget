@@ -18,6 +18,7 @@ pub mod calendar;
 pub mod category_activity;
 pub mod category_replace;
 pub mod commands;
+pub mod deposits;
 pub mod domain;
 pub mod edit_review;
 pub mod engine;

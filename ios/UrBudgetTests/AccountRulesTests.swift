@@ -45,7 +45,7 @@ final class AccountRulesTests: XCTestCase {
             XCTAssertEqual([account.onBudget, account.inNetWorth, account.paymentSource, account.cardDestination, account.purchaseEligible, account.loanCapable],
                            ["onBudget", "inNetWorth", "paymentSource", "cardDestination", "purchaseEligible", "loanCapable"].map { want.flag($0) }, want.text("id"))
         }
-        XCTAssertEqual(read.types.count, 17)
+        XCTAssertEqual(read.types.count, 18)
         XCTAssertEqual(read.types["checking"], AccountsRead.TypeRule(kind: "cash", liability: false, loan: false))
         XCTAssertEqual(read.types["creditCard"], AccountsRead.TypeRule(kind: "credit", liability: true, loan: false))
         XCTAssertEqual(read.types["mortgage"], AccountsRead.TypeRule(kind: "tracking", liability: true, loan: true))

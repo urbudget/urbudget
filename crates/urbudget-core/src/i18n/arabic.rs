@@ -58,6 +58,7 @@ pub(super) const SERVER: &[(&str, &str)] = &[
 
 /// The engine's own messages, as the code writes them with `t!` and `tr`.
 pub(super) const MESSAGES: &[(&str, &str)] = &[
+    ("Term deposits", "الودائع لأجل"),
     ("Your change to “{name}” couldn't be combined with a change from another device, so it wasn't kept. Check it, and make the change again if you still need it.", "تعذّر دمج تغييرك في «{name}» مع تغيير من جهاز آخر، لذلك لم يُحفظ. راجعه، وأعد التغيير إن كنت لا تزال بحاجة إليه."),
     ("Owner", "المالك"),
     ("Editor", "محرر"),

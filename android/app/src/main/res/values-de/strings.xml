@@ -4334,4 +4334,9 @@
     <string name="your_targets_cover_every_bill_ahead">Deine Ziele decken alle kommenden Rechnungen.</string>
     <string name="youre_covered_through_month">Bis %1$s ist alles gedeckt</string>
     <string name="until_you_add_your_income_the_days_only_show_what_goes_out">Solange dein Einkommen fehlt, zeigen die Tage nur, was ausgeht.</string>
+    <string name="account_type_term_deposit">Festgeld</string>
+    <string name="term_deposits_all">Alle Banken</string>
+    <string name="term_deposits_due">%1$s fällig</string>
+    <string name="term_deposits_from">Ab Monat</string>
+    <string name="term_deposits_to">Bis Monat</string>
 </resources>

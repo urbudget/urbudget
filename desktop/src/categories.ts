@@ -64,10 +64,10 @@ export type SubcategoryResolution =
 
 /** Rust's account types (investments.rs `ACCOUNT_TYPES`), for the type an account states. */
 const STATED_TYPES = new Set([
-  "checking", "savings", "cash", "creditCard", "lineOfCredit", "investment", "retirement", "property", "vehicle",
+  "checking", "savings", "cash", "creditCard", "lineOfCredit", "investment", "termDeposit", "retirement", "property", "vehicle",
   "receivable", "otherAsset", "mortgage", "autoLoan", "studentLoan", "personalLoan", "medicalDebt", "otherDebt", "otherLiability",
 ]);
-const INVESTED_TYPES = new Set(["investment", "retirement", "otherAsset"]);
+const INVESTED_TYPES = new Set(["investment", "termDeposit", "retirement", "otherAsset"]);
 export type IndexedBudget = Pick<Budget, "categories" | "accounts"> &
   Partial<Pick<Budget, "subcategories" | "investments">>;
 export type LineOwner = Pick<Transaction, "accountId" | "transferAccountId">;

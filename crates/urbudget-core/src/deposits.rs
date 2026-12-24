@@ -1,0 +1,444 @@
+//! Term deposits are agreements backed by regular ledger entries. Only actual
+//! transactions affect balances. A rollover links two terms and never invents
+//! an intervening transfer through checking.
+use crate::{budgets::new_id,domain::*,ledger};
+use serde::{Serialize,Deserialize};
+use serde_json::{json,Map,Value};
+use chrono::{NaiveDate,Months};
+use std::collections::{HashMap,HashSet,BTreeMap};
+mod views;
+pub use views::{page,form,reclassification,alerts};
+mod report;
+pub use report::report;
+pub(crate) use report::forecast_events;
+#[cfg(test)] mod tests;
+
+pub const KEY:&str="termDeposits";
+pub fn is_account(a:&Account)->bool {
+    a.kind==AccountKind::Tracking && a.extra.get("accountType").and_then(Value::as_str)==Some("termDeposit")
+}
+pub fn has_open(extra:&Map<String,Value>,account:&str)->bool{
+    extra.get(KEY).and_then(Value::as_array).into_iter().flatten().any(|d|d["accountId"]==account && d["closed"].is_null())
+}
+#[derive(Debug,Clone,Serialize,Deserialize)]
+#[serde(rename_all="camelCase")]
+struct Term {
+    id:String,account_id:String,reference:String,start:String,maturity:String,principal:i64,
+    destination:String,category_id:Option<String>,plan:String,
+    // A quoted amount for the term, or simple annual rate in basis points (actual/365).
+    quoted:Option<i64>,rate:Option<i64>,interval:u32,
+    funding_id:Option<String>,previous_id:Option<String>,closed:Option<String>,
+    #[serde(default)] paid_before:i64,
+    #[serde(default)] payments:Vec<Payment>,
+}
+#[derive(Debug,Clone,Serialize,Deserialize)]
+#[serde(rename_all="camelCase")]
+struct Payment {
+    id:String,date:String,mode:String,principal:i64,profit:i64,fee:i64,
+    destination:String,transaction_id:Option<String>,legs:Vec<String>,
+}
+impl Term {
+    fn remaining(&self)->i64 {self.principal-self.payments.iter().map(|p|p.principal).sum::<i64>()}
+    fn paid(&self)->i64 {self.paid_before+self.payments.iter().map(|p|p.profit).sum::<i64>()}
+    fn estimate(&self)->Option<i64>{
+        self.quoted.or_else(||{
+            let days=(day(&self.maturity).ok()?-day(&self.start).ok()?).num_days();
+            let value=(self.principal as i128 * self.rate? as i128 * days as i128+1825000)/3650000;
+            i64::try_from(value).ok().filter(|&n|valid_money(n))
+        })
+    }
+    fn outstanding(&self)->Option<i64>{self.estimate().map(|v|(v-self.paid()).max(0))}
+    fn pending(&self)->bool{self.closed.is_none()}
+    fn projections(&self)->Vec<(String,i64,i64)>{
+        if !self.pending(){return vec![]}
+        let mut dates=vec![];
+        if self.interval>0 {
+            let start=day(&self.start).unwrap();
+            for i in 1..=1200 {
+                let Some(d)=start.checked_add_months(Months::new(self.interval*i)) else{break};
+                if d.to_string()>=self.maturity{break}
+                dates.push(d.to_string());
+            }
+        }
+        dates.push(self.maturity.clone());
+        let n=dates.len() as i128;
+        let total=self.estimate().unwrap_or(0);
+        let mut paid=self.paid();
+        let mut rows=vec![];
+        for (i,date) in dates.into_iter().enumerate(){
+            let last=date==self.maturity;
+            let target=(total as i128*(i as i128+1)/n) as i64;
+            let profit=(target-paid).max(0);
+            paid+=profit;
+            let cash=if last { match self.plan.as_str() {
+                "redeem"=>self.remaining()+profit,"renewPrincipal"=>profit,_=>0
+            }}else{profit};
+            if last || profit>0 {rows.push((date,profit,cash))}
+        }
+        rows
+    }
+}
+fn day(s:&str)->Result<NaiveDate,String>{
+    NaiveDate::parse_from_str(s,"%Y-%m-%d").ok().filter(|_|valid_date(s)).ok_or("Enter a date as YYYY-MM-DD.".into())
+}
+fn terms(b:&Budget)->Result<Vec<Term>,String>{
+    match b.extra.get(KEY){
+        Some(v)=>serde_json::from_value(v.clone()).map_err(|_|"Cannot read term deposits.".into()),
+        None=>Ok(vec![])
+    }
+}
+fn save(b:&mut Budget,rows:&[Term]){b.extra.insert(KEY.into(),json!(rows));}
+pub(crate) fn profit_ids(b:&Budget)->HashSet<String>{
+    b.extra.get(KEY).and_then(Value::as_array).into_iter().flatten()
+        .flat_map(|t|t["payments"].as_array().into_iter().flatten())
+        .filter(|p|p["profit"].as_i64().unwrap_or(0)>0)
+        .filter_map(|p|p["transactionId"].as_str().map(str::to_owned)).collect()
+}
+fn text<'a>(p:&'a Value,k:&str)->&'a str{p[k].as_str().unwrap_or_default().trim()}
+fn optional(p:&Value,k:&str)->Option<String>{Some(text(p,k)).filter(|s|!s.is_empty()).map(str::to_string)}
+fn money(p:&Value,key:&str)->Result<Option<i64>,String>{
+    if p[key].is_null() || p[key]==""{return Ok(None)}
+    // Commands use decimal strings, never binary floats.
+    let raw:String=text(p,key).chars().filter(|&c|c!='٬').map(|c|match c{
+        '٫'|','=>'.','٠'..='٩'=>char::from(b'0'+(c as u32-'٠' as u32) as u8),
+        '۰'..='۹'=>char::from(b'0'+(c as u32-'۰' as u32) as u8),c=>c
+    }).collect();
+    let (whole,frac)=raw.split_once('.').unwrap_or((&raw,""));
+    if frac.len()>2||whole.is_empty()||!whole.bytes().chain(frac.bytes()).all(|c|c.is_ascii_digit()){
+        return Err(format!("Enter {key} with up to two decimal places."))
+    }
+    format!("{whole}{frac:0<2}").parse::<i64>().ok().filter(|&v|valid_money(v)).map(Some).ok_or_else(||format!("Invalid {key}."))
+}
+fn cash(b:&Budget,id:&str)->bool{b.accounts.iter().any(|a|a.id==id&&a.kind==AccountKind::Cash&&a.on_budget()&&!a.archived)}
+fn category(b:&Budget,id:&Option<String>)->bool{id.as_ref().is_none_or(|id|b.categories.iter().any(|c|c.id==*id&&c.payment_account().is_none()))}
+fn validate_terms(t:&Term)->Result<(),String>{
+    let duration=(day(&t.maturity)?-day(&t.start)?).num_days();
+    if !valid_id(&t.id)|| t.reference.trim().is_empty()||t.reference.len()>64||duration<=0||duration>36525||
+        !valid_money(t.principal)||t.principal<=0||!matches!(t.interval,0|1|3|6|12)||
+        !matches!(t.plan.as_str(),"redeem"|"renewPrincipal"|"renewAll"|"review")||
+        t.rate.is_some_and(|r|!(0..=10000).contains(&r))||
+        t.quoted.is_some_and(|v|v<0||!valid_money(v))||
+        t.paid_before<0||!valid_money(t.paid_before)||t.rate.is_some()&&t.estimate().is_none(){
+        return Err("Check the reference, dates, principal, annual rate and payout terms.".into())
+    }
+    Ok(())
+}
+const LINK_ERROR:&str="A linked deposit transaction changed. Undo or reverse the certificate event before changing its amounts, accounts or date.";
+fn validate_payment(t:&Term,p:&Payment,x:&Transaction)->bool{
+    let retained=p.mode=="renewAll";
+    let expected=if retained {&t.account_id}else{&p.destination};
+    if x.account_id!=*expected||x.date!=p.date||p.legs.is_empty()||x.transfer_account_id.is_some(){return false}
+    let mut totals=(0,0,0);
+    for s in &x.splits{
+        let Some(id)=s.extra.get("legId").and_then(Value::as_str)else{return false};
+        if !p.legs.iter().any(|l|l==id){continue}
+        match ledger::transfer(s){
+            Some(a) if a==t.account_id&&s.amount>0=>totals.0+=s.amount,
+            None if s.amount>0&&s.category_id.is_none()=>totals.1+=s.amount,
+            None if s.amount<0&&(s.category_id.is_some()||retained)=>totals.2-=s.amount,
+            _=>return false,
+        }
+    }
+    totals==(p.principal,p.profit,p.fee)
+}
+pub(crate) fn validate(b:&Budget)->Result<(),String>{
+    if !b.extra.contains_key(KEY){return Ok(())}
+    let rows=terms(b)?;
+    if rows.len()>50000{return Err("Too many certificates.".into())}
+    let accounts:HashMap<_,_>=b.accounts.iter().map(|a|(a.id.as_str(),a)).collect();
+    let ledger:HashMap<_,_>=b.transactions.iter().map(|x|(x.id.as_str(),x)).collect();
+    let mut ids=HashSet::new();
+    let mut claimed=HashSet::new();
+    let mut allocated:HashMap<&str,(HashSet<&str>,i64)>=HashMap::new();
+    let mut renewals=HashMap::new();
+    let mut successors=HashMap::new();
+    let mut active=HashSet::new();
+    let mut capacity=0_i128;
+    let mut projections=0;
+    for t in &rows{
+        validate_terms(t)?;
+        if t.pending(){
+            projections+=if t.interval>0{1+(day(&t.maturity)?-day(&t.start)?).num_days()/(28*t.interval as i64)}else{1};
+            if projections>100000{return Err("Too many upcoming deposit payments.".into())}
+        }
+        capacity+=t.principal as i128+t.estimate().unwrap_or(0) as i128;
+        if capacity>MAX_SAFE_TOTAL as i128/2||!ids.insert(&t.id)||!accounts.get(t.account_id.as_str()).is_some_and(|a|is_account(a))||
+           t.pending()&&(accounts[t.account_id.as_str()].archived||!active.insert((&t.account_id,&t.reference)))||
+           t.funding_id.is_some()&&t.previous_id.is_some(){
+            return Err("Each active certificate needs a unique reference in its term deposit account.".into())
+        }
+        if let Some(prev)=&t.previous_id{
+            if successors.insert(prev,(&t.account_id,&t.start,t.principal)).is_some(){return Err(LINK_ERROR.into())}
+        }
+        if let Some(id)=&t.funding_id{
+            let x=ledger.get(id.as_str()).ok_or(LINK_ERROR)?;
+            if !claimed.insert(id)||x.date!=t.start||!((x.transfer_account_id.as_ref()==Some(&t.account_id)&&x.amount==-t.principal)
+                ||(x.account_id==t.account_id&&x.transfer_account_id.is_some()&&x.amount==t.principal)){
+                return Err(LINK_ERROR.into())
+            }
+        }
+        let mut left=t.principal;
+        let mut last=&t.start;
+        let mut paid=t.paid_before as i128;
+        let mut closed=None;
+        for p in &t.payments{
+            paid+=p.profit as i128;
+            if paid>MAX_SAFE_TOTAL as i128||closed.is_some()||!valid_date(&p.date)||p.date<*last||p.principal<0||p.principal>left||
+                p.profit<0||p.fee<0||!valid_money(p.profit)||!valid_money(p.fee)||
+                !matches!(p.mode.as_str(),"payout"|"partial"|"redeem"|"renewPrincipal"|"renewAll"){
+                return Err(LINK_ERROR.into())
+            }
+            if p.mode=="redeem"&&p.principal!=left||p.mode=="partial"&&(p.principal==0||p.principal==left)||
+               !matches!(p.mode.as_str(),"redeem"|"partial")&&p.principal!=0{return Err(LINK_ERROR.into())}
+            left-=p.principal;
+            if matches!(p.mode.as_str(),"renewAll"|"renewPrincipal"){
+                let next=left+if p.mode=="renewAll"{p.profit-p.fee}else{0};
+                renewals.insert(&t.id,(&t.account_id,&p.date,next));
+            }
+            if !matches!(p.mode.as_str(),"payout"|"partial"){closed=Some(&p.date)}
+            if let Some(id)=&p.transaction_id {
+                let x=ledger.get(id.as_str()).ok_or(LINK_ERROR)?;
+                let (legs,total)=allocated.entry(id).or_default();
+                if !validate_payment(t,p,x)||!p.legs.iter().all(|leg|legs.insert(leg)){return Err(LINK_ERROR.into())}
+                *total+=p.principal+p.profit-p.fee;
+            }else if p.principal!=0||p.profit!=0||p.fee!=0||!p.mode.starts_with("renew"){return Err(LINK_ERROR.into())}
+            last=&p.date;
+        }
+        if closed!=t.closed.as_ref(){return Err(LINK_ERROR.into())}
+    }
+    for (id,(legs,total)) in allocated{
+        let x=ledger[id];
+        if claimed.iter().any(|k|k.as_str()==id)||x.amount!=total||x.splits.len()!=legs.len()||
+           !x.splits.iter().all(|s|s.extra.get("legId").and_then(Value::as_str).is_some_and(|key|legs.contains(key))){return Err(LINK_ERROR.into())}
+    }
+    if renewals!=successors{return Err("A renewal must link exactly two consecutive terms.".into())}
+    Ok(())
+}
+pub(crate) fn fresh_start(source:&Budget,next:&mut Budget)->Result<(),String>{
+    if !source.extra.contains_key(KEY){return Ok(())}
+    let kept:HashSet<_>=next.transactions.iter().map(|x|x.id.as_str()).collect();
+    let mut rows=terms(source)?;
+    rows.retain(|t|t.pending()||t.payments.iter().any(|p|p.transaction_id.as_deref().is_some_and(|id|kept.contains(id))));
+    let retained:HashSet<_>=rows.iter().map(|t|t.id.clone()).collect();
+    for t in &mut rows{
+        t.previous_id=t.previous_id.take().filter(|id|retained.contains(id));
+        t.funding_id=t.funding_id.take().filter(|id|kept.contains(id.as_str()));
+        let mut events=vec![];
+        for p in t.payments.drain(..){
+            if p.transaction_id.as_deref().is_some_and(|id|!kept.contains(id)){
+                t.principal-=p.principal;t.paid_before+=p.profit;
+            }else{events.push(p)}
+        }
+        t.payments=events;
+    }
+    save(next,&rows);Ok(())
+}
+
+fn configure(t:&mut Term,p:&Value)->Result<(),String>{
+    t.reference=text(p,"reference").into();
+    t.maturity=text(p,"maturity").into();
+    t.destination=text(p,"destination").into();
+    t.plan=optional(p,"plan").unwrap_or_else(||"review".into());
+    t.quoted=money(p,"quoted")?;
+    t.rate=money(p,"rate")?;
+    t.interval=optional(p,"interval").unwrap_or_else(||"0".into()).parse().map_err(|_|"Invalid interval")?;
+    validate_terms(t)
+}
+fn split(seed:&str,amount:i64,cat:Option<&str>,peer:Option<&str>,name:&str)->Split{
+    let mut s=json!({"amount":amount,"categoryId":cat,"unassigned":cat.is_none(),"legId":format!("lg-{seed}"),"memo":name,"payee":name});
+    if let Some(a)=peer{s["transferAccountId"]=json!(a);s["transferStatus"]=json!("uncleared")}
+    serde_json::from_value(s).unwrap()
+}
+fn base_tx(id:String,account:&str,date:&str,amount:i64,t:&Term,parts:Vec<Split>)->Transaction{
+    Transaction{id,extra:Default::default(),account_id:account.into(),date:date.into(),amount,payee:format!("Term deposit {}",t.reference),
+    memo:t.reference.clone(),status:Cleared::Uncleared,splits:parts,transfer_account_id:None,transfer_status:None}
+}
+fn link_or_create(b:&mut Budget,tx:Transaction,existing:bool)->Result<(),String>{
+    if !existing{
+        if b.transactions.iter().any(|x|x.id==tx.id){return Err("This certificate already has an entry.".into())}
+        b.transactions.push(tx);return Ok(())
+    }
+    let x=b.transactions.iter_mut().find(|x|x.id==tx.id).ok_or(LINK_ERROR)?;
+    if x.account_id!=tx.account_id||x.amount!=tx.amount||x.date!=tx.date||
+       x.transfer_account_id.as_ref().is_some_and(|a|Some(a)!=tx.transfer_account_id.as_ref()&&
+        !tx.splits.iter().any(|s|ledger::transfer(s)==Some(a)))||ledger::starting_balance(x)||
+        x.extra.contains_key("investment")||x.splits.iter().any(|s|s.extra.contains_key("reimburses")||s.extra.contains_key("loanAllocations")){
+        return Err("The bank transaction no longer matches this deposit.".into())
+    }
+    // Preserve imported evidence, memo, clearance and durable line identities.
+    let same=x.splits.len()==tx.splits.len()&&x.splits.iter().zip(&tx.splits).all(|(a,b)|a.amount==b.amount&&ledger::transfer(a)==ledger::transfer(b));
+    if x.status==Cleared::Reconciled && (!same||x.transfer_account_id!=tx.transfer_account_id||x.splits.iter().zip(&tx.splits).any(|(a,b)|a.category_id!=b.category_id)){return Err("A reconciled entry cannot be reclassified.".into())}
+    if !same&&(x.splits.len()>1||x.transfer_status==Some(Cleared::Reconciled)||x.splits.iter().any(|s|ledger::transfer(s).is_some())){
+        return Err("Review the existing transfer splits before linking this credit.".into())
+    }
+    let mut lines=tx.splits;
+    for (old,line) in x.splits.iter().zip(&mut lines){
+        let mut fields=old.extra.clone();
+        for (k,v) in line.extra.iter(){
+            if !matches!(k.as_str(),"legId"|"transferStatus"|"memo")||!fields.contains_key(k){fields.insert(k.clone(),v.clone());}
+        }
+        fields.remove("subcategoryId");
+        line.extra=fields;
+    }
+    if x.transfer_account_id!=tx.transfer_account_id{
+        if x.transfer_status==Some(Cleared::Reconciled){return Err(LINK_ERROR.into())}
+        x.transfer_account_id=tx.transfer_account_id;
+        if x.transfer_account_id.is_none(){
+            if let Some(status)=x.transfer_status.take(){lines[0].extra.insert("transferStatus".into(),json!(status));}
+        }else{x.transfer_status=tx.transfer_status}
+    }
+    x.splits=lines;
+    Ok(())
+}
+fn open(seed:&str,b:&mut Budget,rows:&mut Vec<Term>,p:&Value)->Result<(),String>{
+    let start=text(p,"date");
+    let principal=money(p,"principal")?.ok_or("Enter the principal.")?;
+    let mut t=Term{id:seed.into(),account_id:text(p,"accountId").into(),reference:String::new(),start:start.into(),maturity:String::new(),
+        principal,destination:String::new(),category_id:optional(p,"categoryId"),plan:String::new(),quoted:None,rate:None,interval:0,
+        funding_id:None,previous_id:None,closed:None,paid_before:0,payments:vec![]};
+    configure(&mut t,p)?;
+    if !cash(b,&t.destination)||!category(b,&t.category_id){return Err("Choose a cash account and a valid funding category.".into())}
+    if text(p,"mode")=="existing" {
+        let balance=crate::accounts::balances(b)?.get(&t.account_id).copied().unwrap_or(0);
+        let used:i64=rows.iter().filter(|r|r.account_id==t.account_id&&r.pending()).map(Term::remaining).sum();
+        if balance-used<principal{return Err("This principal exceeds the unallocated balance. Choose a funding transfer instead.".into())}
+    }else{
+        let source=optional(p,"source").unwrap_or_else(||t.destination.clone());
+        if !cash(b,&source){return Err("Choose a cash account for funding.".into())}
+        let existing=optional(p,"transactionId");
+        let id=existing.clone().unwrap_or_else(||format!("fund-{seed}"));
+        let mut tx=base_tx(id.clone(),&source,start,-principal,&t,vec![split(seed,-principal,t.category_id.as_deref(),None,"Term deposit")]);
+        tx.transfer_account_id=Some(t.account_id.clone());
+        tx.transfer_status=Some(Cleared::Uncleared);
+        link_or_create(b,tx,existing.is_some())?;
+        t.funding_id=Some(id);
+    }
+    rows.push(t); Ok(())
+}
+fn settle(seed:&str,b:&mut Budget,t:&mut Term,p:&Value)->Result<Option<Term>,String>{
+    let mode=text(p,"mode");
+    let date=text(p,"date");
+    day(date)?;
+    let left=t.remaining();
+    let amount=match mode{
+        "redeem"=>left,
+        "partial"=>money(p,"principal")?.filter(|v|*v>0&&*v<left).ok_or("Enter less than the outstanding principal.")?,
+        "payout"|"renewAll"|"renewPrincipal"=>0,
+        _=>return Err("Choose a deposit action.".into())
+    };
+    let renewing=mode.starts_with("renew");
+    let profit=money(p,"profit")?.unwrap_or(0);
+    let fee=money(p,"fee")?.unwrap_or(0);
+    let net=amount+profit-fee;
+    let destination=optional(p,"destination").unwrap_or_else(||t.destination.clone());
+    let cat=if p.get("categoryId").is_some(){optional(p,"categoryId")}else{t.category_id.clone()};
+    let fee_cat=optional(p,"feeCategoryId");
+    if !cash(b,&destination)||!category(b,&cat)||!category(b,&fee_cat)||(fee>0&&mode!="renewAll"&&fee_cat.is_none()){
+        return Err("Choose the receiving account and a category for any fee.".into())
+    }
+    if !valid_money(net)||net<0||net==0&&(!renewing||profit+fee>0){return Err("Check the payout and fee amounts.".into())}
+    let mut payment=Payment{id:seed.into(),date:date.into(),mode:mode.into(),principal:amount,profit,fee,destination:destination.clone(),transaction_id:None,legs:vec![]};
+    if net>0{
+        let mut parts=vec![];
+        if amount>0{parts.push(split(&format!("{seed}-p"),amount,cat.as_deref(),Some(&t.account_id),"Principal"))}
+        if profit>0{parts.push(split(&format!("{seed}-i"),profit,None,None,"Deposit profit"))}
+        if fee>0{parts.push(split(&format!("{seed}-f"),-fee,if mode=="renewAll"{None}else{fee_cat.as_deref()},None,"Deposit fee"))}
+        let existing=optional(p,"transactionId");
+        let id=existing.clone().unwrap_or_else(||if mode=="payout"||mode=="partial"{format!("pay-{seed}")}else{format!("td-{}",t.id)});
+        let account=if mode=="renewAll"{&t.account_id}else{&destination};
+        let tx=base_tx(id.clone(),account,date,net,t,parts);
+        link_or_create(b,tx,existing.is_some())?;
+        let tx=b.transactions.iter().find(|x|x.id==id).unwrap();
+        payment.legs=tx.splits.iter().map(|s|s.extra["legId"].as_str().unwrap_or_default().into()).collect();
+        payment.transaction_id=Some(id)
+    }else if optional(p,"transactionId").is_some(){return Err("There is no cash movement to match.".into())}
+    if mode=="partial"{
+        // After a principal change the old return quote is unreliable.
+        t.quoted=None;t.rate=None;
+    }
+    t.payments.push(payment);
+    if !matches!(mode,"partial"|"payout"){t.closed=Some(date.into())}
+    if !renewing{return Ok(None)}
+    let mut next=t.clone();
+    next.previous_id=Some(t.id.clone());next.id=format!("next-{seed}");next.start=date.into();
+    next.principal=left+if mode=="renewAll"{net}else{0};
+    next.funding_id=None;next.closed=None;next.payments.clear();next.paid_before=0;
+    configure(&mut next,p)?;
+    Ok(Some(next))
+}
+/// Apply as one ordinary undoable command. All hosts use decimal strings in the
+/// budget currency and ISO dates. A reference is display data, never an ID.
+pub fn apply(b:&mut Budget,p:&Value)->Result<(),String>{
+    apply_seeded(b,p,&new_id())
+}
+/// A reviewed proposal uses the same generated ID when previewed and applied.
+/// Callers generate this ID locally, independently of the supplied form.
+pub fn apply_seeded(b:&mut Budget,p:&Value,seed:&str)->Result<(),String>{
+    if seed.is_empty() || seed.len()>64 {return Err(LINK_ERROR.into())}
+    let mut rows=terms(b)?;
+    let mode=text(p,"mode");
+    if mode!="edit" && text(p,"date")>crate::calendar::local_today().as_str(){return Err("Wait for the actual posting date. Future payments belong in the maturity plan.".into())}
+    if !b.accounts.iter().any(|a|a.id==text(p,"accountId")&&is_account(a)&&!a.archived){
+        return Err("Choose an open term deposit account.".into())
+    }
+    if mode=="batch"{batch(seed,b,&mut rows,p)?}
+    else if matches!(mode,"open"|"existing"){open(seed,b,&mut rows,p)?}
+    else{
+        let t=rows.iter_mut().find(|t|t.id==text(p,"id")&&t.account_id==text(p,"accountId")&&t.pending()).ok_or("This certificate is no longer active.")?;
+        if let Some(stamp)=p.get("revision").and_then(Value::as_str){
+            if stamp!=revision(t){return Err("This certificate changed. Review it again.".into())}
+        }
+        if mode=="edit"{
+            configure(t,p)?;
+            if !cash(b,&t.destination){return Err("Choose an open destination.".into())}
+        }else if let Some(next)=settle(seed,b,t,p)?{rows.push(next)}
+    }
+    save(b,&rows);
+    validate(b)
+}
+fn revision(t:&Term)->String{crate::financial::operation_id(&json!(t))}
+
+pub(crate) use report::write_csv;
+/// Bank-text analysis only needs the masked reference, amount, date and account names.
+pub fn sms_context(b:&Budget)->Vec<Value>{
+    let name=|id:&str|b.accounts.iter().find(|a|a.id==id&&!a.archived).map(|a|a.name.as_str());
+    terms(b).unwrap_or_default().iter().filter(|t|t.pending()).take(100)
+    .filter_map(|t|Some(json!({"bank":name(&t.account_id)?,"destination":name(&t.destination)?,
+        "reference":t.reference,"maturity":t.maturity,"principal":decimal(t.remaining())}))).collect()
+}
+
+fn batch(seed:&str,b:&mut Budget,rows:&mut [Term],p:&Value)->Result<(),String>{
+    let date=text(p,"date");
+    day(date)?;
+    let dest=text(p,"destination");
+    if !cash(b,dest){return Err("Choose a cash account.".into())}
+    let expected=money(p,"total")?.ok_or("Confirm the full bank credit.")?;
+    let mut parts=vec![];
+    let mut picked=vec![];
+    for (i,t) in rows.iter().enumerate().filter(|(_,t)|t.pending()&&t.account_id==text(p,"accountId")){
+        let Some(profit)=money(p,&format!("profit_{}",t.id))? else{continue};
+        if p["revisions"][&t.id]!=revision(t)||!category(b,&t.category_id){return Err(LINK_ERROR.into())}
+        let start=parts.len();
+        parts.push(split(&format!("{seed}-{i}-p"),t.remaining(),t.category_id.as_deref(),Some(&t.account_id),"Principal"));
+        if profit>0{parts.push(split(&format!("{seed}-{i}-i"),profit,None,None,"Deposit profit"))}
+        picked.push((i,profit,start..parts.len()));
+    }
+    if picked.len()<2||parts.iter().map(|s|s.amount as i128).sum::<i128>()!=expected as i128{
+        return Err("Select at least two certificates. Principal and actual profit must add up to the full credit.".into())
+    }
+    let existing=optional(p,"transactionId");
+    let first=&rows[picked[0].0];
+    let id=existing.clone().unwrap_or_else(||format!("td-{}",first.id));
+    let mut tx=base_tx(id.clone(),dest,date,expected,first,parts);
+    tx.payee="Term deposits".into();
+    tx.memo=picked.iter().map(|(i,_,_)|rows[*i].reference.as_str()).collect::<Vec<_>>().join(", ");
+    link_or_create(b,tx,existing.is_some())?;
+    let tx=b.transactions.iter().find(|x|x.id==id).ok_or(LINK_ERROR)?;
+    for (i,profit,range) in picked{
+        let t=&mut rows[i];
+        let legs=tx.splits[range].iter().map(|s|s.extra["legId"].as_str().unwrap_or_default().to_owned()).collect();
+        t.payments.push(Payment{id:format!("{seed}-{i}"),mode:"redeem".into(),date:date.into(),principal:t.remaining(),profit,fee:0,destination:dest.into(),transaction_id:Some(id.clone()),legs});
+        t.closed=Some(date.into());
+    }
+    Ok(())
+}

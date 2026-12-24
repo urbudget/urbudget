@@ -49,7 +49,7 @@ class AccountTypesTest {
 
     @Test fun theTypesAreTheEngines() {
         val view = testAccountView()
-        assertEquals(17, view.types.size)
+        assertEquals(18, view.types.size)
         assertEquals("tracking", view.kindOf("otherDebt"))
         assertEquals("credit", view.kindOf("lineOfCredit"))
         assertNull(view.kindOf("weird"))

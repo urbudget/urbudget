@@ -51,7 +51,7 @@ struct ReportInfo: Identifiable, Hashable {
 
     /// Whether any account of the budget has holdings: the Investments report is about them.
     static func hasHoldings(_ budget: JSON?) -> Bool {
-        !(budget?.rows(Investments.key).isEmpty ?? true)
+        !(budget?.rows(Investments.key).isEmpty ?? true) || budget?.rows("accounts").contains { $0.text("accountType") == "termDeposit" } == true
     }
 }
 
@@ -422,6 +422,9 @@ private struct ReportsOverview: View {
     var body: some View {
         AppList {
             monthSection
+            if store.budget?.rows("accounts").contains(where: { $0.text("accountType") == "termDeposit" }) == true {
+                Section { TermDepositEntry() }
+            }
             if let model = overview.value {
                 if let model {
                     Group {
@@ -1231,7 +1234,11 @@ private struct ReportPage: View {
             if let exportError {
                 Section { FormErrorView(message: exportError) }
             }
-            if isForecast {
+            let deposits = isInvestments && store.budget?.rows("accounts").contains { $0.text("accountType") == "termDeposit" && (key.accounts.isEmpty || key.accounts.contains($0.text("id"))) } == true
+            if deposits { DepositReportSection(focus: id, filter: key.portfolioFilter) }
+            if deposits && store.budget?.rows(Investments.key).contains(where: { key.accounts.isEmpty || key.accounts.contains($0.text("accountId")) }) != true {
+                EmptyView()
+            } else if isForecast {
                 forecastContent
             } else if let figures = report ?? standIn {
                 // Held while this snapshot's figures are worked out; the page's again if that fails.

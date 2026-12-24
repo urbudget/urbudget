@@ -4380,4 +4380,9 @@
     <string name="your_targets_cover_every_bill_ahead">Tus objetivos cubren todas las próximas facturas.</string>
     <string name="youre_covered_through_month">Estás cubierto hasta %1$s</string>
     <string name="until_you_add_your_income_the_days_only_show_what_goes_out">Hasta que añadas tus ingresos, los días solo muestran lo que sale.</string>
+    <string name="account_type_term_deposit">Depósitos a plazo</string>
+    <string name="term_deposits_all">Todos los bancos</string>
+    <string name="term_deposits_due">%1$s pendientes</string>
+    <string name="term_deposits_from">Mes inicial</string>
+    <string name="term_deposits_to">Mes final</string>
 </resources>

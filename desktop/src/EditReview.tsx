@@ -177,12 +177,13 @@ export function EditReviewDialog({
   );
 }
 
-const IMPACT_KNOWN = new Set(["paymentCategory", "paymentCategoryAdded", "loanCapableBefore", "loanCapableAfter", "loanTerms", "schedules", "loans"]);
+const IMPACT_KNOWN = new Set(["paymentCategory", "paymentCategoryAdded", "loanCapableBefore", "loanCapableAfter", "loanTerms", "schedules", "loans", "depositImpact"]);
 /** What an account's close, reopen, type change or removal touches beyond the account, as lines to
  * show before it's saved (accounts.rs `update_impact`). Fields this build doesn't know yet (brief 05
  * adds some) are shown generically. Empty when it touches nothing else. */
 export function impactLines(impact: AccountUpdateImpact & Record<string, unknown>, budget: Pick<Budget, "schedules">): string[] {
   const lines: string[] = [];
+  if (impact.depositImpact) lines.push(impact.depositImpact);
   if (impact.schedules?.length) {
     const names = impact.schedules
       .map((id) => budget.schedules?.find((s) => s.id === id))

@@ -4800,4 +4800,9 @@
     <string name="your_targets_cover_every_bill_ahead">Cele pokrywają wszystkie nadchodzące rachunki.</string>
     <string name="youre_covered_through_month">Wszystko pokryte do: %1$s</string>
     <string name="until_you_add_your_income_the_days_only_show_what_goes_out">Dopóki nie dodasz przychodu, dni pokazują tylko wydatki.</string>
+    <string name="account_type_term_deposit">Lokaty terminowe</string>
+    <string name="term_deposits_all">Wszystkie banki</string>
+    <string name="term_deposits_due">Do wypłaty %1$s</string>
+    <string name="term_deposits_from">Od miesiąca</string>
+    <string name="term_deposits_to">Do miesiąca</string>
 </resources>

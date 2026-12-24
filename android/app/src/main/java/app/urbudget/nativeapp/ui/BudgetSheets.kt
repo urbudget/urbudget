@@ -1254,6 +1254,7 @@ internal fun UnassignedSheet(budget: JSONObject, summary: JSONObject, month: Str
                 ListCard {
                     ListRow(stringResource(R.string.unassigned_carried), value = money(summary.optLong("carried"), currency), divider = true)
                     ListRow(stringResource(R.string.unassigned_income), value = money(summary.optLong("income"), currency), divider = true)
+                    if (summary.optLong("depositTransfers") != 0L) ListRow(stringResource(R.string.account_type_term_deposit), value = money(summary.optLong("depositTransfers"), currency), divider = true)
                     ListRow(stringResource(R.string.budget_assigned), value = money(summary.optLong("assigned"), currency), divider = true)
                     ListRow(stringResource(R.string.budget_activity), value = money(summary.optLong("activityWithUncategorized"), currency), divider = true)
                     ListRow(stringResource(R.string.budget_available), value = money(available, currency), valueColor = if (available < 0) ur.negative else ur.text, total = true)

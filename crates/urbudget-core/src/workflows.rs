@@ -170,7 +170,7 @@ fn auto_assign_plan(
                         .get(&key)
                         .and_then(|h| h.categories.iter().find(|s| s.id == c.id));
                     let (a, spent) = previous
-                        .map(|s| (s.assigned, -s.activity))
+                        .map(|s| (s.assigned, s.deposit_activity - s.activity))
                         .unwrap_or((0, 0));
                     let is_spent = mode == "spentLastMonth" || mode == "averageSpent";
                     // Averages count from the first month the category was used, assigned to or

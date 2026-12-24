@@ -4101,4 +4101,9 @@
     <string name="your_targets_cover_every_bill_ahead">您的目標足以支付未來的所有帳單。</string>
     <string name="youre_covered_through_month">截至%1$s資金充足</string>
     <string name="until_you_add_your_income_the_days_only_show_what_goes_out">填寫收入之前，每天只顯示流出。</string>
+    <string name="account_type_term_deposit">定期存款</string>
+    <string name="term_deposits_all">所有銀行</string>
+    <string name="term_deposits_due">%1$s 筆到期</string>
+    <string name="term_deposits_from">起始月份</string>
+    <string name="term_deposits_to">結束月份</string>
 </resources>

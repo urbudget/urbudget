@@ -4334,4 +4334,9 @@
     <string name="your_targets_cover_every_bill_ahead">Hedefleriniz gelecek tüm faturaları karşılıyor.</string>
     <string name="youre_covered_through_month">%1$s sonuna kadar her şey karşılanıyor</string>
     <string name="until_you_add_your_income_the_days_only_show_what_goes_out">Gelirinizi ekleyene kadar günlerde yalnızca çıkan tutarlar görünür.</string>
+    <string name="account_type_term_deposit">Vadeli mevduatlar</string>
+    <string name="term_deposits_all">Tüm bankalar</string>
+    <string name="term_deposits_due">%1$s vadesi geldi</string>
+    <string name="term_deposits_from">Başlangıç ayı</string>
+    <string name="term_deposits_to">Bitiş ayı</string>
 </resources>

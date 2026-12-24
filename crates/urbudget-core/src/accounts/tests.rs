@@ -438,14 +438,15 @@ fn account_view_read_matches_the_fixture() {
 }
 
 #[test]
-fn view_types_table_has_17_types_with_kind_liability_and_loan() {
+fn view_types_table_has_18_types_with_kind_liability_and_loan() {
     let types = serde_json::to_value(view(&budget("c01")).unwrap().types).unwrap();
     let rows = types.as_array().unwrap();
-    assert_eq!(rows.len(), 17);
+    assert_eq!(rows.len(), 18);
     let row = |t: &str| rows.iter().find(|r| r["type"] == t).unwrap_or_else(|| panic!("no {t}")).clone();
     assert_eq!(row("checking"), json!({"type": "checking", "kind": "cash", "liability": false, "loan": false}));
     assert_eq!(row("creditCard"), json!({"type": "creditCard", "kind": "credit", "liability": true, "loan": false}));
     assert_eq!(row("mortgage"), json!({"type": "mortgage", "kind": "tracking", "liability": true, "loan": true}));
+    assert_eq!(row("termDeposit"), json!({"type": "termDeposit", "kind": "tracking", "liability": false, "loan": false}));
     assert_eq!(row("vehicle"), json!({"type": "vehicle", "kind": "tracking", "liability": false, "loan": false}));
     let loans: Vec<&str> = rows.iter().filter(|r| r["loan"] == true).map(|r| r["type"].as_str().unwrap()).collect();
     assert_eq!(loans, ["mortgage", "autoLoan", "studentLoan", "personalLoan", "medicalDebt", "otherDebt"]);

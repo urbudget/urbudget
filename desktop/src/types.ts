@@ -514,6 +514,7 @@ export type PortfolioHolding = {
  * the budget's currency; rates and shares are fractions; a figure that can't be known is null.
  */
 export type Portfolio = {
+  termDeposits?: { totals: { gain: number; closing: number }; months: { month: string; balance: number }[] };
   from: string;
   to: string;
   total: { start: number; end: number; put: number; gain: number; rate: number | null; yearly: number | null; days: number; realised: number | null };
@@ -708,6 +709,8 @@ export type Summary = {
   activity: number;
   available: number;
   income: number;
+  depositTransfers?: number;
+  depositIncome?: number;
   /** Spending this month with no category (negative): overspending, as YNAB's Uncategorized row.
    * Its cash comes out of Ready to Assign the month after. */
   uncategorized: number;

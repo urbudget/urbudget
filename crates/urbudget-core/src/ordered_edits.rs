@@ -75,6 +75,7 @@ fn action_change(k: &str, old: Option<&Value>, new: Option<&Value>) -> Write {
             | "payeeRules"
             | "loans"
             | "investments"
+            | crate::deposits::KEY
             | "schedules"
             | "subcategories"
     );

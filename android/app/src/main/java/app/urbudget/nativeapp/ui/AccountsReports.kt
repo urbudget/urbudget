@@ -45,7 +45,7 @@ import java.util.UUID
 
 /** An account type's icon, as the desktop's accounts list draws them. */
 internal fun iconForType(type: String, kind: String): ImageVector = when (type) {
-    "checking" -> Icons.Outlined.AccountBalance
+    "checking", "termDeposit" -> Icons.Outlined.AccountBalance
     "savings" -> Icons.Outlined.Savings
     "cash" -> Icons.Outlined.Payments
     "creditCard", "lineOfCredit" -> Icons.Outlined.CreditCard
@@ -513,6 +513,7 @@ internal fun ReconcileDialog(account: JSONObject, budget: JSONObject, summary: J
 internal fun accountTypes(): List<Pair<String, String>> = listOf(
     "checking" to R.string.account_type_checking, "savings" to R.string.account_type_savings, "cash" to R.string.account_type_cash,
     "creditCard" to R.string.account_kind_credit, "lineOfCredit" to R.string.account_type_line_of_credit, "investment" to R.string.account_type_investment,
+    "termDeposit" to R.string.account_type_term_deposit,
     "retirement" to R.string.account_type_retirement, "mortgage" to R.string.account_type_mortgage, "autoLoan" to R.string.account_type_auto_loan,
     "studentLoan" to R.string.account_type_student_loan, "personalLoan" to R.string.account_type_personal_loan, "medicalDebt" to R.string.account_type_medical_debt,
     "property" to R.string.account_type_property, "vehicle" to R.string.account_type_vehicle, "receivable" to R.string.account_type_receivable,

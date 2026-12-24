@@ -28,6 +28,7 @@ import { byAdded } from "./order";
 import { getPref, usePref } from "./prefs";
 import { frequencies, useLoanActions } from "./Planning";
 import { isLoanEstimate, plannedLoanPaid } from "./loanQuote";
+import { TermDeposits } from "./TermDeposits";
 import { LoanHeader } from "./LoanHeader";
 import { HoldingsHeader, holdingsOf } from "./Investments";
 import { accountIn, useAccountView } from "./accountView";
@@ -434,7 +435,8 @@ export function TransactionsPage({
   const payable = !!accountIn(useAccountView(budget), account?.id)?.cardDestination;
   // An account a broker fills opens on what it holds, in a view of its own that scrolls; its
   // transactions are a tab away. Coming here for particular transactions opens on them.
-  const held = !!account && !!holdingsOf(budget, account.id);
+  const deposits = account?.accountType === "termDeposit";
+  const held = deposits || (!!account && !!holdingsOf(budget, account.id));
   const [view, setView] = useState<"holdings" | "transactions">(register.initialFilter ? "transactions" : "holdings");
   // Before the frame is drawn, so another account never shows a frame of the last one's view.
   useLayoutEffect(() => setView(register.initialFilter ? "transactions" : "holdings"), [accountId, register.initialFilter]);
@@ -444,7 +446,7 @@ export function TransactionsPage({
       value={view}
       onChange={setView}
       tabs={[
-        { id: "holdings", label: t("Holdings") },
+        { id: "holdings", label: deposits ? t("Term deposits") : t("Holdings") },
         { id: "transactions", label: t("Transactions") },
       ]}
       className="account-views"
@@ -509,7 +511,8 @@ export function TransactionsPage({
         {/* Not in the register's pinned header, which stays put: this scrolls as one page. */}
         <div className="holdings-page">
           {balances}
-          <HoldingsHeader budget={budget} account={account} balance={summary?.balance ?? account.openingBalance} views={views} />
+          {deposits ? <>{views}<TermDeposits budget={budget} accountId={account.id} transform={register.transform} /></> :
+            <HoldingsHeader budget={budget} account={account} balance={summary?.balance ?? account.openingBalance} views={views} />}
         </div>
       </div>
     );

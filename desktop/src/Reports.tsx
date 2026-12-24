@@ -31,6 +31,7 @@ import { ByCategory, ByPayee, OverTime, SpendingCalendar } from "./reports/Spend
 import { CashFlow, IncomeBreakdown, IncomeExpense } from "./reports/Income";
 import { AgeOfMoney, BalanceSheet, Balances, NetWorth } from "./reports/Wealth";
 import { Forecast } from "./reports/Forecast";
+import { TermDeposits } from "./TermDeposits";
 import { Investing, type InvestmentsReport } from "./reports/Investing";
 import { Overview, warmOverviewCards } from "./reports/Overview";
 import { holdingAccounts } from "./reports/portfolio";
@@ -55,6 +56,7 @@ type ViewId =
   | "networth"
   | "balances"
   | "balance"
+  | "deposits"
   | "performance"
   | "allocation"
   | "earnings"
@@ -555,7 +557,12 @@ export function Reports({
   const [hidden, setHidden] = useHidden(budgetId);
   // The Investments report is there once an account has holdings.
   const held = useMemo(() => new Set(holdingAccounts(budget).map((a) => a.id)), [budget.accounts, budget.investments]);
-  const reports = held.size ? REPORTS : REPORTS.filter((r) => r.id !== "investments");
+  const depositIds = useMemo(() => new Set(budget.accounts.filter(a => a.accountType === "termDeposit").map(a => a.id)), [budget.accounts]);
+  const reports = useMemo(() => {
+    if (!depositIds.size) return held.size ? REPORTS : REPORTS.filter(r => r.id !== "investments");
+    const deposits: ViewInfo = { id: "deposits", label: msg("Term deposits"), blurb: msg("Upcoming maturities and deposit earnings."), own: true };
+    return REPORTS.map(r => r.id !== "investments" ? r : { ...r, views: held.size ? [...r.views, deposits] : [deposits] });
+  }, [held, depositIds]);
   // Reports opens on the overview when the app starts, and afterwards where the person was.
   const [at, setAt] = useState<{ place: Place; views: Views }>(() => {
     const views = loadViews();
@@ -647,7 +654,7 @@ export function Reports({
   const groupOf = useMemo(() => new Map(reportCategories.map((c) => [c.id, c.group])), [reportCategories]);
   const nameOf = useMemo(() => new Map(reportCategories.map((c) => [c.id, c.name])), [reportCategories]);
   const spendingGroups = useMemo(() => spendingGroupsOf(budget), [budget.categories, budget.groupOrder]);
-  const accountGroups: FilterGroup[] = accountGroupsOf(budget, investing, forecasting, held)
+  const accountGroups: FilterGroup[] = accountGroupsOf(budget, investing, forecasting, view?.id === "deposits" ? depositIds : new Set([...held, ...depositIds]))
     .map((g) => ({ name: t(g.name), items: g.items.map((a) => ({ id: a.id, label: a.name })) }));
   const categoryGroups: FilterGroup[] = spendingGroups.map((g) => ({
     name: groupLabel(g),
@@ -968,15 +975,18 @@ export function Reports({
         )}
         {forecasting ? (
             <Forecast key={budgetId} budget={budget} accounts={accounts} inspect={inspect} edit={edit} />
-          ) : investing ? (
-            <Investing
+          ) : view.id === "deposits" ? (
+            <TermDeposits budget={budget} filter={filter} />
+          ) : investing ? (<>
+            {depositIds.size > 0 && <TermDeposits budget={budget} filter={filter} focus={view.id} />}
+            {(!filter.accountIds.length || filter.accountIds.some(id => held.has(id))) && <Investing
               key={budgetId}
               report={view.id as InvestmentsReport}
               budget={budget}
               filter={{ from: filter.from, to: filter.to, accountIds: filter.accountIds }}
               onOpenAccount={openAccount}
-            />
-          ) : !scope ? (
+            />}
+          </>) : !scope ? (
             // Room for the figures, the size the last ones took, with a spinner once they're slow.
             error ? null : <div ref={room.ref} style={room.style}><Placeholder /></div>
           ) : (

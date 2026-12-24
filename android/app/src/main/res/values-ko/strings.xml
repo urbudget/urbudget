@@ -4101,4 +4101,9 @@
     <string name="your_targets_cover_every_bill_ahead">목표로 앞으로의 모든 청구서를 충당할 수 있어요.</string>
     <string name="youre_covered_through_month">%1$s까지는 충분해요</string>
     <string name="until_you_add_your_income_the_days_only_show_what_goes_out">수입을 입력할 때까지 날짜별로 나가는 돈만 보여요.</string>
+    <string name="account_type_term_deposit">정기 예금</string>
+    <string name="term_deposits_all">모든 은행</string>
+    <string name="term_deposits_due">만기 %1$s건</string>
+    <string name="term_deposits_from">시작 월</string>
+    <string name="term_deposits_to">종료 월</string>
 </resources>

@@ -49,10 +49,10 @@ func subcategoryNameKey(_ name: String) -> String {
 
 /// Rust's account types (investments.rs `ACCOUNT_TYPES`), for the type an account states.
 private let statedTypes: Set<String> = [
-    "checking", "savings", "cash", "creditCard", "lineOfCredit", "investment", "retirement", "property", "vehicle",
+    "checking", "savings", "cash", "creditCard", "lineOfCredit", "investment", "termDeposit", "retirement", "property", "vehicle",
     "receivable", "otherAsset", "mortgage", "autoLoan", "studentLoan", "personalLoan", "medicalDebt", "otherDebt", "otherLiability",
 ]
-private let investedTypes: Set<String> = ["investment", "retirement", "otherAsset"]
+private let investedTypes: Set<String> = ["investment", "termDeposit", "retirement", "otherAsset"]
 
 /// A field's text, or nil when it is missing, null or not text (Rust reads only strings).
 private func stringAt(_ value: JSON, _ key: String) -> String? {

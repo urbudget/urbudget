@@ -220,7 +220,7 @@ const SHOWN_MONTHS: usize = 6;
 fn usual_of(category: &str, history: &std::collections::BTreeMap<String, Summary>, current: &str) -> Option<Usual> {
     let months: Vec<Spent> = history.iter().filter(|(m, _)| m.as_str() < current)
         .filter_map(|(m, s)| s.categories.iter().find(|r| r.id == category)
-            .map(|r| Spent { month: m.clone(), target: r.month_target, spent: -r.activity }))
+            .map(|r| Spent { month: m.clone(), target: r.month_target, spent: r.deposit_activity - r.activity }))
         .skip_while(|m| m.spent == 0)
         .collect();
     if months.is_empty() { return None; }
@@ -403,7 +403,7 @@ pub fn plan_with(b: &Budget, today: &str, from: &str, to: &str, spending: Spendi
             let (target, usual) = spends(c, &current)?;
             if target <= 0 { continue; }
             let category = &c.id;
-            let spent = now.categories.iter().find(|r| r.id == *category).map_or(0, |r| -r.activity);
+            let spent = now.categories.iter().find(|r| r.id == *category).map_or(0, |r| r.deposit_activity - r.activity);
             let scheduled: i64 = expected.iter()
                 .filter(|e| e.kind == ExpectedKind::Scheduled && e.category_id == *category && e.date.starts_with(current.as_str()))
                 .map(|e| e.amount).sum();
@@ -538,7 +538,7 @@ pub fn plan_with(b: &Budget, today: &str, from: &str, to: &str, spending: Spendi
                 .map(|r| ((-r.available).max(0) - r.credit_overspending.max(0)).max(0)).sum()
         };
         if let (Some(expected), Some(now)) = (crate::ahead::expected_income_in(b, &current), history.get(&current)) {
-            let mut run = now.ready_to_assign + (expected - now.income).max(0) - over(ahead.get(&current).map(Vec::as_slice).unwrap_or(&[]));
+            let mut run = now.ready_to_assign + (expected - (now.income - now.deposit_income)).max(0) - over(ahead.get(&current).map(Vec::as_slice).unwrap_or(&[]));
             for month in &simulation {
                 let Some(income) = crate::ahead::expected_income_in(b, month) else { break };
                 let Some(rows) = ahead.get(month) else { break };

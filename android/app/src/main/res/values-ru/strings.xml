@@ -4801,4 +4801,9 @@
     <string name="your_targets_cover_every_bill_ahead">Цели покрывают все предстоящие счета.</string>
     <string name="youre_covered_through_month">Средств хватает по %1$s</string>
     <string name="until_you_add_your_income_the_days_only_show_what_goes_out">Пока вы не укажете доход, по дням видны только списания.</string>
+    <string name="account_type_term_deposit">Срочные вклады</string>
+    <string name="term_deposits_all">Все банки</string>
+    <string name="term_deposits_due">К погашению %1$s</string>
+    <string name="term_deposits_from">С месяца</string>
+    <string name="term_deposits_to">По месяц</string>
 </resources>

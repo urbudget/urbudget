@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 const PROTOCOL: &str = "2025-06-18";
 /// Tools that only read. Proposals need the app's review, and attachments need its panel.
-const READ_ONLY: &[&str] = &["get_month", "find_transactions", "payee_history", "get_report", "get_forecast", "get_setup", "get_holdings", "get_investments_report", "project_loan"];
+const READ_ONLY: &[&str] = &["get_month", "find_transactions", "payee_history", "get_report", "get_forecast", "get_setup", "get_holdings", "get_term_deposits", "get_investments_report", "project_loan"];
 
 /// Where the app keeps its data: the same folder Tauri chooses for `com.localbudget.desktop`.
 fn data_dir() -> Option<PathBuf> {

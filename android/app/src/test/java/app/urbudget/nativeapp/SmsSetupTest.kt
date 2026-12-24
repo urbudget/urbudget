@@ -17,7 +17,7 @@ class SmsSetupTest {
     private fun review(vararg rows: Pair<BankSms, JSONObject>) = SmsBatch(rows.map { it.first }, JSONObject().put("items", JSONArray(rows.map { it.second })))
     private fun budget(vararg accounts: Triple<String, String, String>) = JSONObject().put("currency", "USD").put("transactions", JSONArray())
         .put("accounts", JSONArray(accounts.map { (id, name, type) -> JSONObject().put("id", id).put("name", name).put("kind", view.kindOf(type)).put("accountType", type).put("archived", false) }))
-    private val types = mapOf("creditCard" to "Credit card", "savings" to "Savings")
+    private val types = mapOf("creditCard" to "Credit card", "savings" to "Savings", "termDeposit" to "Term deposits")
     /** The engine's types, and the budget's accounts' types as it reads them (accountView). */
     private val view = testAccountView()
     private fun viewOf(budget: JSONObject) = testAccountView(budget.rows("accounts").associate { it.getString("id") to it.getString("accountType") })
@@ -193,7 +193,7 @@ class SmsSetupTest {
         val (found, suggested) = suggest(batch)
         val deposits = found.single { it.refs.size > 1 }
         assertEquals(listOf("0055", "0056", "0060"), deposits.refs)
-        assertEquals(SmsSetupPlan(SmsSetupPlan.Create, "CHASE Savings", "savings"), suggested.getValue(deposits.key))
+        assertEquals(SmsSetupPlan(SmsSetupPlan.Create, "CHASE Term deposits", "termDeposit"), suggested.getValue(deposits.key))
         assertEquals(SmsSetupPlan.Skip, suggested.getValue(smsCardKey("Chase", "6902***")).action)
         assertEquals("checking", suggested.getValue(smsCardKey("Chase", "0026")).type)
     }

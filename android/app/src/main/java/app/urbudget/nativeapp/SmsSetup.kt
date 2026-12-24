@@ -69,6 +69,7 @@ private class SmsCue(vararg words: String) {
 
 private val CreditCue = SmsCue("credit card", "credit crd", "cr card", "cr. card", "creditcard", "tarjeta de crédito", "tarjeta de credito", "carte de crédit", "carte de credit",
     "cartão de crédito", "cartao de credito", "carta di credito", "kreditkarte", "kartu kredit", "kredi kartı", "ائتمان", "クレジット", "信用卡")
+private val TermCue = SmsCue("term deposit", "fixed deposit", "time deposit", "certificate of deposit", "murabaha", "festgeld", "وديعة", "مرابحة", "定期存款")
 private val SavingsCue = SmsCue("savings", "saving a/c", "sav a/c", "term deposit", "fixed deposit", "time deposit", "deposit account", "investment", "murabaha", "tagesgeld",
     "sparkonto", "festgeld", "épargne", "epargne", "livret", "ahorro", "ahorros", "inversión", "poupança", "poupanca", "investimento", "tabungan", "deposito", "ادخار", "توفير",
     "وديعة", "استثمار", "مرابحة", "储蓄", "定期")
@@ -120,6 +121,7 @@ internal fun smsSetupKind(candidate: SmsSetupCandidate): SmsSetupKind {
     fun brand(words: String) = Brands.firstOrNull { it.first.at(words) }?.second
     fun kind(words: String): SmsSetupKind? = when {
         CreditCue.at(words) -> SmsSetupKind("creditCard", true, brand(words))
+        TermCue.at(words) -> SmsSetupKind("termDeposit", false, null)
         SavingsCue.at(words) -> SmsSetupKind("savings", false, null)
         WalletCue.at(words) -> SmsSetupKind("cash", false, null)
         DebitCue.at(words) -> SmsSetupKind("checking", true, brand(words))
@@ -136,7 +138,7 @@ internal fun smsSetupKind(candidate: SmsSetupCandidate): SmsSetupKind {
     val after = near.joinToString("\n") { it.second }
     // Each text says what it is; most of them decide, a credit card, savings, a wallet, a debit
     // card then an account first on a tie. One mention of another account by the digits doesn't.
-    val order = listOf("creditCard" to true, "savings" to false, "cash" to false, "checking" to true, "checking" to false)
+    val order = listOf("creditCard" to true, "termDeposit" to false, "savings" to false, "cash" to false, "checking" to true, "checking" to false)
     near.mapNotNull { kind(it.first) }.groupBy { it.type to it.card }.entries
         .sortedWith(compareByDescending<Map.Entry<Pair<String, Boolean>, List<SmsSetupKind>>> { it.value.size }.thenBy { order.indexOf(it.key) })
         .firstOrNull()?.let { (_, votes) -> return votes.first().copy(brand = votes.firstNotNullOfOrNull { it.brand }) }
@@ -150,6 +152,7 @@ internal fun smsSetupKind(candidate: SmsSetupCandidate): SmsSetupKind {
     // investment account … To: 0055"): what its texts call savings, or a credit card, is that.
     if (candidate.items.isEmpty()) {
         val whole = candidate.via.flatMap { item -> item.sources.map { it.body } }.joinToString("\n").lowercase(Locale.ROOT)
+        if (TermCue.at(whole)) return SmsSetupKind("termDeposit", false, null)
         if (SavingsCue.at(whole)) return SmsSetupKind("savings", false, null)
         if (CreditCue.at(whole)) return SmsSetupKind("creditCard", true, brand(whole))
     }
@@ -181,7 +184,7 @@ internal fun smsSetupName(candidate: SmsSetupCandidate, kind: SmsSetupKind, type
     if (candidate.refs.size > 1) return listOf(smsSenderName(candidate.sender), typeName(kind.type)).filter { it.isNotBlank() }.joinToString(" ")
     val digits = candidate.ref?.let(::smsDigits)?.takeIf { it.length >= 3 }?.takeLast(4)
     if (candidate.ref != null && digits == null) return listOf(smsSenderName(candidate.sender), candidate.ref.trim()).filter { it.isNotBlank() }.joinToString(" ")
-    val product = kind.brand?.takeIf { it != "mada" } ?: kind.type.takeIf { it == "creditCard" || it == "savings" }?.let(typeName)
+    val product = kind.brand?.takeIf { it != "mada" } ?: kind.type.takeIf { it == "creditCard" || it == "savings" || it == "termDeposit" }?.let(typeName)
     return listOfNotNull(smsSenderName(candidate.sender), product, digits).filter { it.isNotBlank() }.joinToString(" ")
 }
 

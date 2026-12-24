@@ -1,7 +1,7 @@
 //! What an account is for, worked out once: its type, its navigation section, whether its money is
 //! in the budget, whether it counts in net worth, whether it can pay a card or receive a card
 //! payment, whether a purchase can start in it and whether it can have loan details. The stored
-//! model stays as it is (17 types, three kinds, an archived flag and one account order); every
+//! model stays as it is (18 types, three kinds, an archived flag and one account order); every
 //! client shows these the same way and tests its own copy against `shared/fixtures/accounts.json`.
 //!
 //! Also here: the signed opening balance of a new account (`signed_opening`), creating an account
@@ -19,15 +19,16 @@ use crate::domain::{self, valid_date, valid_money, Account, AccountKind, Budget,
 use crate::setup::CARD_PAYMENTS;
 use crate::t;
 
-/// The 17 types the apps offer, by the key they keep in `accountType`, each with the kind it
+/// The 18 types the apps offer, by the key they keep in `accountType`, each with the kind it
 /// makes an account (desktop/src/accounts.ts).
-pub const TYPES: [(&str, AccountKind); 17] = [
+pub const TYPES: [(&str, AccountKind); 18] = [
     ("checking", AccountKind::Cash),
     ("savings", AccountKind::Cash),
     ("cash", AccountKind::Cash),
     ("creditCard", AccountKind::Credit),
     ("lineOfCredit", AccountKind::Credit),
     ("investment", AccountKind::Tracking),
+    ("termDeposit", AccountKind::Tracking),
     ("retirement", AccountKind::Tracking),
     ("property", AccountKind::Tracking),
     ("vehicle", AccountKind::Tracking),
@@ -184,7 +185,7 @@ pub struct AccountView {
     /// Its group in the reports' account filter (`report_group`).
     pub report_group: ReportGroup,
 }
-/// One of the 17 types, as the type pickers and the clients' rules read it.
+/// One of the 18 types, as the type pickers and the clients' rules read it.
 #[derive(Clone, Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct TypeView {
@@ -217,7 +218,7 @@ pub struct View {
     pub included_total: i64,
     /// Where an ordinary purchase starts (`purchase_account`), for the context the read was given.
     pub purchase_default: Option<String>,
-    /// The 17 types, in `TYPES` order.
+    /// The 18 types, in `TYPES` order.
     pub types: Vec<TypeView>,
 }
 
@@ -416,6 +417,8 @@ pub struct Impact {
     pub payment_category_added: bool,
     /// Whether loan details are offered before and after (a tracking type change rechecks it).
     pub loan_capable_before: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deposit_impact: Option<String>,
     pub loan_capable_after: bool,
     /// The account has saved loan details: kept as they are.
     pub loan_terms: bool,
@@ -440,7 +443,11 @@ pub fn update_impact(b: &Budget, change: &AccountUpdate) -> Result<Impact, Strin
         .filter(|c| b.categories.iter().any(|old| old.id == c.id && old.name != c.name))
         .map(|c| (c.id.clone(), c.name.clone()));
     let added = after.categories.len() > b.categories.len();
+    let deposit_impact = (crate::deposits::is_account(before_account) != crate::deposits::is_account(after_account)).then(||{
+        crate::deposits::reclassification(b,&after,&change.id)
+    }).flatten();
     Ok(Impact {
+        deposit_impact,
         payment_category: renamed,
         payment_category_added: added,
         loan_capable_before: loan_capable(b, before_account, balance),
@@ -478,6 +485,9 @@ pub fn update(b: Budget, change: AccountUpdate) -> Result<Budget, String> {
 
 fn update_account(mut b: Budget, change: AccountUpdate) -> Result<Budget, String> {
     let index = b.accounts.iter().position(|a| a.id == change.id).ok_or_else(|| t!("Account not found."))?;
+    if change.account_type.as_deref()==Some("termDeposit") && (has_terms(&b,&change.id) || crate::investments::find(&b,&change.id).is_some()){
+        return Err("Create a separate term deposit account. This account already has holdings or a loan.".into());
+    }
     let account = &mut b.accounts[index];
     let old_name = account.name.clone();
     let was_closed = account.archived;
@@ -505,6 +515,9 @@ fn update_account(mut b: Budget, change: AccountUpdate) -> Result<Budget, String
         account.extra.insert("netWorth".into(), json!(account.kind != AccountKind::Tracking || counted));
     }
     if let Some(archived) = change.archived {
+        if archived && crate::deposits::has_open(&b.extra, &account.id) {
+            return Err("Settle the active certificates before closing this account.".into());
+        }
         account.archived = archived;
     }
     if let Some(opening) = change.opening_balance {

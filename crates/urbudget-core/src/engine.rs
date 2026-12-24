@@ -222,6 +222,8 @@ fn calculate_range_at(b: &Budget, month: &str, as_of: &str, day: Option<&str>, r
     let mut credit = vec![0i64; nc * nk];
     let mut credit_refunds = vec![0i64; nc * nk];
     let mut credit_purchases: Vec<Vec<(usize, i64)>> = vec![vec![]; nc];
+    let profits = crate::deposits::profit_ids(b);
+    let mut cd_activity = vec![0i64; nc];
     let mut activity = vec![0i64; nc];
     // What each card payment category paid toward its card this month (CategorySummary::paid).
     let mut paid_out = vec![0i64; nc];
@@ -238,6 +240,8 @@ fn calculate_range_at(b: &Budget, month: &str, as_of: &str, day: Option<&str>, r
         credit_refunds.fill(0);
         for purchases in &mut credit_purchases { purchases.clear(); }
         activity.fill(0);
+        cd_activity.fill(0);
+        let (mut deposit_transfers,mut deposit_income)=(0,0);
         paid_out.fill(0);
         overspent.fill(0);
         let mut income = 0i64;
@@ -322,6 +326,7 @@ fn calculate_range_at(b: &Budget, month: &str, as_of: &str, day: Option<&str>, r
                 }
                 (i, 1)
             };
+            let deposit = t.transfer_account_id.as_ref().is_some_and(|id| crate::deposits::is_account(a) || crate::deposits::is_account(&b.accounts[ai[id.as_str()]]));
             let i = budget_account;
             let column = credit_column[i];
             for s in &t.splits {
@@ -344,6 +349,7 @@ fn calculate_range_at(b: &Budget, month: &str, as_of: &str, day: Option<&str>, r
                 }
                 if let Some(cat) = s.category_id.as_deref() {
                     let c = ci[cat];
+                    if deposit {cd_activity[c] += amount;}
                     if let Some(column) = column {
                         let cell = c * nk + column;
                         if amount >= 0 {
@@ -360,7 +366,11 @@ fn calculate_range_at(b: &Budget, month: &str, as_of: &str, day: Option<&str>, r
                     }
                 } else {
                     match crate::ledger::classify(t, s, amount) {
-                        crate::ledger::Flow::Income => income += amount,
+                        crate::ledger::Flow::Income if deposit => deposit_transfers+=amount,
+                        crate::ledger::Flow::Income => {
+                            income+=amount;
+                            if profits.contains(crate::ledger::saved_id(t)){deposit_income+=amount}
+                        },
                         // Spending with no category is overspending, as YNAB shows it: its cash
                         // comes out of Ready to Assign the month after, like any overspent category.
                         // On a card only the card's own positive cash is spent; the rest is debt.
@@ -525,6 +535,7 @@ fn calculate_range_at(b: &Budget, month: &str, as_of: &str, day: Option<&str>, r
                     id: cat.id.clone(),
                     assigned: assigned[c],
                     activity: activity[c],
+                    deposit_activity: cd_activity[c],
                     paid: paid_out[c],
                     available,
                     carried: carry[c],
@@ -602,7 +613,7 @@ fn calculate_range_at(b: &Budget, month: &str, as_of: &str, day: Option<&str>, r
                     assigned: assigned.iter().sum(),
                     activity: total_activity,
                     available: total_available,
-                    income,
+                    income, deposit_transfers, deposit_income,
                     uncategorized,
                     uncategorized_credit,
                     net_worth,

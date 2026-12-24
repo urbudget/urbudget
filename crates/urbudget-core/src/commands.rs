@@ -103,6 +103,7 @@ enum Writer { Workflow, Transaction, Account, Posting, Schedule, Import, Reconci
 const WRITERS: &[(&str, Writer)] = &[
     ("workflow", Writer::Workflow),
     ("saveTransaction", Writer::Transaction),
+    ("termDeposit", Writer::Posting),
     ("holdingsRecord", Writer::Posting),
     ("reimburse", Writer::Posting),
     ("unreimburse", Writer::Posting),
@@ -283,6 +284,7 @@ fn record(mut budget: Budget, method: &str, p: &Value, writes: &mut CommandWrite
             budget = accounts::card_payment(budget, payment)?;
         }
         // An account with its payment category, and an edit to one with it (`accounts::create`, `update`).
+        "termDeposit" => crate::deposits::apply(&mut budget, p)?,
         "accountCreate" => {
             budget = accounts::create(budget, serde_json::from_value(p.clone()).map_err(|error| format!("Invalid account: {error}"))?)?;
         }
@@ -571,6 +573,10 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
         "reimbursementPreview" => encode(reimburse::preview(budget, &serde_json::from_value(p.clone()).map_err(|e| format!("Invalid reimbursement: {e}"))?)?),
         // The accounts as every client lists and uses them, with where a purchase in `purchase`'s
         // context starts (accounts.rs `view_with`).
+        "termDepositAlerts" => crate::deposits::alerts(budget, p),
+        "termDepositPage" => crate::deposits::page(budget, p),
+        "termDepositForm" => crate::deposits::form(budget, p),
+        "termDepositReport" => crate::deposits::report(budget, p),
         "accountView" => encode(accounts::view_with(budget, &optional::<accounts::PurchaseContext>(p, "purchase")?.unwrap_or_default())?),
         // What an account edit touches; a card payment's sources and figures.
         "accountUpdatePreview" => encode(accounts::update_impact(
@@ -685,7 +691,8 @@ pub(crate) struct Save {
 // structural workflows, bank claims and holdings revaluation.
 impl Step {
     fn ledger_targets(&self, before: &Budget) -> Result<Option<Vec<String>>, String> {
-        if before.extra.contains_key(crate::investments::KEY)
+        if before.extra.contains_key(crate::deposits::KEY)
+            || before.extra.contains_key(crate::investments::KEY)
             || before.extra.contains_key(crate::posting_facts::WAITING)
         {
             return Ok(None);
@@ -1223,7 +1230,7 @@ mod tests {
         // and loan fixtures. New writers must extend the tested contract.
         let covered = [
             "workflow", "saveTransaction", "reconcile", "applySchedules", "applyLoanPayments", "bankApply",
-            "investmentImport", "holdingsRecord", "smsBatchApply", "reimburse", "unreimburse", "cardPayment", "accountCreate", "accountUpdate",
+            "investmentImport", "holdingsRecord", "termDeposit", "smsBatchApply", "reimburse", "unreimburse", "cardPayment", "accountCreate", "accountUpdate",
             "loanSavePlan", "loanRemoveTerms", "loanRecordPayment", "loanAllocate", "loanRematch", "loanWaive",
             "loanRestoreWaiver", "loanRepairCharge", "loanConfirmPayoff", "loanPause", "loanResume", "loanPostResidual",
             "loanReshapePayment", "loanKeepCoverage",

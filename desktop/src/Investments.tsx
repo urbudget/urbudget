@@ -234,7 +234,7 @@ export function IbkrSettings({ budget, transform, saved }: { budget: Budget; tra
   const open = budget.accounts.filter(
     (a) => {
       const type = accountIn(view, a.id)?.accountType;
-      return a.kind === "tracking" && !a.archived && !!type && !typeIn(view, type)?.loan && !holdingsOf(budget, a.id);
+      return a.kind === "tracking" && !a.archived && !!type && type !== "termDeposit" && !typeIn(view, type)?.loan && !holdingsOf(budget, a.id);
     },
   );
   const links = (): IbkrLink[] => [

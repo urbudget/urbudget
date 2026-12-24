@@ -4380,4 +4380,9 @@
     <string name="your_targets_cover_every_bill_ahead">I tuoi obiettivi coprono tutte le prossime bollette.</string>
     <string name="youre_covered_through_month">Sei coperto fino a %1$s</string>
     <string name="until_you_add_your_income_the_days_only_show_what_goes_out">Finché non aggiungi le entrate, i giorni mostrano solo ciò che esce.</string>
+    <string name="account_type_term_deposit">Depositi vincolati</string>
+    <string name="term_deposits_all">Tutte le banche</string>
+    <string name="term_deposits_due">%1$s in scadenza</string>
+    <string name="term_deposits_from">Dal mese</string>
+    <string name="term_deposits_to">Al mese</string>
 </resources>

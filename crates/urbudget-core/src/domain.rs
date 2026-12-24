@@ -207,7 +207,8 @@ pub(crate) fn valid_posting_text(row:&Transaction) -> bool {
 }
 
 pub fn validate(b: &Budget) -> Result<(), String> {
-    validate_part(b, Usage::default()).map(|_| ())
+    validate_part(b, Usage::default())?;
+    crate::deposits::validate(b)
 }
 
 /// Contributions from records outside a transaction-only projection. The same
@@ -499,6 +500,8 @@ pub struct CategorySummary {
     pub id: String,
     pub assigned: i64,
     pub activity: i64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub deposit_activity: i64,
     /// What a card payment category paid toward its card this month: payments from budget
     /// accounts, each up to what the card owed then (engine.rs). Part of `activity`; the rest is
     /// card spending moved in and refunds moved out. For the explanation only.
@@ -783,6 +786,10 @@ pub struct Summary {
     pub activity: i64,
     pub available: i64,
     pub income: i64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub deposit_transfers: i64,
+    #[serde(skip)]
+    pub deposit_income: i64,
     /// Spending this month with no category (negative). It's overspending, YNAB's Uncategorized
     /// row: its cash comes out of Ready to Assign the month after.
     #[serde(default)]

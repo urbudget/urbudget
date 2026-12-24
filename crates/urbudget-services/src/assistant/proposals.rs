@@ -274,6 +274,7 @@ pub enum Change {
     /// Money moved into or out of an investment account, as its broker listed it
     /// (`investments::pending`), brought into the budget.
     Deposits { account: String, picks: Vec<Pick> },
+    TermDeposit { params: Value, seed: String },
     /// What an investment account holds on a day, read from a file the user gave or told in
     /// words (`investments::record`).
     Holdings { account: String, snapshot: investments::Snapshot },
@@ -691,7 +692,7 @@ impl Change {
             Change::Categories { .. } => "categories",
             Change::Schedules { .. } => "schedules",
             Change::Delete { .. } => "delete",
-            Change::Deposits { .. } => "transactions",
+            Change::TermDeposit { .. } | Change::Deposits { .. } => "transactions",
             Change::Holdings { .. } => "transactions",
         }
     }
@@ -1004,6 +1005,7 @@ impl Change {
                 }
                 b = workflows::apply(b, &json!({ "type": "bulk", "operation": "delete", "ids": ids }))?;
             }
+            Change::TermDeposit { params, seed } => urbudget_core::deposits::apply_seeded(&mut b, params, seed)?,
             Change::Deposits { account, picks } => {
                 let rows = waiting(&b, account)?;
                 let mut choices = vec![];
@@ -1377,6 +1379,7 @@ impl Change {
             Change::Categories { ops } => ops.is_empty(),
             Change::Schedules { ops } => ops.is_empty(),
             Change::Delete { ids } => ids.is_empty(),
+            Change::TermDeposit { .. } => false,
             Change::Deposits { picks, .. } => picks.is_empty(),
             Change::Holdings { snapshot, .. } => snapshot.positions.is_empty() && snapshot.total.trim().is_empty() && snapshot.cash.trim().is_empty(),
         }
@@ -1562,6 +1565,7 @@ impl Change {
             }
             Change::Schedules { ops } => Change::Schedules { ops: ops.iter().enumerate().filter(|(i, _)| !r.skips(&format!("h:{i}"))).map(|(_, op)| op.clone()).collect() },
             Change::Delete { ids } => Change::Delete { ids: ids.iter().filter(|id| !r.skips(&format!("t:{id}"))).cloned().collect() },
+            Change::TermDeposit { .. } => self.clone(),
             Change::Deposits { account, picks } => Change::Deposits { account: account.clone(), picks: picks.iter().filter(|p| !r.skips(&format!("d:{}", p.row))).cloned().collect() },
             Change::Holdings { account, snapshot } => {
                 let mut kept = snapshot.clone();
@@ -2106,6 +2110,7 @@ fn card_as(change: &Change, before: &Budget, after: &Budget, single: Option<bool
                 ..Card::default()
             })
         }
+        Change::TermDeposit { params, .. } => super::tools::term_deposits::card(params, before, after),
         Change::Deposits { account, picks } => {
             let was = Names::new(before);
             let waiting = waiting(before, account)?;

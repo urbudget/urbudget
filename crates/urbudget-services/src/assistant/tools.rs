@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 
 mod labels;
+pub(super) mod term_deposits;
 
 /// Everything a tool call can see.
 pub struct Context<'a> {
@@ -211,6 +212,8 @@ fn listed() -> Vec<Spec> {
             parameters: object(json!({ "accountId": { "type": "string", "description": "One account. Left out, every investment account a broker fills." } }), &[]),
             proposes: false,
         },
+        term_deposits::read_spec(),
+        term_deposits::proposal_spec(),
         Spec {
             name: "get_investments_report",
             description: "Report investment performance over a month range and current holdings across the selected accounts. Monthly balances follow net worth. Deposits and opening values brought into tracking are additions. Gain includes realised gains. Returns are cumulative and time-weight deposits. Current allocation is independent of the period. Positive balances determine shares. Net statement value already includes shorts and margin. Reconcile it to today's ledger by account using dated transfers. The 25 largest holdings include positions by account and known costs. Income and costs include reported dividends, withholding, fees and commissions. Untied dividends have no identified payer. Missing figures are unknown. Amounts use the budget currency unless marked otherwise. Returns and shares are percentages. Use get_holdings for one account. Explain results without buy or sell advice.",
@@ -1001,6 +1004,8 @@ pub fn call(name: &str, args: &Value, ctx: &Context) -> Outcome {
         "get_setup" => get_setup(args, ctx),
         "get_bank_sync" => get_bank_sync(ctx),
         "get_holdings" => get_holdings(args, ctx),
+        "get_term_deposits" => term_deposits::get(args, ctx),
+        "propose_term_deposit" => term_deposits::proposal(args, ctx),
         "get_investments_report" => get_investments_report(args, ctx),
         "get_app_guide" => read(super::guide::lookup(args, ctx.platform), tr("Looked at the app guide").to_owned()),
         "project_loan" => project_loan(args, ctx),
@@ -1052,7 +1057,7 @@ pub fn working(name: &str) -> String {
         "get_month" => t!("Looking at the month"),
         "find_transactions" => t!("Looking up transactions"),
         "payee_history" => t!("Checking payees"),
-        "get_report" | "get_investments_report" => t!("Adding up the numbers"),
+        "get_term_deposits" | "get_report" | "get_investments_report" => t!("Adding up the numbers"),
         "get_forecast" => t!("Looking ahead"),
         "get_setup" => t!("Looking at your accounts"),
         "get_bank_sync" => t!("Checking bank sync"),
@@ -1162,6 +1167,7 @@ fn get_month(args: &Value, ctx: &Context) -> Result<Outcome, String> {
         "activity": money(s.activity),
         "available": money(s.available),
         "income": money(s.income),
+        "termDepositProfitIncluded": money(s.deposit_income), "termDepositPrincipalThroughUnassigned": money(s.deposit_transfers),
         "netWorth": money(s.net_worth),
         "overspent": overspent,
         "groups": groups.into_iter().map(|(group, categories)| json!({ "group": group, "categories": categories })).collect::<Vec<_>>(),
@@ -1753,6 +1759,12 @@ fn get_investments_report(args: &Value, ctx: &Context) -> Result<Outcome, String
         output["note"] = json!("No investment account has holdings. The user can set one up in the app (get_app_guide, topic investments).");
     }
     let range = if from == to { month_label(&from) } else { t!("{from} to {to}", from = month_label(&from), to = month_label(&to)) };
+    if b.accounts.iter().any(|a| urbudget_core::deposits::is_account(a) && (filter.account_ids.is_empty() || filter.account_ids.contains(&a.id))) {
+        let mut deposits = r.term_deposits.clone().unwrap_or_default();
+        term_deposits::display(&mut deposits);
+        output["termDeposits"] = json!({"totals":deposits["totals"],"combined":deposits["combined"],"allocation":deposits["allocation"],"ladder":deposits["ladder"]});
+        output["note"] = json!("Term deposits are shown separately. Only brokerage accounts contribute to market performance and brokerage returns.");
+    }
     read(output, t!("Ran an investments report: {range}", range))
 }
 
@@ -3319,6 +3331,26 @@ pub mod tests {
         assert_eq!(nothing.step, "Couldn't prepare that change: That wouldn't change anything.");
         assert_eq!(nothing.output["error"], "That wouldn't change anything.");
         assert_eq!(call("no_such_tool", &json!({}), &ctx(&b, &files)).step, "Couldn't look that up");
+    }
+
+    #[test]
+    fn term_deposits_share_postings_and_review_ids() {
+        let mut b=sample();
+        b.accounts.push(serde_json::from_value(json!({"id":"cd","kind":"tracking","accountType":"termDeposit","name":"Bank CD","archived":false,"openingBalance":0})).unwrap());
+        let files=Files::empty();
+        let args=json!({"mode":"open","accountId":"cd","destination":"checking","reference":"0021","date":"2026-09-16","principal":"300","maturity":"2026-10-16","quoted":"12.55","plan":"redeem"});
+        let p=call("propose_term_deposit",&args,&ctx(&b,&files)).proposal.unwrap();
+        let change=p.change.as_ref().unwrap();
+        let after=change.run(b.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&after).unwrap(),serde_json::to_value(change.run(b.clone()).unwrap()).unwrap());
+        let d=call("get_term_deposits",&json!({}),&ctx(&after,&files)).output;
+        assert_eq!(d["totals"]["principal"],"300.00");
+        let term=&d["certificates"][0];
+        let pay=json!({"mode":"redeem","accountId":"cd","id":term["id"],"revision":term["revision"],"date":"2026-10-16","profit":"12.55"});
+        let p=call("propose_term_deposit",&pay,&ctx(&after,&files)).proposal.unwrap();
+        let paid=p.change.unwrap().run(after).unwrap();
+        let inv=call("get_investments_report",&json!({}),&ctx(&paid,&files)).output;
+        assert_eq!(inv["termDeposits"]["totals"]["gain"],"12.55");
     }
 
     fn ctx<'a>(b: &'a Budget, files: &'a Files) -> Context<'a> {

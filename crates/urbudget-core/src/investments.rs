@@ -347,8 +347,8 @@ pub fn read(b: &Budget) -> Vec<Holdings> {
         .collect()
 }
 /// The account types the apps know (accounts.ts).
-const ACCOUNT_TYPES: [&str; 18] = [
-    "checking", "savings", "cash", "creditCard", "lineOfCredit", "investment", "retirement", "property", "vehicle", "receivable",
+const ACCOUNT_TYPES: [&str; 19] = [
+    "checking", "savings", "cash", "creditCard", "lineOfCredit", "termDeposit", "investment", "retirement", "property", "vehicle", "receivable",
     "otherAsset", "mortgage", "autoLoan", "studentLoan", "personalLoan", "medicalDebt", "otherDebt", "otherLiability",
 ];
 /// The type an account was given, as the apps read it: its own, else the one the budget it was
@@ -371,7 +371,7 @@ pub fn invested_accounts(b: &Budget) -> HashSet<&str> {
     b.accounts
         .iter()
         .filter(|a| !a.on_budget())
-        .filter(|a| valued.contains(&a.id) || matches!(stated_type(a), Some("investment" | "retirement" | "otherAsset")))
+        .filter(|a| valued.contains(&a.id) || matches!(stated_type(a), Some("investment" | "retirement" | "otherAsset" | "termDeposit")))
         .map(|a| a.id.as_str())
         .collect()
 }
@@ -1241,7 +1241,7 @@ pub fn new_account(b: &Budget, id: &str, s: &flex::Account, name: Option<&str>) 
 /// statement that carries none; one given before is remembered.
 pub fn apply(mut b: Budget, account: &str, s: &flex::Account, manual: Option<&str>) -> Result<Budget, String> {
     let target = b.accounts.iter().find(|a| a.id == account).ok_or_else(|| t!("Account not found."))?;
-    if target.kind != AccountKind::Tracking {
+    if target.kind != AccountKind::Tracking || crate::deposits::is_account(target) {
         return Err(t!("Holdings go into a tracking account. Choose an Investment account, or let UrBudget add one."));
     }
     if let Some(other) = read(&b).into_iter().find(|h| h.source_account == s.id && h.account_id != account) {
@@ -1295,7 +1295,7 @@ fn decimal(cents: i64) -> Dec {
 /// - Figures in another currency need a rate, once: the last one given is used until another is.
 pub fn record(mut b: Budget, account: &str, snap: Snapshot) -> Result<Budget, String> {
     let target = b.accounts.iter().find(|a| a.id == account).ok_or_else(|| t!("Account not found."))?;
-    if target.kind != AccountKind::Tracking {
+    if target.kind != AccountKind::Tracking || crate::deposits::is_account(target) {
         return Err(t!("Holdings go into a tracking account. Choose an Investment account, or let UrBudget add one."));
     }
     if !SOURCES.contains(&snap.source.as_str()) {

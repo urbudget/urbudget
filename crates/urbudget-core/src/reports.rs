@@ -21,6 +21,8 @@ pub struct Filter {
 pub struct Month {
     pub month: String,
     pub income: i64,
+    #[serde(skip)]
+    pub(crate) deposit_income: i64,
     pub spending: i64,
     /// Money the budget accounts moved into investment accounts, less what came back out of
     /// them (`investments::invested_accounts`). It is neither spending nor income here.
@@ -271,6 +273,7 @@ pub fn calculate_on(b: &Budget, f: &Filter, today: Option<&str>) -> Result<Repor
     let mut days = BTreeMap::new();
     let mut income = 0;
     let mut spending = 0;
+    let profits = crate::deposits::profit_ids(b);
     let mut invested = 0;
     let mut opening_accounts: BTreeMap<_, _> = b
         .accounts
@@ -314,6 +317,7 @@ pub fn calculate_on(b: &Budget, f: &Filter, today: Option<&str>) -> Result<Repor
             income: 0,
             spending: 0,
             invested: 0,
+            deposit_income: 0,
             net_income: 0,
             assets: 0,
             debt: 0,
@@ -357,6 +361,7 @@ pub fn calculate_on(b: &Budget, f: &Filter, today: Option<&str>) -> Result<Repor
                         continue;
                     }
                     spending::Part::Income(amount) => {
+                        if profits.contains(ledger::saved_id(t)) { row.deposit_income += amount; }
                         row.income += amount;
                         *row.income_sources.entry(payee_name.to_owned()).or_default() += amount;
                         continue;
@@ -603,6 +608,7 @@ pub(crate) fn project(b: &Budget, today: &str, through: &str, account_ids: &[Str
     let accounts: HashMap<_, _> = b.accounts.iter().map(|a| (a.id.as_str(), a)).collect();
     let on_budget = |id: &str| accounts.get(id).is_some_and(|a| a.on_budget());
     let investing = crate::investments::invested_accounts(b);
+    let deposit_profits = crate::deposits::profit_ids(b);
     let payment_categories: HashSet<_> = b.categories.iter().filter(|c| c.payment_account().is_some())
         .map(|c| c.id.as_str()).collect();
     let mut balances: BTreeMap<String, i64> = b
@@ -674,7 +680,7 @@ pub(crate) fn project(b: &Budget, today: &str, through: &str, account_ids: &[Str
                     }).sum()
                 };
                 // Reports already include all entered income in today's month.
-                if income != 0 && ids.contains(account) && (schedule.is_some() || date[..7] != today[..7]) {
+                if income != 0 && !deposit_profits.contains(t.extra.get("parentId").and_then(serde_json::Value::as_str).unwrap_or(&t.id)) && ids.contains(account) && (schedule.is_some() || date[..7] != today[..7]) {
                     let v = income_by_month.entry(date[..7].to_owned()).or_default();
                     *v = v.checked_add(income).ok_or_else(|| t!("Forecast totals exceed the safe numeric range."))?;
                 }
@@ -853,6 +859,10 @@ pub(crate) fn project(b: &Budget, today: &str, through: &str, account_ids: &[Str
                 });
             }
         }
+    }
+    for e in crate::deposits::forecast_events(b,today,through,&events)? {
+        work.event(e.amount)?;
+        events.push(e);
     }
     let incomplete = loan.incomplete;
     let loans: Vec<_> = loan.payments.into_iter()

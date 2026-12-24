@@ -225,7 +225,7 @@ enum Investments {
             let id = account.text("id")
             guard let type = accounts?.account(id)?.type else { return false }
             return account.text("kind") == "tracking" && !account.flag("archived") && !filled.contains(id)
-                && accounts?.types[type]?.liability == false
+                && type != "termDeposit" && accounts?.types[type]?.liability == false
         }
     }
 

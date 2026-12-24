@@ -4381,4 +4381,9 @@
     <string name="your_targets_cover_every_bill_ahead">Suas metas cobrem todas as próximas contas.</string>
     <string name="youre_covered_through_month">Tudo coberto até %1$s</string>
     <string name="until_you_add_your_income_the_days_only_show_what_goes_out">Até você adicionar sua receita, os dias mostram só o que sai.</string>
+    <string name="account_type_term_deposit">Depósitos a prazo</string>
+    <string name="term_deposits_all">Todos os bancos</string>
+    <string name="term_deposits_due">%1$s vencidos</string>
+    <string name="term_deposits_from">Mês inicial</string>
+    <string name="term_deposits_to">Mês final</string>
 </resources>

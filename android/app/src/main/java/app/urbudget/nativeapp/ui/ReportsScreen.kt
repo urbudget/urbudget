@@ -355,7 +355,7 @@ internal fun ReportsScreen(budget: JSONObject, report: JSONObject?, summary: JSO
         if (from != null) { restoring = from; chooseView(from.view) } else overview()
     }
     // The Investments report is there only while an account has holdings; left open, it goes with them.
-    val holdings = remember(budget) { holdingAccountIds(budget).isNotEmpty() }
+    val holdings = remember(budget) { holdingAccountIds(budget).isNotEmpty() || budget.rows("accounts").any { it.text("accountType") == "termDeposit" } }
     // A report search opened (Request 57): its view, over its months when it has them. Taken once.
     var requestDone by remember { mutableIntStateOf(0) }
     val visible = LocalTabVisible.current
@@ -479,7 +479,7 @@ private suspend fun loadOverview(vm: BudgetViewModel, budget: JSONObject, scope:
  * months either side, so going to one of them on the overview shows its cards at once too.
  */
 internal fun warmReportsOverview(vm: BudgetViewModel, budget: JSONObject, month: String, language: Any?, open: Boolean) {
-    val holdings = holdingAccountIds(budget).isNotEmpty()
+    val holdings = holdingAccountIds(budget).isNotEmpty() || budget.rows("accounts").any { it.text("accountType") == "termDeposit" }
     val today = LocalDate.now()
     val shown = runCatching { YearMonth.parse(month) }.getOrNull() ?: return
     val months = listOfNotNull(if (open) null else "this" to month, "before" to shown.minusMonths(1).toString(), "after" to shown.plusMonths(1).toString())
@@ -516,6 +516,9 @@ private fun ReportsOverview(budget: JSONObject, month: String, onMonth: (String)
                 PageContent(page) { PageList(Modifier.fillMaxSize(), list, PaddingValues(start = Gutter, end = Gutter, bottom = DockRoom)) {
                     item(key = "month", contentType = "month") {
                         Row(Modifier.fillMaxWidth()) { Box(Modifier.tourTarget(pageTarget(PageHelp.REPORTS, "range"))) { MonthSelector(month, onMonth) } }
+                    }
+                    if (budget.rows("accounts").any { it.text("accountType") == "termDeposit" }) item(key = "deposits") {
+                        TermDepositEntry(budget, vm, Modifier.fillMaxWidth().padding(vertical = 6.dp), month = month)
                     }
                     if (failed != null) item(key = "error", contentType = "error") {
                         Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -705,6 +708,8 @@ private fun ReportPage(
             if (categoriesApply(view)) categories.sorted() else emptyList(), attempt, today.toString())
     }
     val key = keyFor(info.id)
+    val deposits = investing && budget.rows("accounts").any { it.text("accountType") == "termDeposit" && (key.accounts.isEmpty() || it.text("id") in key.accounts) }
+    val depositsOnly = deposits && holdingAccountIds(budget).none { key.accounts.isEmpty() || it in key.accounts }
     val latestKey by rememberUpdatedState(key)
     var data by remember { mutableStateOf<ScopedResult<ReportData>?>(null) }
     var error by remember { mutableStateOf<ScopedResult<String>?>(null) }
@@ -1166,9 +1171,10 @@ private fun ReportPage(
                     }
                 }
                 exportError?.let { message -> item(key = "exportError", contentType = "error") { Box(Modifier.padding(top = 10.dp)) { FormError(message) } } }
+                if (deposits) item(key = "termDeposits") { DepositReportSection(budget, vm, info.id, key.from, key.to, today.toString(), key.accounts) }
                 if (forecast) forecastBody(forecastShown?.value, ahead, { ahead = it }, forecastFailed, { attempt++ }, { everydayOpen = true }, { setForecast("everyday" to null) }, { incomeOpen = true },
                     "fold:forecast" in expanded, pick) { actions.toggleExpand("fold:forecast") }
-                else if (failed == null) {
+                else if (failed == null && !depositsOnly) {
                     val body = shown?.value
                     if (body != null) reportBody(body, bodyActions, expanded, payeeQuery, { payeeQuery = it }, filteredPayees ?: payeeView?.rows.orEmpty(), pick)
                     else if (latest?.scope == viewKey) item(key = "empty", contentType = "empty") { EmptyState(stringResource(R.string.reports_empty_title), stringResource(R.string.reports_empty_detail)) }

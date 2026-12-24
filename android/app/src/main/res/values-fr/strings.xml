@@ -4381,4 +4381,9 @@
     <string name="your_targets_cover_every_bill_ahead">Vos objectifs couvrent toutes les factures à venir.</string>
     <string name="youre_covered_through_month">Tout est couvert jusqu’en %1$s</string>
     <string name="until_you_add_your_income_the_days_only_show_what_goes_out">Tant que vous n’avez pas ajouté vos revenus, les jours n’affichent que ce qui sort.</string>
+    <string name="account_type_term_deposit">Dépôts à terme</string>
+    <string name="term_deposits_all">Toutes les banques</string>
+    <string name="term_deposits_due">%1$s à échéance</string>
+    <string name="term_deposits_from">Mois de début</string>
+    <string name="term_deposits_to">Mois de fin</string>
 </resources>

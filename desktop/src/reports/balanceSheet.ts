@@ -11,6 +11,7 @@ const NAMES: Record<string, string> = {
   property: msg("Property"),
   vehicles: msg("Vehicles"),
   receivables: msg("Receivables"),
+  termDeposits: msg("Term deposits"),
   otherAssets: msg("Other assets"),
   inCredit: msg("Accounts in credit"),
   creditCards: msg("Credit cards"),

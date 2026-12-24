@@ -471,6 +471,7 @@ fun sectionLabel(section: String): String = when (section) {
     OTHER_INVESTMENTS -> Words[R.string.section_other_investments]
     "property" -> Words[R.string.section_property]
     "vehicles" -> Words[R.string.section_vehicles]
+    "termDeposits" -> Words[R.string.account_type_term_deposit]
     "receivables" -> Words[R.string.section_receivables]
     "otherAssets" -> Words[R.string.section_other_assets]
     "creditCards" -> Words[R.string.section_credit_cards]
@@ -557,7 +558,7 @@ fun parseReportBudget(budget: JSONObject, today: LocalDate): ReportBudget {
         val t = s.optJSONObject("transaction") ?: return@mapNotNull null
         t.str("transferAccountId").takeIf { it.isNotBlank() }?.let { s.str("id") to (t.str("accountId") to it) }
     }.toMap()
-    return ReportBudget(budget.str("currency"), accounts, categories, groupOf, nameOf, spending.toList(), earliest.take(7), holdingAccountIds(budget), transfers)
+    return ReportBudget(budget.str("currency"), accounts, categories, groupOf, nameOf, spending.toList(), earliest.take(7), holdingAccountIds(budget) + budget.list("accounts").filter { it.str("accountType") == "termDeposit" }.map { it.str("id") }, transfers)
 }
 
 

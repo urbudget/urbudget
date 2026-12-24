@@ -828,6 +828,11 @@
     <string name="account_type_savings">Savings</string>
     <string name="account_type_cash">Cash</string>
     <string name="account_type_line_of_credit">Line of credit</string>
+    <string name="term_deposits_due">%1$s due</string>
+    <string name="term_deposits_all">All banks</string>
+    <string name="term_deposits_from">From month</string>
+    <string name="term_deposits_to">To month</string>
+    <string name="account_type_term_deposit">Term deposits</string>
     <string name="account_type_investment">Investment</string>
     <string name="account_type_retirement">Retirement</string>
     <string name="account_type_mortgage">Mortgage</string>

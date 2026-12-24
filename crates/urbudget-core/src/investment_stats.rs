@@ -1074,6 +1074,9 @@ pub struct Portfolio {
     pub income: Income,
     /// Open investment and retirement accounts that nothing fills.
     pub unfilled: Vec<String>,
+    /// Ledger-backed term accounts are independent of broker pricing, performance and yield.
+    #[serde(rename = "termDeposits", skip_serializing_if = "Option::is_none")]
+    pub term_deposits: Option<serde_json::Value>,
 }
 
 /// An account's balance at a month's end by what it was in: the snapshot kept for that month,
@@ -1591,7 +1594,16 @@ pub fn portfolio_on(b: &Budget, f: &reports::Filter, today: Option<&str>) -> Res
         .filter(|a| a.extra.get("accountType").and_then(|v| v.as_str()).is_some_and(|kind| kind == "investment" || kind == "retirement"))
         .map(|a| a.id.clone())
         .collect();
-    Ok(Portfolio { from: f.from.clone(), to: f.to.clone(), total, months: by_month, accounts, allocation, holdings: merged, income, unfilled })
+    let term_deposits = if b.accounts.iter().any(|a| crate::deposits::is_account(a) && wanted(&a.id)) {
+        let mut data = crate::deposits::report(b, &serde_json::json!({"from":f.from,"to":f.to,"accountIds":f.account_ids,"today":allocation.balance_on}))?;
+        data["combined"] = serde_json::json!({
+            "brokerBalance": allocation.balance, "balance": allocation.balance + data["totals"]["balance"].as_i64().unwrap_or(0),
+            "brokerNetIncome": income.net, "netIncome": income.net + data["totals"]["gain"].as_i64().unwrap_or(0),
+            "unreportedBrokerIncome":income.silent.len(), "brokerAccounts":accounts.len(),
+        });
+        Some(data)
+    } else { None };
+    Ok(Portfolio { term_deposits, from: f.from.clone(), to: f.to.clone(), total, months: by_month, accounts, allocation, holdings: merged, income, unfilled })
 }
 
 /// The investments report as a CSV file: its months with each account's value, then today's
@@ -1661,6 +1673,9 @@ pub fn csv(b: &Budget, report: &Portfolio) -> Result<String, String> {
             let earned = h.yielded.map(|rate| format!("{:.2}%", rate * 100.0)).unwrap_or_default();
             w.write_record([h.name.clone(), h.symbol.clone(), plain(h.dividends), plain(h.tax), known(h.value), earned]).map_err(|e| e.to_string())?;
         }
+    }
+    if let Some(cd) = &report.term_deposits {
+        crate::deposits::write_csv(&mut w, cd)?;
     }
     String::from_utf8(w.into_inner().map_err(|e| e.to_string())?).map_err(|e| e.to_string())
 }

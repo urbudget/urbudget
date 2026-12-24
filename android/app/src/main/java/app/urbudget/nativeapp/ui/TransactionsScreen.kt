@@ -769,6 +769,9 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
                         { reconcile(account) }, { editAccount(account) }, if (accountsView?.get(accountFilter)?.cardDestination == true) ({ payCard(account.text("id")) }) else null,
                         pageItem().padding(horizontal = cardInset).padding(bottom = 14.dp))
                 }
+                if (account?.text("accountType") == "termDeposit" && !selecting) item(key = "deposits") {
+                    TermDepositEntry(budget, vm, pageItem().padding(horizontal = cardInset).padding(bottom = 12.dp), accountFilter)
+                }
                 // A loan's figures and payoff planner (LoanHeader.kt), or a debt's prompt to add them.
                 if (account != null && summary != null && loanShown) item(key = "loan", contentType = "loan") {
                     LoanHeader(account, budget, accountBalance, vm, pageItem().padding(horizontal = cardInset).padding(bottom = 14.dp))

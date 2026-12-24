@@ -158,7 +158,7 @@ internal object Investments {
     fun targets(budget: JSONObject, view: AccountView): List<JSONObject> {
         val filled = budget.records(KEY).mapTo(HashSet()) { it.optString("accountId") }
         return budget.records("accounts").filter {
-            it.optString("kind") == "tracking" && !it.optBoolean("archived") && it.optString("id") !in filled && !view.loanType(view[it.optString("id")]?.type.orEmpty())
+            it.optString("kind") == "tracking" && !it.optBoolean("archived") && it.optString("accountType") != "termDeposit" && it.optString("id") !in filled && !view.loanType(view[it.optString("id")]?.type.orEmpty())
         }
     }
 

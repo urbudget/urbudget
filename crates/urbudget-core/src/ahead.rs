@@ -241,12 +241,14 @@ pub(crate) fn day_in(month: NaiveDate, day: u32) -> Option<NaiveDate> {
 
 /// The day of the largest income into these accounts in the latest of the last three months with
 /// any, or else in this month so far: a new budget's first salary.
-fn learned_payday(entries: &[Cow<Transaction>], ids: &HashSet<String>, today: NaiveDate) -> Option<u32> {
+fn learned_payday(b:&Budget, entries: &[Cow<Transaction>], ids: &HashSet<String>, today: NaiveDate) -> Option<u32> {
+    let profits=crate::deposits::profit_ids(b);
     let today_text = today.to_string();
     for back in [1, 2, 3, 0] {
         let month = today.with_day(1)?.checked_sub_months(Months::new(back))?.format("%Y-%m").to_string();
         let mut best: Option<(i64, &str)> = None;
         for t in entries.iter().filter(|t| t.date.starts_with(&month) && t.date <= today_text && t.transfer_account_id.is_none() && ids.contains(&t.account_id)) {
+            if profits.contains(ledger::saved_id(t)) { continue; }
             let amount: i64 = t.splits.iter().filter(|p| matches!(ledger::classify(t, p, p.amount), ledger::Flow::Income))
                 .map(|p| p.amount).sum();
             if amount > 0 && best.is_none_or(|(most, _)| amount > most) {
@@ -357,7 +359,7 @@ pub(crate) fn ahead(b: &Budget, k: &Known) -> Result<Ahead, String> {
         })
         .count() as u32;
     let (past, now) = (&k.months[3 - history_months as usize..3], &k.months[3]);
-    let (history_spending, history_income) = (average_of(past, |m| m.spending), average_of(past, |m| m.income));
+    let (history_spending, history_income) = (average_of(past, |m| m.spending), average_of(past, |m| m.income - m.deposit_income));
 
     // The plan: targets that are spending, each as a bill on its due dates or spread over the month.
     // A schedule that repeats in a category already says what it costs and when, as a planned
@@ -491,7 +493,7 @@ pub(crate) fn ahead(b: &Budget, k: &Known) -> Result<Ahead, String> {
     let projection = |month: NaiveDate| IncomeProjection {
         month,
         expected: income_in(month),
-        entered: if month == this_month { now.income } else { 0 },
+        entered: if month == this_month { now.income - now.deposit_income } else { 0 },
         scheduled: k.income_by_month.get(&month.format("%Y-%m").to_string()).copied().unwrap_or(0),
     };
     let income = ahead_months.iter().map(|m| projection(*m).remaining()).max().unwrap_or(0);
@@ -500,7 +502,7 @@ pub(crate) fn ahead(b: &Budget, k: &Known) -> Result<Ahead, String> {
     let payday = match typed_payday {
         Some(0) => None,
         Some(day) => Some(day),
-        None => learned_payday(k.entries, k.ids, k.today),
+        None => learned_payday(b,k.entries, k.ids, k.today),
     };
     if let Some(day) = payday {
         for month in &ahead_months {

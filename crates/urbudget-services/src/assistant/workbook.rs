@@ -197,7 +197,7 @@ fn source_from(s: &Value, names: &Names, month: &str) -> Result<Source, String> 
             let (from, to) = range(s, month)?;
             Ok(Source::Months { from, to, account_ids: accounts()? })
         }
-        "investments" | "holdings" if crate::investments::read(names.budget).is_empty() => {
+        kind @ ("investments" | "holdings") if crate::investments::read(names.budget).is_empty() && (kind == "holdings" || !names.budget.accounts.iter().any(urbudget_core::deposits::is_account)) => {
             Err("No investment account has holdings, so there is nothing for this sheet. Use get_holdings to see what there is.".into())
         }
         "investments" => {
@@ -643,6 +643,15 @@ fn investments(from: &str, to: &str, account_ids: &[String], b: &Budget) -> Resu
         col("Gain", Kind::Money, true),
     ];
     columns.extend(r.accounts.iter().map(|a| col(&names.account(&a.account_id), Kind::Money, false)));
+    let cd = r.term_deposits.as_ref().and_then(|d|d["months"].as_array());
+    if cd.is_some(){
+        columns[1] = col("Broker value", Kind::Money, false);
+        columns[2] = col("Broker contributions", Kind::Money, true);
+        columns[3] = col("Broker gain", Kind::Money, true);
+        for (label,sum) in [("Term deposits",false),("Distributed profit",true),("Retained profit",true),("Deposit fees",true),("Net deposit earnings",true),("Combined balance",false)]{
+            columns.push(col(label,Kind::Money,sum));
+        }
+    }
     let rows = r
         .months
         .iter()
@@ -650,6 +659,10 @@ fn investments(from: &str, to: &str, account_ids: &[String], b: &Budget) -> Resu
             let mut row = vec![Cell::Month(m.month.clone()), Cell::Money(m.value), Cell::Money(m.put), Cell::Money(m.gain)];
             // Empty until the account is tracked.
             row.extend(r.accounts.iter().map(|a| m.by_account.get(&a.account_id).map_or(Cell::Empty, |value| Cell::Money(*value))));
+            if let Some(d) = cd.and_then(|months|months.iter().find(|v|v["month"]==m.month)){
+                for key in ["balance","distributed","retained","fees","gain"]{row.push(Cell::Money(d[key].as_i64().unwrap_or(0)))}
+                row.push(Cell::Money(m.value+d["balance"].as_i64().unwrap_or(0)));
+            }
             row
         })
         .collect();

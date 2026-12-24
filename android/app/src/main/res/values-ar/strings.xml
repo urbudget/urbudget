@@ -5405,4 +5405,9 @@
     <string name="your_targets_cover_every_bill_ahead">تغطي أهدافك كل الفواتير القادمة.</string>
     <string name="youre_covered_through_month">كل شيء مغطى حتى \u2068%1$s\u2069</string>
     <string name="until_you_add_your_income_the_days_only_show_what_goes_out">إلى أن تضيف دخلك، تعرض الأيام المبالغ الصادرة فقط.</string>
+    <string name="account_type_term_deposit">الودائع لأجل</string>
+    <string name="term_deposits_all">كل البنوك</string>
+    <string name="term_deposits_due">\u2068%1$s\u2069 مستحقة</string>
+    <string name="term_deposits_from">من شهر</string>
+    <string name="term_deposits_to">إلى شهر</string>
 </resources>

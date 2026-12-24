@@ -73,7 +73,7 @@ budget that has moved. One server serves both. The server goes first, the apps a
 turns a switch on the day: an account moves once all its devices have the new app
 ([SYNC_V2.md](web/SYNC_V2.md#deployment-boundary)).
 
-1. **Server.** Run **Deploy site** on `main`. It applies pending migrations through 0033 and then deploys.
+1. **Server.** Run **Deploy site** on `main`. It applies pending migrations through [0034](web/migrations/0034_sync_update_turns.sql) and then deploys.
    If it stops halfway, the server that's live goes on working on the new database. The site's
    pages go live with it, so a few help sentences describe the new apps before they're out.
    Released apps should notice nothing. Check that before going on: sign in, edit and sync with one.
@@ -100,7 +100,7 @@ turns a switch on the day: an account moves once all its devices have the new ap
 - Before any budget has been shared, a rollback to an older server is an option only if it
   supports the migrated database and the platform permits rollback. Budgets that have moved
   may have to keep new edits on each device until a compatible server is back.
-- Once sharing has begun, keep a resource-aware server compatible with migrations through 0033.
+- Once sharing has begun, keep a resource-aware server compatible with migrations through 0034.
   Close admissions and set the sponsoring percentage to zero. Pause ordinary shared writes
   if needed. Preserve access checks, withdrawals, pending receipts and key maintenance.
   Follow the [sharing controls](web/SYNC_V2.md#local-sharing-and-upgrades) and roll forward
@@ -109,6 +109,14 @@ turns a switch on the day: an account moves once all its devices have the new ap
 Schedule shared budgets and live updates separately. The Durable Object needed for live
 updates has its own deployment and rollback boundary. Local history trials do not enable
 file conversion or authorize a release.
+
+**Term deposits and older devices**
+
+Creating a term deposit account requires budget schema 5 and SQLite protocol 7.
+Test the first edit with a copy of an older budget and verify the pre-upgrade backup.
+Older apps must update before they can write that budget again, even after undo.
+Opening an ordinary budget leaves its format unchanged. Protocol 6 remains reserved
+for the retired history experiment. Keep those files out of the upgrade path.
 
 ## One-time setup for the phone apps
 

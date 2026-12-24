@@ -27,6 +27,7 @@ export const ACCOUNT_TYPES: { group: string; kind: Account["kind"]; types: [stri
     kind: "tracking",
     types: [
       ["investment", msg("Investment")],
+      ["termDeposit", msg("Term deposits")],
       ["retirement", msg("Retirement")],
       ["property", msg("Property")],
       ["vehicle", msg("Vehicle")],
@@ -98,6 +99,7 @@ export type AccountUpdateRequest = {
   balanceMode?: BalanceMode;
 };
 export type AccountUpdateImpact = {
+  depositImpact?: string;
   paymentCategory?: [string, string];
   paymentCategoryAdded: boolean;
   loanCapableBefore: boolean;

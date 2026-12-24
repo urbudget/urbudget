@@ -4101,4 +4101,9 @@
     <string name="your_targets_cover_every_bill_ahead">今後の請求はすべて目標額で賄えます。</string>
     <string name="youre_covered_through_month">%1$sまでは賄えます</string>
     <string name="until_you_add_your_income_the_days_only_show_what_goes_out">収入を入力するまで、各日には出ていくお金だけが表示されます。</string>
+    <string name="account_type_term_deposit">定期預金</string>
+    <string name="term_deposits_all">すべての銀行</string>
+    <string name="term_deposits_due">期日到来 %1$s 件</string>
+    <string name="term_deposits_from">開始月</string>
+    <string name="term_deposits_to">終了月</string>
 </resources>
