@@ -60,7 +60,13 @@ jobs:
         with:
           rust-targets: aarch64-linux-android,x86_64-linux-android
 
-      - name: Test, lint and build the signed bundle
+      # Match android-native.yml. Gradle can otherwise compile both Kotlin
+      # variants concurrently and exhaust the hosted runner's memory.
+      - name: Run Android unit tests
+        working-directory: android
+        run: bash gradlew --no-daemon --max-workers=2 :app:testDebugUnitTest
+
+      - name: Lint and build the signed bundle
         working-directory: android
         env:
           UPLOAD_KEYSTORE_BASE64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
@@ -77,7 +83,7 @@ jobs:
           chmod 600 "$URBUDGET_ANDROID_KEYSTORE"
           code=()
           if [ -n "$VERSION_CODE" ]; then code=("-PversionCode=$VERSION_CODE"); fi
-          bash gradlew --no-daemon "${code[@]}" :app:testDebugUnitTest :app:lintRelease :app:bundleRelease
+          bash gradlew --no-daemon --max-workers=2 "${code[@]}" :app:lintRelease :app:bundleRelease
           bundle=app/build/outputs/bundle/release/app-release.aab
           jarsigner -verify "$bundle"
           unzip -l "$bundle" | grep -qE 'META-INF/.*\.(RSA|EC|DSA)$' || { echo "::error::The bundle isn't signed."; exit 1; }
