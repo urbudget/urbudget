@@ -46,7 +46,7 @@ class PageLoadingGuardTest {
         "ReportsScreen.kt: LaunchedEffect(portfolioKey, needsPortfolio) {" to "The same report page's portfolio.",
         "ReportsScreen.kt: LaunchedEffect(one, retry, statementHidden) {" to "The Net worth page's statement for its pinned month, in its own dialog, read again when Hide amounts changes.",
         "ReportsScreen.kt: LaunchedEffect(key, sheeted) {" to "The same report page's balance sheet, the engine's statement for the Balance sheet view.",
-        "ReportsScreen.kt: LaunchedEffect(key, saving) {" to "The same report page's savings and certificates, for the Savings & Deposits report.",
+        "ReportsScreen.kt: LaunchedEffect(savingsKey, saving) {" to "The same report page's savings and certificates, scoped to the filter and language.",
         "ReportsScreen.kt: LaunchedEffect(viewKey, current != null, held != null, statement != null, saved != null, spendable != null) {" to "The same report page's view, built from its figures.",
         "ReportsScreen.kt: LaunchedEffect(forecastKey, forecastReport) {" to "The same report page's forecast.",
         "ReportsScreen.kt: LaunchedEffect(forecastViewKey, forecastCurrent != null) {" to "The same report page's forecast view.",
