@@ -34,6 +34,17 @@ async function latest(env: Env): Promise<Release | null> {
 
 export const releases = new Hono<AppEnv>();
 
+// A direct installer can precede Microsoft certification by days. This
+// advisory never conveys installer URLs, credentials or eligibility.
+releases.get("/microsoft-store", (c) => {
+  c.header("Cache-Control", "public, max-age=300");
+  const version = c.env.MICROSOFT_STORE_VERSION;
+  if (!version) return c.body(null, 204);
+  if (!/^(?:0|[1-9]\d{0,5})(?:\.(?:0|[1-9]\d{0,5})){2}$/.test(version))
+    return c.body(null, 503);
+  return c.json({ version });
+});
+
 releases.get("/latest", async (c) => {
   const release = await latest(c.env);
   if (!release) throw new ApiError(404, "no_release", "No version has been published yet.");

@@ -36,7 +36,7 @@ const BAD_KEY: &str = "SHARING_KEY: Unable to authenticate the resource key.";
 /// What has to be in `b` before a shared budget opens: this account's sharing keys, and the
 /// records of who is in what that this device may go by.
 pub(super) async fn ensure(transport: &Transport<'_>, library: &Library, b: &mut Value, key: &crypto::Key) -> Result<()> {
-    if b["sharing"] == true && !b["sharingKey"].is_object() {
+    if !crate::format::COMPATIBILITY_RELEASE && b["sharing"] == true && !b["sharingKey"].is_object() {
         let proposal = provision(key, b)?;
         let response: Value = transport.read_json(transport.scoped(Method::POST, "/sharing/keys", b)?.json(&proposal))
             .await?;

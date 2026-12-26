@@ -104,11 +104,13 @@ it("turns on asking before reconciled entries change in the account's settings (
   const save = vi.fn();
   const cash = { id: "cash", name: "Cash", kind: "cash" as const, accountType: "cash", openingBalance: 30000, archived: false };
   const budget = { schemaVersion: 2, accounts: [cash], categories: [], transactions: [], assignments: [], name: "B", currency: "SAR" } as unknown as Budget;
-  render(<AccountForm initial={cash} budget={budget} close={() => {}} save={save} />);
+  const form = (schemaVersion: number) => <AccountForm initial={cash} budget={{ ...budget, schemaVersion }} close={() => {}} save={save} />;
+  const { rerender } = render(form(2));
+  expect(screen.queryByLabelText("Ask before reconciled entries change")).toBeNull();
+  rerender(form(3));
   const toggle = screen.getByLabelText("Ask before reconciled entries change") as HTMLInputElement;
   expect(toggle.checked).toBe(false);
   fireEvent.click(toggle);
-  // On a budget of the older format too, nothing says the budget's format changes: it does so silently.
   expect(screen.queryByText(/budget format/)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Update account" }));
   expect(save.mock.calls[0][0].confirmReconciledChanges).toBe(true);

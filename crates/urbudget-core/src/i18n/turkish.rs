@@ -125,6 +125,7 @@ pub(super) const MESSAGES: &[(&str, &str)] = &[
     ("You already have this budget. It's under Shared budgets.", "Bu bütçe zaten sizde var. Paylaşılan bütçeler bölümünde bulabilirsiniz."),
     ("Your change to “{name}” couldn't be combined with a change from another device, so it wasn't kept. Check it, and make the change again if you still need it.", "“{name}” üzerindeki değişikliğiniz başka bir cihazdaki değişiklikle birleştirilemediği için korunmadı. Kontrol edin ve hâlâ gerekiyorsa değişikliği yeniden yapın."),
     ("One of your changes couldn't be combined with a change from another device, so it wasn't kept. Check what you changed last in this budget.", "Değişikliklerinizden biri başka bir cihazdaki değişiklikle birleştirilemediği için korunmadı. Bu bütçede en son neyi değiştirdiğinizi kontrol edin."),
+    ("This change needs a newer version of UrBudget. Nothing was changed.", "Bu değişiklik için UrBudget’ın daha yeni bir sürümü gerekiyor. Hiçbir değişiklik yapılmadı."),
     ("Update UrBudget to open this budget.", "Bu bütçeyi açmak için UrBudget'ı güncelleyin."),
     ("You're offline. Your changes are saved on this device and will sync when you're back online.", "Çevrimdışısınız. Değişiklikleriniz bu cihazda kayıtlı ve yeniden çevrimiçi olduğunuzda eşitlenecek."),
     ("Sync is busy right now. Your changes are saved on this device and will sync soon.", "Eşitleme şu anda yoğun. Değişiklikleriniz bu cihazda kayıtlı ve kısa süre içinde eşitlenecek."),

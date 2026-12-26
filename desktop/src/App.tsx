@@ -1,3 +1,4 @@
+import { supportsPlans } from "./budgetFeatures";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
@@ -998,7 +999,8 @@ export default function App() {
       else if (d.kind === "reconcile" && account) setDialog({ type: "reconcile", account });
       else if (d.kind === "payment" && account) setDialog({ type: "payment", account });
       else if (d.kind === "loan" && account) {
-        if (d.action === "record") loanActions.record(account);
+        if (!supportsPlans(budget)) loanActions.details(account);
+        else if (d.action === "record") loanActions.record(account);
         else if (d.action === "setup") (loanActions.setup ?? loanActions.plan)(account);
         else if (d.action === "plan") loanActions.plan(account);
         else loanActions.details(account);
@@ -1313,7 +1315,7 @@ export default function App() {
     <BudgetAccess.Provider value={permissions}>
     <HeaderSlotElements.Provider value={headerSlots}>
     <GuideActionsContext.Provider value={guideActions}>
-    <LoanActionsContext.Provider value={loanActions}>
+    <LoanActionsContext.Provider value={supportsPlans(budget) ? loanActions : null}>
     <InvestmentActionsContext.Provider value={investmentActions}>
     <div
       className={`app-shell${assistantOpen ? " with-assistant" : ""}${customTitleBar ? " has-titlebar" : ""}`}
@@ -1352,7 +1354,7 @@ export default function App() {
         onExportAccount={permissions.canManage ? exportAccount : undefined}
         onSync={(account) => setDialog({ type: "bankSync", account })}
         onSyncDetails={(account) => setDialog({ type: "bankSyncDetails", account })}
-        onLoan={loanActions.plan}
+        onLoan={supportsPlans(budget) ? loanActions.plan : loanActions.details}
         onSetArchived={setAccountArchived}
         onSwitchBudget={(id) => void switchBudget(id).catch(() => {})}
         onSharing={() => openSettings("sync", budgetId)}

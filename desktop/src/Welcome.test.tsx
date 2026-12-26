@@ -8,6 +8,7 @@ vi.mock("./bridge", async () => {
     api: withEngine({
       listBudgets: vi.fn(async () => []),
       createBudget: vi.fn(async () => "sample-id"),
+      restoreAsNew: vi.fn(async () => "restored-id"),
       deleteBudget: vi.fn(async () => []),
       budgetTemplates: vi.fn(async () => templatesFixture()),
       guideLesson: vi.fn(async () => [
@@ -239,11 +240,11 @@ it("keeps YNAB, a backup file and signing in behind I already have a budget", as
   fireEvent.click(screen.getByRole("button", { name: "I already have a budget" }));
   expect(screen.getByRole("heading", { name: "I already have a budget" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Create my budget" })).toBeNull();
-  for (const name of [/Bring it over from YNAB/, /Use YNAB's export file/, /Restore a backup file/, /Sign in and sync/])
+  for (const name of [/Bring it over from YNAB/, /Use YNAB's export file/, /Restore a backup file/, /Sign in to sync with your other devices/])
     expect(screen.getByRole("button", { name })).toBeTruthy();
   // Account and Sync left the first screen: they're here, behind their row.
   expect(screen.queryByText("Account and Sync panels")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: /Sign in and sync/ }));
+  fireEvent.click(screen.getByRole("button", { name: /Sign in to sync with your other devices/ }));
   expect(screen.getByText("Account and Sync panels")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: /Use YNAB's export file/ }));
   expect(screen.getByRole("button", { name: /Choose export file/ })).toBeTruthy();
@@ -254,8 +255,9 @@ it("keeps YNAB, a backup file and signing in behind I already have a budget", as
   const backup = { ...blank(), name: "Restored" };
   const file = new File([JSON.stringify(backup)], "backup.json", { type: "application/json" });
   fireEvent.change(screen.getByLabelText("Restore a backup file"), { target: { files: [file] } });
-  await vi.waitFor(() => expect(openBudget).toHaveBeenCalledWith("sample-id"));
-  expect(vi.mocked(api.createBudget).mock.calls[0][0]).toMatchObject({ name: "Restored" });
+  await vi.waitFor(() => expect(openBudget).toHaveBeenCalledWith("restored-id"));
+  expect(api.restoreAsNew).toHaveBeenCalledWith(backup);
+  expect(api.createBudget).not.toHaveBeenCalled();
 
   fireEvent.click(screen.getByRole("button", { name: "Back" }));
   expect(screen.getByRole("button", { name: "Create my budget" })).toBeTruthy();

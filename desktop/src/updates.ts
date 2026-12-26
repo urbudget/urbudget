@@ -84,7 +84,31 @@ const remember = (attempt: Attempt) => {
   }
 };
 
+const STORE_HINT = "lb:store-published";
+function newerStoreVersion(installed: string, published: unknown): published is string {
+  const stable = /^(?:0|[1-9]\d{0,5})(?:\.(?:0|[1-9]\d{0,5})){2}$/;
+  if (!stable.test(installed) || typeof published !== "string" || !stable.test(published)) return false;
+  const current = installed.split(".").map(Number);
+  for (const [i, part] of published.split(".").map(Number).entries()) {
+    if (part !== current[i]) return part > current[i];
+  }
+  return false;
+}
+
+function cachedStoreHint(installed: string) {
+  try {
+    const value = localStorage.getItem(STORE_HINT);
+    if (newerStoreVersion(installed, value)) return value;
+    localStorage.removeItem(STORE_HINT);
+  } catch { /* Storage is optional. */ }
+  return null;
+}
+
 export function useUpdates() {
+  // The advisory is deliberately outside the installer state machine. Even
+  // a stalled Store call cannot hide it or turn it into permission to install.
+  const [published, setPublished] = useState<string | null>(null);
+  const generation = useRef(0);
   const [state, setState] = useState<UpdateState>({
     available: null,
     ready: false,
@@ -131,6 +155,8 @@ export function useUpdates() {
       void getVersion()
         .then((version) => {
           running.current = version;
+          if (!disposed.current && channel.current === "microsoftStore" && !generation.current)
+            setPublished(cachedStoreHint(version));
           if (!disposed.current) setState((s) => ({ ...s, automatic: s.ready && allowed() }));
         })
         .catch(() => {});
@@ -168,6 +194,8 @@ export function useUpdates() {
           if (value === "direct" && os === "linux")
             asksPassword.current = await invoke<boolean>("update_asks_password").catch(() => true);
           channel.current = value;
+          if (!disposed.current && value === "microsoftStore" && running.current)
+            setPublished(cachedStoreHint(running.current));
           setState((s) => ({ ...s, channel: value, asksPassword: asksPassword.current }));
           return value;
         })
@@ -222,6 +250,18 @@ export function useUpdates() {
           return;
         }
         if (source === "microsoftStore") {
+          const request = ++generation.current;
+          void Promise.all([running.current ?? getVersion(), invoke<string | null>("microsoft_store_version")])
+            .then(([installed, version]) => {
+              if (disposed.current || request !== generation.current) return;
+              if (version !== null && !newerStoreVersion("0.0.0", version)) return;
+              const hint = newerStoreVersion(installed, version) ? version : null;
+              setPublished(hint);
+              try {
+                if (hint) localStorage.setItem(STORE_HINT, hint);
+                else localStorage.removeItem(STORE_HINT);
+              } catch { /* The current session still shows the hint. */ }
+            }).catch(() => { /* Offline or old server. Keep the last confirmed version. */ });
           const available = await invoke<boolean>("check_store_update");
           if (disposed.current) return;
           storeUpdate.current = available;
@@ -452,7 +492,8 @@ export function useUpdates() {
     }
   }, []);
 
-  return { ...state, check: lookup, install, installOnExit, openStore };
+  const storeHint = state.channel === "microsoftStore" && !state.available ? published : null;
+  return { ...state, storeHint, current: state.current && !storeHint, check: lookup, install, installOnExit, openStore };
 }
 export type Updates = ReturnType<typeof useUpdates>;
 

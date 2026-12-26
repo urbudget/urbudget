@@ -1,5 +1,7 @@
 package app.urbudget.nativeapp.ui
 
+import app.urbudget.nativeapp.supportsPlans
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -186,7 +188,7 @@ internal fun childSpoken(path: String, detail: String?, owner: String?, availabl
 internal fun SubcategoriesRow(category: JSONObject, budget: JSONObject, modifier: Modifier = Modifier, open: () -> Unit) {
     val index = remember(budget) { SubcategoryIndex.of(budget) }
     val id = category.text("id")
-    if (!index.canHaveChildren(id)) return
+    if (!budget.supportsPlans || !index.canHaveChildren(id)) return
     val active = index.activeChildren(id)
     ListCard(modifier) {
         ListRow(stringResource(R.string.subcategories_title), subtitle = active.joinToString(", ") { index.displayName(it) }.ifBlank { null },

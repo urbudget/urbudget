@@ -1,5 +1,7 @@
 package app.urbudget.nativeapp.ui
 
+import app.urbudget.nativeapp.supportsPlans
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.MaterialTheme
@@ -152,7 +154,7 @@ internal fun DeleteCategorySheet(category: JSONObject, budget: JSONObject, vm: B
                                 if (it != replacement) { keep = false; loans = ""; relink = false; shared = false }
                                 replacement = it
                             }
-                            if (replacement != Unassigned && form.optBoolean("keepOffered")) KeepChoice(form, name, destination, keep, { keep = it }, childName, { childName = it })
+                            if (budget.supportsPlans && replacement != Unassigned && form.optBoolean("keepOffered")) KeepChoice(form, name, destination, keep, { keep = it }, childName, { childName = it })
                             if (replacement != Unassigned && (form.optJSONArray("fundedLoans")?.length() ?: 0) > 0) {
                                 Choice(stringResource(R.string.category_delete_loan_plan), loans, listOf("move" to Words[R.string.category_delete_loan_move, destination],
                                     "unlink" to Words[R.string.category_delete_loan_unlink])) { loans = it; relink = false; shared = false }

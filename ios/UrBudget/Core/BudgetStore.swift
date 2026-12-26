@@ -187,7 +187,7 @@ actor BudgetRepository {
     /// A JSON backup as a budget of its own in the library, which then opens (or fills a new, empty library).
     func importAsNew(_ data: Data) throws -> BudgetSnapshot {
         let budget = try Self.backup(data)
-        let id = try NativeCore.service("create_budget", ["budget": budget]).string
+        let id = try NativeCore.service("create_budget", ["budget": budget, "restoreCopy": true]).string
         return try open(id: id)
     }
 
@@ -556,6 +556,10 @@ struct ToastAction {
 /// repository in the order it was made; reads and previews run beside it on the published snapshot.
 @MainActor @Observable
 final class BudgetStore {
+    // Mirror the local authoring floor without hiding content from an upgraded device.
+    var supportsPlans: Bool { (budget?["schemaVersion"].int ?? 0) >= 3 }
+    var supportsDeposits: Bool { (budget?["schemaVersion"].int ?? 0) >= 5 }
+
     private(set) var loading = true
     private(set) var busy = false
     /// Set only with a new `version`, so it's always a change: screens are told without the two

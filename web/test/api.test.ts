@@ -47,6 +47,17 @@ async function signIn(email: string, client: "web" | "desktop") {
   return { userId: body.user.id, headers: { Cookie: cookie, Origin: "http://localhost" } as Record<string, string> };
 }
 
+it("advertises only the confirmed public Store version and can withdraw it", async () => {
+  const check = () => call("/api/v1/releases/microsoft-store");
+  expect((await check()).status).toBe(204);
+  env.MICROSOFT_STORE_VERSION = "1.2.3-beta";
+  expect((await check()).status).toBe(503);
+  env.MICROSOFT_STORE_VERSION = "1.2.3";
+  expect(await (await check()).json()).toEqual({ version: "1.2.3" });
+  delete env.MICROSOFT_STORE_VERSION;
+  expect((await check()).status).toBe(204);
+});
+
 let deliveries = 0;
 async function webhook(type: string, data: Record<string, unknown>, timestamp = new Date().toISOString()) {
   const body = JSON.stringify({ type, timestamp, data });

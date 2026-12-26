@@ -115,14 +115,14 @@ private fun SmsSetupRow(c: SmsSetupCandidate, plan: SmsSetupPlan, opening: SmsOp
 
 /** An account to make, as the user wants it: its name, type, and balance before the texts. */
 @Composable
-internal fun SmsSetupDialog(plan: SmsSetupPlan, shown: Long, currency: String, view: AccountView, close: () -> Unit, save: (SmsSetupPlan) -> Unit) {
+internal fun SmsSetupDialog(budget: JSONObject, plan: SmsSetupPlan, shown: Long, currency: String, view: AccountView, close: () -> Unit, save: (SmsSetupPlan) -> Unit) {
     var name by remember { mutableStateOf(plan.name) }
     var type by remember { mutableStateOf(plan.type) }
     val initial = remember { amountText(shown) }
     var balance by remember { mutableStateOf(initial) }
     var limit by remember { mutableStateOf(plan.limit?.let(::amountText) ?: "") }
     var error by remember { mutableStateOf<String?>(null) }
-    val types = remember(languageKey()) { accountTypes() }
+    val types = remember(languageKey(), budget.optInt("schemaVersion")) { editableAccountTypes(budget) }
     val credit = view.kindOf(type) == "credit"
     FormDialog(stringResource(R.string.sms_setup_edit_title), close, enabled = name.isNotBlank(), onConfirm = {
         runCatching {

@@ -102,6 +102,15 @@ pub async fn report_usage(
         .await
 }
 
+/// A hint only. Package eligibility and installation remain exclusively with Windows.
+#[tauri::command]
+pub async fn microsoft_store_version(
+    runtime: tauri::State<'_, urbudget_services::runtime::Runtime>,
+) -> Result<Option<String>, String> {
+    if !packaged()? { return Ok(None); }
+    runtime.cloud.microsoft_store_version().await
+}
+
 #[tauri::command]
 pub async fn check_store_update(window: tauri::WebviewWindow) -> Result<bool, String> {
     #[cfg(windows)]

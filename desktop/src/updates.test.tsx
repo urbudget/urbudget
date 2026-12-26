@@ -71,6 +71,93 @@ async function found(next: ReturnType<typeof update> | null) {
   return hook;
 }
 
+describe("Microsoft Store publication advisory", () => {
+  it("keeps a manual route visible across a restart, offline and a failed Store query", async () => {
+    let offline = false;
+    mocked.version.mockResolvedValue("1.0.9");
+    mocked.invoke.mockImplementation(async (command: string) => {
+      if (command === "update_channel") return "microsoftStore";
+      if (command === "open_update_store") return;
+      if (offline) throw new Error("Offline");
+      if (command === "microsoft_store_version") return "1.0.10";
+      if (command === "check_store_update") return false;
+      throw new Error(command);
+    });
+    const first = await found(null);
+    expect(first.result.current).toMatchObject({ storeHint: "1.0.10", current: false, available: null, automatic: false, ready: false });
+    first.unmount();
+    offline = true;
+    const { result, unmount } = await found(null);
+    expect(result.current.storeHint).toBe("1.0.10");
+    const onInstall = vi.fn();
+    render(<><UpdateChip updates={result.current} onOpen={vi.fn()} />
+      <UpdateSetting updates={result.current} version="1.0.9" onInstall={onInstall} /></>);
+    expect(screen.getByTitle(/1.0.10/)).toBeTruthy();
+    expect(screen.getByText(/check for updates in Library/)).toBeTruthy();
+    expect(screen.queryByText("Install Store update")).toBeNull();
+    fireEvent.click(screen.getByText("Open Microsoft Store"));
+    expect(mocked.invoke).toHaveBeenCalledWith("open_update_store");
+    expect(mocked.check).not.toHaveBeenCalled();
+    expect(onInstall).not.toHaveBeenCalled();
+    unmount();
+    mocked.version.mockResolvedValue("1.0.10");
+    expect((await found(null)).result.current.storeHint).toBeNull();
+  });
+
+  it("keeps the Store link available while the native check is still pending", async () => {
+    let finish!: (value: boolean) => void;
+    const pending = new Promise<boolean>(resolve => { finish = resolve; });
+    mocked.invoke.mockImplementation(async (command: string) => {
+      if (command === "update_channel") return "microsoftStore";
+      if (command === "microsoft_store_version") return "1.1.1";
+      if (command === "check_store_update") return pending;
+      if (command === "open_update_store") return;
+      throw new Error(command);
+    });
+    const { result } = renderHook(() => useUpdates());
+    let checking!: Promise<void>;
+    await act(async () => { checking = result.current.check(true); });
+    expect(result.current).toMatchObject({ phase: "checking", storeHint: "1.1.1", available: null, automatic: false });
+    render(<UpdateSetting updates={result.current} version="0.4.0" onInstall={vi.fn()} />);
+    fireEvent.click(screen.getByText("Open Microsoft Store"));
+    expect(mocked.invoke).toHaveBeenCalledWith("open_update_store");
+    await act(async () => { finish(false); await checking; });
+    expect(result.current).toMatchObject({ phase: "idle", storeHint: "1.1.1", current: false });
+  });
+
+  it("ignores a late advisory after a newer check withdrew the update", async () => {
+    let finish!: (value: string) => void;
+    const slow = new Promise<string>(resolve => { finish = resolve; });
+    let checks = 0;
+    mocked.invoke.mockImplementation(async (command: string) => {
+      if (command === "update_channel") return "microsoftStore";
+      if (command === "microsoft_store_version") return ++checks === 1 ? slow : null;
+      if (command === "check_store_update") return false;
+      throw new Error(command);
+    });
+    const { result } = await found(null);
+    await act(async () => { await result.current.check(true); });
+    await act(async () => { finish("1.1.1"); await slow; });
+    expect(checks).toBe(2);
+    expect(result.current).toMatchObject({ storeHint: null, current: true });
+  });
+
+  it("retains the last good publication on malformed replies and honors a withdrawal", async () => {
+    let advertised: string | null = "1.1.0";
+    mocked.invoke.mockImplementation(async (command: string) =>
+      command === "update_channel" ? "microsoftStore" : command === "microsoft_store_version" ? advertised : false);
+    const { result } = await found(null);
+    expect(result.current.storeHint).toBe("1.1.0");
+    advertised = "2.0.0-rc1";
+    await act(async () => result.current.check(true));
+    expect(result.current.storeHint).toBe("1.1.0");
+    advertised = null;
+    await act(async () => result.current.check(true));
+    expect(result.current.storeHint).toBeNull();
+    expect(result.current.current).toBe(true);
+  });
+});
+
 describe("updates", () => {
   it("says when this is the newest version", async () => {
     const { result } = await found(null);
@@ -230,6 +317,7 @@ describe("updates", () => {
     let finish!: (value: boolean) => void;
     mocked.invoke.mockImplementation(async (command: string) => {
       if (command === "update_channel") return "microsoftStore";
+      if (command === "microsoft_store_version") return null;
       if (command === "check_store_update") return true;
       if (command === "download_store_update") return "consent";
       mocked.steps.push(command);
@@ -297,6 +385,7 @@ describe("updates", () => {
     async (outcome) => {
       mocked.invoke.mockImplementation(async (command: string) => {
         if (command === "update_channel") return "microsoftStore";
+        if (command === "microsoft_store_version") return null;
         if (command === "check_store_update") return true;
         if (outcome === "canceled") throw new Error("Update canceled");
         return false;
@@ -414,6 +503,7 @@ describe("updates", () => {
   it("explains a stalled background Store download and allows a saved-budget manual retry", async () => {
     mocked.invoke.mockImplementation(async (command: string) => {
       if (command === "update_channel") return "microsoftStore";
+      if (command === "microsoft_store_version") return null;
       if (command === "check_store_update") return true;
       if (command === "download_store_update")
         throw new Error("Microsoft Store stopped reporting download progress. Try again, or open Microsoft Store.");
@@ -464,6 +554,7 @@ describe("updates", () => {
   function store(download: string, apply: string | Error = "installed") {
     mocked.invoke.mockImplementation(async (command: string, args?: unknown) => {
       if (command === "update_channel") return "microsoftStore";
+      if (command === "microsoft_store_version") return null;
       if (command === "check_store_update") return true;
       if (command === "download_store_update") return download;
       // Channels report native progress; the sequence asserts the install/relaunch commands.

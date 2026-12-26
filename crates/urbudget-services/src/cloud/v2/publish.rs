@@ -48,7 +48,7 @@ impl Plan {
             if parent.is_some_and(|h| h.access.is_some()) {
                 return Err("UPDATE_REQUIRED: A shared budget requires a resolved stream.".into());
             }
-            if bootstrap["effects"] != true {
+            if crate::format::COMPATIBILITY_RELEASE || bootstrap["effects"] != true {
                 if bootstrap["snapshotEdits"] != 1 || bootstrap["editProofs"] != 1
                     || bootstrap["editReceipts"] != 1
                     // An imported protocol-1 head is already in the v2 catalog.
@@ -319,11 +319,9 @@ mod tests {
         assert!(plan(&bootstrap, &head("4", "ordered-1"), true).is_err());
         let mut legacy = head("4", "snapshot");
         legacy.payload.as_mut().unwrap().context.as_object_mut().unwrap().remove("writer");
-        assert_eq!(
-            Plan::select(&bootstrap, None, "0", false).unwrap(),
-            Plan::Checkpoint
-        );
-        assert_eq!(plan(&bootstrap, &legacy, true).unwrap(), Plan::Checkpoint);
+        let initial = if crate::format::COMPATIBILITY_RELEASE { Plan::Deferred } else { Plan::Checkpoint };
+        assert_eq!(Plan::select(&bootstrap, None, "0", false).unwrap(), initial);
+        assert_eq!(plan(&bootstrap, &legacy, true).unwrap(), initial);
         assert_eq!(plan(&bootstrap, &promoted, true).unwrap(), Plan::Delta);
         assert_eq!(
             plan(&bootstrap, &promoted, false).unwrap(),

@@ -287,7 +287,7 @@ struct CategorySheet: View {
                 if owed > 0 && soleLinkedLoan(category) != id {
                     Button { loanFor = LoanEditor.planOf(id) } label: { Label("Edit plan", systemImage: Self.planSymbol) }
                 }
-            } else if owed > 0 {
+            } else if store.supportsPlans && owed > 0 {
                 // A plan's own symbol: the target rows have the target's.
                 Button { loanFor = LoanEditor.planOf(id) } label: { Label("Set up payoff plan", systemImage: Self.planSymbol) }
             }
@@ -510,7 +510,7 @@ struct CategorySheet: View {
                             .lineLimit(4)
                     }
                 }
-                SubcategoriesSection(categoryId: categoryId)
+                if store.supportsPlans { SubcategoriesSection(categoryId: categoryId) }
                 if !moves.isEmpty {
                     Section("Moves this month") {
                         ForEach(moves.suffix(5)) { line in moveRow(line, currency) }
@@ -1525,7 +1525,7 @@ private struct DeleteCategoryView: View {
                 if used {
                     Text("It has \(usageText(shown["usage"])).").foregroundStyle(Color.secondary)
                     Button { picking = true } label: { DeleteDestinationRow(destination: destination) }
-                    if replacement != Unassigned && shown.flag("keepOffered") { keepSection(shown, name: name, destination: destination) }
+                    if store.supportsPlans && replacement != Unassigned && shown.flag("keepOffered") { keepSection(shown, name: name, destination: destination) }
                     if replacement != Unassigned && !shown["fundedLoans"].array.isEmpty { loanSection(shown, destination: destination) }
                     if let month = replacementSummary(shown), !shown.has("error") { figures(month, destination: destination) }
                     Section {

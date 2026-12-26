@@ -167,6 +167,8 @@ it("passes calculation context as a read argument without changing the draft", a
 
 it("preserves local-only creation for private budgets and samples, and starts over from the saved budget", async () => {
   const { api } = await import("./bridge");
+  await api.restoreAsNew(budget);
+  expect(invoke).toHaveBeenLastCalledWith("create_budget", {budget, restoreCopy: true});
   await api.createBudget(budget, true);
   expect(invoke).toHaveBeenLastCalledWith("create_budget", {budget, localOnly: true});
   // Fresh Start is the engine's, of the budget saved at that revision: the window sends no copy.

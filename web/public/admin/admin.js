@@ -1614,6 +1614,16 @@ loaders.usage = async () => {
     ),
     "No weeks yet.",
   );
+  const rollout = $("usage-compatibility");
+  if (rollout && u.compatibility) {
+    const { devices, store } = u.compatibility;
+    const share = (n, total) => total ? num(n) + " of " + num(total) + " (" + percent(n / total) + ")" : "No data";
+    rollout.textContent = [
+      "Sync devices with newer format support — " + share(devices.capable, devices.installations),
+      "Multi-device accounts with every active device updated — " + share(devices.allCapable, devices.multi),
+      "Microsoft Store reports on 1.1.1 or later — " + share(store.updated, store.reports),
+    ].join(" · ");
+  }
   fillTable(
     $("usage-versions-table"),
     u.versions.map((r) =>

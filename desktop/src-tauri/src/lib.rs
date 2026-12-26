@@ -224,6 +224,7 @@ pub fn run() {
             updates::restart_app,
             updates::update_channel,
             updates::update_asks_password,
+            updates::microsoft_store_version,
             updates::check_store_update,
             updates::install_store_update,
             updates::download_store_update,

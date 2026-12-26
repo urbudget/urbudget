@@ -332,6 +332,30 @@ describe("admin numbers", () => {
     expect(overview.pageViews).toEqual({ last30: 4, home: 2 });
   });
 
+  it("separates sync reader capability from last week's anonymous Windows Store versions", async () => {
+    const db = env.DB.sqlite;
+    const now = new Date().toISOString();
+    for (const id of ["one", "two"]) {
+      db.prepare("INSERT INTO users(id,email,created_at) VALUES (?,?,?)").run(id, id + "@example.test", now);
+      const add = db.prepare("INSERT INTO sync_installations_v2(user_id,installation_id,updated,created_at,cut_off) VALUES (?,?,?,?,?)");
+      add.run(id, "current", 1, now, 0);
+      add.run(id, "other", id === "one" ? 1 : 0, now, 0);
+      add.run(id, "removed", 0, now, 1);
+      add.run(id, "dormant", 0, "2000-01-01", 0);
+    }
+    const last = new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10);
+    const weekly = db.prepare("INSERT INTO app_usage(day,platform,channel,version,kind,cohort,count) VALUES (?, 'windows', ?, ?, 'week', '', ?)");
+    weekly.run(last, "store", "1.1.0", 2);
+    weekly.run(last, "store", "1.1.10", 8);
+    weekly.run(last, "direct", "1.0.9", 12);
+    weekly.run(now.slice(0, 10), "store", "1.1.1", 15);
+    const data = await read<{ compatibility: unknown }>(call("/api/v1/admin/usage"));
+    expect(data.compatibility).toEqual({
+      devices: { installations: 4, capable: 3, multi: 2, allCapable: 1 },
+      store: { reports: 10, updated: 8 },
+    });
+  });
+
   it("counts app launches from update checks, per day, system and version", async () => {
     for (const path of ["windows/x86_64/1.0.2", "windows/x86_64/1.0.2", "darwin/aarch64/1.0.2", "darwin/x86_64/1.0.3", "linux/x86_64/1.0.13?bundle=appimage", "linux/x86_64/1.0.13?bundle=deb", "linux/x86_64/1.0.13"])
       expect([200, 204]).toContain((await call(`/api/v1/releases/update/${path}`)).status);

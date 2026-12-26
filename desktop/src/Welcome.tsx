@@ -286,7 +286,8 @@ export function FirstRunWelcome({
   const restore = (file: File) =>
     run(async () => {
       const raw = JSON.parse(await file.text());
-      await create(raw.data?.plan || raw.data?.budget ? await api.importYnab(raw) : (raw as Budget));
+      if (raw.data?.plan || raw.data?.budget) await create(await api.importYnab(raw));
+      else await openBudget(await api.restoreAsNew(raw as Budget));
     });
 
   if (existing) {
@@ -294,7 +295,7 @@ export function FirstRunWelcome({
       { id: "ynab", title: t("Bring it over from YNAB"), text: t("Paste a YNAB token and bring everything over in one click, checked against YNAB's own numbers."), run: fromYnab },
       { id: "file", title: t("Use YNAB's export file"), text: t("The file YNAB lets you download. It leaves out targets, notes and scheduled transactions.") },
       { id: "backup", title: t("Restore a backup file"), text: t("A .json backup that UrBudget made."), run: () => backup.current?.click() },
-      { id: "sync", title: t("Sign in and sync"), text: t("Open the budgets in your UrBudget account, or join one you're invited to.") },
+      { id: "sync", title: t("Sync"), text: t("Sign in to sync with your other devices") },
     ];
     return (
       <div className="page welcome">
@@ -384,7 +385,7 @@ export function FirstRunWelcome({
           {t("Look around a sample")}
         </button>
         <button className="link-button" disabled={busy} onClick={() => { setExisting(true); setWay("sync"); }}>
-          {t("Sign in or join with an invitation")}
+          {t("Sign in and sync")}
         </button>
         <button className="link-button" disabled={busy} onClick={() => setExisting(true)}>
           {t("I already have a budget")}

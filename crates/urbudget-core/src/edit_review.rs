@@ -167,6 +167,11 @@ pub fn check(basis: &Basis, patch: &Patch, incoming: u32) -> Result<Checked, Str
     format::check_schema(incoming)?;
     let by_patch = format::required_by_patch(patch);
     let schema = format::floor(basis.schema, incoming, basis.content.schema.max(by_patch.schema));
+    // Every app library store carries its hold, including device-only budgets.
+    // A standalone projection or a remote replay is not a local save.
+    if basis.sync.is_some() {
+        format::check_authoring(basis.schema, schema)?;
+    }
     let sync_impact = if basis.schema == format::DEFAULT_BUDGET_SCHEMA && schema > basis.schema {
         basis.sync.map(|hold| hold.sync_impact()).transpose()?.flatten()
     } else { None };

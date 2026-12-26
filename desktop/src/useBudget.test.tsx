@@ -1242,19 +1242,19 @@ describe("edits and history that need approval", () => {
     expect(result.current.budget).toMatchObject({ name: "Original", currency: "USD" });
   });
 
-  // Brief 03 wave 3 and Request 35 (the owner's decision of 19 Dec 2026): the first subcategory,
-  // added from a category's manager, moves the budget to the newer format. The engine does that
-  // with the change and asks nothing: the edit isn't refused. It's saved at once, with no review.
-  it("the first subcategory added from a category's manager moves the budget to the newer format with no review", async () => {
+  it("only offers the first subcategory on a file that already supports it", async () => {
     const food = { id: "food", name: "Food", group: "Living", target: 0 };
-    engine.budget = { ...structuredClone(budget), schemaVersion: 2, categories: [food] };
+    engine.budget = { ...structuredClone(budget), schemaVersion: 3, categories: [food] };
     engine.methods.workflow = (b, { action }) => {
       const a = action as { id: string; categoryId: string; name: string };
       return { ...b, schemaVersion: 3, subcategories: [{ id: a.id, categoryId: a.categoryId, name: a.name, archived: false }] };
     };
     const { result } = await start();
     const onSaved = vi.fn();
-    render(<SubcategoryManager budget={result.current.budget!} category={food} transform={(fn) => result.current.transform(fn)} onSaved={onSaved} />);
+    const manager = (schemaVersion: number) => <SubcategoryManager budget={{ ...result.current.budget!, schemaVersion }} category={food} transform={(fn) => result.current.transform(fn)} onSaved={onSaved} />;
+    const { rerender } = render(manager(2));
+    expect(screen.queryByRole("textbox", { name: "New subcategory of Food" })).toBeNull();
+    rerender(manager(3));
     const field = screen.getByRole("textbox", { name: "New subcategory of Food" });
     fireEvent.change(field, { target: { value: "Coffee" } });
     await act(async () => { fireEvent.submit(field.closest("form")!); });

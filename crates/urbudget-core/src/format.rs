@@ -15,8 +15,8 @@
 //!
 //! A budget the app makes from nothing starts at [`NEW_BUDGET_SCHEMA`] (a blank or template
 //! budget, setup's, an import from YNAB, a fresh start). A file or copy that doesn't say its schema
-//! is at [`DEFAULT_BUDGET_SCHEMA`], and keeps it until an edit needs the newer one: then the edit
-//! adopts it without asking, after a verified backup (the owner's decision of 19 December 2026).
+//! is at [`DEFAULT_BUDGET_SCHEMA`]. The compatibility release refuses to raise the floor
+//! on a normal save. Later feature writers can raise it after a verified backup.
 use crate::domain::{Account, Budget, Category, Split, Transaction};
 use crate::patch::Patch;
 use serde::{Deserialize, Serialize};
@@ -26,9 +26,10 @@ use std::collections::BTreeSet;
 /// The schema of a budget that doesn't say one (a file without the metadata column), of every
 /// budget before this release, and what content that needs nothing newer requires.
 pub const DEFAULT_BUDGET_SCHEMA: u32 = 2;
-/// The schema a budget the app makes from nothing starts at: its file is at storage protocol 4
-/// from its first save. Copies, restores and cloud downloads keep the schema they say.
-pub const NEW_BUDGET_SCHEMA: u32 = 3;
+/// During the compatibility rollout, write the oldest supported format by default.
+/// Copies, restores and cloud downloads always keep their existing floor.
+pub const COMPATIBILITY_RELEASE: bool = cfg!(feature = "compatibility-release");
+pub const NEW_BUDGET_SCHEMA: u32 = if COMPATIBILITY_RELEASE { DEFAULT_BUDGET_SCHEMA } else { 3 };
 /// The newest schema this build reads and writes.
 pub const MAX_BUDGET_SCHEMA: u32 = 5;
 /// The storage protocol of a file whose budget needs nothing newer.
@@ -274,6 +275,25 @@ pub fn check_checkpoint(budget: &Budget, envelope: u64) -> Result<(), String> {
 /// Whether a budget needs a reader newer than schema 2.
 pub fn needs_newer_schema(budget: &Budget) -> bool {
     budget.schema_version > DEFAULT_BUDGET_SCHEMA || required(budget).schema > DEFAULT_BUDGET_SCHEMA
+}
+
+/// A new private upload must be readable on released peers, even when an
+/// earlier preview or an imported backup understated its declared schema.
+pub fn check_new_private(budget: &Budget) -> Result<(), String> {
+    if COMPATIBILITY_RELEASE {
+        check_authoring(DEFAULT_BUDGET_SCHEMA, budget.schema_version.max(required_schema(budget)))?;
+    }
+    Ok(())
+}
+
+/// Only local authoring is restricted. Downloads, retry journals and recovery copies
+/// must retain their floor even when they originated on a newer device.
+pub fn check_authoring(current: u32, requested: u32) -> Result<(), String> {
+    check_schema(requested)?;
+    if COMPATIBILITY_RELEASE && requested > current.max(DEFAULT_BUDGET_SCHEMA) {
+        return Err(crate::t!("This change needs a newer version of UrBudget. Nothing was changed."));
+    }
+    Ok(())
 }
 
 /// Refuses a budget schema this build can't read, before anything normalizes the budget.
@@ -814,10 +834,17 @@ mod storage {
         // A restore into a plain file adopts, after its own pre-restore backup.
         let path = dir.path().join("restore/budget.sqlite3");
         let (mut store, token) = saved(&path, &sample());
-        store.restore_backup(&adopted, &token).unwrap();
-        assert_eq!(file(&path).0, 4);
-        assert_eq!(file(&path).1, Some(3));
-        assert_eq!(backups(&path).len(), 1);
+        if COMPATIBILITY_RELEASE {
+            assert!(store.restore_backup(&adopted, &token).is_err());
+            assert_eq!(store.status().unwrap().token, token);
+            assert!(backups(&path).is_empty());
+            assert_eq!(file(&path).0, 3);
+        } else {
+            store.restore_backup(&adopted, &token).unwrap();
+            assert_eq!(file(&path).0, 4);
+            assert_eq!(file(&path).1, Some(3));
+            assert_eq!(backups(&path).len(), 1);
+        }
         // A fresh start keeps the source's floor, even with nothing left that needs it.
         let mut source = adopted.clone();
         crate::reconciled::set(&mut source.accounts[0], false);
@@ -840,10 +867,9 @@ mod storage {
         assert_eq!(store.saved().unwrap().0.schema_version, 3);
     }
 
-    /// Request 35, the owner's decision of 19 December 2026: a budget the app makes from nothing is
-    /// at schema 3 / storage protocol 4, fenced, from its first save, with nothing to back up.
+    /// A newly created budget starts at the release floor, with nothing to back up.
     #[test]
-    fn a_new_budget_is_schema_3_and_protocol_4_from_its_first_save() {
+    fn a_new_budget_starts_at_the_release_floor() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("budget.sqlite3");
         let mut new = Budget::brand_new();
@@ -852,6 +878,12 @@ mod storage {
         new.accounts = sample().accounts;
         new.categories = sample().categories;
         let (mut store, token) = saved(&path, &new);
+        if COMPATIBILITY_RELEASE {
+            assert_eq!(file(&path).0, 3);
+            assert_eq!(store.saved().unwrap().0.schema_version, 2);
+            assert!(backups(&path).is_empty());
+            return;
+        }
         assert_eq!(file(&path), (4, Some(3), 36, 1));
         assert!(backups(&path).is_empty(), "nothing was saved before it");
         assert_eq!(store.saved().unwrap().0.schema_version, 3);
@@ -887,6 +919,6 @@ mod storage {
         assert_eq!(Store::open_budget(&path, "b").unwrap().load().unwrap().budget.schema_version, 2);
         assert_eq!(Budget::default().schema_version, crate::domain::ABSENT_BUDGET_SCHEMA);
         assert_eq!(crate::domain::ABSENT_BUDGET_SCHEMA, 2);
-        assert_eq!(crate::domain::NEW_BUDGET_SCHEMA, 3);
+        assert_eq!(crate::domain::NEW_BUDGET_SCHEMA, if COMPATIBILITY_RELEASE { 2 } else { 3 });
     }
 }

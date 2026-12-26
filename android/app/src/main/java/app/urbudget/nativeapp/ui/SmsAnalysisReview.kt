@@ -372,7 +372,7 @@ internal fun SmsReview(budget: JSONObject, vm: BudgetViewModel, batch: SmsBatch,
     creating?.let { request -> SmsNewAccountDialog(request, budget, vm) { creating = null } }
     if (accountsView != null) settingUp?.let { key -> candidates.firstOrNull { it.key == key } }?.let { c ->
         val plan = plans.getValue(c.key)
-        SmsSetupDialog(plan, smsSetupBalance(plan, smsOpening(smsSetupMembers(c.key, candidates, plans), ::ticked, smsPlanLimit(plan, accountsView)), accountsView), currency, accountsView, { settingUp = null }) { answer ->
+        SmsSetupDialog(budget, plan, smsSetupBalance(plan, smsOpening(smsSetupMembers(c.key, candidates, plans), ::ticked, smsPlanLimit(plan, accountsView)), accountsView), currency, accountsView, { settingUp = null }) { answer ->
             change { it.copy(setup = it.setup + (c.key to answer)) }
         }
     }
@@ -664,7 +664,7 @@ private fun SmsNewAccountDialog(request: SmsNewAccount, budget: JSONObject, vm: 
     var type by remember { mutableStateOf("checking") }
     var balance by remember { mutableStateOf(amountText(0)) }
     var error by remember { mutableStateOf<String?>(null) }
-    val types = remember(languageKey()) { accountTypes() }
+    val types = remember(languageKey(), budget.optInt("schemaVersion")) { editableAccountTypes(budget) }
     FormDialog(stringResource(R.string.sms_new_account_title), close, confirm = stringResource(R.string.common_add), enabled = name.isNotBlank(), onConfirm = {
         runCatching {
             val id = java.util.UUID.randomUUID().toString()

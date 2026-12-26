@@ -41,9 +41,7 @@ enum TestLibrary {
         return repository
     }
 
-    /// The sample as it was before it had subcategories (Request 35): schema 2, no subcategories and
-    /// no labels, for the tests of a budget's first newer-format change, which asks nothing since
-    /// 19 Dec 2026. Today's sample is made at schema 3.
+    /// Simulate the old sample without subcategories or split labels.
     static let olderSample: @Sendable (inout JSON) -> Void = { budget in
         budget["schemaVersion"] = 2
         budget.remove("subcategories")
@@ -57,7 +55,11 @@ enum TestLibrary {
             return transaction
         })
     }
-    /// New budgets start in the newer format (budget schema 3), the owner's decision of 19 Dec 2026.
+    /// An upgraded budget without any children yet.
+    static let emptyChildren: @Sendable (inout JSON) -> Void = { budget in
+        olderSample(&budget)
+        budget["schemaVersion"] = 3
+    }
     static let newerFormat: @Sendable (inout JSON) -> Void = { $0["schemaVersion"] = 3 }
 }
 
@@ -957,7 +959,7 @@ final class EditReviewStoreTests: XCTestCase {
     func testProtectedChangesAreReviewedFirstAndDeclinedOnesSaveNothing() async throws {
         let repository = try await TestLibrary.repository()
         let store = BudgetStore(repository: repository)
-        store.createBudget(name: "Reviewed", currency: "SAR", sample: true, adjust: TestLibrary.olderSample)
+        store.createBudget(name: "Reviewed", currency: "SAR", sample: true, adjust: TestLibrary.emptyChildren)
         await settled(store)
         var asked: [JSON] = []
         var answer = EditReviewAnswer.later
@@ -1126,10 +1128,25 @@ final class EditReviewStoreTests: XCTestCase {
         XCTAssertEqual(store.budget?.row("accounts", id: "car")?["simplefin"].text("lastSync"), "2027-01-21")
     }
 
-    /// Requests 35 and 36 (the owner's decision of 19 Dec 2026): an edit that moves a budget to the
-    /// newer format is saved with no review. The engine's answer is mocked as it is now: the edit
-    /// isn't refused, and its review would need no approval. The reply carries its totals, as a
-    /// light edit's does, so nothing reads the real store, which hasn't changed.
+    func testCompatibilityReleasePreventsUpgradingAnOrdinaryBudget() async throws {
+        let store = BudgetStore(repository: try await TestLibrary.repository())
+        store.createBudget(name: "Compatible", currency: "SAR", sample: true, adjust: TestLibrary.olderSample)
+        await settled(store)
+        let before = store.revision
+        XCTAssertFalse(store.supportsPlans)
+        XCTAssertFalse(store.supportsDeposits)
+        let groceries = try XCTUnwrap(store.budget?.rows("categories").first { $0.text("name") == "Groceries" }).text("id")
+        do {
+            try await store.committingWorkflow(SubcategoryActions.create(id: "sc-blocked", categoryId: groceries, name: "Market"))
+            XCTFail("Compatibility build accepted an incompatible edit")
+        } catch {
+            XCTAssertEqual(store.revision, before)
+            XCTAssertEqual(store.budget?.long("schemaVersion"), 2)
+            XCTAssertTrue(store.subcategories.activeChildren(groceries).isEmpty)
+        }
+    }
+
+    /// A future engine can return a higher floor. The UI must still accept its patch.
     func testAnEditMovingTheBudgetToTheNewerFormatIsSavedWithNoReview() async throws {
         let repository = try await TestLibrary.repository()
         let store = BudgetStore(repository: repository)

@@ -422,7 +422,7 @@ private struct ReportsOverview: View {
     var body: some View {
         AppList {
             monthSection
-            if store.budget?.rows("accounts").contains(where: { $0.isSavingsAccount || $0.text("accountType") == "termDeposit" }) == true {
+            if store.supportsDeposits && store.budget?.rows("accounts").contains(where: { $0.isSavingsAccount || $0.text("accountType") == "termDeposit" }) == true {
                 Section { TermDepositEntry(savings: true) }
             }
             if store.budget?.rows("accounts").contains(where: { $0.text("accountType") == "termDeposit" }) == true {

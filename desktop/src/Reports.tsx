@@ -1,3 +1,4 @@
+import { supportsDeposits } from "./budgetFeatures";
 import { PageHelpButton } from "./Guide";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
@@ -569,11 +570,11 @@ export function Reports({
   const depositIds = useMemo(() => new Set(budget.accounts.filter(a => a.accountType === "termDeposit").map(a => a.id)), [budget.accounts]);
   const savingsIds = useMemo(() => new Set([...depositIds, ...budget.accounts.filter(isSavingsAccount).map(a => a.id)]), [budget.accounts, depositIds]);
   const reports = useMemo(() => {
-    const visible = savingsIds.size ? REPORTS : REPORTS.filter(r => r.id !== "savingsDeposits");
+    const visible = supportsDeposits(budget) && savingsIds.size ? REPORTS : REPORTS.filter(r => r.id !== "savingsDeposits");
     if (!depositIds.size) return held.size ? visible : visible.filter(r => r.id !== "investments");
     const deposits: ViewInfo = { id: "deposits", label: msg("Term deposits"), blurb: msg("Upcoming maturities and deposit earnings."), own: true };
     return visible.map(r => r.id !== "investments" ? r : { ...r, views: held.size ? [...r.views, deposits] : [deposits] });
-  }, [held, depositIds, savingsIds]);
+  }, [held, depositIds, savingsIds, budget.schemaVersion]);
   // Reports opens on the overview when the app starts, and afterwards where the person was.
   const [at, setAt] = useState<{ place: Place; views: Views }>(() => {
     const views = loadViews();

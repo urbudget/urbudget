@@ -303,6 +303,9 @@ async fn membership(transport: &Transport<'_>, b: &Value, body: &Value) -> Resul
 pub(in super::super) async fn command(cloud: &Cloud, db: &Database, library: &Library, c: &Value) -> Result<Value> {
     let action = string(c, "action")?;
     panel::check_account(cloud, c)?;
+    if crate::format::COMPATIBILITY_RELEASE && matches!(action.as_str(), "promote" | "invite" | "code" | "accept" | "preview") {
+        return Err(t!("This change needs a newer version of UrBudget. Nothing was changed."));
+    }
     if matches!(action.as_str(), "accept" | "preview" | "decline") {
         return answer_invitation(cloud, library, c, &action).await;
     }

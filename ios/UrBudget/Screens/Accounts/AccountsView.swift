@@ -548,7 +548,7 @@ struct AccountForm: View {
         let liability = rules[type]?.liability ?? false
         let existingKind = original?.text("kind")
         // An account keeps its kind: only the types of it are offered (just its own until the rules are read).
-        let choices = AccountTypes.all.filter { existingKind == nil || existingKind == "" || (rules.isEmpty ? $0.id == type : rules[$0.id]?.kind == existingKind) }
+        let choices = AccountTypes.all.filter { store.supportsDeposits || $0.id != "termDeposit" }.filter { existingKind == nil || existingKind == "" || (rules.isEmpty ? $0.id == type : rules[$0.id]?.kind == existingKind) }
         FormSheet(title: original == nil ? String(localized: "Add account") : String(localized: "Edit account"),
                   confirm: original == nil ? String(localized: "Add") : String(localized: "Save"),
                   enabled: !name.trimmingCharacters(in: .whitespaces).isEmpty) {
@@ -663,7 +663,7 @@ struct AccountForm: View {
                     Text(original != nil ? "A closed account keeps its history and balance in the budget." : "")
                 }
             }
-            if original != nil {
+            if store.supportsPlans && original != nil {
                 Section {
                     Toggle("Ask before reconciled entries change", isOn: $protect)
                 } footer: {

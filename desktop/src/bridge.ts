@@ -344,6 +344,7 @@ export const api = {
   setupPlan: (budget: Budget, month: string) => engineRead<SetupPlan>(budget, "setupPlan", { month }),
   /** Saves a new budget file; the open budget is unchanged. Returns its id. */
   createBudget: (budget: Budget, localOnly = false) => engineCall<string>("create_budget", { budget, localOnly: localOnly || !!budget.sample }),
+  restoreAsNew: (budget: Budget) => engineCall<string>("create_budget", { budget, restoreCopy: true }),
   /**
    * Fresh Start, as the phones make it (fresh_start.rs): a new budget from the saved one at
    * revision `expectedToken`, named `name`, its settled history through `asOf` as opening

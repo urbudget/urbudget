@@ -415,6 +415,7 @@ it("shows only Trading's position and dated income when inspecting Trading", () 
 
 it("opens Savings & Deposits without holdings and exports the combined account filter", async () => {
   const budget = investingBudget();
+  budget.schemaVersion = 5;
   budget.investments = [];
   budget.accounts.push({ id: "reserve", name: "Reserve", kind: "cash", accountType: "savings", archived: false, openingBalance: 75000 });
   mocked.read.mockImplementation(async (_budget: unknown, method: string) => {

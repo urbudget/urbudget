@@ -79,7 +79,7 @@ internal fun WelcomeScreen(session: SetupSession, busy: Boolean, start: (SetupDr
             Text(stringResource(R.string.i_already_have_a_budget), Modifier.padding(start = 4.dp, top = 6.dp).semantics { heading() }, style = MaterialTheme.typography.titleSmall, color = ur.text2)
             ListCard {
                 ListRow(stringResource(R.string.welcome_import), subtitle = stringResource(R.string.welcome_import_detail), icon = Icons.Outlined.FileOpen, onClick = { if (!busy) importFile() }, divider = true)
-                ListRow(stringResource(R.string.welcome_sign_in), subtitle = stringResource(R.string.welcome_sign_in_detail), icon = Icons.Outlined.CloudSync, onClick = { if (!busy) signIn() })
+                ListRow(stringResource(R.string.welcome_sign_in), subtitle = stringResource(R.string.cloud_sign_in_intro), icon = Icons.Outlined.CloudSync, onClick = { if (!busy) signIn() })
             }
             if (exportFile != null) ListCard { ListRow(stringResource(R.string.welcome_export_recovery), icon = Icons.Outlined.FileUpload, onClick = exportFile) }
         }

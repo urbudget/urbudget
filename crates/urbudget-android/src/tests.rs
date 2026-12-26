@@ -1,5 +1,6 @@
 use super::*;
 use urbudget_core::test_support::{purchase, sample};
+use urbudget_core::format::NEW_BUDGET_SCHEMA;
 
 fn call(method: &str, budget: impl Serialize, params: Value) -> Value {
     serde_json::from_str(&invoke_json(
@@ -96,8 +97,8 @@ fn new_budgets_are_valid() {
     assert_eq!(empty["currency"], "USD");
     assert_eq!(empty["accounts"], json!([]));
     assert_eq!(empty["categories"], json!([]), "no template, no categories");
-    // A new budget starts in the newer format (Request 35), with or without a template.
-    assert_eq!(empty["schemaVersion"], 3);
+    // Templates and imports must also be writable at the release floor.
+    assert_eq!(empty["schemaVersion"], NEW_BUDGET_SCHEMA);
     let family = value(call(
         "defaultBudget",
         Value::Null,
@@ -107,7 +108,9 @@ fn new_budgets_are_valid() {
     assert_eq!(names.len(), 18);
     assert!(names.contains(&"Childcare"));
     assert_eq!(family["groupOrder"], json!(["Home", "Kids", "Needs", "Family time", "Savings"]));
-    assert_eq!(family["schemaVersion"], 3);
+    assert_eq!(family["schemaVersion"], NEW_BUDGET_SCHEMA);
+    let budget = serde_json::from_value(family).unwrap();
+    assert!(urbudget_core::format::required_schema(&budget) <= NEW_BUDGET_SCHEMA);
     assert_eq!(
         call("defaultBudget", Value::Null, json!({"template":"nope"}))["ok"],
         false
@@ -200,7 +203,9 @@ fn the_sample_budget_has_a_card_three_groups_and_one_overspent_category() {
     assert_eq!(rebuilt["accounts"].as_array().unwrap().len(), 2, "{rebuilt}");
     assert_eq!(rebuilt["transactions"].as_array().unwrap().len(), 9);
     assert_eq!(rebuilt["categories"].as_array().unwrap().len(), 10);
-    assert_eq!(rebuilt["schemaVersion"], 3, "a YNAB import makes a new budget");
+    assert_eq!(rebuilt["schemaVersion"], NEW_BUDGET_SCHEMA, "a YNAB import makes a new budget");
+    let budget = serde_json::from_value(rebuilt.clone()).unwrap();
+    assert!(urbudget_core::format::required_schema(&budget) <= NEW_BUDGET_SCHEMA);
 }
 
 #[test]

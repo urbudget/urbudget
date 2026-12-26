@@ -9,9 +9,10 @@ use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) const KEY: &str = "postingFacts";
-// Every supported writer records the same evidence in every build.
+// A private snapshot for released readers carries the original clearing
+// status. Keep writing evidence on any budget that already uses it.
 pub(crate) fn enabled(schema: u32) -> bool {
-    schema >= 2
+    schema >= 4 || (!crate::format::COMPATIBILITY_RELEASE && schema >= 2)
 }
 type Object = Map<String, Value>;
 #[derive(Clone, PartialEq, Eq, Debug, PartialOrd, Ord, Serialize, Deserialize)]

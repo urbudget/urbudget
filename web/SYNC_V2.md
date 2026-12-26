@@ -388,9 +388,34 @@ This never resumes protocol 1 writes or background conversion.
 A server from before migration 0022 cannot record individual receipts. Applying
 SQL alone leaves its API unchanged. A current app can receive compatible content
 on that server, but queues outgoing saves until a compatible Worker is running.
-Deploy and verify that Worker before distributing the apps. New budgets start at
-schema 3 even when empty. They wait for enrollment, as do older files whose
-schema was raised by a new feature.
+Deploy and verify that Worker before distributing the apps.
+
+The 1.1.1 compatibility apps start new private budgets at schema 2. Ordinary
+saves, bank matches and reconciliations preserve that floor. Edits and backup
+replacements requiring a higher floor fail before changing the existing file.
+A newer backup restored as a new budget stays on the device. The app can
+read and edit an already upgraded budget without lowering its format. A
+previous preview's frozen requests and unsent richer edits survive restart.
+With enrollment closed a pending upgrade must wait. The later feature client
+starts new budgets at schema 3 and can raise the floor on an existing budget.
+
+To reproduce locally, build two copies from the repository root and supply
+a released `sync_qa` executable as `OLD_CLIENT`. The harness uses isolated
+SQLite files, synthetic accounts and a loopback Worker. The feature client
+and temporary budget policy are only for the later upgrade rehearsal.
+
+```sh
+qa=$(mktemp -d)
+cargo build --offline --locked --manifest-path crates/Cargo.toml -p urbudget-services --example sync_qa --features test-support
+cp crates/target/debug/examples/sync_qa "$qa/feature"
+cargo build --offline --locked --manifest-path crates/Cargo.toml -p urbudget-services --example sync_qa --features test-support,compatibility-release
+(cd web && WRANGLER_SEND_METRICS=false node scripts/sync-v2-checks.mjs --old "${OLD_CLIENT:?absolute path to released sync_qa}" --feature-client "$qa/feature" --only BRIDGE,BRIDGE-UPGRADE,MIXED,MIXED-SAVINGS,MIXED-LIFECYCLE,BUDGET-UPGRADE)
+```
+
+An older device with its own database can continue exchanging compatible
+edits. Reinstalling an older binary over the updated device can hit the local
+journal writer fence. Verify refusal, restart the capable app, then check
+that the unsent transaction reached the peer exactly once.
 
 An update uses the same ordered journal, prefix limit, individual proofs,
 parent version, local freeze and receipt checks as effects. The server chooses

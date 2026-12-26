@@ -50,6 +50,7 @@ const CLOSED = "lb:budget:subcategories-closed:b1";
  */
 function budget(): Budget {
   return produce(demoBudget(), (d) => {
+    d.schemaVersion = 3;
     const child = (id: string, categoryId: string, name: string, archived = false): Subcategory => ({ id, categoryId, name, archived });
     d.subcategories = [
       child("sc-produce", "groceries", "Produce"),

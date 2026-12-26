@@ -999,7 +999,7 @@ struct TransactionsList: View {
                 .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 10, trailing: 16))
                 .listRowBackground(Color.groupedBackground)
             }
-            if let account, !selecting, account.text("accountType") == "termDeposit" || account.isSavingsAccount {
+            if store.supportsDeposits, let account, !selecting, account.text("accountType") == "termDeposit" || account.isSavingsAccount {
                 Section { TermDepositEntry(account: account.text("id"), savings: account.isSavingsAccount) }
             }
             // What an investment account holds, as its broker reports it (Holdings.swift).
@@ -2086,7 +2086,7 @@ private struct RegisterLoanCard: View {
             if let quote, !quote.rows("repairs").isEmpty || !quote.rows("reviews").isEmpty {
                 Label("Needs a look: open Loan details & payoff.", systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Color.urWarning)
             }
-            if owed > 0 && !archived {
+            if store.supportsPlans && owed > 0 && !archived {
                 Button(action: record) { Label("Record payment", systemImage: "banknote").frame(maxWidth: .infinity) }
                     .buttonStyle(.borderedProminent)
             }

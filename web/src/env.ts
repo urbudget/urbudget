@@ -3,6 +3,8 @@ export interface Env {
   DB: D1Database;
   SYNC: R2Bucket;
   RELEASES: R2Bucket;
+  /** Set only after the public Microsoft Store listing is verified, never on upload. */
+  MICROSOFT_STORE_VERSION?: string;
 
   APP_URL: string;
   EMAIL_FROM: string;

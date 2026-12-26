@@ -1,6 +1,6 @@
 [package]
 name = "urbudget"
-version = "1.1.0"
+version = "1.1.1"
 description = "A private, local envelope budget"
 edition = "2021"
 license = "AGPL-3.0-or-later"
@@ -11,6 +11,11 @@ crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+
+[features]
+# Direct Cargo builds and tests must use the same writer as packaged apps.
+default = ["compatibility-release"]
+compatibility-release = ["urbudget-services/compatibility-release"]
 
 [dependencies]
 # At least 2.14: it enforces plugins.updater.requireSignedVersion, which older ones (2.9) ignore.

@@ -1,3 +1,4 @@
+import { supportsPlans, supportsDeposits } from "./budgetFeatures";
 import {
   useEffect,
   useRef,
@@ -365,7 +366,7 @@ function AccountFields({
             <select aria-label={t("Account type")} value={type} onChange={(e) => setType(e.target.value)}>
               {ACCOUNT_TYPES.map((g, i) => (
                 <optgroup key={i} label={t(g.group)}>
-                  {g.types.map(([value, label]) => (
+                  {g.types.filter(([value]) => supportsDeposits(budget) || value !== "termDeposit").map(([value, label]) => (
                     <option key={value} value={value} disabled={!!initial && g.kind !== initial.kind}>
                       {t(label)}
                     </option>
@@ -487,7 +488,7 @@ function AccountFields({
             onChange={(e) => setAccountNote(e.target.value)}
           />
         </label>
-        {initial && (
+        {initial && supportsPlans(budget) && (
           <>
             <label className="checkbox-label">
               <input type="checkbox" checked={protect} onChange={(e) => setProtect(e.target.checked)} />

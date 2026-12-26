@@ -74,6 +74,7 @@ interface BudgetStorage {
     fun restore(json: String, expectedToken: String): StoredBudget = error("Not an engine-edit storage")
     fun create(json: String): Unit = error("Not an engine-edit storage")
     fun createLocal(json: String) { create(json) }
+    fun restoreCopy(json: String) { create(json) }
     val identity: String? get() = null
     val revision: String? get() = null
     /** Undo and Redo are the store's own. */
@@ -271,7 +272,7 @@ class BudgetRepository(
         // Desktop JSON backups are bare budgets; also accept the documented versioned export envelope.
         val value = if (parsed.has("schemaVersion")) parsed else parsed.optJSONObject("budget")
             ?: throw IllegalArgumentException(Words[R.string.model_not_a_backup])
-        if (shown == null && root == null) persistNew(value) else replace(value, shown)
+        if (shown == null && root == null) persistNew(value, restoreCopy = true) else replace(value, shown)
     }
 
     suspend fun command(method: String, params: JSONObject, guard: BudgetEditGuard? = null): BudgetSnapshot = mutex.withLock {
@@ -324,8 +325,12 @@ class BudgetRepository(
     }
 
     /** [value] as a new budget, opened: synced, or kept on this device only. The store checks it before anything is written. */
-    private fun persistNew(value: JSONObject, localOnly: Boolean = false): BudgetSnapshot = traced("repo.persist") {
-        if (localOnly) storage.createLocal(value.toString()) else storage.create(value.toString())
+    private fun persistNew(value: JSONObject, localOnly: Boolean = false, restoreCopy: Boolean = false): BudgetSnapshot = traced("repo.persist") {
+        when {
+            localOnly -> storage.createLocal(value.toString())
+            restoreCopy -> storage.restoreCopy(value.toString())
+            else -> storage.create(value.toString())
+        }
         storage.invalidate()
         // The write is durable, so this can't read as a failed one: `retry()` would write it again.
         shownAfterSave(null) { reload() }

@@ -13,7 +13,8 @@ const downloading = (share: number | null, store: boolean) =>
       : t("Downloading {percent}%", { percent: Math.round(share * 100) });
 
 /** What's waiting: a version from the update server, or the Store's update (no version known). */
-function headline({ available, ready }: Updates) {
+function headline({ available, ready, storeHint }: Updates) {
+  if (storeHint) return t("Update available: version {version}", { version: storeHint });
   if (!available) return "";
   if (available.version)
     return ready
@@ -32,7 +33,7 @@ export function UpdateChip({
   updates: Updates;
   onOpen: () => void;
 }) {
-  if (!updates.available) return null;
+  if (!updates.available && !updates.storeHint) return null;
   const busy =
     updates.phase === "downloading" || updates.phase === "installing";
   return (
@@ -78,7 +79,7 @@ export function UpdateSetting({
   return (
     <div className="setting-row update-setting">
       <span>
-        <strong>{available ? headline(updates) : t("Updates")}</strong>
+        <strong>{available || updates.storeHint ? headline(updates) : t("Updates")}</strong>
         {available ? (
           <>
             <small className="update-notes">
@@ -107,6 +108,7 @@ export function UpdateSetting({
                 ? [t("This development build doesn't look for updates.")]
                 : store
                   ? [
+                      updates.storeHint && t("Open Microsoft Store and check for updates in Library. If UrBudget still shows Open, try again later. Updates can reach devices at different times."),
                       updates.current && t("Microsoft Store reports no updates available for this copy."),
                       automatic
                         ? t("UrBudget checks the Store at launch and daily, downloads updates in the background, and installs them when you close it or leave it unused.")

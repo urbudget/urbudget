@@ -1,5 +1,8 @@
 package app.urbudget.nativeapp.ui
 
+import app.urbudget.nativeapp.supportsDeposits
+import app.urbudget.nativeapp.supportsPlans
+
 import app.urbudget.nativeapp.smsCreditLimit
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -315,7 +318,7 @@ internal fun AccountDialog(original: JSONObject?, budget: JSONObject, vm: Budget
     var impact by remember { mutableStateOf<Pair<String, List<String>>?>(null) }
     var afterImpact by remember { mutableStateOf<(() -> Unit)?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    val typeChoices = remember(existingKind, languageKey()) { accountTypes().filter { existingKind == null || view.kindOf(it.first) == existingKind } }
+    val typeChoices = remember(existingKind, languageKey(), budget.supportsDeposits) { editableAccountTypes(budget).filter { existingKind == null || view.kindOf(it.first) == existingKind } }
     // A debt's loan details (LoanDetails.kt), saved with the account.
     val savedLoan = remember { original?.let { budget.rows("loans").firstOrNull { it.text("accountId") == accountId } } }
     var loan by remember { mutableStateOf(loanDraft(savedLoan)) }
@@ -444,7 +447,7 @@ internal fun AccountDialog(original: JSONObject?, budget: JSONObject, vm: Budget
             }
             if (original != null) SwitchRow(stringResource(R.string.account_closed), archived, { archived = it }, subtitle = stringResource(R.string.account_closed_detail))
         }
-        if (original != null) ListCard {
+        if (original != null && budget.supportsPlans) ListCard {
             SwitchRow(stringResource(R.string.account_protect_reconciled), protect, { protect = it },
                 subtitle = listOf(stringResource(R.string.account_protect_reconciled_help), stringResource(R.string.account_protect_reconciled_older)).joinToString(" "),
                 // Every sentence: what it does and what older apps do are read whole.
@@ -519,6 +522,9 @@ internal fun ReconcileDialog(account: JSONObject, budget: JSONObject, summary: J
         FormError(error)
     }
 }
+
+internal fun editableAccountTypes(budget: JSONObject) =
+    accountTypes().filter { budget.supportsDeposits || it.first != "termDeposit" }
 
 /** The account types, as stored ids and their names in the interface's language. */
 internal fun accountTypes(): List<Pair<String, String>> = listOf(

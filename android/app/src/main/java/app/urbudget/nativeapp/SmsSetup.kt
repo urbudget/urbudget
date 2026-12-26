@@ -235,6 +235,8 @@ internal fun smsSetupSuggestions(candidates: List<SmsSetupCandidate>, budget: JS
             else -> null
         }
         c.key to when {
+            // Leave the text unclaimed. A certificate must never be booked as cash automatically.
+            kind.type == "termDeposit" && !budget.supportsDeposits -> plan.copy(action = SmsSetupPlan.Skip, type = "otherAsset")
             joins != null -> plan.copy(action = SmsSetupPlan.Join, joins = joins)
             !smsSetupOwned(c, kind) -> plan.copy(action = SmsSetupPlan.Skip)
             else -> plan

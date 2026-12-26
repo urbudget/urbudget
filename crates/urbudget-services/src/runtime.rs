@@ -381,8 +381,9 @@ mod tests {
         new.categories = sample.categories.clone();
         let id = runtime.call("create_budget", json!({"budget":new,"localOnly":true})).unwrap();
         let opened = runtime.call("library_open", json!({"id":id})).unwrap();
-        assert_eq!(opened["budget"]["schemaVersion"], 3);
-        assert_eq!(file(&opened["databasePath"]), (4, Some(3), 36));
+        assert_eq!(opened["budget"]["schemaVersion"], domain::NEW_BUDGET_SCHEMA);
+        let compat = crate::format::COMPATIBILITY_RELEASE;
+        assert_eq!(file(&opened["databasePath"]), if compat { (3, None, 0) } else { (4, Some(3), 36) });
         assert!(backups(&opened["databasePath"]).is_empty(), "nothing to back up before the first save");
 
         // A copy of an existing budget keeps its schema.
@@ -391,6 +392,13 @@ mod tests {
         assert_eq!(old["budget"]["schemaVersion"], 2);
         assert_eq!(file(&old["databasePath"]), (3, None, 0));
         let steps = json!([{"method":"workflow","params":{"action":{"type":"createSubcategory","id":"sc-coffee","categoryId":"food","name":"Coffee"}}}]);
+        if compat {
+            let rejected = runtime.call("edit_budget", json!({"steps":steps,"expectedToken":old["token"],"month":"2026-10"}));
+            assert!(rejected.unwrap_err().contains("newer version"));
+            assert_eq!(runtime.load().unwrap()["token"], old["token"]);
+            assert!(backups(&old["databasePath"]).is_empty());
+            return;
+        }
         // It asks nothing: the edit commits as it is.
         let edited = runtime.call("edit_budget", json!({"steps":steps,"expectedToken":old["token"],"month":"2026-10","asOfMonth":"2026-10"})).unwrap();
         assert!(edited.get("review").is_none(), "{edited}");
@@ -470,6 +478,8 @@ mod tests {
         let mut groceries = urbudget_core::test_support::purchase();
         groceries.account_id = "cash".into();
         groceries.status = urbudget_core::domain::Cleared::Reconciled;
+        // During rollout, exercise protection on an already-upgraded file.
+        if crate::format::COMPATIBILITY_RELEASE { budget.schema_version = 3; }
         budget.transactions.push(groceries.clone());
         runtime.call("save_budget", json!({"budget":budget,"expectedToken":""})).unwrap();
         let token = runtime.load().unwrap()["token"].clone();
@@ -2226,8 +2236,14 @@ impl Runtime {
             "create_budget" => {
                 let budget = field::<domain::Budget>(&p, "budget")?;
                 domain::validate(&budget)?;
+                // Reading a standalone backup must remain possible even if its data
+                // exceeds the authoring floor. Reserve a device-only copy up front.
+                // A replacement of an existing file still uses restore_backup.
+                let local_only = optional::<bool>(&p, "localOnly")?.unwrap_or(false)
+                    || (crate::format::COMPATIBILITY_RELEASE && optional::<bool>(&p, "restoreCopy")?.unwrap_or(false)
+                        && crate::format::needs_newer_schema(&budget));
                 let mut library = self.library.lock();
-                let id = cloud::v2::create_with_scope(&self.cloud, &mut library, &budget, optional::<bool>(&p, "localOnly")?.unwrap_or(false))?;
+                let id = cloud::v2::create_with_scope(&self.cloud, &mut library, &budget, local_only)?;
                 crate::library_api::fill_new(&mut library, &id, &budget)?;
                 value(id)
             }

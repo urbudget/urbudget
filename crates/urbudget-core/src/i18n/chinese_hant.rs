@@ -125,6 +125,7 @@ pub(super) const MESSAGES: &[(&str, &str)] = &[
     ("You already have this budget. It's under Shared budgets.", "您已擁有此預算。可在「共享預算」中找到它。"),
     ("Your change to “{name}” couldn't be combined with a change from another device, so it wasn't kept. Check it, and make the change again if you still need it.", "您對「{name}」的變更無法與另一部裝置的變更合併，因此未保留。請檢查，若仍需要，請再變更一次。"),
     ("One of your changes couldn't be combined with a change from another device, so it wasn't kept. Check what you changed last in this budget.", "您的其中一項變更無法與另一部裝置的變更合併，因此未保留。請檢查您在此預算中最後變更的內容。"),
+    ("This change needs a newer version of UrBudget. Nothing was changed.", "此變更需要較新版本的 UrBudget。未進行任何變更。"),
     ("Update UrBudget to open this budget.", "請更新 UrBudget 以開啟此預算。"),
     ("You're offline. Your changes are saved on this device and will sync when you're back online.", "您目前離線。變更已儲存在此裝置上，恢復連線後就會同步。"),
     ("Sync is busy right now. Your changes are saved on this device and will sync soon.", "同步目前忙碌中。變更已儲存在此裝置上，很快就會同步。"),

@@ -478,7 +478,7 @@ final class SubcategoryBudgetRowsTests: XCTestCase {
     func testAddingFromTheBudgetIsTheSettingsActionWithItsRules() async throws {
         let repository = try await TestLibrary.repository()
         let store = BudgetStore(repository: repository)
-        store.createBudget(name: "Rows", currency: "SAR", sample: true, adjust: TestLibrary.olderSample)
+        store.createBudget(name: "Rows", currency: "SAR", sample: true, adjust: TestLibrary.emptyChildren)
         await withCheckedContinuation { done in store.afterPending { done.resume() } }
         var asked: [JSON] = []
         store.answerReview = { review in asked.append(review); return .later }

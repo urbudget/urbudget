@@ -291,6 +291,8 @@ fn consecutive_reviews_keep_corrections() {
 #[test]
 fn reconciling_at_two_dates_merges_without_a_question() {
     let mut b = cash();
+    // This test compares reconciliation proofs. Start with a proof-capable file.
+    b.schema_version = 4;
     row(&mut b, "a", "2027-01-02", -10000);
     let mut z = b.clone();
     row(&mut z, "b", "2027-01-09", -1500);

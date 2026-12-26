@@ -1,5 +1,7 @@
 package app.urbudget.nativeapp.ui
 
+import app.urbudget.nativeapp.supportsPlans
+
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -982,7 +984,7 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState, setup: Setu
         if (!categorizing && wasCategorizing) guide.backToCheckin("categorize")
         wasCategorizing = categorizing
     }
-    CompositionLocalProvider(LocalToast provides toast, LocalToasts provides toasts, LocalLoanActions provides loanActions, LocalInvestmentActions provides investmentActions,
+    CompositionLocalProvider(LocalToast provides toast, LocalToasts provides toasts, LocalLoanActions provides loanActions.takeIf { budget.supportsPlans }, LocalInvestmentActions provides investmentActions,
         LocalAssistantAsk provides askAssistant, LocalPageAnchor provides pageAnchor,
         LocalImportSaid provides importSaid, LocalTour provides tour, LocalGuide provides guide, LocalGuideAct provides guideActs) {
     Box(Modifier.fillMaxSize().background(ur.bg)) {

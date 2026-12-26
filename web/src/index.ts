@@ -70,6 +70,8 @@ api.get("/me", requireUser, async (c) => {
       // What the apps ask before offering sync. It takes no plan to sync a budget someone shares.
       ...(owned ? { ownedShares: owned } : {}),
       ...(household ? { household: true } : {}),
+      // A reader-only rollout can still offer management of existing memberships.
+      ...(guest ? { member: true } : {}),
       available: active || guest,
       // Budgets that stop being shared if this account is deleted or its sync is reset.
       sharing: await c.env.DB.prepare("SELECT COUNT(*) AS n FROM sync_budget_identities WHERE user_id=?1 AND key_epoch>0").bind(user.id).first<number>("n") ?? 0,

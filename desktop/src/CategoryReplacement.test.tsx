@@ -60,7 +60,7 @@ it("keeps a deleted category as a subcategory of its replacement, with the previ
   let reads = 0;
   vi.mocked(api.categoryReplacementPreview).mockImplementation(async (_b, request) => shown(request, `key-${++reads}`));
   engine.workflow.mockImplementation(async (b) => b);
-  const { done } = open(demoBudget());
+  const { done } = open({ ...demoBudget(), schemaVersion: 3 });
   expect(await screen.findByText(/It has 1 transaction, 1 schedule, 1 rule, its assigned money/)).toBeTruthy();
   // The picker takes focus once the preview is in, not the close button (A6-F34).
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("combobox", { name: "Move history to" })));

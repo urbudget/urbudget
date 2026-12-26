@@ -720,6 +720,14 @@ fn new_split_identities_round_trip_through_the_patch_history_and_restart() {
     assert_eq!(saved.transactions[0].splits, *lines);
 }
 
+// The compatibility client never adopts evidence through a local import.
+// Exercise its support for evidence received from a newer app.
+fn evidence_budget() -> Budget {
+    let mut b = base();
+    if urbudget_core::format::COMPATIBILITY_RELEASE { b.schema_version = 4; }
+    b
+}
+
 fn bank_match(mut b: Budget, id: &str, fit: &str, amount: &str) -> Budget {
     use urbudget_core::{bank_statement, commands};
     let content = format!("<OFX><CURDEF>USD<STMTTRN><TRNAMT>{amount}<DTPOSTED>20261012000000<FITID>{fit}<NAME>Shop</STMTTRN></OFX>");
@@ -740,7 +748,7 @@ fn bank_match(mut b: Budget, id: &str, fit: &str, amount: &str) -> Budget {
 
 #[test]
 fn bank_ownership_is_independent_of_a_manual_clear_even_across_missed_versions() {
-    let mut b = base();
+    let mut b = evidence_budget();
     let mut second = b.transactions[0].clone();
     second.id = "second".into();
     b.transactions.push(second);
@@ -770,7 +778,7 @@ fn bank_ownership_is_independent_of_a_manual_clear_even_across_missed_versions()
 #[test]
 fn a_shared_bank_row_does_not_own_the_postings() {
     for transfer in [false, true] {
-        let mut b = base();
+        let mut b = evidence_budget();
         let template = b.transactions.pop().unwrap();
         let make = |id: &str| {
             let mut x = b.clone();
@@ -807,7 +815,7 @@ fn a_shared_bank_row_does_not_own_the_postings() {
 
 #[test]
 fn valid_evidence_follows_the_final_amount_and_date() {
-    let b = base();
+    let b = evidence_budget();
     let old = bank_match(b.clone(), "t", "row", "-1.00");
     let mut next = b.clone();
     next.transactions[0].date = "2024-02-01".into();
@@ -827,7 +835,7 @@ fn valid_evidence_follows_the_final_amount_and_date() {
 
 #[test]
 fn status_decisions_preserve_valid_proofs_and_request_recovery() {
-    let mut b = base();
+    let mut b = evidence_budget();
     b.transactions[0].status = Cleared::Cleared;
     let mut corrected = b.clone();
     corrected.transactions[0].amount = -210;
@@ -838,7 +846,7 @@ fn status_decisions_preserve_valid_proofs_and_request_recovery() {
         assert_eq!(m.transactions[0].status, Cleared::Reconciled);
         assert_eq!(m.transactions[0].amount, -210);
     });
-    let other = base();
+    let other = evidence_budget();
     for (l, r) in [(&old, &other), (&other, &old)] {
         let m = merge_automatic(Some(&b), l, r).unwrap();
         assert_eq!(m.budget.transactions[0].status, l.transactions[0].status);
@@ -848,7 +856,7 @@ fn status_decisions_preserve_valid_proofs_and_request_recovery() {
 
 #[test]
 fn transfer_endpoints_and_replaced_siblings_do_not_replace_amounts() {
-    let mut b = base();
+    let mut b = evidence_budget();
     let t = &mut b.transactions[0];
     t.payee.clear();
     t.transfer_account_id = Some("savings".into());
@@ -871,7 +879,7 @@ fn transfer_endpoints_and_replaced_siblings_do_not_replace_amounts() {
             );
         });
     }
-    let mut b = base();
+    let mut b = evidence_budget();
     b.transactions[0].splits = serde_json::from_value(json!([
         {"legId":"lg-a","amount":-60,"categoryId":"food"},
         {"legId":"lg-b","amount":-40,"categoryId":"food"}
@@ -911,7 +919,7 @@ fn committing_evidence_fences_older_writers_and_history_restores_the_cause() {
     let path = dir.path().join("budget.sqlite3");
     let mut db = Store::open(&path).unwrap();
     let token = db.status().unwrap().token;
-    let initial = db.save(&base(), &token).unwrap();
+    let initial = db.save(&evidence_budget(), &token).unwrap();
     let older = rusqlite::Connection::open(&path).unwrap();
     older
         .create_scalar_function(
@@ -921,7 +929,7 @@ fn committing_evidence_fences_older_writers_and_history_restores_the_cause() {
             |_| Ok(4i64),
         )
         .unwrap();
-    let imported = bank_match(base(), "t", "shared", "-1.00");
+    let imported = bank_match(evidence_budget(), "t", "shared", "-1.00");
     let attached = db.edit_whole(&initial.token, imported.clone()).unwrap();
     assert_eq!(
         older
@@ -967,7 +975,7 @@ fn committing_evidence_fences_older_writers_and_history_restores_the_cause() {
 
 #[test]
 fn a_third_writer_and_a_repeated_merge_do_not_reauthor_accepted_changes() {
-    let mut b = base();
+    let mut b = evidence_budget();
     let mut second = b.transactions[0].clone();
     second.id = "second".into();
     b.transactions.push(second);
@@ -999,7 +1007,7 @@ fn a_third_writer_and_a_repeated_merge_do_not_reauthor_accepted_changes() {
 #[test]
 fn a_generated_bank_copy_is_redundant_only_while_untouched() {
     use urbudget_core::{bank_statement, commands};
-    let b = base();
+    let b = evidence_budget();
     let content="<OFX><CURDEF>USD<STMTTRN><TRNAMT>-1.00<DTPOSTED>20261012000000<FITID>origin<NAME>Shop</STMTTRN></OFX>";
     let session = bank_statement::start_prepared(content, "cash", "test", "demo");
     let preview = bank_statement::preview_statement(&b, "cash", content, &session).unwrap();
@@ -1039,7 +1047,7 @@ fn a_generated_bank_copy_is_redundant_only_while_untouched() {
 #[test]
 fn an_editor_cannot_move_or_recreate_the_previous_accounts_inferred_clear() {
     use urbudget_core::commands;
-    let b = bank_match(base(), "t", "move", "-1.00");
+    let b = bank_match(evidence_budget(), "t", "move", "-1.00");
     let mut row = b.transactions[0].clone();
     row.account_id = "other".into();
     row.extra.remove("postingFacts");
@@ -1052,10 +1060,10 @@ fn an_editor_cannot_move_or_recreate_the_previous_accounts_inferred_clear() {
 
 #[test]
 fn a_concurrent_manual_unclear_overrides_the_inference_and_keeps_the_claim() {
-    let mut b = base();
+    let mut b = evidence_budget();
     b.transactions[0].status = Cleared::Cleared;
     let matched = bank_match(b.clone(), "t", "keep", "-1.00");
-    both(&b, &matched, &base(), |m| {
+    both(&b, &matched, &evidence_budget(), |m| {
         assert_eq!(m.transactions[0].status, Cleared::Uncleared);
         assert!(m.transactions[0].extra.contains_key("bankImportMatches"));
     });
@@ -1064,7 +1072,7 @@ fn a_concurrent_manual_unclear_overrides_the_inference_and_keeps_the_claim() {
 #[test]
 fn one_credit_cannot_be_applied_to_two_legs_even_when_the_parent_is_the_same() {
     use urbudget_core::bank_import::{self, BankTransaction, Choice};
-    let mut b = base();
+    let mut b = evidence_budget();
     b.transactions[0].splits=serde_json::from_value(json!([
         {"categoryId":null,"legId":"lg-x","amount":-50,"transferAccountId":"savings","transferStatus":"uncleared"},
         {"categoryId":null,"legId":"lg-y","amount":-50,"transferAccountId":"savings","transferStatus":"uncleared"}
@@ -1110,7 +1118,7 @@ fn one_credit_cannot_be_applied_to_two_legs_even_when_the_parent_is_the_same() {
 
 #[test]
 fn a_deliberate_unclear_on_the_default_value_is_distinct_from_no_decision() {
-    let b = base();
+    let b = evidence_budget();
     let manual = urbudget_core::commands::apply(
         b.clone(),
         "workflow",
@@ -1137,14 +1145,14 @@ fn a_deliberate_unclear_on_the_default_value_is_distinct_from_no_decision() {
 #[test]
 fn releasing_a_match_preserves_prior_approval_and_independent_payee() {
     for approved in [true, false] {
-        let mut b = base();
+        let mut b = evidence_budget();
         b.transactions[0]
             .extra
             .insert("approved".into(), json!(approved));
         b.transactions[0]
             .extra
             .insert("importedPayee".into(), json!("Earlier import"));
-        let mut second = base().transactions.remove(0);
+        let mut second = evidence_budget().transactions.remove(0);
         second.id = "second".into();
         b.transactions.push(second);
         let first = bank_match(b.clone(), "t", "shared", "-1.00");
@@ -1161,7 +1169,7 @@ fn releasing_a_match_preserves_prior_approval_and_independent_payee() {
 
 #[test]
 fn opposing_explicit_defaults_and_clears_use_acceptance_order_and_protect_the_loser() {
-    let b = base();
+    let b = evidence_budget();
     let change = |value: &str| {
         urbudget_core::commands::apply(b.clone(), "workflow",
         &json!({"action":{"type":"bulk","ids":["t"],"operation":"status","accountId":"cash","value":value}})

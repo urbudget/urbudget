@@ -339,6 +339,7 @@ it.each(["monthly", "yearly"])("keeps an inline draft's repeat through More opti
 
 it("opens a loan's register and payoff planner from its account menu, with no Loan planner page", async () => {
   const b = demoBudget();
+  b.schemaVersion = 3;
   b.accounts.push({ id: "loan", name: "Car loan", kind: "tracking", accountType: "autoLoan", openingBalance: -1200000, archived: false });
   b.loans = [{ accountId: "loan", categoryId: "", annualRateBasisPoints: 650, monthlyPayment: 100000, monthlyFees: 0 }];
   state.budget = () => b;
@@ -357,6 +358,7 @@ it("opens a loan's register and payoff planner from its account menu, with no Lo
 
 it.each(["card", "loan"])("keeps the %s payment form and what was typed mounted through recalculation after a refused save", async (kind) => {
   const b = demoBudget();
+  b.schemaVersion = 3;
   b.accounts.push({ id: "loan", name: "Car loan", kind: "tracking", accountType: "autoLoan", openingBalance: -1200000, archived: false });
   b.loans = [{ accountId: "loan", categoryId: "groceries", annualRateBasisPoints: 650, monthlyPayment: 100000, monthlyFees: 0 }];
   state.budget = () => b;

@@ -217,7 +217,7 @@ fn import(choices: J) -> J { json!([{"method":"bankApply","params":{"accountId":
     let end = check(|b| b.transactions = vec![posting("t", -100)],
         &[import(json!([choice("t", -100, Some("card"))]))],
         |b| b.transactions[0].account_id = "card".into());
-    assert_eq!(end.schema_version, 4);
+    assert_eq!(end.schema_version, if urbudget_core::format::COMPATIBILITY_RELEASE { 3 } else { 4 });
 }
 #[test] fn f4_refused_row_after_an_accepted_row() {
     check(|b| b.transactions = vec![posting("a", -200), posting("t", -100)],

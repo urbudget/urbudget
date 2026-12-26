@@ -1639,7 +1639,7 @@ fn observe(
 /// Later changes only add to a list read on the same terms. An app that was updated, or a server
 /// that learned something new, starts from the whole list again.
 fn catalog_terms(bootstrap: &Value) -> Value {
-    json!({"identities": bootstrap["budgetIdentities"], "sharing": bootstrap["sharing"], "resources": 1})
+    json!({"identities": bootstrap["budgetIdentities"], "sharing": !crate::format::COMPATIBILITY_RELEASE && bootstrap["sharing"] == true, "resources": 1})
 }
 
 /// Brings this device's list of the account's budgets, and what the account may do with each, up
@@ -2276,7 +2276,7 @@ fn takes_private(state: &Value) -> bool {
 /// account joins the signed-in account, as a new budget there, once sync is on and unlocked.
 /// Left alone are:
 /// - a budget the person chose to keep on this device (`Budgets::device_only`);
-/// - the app's samples;
+/// - the app's samples and unbound preview files above the release floor;
 /// - one that belongs to another account, which never moves by itself;
 /// - a copy of a budget the account already has under the same id (`known`), whose row says to
 ///   compare the two (`unlinked_legacy_copy`);
@@ -2298,7 +2298,7 @@ fn enroll_local(library: &Library, account: &str, known: &std::collections::BTre
         }
         let ordinary = crate::store::Store::open_budget(std::path::Path::new(&entry.path), &entry.id)
             .and_then(|mut store| store.saved())
-            .is_ok_and(|(budget, _)| !is_sample(&budget));
+            .is_ok_and(|(budget, _)| !is_sample(&budget) && crate::format::check_new_private(&budget).is_ok());
         if !ordinary {
             continue;
         }
@@ -2332,6 +2332,8 @@ pub fn create_with_scope(
     } else if local_only {
         library.create_device_only()
     } else {
+        // Validate before reserving a library row.
+        crate::format::check_new_private(budget)?;
         create_owned(cloud, library)
     }
 }
@@ -2356,6 +2358,20 @@ pub fn enable(
     let mut state = library.account_state(&account)?;
     if state["protocol"] != 2 {
         return Err(t!("Unlock sync on this device first."));
+    }
+    // Validate the entire selection before enabling sync or changing any
+    // binding. A newer local recovery copy must never join as a stuck upload.
+    if enabled && crate::format::COMPATIBILITY_RELEASE {
+        for id in ids {
+            let entry = library.sync_entry(id)?.ok_or_else(|| t!("That budget no longer exists."))?;
+            if entry.account_id.is_none() {
+                let access = Store::read_only(std::path::Path::new(&entry.path), id, false)?;
+                if access.update_required {
+                    return Err(crate::format::update_required());
+                }
+                crate::format::check_authoring(crate::format::DEFAULT_BUDGET_SCHEMA, access.schema)?;
+            }
+        }
     }
     state["enabled"] = json!(enabled);
     library.set_account_state(&account, &state)?;
@@ -3947,7 +3963,7 @@ async fn run_inner(
     }
     // Edits and lifecycle requests take priority over maintenance. A durable
     // conversion uses the same delivery slot and retry protocol as an edit.
-    if has_legacy && access == ContentAccess::Publish && bootstrap["convertLegacy"] == true
+    if !crate::format::COMPATIBILITY_RELEASE && has_legacy && access == ContentAccess::Publish && bootstrap["convertLegacy"] == true
         && prepare_backoff(&bootstrap).is_none() && library.lock().pending_delivery(&account)?.is_none() {
         conversion::run(&transport,db,library,&account,&bootstrap,&key).await?;
     }
@@ -4385,6 +4401,24 @@ mod newer_cloud_copy_tests {
         decrypt_entry(&runtime.library, &entry, &key, "account", &head, &bytes).unwrap();
         assert!(!runtime.library.lock().update_required(&id).unwrap());
         save("Edited after the update").unwrap();
+    }
+
+    #[test]
+    fn signing_in_after_a_preview_does_not_queue_its_newer_local_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let runtime = crate::runtime::Runtime::new(folder.path()).unwrap();
+        let id = {
+            let mut catalog = runtime.library.lock();
+            let id = catalog.create().unwrap();
+            let preview = Budget { schema_version: 5, ..Budget::default() };
+            crate::library_api::fill_new(&mut catalog, &id, &preview).unwrap();
+            catalog.set_account_state("test", &json!({"enabled":true,"protocol":2})).unwrap();
+            id
+        };
+        let joined = enroll_local(&runtime.library, "test", &Default::default()).unwrap();
+        assert_eq!(joined, usize::from(!crate::format::COMPATIBILITY_RELEASE));
+        let entry = runtime.library.lock().sync_entry(&id).unwrap().unwrap();
+        assert_eq!(entry.account_id.is_none(), crate::format::COMPATIBILITY_RELEASE);
     }
 
     #[test]

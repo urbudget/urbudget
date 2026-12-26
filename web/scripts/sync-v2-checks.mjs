@@ -2,6 +2,8 @@
 // processes, distinct local SQLite stores and the local workerd D1/R2 of sync-v2-local.mjs.
 // Run after: cargo build --manifest-path ../crates/Cargo.toml -p urbudget-services --example sync_qa --features keyring
 //   node scripts/sync-v2-checks.mjs [--only A11,X01] [--old <sync_qa of a released build>]...
+//   With a compatibility build in target/debug, pass --feature-client <later writer> for the
+//   targeted mixed-version checks described in SYNC_V2.md.
 // `--old` (repeatable; or URBUDGET_SYNC_QA_OLD, separated by the path delimiter) names older
 // builds of the same example, such as desktop-v1.0.20's. They only ever talk to this local Worker.
 // Each check gets its own synthetic @example.test account and fresh devices; protocol 2 unless the
@@ -27,6 +29,9 @@ const root = await mkdtemp(resolve(data,"run-"));
 const current = resolve(web, `../crates/target/debug/examples/sync_qa${process.platform === "win32" ? ".exe" : ""}`);
 const option = (name) => process.argv.flatMap((a, i) => (a === name ? [process.argv[i + 1]] : []));
 const old = [...option("--old"), ...(process.env.URBUDGET_SYNC_QA_OLD ?? "").split(delimiter).filter(Boolean)].map((p) => resolve(p));
+// With a compatibility-release build as current, supply a full-feature writer
+// to exercise both directions of the transition. Never infer this from a version.
+const featureClient = option("--feature-client").map(p => resolve(p))[0];
 const only = new Set(option("--only").flatMap((s) => s.split(",")));
 if (process.argv.includes("--compat") || process.argv.includes("--snapshot-live")) {
   throw new Error("The preview writer has been retired. Use --only PAUSE to check disabled enrollment.");
@@ -88,7 +93,7 @@ async function proxy() {
           for (const key of ["snapshotEdits", "editReceipts", "editProofs", "effects", "waitsForUpdates", "convertLegacy"]) delete info[key];
           bytes = Buffer.from(JSON.stringify(info));
         }
-        state.allowSnapshot = !info.effects && info.snapshotEdits === 1 && info.editReceipts === 1 && info.editProofs === 1;
+        state.allowSnapshot = (!info.effects || !!featureClient) && info.snapshotEdits === 1 && info.editReceipts === 1 && info.editProofs === 1;
       }
       state.requests.push({ method: request.method, path: request.url, status: upstream.status });
       const out = Object.fromEntries(upstream.headers); delete out["transfer-encoding"]; delete out["content-encoding"]; out["content-length"] = bytes.length;
@@ -157,7 +162,8 @@ async function share(owner, ds, budget) {
   for (const d of ds) await open(d, remote);
   return remote;
 }
-/** A whole-budget save as the apps make it; with `approve`, a refused upgrade is approved. */
+/** Seed a whole-budget fixture. In newer examples this is test-only and trusted.
+ * Exercise app authoring and approval gates with steps() instead. */
 async function save(d, change, { approve = false } = {}) {
   const state = await load(d); change(state.budget);
   const p = { budget: state.budget, expectedToken: state.token, ackOnly: true };
@@ -350,6 +356,111 @@ async function confirmSavings(d, warning, changePolicy = false) {
   assert.equal((await load(d)).budget.schemaVersion,5);
 }
 async function runAll() {
+  if (featureClient || only.has("BRIDGE")) await check("BRIDGE", {
+    versions:"compatibility + released + feature",
+    proves:"Reject incompatible edits and imports without touching the file. Keep syncing older apps and edit a subsequently upgraded budget."
+  }, async row => {
+    assert.ok(featureClient, "supply --feature-client");
+    if (!requireOld(row)) return;
+    const ds = await fleet("bridge",[["old",older("desktop")],["phone"],["reader"]]);
+    const [old,phone,reader] = ds;
+    const initial = budget("Ordinary");
+    initial.accounts.push({id:"bank",name:"Savings",kind:"cash",accountType:"savings",openingBalance:0,archived:false});
+    const remote = await share(phone,ds,initial);
+    const before = await load(phone);
+    const blocked = /needs a newer version/;
+    for (const action of ["promote","accept","invite","code","preview"])
+      await assert.rejects(phone.call("sync_membership",{action}),blocked);
+    await assert.rejects(steps(phone,[{method:"savings",params:{accountId:"bank",mode:"goal",categoryId:"food",target:"2000"}}],{approve:true}),blocked);
+    const incompatible = structuredClone(initial);
+    incompatible.accounts[0].confirmReconciledChanges = true;
+    const count = (await entries(phone)).length;
+    await assert.rejects(phone.call("create_budget",{budget:incompatible}),blocked);
+    await assert.rejects(phone.call("restore_budget",{budget:incompatible,expectedToken:before.token}),blocked);
+    assert.equal((await entries(phone)).length,count);
+    assert.equal((await load(phone)).token,before.token);
+    const copy = await phone.call("create_budget",{budget:incompatible,restoreCopy:true});
+    await settle(ds);
+    const restored = (await entries(phone)).find(e => e.id === copy);
+    assert.ok(restored && !restored.remoteId && !restored.accountId);
+    await assert.rejects(phone.call("sync_enable",{enabled:true,ids:[copy]}),blocked);
+    await open(phone,remote);
+    await steps(phone,[saveRow(tx("normal"))]);
+    await settle(ds);
+    assert.ok(find((await converged(ds,remote)),"normal"));
+    // Explicit un-clear, a bank match and reconciliation used to adopt
+    // evidence even when the person never opened a feature editor.
+    for (const value of ["cleared","uncleared"]) {
+      await steps(phone,[action({type:"bulk",operation:"status",ids:["normal"],accountId:"checking",value})]);
+      await settle(ds);
+      const row = find(await converged(ds,remote),"normal");
+      assert.equal(row.status,value);
+      assert.equal(row.postingFacts,undefined);
+    }
+    await steps(phone,[match("checking",await preview(phone,"checking","-10.00","ordinary"),"normal")]);
+    await settle(ds);
+    await steps(phone,[{method:"reconcile",params:{accountId:"checking",balance:499000,date:"2026-10-12",adjustmentId:"adjust"}}]);
+    await settle(ds);
+    const finished=await converged(ds,remote);
+    assert.equal(finished.schemaVersion,2);
+    assert.equal(find(finished,"normal").status,"reconciled");
+    assert.equal(find(finished,"normal").postingFacts,undefined);
+    // A released binary must never write through a newer installation's
+    // journal fence. Keep the unsent edit and recover with a capable binary.
+    phone.fault.offline = true;
+    await steps(phone,[saveRow(tx("before-rollback"))]);
+    await phone.restart(older("desktop"));
+    const stopped = new Promise((resolve,reject) => {
+      phone.child.once("error",reject);
+      phone.child.once("close",resolve);
+    });
+    phone.child.stdin.end();
+    await stopped;
+    assert.match(phone.stderr,/requires a newer UrBudget storage writer/);
+    phone.binary=current;
+    phone.version="current";
+    phone.start();
+    phone.fault.offline = false;
+    await phone.call("sync_unlock",{secret:passphrase});
+    await open(phone,remote);
+    assert.ok(find((await load(phone)).budget,"before-rollback"));
+    await settle(ds);
+    assert.equal((await converged(ds,remote)).transactions.filter(t=>t.id==="before-rollback").length,1);
+    await local.restart({SYNC_EFFECTS_ENABLED:"budget"});
+    try {
+      await phone.restart(featureClient); await phone.call("sync_unlock",{secret:passphrase});
+      await wake(phone); await open(phone,remote);
+      await confirmSavings(phone,/older apps will need an update/);
+      await settle([phone,reader]);
+      await open(reader,remote);
+      await steps(reader,[saveRow(tx("after-upgrade"))]);
+      reader.fault.dropCommitted=true;
+      await wake(reader).catch(()=>{});
+      assert.equal(reader.fault.dropCommitted,false);
+      await reader.restart(); await reader.call("sync_unlock",{secret:passphrase});
+      await settle([reader,phone]);
+      const saved=await converged([reader,phone],remote);
+      assert.equal(saved.schemaVersion,5);
+      assert.equal(saved.savingsPlans[0].goals[0].id,"food");
+      assert.equal(saved.transactions.filter(t=>t.id==="after-upgrade").length,1);
+      await wake(old);
+      assert.equal((await load(old)).budget.schemaVersion,2);
+    } finally { await local.restart({}); }
+  });
+  if (featureClient || only.has("BRIDGE-UPGRADE")) await check("BRIDGE-UPGRADE", {
+    versions:"released to compatibility", proves:"An offline purchase survives the in-place update and syncs to another released installation."
+  },async row=>{
+    if (!requireOld(row)) return;
+    const ds=await fleet("bridge-upgrade",[["desktop",older("desktop")],["other",older("desktop")]]);
+    const [old]=ds;
+    const remote=await share(old,ds,budget("Upgrade"));
+    // A real released installation moving forward with an unsent edit.
+    await save(old,b=>b.transactions.push(tx("from-released")));
+    await old.restart(current);
+    await old.call("sync_unlock",{secret:passphrase});
+    await settle(ds);
+    assert.equal((await converged(ds,remote)).transactions.filter(t=>t.id==="from-released").length,1);
+  });
   await check("MIXED", {versions:"current + released", proves:"Ordinary edits sync both ways. A lost receipt survives the final device upgrade."},async row=>{
     if (!requireOld(row)) return;
     const ds = await fleet("mixed",[["desktop",older("desktop")],["phone"],["tablet"]]);
@@ -408,15 +519,18 @@ async function runAll() {
     await reopen(desk,current);await settle([desk,tablet]);
     assert.ok(find((await load(desk)).budget,"crash"));
     await steps(desk,[saveRow(tx("promoted"))]);await wake(desk);
-    assert.equal(desk.fault.publications.at(-1).writer,"effects-base-1");
+    assert.equal(desk.fault.publications.at(-1).writer,featureClient ? undefined : "effects-base-1");
     await reopen(phone,current);
     for (const p of phone.fault.publications.slice(attempts)) assert.equal(p.fingerprint,lost);
     await verify("phone","computer","away","race-new","race-old","crash","promoted");
     await steps(phone,[saveRow(tx("after"))]);
     await verify("phone","computer","away","race-new","race-old","crash","promoted","after");
-    assert.ok(phone.fault.publications.at(-1).writer?.startsWith("effects-"));
+    if (featureClient) assert.ok(phone.fault.publications.at(-1).privateSnapshot);
+    else assert.ok(phone.fault.publications.at(-1).writer?.startsWith("effects-"));
   });
-  await check("MIXED-LIFECYCLE", {versions:"current + released", proves:"Snapshot create, restart, trash, restore and a newer feature held across a restart."},async row=>{
+  await check("MIXED-LIFECYCLE", {versions:"current + released", proves:featureClient
+    ? "Create, trash, restart, restore and refuse a newer change without delaying the next compatible edit."
+    : "Snapshot create, restart, trash, restore and a newer feature held across a restart."},async row=>{
     if (!requireOld(row)) return;
     const ds = await fleet("mixed-life",[["phone"],["desktop",older("desktop")]]);
     const [a,b] = ds;
@@ -431,6 +545,18 @@ async function runAll() {
     assert.ok(find(await converged(ds,remote),"kept"));
     // Schema-raising fields must not be stripped for an older app.
     const sent = a.fault.publications.length;
+    if (featureClient) {
+      const label = action({type:"createSubcategory",id:"sc-coffee",categoryId:"food",name:"Coffee"});
+      await assert.rejects(steps(a,[label],{approve:true}), /needs a newer version/);
+      await a.restart(); await a.call("sync_unlock",{secret:passphrase}); await settle(ds);
+      assert.equal(a.fault.publications.length,sent);
+      assert.equal((await open(a,remote)).pending,false);
+      await steps(a,[saveRow(tx("compatible"))]); await settle(ds);
+      const saved = await converged(ds,remote);
+      assert.equal(saved.schemaVersion,2);
+      assert.deepEqual(saved.transactions.map(t=>t.id).sort(),["compatible","kept"]);
+      return;
+    }
     await save(a,x=>{ withLabels(x);x.transactions.push(tx("labelled",{child:"sc-coffee"})); },{approve:true});
     await wake(a);await a.restart();await a.call("sync_unlock",{secret:passphrase});await settle(ds);
     assert.equal(a.fault.publications.length,sent);
@@ -449,7 +575,7 @@ async function runAll() {
     if (!requireOld(row)) return;
     await local.restart({SYNC_EFFECTS_ENABLED:"budget"});
     try {
-      const ds = await fleet("one-budget",[["desk",older("desktop")],["phone"],["tablet"]]);
+      const ds = await fleet("one-budget",[["desk",older("desktop")],["phone",featureClient],["tablet"]]);
       const [desk,phone,tablet] = ds;
       const other = await share(desk,ds,budget("Plain"));
       const initial = budget("Household");
@@ -494,7 +620,7 @@ async function runAll() {
   });
   await check("MIXED-SAVINGS", {versions:"current + released",proves:"A previously held savings change and ordinary edit survive restart, then sync once to the current reader while an older one remains registered."}, async row => {
     if (!requireOld(row)) return;
-    const ds = await fleet("mixed-savings", [["desktop",older("desktop")],["phone"],["current-reader"]]);
+    const ds = await fleet("mixed-savings", [["desktop",older("desktop")],["phone",featureClient],["current-reader"]]);
     const [desk,phone,reader] = ds;
     const initial = budget("Household");
     initial.accounts.push({id:"bank",name:"Savings",kind:"cash",accountType:"savings",openingBalance:0,archived:false});
@@ -515,7 +641,7 @@ async function runAll() {
       assert.match(report.message ?? "",/Savings and deposits need a newer sync format/);
     };
     await checkHold();
-    await phone.restart(); await phone.call("sync_unlock",{secret:passphrase});
+    await phone.restart(current); await phone.call("sync_unlock",{secret:passphrase});
     await checkHold();
     await wake(desk);
     assert.equal(find((await load(desk)).budget,"everyday"),undefined);

@@ -1,11 +1,12 @@
 [package]
 name = "urbudget-services"
-version = "1.1.0"
+version = "1.1.1"
 description = "Host-neutral local storage, cloud, bank and assistant services shared by desktop and native Android"
 edition = "2021"
 license = "AGPL-3.0-or-later"
 
 [features]
+compatibility-release = ["urbudget-core/compatibility-release"]
 # On Linux, keep the secrets' key in the system keyring (vault.rs). The desktop app turns it on;
 # the phone adapters' tests, which also build on Linux, don't link D-Bus.
 keyring = ["dep:dbus-secret-service"]

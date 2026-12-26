@@ -72,6 +72,7 @@ const totals = (owed = 1200000): Summary => engineSummary({
  * by the engine at a question about the installment (schedules.rs, Linked::Hold). */
 const loanBudget = (held = false): Budget => {
   const b = demoBudget();
+  b.schemaVersion = 3;
   b.accounts.push({ id: "loan", name: "Car loan", kind: "tracking", accountType: "autoLoan", openingBalance: -1200000, archived: false });
   b.loans = [{ accountId: "loan", categoryId: "", annualRateBasisPoints: 650, monthlyPayment: 100000, monthlyFees: 0 }];
   b.schedules = held

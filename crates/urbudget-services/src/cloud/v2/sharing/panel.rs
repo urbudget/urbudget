@@ -146,7 +146,7 @@ fn member(r: &Value, p: &Value, active: bool, can_offer: bool, kept: bool) -> Re
     if p["status"] == "invited" {
         tag = Some(t!("Invited"));
         row.note = Some(t!("The invitation works until {date}.", date = day(p["expires"].as_str().unwrap_or_default())));
-        if kept {
+        if kept && !crate::format::COMPATIBILITY_RELEASE {
             let mut show = Act::on(r, t!("Show invitation"), "code", grant);
             show.0["request"]["email"] = json!(person);
             row.can(show);
@@ -268,7 +268,7 @@ pub(in super::super) async fn load(
     check_account(cloud, params)?;
     let (account, b) = probe_bootstrap(cloud, library).await?.ok_or_else(changed)?;
     let mut result = json!({"rows":[],"join":t!("Invitation"),"setup":t!("Turn on or unlock sync on this device, and you'll join right after.")});
-    if b["admissions"] != true {
+    if crate::format::COMPATIBILITY_RELEASE || b["admissions"] != true {
         result["join"] = Value::Null;
     }
     let Some(key) = held_key(cloud, &account, &b).filter(|_| b["protocol"] == 2) else {
@@ -284,7 +284,7 @@ pub(in super::super) async fn load(
     let entries = library.lock().sync_entries()?;
     let mut unopened = restore::all(library, &account)?;
     let paid = b["entitlement"]["active"] == true;
-    let admitting = paid && b["canSponsor"] != false && b["admissions"] == true && b["publicationPaused"] != true;
+    let admitting = !crate::format::COMPATIBILITY_RELEASE && paid && b["canSponsor"] != false && b["admissions"] == true && b["publicationPaused"] != true;
     let mut rows = vec![];
     for r in list["resources"].as_array().ok_or_else(changed)? {
         let uid = string(r, "uid")?;

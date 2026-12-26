@@ -66,14 +66,21 @@ The native apps in `android/` and `ios/` replaced the Tauri phone builds `deskto
 with the same app IDs (`app.urbudget`). Neither Tauri phone app was published, and their
 configuration was removed from `desktop/` on 21 October 2026.
 
-## The December 2026 release
+## Compatibility release 1.1.1
 
-The server goes first. A compatible private budget keeps syncing in both directions.
-The proposed `budget` mode lets a current writer switch an individual budget
-only when it needs a newer format. Older installations can still sync other
-budgets. The previous `updated` policy waits for all active installations.
-This is a one-way change. Review the [deployment boundary](web/SYNC_V2.md#deployment-boundary)
+See the [local qualification results](docs/reviews/2026-12-26-compatibility-release.md).
+Keep 1.1.0 held. Replace those submissions with the tested 1.1.1 builds. Every
+app must include the Rust `compatibility-release` feature. Verify the actual
+packages create schema 2 budgets and exchange edits with a released app. The
+standalone Rust example without this feature models a later feature release.
+Review the [deployment boundary](web/SYNC_V2.md#deployment-boundary)
 and the [mixed-version checks](web/SYNC_V2.md#mixed-app-versions) before rollout.
+
+Keep `SYNC_EFFECTS_ENABLED`, `SYNC_SHARING_ENABLED`, `SYNC_SHARING_PERCENT`,
+`SYNC_ADMISSIONS_ENABLED` and `SYNC_LIVE_ENABLED` at zero. No file conversion
+or new sharing. An existing preview with richer unsent data needs separate
+recovery. Updating all its other devices alone cannot open a closed server
+policy. Preserve the installation, its journal and a verified backup.
 
 1. **Server.** Rehearse with synthetic data and continuous writes. Keep sharing closed
    and explicitly set `SYNC_EFFECTS_ENABLED=0`. The **Deploy site** workflow combines
@@ -103,15 +110,28 @@ and the [mixed-version checks](web/SYNC_V2.md#mixed-app-versions) before rollout
 3. **Release day, once all three are approved.** **Publish now** in Partner Center, publish the
    GitHub draft (the installers), **Release this version** in App Store Connect, **Publish changes**
    in Play Console. Keep the compatible desktop downloads available when mobile updates go out.
-   Verify the actual candidate handles `budgetUpgrades` before enabling `budget`
-   mode in a separately authorized rollout. The original 1.1.0 builds predate
-   this field. With enrollment closed, edits requiring a newer format stay local.
-4. **Afterwards.** `gh workflow enable store.yml`, turn Managed publishing off, put back the push
-   trigger in `deploy.yml`, and tell whoever asked for something in it
-   (`npm run requests -- show <id>`).
+   Confirm the public Microsoft Store listing actually offers the new package
+   before setting the Worker binding `MICROSOFT_STORE_VERSION` to the three-part
+   public app version. Clear the binding to withdraw it. A missing value returns
+   204. A failed check keeps the last good notice. The advisory cannot install
+   anything. Older builds need the Store's own update path for this first step.
+4. **Observe before a separate feature release.** Keep publication manual.
+   Use Admin → Usage to track the last complete UTC week of voluntary Windows
+   Store reports at 1.1.1 or later. Separately check the last 30 days of
+   active sync installations and fully capable multi-device accounts.
+   Capability is a protocol signal, not an exact app version. Dormant devices
+   and copies without usage reporting can be missed. Suggested review thresholds
+   are 95% on each installation measure, 90% of multi-device accounts and
+   14 stable days with no unresolved data loss. No percentage changes the flags.
+   Rehearse an offline device returning before considering a separately authorized
+   per-budget upgrade. A budget that moves cannot revert to the older format.
 
 **If something is wrong**
 
+- Keep the journal-capable writer on each updated installation. A previous
+  binary can refuse even a schema 2 file after a new local save. Ship a
+  compatible corrective build and reconcile the existing journal. Never clear
+  local storage, replace the database or remove its writer fence to downgrade.
 - Set `SYNC_EFFECTS_ENABLED` to `0` to stop further format changes. Accounts that have
   moved keep syncing. Hold any unreleased apps in their stores.
 - Every rollback build must honor retained files. Never run the original unguarded
@@ -128,7 +148,7 @@ Schedule shared budgets and live updates separately. The Durable Object needed f
 updates has its own deployment and rollback boundary. Local history trials do not enable
 file conversion or authorize a release.
 
-**Term deposits, savings plans and older devices**
+**Later feature release with term deposits and savings plans**
 
 Creating a term deposit account or saving a savings plan requires budget schema 5 and SQLite protocol 7.
 Test the first edit with a copy of an older budget and verify the pre-upgrade backup.

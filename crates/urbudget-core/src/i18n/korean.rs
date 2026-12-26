@@ -125,6 +125,7 @@ pub(super) const MESSAGES: &[(&str, &str)] = &[
     ("You already have this budget. It's under Shared budgets.", "이미 이 예산을 가지고 있어요. 공유 예산에서 찾을 수 있어요."),
     ("Your change to “{name}” couldn't be combined with a change from another device, so it wasn't kept. Check it, and make the change again if you still need it.", "“{name}”에 대한 변경을 다른 기기의 변경과 합칠 수 없어 반영하지 않았어요. 내용을 확인하고 여전히 필요하면 다시 변경하세요."),
     ("One of your changes couldn't be combined with a change from another device, so it wasn't kept. Check what you changed last in this budget.", "변경 사항 중 하나를 다른 기기의 변경과 합칠 수 없어 반영하지 않았어요. 이 예산에서 마지막으로 변경한 내용을 확인하세요."),
+    ("This change needs a newer version of UrBudget. Nothing was changed.", "이 변경에는 최신 버전의 UrBudget이 필요합니다. 변경된 내용이 없습니다."),
     ("Update UrBudget to open this budget.", "이 예산을 열려면 UrBudget을 업데이트하세요."),
     ("You're offline. Your changes are saved on this device and will sync when you're back online.", "오프라인 상태예요. 변경 사항은 이 기기에 저장되어 있으며 다시 온라인이 되면 동기화돼요."),
     ("Sync is busy right now. Your changes are saved on this device and will sync soon.", "지금은 동기화가 혼잡해요. 변경 사항은 이 기기에 저장되어 있으며 곧 동기화돼요."),

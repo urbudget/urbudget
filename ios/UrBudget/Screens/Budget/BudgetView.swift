@@ -1001,7 +1001,7 @@ struct BudgetView: View {
             if !row.payment {
                 Button { show(.categoryPage(row.id, .details)) } label: { Label("Name, group & note…", systemImage: "pencil") }
                 Button { sheet = .moveToGroup(row.id) } label: { Label("Move to group…", systemImage: "folder") }
-                if store.subcategories.canHaveChildren(row.id) {
+                if store.supportsPlans && store.subcategories.canHaveChildren(row.id) {
                     Button { sheet = .addSubcategory(row.id) } label: { Label("Add subcategory…", systemImage: "list.bullet.indent") }
                 }
                 Button { setHidden(row, !row.hidden) } label: {

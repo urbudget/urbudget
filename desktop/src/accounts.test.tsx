@@ -55,7 +55,10 @@ it("sets a tracking account's type and can leave it out of net worth", () => {
 
 it.each([false, true])("creates a CD with explicit budget membership %s and independent net worth", (included) => {
   const save = vi.fn();
-  render(<Form close={() => {}} save={save} />);
+  const form = (schemaVersion: number) => <AccountForm budget={loanBudget({ schemaVersion })} close={() => {}} save={save} />;
+  const { rerender } = render(form(2));
+  expect(document.querySelector('option[value="termDeposit"]')).toBeNull();
+  rerender(form(5));
   fireEvent.change(screen.getByLabelText("Account name"), { target: { value: "Fixed term" } });
   fireEvent.change(screen.getByLabelText("Account type"), { target: { value: "termDeposit" } });
   const toggle = screen.getByLabelText("Include term deposit in budget") as HTMLInputElement;

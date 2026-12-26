@@ -105,10 +105,10 @@ struct LoanPlannerView: View {
                             .accessibilityHint("Opens the loan's details and payoff planner")
                     }
                 } footer: {
-                    Text("Owed is what's left on each loan. The planner tries extra payments without changing anything; Record payment adds the transfer and the month's interest.")
+                    if store.supportsPlans { Text("Owed is what's left on each loan. The planner tries extra payments without changing anything; Record payment adds the transfer and the month's interest.") }
                 }
                 // Several debts from one monthly amount (loanCompare): only a comparison.
-                if lines.count(where: { $0.terms != nil }) > 1 {
+                if store.supportsPlans && lines.count(where: { $0.terms != nil }) > 1 {
                     Section {
                         Button { comparing = true } label: { Label("Compare debts", systemImage: "chart.bar.xaxis") }
                     }
@@ -577,7 +577,7 @@ struct LoanEditor: View {
             facts(account, saved: saved, terms: termsValue, currency: currency)
             if let saved, !dirty { interestNotice(saved, currency: currency) }
             if let quote { LoanIssuesSection(quote: quote, choices: choices) }
-            if saved != nil { planSection(currency) }
+            if store.supportsPlans && saved != nil { planSection(currency) }
             if saved == nil, let imported {
                 Section {
                     Notice(text: String(localized: "Your import has this loan's rate and payment."), tone: "info", icon: "square.and.arrow.down",
@@ -674,12 +674,12 @@ struct LoanEditor: View {
             if paidOff && owedNow < 0 {
                 Text(amounts: String(localized: "\(money(-owedNow, currency)) more was paid than owed: a credit on this loan.")).font(.subheadline)
             }
-            if owed > 0 && !account.flag("archived") {
+            if store.supportsPlans && owed > 0 && !account.flag("archived") {
                 Button { paying = true } label: { Label("Record payment", systemImage: "banknote") }
                     .disabled(saved == nil || dirty)
             }
             // A confirmed payoff pauses the linked transfer (loanConfirmPayoff).
-            if paidOff, let linked, !linked.flag("paused") {
+            if store.supportsPlans, paidOff, let linked, !linked.flag("paused") {
                 Button { confirmingPayoff = true } label: { Label("Confirm paid off", systemImage: "checkmark.circle") }
                     .confirmationDialog("Confirm \(account.text("name")) is paid off?", isPresented: $confirmingPayoff, titleVisibility: .visible) {
                         Button("Confirm paid off", action: confirmPayoff)
@@ -847,7 +847,7 @@ struct LoanEditor: View {
                 neededNotice(needed.outcome, currency: currency)
             }
             // The what-if becomes a plan only in the plan, reviewed and saved there.
-            if saved != nil && !dirty && (extra ?? 0) > 0 {
+            if store.supportsPlans && saved != nil && !dirty && (extra ?? 0) > 0 {
                 NavigationLink(value: LoanRoute.plan(accountId, seed)) {
                     Label(savedPlan == nil ? String(localized: "Set up a plan like this") : String(localized: "Use as my plan"), systemImage: "checkmark.circle")
                 }

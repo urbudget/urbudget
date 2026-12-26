@@ -1,3 +1,4 @@
+import { supportsPlans } from "./budgetFeatures";
 import { LiquidityMonitor } from "./TermDeposits";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type RefObject } from "react";
 import {
@@ -512,7 +513,7 @@ export function BudgetPage({
             }]
           : []),
         // Request 35: how a category gets its first subcategory from the budget, and more after it.
-        ...(!c.hidden && subcategoryIndex(budgetRef.current).canHaveChildren(c.id)
+        ...(!c.hidden && supportsPlans(budgetRef.current) && subcategoryIndex(budgetRef.current).canHaveChildren(c.id)
           ? [{ label: t("Add subcategory…"), icon: <ListPlus size={14} />, onSelect: () => startAddingSubcategory(c.id) }]
           : []),
         ...(s?.moveCount
@@ -1182,7 +1183,7 @@ export function BudgetPage({
                             category={c}
                             month={month}
                             open={open}
-                            canAdd={subcategories.canHaveChildren(c.id)}
+                            canAdd={supportsPlans(budget) && subcategories.canHaveChildren(c.id)}
                             adding={addingHere}
                             onAdding={setAddingSubcategory}
                             add={addSubcategory}

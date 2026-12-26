@@ -1,5 +1,7 @@
 package app.urbudget.nativeapp.ui
 
+import app.urbudget.nativeapp.supportsDeposits
+
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -517,7 +519,7 @@ private fun ReportsOverview(budget: JSONObject, month: String, onMonth: (String)
                     item(key = "month", contentType = "month") {
                         Row(Modifier.fillMaxWidth()) { Box(Modifier.tourTarget(pageTarget(PageHelp.REPORTS, "range"))) { MonthSelector(month, onMonth) } }
                     }
-                    if (budget.rows("accounts").any { it.text("accountType") == "termDeposit" || it.isSavingsAccount() }) item(key = "savings") {
+                    if (budget.supportsDeposits && budget.rows("accounts").any { it.text("accountType") == "termDeposit" || it.isSavingsAccount() }) item(key = "savings") {
                         TermDepositEntry(budget, vm, Modifier.fillMaxWidth().padding(vertical = 6.dp), month = month, savings = true)
                     }
                     if (budget.rows("accounts").any { it.text("accountType") == "termDeposit" }) item(key = "deposits") {

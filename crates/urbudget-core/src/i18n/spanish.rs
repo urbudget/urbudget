@@ -125,6 +125,7 @@ pub(super) const MESSAGES: &[(&str, &str)] = &[
     ("You already have this budget. It's under Shared budgets.", "Ya tienes este presupuesto. Está en Presupuestos compartidos."),
     ("Your change to “{name}” couldn't be combined with a change from another device, so it wasn't kept. Check it, and make the change again if you still need it.", "Tu cambio en «{name}» no se pudo combinar con un cambio de otro dispositivo, así que no se conservó. Revísalo y vuelve a hacer el cambio si todavía lo necesitas."),
     ("One of your changes couldn't be combined with a change from another device, so it wasn't kept. Check what you changed last in this budget.", "Uno de tus cambios no se pudo combinar con un cambio de otro dispositivo, así que no se conservó. Revisa lo último que cambiaste en este presupuesto."),
+    ("This change needs a newer version of UrBudget. Nothing was changed.", "Este cambio requiere una versión más reciente de UrBudget. No se ha cambiado nada."),
     ("Update UrBudget to open this budget.", "Actualiza UrBudget para abrir este presupuesto."),
     ("You're offline. Your changes are saved on this device and will sync when you're back online.", "No tienes conexión. Tus cambios están guardados en este dispositivo y se sincronizarán cuando vuelvas a tener conexión."),
     ("Sync is busy right now. Your changes are saved on this device and will sync soon.", "La sincronización está ocupada ahora mismo. Tus cambios están guardados en este dispositivo y se sincronizarán pronto."),

@@ -410,7 +410,7 @@ fn new_native_budget_with_broken_loan_goal() {
     let rt = Runtime::new(folder.path()).unwrap();
     let mut good = loan();
     good.schema_version = 3;
-    let id = rt.call("create_budget", json!({"budget":good})).unwrap();
+    let id = rt.call("create_budget", json!({"budget":good, "localOnly":true})).unwrap();
     let opened = rt.call("library_open", json!({"id":id})).unwrap();
     let r = rt.call("edit_budget", json!({"steps":[{"patch":Patch::diff(&good, &b)}],"expectedToken":opened["token"]}));
     assert!(r.is_err(), "An edit permitted a broken loan goal");

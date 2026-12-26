@@ -1,5 +1,7 @@
 package app.urbudget.nativeapp.ui
 
+import app.urbudget.nativeapp.supportsPlans
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.Spring
@@ -707,7 +709,7 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
                                         move = { moving = MoveRequest(row.id, if (row.available < 0) "from" else "to") },
                                         last = line.last, chosen = docked && row.id == openCategory || row.id in marked,
                                         fold = line.fold, toggleFold = { folds.toggle(row.id) },
-                                        canHaveChildren = index.canHaveChildren(row.id), act = { action -> categoryAction(row, action) })
+                                        canHaveChildren = budget.supportsPlans && index.canHaveChildren(row.id), act = { action -> categoryAction(row, action) })
                                 }
                             }
                             is TableLine.Child -> item(key = line.key, contentType = if (line.row.kind == SubcategoryBudgetRow.Kind.Add) "subcategory-add" else "subcategory") {

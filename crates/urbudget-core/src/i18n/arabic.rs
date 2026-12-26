@@ -143,6 +143,7 @@ pub(super) const MESSAGES: &[(&str, &str)] = &[
     ("This invitation doesn't work for {person}. It may be for another address, or have expired or been withdrawn.", "لا تعمل هذه الدعوة مع {person}. ربما كانت لعنوان آخر، أو انتهت صلاحيتها، أو سُحبت."),
     ("You already have this budget. It's under Shared budgets.", "هذه الميزانية لديك بالفعل. ستجدها ضمن الميزانيات المشتركة."),
     ("One of your changes couldn't be combined with a change from another device, so it wasn't kept. Check what you changed last in this budget.", "تعذّر دمج أحد تغييراتك مع تغيير من جهاز آخر، لذلك لم يُحفظ. راجع آخر ما غيّرته في هذه الميزانية."),
+    ("This change needs a newer version of UrBudget. Nothing was changed.", "يتطلب هذا التغيير إصدارًا أحدث من UrBudget. لم يتم تغيير أي شيء."),
     ("Update UrBudget to open this budget.", "حدّث UrBudget لفتح هذه الميزانية."),
     ("You're offline. Your changes are saved on this device and will sync when you're back online.", "أنت غير متصل بالإنترنت. تغييراتك محفوظة على هذا الجهاز وستُزامَن عند عودة الاتصال."),
     ("Sync is busy right now. Your changes are saved on this device and will sync soon.", "المزامنة مشغولة الآن. تغييراتك محفوظة على هذا الجهاز وستُزامَن قريبًا."),

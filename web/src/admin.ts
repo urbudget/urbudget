@@ -6,7 +6,7 @@ import { requireAdmin } from "./access";
 import { provider, SYNC_STATUSES } from "./billing";
 import { APP_STORE_COUNTRIES, appStoreConfigured, fetchStatus, githubDaily, githubReleases, playReportsConfigured, storeConfigured, type Store } from "./channels";
 import type { AppEnv, Env } from "./env";
-import type { Release } from "./releases";
+import { compareVersions, type Release } from "./releases";
 import { requests } from "./requests";
 import { ApiError, mondayOf, now } from "./util";
 import { syncUsage } from "./sync";
@@ -715,7 +715,18 @@ admin.get("/usage", async (c) => {
   const first = days[0];
   const weekStarts = recentWeeks(days);
   const [thisWeek, lastWeek] = weekStarts;
-  const [inUse, opens, months, cohorts, versions, launches, launchVersions] = await Promise.all([
+  const [devices, inUse, opens, months, cohorts, versions, launches, launchVersions] = await Promise.all([
+    // The sync capability header and voluntary usage reports have different
+    // denominators. Never join them or return an installation or user ID.
+    db.prepare(`WITH accounts AS (
+      SELECT COUNT(*) AS n, SUM(CASE WHEN updated=1 THEN 1 ELSE 0 END) AS capable
+      FROM sync_installations_v2
+      WHERE status='active' AND cut_off=0 AND COALESCE(last_seen_at,created_at) >= ?1
+      GROUP BY user_id
+    ) SELECT COALESCE(SUM(n),0) AS installations, COALESCE(SUM(capable),0) AS capable,
+      COUNT(CASE WHEN n>1 THEN 1 END) AS multi,
+      COUNT(CASE WHEN n>1 AND n=capable THEN 1 END) AS allCapable FROM accounts`)
+      .bind(since(30)).first<{ installations: number; capable: number; multi: number; allCapable: number }>(),
     activeSeries(db, days, weekStarts),
     db
       .prepare(`SELECT day, ${weekOf("day")} AS week, channel, SUM(count) AS n FROM app_usage WHERE kind = 'install' GROUP BY day, channel`)
@@ -775,6 +786,18 @@ admin.get("/usage", async (c) => {
         return { week, opens: n, back };
       }),
     versions: versions.results,
+    // Use the last complete UTC week. A copy reports its first version
+    // of the week, so upgrades during that week are visible one week later.
+    compatibility: {
+      devices,
+      store: versions.results.filter(r => r.platform === "windows" && r.channel === "store")
+        .reduce((total, row) => {
+          total.reports += row.lastWeek;
+          if (/^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(row.version) && compareVersions(row.version, "1.1.1") >= 0)
+            total.updated += row.lastWeek;
+          return total;
+        }, { reports: 0, updated: 0 }),
+    },
     launches: {
       windows: perDay(days, launches.results.filter((r) => r.platform === "windows")),
       macos: perDay(days, launches.results.filter((r) => r.platform === "darwin")),

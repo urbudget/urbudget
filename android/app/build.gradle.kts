@@ -30,8 +30,8 @@ android {
         minSdk = 26
         targetSdk = 37
         // Preserve Tauri Android's million-based version scheme for in-place upgrades.
-        versionCode = providers.gradleProperty("versionCode").orElse("1001000").get().toInt()
-        versionName = "1.1.0"
+        versionCode = providers.gradleProperty("versionCode").orElse("1001001").get().toInt()
+        versionName = "1.1.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += requestedAbis }
         // Whether the engine is a debug build, which talks to URBUDGET_API's local server instead of
@@ -121,7 +121,7 @@ val buildRust = tasks.register("buildRustEngine") {
         listOf("arm64-v8a" to "aarch64-linux-android", "x86_64" to "x86_64-linux-android").filter { it.first in requestedAbis }.forEach { (abi, target) ->
             val linker = bin.resolve("${target}26-clang" + if (windows) ".cmd" else "")
             check(linker.isFile) { "NDK compiler is missing: $linker" }
-            val command = listOf("cargo", "build", "--locked") + (if (rustDebug) emptyList() else listOf("--release")) + listOf("--manifest-path", rustManifest.absolutePath, "--target", target, "--target-dir", rustTarget.get().asFile.absolutePath)
+            val command = listOf("cargo", "build", "--locked", "--features", "compatibility-release") + (if (rustDebug) emptyList() else listOf("--release")) + listOf("--manifest-path", rustManifest.absolutePath, "--target", target, "--target-dir", rustTarget.get().asFile.absolutePath)
             val process = ProcessBuilder(command).directory(repositoryRoot).redirectErrorStream(true).apply {
                 environment()["CARGO_TARGET_${target.uppercase().replace('-', '_')}_LINKER"] = linker.absolutePath
                 environment()["CC_${target.replace('-', '_')}"] = linker.absolutePath

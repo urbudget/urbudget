@@ -1,3 +1,4 @@
+import { supportsPlans } from "./budgetFeatures";
 // A category's subcategories in its inspector: add, rename, archive and restore them (the
 // engine's createSubcategory, renameSubcategory and setSubcategoryArchived actions). They're
 // labels on its spending: money, targets and Available stay the category's, so there's no
@@ -83,7 +84,7 @@ export function SubcategoryManager({
     setRenaming(null);
     setError("");
   }
-  if (!index.canHaveChildren(category.id)) return null;
+  if (!supportsPlans(budget) || !index.canHaveChildren(category.id)) return null;
 
   const run = async (action: Record<string, unknown>, message: string) => {
     setBusy(true);

@@ -1,3 +1,4 @@
+import { supportsDeposits } from "../budgetFeatures";
 import { useState, type ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 import { Spark } from "../charts/Charts";
@@ -72,7 +73,7 @@ export function Overview<K extends string>({
   const savingsIds = budget.accounts.filter(a => isSavingsAccount(a) || a.accountType === "termDeposit").map(a => a.id);
   const params = { from, to, today: start, accountIds: [...chosen(hidden, savingsIds)] };
   const savings = usePageData<{ combined: { balance: number; liquid: number; depositBalance: number }; months: { month: string; combined: number }[] }>(
-    "savingsReport", JSON.stringify(params), savingsIds.length ? signal => engineRead(budget, "savingsReport", params, signal) : null, [budget]);
+    "savingsReport", JSON.stringify(params), supportsDeposits(budget) && savingsIds.length ? signal => engineRead(budget, "savingsReport", params, signal) : null, [budget]);
   const through = shiftDate(start, 0, AHEAD);
   const forecast = useForecast(budget, spendable, start, through);
   const months = data?.months ?? [];

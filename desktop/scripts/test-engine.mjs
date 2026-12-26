@@ -13,7 +13,7 @@ const binary = join(crates, "target", "debug", "examples", process.platform === 
 
 /** globalSetup: builds the example, reusing crates/target. */
 export function setup() {
-  const built = spawnSync("cargo", ["build", "--quiet", "--manifest-path", join(crates, "Cargo.toml"), "-p", "urbudget-core", "--example", "test_engine"], {
+  const built = spawnSync("cargo", ["build", "--quiet", "--manifest-path", join(crates, "Cargo.toml"), "-p", "urbudget-core", "--features", "compatibility-release", "--example", "test_engine"], {
     stdio: "inherit",
     env: { ...process.env, PATH: `${join(homedir(), ".cargo", "bin")}${delimiter}${process.env.PATH ?? ""}` },
   });

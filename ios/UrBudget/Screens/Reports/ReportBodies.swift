@@ -1233,7 +1233,7 @@ private struct ReportLoanAwareRow: View {
                 .accessibilityHint("Opens the loan's register")
                 .contextMenu {
                     Button { opening = id } label: { Label("Loan details & payoff", systemImage: "percent") }
-                    if terms != nil && owed > 0 && !account.flag("archived") {
+                    if store.supportsPlans && terms != nil && owed > 0 && !account.flag("archived") {
                         Button { paying = true } label: { Label("Record payment", systemImage: "banknote") }
                     }
                 }

@@ -66,6 +66,9 @@ pub fn fresh_start(cloud: &Cloud, db: &Database, library: &Library, name: &str, 
         (id, source)
     };
     let next = crate::fresh_start::create(&source, name, as_of)?;
+    if !local_only {
+        crate::format::check_new_private(&next)?;
+    }
     let mut catalog = library.lock();
     let id = if local_only {
         catalog.create_device_only()?

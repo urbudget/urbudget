@@ -2858,6 +2858,10 @@ impl Store {
                 "CONFLICT: The database changed. Fetch the saved budget before restoring."
             ));
         }
+        // A user-initiated replacement is authoring, unlike receiving a remote
+        // snapshot or publishing a recovery copy. Protect the recovery draft too.
+        let (current, requested) = self.floor_for(budget, 0)?;
+        format::check_authoring(current, requested)?;
         // A restore can adopt a newer format. Verify the retained copy before writing.
         self.verified_backup(|| t!("A backup of this budget couldn't be made, so it wasn't restored. Check the space on this device and try again."))?;
         self.save_at(budget, expected_token, 0, true, Origin::User)?;

@@ -1,3 +1,4 @@
+import { supportsDeposits } from "./budgetFeatures";
 import {
   cloneElement,
   useCallback,
@@ -437,7 +438,7 @@ export function TransactionsPage({
   // An account a broker fills opens on what it holds, in a view of its own that scrolls; its
   // transactions are a tab away. Coming here for particular transactions opens on them.
   const deposits = account?.accountType === "termDeposit";
-  const savings = !!account && isSavingsAccount(account);
+  const savings = supportsDeposits(budget) && !!account && isSavingsAccount(account);
   const held = savings || deposits || (!!account && !!holdingsOf(budget, account.id));
   const [view, setView] = useState<"holdings" | "transactions">(savings || register.initialFilter ? "transactions" : "holdings");
   // Before the frame is drawn, so another account never shows a frame of the last one's view.

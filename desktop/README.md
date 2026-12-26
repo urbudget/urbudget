@@ -243,6 +243,22 @@ truncated body, HTTP failure, retry, corrupted bytes, a valid signature for the 
 and same/older versions. It downloads four harmless bytes and never installs anything. These
 tests are part of `npm test` and need no signing secrets or access to a real budget.
 
+The Store build also checks the public version at `/api/v1/releases/microsoft-store`.
+Only set `MICROSOFT_STORE_VERSION` after the public package is available. Keep the
+value in the deployed Worker's configuration across subsequent deployments. The
+three-part app version can differ from both the MSIX package version and the
+standalone download. Removing the value withdraws the notice on the next
+successful check. On lookup failure the last newer version remains visible.
+The notice links to UrBudget in Microsoft Store. Only the Windows API can
+make a Store update eligible for download or installation.
+
+In an isolated environment, verify that a reported newer public version with
+no native update shows the Store link and guidance in Settings. Restart offline,
+verify the notice remains, then return a 204 or run the advertised version
+and verify the notice clears. Also test the native query timing out and a
+successful native download superseding the notice. Never advertise a private
+flight on the public version endpoint.
+
 For a change to the Store integration, test two versions on a dedicated Windows VM or test user
 with a Microsoft Store test account. Production Store builds ignore `LOCAL_BUDGET_DATA_DIR`, so
 setting that variable does not isolate their budgets. Use synthetic budgets in the test profile.

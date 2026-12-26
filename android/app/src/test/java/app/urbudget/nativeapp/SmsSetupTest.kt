@@ -190,9 +190,12 @@ class SmsSetupTest {
             row(sms("Salary to account 0026: SAR 35,000.00"), "35000.00", "0026", "income"),
             row(sms("Rent from account 0026: SAR 5,000.00"), "-5000.00", "0026"),
             row(sms("From your investment portfolio to 0026: SAR 10.00"), "10.00", "0026", "income"))
-        val (found, suggested) = suggest(batch)
+        val (found, suggested) = suggest(batch, budget().put("schemaVersion", 5))
         val deposits = found.single { it.refs.size > 1 }
         assertEquals(listOf("0055", "0056", "0060"), deposits.refs)
+        val compatible = suggest(batch, budget().put("schemaVersion", 2)).second.getValue(deposits.key)
+        assertEquals(SmsSetupPlan.Skip, compatible.action)
+        assertEquals("otherAsset", compatible.type)
         assertEquals(SmsSetupPlan(SmsSetupPlan.Create, "CHASE Term deposits", "termDeposit"), suggested.getValue(deposits.key))
         assertEquals(SmsSetupPlan.Skip, suggested.getValue(smsCardKey("Chase", "6902***")).action)
         assertEquals("checking", suggested.getValue(smsCardKey("Chase", "0026")).type)

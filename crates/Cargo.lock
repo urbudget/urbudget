@@ -2141,7 +2141,7 @@ checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 
 [[package]]
 name = "urbudget-android"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "jni",
  "serde",
@@ -2152,7 +2152,7 @@ dependencies = [
 
 [[package]]
 name = "urbudget-core"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "base64 0.22.1",
  "calamine",
@@ -2174,7 +2174,7 @@ dependencies = [
 
 [[package]]
 name = "urbudget-ios"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "serde_json",
  "tempfile",
@@ -2184,7 +2184,7 @@ dependencies = [
 
 [[package]]
 name = "urbudget-services"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "argon2",
  "base64 0.22.1",
@@ -2224,7 +2224,7 @@ dependencies = [
 
 [[package]]
 name = "urbudget-sync-transport"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "reqwest",
  "serde",

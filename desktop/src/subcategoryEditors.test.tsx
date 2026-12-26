@@ -31,6 +31,7 @@ afterEach(() => {
 });
 const budget = (): Budget => {
   const b = structuredClone(fixture.budget) as unknown as Budget;
+  b.schemaVersion = 3;
   b.payees = [
     { id: "p-cafe", name: "Corner Cafe", categoryId: "food", subcategoryId: "sc-coffee" },
     { id: "p-old", name: "Old Cafe", categoryId: "food", subcategoryId: "sc-old" },

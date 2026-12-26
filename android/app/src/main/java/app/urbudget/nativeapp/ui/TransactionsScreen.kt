@@ -1,5 +1,7 @@
 package app.urbudget.nativeapp.ui
 
+import app.urbudget.nativeapp.supportsDeposits
+
 import app.urbudget.nativeapp.AccountTypes
 
 import androidx.activity.compose.BackHandler
@@ -773,7 +775,7 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
                         { reconcile(account) }, { editAccount(account) }, if (accountsView?.get(accountFilter)?.cardDestination == true) ({ payCard(account.text("id")) }) else null,
                         pageItem().padding(horizontal = cardInset).padding(bottom = 14.dp))
                 }
-                if (account != null && (account.text("accountType") == "termDeposit" || account.isSavingsAccount()) && !selecting) item(key = "deposits") {
+                if (budget.supportsDeposits && account != null && (account.text("accountType") == "termDeposit" || account.isSavingsAccount()) && !selecting) item(key = "deposits") {
                     TermDepositEntry(budget, vm, pageItem().padding(horizontal = cardInset).padding(bottom = 12.dp), accountFilter, savings = account.isSavingsAccount())
                 }
                 // A loan's figures and payoff planner (LoanHeader.kt), or a debt's prompt to add them.

@@ -125,6 +125,7 @@ pub(super) const MESSAGES: &[(&str, &str)] = &[
     ("You already have this budget. It's under Shared budgets.", "この予算はすでに参加済みです。「共有予算」にあります。"),
     ("Your change to “{name}” couldn't be combined with a change from another device, so it wasn't kept. Check it, and make the change again if you still need it.", "「{name}」への変更は、別のデバイスでの変更と統合できなかったため、反映されませんでした。内容を確認し、まだ必要な場合はもう一度変更してください。"),
     ("One of your changes couldn't be combined with a change from another device, so it wasn't kept. Check what you changed last in this budget.", "変更の1つは、別のデバイスでの変更と統合できなかったため、反映されませんでした。この予算で最後に変更した内容を確認してください。"),
+    ("This change needs a newer version of UrBudget. Nothing was changed.", "この変更には新しいバージョンの UrBudget が必要です。変更は行われませんでした。"),
     ("Update UrBudget to open this budget.", "この予算を開くには UrBudget をアップデートしてください。"),
     ("You're offline. Your changes are saved on this device and will sync when you're back online.", "オフラインです。変更はこのデバイスに保存されていて、オンラインに戻ると同期されます。"),
     ("Sync is busy right now. Your changes are saved on this device and will sync soon.", "現在、同期が混み合っています。変更はこのデバイスに保存されていて、まもなく同期されます。"),

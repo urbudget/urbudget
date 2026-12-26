@@ -2,7 +2,7 @@ import type { DateFormat, NumberFormat } from "./format";
 import { id, type Budget, type BudgetTemplate } from "./types";
 
 /** The budget schema every budget the app makes from nothing starts at (Request 35). */
-export const NEW_BUDGET_SCHEMA = 3;
+export const NEW_BUDGET_SCHEMA = 2;
 
 /** "copy" is Fresh Start, which the engine makes. */
 export type BudgetStart = "template" | "blank" | "copy";
@@ -30,7 +30,6 @@ export const templateCategories = (template: BudgetTemplate): Pick<Budget, "cate
 /** The first contents of a new budget: empty, or a template's categories. Fresh Start is the engine's (`api.freshStart`). */
 export function newBudget(o: NewBudgetOptions): Budget {
   const base: Budget = {
-    // A new budget starts in the newer format (Request 35): schema 3, storage protocol 4.
     schemaVersion: NEW_BUDGET_SCHEMA,
     name: o.name.trim(),
     currency: o.currency,

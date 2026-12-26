@@ -190,6 +190,23 @@ pub fn device_name() -> String {
 }
 
 impl Cloud {
+    /// Anonymous fixed-endpoint lookup, independent of account and sync status.
+    /// None withdraws an advisory. A failed lookup leaves the last good one intact.
+    pub async fn microsoft_store_version(&self) -> Result<Option<String>, String> {
+        let response = self.client.get(format!("{}/api/v1/releases/microsoft-store", site()))
+            .timeout(std::time::Duration::from_secs(6))
+            .send().await.map_err(|e| e.to_string())?;
+        if response.status() == reqwest::StatusCode::NO_CONTENT {
+            return Ok(None);
+        }
+        if response.status() != reqwest::StatusCode::OK {
+            return Err("Store version unavailable".into());
+        }
+        #[derive(serde::Deserialize)]
+        struct Published { version: String }
+        response.json::<Published>().await.map(|p| Some(p.version)).map_err(|e| e.to_string())
+    }
+
     pub fn new(data_dir: &Path) -> Self {
         let account = read_identity(data_dir).unwrap_or_default();
         let v2_keys = HeldKeys::default();
@@ -460,7 +477,17 @@ pub fn open_browser(url: &str) -> Result<(), String> {
 
 /// The account as the server sees it: the sync plan and how much is synced.
 pub async fn account_overview(cloud: &Cloud) -> Result<Value, String> {
-    Ok(cloud.call(reqwest::Method::GET, "/me", None, true).await?)
+    let mut overview = cloud.call(reqwest::Method::GET, "/me", None, true).await?;
+    if crate::format::COMPATIBILITY_RELEASE {
+        // Sponsors without a shared budget should not see an empty invitation
+        // screen, even if the service opens admissions for a later app.
+        if let Some(sync) = overview.get_mut("sync").and_then(Value::as_object_mut) {
+            let owner = sync.get("ownedShares").and_then(Value::as_str).is_some_and(|s| !s.is_empty() && s != "[]");
+            let member = sync.get("member").and_then(Value::as_bool) == Some(true);
+            if !owner && !member { sync.remove("household"); }
+        }
+    }
+    Ok(overview)
 }
 
 /// Emails a sign-in code. In local development the answer includes it as `devCode`.

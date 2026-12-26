@@ -111,8 +111,9 @@ class SqliteBudgetStorage(private val context: Context) : BudgetStorage {
 
     override fun create(json: String) { createWithScope(json, false) }
     override fun createLocal(json: String) { createWithScope(json, true) }
-    private fun createWithScope(json: String, localOnly: Boolean) {
-        val id = NativeServices.call("create_budget", JSONObject().put("budget", JSONObject(json)).put("localOnly", localOnly)) as String
+    override fun restoreCopy(json: String) { createWithScope(json, false, restoreCopy = true) }
+    private fun createWithScope(json: String, localOnly: Boolean, restoreCopy: Boolean = false) {
+        val id = NativeServices.call("create_budget", JSONObject().put("budget", JSONObject(json)).put("localOnly", localOnly).put("restoreCopy", restoreCopy)) as String
         update(NativeServices.call("library_open", JSONObject().put("id", id)) as JSONObject)
     }
 

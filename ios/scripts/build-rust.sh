@@ -29,12 +29,12 @@ for ARCH in ${ARCHS:-arm64}; do
     iphonesimulator:x86_64) TARGET=x86_64-apple-ios ;;
     *) echo "error: UrBudget's engine has no Rust target for $PLATFORM/$ARCH"; exit 1 ;;
   esac
-  rustup target add "$TARGET" >/dev/null 2>&1 || true
+  if ! rustup target list --installed | grep -qx "$TARGET"; then rustup target add "$TARGET"; fi
   # Xcode's SDKROOT names the app's SDK. Build scripts run on the Mac, so cargo and the cc
   # crate pick each compilation's own SDK instead.
   env -u SDKROOT -u MACOSX_DEPLOYMENT_TARGET \
     IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-17.0}" \
-    cargo build --manifest-path "$ROOT/crates/Cargo.toml" -p urbudget-ios --target "$TARGET" $FLAG
+    cargo build --locked --manifest-path "$ROOT/crates/Cargo.toml" -p urbudget-ios --features compatibility-release --target "$TARGET" $FLAG
   LIBS="$LIBS $ROOT/crates/target/$TARGET/$PROFILE/liburbudget_ios.a"
 done
 

@@ -1,3 +1,4 @@
+import { supportsPlans } from "./budgetFeatures";
 import { useEffect, useMemo, useState } from "react";
 import { api } from "./bridge";
 import { workflow } from "./steps";
@@ -56,7 +57,7 @@ export function DeleteCategory({
   const same = shown?.sameName ?? [];
   const active = same.find((s) => !s.archived);
   const archived = same.find((s) => s.archived);
-  const keeping = keep && !!shown?.keepOffered && !!replacement;
+  const keeping = supportsPlans(budget) && keep && !!shown?.keepOffered && !!replacement;
   const request = useMemo(() => {
     const r: Record<string, unknown> = { id: category.id, replacement };
     if (keeping)
@@ -166,7 +167,7 @@ export function DeleteCategory({
         ) : (
           <p>{t("It has no transactions or assigned money.")}</p>
         )}
-        {shown?.keepOffered && replacement && (
+        {supportsPlans(budget) && shown?.keepOffered && replacement && (
           <fieldset className="replace-keep">
             <label className="checkbox-label">
               <input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} />
