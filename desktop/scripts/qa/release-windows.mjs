@@ -263,7 +263,12 @@ async function launch(expectedText) {
 }
 const invoke = (cdp, method, params = {}) => cdp.evaluate(`window.__TAURI_INTERNALS__.invoke(${JSON.stringify(method)}, ${JSON.stringify(params)})`);
 // The runtime's methods go through one command, by name, as the phones send them (lib.rs `engine_call`).
-const engineCall = (cdp, method, params = {}) => invoke(cdp, "engine_call", {method, params});
+async function engineCall(cdp, method, params = {}) {
+  const reply = await invoke(cdp, "engine_call", {method, params});
+  if (reply?.error) throw new Error(`${method}: ${reply.error.code ?? "error"} ${reply.error.message}`);
+  assert(reply && Object.hasOwn(reply, "ok"), `Invalid engine response for ${method}`);
+  return reply.ok;
+}
 async function pageReady(cdp, expected, until) {
   while (Date.now() < until) {
     const view = await cdp.evaluate(`({text:document.body?.innerText ?? "",bridge:typeof window.__TAURI_INTERNALS__?.invoke === "function",scripts:[...document.scripts].map(s=>s.src).filter(Boolean)})`, Math.max(1, until - Date.now()));
