@@ -37,7 +37,8 @@ export type Review = {
   summary: unknown;
   reconciled?: { transactions: number; changes: ReconciledChange[]; accounts: ReconciledAccount[] };
   sections?: Record<string, unknown>;
-  approvals: "reconciled"[];
+  approvals: ("reconciled" | "syncChange")[];
+  syncWarning?: string;
   asOf?: string;
   previewKey: string;
 };
@@ -111,8 +112,9 @@ export function EditReviewDialog({
   const reveal = useReveal();
   const exact = !masked || reveal.revealed;
   return (
-    <Modal title={t("Change reconciled entries?")} close={() => answer("later")} wide={!!reconciled}>
+    <Modal title={reconciled ? t("Change reconciled entries?") : t("Sync")} close={() => answer("later")} wide={!!reconciled}>
       <div className="edit-review">
+        {review.syncWarning && <p role="alert">{review.syncWarning}</p>}
         {reconciled && (
           <section className="edit-review-reconciled">
             {reconciled.changes.length > 0 && <p>{t("This changes reconciled entries in an account that asks before they change.")}</p>}

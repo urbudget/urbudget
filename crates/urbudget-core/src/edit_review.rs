@@ -3,9 +3,8 @@
 //! `reconciled`) and which approvals it needs. Every user edit is checked against the same review
 //! at the store's commit, so an approval given for one proposal can't be used for another.
 //!
-//! Adopting the newer format needs no approval (the owner's decision of 19 December 2026): the
-//! edit commits with it, after a verified backup, in one transaction, and its review says so in
-//! `upgrade`. Only a change to protected reconciled entries asks.
+//! A local format change still commits with the edit after a verified backup.
+//! Ask before changing sync availability or protected reconciled entries.
 //!
 //! # Error codes
 //!
@@ -14,6 +13,7 @@
 //!
 //! | Code | Meaning | What a client does |
 //! | --- | --- | --- |
+//! | `CONFIRM_SYNC:` | The edit would change which devices can sync this budget. | Show its sync warning before resubmitting with the preview key. |
 //! | `CONFIRM_RECONCILED:` | The edit changes reconciled entries of a protected account and has no approval. Nothing changed. | Show the impact from `editPreview`; apply again with its `previewKey`. |
 //! | `STALE_PREVIEW:` | The approval was given for another revision or another proposal. Nothing changed. | Preview again and ask again. |
 //! | `CONFLICT:` | The budget changed since the client's token. Nothing changed. | Reload. |
@@ -36,6 +36,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashSet};
 
 pub const CONFIRM_RECONCILED: &str = "CONFIRM_RECONCILED:";
+pub const CONFIRM_SYNC: &str = "CONFIRM_SYNC:";
 pub const STALE_PREVIEW: &str = "STALE_PREVIEW:";
 pub const CONFLICT: &str = "CONFLICT:";
 pub const UPDATE_REQUIRED: &str = format::UPDATE_REQUIRED;
@@ -49,12 +50,29 @@ pub struct Upgrade {
     pub storage_from: u32,
     pub storage_to: u32,
     pub reasons: Vec<Reason>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sync_impact: Option<SyncImpact>,
 }
 
-/// An approval an edit needs before it can commit. Adopting a newer format is never one.
+/// Bound into the preview key independently of the language used to show it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SyncImpact { Held, OlderDevices }
+
+impl SyncImpact {
+    fn message(self) -> String {
+        match self {
+            Self::Held => t!("Saving this change will pause sync for this budget. This and later edits will stay on this device until the new sync format is available. Cancel to keep syncing."),
+            Self::OlderDevices => t!("After this change, older apps will need an update to sync this budget. Your other budgets will keep syncing."),
+        }
+    }
+}
+
+/// An approval an edit needs before it can commit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Needs {
+    SyncChange,
     /// Changing reconciled entries of a protected account (F05).
     Reconciled,
 }
@@ -85,6 +103,8 @@ pub struct Summary {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Review {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sync_warning: Option<String>,
     /// The saved revision the edit applies to.
     pub revision: i64,
     pub summary: Summary,
@@ -112,6 +132,7 @@ pub struct Approval {
 
 /// What a store knows of the budget an edit applies to.
 pub struct Basis<'a> {
+    pub sync: Option<&'a crate::budgets::UpdateHold>,
     /// The saved budget, without heavy extras.
     pub before: &'a Budget,
     pub revision: i64,
@@ -130,10 +151,13 @@ pub struct Checked {
     pub reconciled: Option<reconciled::Impact>,
 }
 impl Checked {
-    /// What the person approves before it commits: only a change to protected reconciled entries.
-    /// An upgrade commits as it is.
+    fn sync_impact(&self) -> Option<SyncImpact> {
+        self.upgrade.as_ref().and_then(|u| u.sync_impact)
+    }
+
     pub fn approvals(&self) -> Vec<Needs> {
-        self.reconciled.iter().map(|_| Needs::Reconciled).collect()
+        self.reconciled.iter().map(|_| Needs::Reconciled)
+            .chain(self.sync_impact().map(|_| Needs::SyncChange)).collect()
     }
 }
 
@@ -143,12 +167,16 @@ pub fn check(basis: &Basis, patch: &Patch, incoming: u32) -> Result<Checked, Str
     format::check_schema(incoming)?;
     let by_patch = format::required_by_patch(patch);
     let schema = format::floor(basis.schema, incoming, basis.content.schema.max(by_patch.schema));
+    let sync_impact = if basis.schema == format::DEFAULT_BUDGET_SCHEMA && schema > basis.schema {
+        basis.sync.map(|hold| hold.sync_impact()).transpose()?.flatten()
+    } else { None };
     let upgrade = (schema > basis.schema).then(|| {
         let mut reasons = by_patch.reasons.clone();
         if basis.content.schema > basis.schema {
             reasons.extend(basis.content.reasons.iter().copied());
         }
         Upgrade {
+            sync_impact,
             from: basis.schema,
             to: schema,
             storage_from: format::storage_protocol_for(basis.schema),
@@ -185,6 +213,7 @@ fn envelope(basis: &Basis, patch: &Patch, checked: Checked, as_of: Option<&str>)
     let sections = sections(basis.before, patch);
     let preview_key = key(basis.revision, patch, checked.upgrade.as_ref(), checked.reconciled.as_ref(), &sections, as_of);
     Review {
+        sync_warning: checked.sync_impact().map(SyncImpact::message),
         revision: basis.revision,
         summary: summarize(basis.before, patch),
         upgrade: checked.upgrade,
@@ -205,6 +234,9 @@ pub fn enforce(basis: &Basis, patch: &Patch, incoming: u32, as_of: Option<&str>,
         return Ok(checked);
     }
     let Some(approval) = approval else {
+        if let Some(impact) = checked.sync_impact() {
+            return Err(format!("{CONFIRM_SYNC} {}", impact.message()));
+        }
         return Err(confirm_reconciled());
     };
     let expected = key(basis.revision, patch, checked.upgrade.as_ref(), checked.reconciled.as_ref(), &sections(basis.before, patch), as_of);
@@ -231,7 +263,7 @@ pub(crate) fn preview(budget: &Budget, p: &Value) -> Result<Review, String> {
     }
     let patch = crate::store::prepare_local(budget, &mut after, false)?;
     let content = format::required(budget);
-    let basis = Basis { before: budget, revision, schema: budget.schema_version, content: &content };
+    let basis = Basis { sync: None, before: budget, revision, schema: budget.schema_version, content: &content };
     review(&basis, &patch, after.schema_version, p["asOfMonth"].as_str())
 }
 
@@ -321,7 +353,7 @@ mod tests {
     use crate::domain::Cleared;
 
     fn basis<'a>(before: &'a Budget, content: &'a Requirement) -> Basis<'a> {
-        Basis { before, revision: 7, schema: before.schema_version, content }
+        Basis { sync: None, before, revision: 7, schema: before.schema_version, content }
     }
 
     #[test]

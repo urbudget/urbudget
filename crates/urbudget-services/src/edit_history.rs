@@ -366,7 +366,9 @@ fn conflict() -> String {
 /// it needs, or, when a key was sent (`asked`), with one given for another review. Without a key,
 /// `STALE_PREVIEW` is a sheet's own preview gone stale, which no review answers.
 pub(crate) fn needs_review(error: &str, asked: bool) -> bool {
-    error.starts_with(crate::edit_review::CONFIRM_RECONCILED) || asked && error.starts_with(crate::edit_review::STALE_PREVIEW)
+    error.starts_with(crate::edit_review::CONFIRM_RECONCILED)
+        || error.starts_with(crate::edit_review::CONFIRM_SYNC)
+        || asked && error.starts_with(crate::edit_review::STALE_PREVIEW)
 }
 
 /// A refused change's reply: its review, nothing saved.

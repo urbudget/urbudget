@@ -96,6 +96,10 @@ syncV2.get("/bootstrap", async c => {
     sharedWritesPaused: c.env.SYNC_SHARED_WRITES_PAUSED === "1", budgetIdentities: 1, editReceipts: 1, editProofs: 1,
     // This Worker records the same edit proofs on private v2 snapshots as on
     // effects. Older Workers without that guarantee must never receive them.
+    // Old builds must continue sending compatible snapshots. Only a client
+    // which understands budgetUpgrades can select a checkpoint on demand.
+    budgetUpgrades: capable(c) && c.env.SYNC_EFFECTS_ENABLED === "budget" && c.env.SYNC_V2_PUBLICATION_PAUSED !== "1" ? 1 : 0,
+    olderReaders: moving.olderReaders,
     snapshotEdits: 1, effects: moving.enabled, waitsForUpdates: moving.waits, convertLegacy: moving.enabled && c.env.SYNC_V2_PUBLICATION_PAUSED !== "1", live: enabled(c.env, user(c)), fastSaves: fastSaves(c.env, user(c)), accountId: user(c), protocol: a?.protocol ?? 1, keyGeneration,
     salt: a?.protocol === 2 ? a.salt : legacy?.salt ?? null, check: a?.protocol === 2 ? a.key_check : legacy?.key_check ?? null,
     // What the key is made from, so a device knows what to ask for: a recovery code the app made

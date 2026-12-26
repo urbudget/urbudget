@@ -68,9 +68,10 @@ configuration was removed from `desktop/` on 21 October 2026.
 
 ## The December 2026 release
 
-The server goes first. A compatible private budget keeps syncing in both directions
-while any registered device still needs an update. Each budget can move on its next
-save after every active installation confirms support or is explicitly retired.
+The server goes first. A compatible private budget keeps syncing in both directions.
+The proposed `budget` mode lets a current writer switch an individual budget
+only when it needs a newer format. Older installations can still sync other
+budgets. The previous `updated` policy waits for all active installations.
 This is a one-way change. Review the [deployment boundary](web/SYNC_V2.md#deployment-boundary)
 and the [mixed-version checks](web/SYNC_V2.md#mixed-app-versions) before rollout.
 
@@ -88,8 +89,8 @@ and the [mixed-version checks](web/SYNC_V2.md#mixed-app-versions) before rollout
    - Verify both a released and an upgraded client can save and receive ordinary
      private edits. Overlap reads with saves and prepare two edits against the
      same version. Check the [contention behavior](web/SYNC_V2.md#concurrent-private-edits)
-     and compare both ledgers after retries. In a separate run verify `updated` eligibility,
-     including an old client returning with unsent edits. Keep the compatible Worker
+     and compare both ledgers after retries. Rehearse `budget` mode separately
+     with an old client returning with unsent edits. Keep the compatible Worker
      once upgraded clients have outstanding snapshot receipts or any budget has moved.
 2. **Send all three stores for review, held.** Reviewers use the live server, which is why it goes
    first: an account that only has new apps syncs at once.
@@ -102,8 +103,9 @@ and the [mixed-version checks](web/SYNC_V2.md#mixed-app-versions) before rollout
 3. **Release day, once all three are approved.** **Publish now** in Partner Center, publish the
    GitHub draft (the installers), **Release this version** in App Store Connect, **Publish changes**
    in Play Console. Keep the compatible desktop downloads available when mobile updates go out.
-   Ordinary compatible edits continue in both directions. An edit requiring newer
-   features waits locally until the remaining installations update or retire.
+   Verify the actual candidate handles `budgetUpgrades` before enabling `budget`
+   mode in a separately authorized rollout. The original 1.1.0 builds predate
+   this field. With enrollment closed, edits requiring a newer format stay local.
 4. **Afterwards.** `gh workflow enable store.yml`, turn Managed publishing off, put back the push
    trigger in `deploy.yml`, and tell whoever asked for something in it
    (`npm run requests -- show <id>`).

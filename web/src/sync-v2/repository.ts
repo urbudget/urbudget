@@ -107,9 +107,10 @@ const newFormat = `json_extract(h.payload,'$.context.writer') IN ('effects-1','e
 const waiting = `EXISTS(SELECT 1 FROM sync_installations_v2 i WHERE i.user_id=$user
  AND i.status='active' AND i.cut_off=0 AND i.updated=0)`;
 export async function effects(env: Env, user: string) {
-  const waits = env.SYNC_EFFECTS_ENABLED === "updated"
+  const olderReaders = (env.SYNC_EFFECTS_ENABLED === "updated" || env.SYNC_EFFECTS_ENABLED === "budget")
     && !!(await statement(env.DB, `SELECT 1 WHERE ${waiting}`, { user }).first());
-  return { enabled: env.SYNC_EFFECTS_ENABLED === "1" || env.SYNC_EFFECTS_ENABLED === "updated" && !waits, waits };
+  const waits = env.SYNC_EFFECTS_ENABLED === "updated" && olderReaders;
+  return { enabled: env.SYNC_EFFECTS_ENABLED === "1" || env.SYNC_EFFECTS_ENABLED === "updated" && !waits, waits, olderReaders };
 }
 export const entitlement = `EXISTS(SELECT 1 FROM subscriptions WHERE user_id=$user AND status IN (${SYNC_STATUSES.map(s => `'${s}'`).join(",")})
  AND ((id NOT LIKE 'google:%' AND id NOT LIKE 'apple:%') OR current_period_end > $at))`;
@@ -191,7 +192,15 @@ function decision(m: Manifest, commit: boolean) {
       if (isEffects(writer)) {
         if (writer === "effects-1" || !m.payload)
           checks += ` WHEN NOT ${promoted} THEN 'upgrade_required'`;
-        else checks += ` WHEN NOT ($effects='1' OR ($effects='updated' AND NOT ${waiting})) AND NOT ${promoted} THEN 'activation_disabled'`;
+        else {
+          // During on-demand rollout only a real private save may start a
+          // stream. Neither maintenance nor a lifecycle operation may move it.
+          // Keep registration and parent checks in both atomic decisions.
+          const onDemand = m.kind === "create" || m.kind === "update"
+            ? ` OR ($effects='budget' AND EXISTS(SELECT 1 FROM sync_installations_v2
+                WHERE user_id=$user AND installation_id=$id AND status='active' AND cut_off=0 AND updated=1))` : "";
+          checks += ` WHEN NOT ($effects='1' OR ($effects='updated' AND NOT ${waiting})${onDemand}) AND NOT ${promoted} THEN 'activation_disabled'`;
+        }
       } else {
         checks += ` WHEN ${promoted} THEN 'upgrade_required'`;
       }

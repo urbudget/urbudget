@@ -372,8 +372,9 @@ describe("sync v2 publication", () => {
       }
       return perform(seq, next.m, next.bytes);
     };
-    const read = async (version: string, at: string) =>
-      call(`/budgets/budget_a/content?version=${version}&incarnation=incarnation_2&at=${at}`, { headers: await scope() });
+    const read = async (version: string, at: string, modern = true) =>
+      call(`/budgets/budget_a/content?version=${version}&incarnation=incarnation_2&at=${at}`,
+        { headers: { ...await scope(), ...(modern ? {"X-Sync-Resources":"1"} : {}) } });
     const append = (seq: string, device: string) => update(seq, device, "1", "effects-1", device);
     expect((await update("3", installationId, "1", "", "legacy")).receipt.code).toBe("upgrade_required");
     const first = await append("4", installationId);
@@ -388,6 +389,9 @@ describe("sync v2 publication", () => {
     expect(await retry()).toEqual(second);
     const history = await env.DB.prepare("SELECT object_key FROM sync_action_history").all<{object_key:string}>();
     expect(history.results).toHaveLength(2);
+    const legacyRead = await read("3", "1", false);
+    expect(legacyRead.status).toBe(409);
+    expect(await legacyRead.json()).toMatchObject({error:"UPDATE_REQUIRED"});
     await reclaimObjects(env, history.results.map(row => row.object_key));
     expect(await (await read("3", "1")).text()).toBe("synthetic encrypted snapshot");
     expect(await (await read("3", "2")).text()).toBe(installationId);
@@ -671,7 +675,32 @@ describe("sync v2 account controls and retention", () => {
       expect((await app.request("/api/v1/sync/budgets/budget_a",{method,headers:auth},env)).status).toBe(426);
     }
   });
-  it("requires every active installation to update before converting another budget", async () => {
+  it("limits on-demand changes to current writers and rechecks a rollout pause at commit", async () => {
+    env.SYNC_EFFECTS_ENABLED = "budget";
+    await setup();
+    await registered("device_b");
+    expect(await boot()).toMatchObject({effects:false,budgetUpgrades:0,convertLegacy:false});
+    const checkpoint = async (seq:string) => {
+      const next=await content(seq);
+      next.m.payload!.context.writer="effects-base-1";
+      return next;
+    };
+    const old=await checkpoint("2");
+    expect((await perform("2",old.m,old.bytes)).receipt.code).toBe("activation_disabled");
+    const current = await call("/bootstrap",{headers:{...headers(),"X-Sync-Resources":"1"}});
+    expect(await current.json()).toMatchObject({effects:false,budgetUpgrades:1,olderReaders:true,waitsForUpdates:false,convertLegacy:false});
+    const pending=await checkpoint("3");
+    const prepared=await (await post("/mutations/3/prepare",pending.m)).json();
+    expect((await call("/mutations/3/blob",{method:"PUT",headers:{...headers(),"X-Sync-Digest":prepared.digest},body:pending.bytes})).status).toBe(200);
+    env.SYNC_EFFECTS_ENABLED="0";
+    const reply=await (await post("/mutations/3/commit",{digest:prepared.digest})).json();
+    expect(reply.receipt).toMatchObject({outcome:"rejected",code:"activation_disabled"});
+    expect(await env.DB.prepare("SELECT * FROM sync_heads_v2").first()).toBeNull();
+    env.SYNC_EFFECTS_ENABLED="budget";
+    const next=await checkpoint("4");
+    expect((await perform("4",next.m,next.bytes)).receipt.outcome).toBe("accepted");
+  });
+  it("requires every active installation to update before converting another budget in updated mode", async () => {
     env.SYNC_EFFECTS_ENABLED = "updated";
     const updated = { "X-Sync-Resources": "1" };
     const as = async (device: string, extra: Record<string, string> = {}) => (await call("/bootstrap", { headers: { "X-Sync-Installation": device, ...extra } })).json();

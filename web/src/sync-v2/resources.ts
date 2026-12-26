@@ -39,7 +39,11 @@ export const validSession = installed(" AND cut_off=0");
 export const readable = `sync_heads_v2 h JOIN sync_access r ON h.user_id=r.owner_id AND h.budget_id=r.storage_id
  AND r.status='active' AND (r.role='owner' OR h.state='active')
  AND (r.key_epoch=0 OR CASE WHEN $capable=1 THEN r.sealed IS NOT NULL AND ${validSession} ELSE r.role='owner' END)`;
-export const needsUpdate = "r.key_epoch>0 AND $capable=0";
+// Keep every head in the owner's catalog, so an old device can neither
+// mistake a changed budget for a deletion nor upload an obsolete replacement.
+// Only reads of the incompatible budget need an update.
+export const needsUpdate = `$capable=0 AND (r.key_epoch>0 OR
+  coalesce(json_extract(h.payload,'$.context.writer'),'') IN ('effects-base-1','effects-1'))`;
 const introductions = `(SELECT json_group_array(json_object('epoch',epoch,'ownerKey',owner_key,'sealed',sealed)) FROM
  (SELECT * FROM sync_introductions n WHERE n.budget_uid=r.budget_uid AND n.grant_id=r.grant_id ORDER BY n.epoch))`;
 export const personalStamp = (user = "r.user_id", uid = "r.budget_uid") =>

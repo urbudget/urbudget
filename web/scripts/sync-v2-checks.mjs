@@ -80,7 +80,7 @@ async function proxy() {
       if (state.legacy && request.url === "/api/v2/sync/bootstrap" && upstream.ok) { const b = JSON.parse(bytes); b.activationEnabled = false; bytes = Buffer.from(JSON.stringify(b)); }
       if (state.pauseEffects && request.url==="/api/v2/sync/bootstrap" && upstream.ok) {
         const info=JSON.parse(bytes);
-        bytes=Buffer.from(JSON.stringify({...info,effects:false,convertLegacy:false}));
+        bytes=Buffer.from(JSON.stringify({...info,effects:false,budgetUpgrades:0,waitsForUpdates:false,convertLegacy:false}));
       }
       if (request.url==="/api/v2/sync/bootstrap" && upstream.ok) {
         const info = JSON.parse(bytes);
@@ -327,6 +327,28 @@ async function ownership() {
   }
 }
 
+async function confirmSavings(d, warning, changePolicy = false) {
+  const before = await load(d);
+  const p = { expectedToken:before.token, month:"2026-10", asOfMonth:"2026-10",
+    steps:[{method:"savings",params:{accountId:"bank",mode:"goal",categoryId:"food",target:"2000"}}] };
+  const {review} = await d.call("edit_budget",p);
+  assert.deepEqual(review?.approvals,["syncChange"]);
+  assert.match(review.syncWarning,warning);
+  assert.equal((await load(d)).token,before.token,"review must not change the budget");
+  if (changePolicy) {
+    d.fault.pauseEffects = true;
+    await wake(d);
+    const revised = await d.call("edit_budget",{...p,approval:{previewKey:review.previewKey}});
+    assert.match(revised.review?.syncWarning ?? "",/pause sync for this budget/);
+    assert.notEqual(revised.review.previewKey,review.previewKey);
+    assert.equal((await load(d)).token,before.token);
+    d.fault.pauseEffects = false;
+    await wake(d);
+  }
+  const saved = await d.call("edit_budget",{...p,approval:{previewKey:review.previewKey}});
+  assert.ok(!saved.review);
+  assert.equal((await load(d)).budget.schemaVersion,5);
+}
 async function runAll() {
   await check("MIXED", {versions:"current + released", proves:"Ordinary edits sync both ways. A lost receipt survives the final device upgrade."},async row=>{
     if (!requireOld(row)) return;
@@ -422,6 +444,98 @@ async function runAll() {
     assert.equal(final.transactions.length,3);
     assert.equal(line(find(final,"labelled")).subcategoryId,"sc-coffee");
     assert.equal(a.fault.publications.at(-1).writer,"effects-base-1");
+  });
+  await check("BUDGET-UPGRADE", {versions:"current + released",proves:"A savings goal upgrades one budget only. Current devices sync despite an old writer, which keeps its offline edits and syncs its other budget."}, async row => {
+    if (!requireOld(row)) return;
+    await local.restart({SYNC_EFFECTS_ENABLED:"budget"});
+    try {
+      const ds = await fleet("one-budget",[["desk",older("desktop")],["phone"],["tablet"]]);
+      const [desk,phone,tablet] = ds;
+      const other = await share(desk,ds,budget("Plain"));
+      const initial = budget("Household");
+      initial.accounts.push({id:"bank",name:"Savings",kind:"cash",accountType:"savings",openingBalance:0,archived:false});
+      const changed = await share(desk,ds,initial);
+      await save(desk,b=>b.transactions.push(tx("offline")));
+      await confirmSavings(phone, /older apps will need an update/, true);
+      await steps(phone,[saveRow(tx("everyday"))]);
+      phone.fault.dropCommitted=true;
+      await wake(phone).catch(()=>{});
+      assert.equal(phone.fault.dropCommitted,false);
+      await phone.restart(); await phone.call("sync_unlock",{secret:passphrase});
+      await settle([phone,tablet]);
+      const now = await converged([phone,tablet],changed);
+      assert.equal(now.transactions.filter(t=>t.id==="everyday").length,1);
+      assert.equal(now.savingsPlans[0].goals[0].id,"food");
+      assert.equal(phone.fault.publications.find(p=>p.budgetId===changed)?.writer,"effects-base-1");
+      const oldId=(await open(desk,changed)).id;
+      const oldRow=(await wake(desk)).budgets.find(b=>b.id===oldId);
+      assert.match(oldRow.message ?? "",/update urbudget/i);
+      assert.ok(find((await load(desk)).budget,"offline"));
+      await open(phone,other);await steps(phone,[saveRow(tx("new-to-old"))]);
+      await wake(phone);await wake(desk);await open(desk,other);
+      assert.ok(find((await load(desk)).budget,"new-to-old"));
+      await save(desk,b=>b.transactions.push(tx("old-to-new")));
+      await settle(ds,2);
+      const plain = await converged(ds,other);
+      assert.ok(find(plain,"old-to-new"));
+      assert.ok(phone.fault.publications.filter(p=>p.budgetId===other).every(p=>p.privateSnapshot));
+      // Closing enrollment cannot strand a budget that already switched.
+      await local.restart({SYNC_EFFECTS_ENABLED:"0"});
+      await open(tablet,changed);
+      await steps(tablet,[saveRow(tx("after-rollback"))]);await settle([tablet,phone]);
+      await desk.restart(current);await desk.call("sync_unlock",{secret:passphrase});
+      await settle(ds);
+      const final = await converged(ds,changed);
+      assert.deepEqual(final.transactions.map(t=>t.id).sort(),["after-rollback","everyday","offline"]);
+      assert.equal(final.savingsPlans[0].goals[0].id,"food");
+    } finally {
+      await local.restart({});
+    }
+  });
+  await check("MIXED-SAVINGS", {versions:"current + released",proves:"A previously held savings change and ordinary edit survive restart, then sync once to the current reader while an older one remains registered."}, async row => {
+    if (!requireOld(row)) return;
+    const ds = await fleet("mixed-savings", [["desktop",older("desktop")],["phone"],["current-reader"]]);
+    const [desk,phone,reader] = ds;
+    const initial = budget("Household");
+    initial.accounts.push({id:"bank",name:"Savings",kind:"cash",accountType:"savings",openingBalance:0,archived:false});
+    const remote = await share(desk, ds, initial);
+    const initialId = (await open(desk,remote)).id;
+    phone.fault.pauseEffects = true;
+    const sent = phone.fault.publications.length;
+    await confirmSavings(phone, /pause sync for this budget/);
+    await wake(phone);
+    await steps(phone,[saveRow(tx("everyday"))]);
+    const checkHold = async () => {
+      await wake(phone);
+      const report = (await phone.call("cloud_status")).sync.last;
+      assert.equal(report.state,"waiting");
+      assert.equal(phone.fault.publications.length,sent);
+      assert.equal((await open(phone,remote)).pending,true);
+      assert.ok(find((await load(phone)).budget,"everyday"));
+      assert.match(report.message ?? "",/Savings and deposits need a newer sync format/);
+    };
+    await checkHold();
+    await phone.restart(); await phone.call("sync_unlock",{secret:passphrase});
+    await checkHold();
+    await wake(desk);
+    assert.equal(find((await load(desk)).budget,"everyday"),undefined);
+    phone.fault.pauseEffects = false;
+    await wake(phone);
+    assert.match((await phone.call("cloud_status")).sync.last.message,/updated on your other devices/);
+    assert.equal(phone.fault.publications.length,sent);
+    // Roll out the new policy with no change to the old installation. The
+    // queued edits must drain without another edit, sign-in or manual removal.
+    await local.restart({SYNC_EFFECTS_ENABLED:"budget"});
+    try {
+      await settle([phone,reader]);
+      const final = await converged([phone,reader],remote);
+      assert.equal(final.transactions.filter(t=>t.id==="everyday").length,1);
+      assert.equal(final.savingsPlans[0].goals[0].id,"food");
+      assert.equal(phone.fault.publications.length,sent+1);
+      assert.equal((await phone.call("cloud_status")).sync.last.state,"ok");
+      const preview = await wake(desk);
+      assert.match(preview.budgets.find(b=>b.id===initialId)?.message ?? "",/update urbudget/i);
+    } finally { await local.restart({}); }
   });
   await check("PAUSE", {proves:"An incompatible save stays local until enrollment resumes, then receives one checkpoint."},async () => {
     const [a,b]=await fleet("paused",[["writer"],["reader"]]);

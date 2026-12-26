@@ -37,9 +37,10 @@ internal fun EditReviewDialog(pending: PendingReview, answer: (ReviewAnswer) -> 
     val approvals = remember(review) { review.optJSONArray("approvals")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty() }
     val reconciled = "reconciled" in approvals
     UrSheet({ answer(ReviewAnswer.LATER) }) {
-        SheetHeader(stringResource(R.string.review_title_reconciled), null, null, null)
+        SheetHeader(stringResource(if (reconciled) R.string.review_title_reconciled else R.string.cloud_sync_title), null, null, null)
         Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            review.optString("syncWarning").takeIf { it.isNotBlank() }?.let { Text(it) }
             if (reconciled) ReconciledChanges(review.optJSONObject("reconciled") ?: JSONObject(), pending.currency)
             // Sections this build doesn't know (another brief's), shown plainly.
             val sections = review.optJSONObject("sections")

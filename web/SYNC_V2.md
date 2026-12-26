@@ -47,14 +47,31 @@ Migration 0036 starts an empty, bounded index of recently superseded private
 snapshots. It can coexist with the retention-aware Worker during a rollback.
 Keep the schema in place. Only the new Worker serves the indexed versions.
 No legacy budget content needs to be decrypted for these schema changes.
-`SYNC_EFFECTS_ENABLED` decides which budgets move to format 10, which released apps can't open.
-A budget moves when an updated app first saves to it, and never moves back.
+`SYNC_EFFECTS_ENABLED` decides which budgets may move to format 10. This change is
+one-way per budget. Older clients can keep working on other budgets.
 
 | Value | What moves |
 | --- | --- |
-| `updated` | The normal rollout. Allow the first format 10 save on a budget when every active installation with access has advertised support. |
+| `budget` | On a private create or update, allow the app to switch only a budget whose content or existing schema requires a newer reader. Other private saves stay compatible. |
+| `updated` | Allow the first format 10 save once every active installation with access has advertised support. |
 | `1` | Force eligibility, even with older readers. Reserve this for an isolated test of a returning old client. |
 | `0` | Block further conversions. Existing format 10 streams continue to sync. Ordinary compatible snapshots can still be saved. |
+
+In `budget` mode the Worker advertises `budgetUpgrades: 1` to capable clients.
+It leaves `effects` and `convertLegacy` false. Clients that predate this signal
+continue sending compatible snapshots and keep incompatible changes queued.
+The sending app decides what the encrypted content requires. Prepare and commit
+both check the registered writer, the rollout mode and the expected parent.
+Only a full checkpoint can change the format. An older reader can still see
+the budget in the catalog and gets `UPDATE_REQUIRED` when requesting its content.
+On update the device can merge its pending edits against the current version.
+
+The first edit that would change a synced budget's availability shows a warning
+in the edit review. The preview key includes the impact, so a change from
+older-device restrictions to a complete pause requires a new decision. An
+ordinary edit or a change to a device-only budget requires no sync confirmation.
+Newly created budgets already have a newer schema. They need a current reader
+from their first publication, even when they have no transactions yet.
 
 Each installation identifies its capability with `X-Sync-Resources: 1`. Migration 0030
 starts existing registrations as unconfirmed. A device that has been offline for months
@@ -63,10 +80,14 @@ proves an update. A user can remove a stale installation from the device list. A
 retired installation or one cut off by a key reset no longer holds up conversion.
 Removing an installation does not sign it out or erase its data.
 
-Bootstrap, prepare and commit check eligibility. A returning older installation
-protects the remaining unconverted budgets even after one budget has moved. It
-needs an update for the converted budget. Switching off enrollment cannot downgrade
-that budget. Live delivery and sharing eligibility are independent decisions.
+With `updated`, a returning older installation holds up further conversions.
+With `budget`, it needs an update only for budgets that have switched. Switching
+off enrollment preserves existing streams. Live delivery and sharing are independent.
+
+Run `node scripts/sync-v2-checks.mjs --only MIXED,MIXED-LIFECYCLE,BUDGET-UPGRADE,MIXED-SAVINGS,PAUSE --old <released-sync-qa>`
+from `web` after building the current sync QA binary. The tests use a local Worker
+and synthetic accounts. They cover a previously queued change, a lost reply, an
+offline writer, a second compatible budget, a changed warning and rollback.
 
 ### Local sharing and upgrades
 

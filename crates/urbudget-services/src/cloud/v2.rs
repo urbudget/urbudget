@@ -2498,7 +2498,7 @@ fn upload_hint(store: &Store, desired: &RemoteIdentity, head: &Head)
 enum Sealed {
     Reconcile,
     WaitingForServer,
-    WaitingForDevices,
+    FormatHold(String),
     /// Nothing to send now.
     Nothing,
     /// The person's own fields changed, and their devices have to have them first.
@@ -2601,7 +2601,9 @@ async fn send_saved(
             .unwrap_or("0");
         let operation = budgets::new_id();
         let mut context = json!({"format":"v2","accountId":account,"keyGeneration":identity.key_generation,"budgetId":remote,"incarnation":incarnation,"operationId":operation,"parentVersion":expected});
-        let plan = publish::Plan::select(bootstrap, parent_head, expected, expected != "0")?;
+        // A user save (including the first save) may need a new format.
+        // Restores and maintenance must not upgrade a budget as a side effect.
+        let plan = publish::Plan::select(bootstrap, parent_head, expected, true)?;
         if plan == publish::Plan::Deferred { return Ok(Sealed::WaitingForServer); }
         // What says who wrote an edit, and what seals the page.
         let (proves, named, seals) = match &resource {
@@ -2643,7 +2645,7 @@ async fn send_saved(
         }
         let (budget, writers) = publication.wire();
         let Some((bytes, payload)) = plan.seal(seals, &mut context, budget, writers, publication.page())? else {
-            return Ok(Sealed::WaitingForDevices);
+            return Ok(Sealed::FormatHold(publish::format_hold(bootstrap, budget)));
         };
         #[cfg(feature = "test-support")]
         if std::env::var_os("SYNC_QA_COMPARE_MEMO").is_some() && resource.is_none() {
@@ -2724,11 +2726,9 @@ async fn send_saved(
                 outcome.message = Some(t!("The new sync isn't available for this account yet. Try again later."));
                 return Ok(());
             }
-            Sealed::WaitingForDevices => {
+            Sealed::FormatHold(reason) => {
                 outcome.state = "queued";
-                if bootstrap["waitsForUpdates"] == true {
-                    outcome.message = Some(t!("Your changes are saved on this device. They sync once UrBudget is updated on your other devices."));
-                }
+                outcome.message = Some(reason);
                 return Ok(());
             }
             Sealed::Own(..) | Sealed::Nothing => {

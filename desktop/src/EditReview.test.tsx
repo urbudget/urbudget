@@ -25,6 +25,16 @@ const reconciled: Review = {
   previewKey: "k-reconciled",
 };
 
+it("lets the user decline a sync change without showing a reconciliation prompt", () => {
+  const answer = vi.fn();
+  const syncWarning = "Older apps will need an update for this budget.";
+  render(<EditReviewDialog review={{ revision: 7, summary: {}, approvals: ["syncChange"], syncWarning, previewKey: "sync" }} answer={answer} />);
+  expect(screen.getByRole("dialog", {name:"Sync"})).toBeTruthy();
+  expect(screen.getByRole("alert").textContent).toBe(syncWarning);
+  fireEvent.click(screen.getByRole("button", {name:"Cancel"}));
+  expect(answer).toHaveBeenCalledWith("later");
+});
+
 it("shows changed reconciled entries with balances and cleared balances before and after", () => {
   const answer = vi.fn();
   render(<EditReviewDialog review={reconciled} answer={answer} />);

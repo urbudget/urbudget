@@ -1578,8 +1578,9 @@ impl Store {
     }
 
     /// What the store knows of the saved budget an edit applies to.
-    fn basis(cache: &Cache) -> Basis<'_> {
+    fn basis<'a>(&'a self, cache: &'a Cache) -> Basis<'a> {
         Basis {
+            sync: self.update_hold.as_ref(),
             before: &cache.persisted,
             revision: revision(&cache.token).parse().unwrap_or_default(),
             schema: cache.schema,
@@ -1589,11 +1590,11 @@ impl Store {
 
     /// Checks a user's edit of the saved budget (`patch`, proposing `incoming` as its schema)
     /// against the approval in scope. Refuses it if it needs one it doesn't have; otherwise says
-    /// the schema to save it at and the schema it adopts, if any. Adopting one needs no approval:
-    /// `commit_inner` makes and verifies a backup first and adopts it with the edit.
+    /// the schema to save it at and the schema it adopts, if any. A change to
+    /// sync availability asks first. `commit_inner` verifies a backup before adoption.
     fn review_edit(&self, patch: &Patch, incoming: u32) -> Result<(u32, Option<u32>)> {
         let cache = self.cache.as_ref().expect("cache loaded");
-        let checked = crate::edit_review::enforce(&Self::basis(cache), patch, incoming, self.review_day.as_deref(), self.approval.as_ref())?;
+        let checked = crate::edit_review::enforce(&self.basis(cache), patch, incoming, self.review_day.as_deref(), self.approval.as_ref())?;
         Ok((checked.schema, checked.upgrade.map(|u| u.to)))
     }
 
@@ -1613,7 +1614,7 @@ impl Store {
         }
         let cache = self.cache.as_ref().expect("cache loaded");
         let patch = prepare_local(&cache.persisted, &mut after, true)?;
-        crate::edit_review::review(&Self::basis(cache), &patch, after.schema_version, as_of)
+        crate::edit_review::review(&self.basis(cache), &patch, after.schema_version, as_of)
     }
 
     /// The review of `steps`, as `edit_steps` with the same `as_of` would commit them.
@@ -1634,7 +1635,7 @@ impl Store {
         let linked = crate::ordered_edits::enrolled(&self.connection)?;
         let save = crate::commands::execute_save(&cache.persisted, steps.clone(), linked)?;
         let review = crate::edit_review::review(
-            &Self::basis(cache), &save.patch, save.budget.schema_version, as_of,
+            &self.basis(cache), &save.patch, save.budget.schema_version, as_of,
         )?;
         self.reviewed_command = (!review.approvals.is_empty()).then(|| Box::new(ReviewedCommand {
             token: expected_token.to_owned(),

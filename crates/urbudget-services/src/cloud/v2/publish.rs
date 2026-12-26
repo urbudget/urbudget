@@ -4,10 +4,28 @@
 use super::*;
 use serde::Serialize;
 
+/// A private snapshot cannot represent this budget. Only a positive signal
+/// from the server means updating other devices will actually unblock it.
+/// Explain the sealed revision, never the latest edit or a different budget.
+pub(super) fn format_hold(bootstrap: &Value, budget: &Budget) -> String {
+    if bootstrap["waitsForUpdates"] == true {
+        return t!("Your changes are saved on this device. They sync once UrBudget is updated on your other devices.");
+    }
+    if budget.extra.contains_key(urbudget_core::savings::KEY)
+        || budget.extra.contains_key(urbudget_core::deposits::KEY)
+        || budget.accounts.iter().any(urbudget_core::deposits::is_account)
+    {
+        return t!("Savings and deposits need a newer sync format. Changes to this budget stay on this device until your account supports it.");
+    }
+    t!("This budget needs a newer sync format. Changes stay on this device until your account supports it.")
+}
+
 #[derive(Debug, PartialEq)]
 pub(super) enum Plan {
     Deferred,
     PrivateSnapshot,
+    /// Use the oldest safe representation of this exact publication.
+    OnDemand,
     Checkpoint,
     Delta,
 }
@@ -42,7 +60,11 @@ impl Plan {
                 {
                     return Ok(Self::Deferred);
                 }
-                return Ok(Self::PrivateSnapshot);
+                return Ok(if bootstrap["budgetUpgrades"] == 1 && update {
+                    Self::OnDemand
+                } else {
+                    Self::PrivateSnapshot
+                });
             }
         }
         if bootstrap["editProofs"] != 1 || bootstrap["editReceipts"] != 1 {
@@ -69,7 +91,7 @@ impl Plan {
     ) -> Result<Option<(Vec<u8>, Payload)>> {
         match self {
             Self::Deferred => Ok(None),
-            Self::PrivateSnapshot => {
+            Self::PrivateSnapshot | Self::OnDemand => {
                 if context.get("writer").is_some() || context["accountId"] == "resource"
                     || page.is_some() || crate::store::HEAVY_EXTRAS.iter().any(|k| budget.extra.contains_key(*k))
                 {
@@ -78,6 +100,9 @@ impl Plan {
                 if budget.schema_version != crate::format::DEFAULT_BUDGET_SCHEMA
                     || crate::format::needs_newer_schema(budget)
                 {
+                    if *self == Self::OnDemand {
+                        return encode(key, context, budget, writers, None).map(Some);
+                    }
                     return Ok(None);
                 }
                 crate::format::check_checkpoint(budget, 2)?;

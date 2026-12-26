@@ -151,6 +151,30 @@ pub struct UpdateHold {
     id: String,
 }
 impl UpdateHold {
+    /// Read the latest advertised policy only at a budget's first incompatible
+    /// edit. This read-only connection avoids taking the library lock under the
+    /// store lock. The server remains authoritative when an upload is made.
+    pub(crate) fn sync_impact(&self) -> Result<Option<crate::edit_review::SyncImpact>> {
+        use crate::edit_review::SyncImpact;
+        self.connection.query_row(
+            "SELECT json_extract(s.data,'$.bootstrap.effects')=1,
+                    json_extract(s.data,'$.bootstrap.budgetUpgrades')=1,
+                    json_extract(s.data,'$.bootstrap.olderReaders')=0
+               FROM local_budgets b JOIN account_sync s USING(account_id)
+               LEFT JOIN account_catalog c USING(account_id,remote_id)
+              WHERE b.id=?1 AND b.lifecycle='active'
+                AND json_extract(c.data,'$.metadata.payload.context.writer') IS NULL
+                AND json_extract(c.data,'$.metadata.access') IS NULL",
+            [&self.id], |row| {
+                let yes = |i: usize| row.get::<_, Option<bool>>(i).map(|v| v.unwrap_or(false));
+                Ok(if yes(0)? { None }
+                    else if !yes(1)? { Some(SyncImpact::Held) }
+                    else if yes(2)? { None }
+                    else { Some(SyncImpact::OlderDevices) })
+            },
+        ).optional().map(Option::flatten).map_err(error)
+    }
+
     pub(crate) fn active(&self) -> Result<bool> {
         self.connection.query_row(
             "SELECT EXISTS(SELECT 1 FROM cloud_update_required WHERE local_budget_id=?1)",

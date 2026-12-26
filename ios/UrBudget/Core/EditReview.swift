@@ -125,11 +125,14 @@ struct EditReviewSheet: View {
     @State private var reveal = AmountReveal()
 
     private var reconciled: Bool { review["approvals"].array.contains(.string("reconciled")) }
-    private var title: String { String(localized: "Change reconciled entries?") }
+    private var title: String { reconciled ? String(localized: "Change reconciled entries?") : String(localized: "Sync") }
 
     var body: some View {
         NavigationStack {
             CompactForm {
+                if !review.text("syncWarning").isEmpty {
+                    Section { Text(verbatim: review.text("syncWarning")) }
+                }
                 if reconciled { reconciledSections }
                 let others = review["sections"].object.sorted { $0.key < $1.key }.compactMap { EditReview.genericLine($0.key, $0.value) }
                 if !others.isEmpty {
