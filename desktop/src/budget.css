@@ -172,18 +172,22 @@
 .rta.negative strong {
   color: var(--negative);
 }
-/* The month's figures, separated by hairlines. */
+/* The month's figures, separated by hairlines. Each has its line before it, and the first of a row
+   has its own cut off with the 21px it takes, so a row they wrap to starts level with the one above. */
 .stats {
   display: flex;
   flex-wrap: wrap;
   gap: 8px 20px;
   margin: 0;
+  margin-inline-start: -21px;
+  clip-path: inset(-4px -4px -4px 21px);
 }
-.stats div + div {
-  padding-inline-start: 20px;
-  border-inline-start: 1px solid var(--border);
+.stats:dir(rtl) {
+  clip-path: inset(-4px 21px -4px -4px);
 }
 .stats div {
+  padding-inline-start: 20px;
+  border-inline-start: 1px solid var(--border);
   display: flex;
   flex-direction: column;
 }

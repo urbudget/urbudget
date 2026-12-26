@@ -1,3 +1,4 @@
+import type { DepositReport } from "./deposits";
 import { t } from "./i18n";
 
 export type Status = "uncleared" | "cleared" | "reconciled";
@@ -514,7 +515,8 @@ export type PortfolioHolding = {
  * the budget's currency; rates and shares are fractions; a figure that can't be known is null.
  */
 export type Portfolio = {
-  termDeposits?: { upcoming: { date: string; due: boolean }[]; totals: { gain: number; closing: number }; months: { month: string; balance: number }[] };
+  /** The term deposits' own report for the same months, with what they come to beside the brokerage accounts. */
+  termDeposits?: DepositReport & { combined: { brokerAccounts: number; brokerBalance: number; balance: number; brokerNetIncome: number; netIncome: number } };
   from: string;
   to: string;
   total: { start: number; end: number; put: number; gain: number; rate: number | null; yearly: number | null; days: number; realised: number | null };

@@ -1,287 +1,27 @@
-//! Shared form defaults, choices, report rows and review prompts. Clients use
-//! their own controls and currency formatters. All amounts on rows are cents.
+//! What a certificate form asks for, with its defaults and choices, and the bank entries that
+//! look like a certificate's. The apps draw them with their own fields, dates and amounts: `role`
+//! says what a choice lists, `more` marks a field few need, and a bank entry comes with its parts.
 use super::*;
-use crate::i18n::{language, tr, Language};
-pub(crate) fn l(en: &'static str, ar: &'static str) -> &'static str {
-    if language() == Language::Arabic {
-        ar
-    } else {
-        tr(en)
-    }
-}
 fn label(mode: &str) -> &'static str {
     match mode {
-        "includeBudget" => l("Include in budget", "تضمين في الميزانية"),
-        "excludeBudget" => l("Exclude from budget", "استبعاد من الميزانية"),
-        "link" => l("Link category", "ربط فئة"),
-        "unlink" => l("Unlink category", "إلغاء ربط الفئة"),
-        "batch" => l("Combined credit", "دفعة مجمّعة"),
-        "open" => l("Open certificate", "ربط وديعة"),
-        "existing" => l("Use existing balance", "من الرصيد الحالي"),
-        "edit" => l("Edit terms", "تعديل الشروط"),
-        "payout" => l("Record profit", "تسجيل ربح"),
-        "partial" => l("Partial withdrawal", "سحب جزئي"),
-        "redeem" => l("Cash out", "استرداد"),
-        "renewPrincipal" => l("Renew principal", "تجديد الأصل"),
-        "renewAll" => l("Renew all", "تجديد الكل"),
-        _ => l("Review at maturity", "المراجعة عند الاستحقاق"),
+        "includeBudget" => tr("Include in budget"),
+        "excludeBudget" => tr("Exclude from budget"),
+        "link" => tr("Link category"),
+        "unlink" => tr("Unlink category"),
+        "batch" => tr("Combined credit"),
+        "open" => tr("Open certificate"),
+        "existing" => tr("Use existing balance"),
+        "edit" => tr("Edit terms"),
+        "payout" => tr("Record profit"),
+        "partial" => tr("Partial withdrawal"),
+        "redeem" => tr("Cash out"),
+        "renewPrincipal" => tr("Renew principal"),
+        "renewAll" => tr("Renew all"),
+        _ => tr("Certificate"),
     }
-}
-fn action(mode: &str, account: &str, id: &str) -> Value {
-    json!({"label":label(mode),"params":{"mode":mode,"accountId":account,"id":id}})
-}
-pub(crate) fn row(title: &str, detail: &str, amount: i64) -> Value {
-    json!({"title":title,"detail":detail,"amount":amount,"actions":[]})
 }
 pub(crate) fn amount(v: &Value, k: &str) -> i64 {
     v[k].as_i64().unwrap_or(0)
-}
-pub(crate) fn section(sections: &mut Vec<Value>, title: &str, rows: Vec<Value>) {
-    if !rows.is_empty() {
-        sections.push(json!({"title":title,"rows":rows}))
-    }
-}
-pub fn page(b: &Budget, p: &Value) -> Result<Value, String> {
-    if !text(p, "focus").is_empty() {
-        return investment_view(b, p);
-    }
-    let data = report(b, p)?;
-    let v = &data["totals"];
-    let mut sections = vec![];
-    let mut banks = vec![];
-    for a in data["allocation"].as_array().unwrap() {
-        let account = text(a, "accountId");
-        let mut line = row(
-            text(a, "name"),
-            budget_label(a["onBudget"] == true),
-            amount(a, "balance"),
-        );
-        if a["archived"] == false {
-            line["actions"] = json!([
-                action("open", account, ""),
-                action(
-                    if a["onBudget"] == true {
-                        "excludeBudget"
-                    } else {
-                        "includeBudget"
-                    },
-                    account,
-                    ""
-                )
-            ]);
-            if data["certificates"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .filter(|t| t["accountId"] == account && t["closed"].is_null())
-                .count()
-                > 1
-            {
-                line["actions"]
-                    .as_array_mut()
-                    .unwrap()
-                    .push(action("batch", account, ""))
-            }
-            if amount(a, "difference") > 0 {
-                line["actions"]
-                    .as_array_mut()
-                    .unwrap()
-                    .push(action("existing", account, ""))
-            }
-        }
-        banks.push(line);
-        if amount(a, "difference") != 0 {
-            banks.push(row(
-                l("Unallocated balance", "الرصيد غير الموزع"),
-                text(a, "name"),
-                amount(a, "difference"),
-            ))
-        }
-    }
-    section(&mut sections, l("Term deposits", "الودائع لأجل"), banks);
-    let reminders = alerts(b, p)?;
-    if let Some(list) = reminders["reminders"].as_array() {
-        section(
-            &mut sections,
-            l("Due or coming up in 7 days", "مستحقة أو خلال ٧ أيام"),
-            list.clone(),
-        )
-    }
-    if let Some(account) = optional(p, "accountId") {
-        let matches = review_matches(b, &account, text(&data, "today"))?;
-        section(
-            &mut sections,
-            l("Review bank entries", "مراجعة المعاملات المصرفية"),
-            matches,
-        );
-    }
-    let mut due = vec![];
-    for (month, m) in data["ladder"].as_object().unwrap() {
-        let mut detail = format!(
-            "{} {} · {} {} · {} {}",
-            l("Maturing", "المستحق"),
-            decimal(amount(m, "principal")),
-            l("Est. profit", "الربح المتوقع"),
-            decimal(amount(m, "profit")),
-            l("Renewing", "التجديد"),
-            decimal(amount(m, "renewing"))
-        );
-        if amount(m, "unknown") > 0 {
-            detail.push_str(l(" · Check terms", " · راجع الشروط"))
-        }
-        due.push(row(month, &detail, amount(m, "cash")));
-    }
-    section(
-        &mut sections,
-        l("Expected cash by month", "النقد المتوقع شهرياً"),
-        due,
-    );
-    let mut active = vec![];
-    for t in data["certificates"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|t| t["closed"].is_null())
-    {
-        let id = text(t, "id");
-        let next = data["upcoming"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|e| e["id"] == id);
-        let mut title = format!("{} · {}", text(t, "bank"), text(t, "reference"));
-        if next.is_some_and(|n| n["due"] == true) {
-            title.push_str(l(" · Due now", " · مستحقة"))
-        }
-        let mut info = format!(
-            "{} – {} · {}",
-            text(t, "start"),
-            text(t, "maturity"),
-            label(text(t, "plan"))
-        );
-        if let Some(rate) = t["rate"].as_i64() {
-            info.push_str(&format!(" · {}%", decimal(rate)))
-        }
-        if let Some(profit) = t["estimatedProfit"].as_i64() {
-            info.push_str(&format!(
-                " · {} {}",
-                l("Est. profit", "الربح المتوقع"),
-                decimal(profit)
-            ))
-        }
-        if let Some(n) = next {
-            for receipt in n["receipts"].as_array().into_iter().flatten() {
-                let dest = b
-                    .accounts
-                    .iter()
-                    .find(|a| a.id == receipt["accountId"] && !a.archived)
-                    .map(|a| a.name.as_str())
-                    .unwrap_or(l("Choose destination", "اختر الحساب"));
-                info.push_str(&format!(
-                    " · {} → {} {}",
-                    text(n, "date"),
-                    dest,
-                    decimal(amount(receipt, "amount"))
-                ))
-            }
-        }
-        let mut r = row(&title, &info, amount(t, "outstanding"));
-        r["actions"] = Value::Array(
-            [
-                "redeem",
-                "renewPrincipal",
-                "renewAll",
-                "payout",
-                "partial",
-                "edit",
-            ]
-            .iter()
-            .map(|m| action(m, text(t, "accountId"), id))
-            .collect(),
-        );
-        if t["onBudget"] == true {
-            let account = text(t, "accountId");
-            r["actions"]
-                .as_array_mut()
-                .unwrap()
-                .push(action("link", account, id));
-        }
-        active.push(r);
-        if t["onBudget"] == true {
-            for link in t["links"].as_array().into_iter().flatten() {
-                let mut line = row(
-                    text(link, "name"),
-                    &format!(
-                        "{} · {}",
-                        text(t, "reference"),
-                        l("Linked principal", "الأصل المرتبط")
-                    ),
-                    amount(link, "amount"),
-                );
-                let mut actions = vec![];
-                for mode in ["link", "unlink"] {
-                    let mut a = action(mode, text(t, "accountId"), id);
-                    if mode == "link" {
-                        a["label"] = json!(l("Edit link", "تعديل الربط"))
-                    }
-                    a["params"]["categoryId"] = link["id"].clone();
-                    actions.push(a)
-                }
-                line["actions"] = json!(actions);
-                active.push(line);
-            }
-        }
-    }
-    section(&mut sections, l("Certificates", "شهادات الإيداع"), active);
-    let span = format!("{} – {}", text(&data, "from"), text(&data, "to"));
-    let mut totals = vec![];
-    for (k, name) in [
-        ("opening", l("Opening value", "القيمة الافتتاحية")),
-        ("placed", l("New deposits", "ودائع جديدة")),
-        ("returned", l("Principal returned", "الأصل المسترد")),
-        ("distributed", l("Profit paid out", "الأرباح المصروفة")),
-        (
-            "retained",
-            l("Profit reinvested", "الأرباح المعاد استثمارها"),
-        ),
-        ("fees", l("Fees", "الرسوم")),
-        ("gain", l("Net earnings", "صافي الأرباح")),
-        ("otherChange", l("Other changes", "تغيرات أخرى")),
-        ("closing", l("Closing value", "القيمة الختامية")),
-    ] {
-        if amount(v, k) != 0 || matches!(k, "gain" | "closing") {
-            totals.push(row(name, "", amount(v, k)))
-        }
-    }
-    section(&mut sections, &span, totals);
-    let mut history = vec![];
-    for x in data["activity"].as_array().unwrap() {
-        let mut title = format!("{} · {}", label(text(x, "mode")), text(x, "reference"));
-        if let Some(a) = b
-            .accounts
-            .iter()
-            .find(|a| a.id == x["destination"] && x["mode"] != "renewAll")
-        {
-            title.push_str(&format!(" → {}", a.name))
-        }
-        let detail = format!(
-            "{} · {} {} · {} {}",
-            text(x, "date"),
-            l("Profit", "الربح"),
-            decimal(amount(x, "profit")),
-            l("Fees", "الرسوم"),
-            decimal(amount(x, "fee"))
-        );
-        history.push(row(&title, &detail, amount(x, "principal")))
-    }
-    section(
-        &mut sections,
-        l("Activity · Principal", "الحركة · الأصل"),
-        history,
-    );
-    Ok(
-        json!({"sections":sections,"title":l("Term deposits","الودائع لأجل"),"save":l("Save","حفظ"),"cancel":l("Cancel","إلغاء")}),
-    )
 }
 pub(crate) fn field(name: &str, label: &str, value: &str, kind: &str) -> Value {
     json!({"name":name,"label":label,"value":value,"kind":kind,"options":[]})
@@ -294,10 +34,97 @@ pub(crate) fn choice(name: &str, label: &str, value: &str, options: Vec<Value>) 
 pub(crate) fn option(id: &str, name: &str) -> Value {
     json!({"id":id,"name":name})
 }
+/// A field the apps keep under More options until it has something in it.
+pub(crate) fn more(mut f: Value) -> Value {
+    f["more"] = json!(true);
+    f
+}
+/// What a choice lists: an `account`, a `category` or a bank `entry`.
+pub(crate) fn role(kind: &str, mut f: Value) -> Value {
+    f["role"] = json!(kind);
+    f
+}
+/// A category as a choice. `name` reads on its own; `label` goes under its `group`.
+pub(crate) fn category_option(c: &Category) -> Value {
+    json!({"id":c.id,"name":format!("{} · {}", c.group, c.name),"label":c.name,"group":c.group})
+}
+/// The category among these choices with the most available this month, the first of equals:
+/// money that's saved or locked away most likely belongs to it.
+pub(crate) fn fullest(b: &Budget, on: &str, options: &[Value]) -> Result<Option<String>, String> {
+    if options.len() < 2 {
+        return Ok(options.first().map(|o| text(o, "id").to_owned()));
+    }
+    let context = crate::calendar::CalculationContext::new(&on[..7], on)?;
+    let month = crate::engine::calculate_in(b, &on[..7], &context)?;
+    let available = |o: &Value| {
+        let status = month.categories.iter().find(|c| c.id == text(o, "id"));
+        status.map_or(0, |c| c.available)
+    };
+    let most = options.iter().rev().max_by_key(|o| available(o));
+    Ok(most.map(|o| text(o, "id").to_owned()))
+}
+/// A register entry as a choice, in one line and in parts.
+pub(crate) fn entry_option(b: &Budget, x: &Transaction) -> Value {
+    let account = b
+        .accounts
+        .iter()
+        .find(|a| a.id == x.account_id)
+        .map_or("", |a| a.name.as_str());
+    let mut o = option(
+        &x.id,
+        &format!("{} · {account} · {} · {}", x.date, x.payee, decimal(x.amount)),
+    );
+    o["entry"] = json!({"date":x.date,"account":account,"payee":x.payee,"amount":x.amount});
+    o
+}
+/// Notes on a form whether the fields few need already say something of their own, so it opens with
+/// them in sight: a choice other than the first, a day other than the form's own, anything typed.
+pub(crate) fn expand(mut form: Value) -> Value {
+    let fields = form["fields"].as_array();
+    let day = fields
+        .and_then(|f| f.iter().find(|f| f["name"] == "date"))
+        .map(|f| &f["value"]);
+    let expanded = fields.is_some_and(|fields| {
+        fields.iter().filter(|f| f["more"] == true).any(|f| {
+            let value = &f["value"];
+            match f["kind"].as_str() {
+                Some("choice") => value != &f["options"][0]["id"],
+                Some("date") => day.is_none_or(|day| value != day),
+                _ => value != "",
+            }
+        })
+    });
+    form["expanded"] = json!(expanded);
+    form
+}
+/// What a certificate is called where nothing around it says what it is: its reference, and that
+/// it's a certificate when the reference is only a number.
+pub(super) fn name(t: &Term) -> String {
+    let reference = &t.reference;
+    if reference.chars().any(char::is_alphabetic) {
+        reference.clone()
+    } else {
+        t!("Certificate {reference}", reference)
+    }
+}
+/// What a step comes to, as its figures are typed: `base` with the `add` fields and without the
+/// `less` ones. The apps keep the sum; saving does its own (`settle`).
+fn total(t: &Term, mode: &str) -> Value {
+    let (label, base) = match mode {
+        "renewAll" => (tr("New certificate"), t.remaining()),
+        "redeem" => (tr("Total paid out"), t.remaining()),
+        "partial" | "payout" | "renewPrincipal" => (tr("Total paid out"), 0),
+        _ => return Value::Null,
+    };
+    json!({"label":label,"base":base,"add":["principal","profit"],"less":["fee"]})
+}
 fn display(n: Option<i64>) -> String {
     n.map(decimal).unwrap_or_default()
 }
 pub fn form(b: &Budget, p: &Value) -> Result<Value, String> {
+    build(b, p).map(expand)
+}
+fn build(b: &Budget, p: &Value) -> Result<Value, String> {
     let on = report::today(p)?;
     let account = text(p, "accountId");
     let mode = text(p, "mode");
@@ -313,10 +140,10 @@ pub fn form(b: &Budget, p: &Value) -> Result<Value, String> {
         .iter()
         .find(|t| t.account_id == account && t.id == text(p, "id") && t.pending());
     if matches!(mode, "link" | "unlink") {
-        return budgeting::link_form(b, term.ok_or(budgeting::STALE)?, p);
+        return budgeting::link_form(b, term.ok_or_else(budgeting::stale)?, p);
     }
     if !opening && mode != "batch" && term.is_none() {
-        return Err("This certificate is no longer active.".into());
+        return Err(t!("This certificate is no longer active."));
     }
     let accounts: Vec<_> = b
         .accounts
@@ -335,12 +162,16 @@ pub fn form(b: &Budget, p: &Value) -> Result<Value, String> {
         .filter(|id| cash(b, id))
         .or_else(|| accounts.first().map(|a| text(a, "id")))
         .unwrap_or("");
-    let mut categories = vec![option("", l("Unassigned", "غير معيّن"))];
+    let mut categories = vec![option("", tr("Unassigned"))];
     categories.extend(
         b.categories
             .iter()
             .filter(|c| c.payment_account().is_none())
-            .map(|c| option(&c.id, &c.name)),
+            .map(|c| {
+                let mut o = category_option(c);
+                o["name"] = json!(c.name);
+                o
+            }),
     );
     let mut fields = vec![];
     let mut params =
@@ -349,7 +180,12 @@ pub fn form(b: &Budget, p: &Value) -> Result<Value, String> {
         params["id"] = json!(t.id);
         params["revision"] = json!(revision(t))
     }
-    let mut date = on.clone();
+    // What the bank did on a day that has come is recorded on that day unless they say otherwise.
+    let mut date = term
+        .filter(|_| renewing || matches!(mode, "redeem" | "payout"))
+        .and_then(|t| if mode == "payout" { t.projections().first().map(|r| r.0.clone()) } else { Some(t.maturity.clone()) })
+        .filter(|day| *day <= on)
+        .unwrap_or_else(|| on.clone());
     let mut principal = String::new();
     let mut reference_hint = String::new();
     let mut profit = display(term.and_then(|t| {
@@ -366,7 +202,7 @@ pub fn form(b: &Budget, p: &Value) -> Result<Value, String> {
         .and_then(|t| t.profit_destination.as_deref())
         .filter(|id| cash(b, id))
         .unwrap_or("");
-    let mut income_options = vec![option("", l("Create transaction", "إنشاء معاملة"))];
+    let mut income_options = vec![option("", tr("Create transaction"))];
     if !matches!(mode, "existing" | "edit" | "renewAll") {
         let used: HashSet<_> = rows
             .iter()
@@ -404,22 +240,7 @@ pub fn form(b: &Budget, p: &Value) -> Result<Value, String> {
                 && term.is_some_and(|t| t.start <= x.date)
                 && income_options.len() < 201
             {
-                let name = b
-                    .accounts
-                    .iter()
-                    .find(|a| a.id == x.account_id)
-                    .map(|a| a.name.as_str())
-                    .unwrap_or("");
-                let mut o = option(
-                    &x.id,
-                    &format!(
-                        "{} · {} · {} · {}",
-                        x.date,
-                        name,
-                        x.payee,
-                        decimal(x.amount)
-                    ),
-                );
+                let mut o = entry_option(b, x);
                 o["defaults"] =
                     json!({"profitDestination":x.account_id,"profit":decimal(x.amount)});
                 income_options.push(o)
@@ -439,7 +260,7 @@ pub fn form(b: &Budget, p: &Value) -> Result<Value, String> {
             candidates.push((reference, expected, transfer, x));
         }
         candidates.sort_by_key(|(r, e, t, x)| std::cmp::Reverse((*r, *e, *t, &x.date)));
-        let mut options = vec![option("", l("Create transaction", "إنشاء معاملة"))];
+        let mut options = vec![option("", tr("Create transaction"))];
         let mut chosen = "";
         if let Some((reference, expected, _, x)) = candidates.first() {
             if term.is_some_and(|t| x.account_id == t.destination && t.profit_destination.is_none())
@@ -474,7 +295,7 @@ pub fn form(b: &Budget, p: &Value) -> Result<Value, String> {
             let pos = candidates
                 .iter()
                 .position(|(_, _, _, x)| x.id == id)
-                .ok_or(LINK_ERROR)?;
+                .ok_or_else(link_error)?;
             candidates.swap(0, pos);
             let x = candidates[0].3;
             chosen = &x.id;
@@ -492,22 +313,7 @@ pub fn form(b: &Budget, p: &Value) -> Result<Value, String> {
             }
         }
         for (_, _, _, x) in candidates.into_iter().take(200) {
-            let name = b
-                .accounts
-                .iter()
-                .find(|a| a.id == x.account_id)
-                .map(|a| a.name.as_str())
-                .unwrap_or("");
-            let mut o = option(
-                &x.id,
-                &format!(
-                    "{} · {} · {} · {}",
-                    x.date,
-                    name,
-                    x.payee,
-                    decimal(x.amount)
-                ),
-            );
+            let mut o = entry_option(b, x);
             o["defaults"] = json!({"date":x.date});
             if !opening {
                 o["defaults"]["destination"] = json!(x.account_id)
@@ -533,27 +339,27 @@ pub fn form(b: &Budget, p: &Value) -> Result<Value, String> {
             options.push(o);
         }
         if options.len() > 1 {
-            fields.push(choice(
+            fields.push(role("entry", choice(
                 "transactionId",
-                l("Match bank entry", "ربط بمعاملة مصرفية"),
+                tr("Match bank entry"),
                 chosen,
                 options,
-            ))
+            )))
         }
     }
     if !editing {
-        fields.push(field("date", l("Date", "التاريخ"), &date, "date"))
+        fields.push(field("date", tr("Date"), &date, "date"))
     }
     if mode == "batch" {
-        fields.push(choice(
+        fields.push(role("account", choice(
             "destination",
-            l("Pay into", "حساب الاستلام"),
+            tr("Pay into"),
             destination,
             accounts.clone(),
-        ));
+        )));
         fields.push(field(
             "total",
-            l("Full bank credit", "مبلغ الإيداع الكامل"),
+            tr("Full bank credit"),
             "",
             "money",
         ));
@@ -566,53 +372,52 @@ pub fn form(b: &Budget, p: &Value) -> Result<Value, String> {
                 "{} · {} · {}",
                 t.reference,
                 decimal(t.remaining()),
-                l(
-                    "Actual profit (leave blank to skip)",
-                    "الربح الفعلي (اتركه فارغاً للتخطي)"
-                )
+                tr("Actual profit (leave blank to skip)")
             );
-            fields.push(field(&format!("profit_{}", t.id), &prompt, "", "money"));
+            let mut f = field(&format!("profit_{}", t.id), &prompt, "", "money");
+            f["term"] = json!({"reference":t.reference,"name":name(t),"principal":t.remaining()});
+            fields.push(f);
         }
         return Ok(
-            json!({"title":label(mode),"params":params,"fields":fields,"save":l("Save","حفظ"),"cancel":l("Cancel","إلغاء")}),
+            json!({"title":label(mode),"params":params,"fields":fields,"save":tr("Save"),"cancel":tr("Cancel")}),
         );
     }
     if opening || mode == "partial" {
         fields.push(field(
             "principal",
-            l("Principal", "الأصل"),
+            if opening { tr("Amount deposited") } else { tr("Amount withdrawn") },
             &principal,
             "money",
         ))
     }
     if mode == "open" {
-        fields.push(choice(
+        fields.push(role("account", choice(
             "source",
-            l("Fund from", "تمويل من"),
+            tr("Fund from"),
             source,
             accounts.clone(),
-        ))
+        )))
     }
     if !opening && !editing {
         fields.push(field(
             "profit",
-            l("Actual profit", "الربح الفعلي"),
+            tr("Actual profit"),
             &profit,
             "money",
         ));
-        fields.push(field(
+        fields.push(more(field(
             "fee",
-            l("Fee (optional)", "الرسوم (اختياري)"),
+            tr("Fee (optional)"),
             "",
             "money",
-        ));
+        )));
         if mode != "renewAll" || on_budget {
-            fields.push(choice(
+            fields.push(more(role("category", choice(
                 "feeCategoryId",
-                l("Fee category", "فئة الرسوم"),
+                tr("Fee category"),
                 "",
                 categories.clone(),
-            ))
+            ))))
         }
     }
     if !on_budget && matches!(mode, "open" | "redeem" | "partial") {
@@ -620,41 +425,43 @@ pub fn form(b: &Budget, p: &Value) -> Result<Value, String> {
             .and_then(|t| t.category_id.as_deref())
             .filter(|id| categories.iter().any(|c| c["id"] == *id))
             .unwrap_or("");
-        fields.push(choice(
+        fields.push(role("category", choice(
             "categoryId",
-            l("Principal category", "فئة الأصل"),
+            tr("Principal category"),
             default,
             categories,
-        ))
+        )))
     }
-    fields.push(choice(
+    let pays = role("account", choice(
         "destination",
-        l("Pay into", "حساب الاستلام"),
+        tr("Pay into"),
         destination,
         accounts.clone(),
     ));
+    // Where nothing is paid until it matures, the account goes with what happens then.
+    let later = opening || editing || mode == "renewAll";
+    if !later {
+        fields.push(pays.clone())
+    }
     if mode != "payout" {
         let mut choices = vec![option(
             "",
-            l("Same as receiving account", "نفس حساب الاستلام"),
+            tr("Same as receiving account"),
         )];
         choices.extend(accounts.clone());
-        fields.push(choice(
+        fields.push(more(role("account", choice(
             "profitDestination",
-            l("Pay profit into", "حساب استلام الربح"),
+            tr("Pay profit into"),
             income_target,
             choices,
-        ));
+        ))));
         if matches!(mode, "redeem" | "partial") && income_options.len() > 1 {
-            fields.push(choice(
+            fields.push(more(role("entry", choice(
                 "profitTransactionId",
-                l(
-                    "Separate profit credit (optional)",
-                    "دفعة الربح المنفصلة (اختياري)",
-                ),
+                tr("Separate profit credit (optional)"),
                 "",
                 income_options,
-            ))
+            ))))
         }
     }
     if opening || renewing || editing {
@@ -664,161 +471,66 @@ pub fn form(b: &Budget, p: &Value) -> Result<Value, String> {
         fields.push(field(
             "reference",
             if renewing {
-                l("New reference", "المرجع الجديد")
+                tr("New reference")
             } else {
-                l("Certificate reference", "مرجع الشهادة")
+                tr("Certificate reference")
             },
             reference,
             "text",
         ));
         fields.push(field(
             "maturity",
-            l("Maturity date", "تاريخ الاستحقاق"),
-            term.filter(|_| editing)
-                .map(|t| t.maturity.as_str())
-                .unwrap_or(""),
+            tr("Maturity date"),
+            &term
+                .and_then(|t| if editing { Some(t.maturity.clone()) } else { t.matures_from(&date) })
+                .unwrap_or_default(),
             "date",
         ));
         fields.push(field(
             "rate",
-            l(
-                "Annual rate % (simple, actual/365)",
-                "المعدل السنوي ٪ (بسيط، فعلي/٣٦٥)",
-            ),
+            tr("Annual rate (%)"),
             &display(term.filter(|_| editing).and_then(|t| t.rate)),
-            "money",
+            "percent",
         ));
-        fields.push(field(
+        fields.push(more(field(
             "quoted",
-            l(
-                "Total expected profit (overrides rate)",
-                "إجمالي الربح المتوقع (بدلاً من المعدل)",
-            ),
+            tr("Total expected profit (overrides rate)"),
             &display(term.filter(|_| editing).and_then(|t| t.quoted)),
             "money",
-        ));
+        )));
         fields.push(choice(
             "interval",
-            l("Profit payments", "دفعات الربح"),
+            tr("Profit payments"),
             &term.map_or(0, |t| t.interval).to_string(),
             vec![
-                option("0", l("At maturity", "عند الاستحقاق")),
-                option("1", l("Monthly", "شهرياً")),
-                option("3", l("Quarterly", "ربع سنوي")),
-                option("6", l("Every six months", "نصف سنوي")),
-                option("12", l("Yearly", "سنوياً")),
+                option("0", tr("At maturity")),
+                option("1", tr("Monthly")),
+                option("3", tr("Quarterly")),
+                option("6", tr("Every six months")),
+                option("12", tr("Yearly")),
             ],
         ));
         fields.push(choice(
             "plan",
-            l("At maturity", "عند الاستحقاق"),
+            tr("When it matures"),
             term.map(|t| t.plan.as_str()).unwrap_or("review"),
-            ["review", "redeem", "renewPrincipal", "renewAll"]
-                .into_iter()
-                .map(|m| option(m, label(m)))
-                .collect(),
+            vec![
+                option("review", tr("Decide then")),
+                option("redeem", tr("Cash out")),
+                option("renewPrincipal", tr("Renew, and pay the profit out")),
+                option("renewAll", tr("Renew with the profit")),
+            ],
         ));
     }
-    Ok(
-        json!({"title":label(mode),"params":params,"fields":fields,"save":l("Save","حفظ"),"cancel":l("Cancel","إلغاء")}),
-    )
-}
-
-fn investment_view(b: &Budget, p: &Value) -> Result<Value, String> {
-    let on = report::today(p)?;
-    let filter = crate::reports::Filter {
-        from: text(p, "from").into(),
-        to: text(p, "to").into(),
-        account_ids: p["accountIds"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .map(str::to_owned)
-            .collect(),
-        category_ids: vec![],
-    };
-    let inv = crate::investment_stats::portfolio_on(b, &filter, Some(&on))?;
-    let Some(data) = inv.term_deposits else {
-        return Ok(json!({"sections":[]}));
-    };
-    let focus = text(p, "focus");
-    let v = &data["totals"];
-    let combined = &data["combined"];
-    let brokers = amount(combined, "brokerAccounts") > 0;
-    let mut rows = vec![];
-    if focus == "allocation" || focus == "overview" {
-        if brokers {
-            rows.push(row(
-                l("Brokerage accounts", "حسابات الوساطة"),
-                "",
-                amount(combined, "brokerBalance"),
-            ))
-        }
-        rows.push(row(
-            l("Term deposits", "الودائع لأجل"),
-            "",
-            amount(v, "balance"),
-        ));
-        if brokers {
-            rows.push(row(
-                l("Combined balance", "إجمالي الرصيد"),
-                "",
-                amount(combined, "balance"),
-            ))
-        }
-        for a in data["allocation"].as_array().unwrap() {
-            rows.push(row(
-                text(a, "name"),
-                l("Register balance", "رصيد الحساب"),
-                amount(a, "balance"),
-            ));
-        }
-    } else {
-        if focus == "performance" {
-            for (k, title) in [
-                ("opening", l("Opening value", "القيمة الافتتاحية")),
-                ("placed", l("New deposits", "ودائع جديدة")),
-                ("returned", l("Principal returned", "الأصل المسترد")),
-                ("closing", l("Closing value", "القيمة الختامية")),
-            ] {
-                rows.push(row(title, "", amount(v, k)));
-            }
-        }
-        for (key, title) in [
-            ("distributed", l("Profit paid out", "الأرباح المصروفة")),
-            (
-                "retained",
-                l("Profit reinvested", "الأرباح المعاد استثمارها"),
-            ),
-            ("fees", l("Fees", "الرسوم")),
-            ("gain", l("Net deposit earnings", "صافي أرباح الودائع")),
-        ] {
-            rows.push(row(title, "", amount(v, key)));
-        }
-        if brokers && focus != "performance" {
-            rows.push(row(
-                l(
-                    "Reported brokerage income, net",
-                    "صافي الدخل المبلّغ عنه من الوساطة",
-                ),
-                "",
-                amount(combined, "brokerNetIncome"),
-            ));
-            rows.push(row(
-                l(
-                    "Combined reported income, net",
-                    "إجمالي صافي الدخل المبلّغ عنه",
-                ),
-                "",
-                amount(combined, "netIncome"),
-            ));
-        }
+    if later {
+        fields.push(pays)
     }
-    Ok(
-        json!({"sections":[{"title":l("Term deposits","الودائع لأجل"),"rows":rows}],"brokerage":brokers,
-        "note":if brokers{l("The remaining figures cover brokerage accounts only.","الأرقام التالية تخص حسابات الوساطة فقط.")}else{""}}),
-    )
+    let mut form = json!({"title":label(mode),"params":params,"fields":fields,"save":tr("Save"),"cancel":tr("Cancel")});
+    if let Some(t) = term {
+        form["term"] = json!({"reference":t.reference,"name":name(t),"principal":t.remaining()});
+        form["total"] = total(t, mode);
+    }
+    Ok(form)
 }
 
 pub fn reclassification(before: &Budget, after: &Budget, id: &str) -> Option<String> {
@@ -855,77 +567,22 @@ pub fn reclassification(before: &Budget, after: &Budget, id: &str) -> Option<Str
         return None;
     }
     let warning = if invested(before) == invested(after) {
-        l(
-            "Existing transfers keep their investment treatment.",
-            "تبقى التحويلات السابقة ضمن الاستثمارات.",
-        )
+        tr("Existing transfers keep their investment treatment.")
     } else if invested(after) {
-        l("Earlier transfers will be reported as investments and excluded from spending and income.","ستُعرض التحويلات السابقة كاستثمارات وستُستثنى من المصروفات والدخل.")
+        tr("Earlier transfers will be reported as investments and excluded from spending and income.")
     } else {
-        l(
-            "Earlier transfers will count toward spending or income according to their categories.",
-            "ستدخل التحويلات السابقة في المصروفات أو الدخل حسب فئاتها.",
-        )
+        tr("Earlier transfers will count toward spending or income according to their categories.")
     };
     Some(format!(
         "{warning} {} · {count} · {} {} {} · {} {} {}",
-        l("Transfers", "تحويلات"),
-        l("Out", "الصادر"),
+        tr("Transfers"),
+        tr("Out"),
         decimal(outgoing),
         before.currency,
-        l("In", "الوارد"),
+        tr("In"),
         decimal(incoming),
         before.currency
     ))
-}
-
-pub fn alerts(b: &Budget, p: &Value) -> Result<Value, String> {
-    let on = report::today(p)?;
-    let until = day(&on)?
-        .checked_add_days(chrono::Days::new(7))
-        .ok_or(LINK_ERROR)?
-        .to_string();
-    let mut reminders = vec![];
-    let mut due = 0;
-    for t in terms(b)?
-        .iter()
-        .filter(|t| t.pending() && report::includes(p, &t.account_id))
-    {
-        validate_terms(t)?;
-        let Some((date, profit, cash)) = t.projections().into_iter().next() else {
-            continue;
-        };
-        if date > until {
-            continue;
-        }
-        if date <= on {
-            due += 1
-        }
-        let kind = if date == t.maturity {
-            label(&t.plan)
-        } else {
-            label("payout")
-        };
-        let label = if date <= on {
-            l("Due now", "مستحقة الآن")
-        } else {
-            l("Upcoming", "قريباً")
-        };
-        let mut r = row(
-            &format!("{label} · {}", t.reference),
-            &format!("{date} · {kind}"),
-            if date == t.maturity {
-                t.remaining()
-            } else {
-                profit
-            },
-        );
-        r["cash"] = json!(cash);
-        r["date"] = json!(date);
-        reminders.push(r);
-    }
-    reminders.sort_by(|a, b| text(a, "date").cmp(text(b, "date")));
-    Ok(json!({"due":due,"reminders":reminders}))
 }
 
 fn masked_hint(x: &Transaction) -> Option<String> {
@@ -939,7 +596,9 @@ fn mentions(x: &Transaction, reference: &str) -> bool {
     })
 }
 
-fn review_matches(b: &Budget, account: &str, on: &str) -> Result<Vec<Value>, String> {
+/// Bank entries that look like a certificate's: a transfer out to the account can open one, and
+/// money in names one, or is exactly what one was to pay on its day.
+pub(super) fn review_matches(b: &Budget, account: &str, on: &str) -> Result<Vec<Value>, String> {
     let rows = terms(b)?;
     let used: HashSet<_> = rows
         .iter()
@@ -995,10 +654,9 @@ fn review_matches(b: &Budget, account: &str, on: &str) -> Result<Vec<Value>, Str
         {
             continue;
         }
-        let mut r = row(&x.payee, &x.date, x.amount);
         let mut actions = vec![];
         if x.amount < 0 && transfer {
-            actions.push(action("open", account, ""));
+            actions.push(json!({"mode":"open"}));
         } else if x.amount > 0 {
             let mut found = BTreeMap::new();
             for word in [&x.memo, &x.payee]
@@ -1028,19 +686,13 @@ fn review_matches(b: &Budget, account: &str, on: &str) -> Result<Vec<Value>, Str
                 } else {
                     "payout"
                 };
-                let mut a = action(mode, account, &t.id);
-                a["label"] = json!(format!("{} · {}", label(mode), t.reference));
-                actions.push(a)
+                actions.push(json!({"mode":mode,"id":t.id,"reference":t.reference}))
             }
         }
         if actions.is_empty() {
             continue;
         }
-        for a in &mut actions {
-            a["params"]["match"] = json!(x.id)
-        }
-        r["actions"] = json!(actions);
-        review.push(r);
+        review.push(json!({"transactionId":x.id,"accountId":x.account_id,"payee":x.payee,"date":x.date,"amount":x.amount,"actions":actions}));
         if review.len() == 50 {
             break;
         }

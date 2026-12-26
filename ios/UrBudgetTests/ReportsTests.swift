@@ -1434,11 +1434,13 @@ final class ReportsTests: XCTestCase {
         XCTAssertEqual(report.months.map(\.market), [500, 0])
     }
 
-    func testSixReportsHoldTheViews() {
-        XCTAssertEqual(ReportTopic.all.map(\.id), ["spending", "income", "networth", "balance", "investments", "forecast"])
-        // Investments is listed only with holdings.
+    func testSevenReportsHoldTheViews() {
+        XCTAssertEqual(ReportTopic.all.map(\.id), ["spending", "income", "networth", "balance", "investments", "savingsDeposits", "forecast"])
+        // Investments is listed only with holdings, Savings & Deposits only with an account for either.
         XCTAssertEqual(ReportTopic.shown(holdings: false).map(\.id), ["spending", "income", "networth", "balance", "forecast"])
         XCTAssertEqual(ReportTopic.shown(holdings: true).count, 6)
+        XCTAssertEqual(ReportTopic.shown(holdings: false, savings: true).map(\.id), ["spending", "income", "networth", "balance", "savingsDeposits", "forecast"])
+        XCTAssertEqual(ReportTopic.shown(holdings: true, savings: true), ReportTopic.all)
         // Each report's views, in the order of its switch, by the ids the reports always had.
         XCTAssertEqual(ReportTopic.find("spending").views.map(\.id), ["categories", "payees", "trends", "calendar"])
         XCTAssertEqual(ReportTopic.find("spending").views.map(\.label), ["Categories", "Payees", "Over Time", "Calendar"])
@@ -1451,8 +1453,10 @@ final class ReportsTests: XCTestCase {
         XCTAssertEqual(ReportTopic.find(ReportTopic.investments).views.map(\.label), ["Performance", "Allocation", "Income & Fees"])
         XCTAssertEqual(ReportTopic.find("forecast").views.map(\.id), ["forecast", "age"])
         XCTAssertEqual(ReportTopic.find("forecast").views.map(\.label), ["Projected Balances", "Cash Age"])
-        // Every one of the fifteen is a view of one of the six.
-        XCTAssertEqual(ReportInfo.all.count, 15)
+        XCTAssertEqual(ReportTopic.find(ReportTopic.savings).views.map(\.id), [ReportTopic.savings, ReportTopic.liquidity])
+        XCTAssertEqual(ReportTopic.find(ReportTopic.savings).views.map(\.label), ["Balances", "Liquidity"])
+        // Every one of the seventeen is a view of one of the seven.
+        XCTAssertEqual(ReportInfo.all.count, 17)
         XCTAssertTrue(ReportInfo.all.allSatisfy { view in ReportTopic.all.contains { $0.id == view.report } })
         XCTAssertEqual(ReportTopic.find("spending").label, "Spending")
         XCTAssertEqual(ReportTopic.find("income").question, "Am I spending less than I earn?")

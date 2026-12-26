@@ -149,7 +149,7 @@ private fun dayTicks(days: List<String>): List<XTick?> {
 }
 
 /** The currency named beside the axis, when amounts are written with a sign or code of their own. */
-private fun axisUnit(currency: String) = Money.exact(0, currency).takeIf { text -> text.any { !it.isDigit() && it !in ".,' - " } }?.let { currency }
+internal fun axisUnit(currency: String) = Money.exact(0, currency).takeIf { text -> text.any { !it.isDigit() && it !in ".,' - " } }?.let { currency }
 
 /**
  * What the account is worth, over what it would be worth with no gain or loss since the period
@@ -671,14 +671,15 @@ internal fun RatePill(rate: String, tone: Tone) {
 
 /** Figures two to a row: each one's name, its amount, and a line of detail under it. */
 @Composable
-internal fun StatGrid(stats: List<Stat>, modifier: Modifier = Modifier) {
+internal fun StatGrid(stats: List<Stat>, modifier: Modifier = Modifier, /** The figures a page opens with. */ large: Boolean = false) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
         stats.chunked(2).forEach { pair ->
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 pair.forEach { stat ->
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(stat.label, style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(stat.value, Modifier.spokenAmounts(stat.value), style = MaterialTheme.typography.titleMedium.merge(Tabular), color = toneColor(stat.tone), fontWeight = FontWeight.SemiBold,
+                        if (large) Rolling(stat.value) { FittedAmount(it, MaterialTheme.typography.headlineMedium) }
+                        else Text(stat.value, Modifier.spokenAmounts(stat.value), style = MaterialTheme.typography.titleMedium.merge(Tabular), color = toneColor(stat.tone), fontWeight = FontWeight.SemiBold,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                         stat.note?.let { Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = 2, overflow = TextOverflow.Ellipsis) }
                     }

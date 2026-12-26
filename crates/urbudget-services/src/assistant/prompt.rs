@@ -195,6 +195,9 @@ pub fn context(b: &Budget, screen: &Screen, share_memos: bool, earlier: &[String
         "Today is {}. Budget \u{201c}{}\u{201d}, currency {}.",
         screen.today, b.name, b.currency
     )];
+    if crate::format::Reason::SavingsPlans.check_authoring(b).is_err() {
+        lines.push("This budget supports ordinary savings accounts and balance reports only. Do not suggest term deposits, linked savings goals or interest settings. Interest and yield are unknown. Never infer either from a balance change.".into());
+    }
     // No page: the user took where they are off the message.
     if !screen.page.is_empty() {
         let mut place = format!("The user is on the {} page", page_name(&screen.page));

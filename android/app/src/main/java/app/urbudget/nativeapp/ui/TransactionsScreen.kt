@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.urbudget.nativeapp.Uncategorized
 import app.urbudget.nativeapp.RegisterQueries
+import app.urbudget.nativeapp.keepsDeposits
 import app.urbudget.nativeapp.search.RegisterHandoff
 import app.urbudget.nativeapp.search.RegisterReads
 import app.urbudget.nativeapp.search.RegisterReadsHolder
@@ -421,6 +422,10 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
     val monthFirst = budget.text("dateFormat") == "mdy"
     // Saved views are this budget's for the signed-in profile; one opened from another account's register starts this one on it.
     val budgetKey = remember(budgetIdentity) { GuideMemory.budgetKey(budgetIdentity) }
+    // The forms a savings or certificate account's card opens are the register's to hold: the card comes and goes as it scrolls.
+    val deposits = rememberDepositDesk(vm)
+    val investments = LocalInvestmentActions.current
+    DepositForms(deposits, vm, viewOnly)
     val viewerRows = if (viewOnly) 1 else 0
     val savedViews = rememberSavedViews(savedProfile?.let { SavedViews.Scope(it, budgetKey) })
     val opening = remember { SavedViews.take(budgetKey, accountFilter) }
@@ -775,8 +780,9 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
                         { reconcile(account) }, { editAccount(account) }, if (accountsView?.get(accountFilter)?.cardDestination == true) ({ payCard(account.text("id")) }) else null,
                         pageItem().padding(horizontal = cardInset).padding(bottom = 14.dp))
                 }
-                if (budget.supportsDeposits && account != null && (account.text("accountType") == "termDeposit" || account.isSavingsAccount()) && !selecting) item(key = "deposits") {
-                    TermDepositEntry(budget, vm, pageItem().padding(horizontal = cardInset).padding(bottom = 12.dp), accountFilter, savings = account.isSavingsAccount())
+                // What a savings or certificate account earns and what's next for it (DepositPages.kt).
+                if (budget.supportsDeposits && account != null && account.keepsDeposits() && !selecting) item(key = "deposits", contentType = "holdings") {
+                    DepositCard(account, budget, vm, deposits, viewOnly, pageItem().padding(horizontal = cardInset).padding(bottom = 14.dp)) { investments?.holdings?.invoke(accountFilter) }
                 }
                 // A loan's figures and payoff planner (LoanHeader.kt), or a debt's prompt to add them.
                 if (account != null && summary != null && loanShown) item(key = "loan", contentType = "loan") {

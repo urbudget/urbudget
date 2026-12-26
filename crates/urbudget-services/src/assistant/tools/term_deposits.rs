@@ -11,6 +11,10 @@ pub(super) fn liquidity(args: &Value, ctx: &Context) -> Result<Outcome, String> 
         ctx.budget,
         &json!({"today":ctx.today,"through":args["through"]}),
     )?;
+    // The charts' daily lines: `months` says as much in far fewer words.
+    for key in ["known", "line"] {
+        data.as_object_mut().unwrap().remove(key);
+    }
     display(&mut data);
     read(data, tr("Liquidity").into())
 }
@@ -60,6 +64,7 @@ pub(super) fn display(v: &mut Value) {
                     if !matches!(
                         key.as_str(),
                         "days"
+                            | "daysLeft"
                             | "frequency"
                             | "payDay"
                             | "progress"

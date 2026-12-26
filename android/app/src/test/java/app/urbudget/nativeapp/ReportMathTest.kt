@@ -917,12 +917,12 @@ class ReportMathTest {
         assertEquals("On average, you're spending less than you make.", incomeLead("spendingLess"))
     }
 
-    @Test fun sixReportsHoldTheReportsThereWereAsViews() {
-        assertEquals(listOf("spending", "income", "networth", "balance", "investments", "forecast"), ReportPlaces.map { it.id })
-        assertEquals(listOf(4, 3, 2, 1, 3, 2), ReportPlaces.map { it.views.size })
-        assertEquals(15, ReportPlaces.flatMap { it.views }.toSet().size)
+    @Test fun theReportsHoldTheReportsThereWereAsViews() {
+        assertEquals(listOf("spending", "income", "networth", "balance", "investments", "savingsDeposits", "forecast"), ReportPlaces.map { it.id })
+        assertEquals(listOf(4, 3, 2, 1, 3, 2, 2), ReportPlaces.map { it.views.size })
+        assertEquals(17, ReportPlaces.flatMap { it.views }.toSet().size)
         // A report opens on its first view, and afterwards on the one it was last on.
-        assertEquals(listOf("categories", "incomeExpense", "networth", "balance", "performance", "forecast"), ReportPlaces.map { viewToOpen(it.id, "") })
+        assertEquals(listOf("categories", "incomeExpense", "networth", "balance", "performance", "savingsDeposits", "forecast"), ReportPlaces.map { viewToOpen(it.id, "") })
         val saved = rememberView(rememberView(rememberView("", "payees"), "cashflow"), "calendar")
         assertEquals("spending=calendar|income=cashflow", saved)
         assertEquals(listOf("calendar", "cashflow", "networth"), listOf("spending", "income", "networth").map { viewToOpen(it, saved) })
@@ -931,9 +931,9 @@ class ReportMathTest {
         assertEquals("categories", viewToOpen("spending", "Spending=payees|Wealth=balances"))
         assertNull(viewToOpen("nothing", saved))
         assertEquals(saved, rememberView(saved, "nothing"))
-        // The Categories filter applies where spending splits by category, and a range everywhere but the forecast and today's holdings.
+        // The Categories filter applies where spending splits by category, and a range everywhere but the forecast, liquidity and today's holdings.
         assertEquals(setOf("categories", "payees", "trends", "calendar", "incomeExpense", "cashflow"), ReportPlaces.flatMap { it.views }.filter(::categoriesApply).toSet())
-        assertEquals(setOf("forecast", "allocation"), ReportPlaces.flatMap { it.views }.filterNot(::rangeApplies).toSet())
+        assertEquals(setOf("forecast", "allocation", "liquidity"), ReportPlaces.flatMap { it.views }.filterNot(::rangeApplies).toSet())
     }
 
     @Test fun anOldReportsIdOpensItsReportAtThatView() {

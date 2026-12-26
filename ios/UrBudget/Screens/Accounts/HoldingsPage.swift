@@ -398,7 +398,7 @@ extension HoldingsPage {
     static func percentText(_ share: Double, signed: Bool = false) -> String { figure(percent(share, signed: signed)) }
 
     /// The currency named beside the axis, when amounts are written with a sign or code of their own.
-    private static func axisUnit(_ currency: String) -> String? {
+    static func axisUnit(_ currency: String) -> String? {
         let zero = Money.exact(0, currency: currency)
         return zero.contains { !("0"..."9").contains($0) && !".,' -".contains($0) } ? currency : nil
     }
@@ -724,12 +724,11 @@ struct HoldingsPageView: View {
                     if let problem = page.error { problemRow(problem).padding(.horizontal, 16).padding(.top, 8) }
                     if geometry.size.width >= Self.twoColumns {
                         HStack(alignment: .top, spacing: 16) {
-                            LazyVStack(spacing: 12) { start(model, chartHeight: 260) }
-                                .frame(maxWidth: .infinity)
                             // The holdings' side a little wider: a row's name, value and return sit side by side.
+                            LazyVStack(spacing: 12) { start(model, chartHeight: 260) }
+                                .frame(width: geometry.size.width * 0.45)
                             LazyVStack(spacing: 12) { end(model) }
                                 .frame(maxWidth: .infinity)
-                                .layoutPriority(1)
                         }
                         .padding(.horizontal, 16)
                         .padding(.vertical, 8)
@@ -751,6 +750,7 @@ struct HoldingsPageView: View {
             }
             .background(Color.groupedBackground)
         }
+        .clearOfSideBar()
         .pageProgress(page)
         .navigationTitle(account.text("name"))
         .inlineTitle()
@@ -1078,7 +1078,7 @@ struct HoldingsPageView: View {
     }
 }
 
-private extension View {
+extension View {
     /// The page's cards: the register's own, rounded on the grouped background.
     func holdingsCard() -> some View {
         frame(maxWidth: .infinity, alignment: .leading)

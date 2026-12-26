@@ -191,6 +191,7 @@ fn fresh_start_and_investment_exports() {
     assert_eq!(cd["months"][0]["balance"], 50000000);
     assert_eq!(cd["months"][1]["gain"], 190000);
     assert_eq!(cd["months"][1]["balance"], 0);
+    assert_eq!((&cd["allocation"][0]["gain"], &cd["allocation"][0]["certificates"]), (&json!(190000), &json!(0)));
     assert_eq!(portfolio["total"]["gain"], 0);
     let csv = commands::read(&b, "investmentsCsv", &filter).unwrap();
     assert!(csv
@@ -472,6 +473,21 @@ fn liquidity_warns_before_a_later_maturity_and_stale_reviews_fail() {
     assert_eq!(q["firstScheduledShortfall"], "2026-12-09");
     assert_eq!(q["nextReceipt"], "2026-12-24");
     assert_eq!(q["liquid"], 10000000);
+    // What the apps warn of is the lower of the two lines, and the same figure is the lowest they show.
+    let least = q["minimum"].as_i64().unwrap().min(-5000000);
+    assert_eq!(q["gap"]["amount"], -least);
+    assert_eq!(q["lowest"]["amount"], least);
+    assert!(q["gap"]["date"].as_str().unwrap() <= "2026-12-09");
+    // A balance a day from today, so the chart shows the dip on its day and not only at month's end.
+    let day = |key: &str| q[key].as_array().unwrap().iter().map(|n| n.as_i64().unwrap()).collect::<Vec<_>>();
+    let (known, line) = (day("known"), day("line"));
+    assert_eq!((known.len(), line.len()), (31, 31));
+    assert_eq!((known[0], known[7], known[8]), (10000000, 10000000, -5000000));
+    assert_eq!(known.iter().chain(&line).min(), Some(&least));
+    assert_eq!((*known.last().unwrap(), *line.last().unwrap()), (q["months"][0]["known"].as_i64().unwrap(), q["end"].as_i64().unwrap()));
+    b.transactions.pop();
+    let q = liquidity::report(&b, &json!({"today":"2026-12-01","through":"2026-12-31"})).unwrap();
+    assert!(q["gap"].is_null() && q["lowest"]["amount"].as_i64().unwrap() >= 0);
 }
 
 #[test]
@@ -596,4 +612,112 @@ fn replacing_a_linked_category_merges_reservations_even_while_off_budget() {
         crate::category_replace::preview(&b, &request).unwrap()["previewKey"].clone();
     crate::category_replace::delete(&mut b, &request).unwrap();
     assert!(terms(&b).unwrap()[0].links.is_empty());
+}
+
+#[test]
+fn a_certificate_says_how_far_it_is_and_what_settles_it() {
+    let b = write(sample(), open());
+    let at = |b: &Budget, today: &str| report(b, &json!({"today":today,"accountId":"cd"})).unwrap()["certificates"][0].clone();
+    let half = at(&b, "2026-12-09");
+    assert_eq!((&half["progress"], &half["daysLeft"], &half["earned"]), (&json!(50), &json!(15), &json!(0)));
+    assert_eq!((&half["next"]["due"], &half["next"]["soon"], &half["next"]["actions"]), (&json!(false), &json!(false), &json!([])));
+    let near = at(&b, "2026-12-17");
+    assert_eq!((&near["next"]["soon"], &near["next"]["date"], &near["next"]["principal"], &near["next"]["profit"]),
+        (&json!(true), &json!("2026-12-24"), &json!(50000000), &json!(190000)));
+    let late = at(&b, "2026-12-29");
+    assert_eq!((&late["progress"], &late["daysLeft"], &late["next"]["due"], &late["next"]["soon"]), (&json!(100), &json!(-5), &json!(true), &json!(false)));
+    // What the plan says is offered when the day comes; without a plan, both ways out are.
+    for (plan, actions) in [("redeem", json!(["redeem"])), ("renewPrincipal", json!(["renewPrincipal"])), ("renewAll", json!(["renewAll"])), ("review", json!(["redeem", "renewAll"]))] {
+        let mut p = open();
+        p["plan"] = json!(plan);
+        assert_eq!(at(&write(sample(), p), "2026-12-24")["next"]["actions"], actions);
+    }
+    // A payment before maturity is recorded as profit, whatever the plan.
+    let mut p = open();
+    p["maturity"] = json!("2027-11-24");
+    p["interval"] = json!("1");
+    let monthly = at(&write(sample(), p), "2026-12-24");
+    assert_eq!((&monthly["next"]["maturity"], &monthly["next"]["actions"]), (&json!(false), &json!(["payout"])));
+    // Settled, it has nothing next and keeps what it earned.
+    let action = pay(&b, "redeem");
+    let done = at(&write(b, action), "2026-12-31");
+    assert_eq!((&done["next"], &done["earned"]), (&Value::Null, &json!(190000)));
+}
+
+#[test]
+fn bank_entries_to_look_at_come_with_their_certificate_on_the_accounts_own_page() {
+    let mut b = write(sample(), open());
+    let mut x = b.transactions[0].clone();
+    x.id = "import".into();
+    x.transfer_account_id = None;
+    x.transfer_status = None;
+    x.date = "2026-12-24".into();
+    x.amount = 50190000;
+    x.extra.insert("bankImportIds".into(), json!(["bankROW"]));
+    x.splits[0].amount = x.amount;
+    x.payee = "Maturity".into();
+    b.transactions.push(x);
+    let id = terms(&b).unwrap()[0].id.clone();
+    let own = report(&b, &json!({"today":"2026-12-24","accountId":"cd"})).unwrap();
+    assert_eq!(own["matches"], json!([{"transactionId":"import","accountId":"bank","payee":"Maturity","date":"2026-12-24","amount":50190000,
+        "actions":[{"mode":"redeem","id":id,"reference":"0060"}]}]));
+    // Two reports of the same day differ in this alone.
+    assert_eq!(report(&b, &json!({"today":"2026-12-24","accountIds":["cd"]})).unwrap()["matches"], json!([]));
+    let f = form(&b, &json!({"accountId":"cd","mode":"redeem","id":id,"today":"2026-12-24","match":"import"})).unwrap();
+    let field = |name: &str| f["fields"].as_array().unwrap().iter().find(|x| x["name"] == name).unwrap().clone();
+    let entry = field("transactionId");
+    assert_eq!((&entry["role"], &entry["value"]), (&json!("entry"), &json!("import")));
+    assert_eq!(entry["options"][1]["entry"], json!({"date":"2026-12-24","account":"Checking","payee":"Maturity","amount":50190000}));
+    assert_eq!((&field("destination")["role"], &field("destination")["more"]), (&json!("account"), &Value::Null));
+    assert_eq!((&field("fee")["more"], &field("profitDestination")["more"]), (&json!(true), &json!(true)));
+    assert_eq!((&field("categoryId")["options"][1]["group"], &field("categoryId")["options"][1]["label"]), (&json!("Goals"), &json!("Deposit")));
+}
+/// The sum a form shows as its figures are typed is what saving it does, for every step; and a
+/// certificate that's only a number is called one.
+#[test]
+fn a_form_adds_up_to_what_is_saved() {
+    let mut a = open();
+    a["reference"] = json!("0060");
+    let b = write(sample(), a);
+    let id = terms(&b).unwrap()[0].id.clone();
+    for mode in ["redeem", "partial", "payout", "renewAll", "renewPrincipal"] {
+        let f = form(&b, &json!({"accountId":"cd","mode":mode,"id":id,"today":"2026-12-24"})).unwrap();
+        assert_eq!(f["term"]["name"], "Certificate 0060");
+        let fields = f["fields"].as_array().unwrap();
+        let mut p = f["params"].clone();
+        for x in fields {
+            p[text(x, "name")] = x["value"].clone()
+        }
+        p["profit"] = json!("12");
+        p["fee"] = json!("2");
+        p["feeCategoryId"] = json!("park");
+        p["date"] = json!("2026-12-24");
+        if mode == "partial" {
+            p["principal"] = json!("100")
+        }
+        let typed = |list: &Value| -> i64 {
+            list.as_array().unwrap().iter().filter_map(|k| money(&p, k.as_str().unwrap()).unwrap()).sum()
+        };
+        let total = f["total"]["base"].as_i64().unwrap() + typed(&f["total"]["add"]) - typed(&f["total"]["less"]);
+        let after = write(b.clone(), p);
+        let rows = terms(&after).unwrap();
+        let saved = if mode == "renewAll" {
+            rows.iter().find(|t| t.pending()).unwrap().principal
+        } else {
+            let paid = rows.iter().find(|t| t.id == id).unwrap().payments.last().unwrap().clone();
+            paid.principal + paid.profit - paid.fee
+        };
+        assert_eq!(total, saved, "{mode}");
+    }
+    // Paid at maturity, the account is asked for with what happens then; paid now, before the rest.
+    let names = |mode: &str| -> Vec<String> {
+        let f = form(&b, &json!({"accountId":"cd","mode":mode,"id":id,"today":"2026-12-24"})).unwrap();
+        f["fields"].as_array().unwrap().iter().filter(|x| x["more"] != true).map(|x| text(x, "name").to_owned()).collect()
+    };
+    assert_eq!(names("renewAll").last().unwrap(), "destination");
+    assert_eq!(names("renewPrincipal")[2], "destination");
+    let mut worded = open();
+    worded["reference"] = json!("Harbor 12");
+    let b = write(sample(), worded);
+    assert_eq!(query(&b)["certificates"][0]["name"], "Harbor 12");
 }

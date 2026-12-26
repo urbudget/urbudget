@@ -359,6 +359,9 @@
   gap: 12px;
   transition: opacity 0.15s;
 }
+.report-body > .notice {
+  margin: 0;
+}
 /* Figures held from before an edit dim once working them out again is slow (usePageData's `slow`). */
 .report-body.loading {
   opacity: 0.55;
@@ -426,6 +429,9 @@
 .report-tiles dd .link-button {
   padding: 0;
   font: inherit;
+}
+.report-tiles dd.negative .link-button {
+  color: inherit;
 }
 .report-tiles dd.tile-note {
   margin-top: 2px;

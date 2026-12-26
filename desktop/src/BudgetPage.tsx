@@ -1,5 +1,6 @@
 import { supportsPlans } from "./budgetFeatures";
-import { LiquidityMonitor } from "./TermDeposits";
+import { CashShortNotice, LockedStat } from "./Liquidity";
+import { backsBudget } from "./deposits";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type RefObject } from "react";
 import {
   Archive,
@@ -165,6 +166,7 @@ export function BudgetPage({
   onEditCategory,
   onSetup,
   onKeepUp,
+  onOpenLiquidity,
   onOpenRegister,
   onAsk,
   onSelection,
@@ -203,6 +205,8 @@ export function BudgetPage({
   onSetup?: (step: number) => void;
   /** Starts what the walkthrough's last choice needs (the line a finished walkthrough leaves on Budget). */
   onKeepUp?: (route: KeepRoute) => void;
+  /** Reports, at what the budget can spend while certificates lock some of it. */
+  onOpenLiquidity?: () => void;
 }) {
   const toast = useToast();
   const collapsedKey = `lb:budget:collapsed:${budgetId}`;
@@ -923,7 +927,6 @@ export function BudgetPage({
           />
           {/* Not on the sample or practice budgets: their milestones aren't anyone's. */}
           {cardsFree && !setupShown && !budget.sample && !inPractice && <JourneyCard budget={budget} budgetId={budgetId} month={month} />}
-          {budget.accounts.some(a => a.accountType === "termDeposit" && a.onBudget === true) && <LiquidityMonitor budget={budget} />}
           <div className="summary-strip">
             <button
               ref={rtaButton}
@@ -978,8 +981,10 @@ export function BudgetPage({
                   </dd>
                 </div>
               )}
+              {backsBudget(budget) && <LockedStat budget={budget} onOpen={onOpenLiquidity} />}
             </dl>
           </div>
+          {backsBudget(budget) && <CashShortNotice budget={budget} onOpen={onOpenLiquidity} />}
           {/* The engine lists each short future month, from the calculation month on. Before it,
               money that came in later funds the later months, so a past month lists none. */}
           {/* The Assigned ahead tip says the same while it shows; a month that's short still says so. */}

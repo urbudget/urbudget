@@ -21,6 +21,25 @@ pub(super) fn get(args: &Value, ctx: &Context) -> Result<Outcome, String> {
         ctx.budget,
         &json!({"today":ctx.today,"from":args["from"],"to":args["to"],"accountIds":strings(args,"accountIds")}),
     )?;
+    if data["balancesOnly"] == true {
+        // The same response serves chat and the read-only desktop integration.
+        let balances = |value: &mut Value| {
+            if let Some(row) = value.as_object_mut() {
+                row.retain(|key, _| matches!(key.as_str(), "month" | "accountId" | "name" | "archived" |
+                    "balance" | "liquid" | "opening" | "closing" | "average" | "growth"));
+            }
+        };
+        balances(&mut data["combined"]);
+        balances(&mut data["savings"]);
+        for key in ["accounts", "months"] {
+            for row in data[key].as_array_mut().into_iter().flatten() { balances(row); }
+        }
+        for key in ["deposits", "credits", "estimates", "goals", "through", "incomplete"] {
+            data.as_object_mut().unwrap().remove(key);
+        }
+        term_deposits::display(&mut data);
+        return read(data, t!("savings account"));
+    }
     let names = Names::new(ctx.budget);
     let annotate = |v: &mut Value| {
         if let Some(id) = v["destination"].as_str() {

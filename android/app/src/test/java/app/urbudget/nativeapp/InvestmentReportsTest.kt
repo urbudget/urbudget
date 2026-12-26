@@ -922,6 +922,8 @@ class InvestmentReportsTest {
         val model = overviewModel(report, ctx, portfolio(), ahead, today)!!
         assertEquals(listOf("spending", "income", "networth", "balance", "investments", "forecast"), model.cards.map { it.report })
         assertEquals(listOf("spending", "income", "networth", "balance", "forecast"), overviewModel(report, ctx, null, ahead, today)!!.cards.map { it.report })
+        // Savings & Deposits comes after it, with an account for either.
+        assertEquals(listOf("investments", SAVINGS_REPORT, "forecast"), overviewModel(report, ctx, portfolio(), ahead, today, deposits("report"))!!.cards.map { it.report }.drop(4))
         val card = model.cards[4]
         // Value now, with the gain as the note, over the value by month.
         assertEquals("1,500.00" to "Gain +200.00 · +16.0%", card.figure to card.note)

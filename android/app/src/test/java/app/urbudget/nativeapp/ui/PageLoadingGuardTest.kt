@@ -40,13 +40,14 @@ class PageLoadingGuardTest {
             "A pairing code is made fresh each time the sheet asks for one; it's never kept, and its room is held while it's made (DelayedSpinner).",
         "HoldingsSetup.kt: LaunchedEffect(uri) {" to
             "A positions file chosen just now, read once in its own sheet: there's nothing kept to show of a file not read before.",
-        "ReportsScreen.kt: LaunchedEffect(key, forecast, investing) {" to
+        "ReportsScreen.kt: LaunchedEffect(key, forecast, apart) {" to
             "A report's figures: the report page chains its figures, strip, portfolio and forecast, fetches the periods either side ahead, and holds the last figures dimmed and untappable (LocalStale) while new ones come.",
         "ReportsScreen.kt: LaunchedEffect(stripKey, strips, stripKey == key) {" to "The same report page's strip of months.",
         "ReportsScreen.kt: LaunchedEffect(portfolioKey, needsPortfolio) {" to "The same report page's portfolio.",
         "ReportsScreen.kt: LaunchedEffect(one, retry, statementHidden) {" to "The Net worth page's statement for its pinned month, in its own dialog, read again when Hide amounts changes.",
         "ReportsScreen.kt: LaunchedEffect(key, sheeted) {" to "The same report page's balance sheet, the engine's statement for the Balance sheet view.",
-        "ReportsScreen.kt: LaunchedEffect(viewKey, current != null, held != null, statement != null) {" to "The same report page's view, built from its figures.",
+        "ReportsScreen.kt: LaunchedEffect(key, saving) {" to "The same report page's savings and certificates, for the Savings & Deposits report.",
+        "ReportsScreen.kt: LaunchedEffect(viewKey, current != null, held != null, statement != null, saved != null, spendable != null) {" to "The same report page's view, built from its figures.",
         "ReportsScreen.kt: LaunchedEffect(forecastKey, forecastReport) {" to "The same report page's forecast.",
         "ReportsScreen.kt: LaunchedEffect(forecastViewKey, forecastCurrent != null) {" to "The same report page's forecast view.",
         "ReportsScreen.kt: LaunchedEffect(request, hidden) {" to

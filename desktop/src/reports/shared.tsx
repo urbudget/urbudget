@@ -239,7 +239,7 @@ export const share = (n: number, total: number) => (total > 0 ? ltr(`${((n / tot
 // The sign stays with the amount in Arabic too.
 export const signed = (n: number) => plusMoney(n);
 /** How a signed figure is tinted: gains and growth green, losses red. */
-export const toned = (n: number) => (n < 0 ? "negative" : n > 0 ? "positive" : undefined);
+export const toned = (n: number): Tile["tone"] => (n < 0 ? "negative" : n > 0 ? "positive" : undefined);
 export const firstDay = (month: string) => `${month}-01`;
 export const lastDay = (month: string) => {
   const [y, m] = month.split("-").map(Number);

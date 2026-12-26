@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.urbudget.nativeapp.backsBudget
 import app.urbudget.nativeapp.AmountPrivacy
 import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.Money
@@ -564,7 +565,7 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
         // What's assigned to later months, as a note under Unassigned. While the "Assigned ahead" tip says the same
         // above it, the note steps aside, unless a later month is short (a warning the tip doesn't give).
         val futureNote = (shown.futureAssigned != 0L || shown.shortfalls.isNotEmpty()) && (shownTip?.id != "ahead" || shown.shortfalls.isNotEmpty())
-        val budgetCD = budget.rows("accounts").any { it.text("accountType") == "termDeposit" && it.optBoolean("onBudget") }
+        val budgetCD = budget.backsBudget()
         val leading = listOf(viewOnly, shownMonth != current, !noAccounts || shown.rta != 0L, budgetCD, futureNote,
             (shown.needsCategory?.total ?: 0) > 0, (counts["overspent"] ?: 0) > 0 && filter == "all", shown.monthNote != null && filter == "all", uncategorizedShown, shownTip != null,
             shownJourney != null, practicing, shownSetup != null)

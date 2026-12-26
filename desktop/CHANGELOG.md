@@ -10,6 +10,8 @@ Search UrBudget finds anything in your budget or the app from one field, and ans
 
 ### Added
 
+- Reports → Savings & Deposits shows your savings balances and how they changed each month. Filter by account or date range and export the figures as CSV.
+- See which devices use sync and remove an old installation from the list without deleting its local data.
 - Microsoft Store copies can show that a newer version is available even when Windows hasn't offered it yet. Open the update notice for a direct link to UrBudget and instructions for checking the Store manually.
 - Search UrBudget, on every page: click it under the budget switcher at the top of the sidebar (a magnifier when the sidebar is collapsed), or press ⌘K on a Mac or Ctrl+K on Windows and Linux. It finds transactions by payee, memo or amount; payees, categories, accounts, bills, loans, holdings and saved views; pages, settings, reports and forms; and Learn's lessons, words and tours. All, Transactions, Budget, Go to and Learn narrow it, Up and Down move through the results, Enter opens one and Escape closes search. A result's Related lists its other links, and See all matching transactions opens them in the register.
 - Questions in plain words: "How much did I spend on groceries last month?", "How much is left in groceries?", "What's due in the next 7 days?", "Did I pay rent?", "When will I finish my mortgage?", "What needs attention?" and more. The answer comes first, with the dates it covers and a link to the transactions behind it, from the same figures as Budget, Reports and the register. A name that fits more than one thing asks which you mean.

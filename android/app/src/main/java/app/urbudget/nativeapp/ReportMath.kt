@@ -568,10 +568,10 @@ fun holdingAccountIds(budget: JSONObject): Set<String> {
     return budget.list("accounts").map { it.str("id") }.filterTo(LinkedHashSet()) { it.isNotEmpty() && it in filled }
 }
 
-// ---------- The six reports ----------
+// ---------- The reports ----------
 
 /**
- * One of the six reports, over the views it switches between: the reports there were before, by
+ * One of the reports, over the views it switches between: the reports there were before, by
  * their ids, the one it opens on first. A report with one view has no switch.
  */
 @Immutable data class ReportPlace(val id: String, val views: List<String>)
@@ -585,6 +585,7 @@ val ReportPlaces = listOf(
     ReportPlace("networth", listOf("networth", "balances")),
     ReportPlace("balance", listOf("balance")),
     ReportPlace(INVESTMENTS_REPORT, listOf("performance", "allocation", "investIncome")),
+    ReportPlace(SAVINGS_REPORT, listOf(SAVINGS_REPORT, LIQUIDITY_VIEW)),
     ReportPlace("forecast", listOf("forecast", "age")),
 )
 
@@ -616,8 +617,8 @@ fun viewToOpen(report: String, saved: String): String? {
 private val CategoryViews = setOf("categories", "payees", "trends", "calendar", "incomeExpense", "cashflow")
 /** Whether a view splits spending by category, so the Categories filter applies to it. */
 fun categoriesApply(view: String): Boolean = view in CategoryViews
-/** Whether a view covers a range of months: the forecast looks ahead from today, and the allocation is today's holdings. */
-fun rangeApplies(view: String): Boolean = view != "forecast" && view != "allocation"
+/** Whether a view covers a range of months: the forecast and liquidity look ahead from today, and the allocation is today's holdings. */
+fun rangeApplies(view: String): Boolean = view != "forecast" && view != "allocation" && view != LIQUIDITY_VIEW
 
 /**
  * The filter's one line, saying what is in force: the range (for a view that has one), the
@@ -2315,6 +2316,8 @@ data class Portfolio(
     val unfilled: List<String>,
     val depositValues: Map<String, Long> = emptyMap(),
     val depositGain: Long? = null,
+    /** The certificates' own report, for the accounts asked about that hold any ([depositsPart]). */
+    val deposits: JSONObject? = null,
 )
 
 private fun JSONObject.amount(key: String): Long? = if (isNull(key)) null else optLong(key)
@@ -2372,6 +2375,7 @@ fun parsePortfolio(json: JSONObject): Portfolio {
         json.strings("unfilled"),
         json.optJSONObject("termDeposits")?.list("months")?.associate { it.str("month") to it.optLong("balance") }.orEmpty(),
         json.optJSONObject("termDeposits")?.optJSONObject("totals")?.optLong("gain"),
+        json.optJSONObject("termDeposits"),
     )
 }
 
@@ -2413,6 +2417,8 @@ fun AllocationView.holdingsIn(part: String?): List<HoldingRowModel> = when {
 data class PerformanceView(
     val tiles: List<Tile>, val value: ColumnModel, val valueLegend: List<LegendItem>, val gains: ColumnModel?, val accounts: List<HoldingRowModel>, val notes: List<ReportNote>,
     val monthRows: Map<String, List<HoldingRowModel>> = emptyMap(), val cumulative: LinesModel? = null, val returns: LinesModel? = null,
+    /** The certificates among the report's accounts, which its own figures leave out. */
+    val deposits: DepositsPart? = null,
 ) : ReportView { override val id get() = "performance" }
 
 @Immutable
@@ -2423,6 +2429,7 @@ data class AllocationView(
     val accountHoldings: Map<String, List<HoldingRowModel>> = emptyMap(),
     val hasType: Boolean = false,
     val ofParent: Map<String, String> = emptyMap(),
+    val deposits: DepositsPart? = null,
 ) : ReportView { override val id get() = "allocation" }
 
 @Immutable
@@ -2434,6 +2441,7 @@ data class InvestIncomeView(
     val holdings: List<FigureRow> = emptyList(),
     val securities: Map<String, SecurityInfo> = emptyMap(),
     val monthRows: Map<String, List<FigureRow>> = emptyMap(),
+    val deposits: DepositsPart? = null,
 ) : ReportView { override val id get() = "investIncome" }
 
 /**
@@ -2764,12 +2772,15 @@ fun investIncomeView(p: Portfolio, ctx: ReportBudget): InvestIncomeView? {
     return InvestIncomeView(tiles, chart, series.map { LegendItem(it.label, it.color) }, dates, lines, silent, accounts, holdings, securityDetails(p, ctx), monthly)
 }
 
-/** Builds an investment report's body from the portfolio. */
-fun investmentsView(id: String, p: Portfolio, ctx: ReportBudget, scope: ReportScope, options: ReportOptions): ReportView? = when (id) {
-    "performance" -> performanceView(p, ctx, scope.today)
-    "allocation" -> allocationView(p, ctx, options.by, scope.today)
-    "investIncome" -> investIncomeView(p, ctx)
-    else -> null
+/** Builds an investment report's body from the portfolio, with the certificates' part where the accounts hold some: alone, where they hold nothing else. */
+fun investmentsView(id: String, p: Portfolio, ctx: ReportBudget, scope: ReportScope, options: ReportOptions): ReportView? {
+    val deposits = p.deposits?.let { depositsPart(it, id, ctx) }
+    return when (id) {
+        "performance" -> performanceView(p, ctx, scope.today)?.copy(deposits = deposits)
+        "allocation" -> allocationView(p, ctx, options.by, scope.today)?.copy(deposits = deposits)
+        "investIncome" -> investIncomeView(p, ctx)?.copy(deposits = deposits)
+        else -> null
+    } ?: deposits?.let { DepositsOnlyView(id, it) }
 }
 
 /** Builds a report's body. Forecast has its own data and builder, and so do the investment reports ([investmentsView]). */
@@ -2800,7 +2811,7 @@ data class ReportOptions(val group: String? = null, val byGroup: Boolean = true,
                          /** The category opened on its subcategories. */
                          val category: String? = null)
 
-// ---------- Overview (the six cards Reports opens on) ----------
+// ---------- Overview (the cards Reports opens on) ----------
 
 /** A part of a bar split by what it's made of: its name, its figure, its colour and its weight in the bar. */
 @Immutable data class SpendRow(val key: String, val label: String, val valueText: String, val color: Int, val weight: Long)
@@ -2812,7 +2823,7 @@ data class ReportOptions(val group: String? = null, val byGroup: Boolean = true,
 @Immutable
 data class OverviewCard(val report: String, val figure: String, val tone: Tone, val note: String, val bars: MiniBarsModel? = null, val split: List<SpendRow> = emptyList())
 
-/** The overview's cards, in the reports' order: Investments only with holdings, the forecast only when it could be read. */
+/** The overview's cards, in the reports' order: Investments only with holdings, Savings & Deposits only with an account for either, the forecast only when it could be read. */
 @Immutable data class OverviewModel(val cards: List<OverviewCard>)
 
 /** The Investments card: what they're worth now, their gain over the months shown, and their value each month. */
@@ -2865,7 +2876,8 @@ internal fun unbrokenParts(parts: List<String>) =
 
 private val SIGN_BEFORE_FIGURE = Regex("([+\\-\u2212])(?=[^\\s\u00A0\u2060])")
 
-fun overviewModel(data: ReportData, ctx: ReportMoney, portfolio: Portfolio? = null, forecast: ForecastSummary? = null, today: LocalDate = LocalDate.now()): OverviewModel? {
+fun overviewModel(data: ReportData, ctx: ReportMoney, portfolio: Portfolio? = null, forecast: ForecastSummary? = null, today: LocalDate = LocalDate.now(),
+                  savings: JSONObject? = null): OverviewModel? {
     val months = data.months
     val last = months.lastOrNull() ?: return null
     val labels = months.map { monthAbbrev(it.month) }
@@ -2893,6 +2905,7 @@ fun overviewModel(data: ReportData, ctx: ReportMoney, portfolio: Portfolio? = nu
             split = listOfNotNull(if (last.assets > 0) SpendRow("assets", Words[R.string.report_assets], ctx.money(last.assets), 0, last.assets) else null,
                 if (last.debt > 0) SpendRow("debts", Words[R.string.report_debts], ctx.money(last.debt), 1, last.debt) else null)),
         portfolio?.let { investmentsCard(it, ctx) },
+        savings?.let { savingsCard(it, ctx) },
         forecast?.let { forecastCard(it, ctx, today) },
     ))
 }

@@ -70,8 +70,10 @@ The first edit that would change a synced budget's availability shows a warning
 in the edit review. The preview key includes the impact, so a change from
 older-device restrictions to a complete pause requires a new decision. An
 ordinary edit or a change to a device-only budget requires no sync confirmation.
-Newly created budgets already have a newer schema. They need a current reader
-from their first publication, even when they have no transactions yet.
+The 1.1.1 compatibility build creates ordinary budgets at schema 2. The test
+feature writer currently starts at schema 3, so even an empty new budget can
+require newer readers. The [feature release plan](../docs/plans/2026-12-26-compatibility-and-features.md#before-enabling-new-features)
+requires that behavior to be addressed before distribution.
 
 Each installation identifies its capability with `X-Sync-Resources: 1`. Migration 0030
 starts existing registrations as unconfirmed. A device that has been offline for months
@@ -770,8 +772,9 @@ and epoch headers. It rejects insecure production addresses. The server rejects
 browser origins, cookie-only upgrades, query parameters, inactive installations and
 stale scope. The Worker chooses the recipient from the authenticated session.
 
-Cloudflare's `SYNC_LIVE` binding points to `SyncLive`, registered by the
-`sync-live-v1` Durable Object migration in both Wrangler configurations. Its socket
+The isolated test configurations register `SyncLive` with the `SYNC_LIVE`
+binding and `sync-live-v1` Durable Object migration. The deployment template
+keeps both commented out pending a separate rollout. Its socket
 attachments survive hibernation. A recipient may have up to 32 sockets and an
 installation up to three. Each lease lasts 15 minutes. The object checks the
 session, installation and current account scope at delivery and expiry. A logout,

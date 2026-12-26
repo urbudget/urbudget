@@ -1,6 +1,14 @@
 # Savings & Deposits
 
-Open a savings account and choose **Savings**. Desktop opens the account on its Transactions tab. On iOS and Android, the Savings button is above the transactions. Choose **Reports → Savings & Deposits** to compare accounts, select a month range or export a CSV.
+**In 1.1.1**, open Reports → Savings & Deposits to see ordinary savings balances,
+monthly changes, account filters and CSV export. The app cannot distinguish
+interest from other deposits on these budgets. It leaves earnings and yield out.
+The account controls and interest features below describe the following release
+and budgets that already use the newer format. See the [release plan](plans/2026-12-26-compatibility-and-features.md).
+
+A savings account shows its rate, next interest, 12 months of interest and goals together. On desktop they're on the account's **Savings** tab, beside Transactions. On a phone they're on the card above the transactions, whose heading opens the whole page. Choose **Reports → Savings & Deposits** to compare accounts, select a month range or export a CSV.
+
+**Record interest** and **Interest settings** are buttons on that page. A goal, a rate and a recorded payment each have a menu of their own with what can be done to it. Every save can be undone from the message that confirms it.
 
 ## What changes the budget
 
@@ -19,7 +27,7 @@ Choose an effective date, annual percentage, calculation method, payment frequen
 
 ## Posting interest
 
-Use **Record interest** after the bank credits the account. Select an existing matching inflow or enter the bank's amount, posted date, final day covered and destination. For a January payment posted on February 1, use February 1 as the posted date and January 31 as the last day covered. Confirming a new credit adds one inflow. Matching leaves the existing entry and its clearing status intact.
+Use **Record interest** after the bank credits the account. If the interest is already in the register, select it from the matches offered. Otherwise enter the bank's amount, posted date, final day covered and destination. For a January payment posted on February 1, use February 1 as the posted date and January 31 as the last day covered. Confirming a new credit adds one inflow. Matching leaves the existing entry and its clearing status intact.
 
 A matched entry must be a positive, single-line, uncategorized cash inflow, with no transfer or prior interest link. Unlink it in Savings before changing its date, destination, category or amount. Unlinking leaves the transaction in the register. The app does not automatically classify prior interest or post forecast payments.
 
@@ -27,18 +35,16 @@ A matched entry must be a positive, single-line, uncategorized cash inflow, with
 
 | Figure | Meaning |
 | --- | --- |
-| Liquid savings | Today's ledger balances for the selected savings accounts |
-| Locked principal | Outstanding principal on tracked certificates, split into on-budget and off-budget amounts |
-| Unallocated deposit balance | Difference between the term accounts' ledger balances and their tracked principal |
-| Total balance | Liquid savings plus the term accounts' ledger balances, including any difference once |
-| Average daily balance | Mean of the savings closing balances for every calendar day in the selected months through today |
-| Effective period yield | Posted interest divided by the unrounded average daily balance, expressed as a percentage for the period. Shown as a dash when the average is zero or negative |
-| Savings growth | Closing savings balance less opening savings balance |
-| Net contributions | Savings growth less interest retained in the source account |
+| Total balance | Savings plus the term accounts' ledger balances, including any difference from their certificates once |
+| Savings | Today's ledger balances for the selected savings accounts |
+| Term deposits | Outstanding principal on tracked certificates, with how much of it is on budget and any balance that isn't in a certificate |
 | Net earnings | Posted savings interest plus certificate profit less certificate fees |
-| Combined growth | Change in savings and term account balances together |
+| Change | Change in savings and term account balances together over the period |
+| Average balance | Mean of the savings closing balances for every calendar day in the selected months through today |
+| Yield | Posted interest divided by the unrounded average daily balance, expressed as a percentage for the period. Shown as a dash when the average is zero or negative |
+| Expected interest | Estimated savings interest for the next 12 months, by payment date. Nothing is recorded until the bank pays |
 
-When a term deposit is on budget, **Liquidity · All accounts** shows the whole budget's accessible cash, category links and 90-day shortfalls. The other sections respect the selected accounts. The account filter follows the source of the interest. A payment into checking counts toward savings earnings and yield. It increases checking and budget income once. It leaves the savings balance unchanged. Only posted payments affect net worth. Monthly totals and earnings use the selected months. The balance snapshot, goal progress, maturity schedule and next 12 months of estimated savings interest use today's date.
+The report has two views, **Balances** and **Liquidity**. Liquidity is there while a term deposit is on budget. It covers the whole budget from today, so it has no months, account filter or export. [Term deposits](term-deposits.md#linking-categories-and-monitoring-cash) describes it. Balances respects the selected accounts. The account filter follows the source of the interest. A payment into checking counts toward savings earnings and yield. It increases checking and budget income once. It leaves the savings balance unchanged. Only posted payments affect net worth. Monthly totals and earnings use the selected months. Total balance, goal progress, the list of certificates and the next 12 months of estimated savings interest use today's date.
 
 ## Assistant and sync
 

@@ -78,6 +78,21 @@ pub enum Reason {
     SavingsPlans,
 }
 
+impl Reason {
+    fn schema(self) -> u32 {
+        match self {
+            Self::TermDeposits | Self::SavingsPlans => 5,
+            Self::PostingFacts => 4,
+            _ => 3,
+        }
+    }
+
+    /// Use the same schema floor when offering an action and committing its result.
+    pub fn check_authoring(self, budget: &Budget) -> Result<(), String> {
+        check_authoring(budget.schema_version, self.schema())
+    }
+}
+
 /// The schema some content needs, and why.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -92,7 +107,7 @@ impl Default for Requirement {
 }
 impl Requirement {
     fn add(&mut self, reason: Reason) {
-        self.schema = self.schema.max(match reason { Reason::TermDeposits | Reason::SavingsPlans => 5, Reason::PostingFacts => 4, _ => 3 });
+        self.schema = self.schema.max(reason.schema());
         self.reasons.insert(reason);
     }
     /// Both requirements at once.

@@ -41,6 +41,10 @@ struct ReportInfo: Identifiable, Hashable {
                    blurb: String(localized: "What your investments are in today, across all your accounts.")),
         ReportInfo(id: "investmentIncome", label: String(localized: "Income & Fees"), report: ReportTopic.investments,
                    blurb: String(localized: "Dividends and interest earned, and the tax and fees paid.")),
+        ReportInfo(id: ReportTopic.savings, label: String(localized: "Balances"), report: ReportTopic.savings,
+                   blurb: String(localized: "Available balances, term deposits and earnings.")),
+        ReportInfo(id: ReportTopic.liquidity, label: String(localized: "Liquidity"), report: ReportTopic.savings,
+                   blurb: String(localized: "What your whole budget can spend today, and what's locked in certificates.")),
         ReportInfo(id: "forecast", label: String(localized: "Projected Balances"), report: "forecast",
                    blurb: String(localized: "Where your cash and card balances are heading, from what's scheduled.")),
         ReportInfo(id: "age", label: String(localized: "Cash Age"), report: "forecast",
@@ -55,8 +59,9 @@ struct ReportInfo: Identifiable, Hashable {
     }
 }
 
-/// One of the six reports: its name, the question it answers, its symbol, and the views inside
-/// it. Investments is listed only once an account has holdings.
+/// One of the reports: its name, the question it answers, its symbol, and the views inside it.
+/// Investments is listed only once an account has holdings, and Savings & Deposits once there is
+/// a savings account or one for certificates.
 struct ReportTopic: Identifiable, Hashable {
     var id: String
     var label: String
@@ -64,6 +69,9 @@ struct ReportTopic: Identifiable, Hashable {
     var icon: String
 
     static let investments = "investments"
+    static let savings = "savingsDeposits"
+    /// Savings & Deposits' second view, for a budget certificates back.
+    static let liquidity = "liquidity"
     static let all: [ReportTopic] = [
         ReportTopic(id: "spending", label: String(localized: "Spending"), question: String(localized: "Where did my money go?"), icon: "chart.pie"),
         ReportTopic(id: "income", label: String(localized: "Income"), question: String(localized: "Am I spending less than I earn?"),
@@ -73,15 +81,21 @@ struct ReportTopic: Identifiable, Hashable {
         ReportTopic(id: "balance", label: String(localized: "Balance Sheet"), question: String(localized: "What do I own and owe?"),
                     icon: "building.columns"),
         ReportTopic(id: investments, label: String(localized: "Investments"), question: String(localized: "How are my investments doing?"), icon: "percent"),
+        ReportTopic(id: savings, label: String(localized: "Savings & Deposits"), question: String(localized: "How are my savings doing?"), icon: "banknote"),
         ReportTopic(id: "forecast", label: String(localized: "Forecast"), question: String(localized: "What's coming up?"),
                     icon: "chart.line.flattrend.xyaxis"),
     ]
 
     static func find(_ id: String) -> ReportTopic { all.first { $0.id == id } ?? all[0] }
 
-    /// The reports to list: Investments only when there are holdings.
-    static func shown(holdings: Bool) -> [ReportTopic] {
-        holdings ? all : all.filter { $0.id != investments }
+    /// The reports to list: Investments only when there are holdings, Savings & Deposits only
+    /// when an account is for either.
+    static func shown(holdings: Bool, savings: Bool = false) -> [ReportTopic] {
+        all.filter { $0.id == investments ? holdings : $0.id == Self.savings ? savings : true }
+    }
+
+    static func shown(_ budget: JSON?) -> [ReportTopic] {
+        shown(holdings: ReportInfo.hasHoldings(budget), savings: SavingsReportModel.has(budget))
     }
 
     /// Its views, in the order of its switch.
@@ -106,7 +120,7 @@ struct ReportTopic: Identifiable, Hashable {
 }
 
 /// Where the reports' navigation goes: a report at one of its views, by the view's id (or one
-/// group, or one category, of Spending by category), the transactions behind a figure, an account's Holdings page,
+/// group, or one category, of Spending by category), the transactions behind a figure, an account's own page,
 /// one month's balance sheet, the performance behind a figure, or one holding. Every page a
 /// report opens is a value on the path, so Back always returns through each page in turn.
 enum ReportNav: Hashable {
@@ -167,14 +181,16 @@ private struct ReportNavPage: View {
     }
 }
 
-/// An account's Holdings page, opened from the Performance report.
+/// An account's own page, opened from a report: what it holds, or its certificates or interest.
 private struct ReportHoldingsPage: View {
     @Environment(BudgetStore.self) private var store
     var accountId: String
 
     var body: some View {
         if let account = store.budget?.row("accounts", id: accountId) {
-            HoldingsPageView(account: account)
+            if account.keepsDeposits {
+                if store.supportsDeposits { DepositPageView(account: account) }
+            } else { HoldingsPageView(account: account) }
         } else {
             Color.groupedBackground.ignoresSafeArea()
         }
@@ -224,9 +240,9 @@ final class ReportBudgetCache: @unchecked Sendable {
     }
 }
 
-/// Reports: an overview of six cards, one for each report (Spending, Income, Net worth, Balance
-/// sheet, Investments once an account has holdings, Forecast), each with its question, a figure
-/// and a small chart over six months. A card opens its report, which has a switch between its
+/// Reports: an overview with a card for each report (Spending, Income, Net worth, Balance sheet,
+/// Investments once an account has holdings, Savings & Deposits once one is for either, Forecast),
+/// each with its question, a figure and a small chart over six months. A card opens its report, which has a switch between its
 /// views, one filter chip, charts and tables worked out by the shared engine, and opens the
 /// transactions behind a figure.
 struct ReportsView: View {
@@ -240,7 +256,7 @@ struct ReportsView: View {
 
     init() {}
 
-    /// On a wide window the list of the six reports stays at the side and the Overview, or the
+    /// On a wide window the list of the reports stays at the side and the Overview, or the
     /// report chosen, is beside it; Back from a report returns to the Overview.
     var body: some View {
         // By the window's width, or by a fold: the list ends where it runs and the report takes the far side.
@@ -318,7 +334,7 @@ struct ReportsView: View {
     }
 }
 
-/// The reports' list on a wide window: the Overview, then the six reports, the open one marked.
+/// The reports' list on a wide window: the Overview, then the reports, the open one marked.
 private struct ReportsIndex: View {
     @Environment(BudgetStore.self) private var store
     var open: String?
@@ -328,7 +344,7 @@ private struct ReportsIndex: View {
         AppList {
             Section { row(nil, String(localized: "Overview"), "square.grid.2x2") }
             Section {
-                ForEach(ReportTopic.shown(holdings: ReportInfo.hasHoldings(store.budget))) { report in row(report.id, report.label, report.icon) }
+                ForEach(ReportTopic.shown(store.budget)) { report in row(report.id, report.label, report.icon) }
             }
         }
         .groupedList()
@@ -422,12 +438,6 @@ private struct ReportsOverview: View {
     var body: some View {
         AppList {
             monthSection
-            if store.supportsDeposits && store.budget?.rows("accounts").contains(where: { $0.isSavingsAccount || $0.text("accountType") == "termDeposit" }) == true {
-                Section { TermDepositEntry(savings: true) }
-            }
-            if store.budget?.rows("accounts").contains(where: { $0.text("accountType") == "termDeposit" }) == true {
-                Section { TermDepositEntry() }
-            }
             if let model = overview.value {
                 if let model {
                     Group {
@@ -503,11 +513,17 @@ private struct ReportsOverview: View {
         var portfolio: JSON?
         if ReportInfo.hasHoldings(budget) { portfolio = try? await store.query("investmentsReport", ["today": .string(today), "from": .string(from), "to": .string(month), "accountIds": []]) }
         let held = portfolio
+        var savings: ReportOverviewCard?
+        if SavingsReportModel.has(budget),
+           let read = try? await store.query("savingsReport", ["today": .string(today), "from": .string(from), "to": .string(month), "accountIds": []]) {
+            savings = SavingsReportModel.card(read, currency: store.currency, current: Dates.currentMonth)
+        }
+        let saved = savings
         let ahead = try? await store.query("forecast", ["today": .string(today), "through": .string(ReportMath.addMonths(day: today, ReportMath.overviewMonthsAhead)),
                                                         "accountIds": []])
         return await Task.detached(priority: .userInitiated) { () -> ReportOverviewModel? in
             let ctx = cache.get(version: version, budget: budget)
-            return ReportMath.overviewModel(ReportMath.parseReport(json), ctx, portfolio: held.map { ReportMath.parsePortfolio($0) },
+            return ReportMath.overviewModel(ReportMath.parseReport(json), ctx, portfolio: held.map { ReportMath.parsePortfolio($0) }, savings: saved,
                                             forecast: ahead.map { ReportMath.parseForecast($0) }, today: today)
         }.value
     }
@@ -804,6 +820,21 @@ private struct ReportForecastAsked: Hashable {
     }
 }
 
+/// Savings & Deposits' months and accounts, and the day its days are counted from.
+private struct ReportSavingsAsked: Hashable {
+    var today: String
+    var from: String
+    var to: String
+    var accounts: [String]
+
+    init(_ key: ReportKey) {
+        today = key.today
+        from = key.from
+        to = key.to
+        accounts = key.accounts
+    }
+}
+
 private struct ReportForecastViewKey: Hashable {
     var data: ReportForecastKey
     /// As ReportViewKey's.
@@ -844,14 +875,14 @@ private struct ReportTitleMenu: ViewModifier {
     var enabled: Bool
     /// The report the page is on.
     var current: String
-    /// Whether an account has holdings: Investments is listed only then.
-    var holdings: Bool
+    /// The reports the budget has something for.
+    var reports: [ReportTopic]
     var choose: (String) -> Void
 
     func body(content: Content) -> some View {
         if enabled {
             content.toolbarTitleMenu {
-                ForEach(ReportTopic.shown(holdings: holdings)) { report in
+                ForEach(reports) { report in
                     Button { choose(report.id) } label: {
                         Label(report.label, systemImage: report.id == current ? "checkmark" : report.icon)
                     }
@@ -921,6 +952,9 @@ private struct ReportPage: View {
     @State private var portfolioFailure: ReportScoped<ReportKey, String>?
     @State private var sheet: ReportScoped<ReportKey, ReportSheet>?
     @State private var sheetFailure: ReportScoped<ReportKey, String>?
+    /// Savings & Deposits, for the months and accounts in force; nil in it on any other report.
+    @State private var savings = Loaded<SavingsReportModel?>()
+    @State private var liquidity = Loaded<LiquidityModel?>()
     @State private var choosingFilters = false
     /// Export CSV was chosen in the filters' sheet: the file is asked for once the sheet has closed.
     @State private var exportAsked = false
@@ -959,8 +993,11 @@ private struct ReportPage: View {
     private var topic: ReportTopic { ReportTopic.find(info.report) }
     private var isForecast: Bool { id == "forecast" }
     private var isInvestments: Bool { info.report == ReportTopic.investments }
+    private var isSavings: Bool { id == ReportTopic.savings }
+    /// The whole budget's, from today: it takes no months and no filters.
+    private var isLiquidity: Bool { id == ReportTopic.liquidity }
     /// Allocation is today's holdings and the forecast runs from today: neither takes a range of months.
-    private var takesRange: Bool { !isForecast && id != "allocation" }
+    private var takesRange: Bool { !isForecast && !isLiquidity && id != "allocation" }
     private var hasHoldings: Bool { ReportInfo.hasHoldings(store.budget) }
     /// The Investments reports are made of the engine's investments report, and Net worth splits
     /// its change with it.
@@ -1019,6 +1056,7 @@ private struct ReportPage: View {
     private var accountGroups: [ReportFilterGroup] {
         guard let context else { return [] }
         if isInvestments { return ReportMath.holdingsFilterGroups(context) }
+        if isSavings { return SavingsReportModel.filterGroups(store.budget) }
         let read = AccountsKeep.shared.latest(store)?.accounts ?? []
         let groups = Dictionary(read.map { ($0.id, isForecast && $0.type == "termDeposit" ? "tracking" : $0.reportGroup) }, uniquingKeysWith: { first, _ in first })
         return ReportMath.accountFilterGroups(context, groups: groups, budgetOnly: isForecast)
@@ -1027,12 +1065,15 @@ private struct ReportPage: View {
     /// Why this report's figures couldn't be had, for exactly these filters.
     private func problem(_ key: ReportKey) -> String? {
         if isSheet { return sheetFailure?.forScope(key) }
+        if isSavings { return savings.error }
+        if isLiquidity { return liquidity.error }
         return isInvestments ? portfolioFailure?.forScope(key) : failure?.forScope(key)
     }
 
     /// Whether everything this report is built from has arrived for these filters. Net worth goes
     /// ahead without the investments report when that can't be had.
     private func figuresReady(_ key: ReportKey) -> Bool {
+        if isSavings || isLiquidity { return false }
         if isSheet { return sheet?.scope == key }
         let held = portfolio?.scope == key
         if isInvestments { return held }
@@ -1146,7 +1187,7 @@ private struct ReportPage: View {
         }
         .navigationTitle(categoryName ?? group.map(ReportMath.groupLabel) ?? topic.label)
         .inlineTitle()
-        .modifier(ReportTitleMenu(enabled: !inside, current: topic.id, holdings: hasHoldings) { next in open(next) })
+        .modifier(ReportTitleMenu(enabled: !inside, current: topic.id, reports: ReportTopic.shown(store.budget)) { next in open(next) })
         .toolbar { toolbar(key: key, viewKey: viewKey) }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in reportDay = Dates.today }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in reportDay = Dates.today }
@@ -1167,9 +1208,15 @@ private struct ReportPage: View {
         .task(id: store.version) { await loadContext() }
         // The accounts filter's groups (`accountView`), read once for the snapshot with every page.
         .task(id: store.version) { await AccountsKeep.shared.load(store) }
-        .task(id: ReportTaskKey(key: key, active: !isForecast && !isInvestments && !isSheet)) { await loadData(key) }
+        .task(id: ReportTaskKey(key: key, active: !isForecast && !isInvestments && !isSheet && !isSavings && !isLiquidity)) { await loadData(key) }
         .task(id: ReportTaskKey(key: key, active: wantsPortfolio)) { await loadPortfolio(key) }
         .task(id: ReportTaskKey(key: key, active: isSheet)) { await loadSheet(key) }
+        .loadPage("report.savings", scope: isSavings ? ReportSavingsAsked(key) : nil, version: key.version, attempt: attempt, into: $savings) {
+            isSavings ? try await SavingsReportModel.load(store, key.portfolioFilter) : nil
+        }
+        .loadPage("report.liquidity", scope: isLiquidity, version: DayVersion(store.version), attempt: attempt, into: $liquidity) {
+            isLiquidity ? try await LiquidityModel.load(store) : nil
+        }
         .task(id: ReportTaskKey(key: stripKey(key), active: showsStrip && stripKey(key) != key)) { await loadStrip(stripKey(key)) }
         .task(id: ReportTaskKey(key: viewKey, active: figuresReady(key))) { await buildView(viewKey) }
         .task(id: ReportTaskKey(key: key, active: fetchesAhead(key))) { await fetchAhead(key) }
@@ -1208,19 +1255,23 @@ private struct ReportPage: View {
         // Another period, filter or view than the one on screen is asked for: where its figures
         // are in hand it is worked out and drawn here and now. Drawn first without it, the page
         // lost its report for a moment, and a list that loses its rows is back at its top.
-        let fresh: ReportBody?? = match || isForecast ? nil : peek(viewKey)
+        let fresh: ReportBody?? = match || isForecast || isSavings || isLiquidity ? nil : peek(viewKey)
         let report: ReportBody? = match ? (shown?.value ?? nil) : (fresh ?? nil)
         let stale = report != nil && shown?.scope != viewKey
         let failed = problem(key)
         // Where they have to be fetched, the view's last report keeps its place meanwhile, unseen:
         // the page keeps its length, and no figure of the last period shows under this one's name.
-        let standIn: ReportBody? = !match && fresh == nil && failed == nil && !isForecast && shown?.scope.id == viewKey.id
+        let saved: SavingsReportModel? = isSavings ? (savings.value ?? nil) : nil
+        let part = depositsPart(key)
+        let cash: LiquidityModel? = isLiquidity ? (liquidity.value ?? nil) : nil
+        let empty = report == nil && saved == nil && cash == nil
+        let standIn: ReportBody? = !match && fresh == nil && failed == nil && !isForecast && !isLiquidity && shown?.scope.id == viewKey.id
             && shown?.scope.options == viewKey.options ? (shown?.value ?? nil) : nil
         AppList {
             filterSection(key)
             notice(key)
             if let failed, !isForecast {
-                if report == nil {
+                if empty {
                     Section {
                         EmptyState(title: String(localized: "Report unavailable"), detail: failed, symbol: "exclamationmark.triangle",
                                    action: String(localized: "Retry report")) { attempt += 1 }
@@ -1237,12 +1288,16 @@ private struct ReportPage: View {
             if let exportError {
                 Section { FormErrorView(message: exportError) }
             }
-            let deposits = isInvestments && store.budget?.rows("accounts").contains { $0.text("accountType") == "termDeposit" && (key.accounts.isEmpty || key.accounts.contains($0.text("id"))) } == true
-            if deposits { DepositReportSection(focus: id, filter: key.portfolioFilter) }
-            if deposits && store.budget?.rows(Investments.key).contains(where: { key.accounts.isEmpty || key.accounts.contains($0.text("accountId")) }) != true {
-                EmptyView()
-            } else if isForecast {
+            if isForecast {
                 forecastContent
+            } else if isSavings {
+                if let saved {
+                    SavingsReportBody(model: saved) { .holdings($0) }
+                        .environment(\.reportFiguresFor, key.asked)
+                        .heldStill(savings.held)
+                }
+            } else if isLiquidity {
+                if let cash { LiquidityBody(model: cash).heldStill(liquidity.held) }
             } else if let figures = report ?? standIn {
                 // Held while this snapshot's figures are worked out; the page's again if that fails.
                 ReportBodyView(report: figures, actions: actions(key, proxy: proxy),
@@ -1264,16 +1319,26 @@ private struct ReportPage: View {
                     // ring move to the new ones, of their own accord. The rows are drawn plainly.
                     .environment(\.reportFiguresFor, key.asked)
                     .heldStill(report == nil || (stale && failed == nil))
-            } else if failed == nil && (shown?.scope == viewKey || fresh != nil) {
+            } else if failed == nil && part == nil && (shown?.scope == viewKey || fresh != nil) {
                 Section {
                     ContentUnavailableView("No figures for these months", systemImage: "chart.bar.xaxis",
                                            description: Text("Choose another range or clear the filters."))
                 }
             }
+            // The certificates' own part, alone where no investment account is in the report.
+            if let part { DepositsPartSection(model: part) { .holdings($0) } }
         }
         .groupedList()
-        .pageProgress(updating: slow && waiting(key, viewKey: viewKey) && (isForecast ? forecastShown != nil : report != nil),
-                      starting: slow && waiting(key, viewKey: viewKey) && !isForecast && report == nil)
+        .pageProgress(updating: slow && waiting(key, viewKey: viewKey) && (isForecast ? forecastShown != nil : !empty),
+                      starting: slow && waiting(key, viewKey: viewKey) && !isForecast && empty)
+    }
+
+    /// The certificates of the accounts in force, beside an Investments report: for these very
+    /// months and accounts, from the snapshot before while an edit's is worked out.
+    private func depositsPart(_ key: ReportKey) -> DepositsPartModel? {
+        guard isInvestments else { return nil }
+        let held = portfolio.flatMap { $0.scope.asked == key.asked ? $0.value : nil } ?? portfolios[key]
+        return held?.deposits.flatMap { DepositsPartModel($0, view: id, currency: store.currency) }
     }
 
     @ToolbarContentBuilder private func toolbar(key: ReportKey, viewKey: ReportViewKey) -> some ToolbarContent {
@@ -1286,7 +1351,8 @@ private struct ReportPage: View {
     /// the views that say where a period's spending went, the strip of months; then the one filter
     /// chip, which says which accounts and categories are in force and opens them and the export.
     private func filterSection(_ key: ReportKey) -> some View {
-        let views = topic.views
+        // Liquidity only where certificates back the budget, or to leave it by once none does.
+        let views = topic.views.filter { $0.id != ReportTopic.liquidity || isLiquidity || store.budget?.backsBudget == true }
         let chosen = inForce
         let narrowed = info.categories && !chosen.categories.isEmpty
         let label = ReportMath.filterLabel(range: nil, accounts: accountLabel, categories: narrowed ? categoryLabel : nil)
@@ -1304,16 +1370,18 @@ private struct ReportPage: View {
                 .listRowSeparator(.hidden)
             }
             if takesRange { periodRows(key) }
-            Button { choosingFilters = true } label: {
-                ReportChip(title: String(localized: "Filters"), text: label, icon: "line.3.horizontal.decrease.circle",
-                           active: !chosen.accounts.isEmpty || narrowed)
+            if !isLiquidity {
+                Button { choosingFilters = true } label: {
+                    ReportChip(title: String(localized: "Filters"), text: label, icon: "line.3.horizontal.decrease.circle",
+                               active: !chosen.accounts.isEmpty || narrowed)
+                }
+                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 2)
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             }
-            .buttonStyle(.plain)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 2)
-            .listRowInsets(EdgeInsets())
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
             if let investedNote {
                 Text(investedNote)
                     .font(.footnote)
@@ -1441,11 +1509,11 @@ private struct ReportPage: View {
     private func export(_ key: ReportKey) {
         exportError = nil
         let investments = isInvestments
-        let method = investments ? "investmentsCsv" : category != nil ? "subcategoryCsv" : "reportCsv"
-        let params = investments ? key.portfolioFilter : category.map {
+        let method = isSavings ? "savingsCsv" : investments ? "investmentsCsv" : category != nil ? "subcategoryCsv" : "reportCsv"
+        let params = investments || isSavings ? key.portfolioFilter : category.map {
             ReportMath.subcategoryRequest(from: key.from, to: key.to, accounts: key.accounts, categories: key.categories, parent: $0)
         } ?? key.filter
-        let name = investments ? "investments" : category != nil ? "subcategories" : "report"
+        let name = isSavings ? "savings" : investments ? "investments" : category != nil ? "subcategories" : "report"
         Task {
             do {
                 let csv = try await store.query(method, params)
@@ -1465,7 +1533,7 @@ private struct ReportPage: View {
     /// Otherwise the one kept from an earlier visit stands in, held, while the tasks below work
     /// this one out.
     private func showAtOnce(_ viewKey: ReportViewKey) {
-        guard !isForecast, shown?.scope != viewKey else { return }
+        guard !isForecast, !isSavings, !isLiquidity, shown?.scope != viewKey else { return }
         if let built = buildNow(viewKey) {
             let sameView = shown.map { $0.scope.id == viewKey.id && $0.scope.options == viewKey.options } ?? false
             // Another period of the same view moves to its figures. Anything else is set plainly,
@@ -1545,7 +1613,7 @@ private struct ReportPage: View {
 
     /// A report belongs to its exact snapshot and filters; new labels must never describe old figures.
     private func loadData(_ key: ReportKey) async {
-        guard !isForecast, !isInvestments, !isSheet, data?.scope != key, key.version == store.version, store.budget != nil else { return }
+        guard !isForecast, !isInvestments, !isSheet, !isSavings, !isLiquidity, data?.scope != key, key.version == store.version, store.budget != nil else { return }
         // Figures in hand, fetched before or ahead, are shown at once.
         if let held = figures[key] {
             data = ReportScoped(scope: key, value: held)
@@ -1579,6 +1647,8 @@ private struct ReportPage: View {
     /// Whether what's on screen isn't yet these exact figures.
     private func waiting(_ key: ReportKey, viewKey: ReportViewKey) -> Bool {
         if isForecast { return forecastShown?.scope.data != forecastKey }
+        if isSavings { return !savings.current && savings.error == nil }
+        if isLiquidity { return !liquidity.current && liquidity.error == nil }
         return problem(key) == nil && shown?.scope != viewKey
     }
 
@@ -1586,6 +1656,7 @@ private struct ReportPage: View {
     /// investments report; the Forecast, with figures of its own, has none to wait for.
     private func fetchesAhead(_ key: ReportKey) -> Bool {
         if isForecast { return true }
+        if isSavings || isLiquidity { return false }
         if isSheet { return sheet?.scope == key }
         return isInvestments ? portfolio?.scope == key : data?.scope == key
     }

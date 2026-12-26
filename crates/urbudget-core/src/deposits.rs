@@ -1,13 +1,13 @@
 //! Term deposits are agreements backed by regular ledger entries. Only actual
 //! transactions affect balances. A rollover links two terms and never invents
 //! an intervening transfer through checking.
-use crate::{budgets::new_id, domain::*, ledger};
+use crate::{budgets::new_id, domain::*, i18n::tr, ledger, t};
 use chrono::{Months, NaiveDate};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 pub(crate) mod views;
-pub use views::{alerts, form, page, reclassification};
+pub use views::{form, reclassification};
 pub(crate) mod report;
 pub(crate) use report::forecast_events;
 pub use report::report;
@@ -20,9 +20,9 @@ pub mod liquidity;
 pub const KEY: &str = "termDeposits";
 pub fn budget_label(included: bool) -> &'static str {
     if included {
-        views::l("On budget · Locked", "ضمن الميزانية · مربوط")
+        tr("On budget · Locked")
     } else {
-        views::l("Off budget · Locked", "خارج الميزانية · مربوط")
+        tr("Off budget · Locked")
     }
 }
 pub fn is_account(a: &Account) -> bool {
@@ -121,6 +121,18 @@ impl Term {
     fn outstanding(&self) -> Option<i64> {
         self.estimate().map(|v| (v - self.paid()).max(0))
     }
+    /// When as long a term as this one, begun on `from`, matures: the same day some months on where
+    /// this one ran in whole months.
+    fn matures_from(&self, from: &str) -> Option<String> {
+        let (start, end, from) = (day(&self.start).ok()?, day(&self.maturity).ok()?, day(from).ok()?);
+        let months = (1..=1200).find(|&n| start.checked_add_months(Months::new(n)).is_none_or(|d| d >= end))?;
+        let next = if start.checked_add_months(Months::new(months)) == Some(end) {
+            from.checked_add_months(Months::new(months))?
+        } else {
+            from.checked_add_signed(end - start)?
+        };
+        Some(next.to_string())
+    }
     fn pending(&self) -> bool {
         self.closed.is_none()
     }
@@ -171,12 +183,12 @@ pub(crate) fn day(s: &str) -> Result<NaiveDate, String> {
     NaiveDate::parse_from_str(s, "%Y-%m-%d")
         .ok()
         .filter(|_| valid_date(s))
-        .ok_or("Enter a date as YYYY-MM-DD.".into())
+        .ok_or_else(|| t!("Enter a date as YYYY-MM-DD."))
 }
 fn terms(b: &Budget) -> Result<Vec<Term>, String> {
     match b.extra.get(KEY) {
         Some(v) => {
-            serde_json::from_value(v.clone()).map_err(|_| "Cannot read term deposits.".into())
+            serde_json::from_value(v.clone()).map_err(|_| t!("Cannot read term deposits."))
         }
         None => Ok(vec![]),
     }
@@ -267,11 +279,13 @@ fn validate_terms(t: &Term) -> Result<(), String> {
         || !valid_money(t.paid_before)
         || t.rate.is_some() && t.estimate().is_none()
     {
-        return Err("Check the reference, dates, principal, annual rate and payout terms.".into());
+        return Err(t!("Check the reference, dates, principal, annual rate and payout terms."));
     }
     Ok(())
 }
-const LINK_ERROR:&str="A linked deposit transaction changed. Undo or reverse the certificate event before changing its amounts, accounts or date.";
+fn link_error() -> String {
+    t!("A linked deposit transaction changed. Undo or reverse the certificate event before changing its amounts, accounts or date.")
+}
 fn validate_payment(t: &Term, p: &Payment, x: &Transaction) -> bool {
     let retained = p.mode == "renewAll";
     let expected = if retained {
@@ -309,7 +323,7 @@ pub(crate) fn validate(b: &Budget) -> Result<(), String> {
     }
     let rows = terms(b)?;
     if rows.len() > 50000 {
-        return Err("Too many certificates.".into());
+        return Err(t!("Too many certificates."));
     }
     let accounts: HashMap<_, _> = b.accounts.iter().map(|a| (a.id.as_str(), a)).collect();
     let ledger: HashMap<_, _> = b.transactions.iter().map(|x| (x.id.as_str(), x)).collect();
@@ -331,7 +345,7 @@ pub(crate) fn validate(b: &Budget) -> Result<(), String> {
                 1
             };
             if projections > 100000 {
-                return Err("Too many upcoming deposit payments.".into());
+                return Err(t!("Too many upcoming deposit payments."));
             }
         }
         capacity += t.principal as i128 + t.estimate().unwrap_or(0) as i128;
@@ -355,11 +369,11 @@ pub(crate) fn validate(b: &Budget) -> Result<(), String> {
                 .insert(prev, (&t.account_id, &t.start, t.principal))
                 .is_some()
             {
-                return Err(LINK_ERROR.into());
+                return Err(link_error());
             }
         }
         if let Some(id) = &t.funding_id {
-            let x = ledger.get(id.as_str()).ok_or(LINK_ERROR)?;
+            let x = ledger.get(id.as_str()).ok_or_else(link_error)?;
             if !claimed.insert(id)
                 || x.date != t.start
                 || !((x.transfer_account_id.as_ref() == Some(&t.account_id)
@@ -368,7 +382,7 @@ pub(crate) fn validate(b: &Budget) -> Result<(), String> {
                         && x.transfer_account_id.is_some()
                         && x.amount == t.principal))
             {
-                return Err(LINK_ERROR.into());
+                return Err(link_error());
             }
         }
         let mut left = t.principal;
@@ -392,13 +406,13 @@ pub(crate) fn validate(b: &Budget) -> Result<(), String> {
                     "payout" | "partial" | "redeem" | "renewPrincipal" | "renewAll"
                 )
             {
-                return Err(LINK_ERROR.into());
+                return Err(link_error());
             }
             if p.mode == "redeem" && p.principal != left
                 || p.mode == "partial" && (p.principal == 0 || p.principal == left)
                 || !matches!(p.mode.as_str(), "redeem" | "partial") && p.principal != 0
             {
-                return Err(LINK_ERROR.into());
+                return Err(link_error());
             }
             left -= p.principal;
             if matches!(p.mode.as_str(), "renewAll" | "renewPrincipal") {
@@ -414,10 +428,10 @@ pub(crate) fn validate(b: &Budget) -> Result<(), String> {
                 closed = Some(&p.date)
             }
             if let Some(id) = &p.transaction_id {
-                let x = ledger.get(id.as_str()).ok_or(LINK_ERROR)?;
+                let x = ledger.get(id.as_str()).ok_or_else(link_error)?;
                 let (legs, total) = allocated.entry(id).or_default();
                 if !validate_payment(t, p, x) || !p.legs.iter().all(|leg| legs.insert(leg)) {
-                    return Err(LINK_ERROR.into());
+                    return Err(link_error());
                 }
                 *total += p.principal + p.profit - p.fee;
             } else if p.principal != 0
@@ -425,12 +439,12 @@ pub(crate) fn validate(b: &Budget) -> Result<(), String> {
                 || p.fee != 0
                 || !p.mode.starts_with("renew")
             {
-                return Err(LINK_ERROR.into());
+                return Err(link_error());
             }
             last = &p.date;
         }
         if closed != t.closed.as_ref() {
-            return Err(LINK_ERROR.into());
+            return Err(link_error());
         }
     }
     for (id, (legs, total)) in allocated {
@@ -445,11 +459,11 @@ pub(crate) fn validate(b: &Budget) -> Result<(), String> {
                     .is_some_and(|key| legs.contains(key))
             })
         {
-            return Err(LINK_ERROR.into());
+            return Err(link_error());
         }
     }
     if renewals != successors {
-        return Err("A renewal must link exactly two consecutive terms.".into());
+        return Err(t!("A renewal must link exactly two consecutive terms."));
     }
     Ok(())
 }
@@ -547,7 +561,7 @@ fn base_tx(
 fn link_or_create(b: &mut Budget, tx: Transaction, existing: bool) -> Result<(), String> {
     if !existing {
         if b.transactions.iter().any(|x| x.id == tx.id) {
-            return Err("This certificate already has an entry.".into());
+            return Err(t!("This certificate already has an entry."));
         }
         b.transactions.push(tx);
         return Ok(());
@@ -556,7 +570,7 @@ fn link_or_create(b: &mut Budget, tx: Transaction, existing: bool) -> Result<(),
         .transactions
         .iter_mut()
         .find(|x| x.id == tx.id)
-        .ok_or(LINK_ERROR)?;
+        .ok_or_else(link_error)?;
     if x.account_id != tx.account_id
         || x.amount != tx.amount
         || x.date != tx.date
@@ -570,7 +584,7 @@ fn link_or_create(b: &mut Budget, tx: Transaction, existing: bool) -> Result<(),
             .iter()
             .any(|s| s.extra.contains_key("reimburses") || s.extra.contains_key("loanAllocations"))
     {
-        return Err("The bank transaction no longer matches this deposit.".into());
+        return Err(t!("The bank transaction no longer matches this deposit."));
     }
     // Preserve imported evidence, memo, clearance and durable line identities.
     let same = x.splits.len() == tx.splits.len()
@@ -586,14 +600,14 @@ fn link_or_create(b: &mut Budget, tx: Transaction, existing: bool) -> Result<(),
                 .zip(&tx.splits)
                 .any(|(a, b)| a.category_id != b.category_id))
     {
-        return Err("A reconciled entry cannot be reclassified.".into());
+        return Err(t!("A reconciled entry cannot be reclassified."));
     }
     if !same
         && (x.splits.len() > 1
             || x.transfer_status == Some(Cleared::Reconciled)
             || x.splits.iter().any(|s| ledger::transfer(s).is_some()))
     {
-        return Err("Review the existing transfer splits before linking this credit.".into());
+        return Err(t!("Review the existing transfer splits before linking this credit."));
     }
     let mut lines = tx.splits;
     for (old, line) in x.splits.iter().zip(&mut lines) {
@@ -609,7 +623,7 @@ fn link_or_create(b: &mut Budget, tx: Transaction, existing: bool) -> Result<(),
     }
     if x.transfer_account_id != tx.transfer_account_id {
         if x.transfer_status == Some(Cleared::Reconciled) {
-            return Err(LINK_ERROR.into());
+            return Err(link_error());
         }
         x.transfer_account_id = tx.transfer_account_id;
         if x.transfer_account_id.is_none() {
@@ -655,7 +669,7 @@ fn open(seed: &str, b: &mut Budget, rows: &mut Vec<Term>, p: &Value) -> Result<(
     };
     configure(&mut t, p)?;
     if !cash(b, &t.destination) || !category(b, &t.category_id) {
-        return Err("Choose a cash account and a valid funding category.".into());
+        return Err(t!("Choose a cash account and a valid funding category."));
     }
     if text(p, "mode") == "existing" {
         let balance = crate::accounts::balances(b)?
@@ -668,12 +682,12 @@ fn open(seed: &str, b: &mut Budget, rows: &mut Vec<Term>, p: &Value) -> Result<(
             .map(Term::remaining)
             .sum();
         if balance - used < principal {
-            return Err("This principal exceeds the unallocated balance. Choose a funding transfer instead.".into());
+            return Err(t!("This principal exceeds the unallocated balance. Choose a funding transfer instead."));
         }
     } else {
         let source = optional(p, "source").unwrap_or_else(|| t.destination.clone());
         if !cash(b, &source) {
-            return Err("Choose a cash account for funding.".into());
+            return Err(t!("Choose a cash account for funding."));
         }
         let existing = optional(p, "transactionId");
         let id = existing.clone().unwrap_or_else(|| format!("fund-{seed}"));
@@ -710,7 +724,7 @@ fn settle(seed: &str, b: &mut Budget, t: &mut Term, p: &Value) -> Result<Option<
             .filter(|v| *v > 0 && *v < left)
             .ok_or("Enter less than the outstanding principal.")?,
         "payout" | "renewAll" | "renewPrincipal" => 0,
-        _ => return Err("Choose a deposit action.".into()),
+        _ => return Err(t!("Choose a deposit action.")),
     };
     let renewing = mode.starts_with("renew");
     let profit = money(p, "profit")?.unwrap_or(0);
@@ -754,17 +768,17 @@ fn settle(seed: &str, b: &mut Budget, t: &mut Term, p: &Value) -> Result<Option<
     };
     let fee_cat = optional(p, "feeCategoryId");
     if optional(p, "profitTransactionId").is_some() && profit > 0 {
-        return Err("For a separate profit credit, select a different receiving account or record a payout first.".into());
+        return Err(t!("For a separate profit credit, select a different receiving account or record a payout first."));
     }
     if !cash(b, &destination)
         || !category(b, &cat)
         || !category(b, &fee_cat)
         || (fee > 0 && (mode != "renewAll" || on_budget) && fee_cat.is_none())
     {
-        return Err("Choose the receiving account and a category for any fee.".into());
+        return Err(t!("Choose the receiving account and a category for any fee."));
     }
     if !valid_money(net) || net < 0 || net == 0 && (!renewing || profit + fee > 0) {
-        return Err("Check the payout and fee amounts.".into());
+        return Err(t!("Check the payout and fee amounts."));
     }
     let mut payment = Payment {
         id: seed.into(),
@@ -833,7 +847,7 @@ fn settle(seed: &str, b: &mut Budget, t: &mut Term, p: &Value) -> Result<Option<
             .collect();
         payment.transaction_id = Some(id)
     } else if optional(p, "transactionId").is_some() {
-        return Err("There is no cash movement to match.".into());
+        return Err(t!("There is no cash movement to match."));
     }
     if mode == "partial" {
         // After a principal change the old return quote is unreliable.
@@ -872,18 +886,18 @@ pub fn apply(b: &mut Budget, p: &Value) -> Result<(), String> {
 /// Callers generate this ID locally, independently of the supplied form.
 pub fn apply_seeded(b: &mut Budget, p: &Value, seed: &str) -> Result<(), String> {
     if seed.is_empty() || seed.len() > 64 {
-        return Err(LINK_ERROR.into());
+        return Err(link_error());
     }
     let mut rows = terms(b)?;
     let mode = text(p, "mode");
     if let Some(a) = optional(p, "profitDestination") {
         if !cash(b, &a) {
-            return Err("Choose an open account for the profit.".into());
+            return Err(t!("Choose an open account for the profit."));
         }
     }
     if mode != "edit" && text(p, "date") > crate::calendar::local_today().as_str() {
         return Err(
-            "Wait for the actual posting date. Future payments belong in the maturity plan.".into(),
+            t!("Wait for the actual posting date. Future payments belong in the maturity plan."),
         );
     }
     if !b
@@ -891,14 +905,14 @@ pub fn apply_seeded(b: &mut Budget, p: &Value, seed: &str) -> Result<(), String>
         .iter()
         .any(|a| a.id == text(p, "accountId") && is_account(a) && !a.archived)
     {
-        return Err("Choose an open term deposit account.".into());
+        return Err(t!("Choose an open term deposit account."));
     }
     if matches!(mode, "includeBudget" | "excludeBudget") {
         return budgeting::change(b, p);
     }
     if let Some(v) = optional(p, "budgetStatus") {
         if (v == "on") != budgeting::included(b, text(p, "accountId")) {
-            return Err(budgeting::STALE.into());
+            return Err(budgeting::stale());
         }
     }
     if mode == "batch" {
@@ -912,7 +926,7 @@ pub fn apply_seeded(b: &mut Budget, p: &Value, seed: &str) -> Result<(), String>
             .ok_or("This certificate is no longer active.")?;
         if let Some(stamp) = p.get("revision").and_then(Value::as_str) {
             if stamp != revision(t) {
-                return Err("This certificate changed. Review it again.".into());
+                return Err(t!("This certificate changed. Review it again."));
             }
         }
         if matches!(mode, "link" | "unlink") {
@@ -920,7 +934,7 @@ pub fn apply_seeded(b: &mut Budget, p: &Value, seed: &str) -> Result<(), String>
         } else if mode == "edit" {
             configure(t, p)?;
             if !cash(b, &t.destination) {
-                return Err("Choose an open destination.".into());
+                return Err(t!("Choose an open destination."));
             }
         } else if let Some(next) = settle(seed, b, t, p)? {
             rows.push(next)
@@ -953,7 +967,7 @@ fn batch(seed: &str, b: &mut Budget, rows: &mut [Term], p: &Value) -> Result<(),
     day(date)?;
     let dest = text(p, "destination");
     if !cash(b, dest) {
-        return Err("Choose a cash account.".into());
+        return Err(t!("Choose a cash account."));
     }
     let expected = money(p, "total")?.ok_or("Confirm the full bank credit.")?;
     let mut parts = vec![];
@@ -969,7 +983,7 @@ fn batch(seed: &str, b: &mut Budget, rows: &mut [Term], p: &Value) -> Result<(),
         if p["revisions"][&t.id] != revision(t)
             || (!budgeting::included(b, &t.account_id) && !category(b, &t.category_id))
         {
-            return Err(LINK_ERROR.into());
+            return Err(link_error());
         }
         let start = parts.len();
         parts.push(split(
@@ -996,7 +1010,7 @@ fn batch(seed: &str, b: &mut Budget, rows: &mut [Term], p: &Value) -> Result<(),
     }
     if picked.len() < 2 || parts.iter().map(|s| s.amount as i128).sum::<i128>() != expected as i128
     {
-        return Err("Select at least two certificates. Principal and actual profit must add up to the full credit.".into());
+        return Err(t!("Select at least two certificates. Principal and actual profit must add up to the full credit."));
     }
     let existing = optional(p, "transactionId");
     let first = &rows[picked[0].0];
@@ -1015,7 +1029,7 @@ fn batch(seed: &str, b: &mut Budget, rows: &mut [Term], p: &Value) -> Result<(),
         .transactions
         .iter()
         .find(|x| x.id == id)
-        .ok_or(LINK_ERROR)?;
+        .ok_or_else(link_error)?;
     for (i, profit, range) in picked {
         let t = &mut rows[i];
         let legs = tx.splits[range]

@@ -89,6 +89,32 @@ pub fn specs() -> Vec<Spec> {
     }
     specs
 }
+/// Keep the model's available actions consistent with the open budget. Previous
+/// turns can still refer to unavailable actions, so dispatch checks them too.
+pub fn specs_for(budget: &Budget) -> Vec<Spec> {
+    let mut list = specs();
+    if crate::format::Reason::SavingsPlans.check_authoring(budget).is_err() {
+        list.retain(|s| !matches!(s.name, "propose_savings" | "propose_term_deposit" | "get_term_deposits" | "get_liquidity"));
+        for spec in &mut list {
+            match spec.name {
+                "get_savings_report" => spec.description = "Read savings balances, averages and changes. Interest and yield are unknown for this budget.",
+                "propose_account_changes" => {
+                    spec.description = "Add, rename, close or reopen accounts, adjust opening balances or credit limits, or change type within the same kind. Only offer listed account types.";
+                    for field in ["add", "setType"] {
+                        let properties = &mut spec.parameters["properties"][field]["items"]["properties"];
+                        if let Some(types) = properties["type"]["enum"].as_array_mut() {
+                            types.retain(|t| t != "termDeposit");
+                        }
+                        if let Some(fields) = properties.as_object_mut() { fields.remove("onBudget"); }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    list
+}
+
 /// The section 4 subcategory choice: `{"mode":"none"}` or `{"mode":"id","id":…}`.
 fn subcategory_choice(what: &str) -> Value {
     json!({
@@ -1010,10 +1036,12 @@ pub fn call(name: &str, args: &Value, ctx: &Context) -> Outcome {
         "get_bank_sync" => get_bank_sync(ctx),
         "get_holdings" => get_holdings(args, ctx),
         "get_savings_report" => savings::get(args, ctx),
-        "propose_savings" => savings::proposal(args, ctx),
+        "propose_savings" => crate::format::Reason::SavingsPlans.check_authoring(ctx.budget)
+            .map_err(for_user).and_then(|_| savings::proposal(args, ctx)),
         "get_liquidity" => term_deposits::liquidity(args,ctx),
         "get_term_deposits" => term_deposits::get(args, ctx),
-        "propose_term_deposit" => term_deposits::proposal(args, ctx),
+        "propose_term_deposit" => crate::format::Reason::TermDeposits.check_authoring(ctx.budget)
+            .map_err(for_user).and_then(|_| term_deposits::proposal(args, ctx)),
         "get_investments_report" => get_investments_report(args, ctx),
         "get_app_guide" => read(super::guide::lookup(args, ctx.platform), tr("Looked at the app guide").to_owned()),
         "project_loan" => project_loan(args, ctx),
@@ -2604,6 +2632,9 @@ fn propose_account_changes(args: &Value, ctx: &Context) -> Result<Outcome, Strin
     for a in rows(args, "add") {
         let name = name_arg(a, "name", "the account a name")?;
         let (account_type, kind) = account_type_arg(a)?;
+        if account_type == "termDeposit" {
+            crate::format::Reason::TermDeposits.check_authoring(ctx.budget).map_err(for_user)?;
+        }
         let given = |key: &str| a.get(key).filter(|v| !v.is_null()).map(parse_money).transpose();
         let opening_balance = match (given("balance")?, given("owed")?) {
             (Some(_), Some(_)) => return Err(format!("{name}: give balance or owed, not both.")),
@@ -2640,6 +2671,9 @@ fn propose_account_changes(args: &Value, ctx: &Context) -> Result<Outcome, Strin
     for t in rows(args, "setType") {
         let account = account_arg(&names, t)?;
         let (account_type, kind) = account_type_arg(t)?;
+        if account_type == "termDeposit" {
+            crate::format::Reason::TermDeposits.check_authoring(ctx.budget).map_err(for_user)?;
+        }
         if kind != account.kind {
             return Err(format!("{} can't become {account_type}: that would change how it affects the budget. Its type can be one of the same kind; for another kind, add a new account.", account.name));
         }
@@ -3348,9 +3382,37 @@ pub mod tests {
         assert_eq!(call("no_such_tool", &json!({}), &ctx(&b, &files)).step, "Couldn't look that up");
     }
 
+    #[cfg(feature = "compatibility-release")]
+    #[test]
+    fn compatible_savings_tools_offer_only_representable_changes() {
+        let mut b = sample();
+        b.accounts.push(serde_json::from_value(json!({"id":"save","kind":"cash","accountType":"savings","name":"Reserve","archived":false,"openingBalance":30000})).unwrap());
+        let files = Files::empty();
+        let context = ctx(&b, &files);
+        let offered = specs_for(&b);
+        assert!(offered.iter().any(|s| s.name == "get_savings_report"));
+        for name in ["propose_savings", "propose_term_deposit"] {
+            assert!(!offered.iter().any(|s| s.name == name));
+            assert!(call(name, &json!({}), &context).proposal.is_none());
+        }
+        let accounts = offered.iter().find(|s| s.name == "propose_account_changes").unwrap();
+        assert!(!accounts.parameters.to_string().contains("termDeposit"));
+        let add = |kind| json!({"add":[{"name":"Test","type":kind,"balance":300}]});
+        assert!(call("propose_account_changes", &add("savings"), &context).proposal.is_some());
+        assert!(call("propose_account_changes", &add("termDeposit"), &context).proposal.is_none());
+        let report = call("get_savings_report", &json!({}), &context).output;
+        assert_eq!(report["combined"]["balance"], "300.00");
+        assert!(report["combined"]["netEarnings"].is_null());
+        assert!(report["accounts"][0]["yieldPercent"].is_null());
+        let sheets = workbook::sheets_from(&json!({"sheets":[{"type":"savings"}]}), &b, "2026-10").unwrap();
+        let grid = workbook::fill(&sheets[0], &b).unwrap();
+        assert_eq!(grid.columns.iter().map(|c| c.header.as_str()).collect::<Vec<_>>(), ["Month", "Liquid savings", "Savings growth"]);
+        assert!(grid.rows.iter().all(|row| row.len() == 3));
+    }
+
     #[test]
     fn savings_tools_use_report_revisions_and_the_same_ledger() {
-        let mut b=sample();
+        let mut b=Budget { schema_version: 5, ..sample() };
         b.accounts.push(serde_json::from_value(json!({"id":"save","kind":"cash","accountType":"savings","name":"Rainy day","archived":false,"openingBalance":3650000})).unwrap());
         let files=Files::empty();
         let data=call("get_savings_report",&json!({}),&ctx(&b,&files)).output;
@@ -3376,7 +3438,7 @@ pub mod tests {
 
     #[test]
     fn a_new_cd_can_be_on_budget_from_the_first_assistant_proposal() {
-        let b=sample();
+        let b=Budget { schema_version: 5, ..sample() };
         let files=Files::empty();
         let args=json!({"add":[{"name":"CD","type":"termDeposit","balance":300,"onBudget":true}]});
         let proposed=call("propose_account_changes",&args,&ctx(&b,&files)).proposal.unwrap();
@@ -3388,7 +3450,7 @@ pub mod tests {
 
     #[test]
     fn cd_membership_links_and_liquidity_use_the_reviewed_budget() {
-        let mut b=sample();
+        let mut b=Budget { schema_version: 5, ..sample() };
         b.accounts.push(serde_json::from_value(json!({"id":"cd","kind":"tracking","accountType":"termDeposit","name":"CD","archived":false,"openingBalance":50000})).unwrap());
         let files=Files::empty();
         let run=|b:&Budget,args:Value|{
@@ -3410,7 +3472,7 @@ pub mod tests {
 
     #[test]
     fn term_deposits_share_postings_and_review_ids() {
-        let mut b=sample();
+        let mut b=Budget { schema_version: 5, ..sample() };
         b.accounts.push(serde_json::from_value(json!({"id":"cd","kind":"tracking","accountType":"termDeposit","name":"Bank CD","archived":false,"openingBalance":0})).unwrap());
         let files=Files::empty();
         let args=json!({"mode":"open","accountId":"cd","destination":"checking","reference":"0021","date":"2026-09-16","principal":"300","maturity":"2026-10-16","quoted":"12.55","plan":"redeem"});

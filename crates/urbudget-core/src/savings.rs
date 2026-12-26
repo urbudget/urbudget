@@ -5,7 +5,7 @@ use crate::deposits::{
     report::{includes, month_range, today},
     text,
 };
-use crate::{calendar, domain::*, ledger};
+use crate::{calendar, domain::*, i18n::tr, ledger, t};
 use chrono::{Datelike, Months, NaiveDate};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -16,13 +16,15 @@ mod views;
 pub(crate) use forecast::project;
 pub use forecast::Estimate;
 pub use report::{csv, report};
-pub use views::{form, page};
+pub use views::form;
 #[cfg(test)]
 mod tests;
 
 pub const KEY: &str = "savingsPlans";
 const LINK:&str="This interest credit changed. Unlink it in Savings before editing its date, amount, category or receiving account.";
-const STALE: &str = "The savings account changed. Review it again.";
+fn stale() -> String {
+    t!("The savings account changed. Review it again.")
+}
 pub fn is_account(a: &Account) -> bool {
     a.kind == AccountKind::Cash && a.on_budget() && crate::accounts::account_type(a, 0) == "savings"
 }
@@ -136,7 +138,7 @@ pub(crate) fn validate(b: &Budget) -> Result<(), String> {
     for p in &plans {
         if !ids.insert(&p.id) || !accounts.get(p.id.as_str()).is_some_and(|a| is_account(a)) {
             return Err(
-                "Keep savings settings and interest history on their savings account.".into(),
+                t!("Keep savings settings and interest history on their savings account."),
             );
         }
         if let Some(c) = &p.carry {
@@ -227,16 +229,16 @@ fn credit(b: &mut Budget, plan: &mut Plan, p: &Value) -> Result<(), String> {
     let date = text(p, "date");
     let through = optional(p, "through").unwrap_or_else(|| date.into());
     if day(date)? > day(&calendar::local_today())? || day(&through)? > day(date)? {
-        return Err("Use the posted date and the last day covered by that payment.".into());
+        return Err(t!("Use the posted date and the last day covered by that payment."));
     }
     if plan.credits.iter().any(|c| c.id == through) {
-        return Err("Interest for this period is already recorded.".into());
+        return Err(t!("Interest for this period is already recorded."));
     }
     let destination = optional(p, "destination")
         .or_else(|| plan.terms_on(&through).map(|t| t.destination.clone()))
         .unwrap_or_else(|| plan.id.clone());
     if !cash(b, &destination) {
-        return Err("Choose an open savings or checking account.".into());
+        return Err(t!("Choose an open savings or checking account."));
     }
     let amount = money(p, "amount")?
         .filter(|n| *n > 0)
@@ -261,9 +263,9 @@ fn credit(b: &mut Budget, plan: &mut Plan, p: &Value) -> Result<(), String> {
                     && eligible(x)
                     && !claimed.contains(&x.id)
         }) {
-            return Err("A credit with this date and amount already exists. Review it and match it before adding another.".into());
+            return Err(t!("A credit with this date and amount already exists. Review it and match it before adding another."));
         }
-        let account = b.accounts.iter().find(|a| a.id == plan.id).ok_or(STALE)?;
+        let account = b.accounts.iter().find(|a| a.id == plan.id).ok_or_else(stale)?;
         let payee = interest_name(account);
         let split = crate::deposits::split(&id, amount, None, None, &payee);
         b.transactions.push(Transaction {
@@ -294,7 +296,7 @@ fn credit(b: &mut Budget, plan: &mut Plan, p: &Value) -> Result<(), String> {
 fn interest_name(a: &Account) -> String {
     format!(
         "{} · {}",
-        crate::deposits::views::l("Savings interest", "أرباح الادخار"),
+        tr("Savings interest"),
         a.name
     )
     .chars()
@@ -311,7 +313,7 @@ pub fn apply(b: &mut Budget, p: &Value) -> Result<(), String> {
             && is_account(a)
             && (!a.archived || matches!(mode, "unlinkCredit" | "unlinkGoal" | "removeRate"))
     }) {
-        return Err("Choose a savings account.".into());
+        return Err(t!("Choose a savings account."));
     }
     let mut plans = read(b)?;
     if !plans.iter().any(|v| v.id == account) {
@@ -320,9 +322,9 @@ pub fn apply(b: &mut Budget, p: &Value) -> Result<(), String> {
             ..Default::default()
         })
     }
-    let plan = plans.iter_mut().find(|v| v.id == account).ok_or(STALE)?;
+    let plan = plans.iter_mut().find(|v| v.id == account).ok_or_else(stale)?;
     if optional(p, "revision").is_some_and(|r| r != plan.revision()) {
-        return Err(STALE.into());
+        return Err(stale());
     }
     match mode {
         "configure" => {
@@ -330,7 +332,7 @@ pub fn apply(b: &mut Budget, p: &Value) -> Result<(), String> {
             day(date)?;
             let destination = optional(p, "destination").unwrap_or_else(|| account.into());
             if !cash(b, &destination) {
-                return Err("Choose an open receiving account.".into());
+                return Err(t!("Choose an open receiving account."));
             }
             let terms = Terms {
                 id: date.into(),
@@ -353,7 +355,7 @@ pub fn apply(b: &mut Budget, p: &Value) -> Result<(), String> {
         "removeRate" => {
             let id = text(p, "id");
             plan.terms
-                .remove(plan.terms.iter().position(|t| t.id == id).ok_or(STALE)?);
+                .remove(plan.terms.iter().position(|t| t.id == id).ok_or_else(stale)?);
             if plan.terms.is_empty() {
                 plan.carry = None;
             }
@@ -365,7 +367,7 @@ pub fn apply(b: &mut Budget, p: &Value) -> Result<(), String> {
                 .iter()
                 .any(|v| v.id == id && v.payment_account().is_none() && v.eligible_for_attention())
             {
-                return Err("Choose a current budget category.".into());
+                return Err(t!("Choose a current budget category."));
             }
             let target = money(p, "target")?;
             plan.goals.retain(|v| v.id != id);
@@ -377,15 +379,15 @@ pub fn apply(b: &mut Budget, p: &Value) -> Result<(), String> {
         "unlinkGoal" => {
             let id = text(p, "id");
             plan.goals
-                .remove(plan.goals.iter().position(|t| t.id == id).ok_or(STALE)?);
+                .remove(plan.goals.iter().position(|t| t.id == id).ok_or_else(stale)?);
         }
         "credit" => credit(b, plan, p)?,
         "unlinkCredit" => {
             let id = text(p, "id");
             plan.credits
-                .remove(plan.credits.iter().position(|t| t.id == id).ok_or(STALE)?);
+                .remove(plan.credits.iter().position(|t| t.id == id).ok_or_else(stale)?);
         }
-        _ => return Err("Choose a savings action.".into()),
+        _ => return Err(t!("Choose a savings action.")),
     }
     save(b, plans);
     validate(b)

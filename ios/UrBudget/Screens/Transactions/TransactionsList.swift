@@ -478,6 +478,10 @@ struct TransactionsList: View {
     @State private var connectingBroker = false
     /// An investment account's page of performance and holdings, pushed over its register (HoldingsPage.swift).
     @State private var holdingsOpen = false
+    /// A savings or certificate account's own page, pushed the same way (DepositPages.swift), and
+    /// the form a step on its card opened.
+    @State private var depositsOpen = false
+    @State private var depositDesk = DepositDesk()
     @State private var deposits: DepositsRequest?
     /// A positions file or a typed value being brought into an investment account (HoldingsSetup.swift).
     @State private var holdingsSetup = HoldingsSetupState()
@@ -999,8 +1003,12 @@ struct TransactionsList: View {
                 .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 10, trailing: 16))
                 .listRowBackground(Color.groupedBackground)
             }
-            if store.supportsDeposits, let account, !selecting, account.text("accountType") == "termDeposit" || account.isSavingsAccount {
-                Section { TermDepositEntry(account: account.text("id"), savings: account.isSavingsAccount) }
+            // What a savings account earns, or the certificates a term deposit account holds (TermDeposits.swift).
+            if store.supportsDeposits, let account, !selecting, account.keepsDeposits {
+                Section { DepositCard(account: account, desk: depositDesk) { depositsOpen = true } }
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 10, trailing: 16))
+                .listRowBackground(Color.groupedBackground)
             }
             // What an investment account holds, as its broker reports it (Holdings.swift).
             if let account, !selecting, let held = Investments.holdings(store.budget, account: target.account) {
@@ -1142,6 +1150,10 @@ struct TransactionsList: View {
         .navigationDestination(isPresented: $holdingsOpen) {
             if let account { HoldingsPageView(account: account) }
         }
+        .navigationDestination(isPresented: $depositsOpen) {
+            if store.supportsDeposits, let account { DepositPageView(account: account) }
+        }
+        .sheet(item: $depositDesk.form) { DepositFormSheet(request: $0) }
         .sheet(item: $deposits) { request in DepositsReview(request: request) {} }
         .holdingsSetup($holdingsSetup) { connectingBroker = true }
     }

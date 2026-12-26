@@ -8,6 +8,7 @@ import {
   Download,
   EyeOff,
   Landmark,
+  PiggyBank,
   Scale,
   SlidersHorizontal,
   Telescope,
@@ -32,7 +33,9 @@ import { ByCategory, ByPayee, OverTime, SpendingCalendar } from "./reports/Spend
 import { CashFlow, IncomeBreakdown, IncomeExpense } from "./reports/Income";
 import { AgeOfMoney, BalanceSheet, Balances, NetWorth } from "./reports/Wealth";
 import { Forecast } from "./reports/Forecast";
-import { TermDeposits } from "./TermDeposits";
+import { backsBudget } from "./deposits";
+import { Liquidity } from "./Liquidity";
+import { DepositsPart, DepositsReport, SavingsDeposits } from "./reports/SavingsDeposits";
 import { Investing, type InvestmentsReport } from "./reports/Investing";
 import { Overview, warmOverviewCards } from "./reports/Overview";
 import { holdingAccounts } from "./reports/portfolio";
@@ -58,6 +61,7 @@ type ViewId =
   | "balances"
   | "balance"
   | "savingsDeposits"
+  | "liquidity"
   | "deposits"
   | "performance"
   | "allocation"
@@ -78,6 +82,8 @@ type ViewInfo = {
   own?: boolean;
   /** It has no months to choose: it looks ahead from today, or at today alone. */
   dateless?: boolean;
+  /** It's of the whole budget, so nothing is left out of it, and there's no file of it. */
+  whole?: boolean;
 };
 type ReportInfo = {
   id: ReportKey;
@@ -181,9 +187,19 @@ const REPORTS: ReportInfo[] = [
   {
     id: "savingsDeposits",
     label: msg("Savings & Deposits"),
-    question: msg("Available balances, term deposits and earnings."),
-    icon: Landmark,
-    views: [{ id: "savingsDeposits", label: msg("Savings & Deposits"), blurb: msg("Available balances, term deposits and earnings."), own: true }],
+    question: msg("How are my savings doing?"),
+    icon: PiggyBank,
+    views: [
+      { id: "savingsDeposits", label: msg("Balances"), blurb: msg("Available balances, term deposits and earnings."), own: true },
+      {
+        id: "liquidity",
+        label: msg("Liquidity"),
+        blurb: msg("What your whole budget can spend today, and what's locked in certificates."),
+        own: true,
+        dateless: true,
+        whole: true,
+      },
+    ],
   },
   {
     id: "forecast",
@@ -570,11 +586,12 @@ export function Reports({
   const depositIds = useMemo(() => new Set(budget.accounts.filter(a => a.accountType === "termDeposit").map(a => a.id)), [budget.accounts]);
   const savingsIds = useMemo(() => new Set([...depositIds, ...budget.accounts.filter(isSavingsAccount).map(a => a.id)]), [budget.accounts, depositIds]);
   const reports = useMemo(() => {
-    const visible = supportsDeposits(budget) && savingsIds.size ? REPORTS : REPORTS.filter(r => r.id !== "savingsDeposits");
+    const locks = supportsDeposits(budget) && backsBudget(budget);
+    const visible = REPORTS.flatMap(r => r.id !== "savingsDeposits" ? [r] : !savingsIds.size ? [] : [locks ? r : { ...r, views: r.views.filter(v => v.id !== "liquidity") }]);
     if (!depositIds.size) return held.size ? visible : visible.filter(r => r.id !== "investments");
     const deposits: ViewInfo = { id: "deposits", label: msg("Term deposits"), blurb: msg("Upcoming maturities and deposit earnings."), own: true };
     return visible.map(r => r.id !== "investments" ? r : { ...r, views: held.size ? [...r.views, deposits] : [deposits] });
-  }, [held, depositIds, savingsIds, budget.schemaVersion]);
+  }, [held, depositIds, savingsIds, budget.accounts, budget.schemaVersion]);
   // Reports opens on the overview when the app starts, and afterwards where the person was.
   const [at, setAt] = useState<{ place: Place; views: Views }>(() => {
     const views = loadViews();
@@ -923,7 +940,7 @@ export function Reports({
             )}
             <p className="report-blurb">{t(view.blurb)}</p>
           </div>
-          <div className="report-filter-row">
+          {!view.whole && <div className="report-filter-row">
             {!view.dateless && <PeriodBar period={period} today={thisMonth} earliest={earliest} onChange={setPeriod} />}
             <Filters label={inForce} narrowed={narrowedAccounts || narrowedCategories}>
               <MultiFilter
@@ -955,7 +972,7 @@ export function Reports({
                 <Download size={15} /> {t("Export CSV")}
               </button>
             )}
-          </div>
+          </div>}
           {/* Another twelve months' columns can't stand in for these: until they're in, their room is kept. */}
           {strips && (
             <div className="month-strip-room" ref={stripRoom.ref} style={stripRoom.style}>
@@ -973,7 +990,7 @@ export function Reports({
               )}
             </div>
           )}
-          {leftOut}
+          {!view.whole && leftOut}
           {figure && lineQuery && (
           <TransactionsDialog
             budget={budget}
@@ -988,12 +1005,13 @@ export function Reports({
         )}
         {forecasting ? (
             <Forecast key={budgetId} budget={budget} accounts={accounts} inspect={inspect} edit={edit} />
+          ) : view.id === "liquidity" ? (
+            <Liquidity budget={budget} />
           ) : savings ? (
-            <TermDeposits budget={budget} savings filter={filter} />
+            <SavingsDeposits budget={budget} filter={filter} onOpenAccount={openAccount} />
           ) : view.id === "deposits" ? (
-            <TermDeposits budget={budget} filter={filter} />
+            <DepositsReport budget={budget} filter={filter} onOpenAccount={openAccount} />
           ) : investing ? (<>
-            {depositIds.size > 0 && <TermDeposits budget={budget} filter={filter} focus={view.id} />}
             {(!filter.accountIds.length || filter.accountIds.some(id => held.has(id))) && <Investing
               key={budgetId}
               report={view.id as InvestmentsReport}
@@ -1001,6 +1019,7 @@ export function Reports({
               filter={{ from: filter.from, to: filter.to, accountIds: filter.accountIds }}
               onOpenAccount={openAccount}
             />}
+            {depositIds.size > 0 && <DepositsPart budget={budget} filter={filter} view={view.id} onOpenAccount={openAccount} />}
           </>) : !scope ? (
             // Room for the figures, the size the last ones took, with a spinner once they're slow.
             error ? null : <div ref={room.ref} style={room.style}><Placeholder /></div>

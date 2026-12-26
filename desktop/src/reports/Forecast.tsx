@@ -167,6 +167,14 @@ export function forecastView(data: ForecastData, start: string) {
   return { ...data, days, rows };
 }
 
+/** What a chart of days ahead writes under one: today, then the first of each month. */
+export const dayTick = (day: string, i: number) =>
+  i === 0
+    ? t("Today")
+    : day.endsWith("-01")
+      ? (monthNames()?.[Number(day.slice(5, 7)) - 1] ?? new Date(`${day}T12:00:00`).toLocaleDateString("en-GB", { month: "short" }))
+      : null;
+
 /** An amount the forecast assumes, typed in place: shown formatted, edited as a number, saved on Enter or leaving. */
 function AssumedAmount({ label, amount, disabled, onSave }: { label: string; amount: number; disabled?: boolean; onSave: (amount: number | null) => void }) {
   const [draft, setDraft] = useState<string | null>(null);
@@ -465,14 +473,7 @@ export function Forecast({
           )}
           format={fmt}
           height={280}
-          tick={(d, i) =>
-            i === 0
-              ? t("Today")
-              : d.endsWith("-01")
-                ? (monthNames()?.[Number(d.slice(5, 7)) - 1] ??
-                  new Date(`${d}T12:00:00`).toLocaleDateString("en-GB", { month: "short" }))
-                : null
-          }
+          tick={dayTick}
           title={formatDate}
         />
         <Legend

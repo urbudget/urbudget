@@ -4,7 +4,7 @@ One repository holds three apps, and each is released on its own: its own versio
 and its own release workflow. The website and server (`web/`) have no tag: the **Deploy site**
 workflow puts `main` live ([deploy.yml](.github/workflows/deploy.yml), see the
 [website guide](web/README.md)). It's started by hand until the
-[December 2026 release](#the-december-2026-release) is out.
+[compatibility release](#compatibility-release-111) is out.
 
 | App | Version is in | Tag | Workflow | Where it goes |
 | --- | --- | --- | --- | --- |
@@ -68,6 +68,11 @@ configuration was removed from `desktop/` on 21 October 2026.
 
 ## Compatibility release 1.1.1
 
+Follow the [two-release scope and acceptance criteria](docs/plans/2026-12-26-compatibility-and-features.md).
+The next patch includes the redesigned savings balance report. New savings plans,
+term deposits, subcategories, richer loan records and sharing belong to the
+following feature release. Live notifications are an independent server rollout.
+
 See the [local qualification results](docs/reviews/2026-12-26-compatibility-release.md).
 Keep 1.1.0 held. Replace those submissions with the tested 1.1.1 builds. Every
 app must include the Rust `compatibility-release` feature. Verify the actual
@@ -77,7 +82,7 @@ Review the [deployment boundary](web/SYNC_V2.md#deployment-boundary)
 and the [mixed-version checks](web/SYNC_V2.md#mixed-app-versions) before rollout.
 
 Keep `SYNC_EFFECTS_ENABLED`, `SYNC_SHARING_ENABLED`, `SYNC_SHARING_PERCENT`,
-`SYNC_ADMISSIONS_ENABLED` and `SYNC_LIVE_ENABLED` at zero. No file conversion
+`SYNC_ADMISSIONS_ENABLED`, `SYNC_LIVE_ENABLED` and `SYNC_FAST_SAVES` at zero. No file conversion
 or new sharing. An existing preview with richer unsent data needs separate
 recovery. Updating all its other devices alone cannot open a closed server
 policy. Preserve the installation, its journal and a verified backup.
@@ -100,7 +105,7 @@ policy. Preserve the installation, its journal and a verified backup.
      with an old client returning with unsent edits. Keep the compatible Worker
      once upgraded clients have outstanding snapshot receipts or any budget has moved.
 2. **Send all three stores for review, held.** Reviewers use the live server, which is why it goes
-   first: an account that only has new apps syncs at once.
+   first. Check a new app and a released peer can each send and receive an ordinary purchase.
    - iOS: **Manually release this version**.
    - Android: turn on **Managed publishing** (Play Console → Publishing overview), then send it for
      Production.
@@ -148,7 +153,12 @@ Schedule shared budgets and live updates separately. The Durable Object needed f
 updates has its own deployment and rollback boundary. Local history trials do not enable
 file conversion or authorize a release.
 
-**Later feature release with term deposits and savings plans**
+**Following feature release**
+
+Use the [first-use acceptance checks](docs/plans/2026-12-26-compatibility-and-features.md#before-enabling-new-features).
+Do not ship the current non-compatibility writer unchanged. Verify ordinary
+budget creation and clearing still work on a released peer, and that an old
+budget can reach the new editors through a reviewed, optional upgrade.
 
 Creating a term deposit account or saving a savings plan requires budget schema 5 and SQLite protocol 7.
 Test the first edit with a copy of an older budget and verify the pre-upgrade backup.

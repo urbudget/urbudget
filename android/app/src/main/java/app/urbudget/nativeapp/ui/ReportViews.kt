@@ -4,6 +4,9 @@ import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.layout.fillMaxHeight
 import app.urbudget.nativeapp.AmountPrivacy
+import app.urbudget.nativeapp.DepositsOnlyView
+import app.urbudget.nativeapp.LiquidityView
+import app.urbudget.nativeapp.SavingsView
 import app.urbudget.nativeapp.SpendingSplit
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.animation.AnimatedVisibility
@@ -255,6 +258,8 @@ internal fun ChartPick.keepTo(view: ReportView) {
         is AgeView -> view.chart.keys
         is PerformanceView -> view.value.keys
         is InvestIncomeView -> view.chart?.keys.orEmpty()
+        is SavingsView -> view.balance.keys
+        is LiquidityView -> view.chart?.keys.orEmpty()
         else -> emptyList()
     }
     val parts = when (view) {
@@ -287,7 +292,7 @@ internal fun pinnedTitle(keys: List<String>, titles: List<String>, key: String?)
  * one once.
  */
 @Composable
-private fun PointStepper(keys: List<String>, titles: List<String>, pick: ChartPick) {
+internal fun PointStepper(keys: List<String>, titles: List<String>, pick: ChartPick) {
     val index = keys.indexOf(pick.month)
     val start = index < 0
     val label = titles.getOrNull(index) ?: stringResource(R.string.inspect_whole_range)
@@ -329,7 +334,7 @@ internal fun Modifier.disclosure(open: Boolean, toggle: () -> Unit, words: FoldW
  * under the line, which stays where it is.
  */
 @Composable
-private fun Disclosure(title: String, fold: Fold, content: @Composable ColumnScope.() -> Unit) {
+internal fun Disclosure(title: String, fold: Fold, content: @Composable ColumnScope.() -> Unit) {
     Column {
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).disclosure(fold.open, fold.toggle, foldWords(spokenAmounts(title)))
             .heightIn(min = 48.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -408,7 +413,7 @@ private fun accountOrders() = listOf(RowOrder.LISTED to stringResource(R.string.
 
 /** A tap that only counts while the figures are current. */
 @Composable
-private fun live(onClick: (() -> Unit)?): (() -> Unit)? = if (LocalStale.current) null else onClick
+internal fun live(onClick: (() -> Unit)?): (() -> Unit)? = if (LocalStale.current) null else onClick
 
 /**
  * One part of a white card on the grey page. A card's head, rows and foot are separate lazy items,
@@ -437,7 +442,7 @@ internal fun HelpText(text: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun EmptyText(text: String) {
+internal fun EmptyText(text: String) {
     Text(text, Modifier.fillMaxWidth().padding(vertical = 18.dp), color = ur.muted, style = MaterialTheme.typography.bodyMedium)
 }
 
@@ -738,6 +743,9 @@ internal fun LazyListScope.reportBody(view: ReportView, actions: ReportActions, 
         is PerformanceView -> performanceBody(view, actions, folds, pick)
         is AllocationView -> allocationBody(view, actions, pick, folds)
         is InvestIncomeView -> investIncomeBody(view, actions, folds, pick)
+        is SavingsView -> savingsBody(view, actions, folds, pick)
+        is LiquidityView -> liquidityBody(view, pick)
+        is DepositsOnlyView -> depositsPart(view.part, actions, folds)
     }
 }
 
@@ -1217,6 +1225,7 @@ private fun LazyListScope.performanceBody(v: PerformanceView, a: ReportActions, 
             RowOrder.RATE to stringResource(R.string.ibkr_return), RowOrder.NAME to stringResource(R.string.name_label)), order, nameDefault = false) }) { row, divider ->
         HoldingRow(row, divider, grow = false, Modifier, onClick = live(row.open?.let { account -> a.openHoldings?.let { open -> { open(account) } } }))
     }
+    v.deposits?.let { depositsPart(it, a, folds) }
     reportNotes("performance", v.notes, a)
 }
 
@@ -1248,6 +1257,7 @@ private fun LazyListScope.allocationBody(v: AllocationView, a: ReportActions, pi
     if (v.prices.isNotEmpty()) card("allocation:prices", v.prices, { it.key }, "figure", fold = folds.of("allocation:prices"), head = { PanelTitle(stringResource(R.string.holdings_prices_from)) }) { row, divider ->
         FigureRowView(row, null, divider)
     }
+    v.deposits?.let { depositsPart(it, a, folds) }
     val ledger = v.notes.firstOrNull { it.key == "ledger" }
     val differences = v.notes.filter { it.key.startsWith("ledger:") }
     if (ledger != null) panel("allocation:ledger") {
@@ -1287,6 +1297,7 @@ private fun LazyListScope.investIncomeBody(v: InvestIncomeView, a: ReportActions
             if (key in v.securities) FigureRowView(row, { pick.security = key }, divider)
             else FigureRowView(row.copy(subtitle = listOfNotNull(row.subtitle, stringResource(R.string.inspect_not_among_current_holdings)).joinToString(" · ")), null, divider)
         }
+    v.deposits?.let { depositsPart(it, a, folds) }
     reportNotes("investIncome", v.notes, a)
 }
 

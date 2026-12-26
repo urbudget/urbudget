@@ -54,6 +54,8 @@ import app.urbudget.nativeapp.assistantMorePage
 import app.urbudget.nativeapp.AssistantStart
 import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.CardDone
+import app.urbudget.nativeapp.keepsDeposits
+import app.urbudget.nativeapp.supportsDeposits
 import app.urbudget.nativeapp.NativePreferences
 import app.urbudget.nativeapp.NativeServices
 import app.urbudget.nativeapp.openShared
@@ -1055,7 +1057,9 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState, setup: Setu
             // An investment account's page in its register's place (HoldingsScreen.kt): it comes in from the
             // end over the register and goes back the same way, and the register keeps its own place meanwhile.
             else -> {
-                val holdingsId = accountFilter.takeIf { holdingsOpen && budget.row("accounts", it) != null }
+                val holdingsId = accountFilter.takeIf { id ->
+                    holdingsOpen && budget.row("accounts", id)?.let { !it.keepsDeposits() || budget.supportsDeposits } == true
+                }
                 if (holdingsOpen && holdingsId == null) LaunchedEffect(Unit) { holdingsFor = "" }
                 val ltr = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Ltr
                 AnimatedContent(holdingsId, Modifier.fillMaxSize(), transitionSpec = {
@@ -1067,7 +1071,9 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState, setup: Setu
                 }, label = "holdings page") { openId ->
                 val account = openId?.let { budget.row("accounts", it) }
                 if (account != null) pageStates.SaveableStateProvider("holdings:$openId") {
-                    HoldingsScreen(account, budget, vm, onBack = { holdingsFor = "" }, bar = common)
+                    // A savings or certificate account's page is its own (DepositPages.kt); it opens the same way.
+                    if (account.keepsDeposits()) DepositScreen(account, budget, vm, viewOnly, onBack = { holdingsFor = "" }, bar = common)
+                    else HoldingsScreen(account, budget, vm, onBack = { holdingsFor = "" }, bar = common)
                 }
             else TabViewport(tab, budget, state.summary, state.month, vm.replacements, ::pageSplit) { index ->
             pageStates.SaveableStateProvider(if (index == 1) "register:$accountFilter|$categoryFilter|$subcategoryFilter|$rangeFrom|$rangeThrough|$rangeSearch|${if (handoff != null) "search:$handoffKey" else ""}" else "tab:$index") {
@@ -1098,7 +1104,7 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState, setup: Setu
                 2 -> AccountsScreen(budget, state.summary, open = { account -> accountFilter = account.text("id"); categoryFilter = ""; tab = 1 },
                     edit = { openEditor("account", it) }, reconcile = { openEditor("reconcile", it) }, add = { openEditor("account") },
                     vm = vm, bar = common)
-                else -> ReportsScreen(budget, state.reports, state.summary, state.month, vm::selectMonth, vm, common,
+                else -> ReportsScreen(budget, state.reports, state.summary, state.month, vm::selectMonth, vm, common, viewOnly = viewOnly,
                     openRegister = { target -> openRegister(target, 3) },
                     setUpHoldings = { account -> if (account.isEmpty()) openPage("Investments") else holdingsSetup.choose(account) },
                     editing = editor != null, returned = reportsReturns, request = reportRequest) { openEditor("transaction", it) }

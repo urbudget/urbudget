@@ -364,13 +364,19 @@ pub fn fill(sheet: &Sheet, b: &Budget) -> Result<Grid, String> {
         Source::Months { from, to, account_ids } => months(from, to, account_ids, b)?,
         Source::Savings { from, to, account_ids } => {
             let report = urbudget_core::savings::report(b,&json!({"from":from,"to":to,"accountIds":account_ids}))?;
-            let columns = vec![col("Month",Kind::Month,false),col("Liquid savings",Kind::Money,false),
-                col("Term deposits",Kind::Money,false),col("Combined balance",Kind::Money,false),
-                col("Savings growth",Kind::Money,true),col("Savings interest",Kind::Money,true),
-                col("Deposit gain",Kind::Money,true),col("Net earnings",Kind::Money,true)];
-            let rows = report["months"].as_array().into_iter().flatten().map(|m|{
-                let mut row=vec![Cell::Month(m["month"].as_str().unwrap_or_default().into())];
-                row.extend(["liquid","locked","combined","growth","interest","depositGain","netEarnings"].map(|k|Cell::Money(m[k].as_i64().unwrap_or(0))));
+            let balances_only = report["balancesOnly"] == true;
+            let fields = [
+                ("liquid", "Liquid savings", false), ("locked", "Term deposits", false),
+                ("combined", "Combined balance", false), ("growth", "Savings growth", true),
+                ("interest", "Savings interest", true), ("depositGain", "Deposit gain", true),
+                ("netEarnings", "Net earnings", true),
+            ];
+            let shown = fields.iter().filter(|(key, _, _)| !balances_only || matches!(*key, "liquid" | "growth"));
+            let mut columns = vec![col("Month", Kind::Month, false)];
+            columns.extend(shown.clone().map(|(_, title, signed)| col(title, Kind::Money, *signed)));
+            let rows = report["months"].as_array().into_iter().flatten().map(|m| {
+                let mut row = vec![Cell::Month(m["month"].as_str().unwrap_or_default().into())];
+                row.extend(shown.clone().map(|(key, _, _)| Cell::Money(m[*key].as_i64().unwrap_or(0))));
                 row
             }).collect();
             (columns,rows,true)

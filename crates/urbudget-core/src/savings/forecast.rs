@@ -24,7 +24,7 @@ impl Estimate {
             amount: self.amount,
             payee: format!(
                 "{} · {}",
-                crate::deposits::views::l("Estimated savings interest", "أرباح الادخار المتوقعة"),
+                tr("Estimated savings interest"),
                 a.name
             ),
             account_id: self.destination.clone(),
@@ -65,7 +65,7 @@ impl Accrual {
                 .parse::<i128>()
                 .is_ok_and(|n| (0..=i128::from(MAX_SAFE_TOTAL) * SCALE).contains(&n))
         {
-            return Err("Invalid accrued interest.".into());
+            return Err(t!("Invalid accrued interest."));
         }
         Ok(())
     }
@@ -104,7 +104,7 @@ impl Accrual {
             self.days = 0;
         }
         if n > i128::from(MAX_SAFE_TOTAL) * SCALE {
-            return Err("Savings estimates exceed the safe numeric range.".into());
+            return Err(t!("Savings estimates exceed the safe numeric range."));
         }
         self.numerator = if pay { "0".into() } else { n.to_string() };
         Ok(pay.then_some(((n + SCALE / 2) / SCALE) as i64))
@@ -144,7 +144,7 @@ pub(super) fn historical(
             continue;
         };
         // Every supported cycle pays at least once each December.
-        let mut date = day(first)?.max(NaiveDate::from_ymd_opt(on.year() - 1, 1, 1).ok_or(STALE)?);
+        let mut date = day(first)?.max(NaiveDate::from_ymd_opt(on.year() - 1, 1, 1).ok_or_else(stale)?);
         let mut acc = Accrual::default();
         if let Some(c) = p.carry.as_ref().filter(|c| c.as_of <= until) {
             date = date.max(calendar::next_day(day(&c.as_of)?)?);
@@ -167,7 +167,7 @@ pub(super) fn historical(
             .accounts
             .iter()
             .find(|a| a.id == p.id)
-            .ok_or(STALE)?
+            .ok_or_else(stale)?
             .opening_balance
             + map.range(..date).map(|(_, n)| *n).sum::<i64>();
         while date <= on {
@@ -247,7 +247,7 @@ pub(crate) fn project(
             if amount == 0 || !open.contains(t.destination.as_str()) {
                 continue;
             }
-            let name = interest_name(b.accounts.iter().find(|a| a.id == p.id).ok_or(STALE)?);
+            let name = interest_name(b.accounts.iter().find(|a| a.id == p.id).ok_or_else(stale)?);
             // Each explicit occurrence covers at most one estimate. A credit to
             // its own source starts earning tomorrow, not on its payment day.
             let mut matched = None;
@@ -299,7 +299,7 @@ pub(crate) fn project(
             });
         }
         for (dest, amount) in after {
-            let n = cash.get_mut(dest).ok_or(STALE)?;
+            let n = cash.get_mut(dest).ok_or_else(stale)?;
             *n = n
                 .checked_add(amount)
                 .filter(|n| *n <= MAX_SAFE_TOTAL)

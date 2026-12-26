@@ -82,7 +82,7 @@ async fn turn(assistant: &Assistant, job: &Job, cancelled: &AtomicBool, written:
     // The tools are the ones the conversation began with, whatever this phone reads now: a
     // request's tools and instructions stay the same for its whole life (see `anthropic.rs`).
     let offered = assistant.peek_guarded(&job.folder, &job.thread_id, Some(cancelled), |t| t.bank_texts).map_err(other)?.unwrap_or(job.bank_texts);
-    let specs: Vec<_> = tools::specs().into_iter().filter(|s| offered || !phone::answers(s.name)).collect();
+    let specs: Vec<_> = tools::specs_for(&job.budget).into_iter().filter(|s| offered || !phone::answers(s.name)).collect();
     // Thinking a model refused to take back is left out once, and the round asked again.
     let mut without_thinking = false;
     for round in 0..ROUNDS {

@@ -1481,6 +1481,10 @@ export default function App() {
                 const card = budget.accounts.find((a) => a.id === id);
                 if (card) setDialog({ type: "payment", account: card });
               }}
+              onOpenLiquidity={() => {
+                setReportOpen({ place: "savingsDeposits", view: "liquidity", key: Date.now() });
+                setPage("reports");
+              }}
             />
           )}
           {page === "transactions" && (

@@ -231,3 +231,67 @@ fn invalid_rates_and_duplicate_links_are_refused() {
     )
     .is_err());
 }
+
+#[test]
+fn an_accounts_own_page_lists_every_credit_whatever_the_period() {
+    let b = write(
+        configured(),
+        json!({"mode":"credit","amount":"30","date":"2024-01-31","through":"2024-01-31","destination":"save"}),
+    );
+    let one = report(&b, &json!({"today":"2024-03-15","from":"2024-03","to":"2024-03","accountId":"save"})).unwrap();
+    assert_eq!(one["credits"], json!([]));
+    assert_eq!((&one["accounts"][0]["history"][0]["amount"], &one["accounts"][0]["history"][0]["id"]), (&json!(3000), &json!("2024-01-31")));
+    assert!(report(&b, &json!({"today":"2024-03-15"})).unwrap()["accounts"][0]["history"].is_null());
+}
+#[test]
+fn a_form_opens_on_what_is_likely_and_says_when_its_less_used_fields_hold_something() {
+    let ask = |b: &Budget, p: Value| {
+        let mut p = p;
+        p["accountId"] = json!("save");
+        p["today"] = json!("2024-01-31");
+        form(b, &p).unwrap()
+    };
+    // The category with the most waiting in it is the likely goal, not the first of the list.
+    let mut b = configured();
+    assert_eq!(ask(&b, json!({"mode":"goal"}))["fields"][0]["value"], "home");
+    b.assignments.push(serde_json::from_value(json!({"month":"2024-01","categoryId":"trip","amount":90000})).unwrap());
+    assert_eq!(ask(&b, json!({"mode":"goal"}))["fields"][0]["value"], "trip");
+    // A default under More options stays there; a choice someone made is in sight.
+    let credit = ask(&b, json!({"mode":"credit"}));
+    assert_eq!(credit["expanded"], false);
+    // With no entry that could be the credit, there's no list to match it from and nothing said about one.
+    let names = |form: &Value| form["fields"].as_array().unwrap().iter().map(|f| f["name"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+    assert!(!names(&credit).contains(&"transactionId".to_owned()) && credit["message"] == "");
+    let mut paid = b.clone();
+    paid.transactions.push(serde_json::from_value(json!({"id":"t1","date":"2024-01-31","accountId":"save","payee":"Interest","memo":"","amount":3056,"status":"cleared","splits":[{"amount":3056,"memo":""}]})).unwrap());
+    let credit = ask(&paid, json!({"mode":"credit"}));
+    assert_eq!(names(&credit)[0], "transactionId");
+    assert_ne!(credit["message"], "");
+    assert_eq!(ask(&b, json!({"mode":"configure"}))["expanded"], false);
+    let b = write(b, json!({"mode":"configure","rate":"1","date":"2024-01-01","method":"minimum365"}));
+    assert_eq!(ask(&b, json!({"mode":"configure"}))["expanded"], true);
+}
+
+#[test]
+fn compatible_savings_report_preserves_the_ledger_and_only_exports_known_figures() {
+    let mut b = sample();
+    b.accounts.retain(|a| a.id != "cd");
+    b.schema_version = 2;
+    b.accounts[0].name = "=Reserve".into();
+    let original = serde_json::to_value(&b).unwrap();
+    let p = json!({"today":"2024-01-31","from":"2024-01","to":"2024-01","accountIds":["save"]});
+    let view = commands::read(&b, "savingsReport", &p).unwrap();
+    assert_eq!(view["balancesOnly"], crate::format::COMPATIBILITY_RELEASE);
+    assert_eq!(view["accounts"][0]["average"], 3650000);
+    assert_eq!(view["combined"]["balance"], 3650000);
+    let export = csv(&b, &p).unwrap();
+    assert!(export.contains("'=Reserve"));
+    if crate::format::COMPATIBILITY_RELEASE {
+        assert!(export.contains("2024-01,36500.00,0.00"));
+        assert!(!export.contains("Interest") && !export.contains("yield"));
+    }
+    assert_eq!(original, serde_json::to_value(&b).unwrap());
+    b.schema_version = 5;
+    assert_eq!(report(&b, &p).unwrap()["balancesOnly"], false);
+    assert!(csv(&b, &p).unwrap().contains("Period yield %"));
+}

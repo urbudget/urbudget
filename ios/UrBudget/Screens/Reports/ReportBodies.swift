@@ -1027,7 +1027,7 @@ struct LinkedPerformance: View {
 /// period's arrows are (only the chart itself runs left to right). Between them, the point's name,
 /// which opens the list of them (or, over a day-by-day chart, lets go of it: a list of hundreds of
 /// days is no help).
-private struct PointStepper: View {
+struct PointStepper: View {
     let keys: [String]
     let titles: [String]
     @Binding var pin: String?

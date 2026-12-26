@@ -1,6 +1,8 @@
-use super::views::{choice, field, l, option};
+use super::views::{category_option, choice, field, role};
 use super::*;
-pub(super) const STALE: &str = "The deposit or budget changed. Review the change again.";
+pub(super) fn stale() -> String {
+    t!("The deposit or budget changed. Review the change again.")
+}
 pub(super) fn included(b: &Budget, id: &str) -> bool {
     b.accounts
         .iter()
@@ -55,18 +57,18 @@ pub(super) fn resize(t: &mut Term) {
 pub(super) fn link(b: &Budget, t: &mut Term, p: &Value) -> Result<(), String> {
     let id = text(p, "categoryId");
     if !included(b, &t.account_id) || p["revision"] != revision(t) {
-        return Err(STALE.into());
+        return Err(stale());
     }
     let index = t.links.iter().position(|x| x.id == id);
     if text(p, "mode") == "unlink" {
-        t.links.remove(index.ok_or(STALE)?);
+        t.links.remove(index.ok_or_else(stale)?);
     } else {
         if !b
             .categories
             .iter()
             .any(|c| c.id == id && c.payment_account().is_none() && c.eligible_for_attention())
         {
-            return Err("Choose an active budget category.".into());
+            return Err(t!("Choose an active budget category."));
         }
         let amount = money(p, "amount")?
             .filter(|n| *n > 0)
@@ -85,7 +87,7 @@ pub(super) fn link(b: &Budget, t: &mut Term, p: &Value) -> Result<(), String> {
 }
 pub(super) fn link_form(b: &Budget, t: &Term, p: &Value) -> Result<Value, String> {
     if !included(b, &t.account_id) {
-        return Err(STALE.into());
+        return Err(stale());
     }
     let unlink = text(p, "mode") == "unlink";
     let id = text(p, "categoryId");
@@ -97,17 +99,14 @@ pub(super) fn link_form(b: &Budget, t: &Term, p: &Value) -> Result<Value, String
         .map_or(id, |c| &c.name);
     let mut params = json!({"accountId":t.account_id,"id":t.id,"mode":p["mode"],"revision":revision(t),"budgetStatus":"on"});
     let mut fields = vec![];
-    let mut title = l("Link category", "ربط فئة").to_string();
+    let mut title = tr("Link category").to_string();
     let message = if unlink {
         if active.is_none() {
-            return Err(STALE.into());
+            return Err(stale());
         }
         params["categoryId"] = json!(id);
-        title = format!("{} · {name}", l("Unlink category", "إلغاء ربط الفئة"));
-        l(
-            "The category keeps its funds. This removes its link to this certificate.",
-            "تبقى أموال الفئة في الميزانية. يزول ربطها بهذه الشهادة فقط.",
-        )
+        title = format!("{} · {name}", tr("Unlink category"));
+        tr("The category keeps its funds. This removes its link to this certificate.")
     } else {
         let opts: Vec<_> = b
             .categories
@@ -121,33 +120,27 @@ pub(super) fn link_form(b: &Budget, t: &Term, p: &Value) -> Result<Value, String
                         c.id == id
                     })
             })
-            .map(|c| option(&c.id, &format!("{} · {}", c.group, c.name)))
+            .map(category_option)
             .collect();
-        let selected = text(
-            opts.first().ok_or(l(
-                "No available category to link.",
-                "لا توجد فئة متاحة للربط.",
-            ))?,
-            "id",
-        )
-        .to_owned();
+        let selected = views::fullest(b, &report::today(p)?, &opts)?
+            .ok_or(tr("No available category to link."))?;
         let left = t.remaining() - t.links.iter().map(|x| x.amount).sum::<i64>();
-        fields.push(choice(
+        fields.push(role("category", choice(
             "categoryId",
-            l("Budget category", "فئة الميزانية"),
+            tr("Budget category"),
             &selected,
             opts,
-        ));
+        )));
         fields.push(field(
             "amount",
-            l("Locked amount", "المبلغ المربوط"),
+            tr("Locked amount"),
             &decimal(active.map_or(left, |x| x.amount)),
             "money",
         ));
-        l("This identifies locked funds without assigning money. Withdrawals use unlinked principal first, then reduce links proportionally.","يحدد هذا المبلغ المربوط دون تخصيص المال. يخصم السحب من الأصل غير المرتبط أولًا ثم يخفض المبالغ المرتبطة بالتناسب.")
+        tr("Shows which category the locked money belongs to. No money moves. A withdrawal uses what isn't linked first, then lowers every link by the same share.")
     };
     Ok(
-        json!({"title":title,"message":message,"fields":fields,"params":params,"save":l("Save","حفظ"),"cancel":l("Cancel","إلغاء")}),
+        json!({"title":title,"message":message,"fields":fields,"params":params,"save":tr("Save"),"cancel":tr("Cancel")}),
     )
 }
 fn set(b: &mut Budget, id: &str, enabled: bool) -> Result<(), String> {
@@ -155,9 +148,9 @@ fn set(b: &mut Budget, id: &str, enabled: bool) -> Result<(), String> {
         .accounts
         .iter_mut()
         .find(|a| a.id == id && is_account(a) && !a.archived)
-        .ok_or(STALE)?;
+        .ok_or_else(stale)?;
     if a.on_budget() == enabled {
-        return Err(STALE.into());
+        return Err(stale());
     }
     a.extra.insert("onBudget".into(), json!(enabled));
     // User-entered internal transfers can have no splits. A transfer crossing
@@ -217,17 +210,17 @@ pub(super) fn membership_form(b: &Budget, p: &Value) -> Result<Value, String> {
         details.push(json!({"label":label,"before":left,"after":right}));
     };
     add(
-        l("Unassigned", "غير معيّن"),
+        tr("Unassigned"),
         before.ready_to_assign,
         next.ready_to_assign,
     );
     add(
-        l("Available in categories", "المتاح في الفئات"),
+        tr("Available in categories"),
         before.available,
         next.available,
     );
     add(
-        l("Budget income this month", "دخل الميزانية هذا الشهر"),
+        tr("Budget income this month"),
         before.income,
         next.income,
     );
@@ -245,8 +238,7 @@ pub(super) fn membership_form(b: &Budget, p: &Value) -> Result<Value, String> {
         .into_iter()
         .filter(|x| x.account_id == id || x.transfer_account_id.as_deref() == Some(id))
         .collect::<Vec<_>>();
-    let history = entries.len();
-    let a = b.accounts.iter().find(|a| a.id == id).ok_or(STALE)?;
+    let a = b.accounts.iter().find(|a| a.id == id).ok_or_else(stale)?;
     let revision = crate::financial::operation_id(&json!([
         id,
         enabled,
@@ -257,25 +249,25 @@ pub(super) fn membership_form(b: &Budget, p: &Value) -> Result<Value, String> {
         b.extra.get(KEY)
     ]));
     let title = if enabled {
-        l("Include in budget", "تضمين في الميزانية")
+        tr("Include in budget")
     } else {
-        l("Exclude from budget", "استبعاد من الميزانية")
+        tr("Exclude from budget")
     };
     let message = if enabled {
-        l("Applies to the full account history. Principal transfers become internal, previous category deductions are reversed, and reinvested profit counts as budget income. The balance stays locked.","يسري على سجل الحساب بالكامل. تصبح تحويلات الأصل داخلية وتُعكس خصومات الفئات السابقة وتُحتسب الأرباح المعاد استثمارها دخلًا للميزانية. يبقى الرصيد مربوطًا.")
+        tr("This covers the account's whole history. Deposits and withdrawals become moves within the budget, the category amounts they used are given back, and profit kept in counts as income. The balance stays locked.")
     } else {
-        l("Applies to the full account history. Principal leaves the budget, original transfer categories apply again, and reinvested profit leaves budget income. Category links become inactive.","يسري على سجل الحساب بالكامل. يخرج الأصل من الميزانية وتسري فئات التحويل الأصلية مجددًا وتُستبعد الأرباح المعاد استثمارها من الدخل. تصبح روابط الفئات غير نشطة.")
+        tr("This covers the account's whole history. The principal leaves the budget, its deposits and withdrawals use their categories again, and profit kept in no longer counts as income. Category links stop applying.")
     };
     Ok(
-        json!({"title":title,"message":format!("{} · {} {} · {month}",message,l("Entries reviewed","المعاملات المراجعة"),history),
+        json!({"title":title,"message":message,
         "review":details,"fields":[],"params":{"accountId":id,"mode":p["mode"],"revision":revision,"today":on},
-        "save":title,"cancel":l("Cancel","إلغاء")}),
+        "save":title,"cancel":tr("Cancel")}),
     )
 }
 pub(super) fn change(b: &mut Budget, p: &Value) -> Result<(), String> {
     let preview = membership_form(b, p)?;
     if preview["params"]["revision"] != p["revision"] {
-        return Err(STALE.into());
+        return Err(stale());
     }
     set(b, text(p, "accountId"), text(p, "mode") == "includeBudget")
 }
@@ -315,7 +307,7 @@ pub(crate) fn replace_category(
         let old = t.links.remove(index);
         if let Some(dest) = replacement {
             if let Some(other) = t.links.iter_mut().find(|link| link.id == dest) {
-                other.amount = other.amount.checked_add(old.amount).ok_or(LINK_ERROR)?;
+                other.amount = other.amount.checked_add(old.amount).ok_or_else(link_error)?;
             } else {
                 t.links.insert(
                     index,

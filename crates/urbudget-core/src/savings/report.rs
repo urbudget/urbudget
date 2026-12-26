@@ -145,6 +145,10 @@ pub fn report(b: &Budget, p: &Value) -> Result<Value, String> {
             .as_object_mut()
             .unwrap()
             .extend(s.fields(days).as_object().unwrap().clone());
+        // One account's page lists every credit posted for it, whatever the period.
+        if text(p, "accountId") == id {
+            entry["history"] = json!(plan.credits.iter().rev().map(|c| json!({"id":c.id,"date":c.date,"amount":c.amount,"destination":c.destination,"transactionId":c.transaction_id})).collect::<Vec<_>>());
+        }
         accounts.push(entry);
         totals.add(&s);
     }
@@ -167,7 +171,7 @@ pub fn report(b: &Budget, p: &Value) -> Result<Value, String> {
     }
     let through = day(&on)?
         .checked_add_months(Months::new(12))
-        .ok_or(STALE)?
+        .ok_or_else(stale)?
         .to_string();
     let mut estimates = vec![];
     let mut incomplete = plans
@@ -195,8 +199,11 @@ pub fn report(b: &Budget, p: &Value) -> Result<Value, String> {
         "growth":totals.closing-totals.opening+amount(deposits,"closing")-amount(deposits,"opening"),
         "netEarnings":totals.distributed+totals.retained+amount(deposits,"gain"),
         "projectedInterest":estimates.iter().map(|x|x.amount).sum::<i64>()});
+    // A compatible budget can have ordinary savings accounts without a way
+    // to identify interest. Do not present an unmeasured yield as zero.
+    let balances_only = crate::format::Reason::SavingsPlans.check_authoring(b).is_err();
     Ok(
-        json!({"today":on,"currency":b.currency,"from":from,"to":to,"days":days,"through":through,"incomplete":incomplete,
+        json!({"balancesOnly":balances_only,"today":on,"currency":b.currency,"from":from,"to":to,"days":days,"through":through,"incomplete":incomplete,
         "combined":combined,"savings":totals.fields(days),"accounts":accounts,"credits":credits,"goals":goals,"months":months,"estimates":estimates,"deposits":cd}),
     )
 }
@@ -215,6 +222,25 @@ pub fn csv(b: &Budget, p: &Value) -> Result<String, String> {
     };
     let n = |v: &Value, k: &str| decimal(amount(v, k));
     let mut write = |fields: Vec<String>| w.write_record(fields).map_err(|e| e.to_string());
+    if r["balancesOnly"] == true {
+        write(vec![
+            "Savings".into(), b.currency.clone(), text(&r, "from").into(),
+            text(&r, "to").into(), text(&r, "today").into(),
+        ])?;
+        write(vec!["Month".into(), "Balance".into(), "Change".into()])?;
+        for m in r["months"].as_array().into_iter().flatten() {
+            write(vec![text(m, "month").into(), n(m, "liquid"), n(m, "growth")])?;
+        }
+        write(["Savings account", "Balance today", "Opening", "Closing", "Average daily balance", "Growth"]
+            .into_iter().map(String::from).collect())?;
+        for a in r["accounts"].as_array().into_iter().flatten() {
+            write(vec![
+                safe(text(a, "name")), n(a, "balance"), n(a, "opening"),
+                n(a, "closing"), n(a, "average"), n(a, "growth"),
+            ])?;
+        }
+        return String::from_utf8(w.into_inner().map_err(|e| e.to_string())?).map_err(|e| e.to_string());
+    }
     write(vec![
         "Savings & Deposits".into(),
         b.currency.clone(),

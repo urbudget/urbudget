@@ -565,7 +565,8 @@ enum ReportMath {
         return Portfolio(from: json.text("from"), to: json.text("to"), total: total, months: months, accounts: accounts, allocation: allocation,
                          holdings: holdings, income: income, unfilled: json["unfilled"].array.map(\.string),
                          depositValues: Dictionary(uniqueKeysWithValues: json["termDeposits"].rows("months").map { ($0.text("month"), $0.long("balance")) }),
-                         depositGain: json["termDeposits"].isNull ? nil : json["termDeposits"]["totals"].long("gain"))
+                         depositGain: json["termDeposits"].isNull ? nil : json["termDeposits"]["totals"].long("gain"),
+                         deposits: json["termDeposits"].isObject ? json["termDeposits"] : nil)
     }
 
     /// The engine's balance sheet (`balanceSheet`).
@@ -1614,6 +1615,8 @@ struct Portfolio: Equatable, Sendable {
     var unfilled: [String]
     var depositValues: [String: Int64] = [:]
     var depositGain: Int64? = nil
+    /// The certificates' own report, for the accounts asked about that hold any (`DepositsPartModel`).
+    var deposits: JSON? = nil
 }
 
 struct ReportPayeeSpend: Equatable, Sendable {

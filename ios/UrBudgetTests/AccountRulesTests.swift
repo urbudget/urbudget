@@ -30,8 +30,9 @@ final class AccountRulesTests: XCTestCase {
         XCTAssertEqual(data["estimates"][0].text("destination"), "bank")
         XCTAssertEqual(data["estimates"][0].long("amount"), 3_100)
         XCTAssertEqual(data["savings"].long("earned"), 0)
-        let page = try NativeCore.engine("savingsPage", budget: budget, params: ["accountId": "save", "today": "2024-01-15"])
-        XCTAssertEqual(page["sections"][0]["rows"][0].rows("actions").count, 3)
+        XCTAssertEqual(data["accounts"][0]["current"].long("ratePpm"), 10_000)
+        let form = try NativeCore.engine("savingsForm", budget: budget, params: ["accountId": "save", "mode": "credit", "today": "2024-01-15"])
+        XCTAssertFalse(form.rows("fields").isEmpty)
     }
 
     func testBudgetedCDIsLockedUntilRedemption() throws {
@@ -64,9 +65,10 @@ final class AccountRulesTests: XCTestCase {
         XCTAssertEqual(receipts.map { $0.text("accountId") }, ["principal", "profit"])
         XCTAssertEqual(receipts.map { $0.long("amount") }, [250_000, 8_325])
         XCTAssertEqual(data["totals"].long("earned"), 0)
-        let alerts = try NativeCore.engine("termDepositAlerts", budget: budget, params: params)
-        XCTAssertEqual(alerts.rows("reminders").count, 1)
-        XCTAssertEqual(alerts.long("due"), 0)
+        let next = data["certificates"][0]["next"]
+        XCTAssertTrue(next.flag("maturity"))
+        XCTAssertTrue(next.flag("soon"))
+        XCTAssertFalse(next.flag("due"))
         let form = try NativeCore.engine("termDepositForm", budget: budget, params: ["accountId": "cd", "id": "t", "mode": "redeem"])
         XCTAssertEqual(form.rows("fields").first { $0.text("name") == "profitDestination" }?.text("value"), "profit")
     }

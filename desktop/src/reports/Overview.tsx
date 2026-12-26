@@ -1,4 +1,3 @@
-import { supportsDeposits } from "../budgetFeatures";
 import { useState, type ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 import { Spark } from "../charts/Charts";
@@ -72,8 +71,8 @@ export function Overview<K extends string>({
   const start = today();
   const savingsIds = budget.accounts.filter(a => isSavingsAccount(a) || a.accountType === "termDeposit").map(a => a.id);
   const params = { from, to, today: start, accountIds: [...chosen(hidden, savingsIds)] };
-  const savings = usePageData<{ combined: { balance: number; liquid: number; depositBalance: number }; months: { month: string; combined: number }[] }>(
-    "savingsReport", JSON.stringify(params), supportsDeposits(budget) && savingsIds.length ? signal => engineRead(budget, "savingsReport", params, signal) : null, [budget]);
+  const savings = usePageData<{ balancesOnly: boolean; combined: { growth: number; balance: number; liquid: number; depositBalance: number }; months: { month: string; combined: number }[] }>(
+    "savingsReport", JSON.stringify(params), savingsIds.length ? signal => engineRead(budget, "savingsReport", params, signal) : null, [budget]);
   const through = shiftDate(start, 0, AHEAD);
   const forecast = useForecast(budget, spendable, start, through);
   const months = data?.months ?? [];
@@ -149,7 +148,7 @@ export function Overview<K extends string>({
         if (!r) return null;
         return {
           figure: fmt(r.combined.balance),
-          note: t("Savings") + " " + fmt(r.combined.liquid) + " · " + t("Term deposits") + " " + fmt(r.combined.depositBalance),
+          note: r.balancesOnly ? t("Change") + " " + signed(r.combined.growth) : t("Savings") + " " + fmt(r.combined.liquid) + " · " + t("Term deposits") + " " + fmt(r.combined.depositBalance),
           points: r.months.map(m => ({ key: m.month, text: fmt(m.combined) })),
           chart: lines(r.months.map(m => m.combined), r.months.findIndex(m => m.month === active)),
         };
@@ -159,9 +158,8 @@ export function Overview<K extends string>({
         if (p?.termDeposits) {
           const deposits = p.termDeposits;
           const values = p.months.map((m, i) => m.value + (deposits.months[i]?.balance ?? 0));
-          const next = deposits.upcoming[0];
           return { figure: fmt(p.total.end + deposits.totals.closing),
-            note: `${t("Term deposits")} ${fmt(deposits.totals.closing)} · ${t("Gain")} ${signed(deposits.totals.gain)}${next ? ` · ${formatDate(next.date)}` : ""}`,
+            note: `${t("Term deposits")} ${fmt(deposits.totals.closing)} · ${t("Gain")} ${signed(deposits.totals.gain)}`,
             points: p.months.map((m, i) => ({ key: m.month, text: fmt(values[i]) })),
             chart: lines(values, p.months.findIndex(m => m.month === active)) };
         }

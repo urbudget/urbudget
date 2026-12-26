@@ -578,14 +578,10 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
         "reimbursementPreview" => encode(reimburse::preview(budget, &serde_json::from_value(p.clone()).map_err(|e| format!("Invalid reimbursement: {e}"))?)?),
         // The accounts as every client lists and uses them, with where a purchase in `purchase`'s
         // context starts (accounts.rs `view_with`).
-        "savingsPage" => crate::savings::page(budget, p),
         "savingsForm" => crate::savings::form(budget, p),
         "savingsReport" => crate::savings::report(budget, p),
         "savingsCsv" => encode(crate::savings::csv(budget, p)?),
         "liquidityReport" => crate::deposits::liquidity::report(budget,p),
-        "liquidityPage" => crate::deposits::liquidity::page(budget,p),
-        "termDepositAlerts" => crate::deposits::alerts(budget, p),
-        "termDepositPage" => crate::deposits::page(budget, p),
         "termDepositForm" => crate::deposits::form(budget, p),
         "termDepositReport" => crate::deposits::report(budget, p),
         "accountView" => encode(accounts::view_with(budget, &optional::<accounts::PurchaseContext>(p, "purchase")?.unwrap_or_default())?),

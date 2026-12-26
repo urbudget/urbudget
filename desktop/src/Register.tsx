@@ -30,7 +30,7 @@ import { getPref, usePref } from "./prefs";
 import { frequencies, useLoanActions } from "./Planning";
 import { isLoanEstimate, plannedLoanPaid } from "./loanQuote";
 import { isSavingsAccount, onBudget as inBudget } from "./accounts";
-import { TermDeposits } from "./TermDeposits";
+import { DepositAccount } from "./TermDeposits";
 import { LoanHeader } from "./LoanHeader";
 import { HoldingsHeader, holdingsOf } from "./Investments";
 import { accountIn, useAccountView } from "./accountView";
@@ -514,7 +514,7 @@ export function TransactionsPage({
         {/* Not in the register's pinned header, which stays put: this scrolls as one page. */}
         <div className="holdings-page">
           {balances}
-          {deposits || savings ? <>{views}<TermDeposits savings={savings} budget={budget} accountId={account.id} transform={register.transform} /></> :
+          {deposits || savings ? <DepositAccount key={account.id} savings={savings} budget={budget} accountId={account.id} transform={register.transform} views={views} /> :
             <HoldingsHeader budget={budget} account={account} balance={summary?.balance ?? account.openingBalance} views={views} />}
         </div>
       </div>

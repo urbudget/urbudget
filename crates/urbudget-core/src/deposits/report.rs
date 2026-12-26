@@ -46,9 +46,32 @@ pub(crate) fn month_range(p: &Value, on: &str) -> Result<(String, String), Strin
     let from = optional(p, "from").unwrap_or_else(|| format!("{}-01", &on[..4]));
     let to = optional(p, "to").unwrap_or_else(|| on[..7].into());
     if !valid_month(&from) || !valid_month(&to) || from > to {
-        return Err("Choose a valid report period.".into());
+        return Err(t!("Choose a valid report period."));
     }
     Ok((from, to))
+}
+/// What a certificate does next: its first payment not recorded yet, whether the day has come
+/// (`due`) or comes within a week (`soon`), and, once it's due, the entries that would settle it.
+fn next(t: &Term, now: NaiveDate) -> Value {
+    let Some((date, profit, cash)) = t.projections().into_iter().next() else {
+        return Value::Null;
+    };
+    let Ok(on) = day(&date) else {
+        return Value::Null;
+    };
+    let maturity = date == t.maturity;
+    let due = on <= now;
+    let actions: &[&str] = match t.plan.as_str() {
+        _ if !due => &[],
+        _ if !maturity => &["payout"],
+        "redeem" => &["redeem"],
+        "renewPrincipal" => &["renewPrincipal"],
+        "renewAll" => &["renewAll"],
+        _ => &["redeem", "renewAll"],
+    };
+    json!({"date":date,"principal":if maturity{t.remaining()}else{0},"profit":profit,"cash":cash,
+        "maturity":maturity,"due":due,"soon":!due && (on - now).num_days() <= 7,
+        "unknown":t.estimate().is_none(),"actions":actions})
 }
 /// Historical flows use the selected months. Allocation and the maturity
 /// ladder use today's posted balances and remain independent of that period.
@@ -106,10 +129,10 @@ pub fn report(b: &Budget, p: &Value) -> Result<Value, String> {
         if t.start > on {
             continue;
         }
-        let (account, _, allocated) = accounts.get_mut(t.account_id.as_str()).ok_or(LINK_ERROR)?;
+        let (account, _, allocated) = accounts.get_mut(t.account_id.as_str()).ok_or_else(link_error)?;
         if t.funding_id.is_some() && range(&t.start) {
             sums.placed += t.principal;
-            activity.push(json!({"date":t.start,"accountId":t.account_id,"id":t.id,"reference":t.reference,"mode":"open","principal":t.principal,"profit":0,"fee":0,"transactionId":t.funding_id}))
+            activity.push(json!({"date":t.start,"accountId":t.account_id,"id":t.id,"reference":t.reference,"name":super::views::name(t),"mode":"open","principal":t.principal,"profit":0,"fee":0,"transactionId":t.funding_id}))
         }
         let mut locked = t.principal;
         for e in &t.payments {
@@ -126,13 +149,15 @@ pub fn report(b: &Budget, p: &Value) -> Result<Value, String> {
                 sums.distributed += e.profit
             }
             sums.fees += e.fee;
-            activity.push(json!({"date":e.date,"accountId":t.account_id,"id":t.id,"reference":t.reference,"mode":e.mode,
+            activity.push(json!({"date":e.date,"accountId":t.account_id,"id":t.id,"reference":t.reference,"name":super::views::name(t),"mode":e.mode,
                 "destination":e.destination,"principal":e.principal,"profit":e.profit,"fee":e.fee,"receivingAccount":b.accounts.iter().find(|a|&a.id==if e.mode=="renewAll"{&t.account_id}else{&e.destination}).map(|a|&a.name),"transactionId":e.transaction_id}))
         }
         if t.closed.as_ref().is_none_or(|closed| closed > &on) {
             *allocated += locked
         }
         let mut certificate = json!(t);
+        let name = super::views::name(t);
+        certificate["name"] = json!(name);
         certificate["bank"] = json!(account.name);
         certificate["onBudget"] = json!(account.on_budget());
         for link in certificate
@@ -150,6 +175,13 @@ pub fn report(b: &Budget, p: &Value) -> Result<Value, String> {
         certificate["outstanding"] = json!(if t.pending() { t.remaining() } else { 0 });
         certificate["estimatedProfit"] = json!(t.outstanding());
         certificate["revision"] = json!(revision(t));
+        certificate["earned"] = json!(t.payments.iter().map(|p| p.profit - p.fee).sum::<i64>());
+        let (start, maturity, now) = (day(&t.start)?, day(&t.maturity)?, day(&on)?);
+        certificate["daysLeft"] = json!((maturity - now).num_days());
+        certificate["progress"] = json!(((now - start).num_days() * 100
+            / (maturity - start).num_days().max(1))
+        .clamp(0, 100));
+        certificate["next"] = next(t, now);
         certificates.push(certificate);
         for (date, profit, cash) in t.projections() {
             let maturity = date == t.maturity;
@@ -163,12 +195,17 @@ pub fn report(b: &Budget, p: &Value) -> Result<Value, String> {
             entry.renewing += renewed;
             entry.cash += cash;
             entry.unknown += usize::from(unknown);
-            upcoming.push(json!({"id":t.id,"accountId":t.account_id,"bank":account.name,"reference":t.reference,"date":date,
+            upcoming.push(json!({"id":t.id,"accountId":t.account_id,"bank":account.name,"reference":t.reference,"name":name,"date":date,
                 "receipts":t.receipts(&date,profit,cash).into_iter().map(|(id,amount,income)|json!({"accountId":id,"name":b.accounts.iter().find(|a|a.id==id).map(|a|&a.name),"amount":amount,"income":income})).collect::<Vec<_>>(),"destination":t.destination,"principal":principal,"profit":profit,"cash":cash,"renewing":renewed,"unknown":unknown,
                 "due":date<=on,"maturity":maturity,"plan":t.plan}))
         }
     }
     let mut allocation = vec![];
+    // What each account's certificates earned over the months, less their fees.
+    let gained = |id: &str| -> i64 {
+        let of = |e: &Value, key: &str| e[key].as_i64().unwrap_or(0);
+        activity.iter().filter(|e| e["accountId"] == id).map(|e| of(e, "profit") - of(e, "fee")).sum()
+    };
     for (_, (a, balance, allocated)) in accounts {
         sums.balance += balance;
         sums.principal += allocated;
@@ -179,10 +216,11 @@ pub fn report(b: &Budget, p: &Value) -> Result<Value, String> {
             sums.off_budget_balance += balance;
             sums.off_budget_principal += allocated
         }
-        allocation.push(json!({"accountId":a.id,"name":a.name,"balance":balance,"principal":allocated,"difference":balance-allocated,"archived":a.archived,"onBudget":a.on_budget()}))
+        allocation.push(json!({"accountId":a.id,"name":a.name,"balance":balance,"principal":allocated,"difference":balance-allocated,"gain":gained(&a.id),
+            "certificates":terms.iter().filter(|t| t.account_id == a.id && t.start <= on && t.pending()).count(),"archived":a.archived,"onBudget":a.on_budget()}))
     }
     for e in &activity {
-        let m = months.get_mut(&text(e, "date")[..7]).ok_or(LINK_ERROR)?;
+        let m = months.get_mut(&text(e, "date")[..7]).ok_or_else(link_error)?;
         let principal = e["principal"].as_i64().unwrap_or(0);
         let profit = e["profit"].as_i64().unwrap_or(0);
         if e["mode"] == "open" {
@@ -206,6 +244,11 @@ pub fn report(b: &Budget, p: &Value) -> Result<Value, String> {
     }
     activity.sort_by(|a, b| text(b, "date").cmp(text(a, "date")));
     upcoming.sort_by(|a, b| text(a, "date").cmp(text(b, "date")));
+    // The bank entries to look at belong to one account's page, never to a report across accounts.
+    let matches = match optional(p, "accountId") {
+        Some(account) => super::views::review_matches(b, &account, &on)?,
+        None => vec![],
+    };
     sums.difference = sums.balance - sums.principal;
     sums.earned = sums.retained + sums.distributed;
     sums.gain = sums.earned - sums.fees;
@@ -218,7 +261,7 @@ pub fn report(b: &Budget, p: &Value) -> Result<Value, String> {
         sums.closing - sums.opening - sums.placed + sums.returned - sums.retained + internal_fees;
     Ok(
         json!({"today":on,"from":from,"to":to,"currency":b.currency,"totals":sums,"allocation":allocation,
-        "months":monthly,"ladder":ladder,"upcoming":upcoming,"activity":activity,"certificates":certificates}),
+        "months":monthly,"ladder":ladder,"upcoming":upcoming,"activity":activity,"certificates":certificates,"matches":matches}),
     )
 }
 pub(crate) fn forecast_events(

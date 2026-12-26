@@ -2679,10 +2679,10 @@ extension ReportMath {
     }
 
     /// The Reports overview: a card for each report over the months given (six, on the Reports
-    /// tab). Investments has its card when the investments report is given and has accounts, and
-    /// Forecast when the forecast is given.
+    /// tab). Investments has its card when the investments report is given and has accounts,
+    /// Savings & Deposits when its card is, and Forecast when the forecast is given.
     static func overviewModel(_ data: ReportData, _ ctx: ReportBudget, current: String? = Dates.currentMonth, portfolio: Portfolio? = nil,
-                              forecast: ReportForecastData? = nil, today: String = Dates.today) -> ReportOverviewModel? {
+                              savings: ReportOverviewCard? = nil, forecast: ReportForecastData? = nil, today: String = Dates.today) -> ReportOverviewModel? {
         guard let last = data.months.last else { return nil }
         let labels = data.months.map { monthAbbrev($0.month) }
         let partial = partialIndex(data.months.map(\.month), current: current)
@@ -2735,6 +2735,7 @@ extension ReportMath {
                                         parts: parts.isEmpty ? nil : parts))
 
         if let portfolio, let held = investmentsCard(portfolio, ctx, current: current) { cards.append(held) }
+        if let savings { cards.append(savings) }
         if let forecast { cards.append(forecastCard(forecast, ctx, today: today)) }
         return ReportOverviewModel(cards: cards)
     }
