@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.CallMade
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.Icon
@@ -392,7 +393,7 @@ private fun CertificateRow(certificate: CertificateCard, act: Act, modifier: Mod
                     MenuStep(R.string.deposit_cash_out, Icons.Outlined.Payments) { step("redeem") }
                     MenuStep(R.string.deposit_renew, Icons.Outlined.Autorenew) { step(certificate.renew) }
                     MenuStep(R.string.deposit_record_profit, Icons.Outlined.AddCircleOutline) { step("payout") }
-                    MenuStep(R.string.deposit_partial_withdrawal, Icons.Outlined.CallMade) { step("partial") }
+                    MenuStep(R.string.deposit_partial_withdrawal, Icons.AutoMirrored.Outlined.CallMade) { step("partial") }
                     MenuDivider()
                     MenuStep(R.string.deposit_edit_terms, Icons.Outlined.Edit) { step("edit") }
                 }
@@ -517,7 +518,7 @@ internal fun GoalRow(goal: SavingsGoal, note: String? = null, menu: (@Composable
             }) { Text(goal.available, Modifier.spokenAmounts(goal.available), style = MaterialTheme.typography.bodyLarge.merge(Tabular), color = ur.text, fontWeight = FontWeight.SemiBold, maxLines = 1) }
             // How full it is would give a hidden amount away.
             if (goal.progress != null && !AmountPrivacy.hidden) TermBar(goal.progress, if (goal.reached) ur.positive else ur.accent)
-            listOfNotNull(goal.status, note).takeIf { it.isNotEmpty() }?.let { HelpText(it.joinToString(" · ")) }
+            listOfNotNull(goal.status, note).takeIf { it.isNotEmpty() }?.let { HelpText(Money.joined(it)) }
         }
         if (menu != null) RowMenu(goal.name, menu)
     }

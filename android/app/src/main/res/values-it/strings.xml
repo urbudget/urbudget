@@ -3798,9 +3798,9 @@
         <item quantity="other">Una scadenza pianificata prevista nei prossimi %1$s giorni la cui categoria non ha ancora fondi sufficienti</item>
     </plurals>
     <plurals name="widget_more_bills">
-        <item quantity="one">Altra %1$s</item>
-        <item quantity="many">Altre %1$s</item>
-        <item quantity="other">Altre %1$s</item>
+        <item quantity="one">%1$s in più</item>
+        <item quantity="many">%1$s in più</item>
+        <item quantity="other">%1$s in più</item>
     </plurals>
     <plurals name="widget_nudge_more_bills">
         <item quantity="one">%1$s altra scadenza scoperta</item>
@@ -4373,7 +4373,7 @@
     <string name="usually_spends_amount">Spesa abituale: %1$s</string>
     <string name="what_do_you_expect_to_earn">Quanto prevedi di guadagnare?</string>
     <string name="whats_different">Cosa cambia</string>
-    <string name="your_budget_accounts_balance_with_whats_scheduled">Il saldo dei conti del budget, con le operazioni programmate, le bollette degli obiettivi, i giorni di paga e le spese quotidiane.</string>
+    <string name="your_budget_accounts_balance_with_whats_scheduled">Il saldo dei conti del budget, con le transazioni pianificate, le bollette degli obiettivi, i giorni di paga e le spese quotidiane.</string>
     <string name="your_targets_cover_every_bill_ahead">I tuoi obiettivi coprono tutte le prossime bollette.</string>
     <string name="youre_covered_through_month">Sei coperto fino a %1$s</string>
     <string name="until_you_add_your_income_the_days_only_show_what_goes_out">Finché non aggiungi le entrate, i giorni mostrano solo ciò che esce.</string>
@@ -4462,7 +4462,7 @@
     <string name="deposit_profit_kept_in">Rendimento reinvestito</string>
     <string name="deposit_profit_paid">Rendimento pagato</string>
     <string name="deposit_profit_paid_out">Rendimento incassato</string>
-    <string name="deposit_rate_yield">Rendimento annuo %1$s</string>
+    <string name="deposit_rate_yield">Rendimento %1$s</string>
     <string name="deposit_rates">Tassi</string>
     <string name="deposit_reached_target">Obiettivo raggiunto: %1$s</string>
     <string name="deposit_record_interest">Registra interessi</string>
@@ -4493,4 +4493,7 @@
     <string name="deposit_with_the_profit">Con il rendimento</string>
     <string name="deposit_balances">Saldi</string>
     <string name="deposit_what_your_whole_budget_can_spend_today">Quanto può spendere oggi l\'intero budget e quanto è vincolato in depositi.</string>
+    <string name="deposit_savings">Risparmio</string>
+    <string name="unfinished_edits">Modifiche non completate</string>
+    <string name="account_status_closed">chiuso</string>
 </resources>

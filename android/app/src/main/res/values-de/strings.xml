@@ -4289,7 +4289,7 @@
     <string name="available_at_the_end_of_each_month">Verfügbar am Ende jedes Monats</string>
     <string name="by_then_more_is_planned_than_you_have">Bis dahin ist mehr geplant, als du hast und voraussichtlich verdienst.</string>
     <plurals name="count_more_run_short_too">
-        <item quantity="one">Bei %1$s weiteren reicht es auch nicht.</item>
+        <item quantity="one">Bei %1$s weiterer reicht es auch nicht.</item>
         <item quantity="other">Bei %1$s weiteren reicht es auch nicht.</item>
     </plurals>
     <string name="cover_it">Decken</string>
@@ -4447,4 +4447,7 @@
     <string name="deposit_with_the_profit">Mit dem Ertrag</string>
     <string name="deposit_balances">Salden</string>
     <string name="deposit_what_your_whole_budget_can_spend_today">Was dein gesamtes Budget heute ausgeben kann und was in Festgeld gebunden ist.</string>
+    <string name="deposit_savings">Ersparnisse</string>
+    <string name="unfinished_edits">Unvollständige Änderungen</string>
+    <string name="account_status_closed">geschlossen</string>
 </resources>

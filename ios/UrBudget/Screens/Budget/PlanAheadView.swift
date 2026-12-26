@@ -647,7 +647,7 @@ private struct PlanMonthPage: View, Equatable {
                     ForEach(busy) { day in ForEach(Array(day.items.enumerated()), id: \.offset) { PlanDayItem(day: day, item: $1, first: $0 == 0, last: $0 == day.items.count - 1) } }
                     if days.spread != 0 {
                         let spread = String(localized: "spread evenly over the days")
-                        ValueRow(title: days.spreadLabel, value: money(days.spread, currency), subtitle: spread.prefix(1).uppercased() + spread.dropFirst())
+                        ValueRow(title: days.spreadLabel, value: money(days.spread, currency), subtitle: spread.prefix(1).uppercased(with: .app) + spread.dropFirst())
                     }
                 }
             }

@@ -28,10 +28,9 @@ pub(super) fn validate_links(t: &Term) -> Result<(), String> {
                     t.principal
                 })
         {
-            return Err(
+            return Err(t!(
                 "Link each category once and keep the total within the outstanding principal."
-                    .into(),
-            );
+            ));
         }
     }
     Ok(())
@@ -72,7 +71,7 @@ pub(super) fn link(b: &Budget, t: &mut Term, p: &Value) -> Result<(), String> {
         }
         let amount = money(p, "amount")?
             .filter(|n| *n > 0)
-            .ok_or("Enter the amount of principal to link.")?;
+            .ok_or_else(|| t!("Enter the amount of principal to link."))?;
         if let Some(i) = index {
             t.links[i].amount = amount
         } else {

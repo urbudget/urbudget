@@ -136,7 +136,7 @@ final class DepositsTests: XCTestCase {
         let read = try NativeCore.engine("savingsReport", budget: plain, params: ["from": "2026-05", "to": "2026-10", "today": "2026-10-16"])
         let model = SavingsReportModel(read, currency: "USD", names: [:])
         XCTAssertTrue(model.balancesOnly)
-        XCTAssertEqual(model.tiles.map(\.label), ["Total balance", "Change"])
+        XCTAssertEqual(model.tiles.map(\.label), ["Total Balance", "Change"])
         XCTAssertNil(model.earnings)
         XCTAssertEqual(model.accounts.first?.figure, money(50_000, "USD"))
     }
@@ -145,7 +145,7 @@ final class DepositsTests: XCTestCase {
         let read = try NativeCore.engine("savingsReport", budget: budget(), params: ["from": "2026-05", "to": "2026-10", "accountIds": [], "today": "2026-10-16"])
         let model = SavingsReportModel(read, currency: "USD", names: ["save": "save", "bank": "bank"])
         XCTAssertFalse(model.empty)
-        XCTAssertEqual(model.tiles.map(\.label), ["Total balance", "Savings", "Term deposits", "Net earnings", "Change"])
+        XCTAssertEqual(model.tiles.map(\.label), ["Total Balance", "Savings", "Term deposits", "Net Earnings", "Change"])
         XCTAssertEqual(model.tiles.prefix(3).map(\.value), [money(3_900_000, "USD"), money(3_650_000, "USD"), money(250_000, "USD")])
         // Savings and certificates are one stack each month, with a key to tell them apart.
         XCTAssertEqual(model.balance.keys, ["2026-05", "2026-06", "2026-07", "2026-08", "2026-09", "2026-10"])
@@ -180,7 +180,7 @@ final class DepositsTests: XCTestCase {
         XCTAssertNil(allocation.total, "one bank needs no total under it")
         XCTAssertFalse(allocation.beside, "no investment account for the rest of the report to cover")
         let performance = try XCTUnwrap(DepositsPartModel(deposits, view: "performance", currency: "USD"))
-        XCTAssertEqual(performance.rows[0].subtitle, "Net earnings \(Investments.signed(0, "USD"))")
+        XCTAssertEqual(performance.rows[0].subtitle, "Net Earnings \(Investments.signed(0, "USD"))")
         XCTAssertNil(ReportMath.parsePortfolio(["months": []]).deposits)
         XCTAssertNil(DepositsPartModel(.null, view: "performance", currency: "USD"))
     }
@@ -193,7 +193,7 @@ final class DepositsTests: XCTestCase {
                            "categories": [["categoryId": "fund", "name": "Emergency", "available": 90_000, "locked": 100_000, "accessible": 0, "fundingGap": 10_000]]]
         let model = LiquidityModel(short, currency: "USD")
         XCTAssertEqual(model.warning, "Cash could run \(money(40_000, "USD")) short from \(Money.date("2026-11-01"))")
-        XCTAssertEqual(model.tiles.map(\.label), ["Accessible cash", "Locked in certificates", "Lowest Balance", "Next maturity"])
+        XCTAssertEqual(model.tiles.map(\.label), ["Accessible Cash", "Locked in Certificates", "Lowest Balance", "Next Maturity"])
         XCTAssertEqual(model.tiles[2].value, money(-40_000, "USD"))
         XCTAssertEqual(model.tiles[2].tone, .negative)
         XCTAssertEqual(model.tiles[3].note, "Certificate 0007 · 4 days left")

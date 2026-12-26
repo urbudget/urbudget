@@ -45,7 +45,7 @@ struct DepositPageView: View {
             ToolbarItem(placement: .principal) {
                 VStack(spacing: 0) {
                     Text(account.text("name")).font(.headline).lineLimit(1)
-                    Text(savings ? "Interest and goals" : "Certificates").font(.caption).foregroundStyle(Color.secondary).lineLimit(1)
+                    Text(savings ? "Interest and Goals" : "Certificates").font(.caption).foregroundStyle(Color.secondary).lineLimit(1)
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityAddTraits(.isHeader)
@@ -230,8 +230,8 @@ private struct CertificatesStart: View {
                 // A lone certificate's card says the rest itself.
                 if active.count > 1 {
                     DepositFigures(figures: [
-                        DepositFigure(label: String(localized: "Next maturity"), value: next.map { Money.date($0.text("maturity")) } ?? "—", note: next.map { Deposits.days($0.long("daysLeft")) }),
-                        DepositFigure(label: String(localized: "Expected profit"), value: DepositCard.expected(active, currency)),
+                        DepositFigure(label: String(localized: "Next Maturity"), value: next.map { Money.date($0.text("maturity")) } ?? "—", note: next.map { Deposits.days($0.long("daysLeft")) }),
+                        DepositFigure(label: String(localized: "Expected Profit"), value: DepositCard.expected(active, currency)),
                     ])
                 }
             }
@@ -339,7 +339,7 @@ private struct CertificateCard: View {
     /// What happens to it, and what it should pay: over its term, and next where that's sooner.
     private func figures(_ c: JSON, _ next: JSON, _ currency: String) -> [DepositFigure] {
         var figures = [Deposits.outcome(c, account: name),
-                       DepositFigure(label: String(localized: "Expected profit"), value: c["estimatedProfit"].isNull ? "—" : money(c.long("estimatedProfit"), currency))]
+                       DepositFigure(label: String(localized: "Expected Profit"), value: c["estimatedProfit"].isNull ? "—" : money(c.long("estimatedProfit"), currency))]
         if next.isObject, !next.flag("maturity"), !next.flag("due") {
             let day = Money.date(next.text("date")), amount = money(next.long("profit"), currency)
             figures[1].note = String(localized: "Next payment \(day): about \(amount)")
@@ -415,12 +415,12 @@ private struct CertificatesEnd: View {
         let past = report.rows("certificates").filter { !$0["closed"].isNull }.sorted { $0.text("closed") > $1.text("closed") }
         let totals = report["totals"]
         let flows: [(String, Int64)] = [
-            (String(localized: "New deposits"), totals.long("placed")), (String(localized: "Principal returned"), totals.long("returned")),
+            (String(localized: "New Deposits"), totals.long("placed")), (String(localized: "Principal Returned"), totals.long("returned")),
             (String(localized: "Profit paid out"), totals.long("distributed")), (String(localized: "Profit kept in"), totals.long("retained")),
             (String(localized: "Fees"), -totals.long("fees")),
         ].filter { $0.1 != 0 }
         if !upcoming.isEmpty {
-            DepositSection(title: String(localized: "Coming up")) {
+            DepositSection(title: String(localized: "Coming Up")) {
                 DepositRows(items: upcoming) { row in
                     let cash = row.long("cash")
                     DepositRow(title: Money.date(row.text("date")), detail: "\(row.text("name")) · \(Self.kind(row))",
@@ -432,12 +432,12 @@ private struct CertificatesEnd: View {
             let gain = totals.long("gain")
             DepositSection(title: String(localized: "Last 12 months")) {
                 ForEach(flows, id: \.0) { flow in DepositRow(title: flow.0, amount: money(flow.1, currency)) }
-                DepositRow(title: String(localized: "Net earnings"), amount: Investments.signed(gain, currency),
+                DepositRow(title: String(localized: "Net Earnings"), amount: Investments.signed(gain, currency),
                            color: gain < 0 ? .urNegative : gain > 0 ? .urPositive : .primary, strong: true)
             }
         }
         if !past.isEmpty {
-            DepositSection(title: String(localized: "Past certificates")) {
+            DepositSection(title: String(localized: "Past Certificates")) {
                 DepositRows(items: past) { row in
                     let earned = row.long("earned")
                     DepositRow(title: row.text("name"),
@@ -505,7 +505,7 @@ private struct SavingsStart: View {
     private func figures(_ account: JSON, _ currency: String) -> [DepositFigure] {
         let yield = account["yieldPercent"].isNull ? nil : Deposits.yield(account["yieldPercent"])
         return [
-            DepositFigure(label: String(localized: "Earned in 12 months"), value: money(account.long("earned"), currency), note: yield.map { String(localized: "\($0) yield") }),
+            DepositFigure(label: String(localized: "Earned in 12 Months"), value: money(account.long("earned"), currency), note: yield.map { String(localized: "\($0) yield") }),
             DepositFigure(label: String(localized: "Next 12 months"), value: money(report["combined"].long("projectedInterest"), currency),
                           note: report.flag("incomplete") ? String(localized: "Forecast incomplete") : String(localized: "Estimate")),
         ]
@@ -522,7 +522,7 @@ private struct SavingsStart: View {
                 .holdingsCard()
             }
         } else {
-            DepositSection(title: String(localized: "Savings goals")) {
+            DepositSection(title: String(localized: "Savings Goals")) {
                 if act != nil {
                     Button { ask("goal") } label: { Label("Link goal", systemImage: "plus") }.font(.subheadline.weight(.semibold))
                 }
@@ -588,7 +588,7 @@ private struct SavingsEnd: View {
         let history = account.rows("history")
         let rates = Array(account.rows("terms").reversed())
         if !history.isEmpty {
-            DepositSection(title: String(localized: "Interest received")) {
+            DepositSection(title: String(localized: "Interest Received")) {
                 DepositRows(items: history) { credit in
                     let day = Money.date(credit.text("date"))
                     let into = credit.text("destination") == account.text("accountId") ? "" : store.budget?.row("accounts", id: credit.text("destination"))?.text("name") ?? ""
@@ -607,7 +607,7 @@ private struct SavingsEnd: View {
             DepositSection(title: String(localized: "Rates")) {
                 DepositRows(items: rates, first: 3) { terms in
                     let rate = Deposits.savingsRate(terms.long("ratePpm")), day = Money.date(terms.text("id"))
-                    DepositRow(title: rate, detail: String(localized: "From \(day)")) {
+                    DepositRow(title: rate, detail: String(localized: "deposit.fromDate", defaultValue: "From \(day)", comment: "Date a savings interest rate takes effect.")) {
                         if let act {
                             DepositMenu(name: rate) {
                                 Button { act(DepositAsk(command: .savings, mode: "configure", id: terms.text("id"))) } label: { Label("Edit", systemImage: "pencil") }

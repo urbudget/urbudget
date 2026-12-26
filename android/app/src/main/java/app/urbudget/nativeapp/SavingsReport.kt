@@ -45,7 +45,7 @@ internal fun savingsView(report: JSONObject, ctx: ReportBudget): SavingsView? {
     val keys = months.map { it.text("month") }
     val from = report.text("from"); val to = report.text("to")
     val span = if (from == to) reportMonthName(from) else Words[R.string.date_range, reportMonthName(from, short = true), reportMonthName(to, short = true)]
-    val savings = Words[R.string.account_type_savings]
+    val savings = Words[R.string.deposit_savings]
     val certificates = Words[R.string.account_type_term_deposit]
     val interest = Words[R.string.deposit_interest]
 
@@ -91,7 +91,7 @@ internal fun savingsView(report: JSONObject, ctx: ReportBudget): SavingsView? {
             val earns = !balancesOnly && (rate != null || a.optLong("earned") != 0L)
             FigureRow(a.text("accountId"), a.text("name"), ctx.money(a.optLong("balance")), Money.joined(listOfNotNull(
                 if (balancesOnly) "${Words[R.string.report_change]} ${ctx.signed(a.optLong("growth"))}" else rate, if (earns) "$interest ${ctx.money(a.optLong("earned"))}" else null, if (earns) Deposits.yieldRate(a)?.let { Words[R.string.deposit_rate_yield, it] } else null,
-                if (a.optBoolean("archived")) Words[R.string.report_accounts_closed] else null)).ifEmpty { null })
+                if (a.optBoolean("archived")) Words[R.string.account_status_closed] else null)).ifEmpty { null })
         } + listOfNotNull(if (accounts.size < 2) null else
             FigureRow("total", Words[R.string.report_total], ctx.money(totals.optLong("balance")), if (balancesOnly) null else "$interest ${ctx.money(totals.optLong("earned"))}", style = RowStyle.Total)),
         active.map { c ->
@@ -139,7 +139,7 @@ internal fun savingsCard(report: JSONObject, ctx: ReportMoney): OverviewCard? {
 internal fun savingsFilterGroups(budget: JSONObject): List<FilterGroup> {
     val (closed, open) = budget.rows("accounts").filter { it.keepsDeposits() }.partition { it.optBoolean("archived") }
     val (savings, certificates) = open.partition { it.isSavingsAccount() }
-    return listOf(R.string.account_type_savings to savings, R.string.account_type_term_deposit to certificates, R.string.report_accounts_closed to closed)
+    return listOf(R.string.deposit_savings to savings, R.string.account_type_term_deposit to certificates, R.string.report_accounts_closed to closed)
         .filter { it.second.isNotEmpty() }
         .map { (name, accounts) -> FilterGroup(Words[name], accounts.map { FilterItem(it.text("id"), it.text("name")) }) }
 }

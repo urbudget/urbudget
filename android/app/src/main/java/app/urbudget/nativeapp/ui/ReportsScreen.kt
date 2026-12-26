@@ -822,14 +822,15 @@ private fun ReportPage(
             { error = ScopedResult(key, it.message ?: Words[R.string.reports_failed_one]) })
     }
     val statement = sheetData?.takeIf { it.scope == key && sheeted }
+    val savingsKey = key to languageKey()
     var savingsData by remember { mutableStateOf<ScopedResult<JSONObject>?>(null) }
-    LaunchedEffect(key, saving) {
+    LaunchedEffect(savingsKey, saving) {
         if (!saving) return@LaunchedEffect
         vm.await("savingsReport", key.filter()).fold(
-            { json -> savingsData = ScopedResult(key, json) },
+            { json -> savingsData = ScopedResult(savingsKey, json) },
             { error = ScopedResult(key, it.message ?: Words[R.string.reports_failed_one]) })
     }
-    val saved = savingsData?.takeIf { it.scope == key && saving }
+    val saved = savingsData?.takeIf { it.scope == savingsKey && saving }
     // Of the whole budget from today, whatever months and accounts the report is of: the reading the budget page keeps too.
     // Asked for on the report's other view as well, so the switch to this one finds it in hand.
     val cashPage = if (liquidity && (cash || saving)) rememberLiquidity(vm, budget) else null

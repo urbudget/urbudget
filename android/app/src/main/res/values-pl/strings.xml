@@ -4913,4 +4913,7 @@
     <string name="deposit_with_the_profit">Z zyskiem</string>
     <string name="deposit_balances">Salda</string>
     <string name="deposit_what_your_whole_budget_can_spend_today">Ile cały budżet może dziś wydać i ile jest zablokowane w lokatach.</string>
+    <string name="deposit_savings">Oszczędności</string>
+    <string name="unfinished_edits">Niedokończone zmiany</string>
+    <string name="account_status_closed">zamknięte</string>
 </resources>

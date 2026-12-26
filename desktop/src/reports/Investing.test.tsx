@@ -431,7 +431,7 @@ it("opens Savings & Deposits without holdings and exports the combined account f
   expect(reportTabs()).toContain("Savings & Deposits");
   expect(reportTabs()).not.toContain("Investments");
   fireEvent.click(screen.getByRole("tab", { name: "Savings & Deposits" }));
-  await screen.findByText("Savings accounts");
+  await screen.findByText("Savings Accounts");
   mocked.exportInvestments.mockClear();
   fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
   await waitFor(() => expect(mocked.exportInvestments).toHaveBeenCalledWith(budget, expect.objectContaining({ accountIds: [], categoryIds: [] }), true));

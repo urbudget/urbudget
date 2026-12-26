@@ -29,14 +29,14 @@ class SavingsReportTest {
             "months":[{"month":"2026-10","liquid":500,"combined":500}]}""")
         val view = savingsView(read, ctx)!!
         assertTrue(view.balancesOnly)
-        assertEquals(listOf("Total balance", "Change"), view.tiles.map { it.label })
+        assertEquals(listOf("Total Balance", "Change"), view.tiles.map { it.label })
         assertNull(view.earnings)
-        assertFalse(savingsCard(read, ctx)!!.note.contains("earnings"))
+        assertFalse(savingsCard(read, ctx)!!.note.contains("Earnings"))
     }
 
     @Test fun savingsAndCertificatesAreOneReport() {
         val view = savingsView(deposits("report"), ctx)!!
-        assertEquals(listOf("Total balance", "Savings", "Term deposits", "Net earnings", "Change"), view.tiles.map { it.label })
+        assertEquals(listOf("Total Balance", "Savings", "Term deposits", "Net Earnings", "Change"), view.tiles.map { it.label })
         assertEquals(listOf("36,500.00", "15,000.00", "21,500.00"), view.tiles.take(3).map { it.value })
         // Some of the certificates back the budget: how much, and Liquidity is there beside it.
         assertEquals("15,000.00 on budget", view.tiles[2].note)
@@ -62,14 +62,14 @@ class SavingsReportTest {
     @Test fun anAccountThatEarnsNothingSaysNothingOfIt() {
         fun detail(change: JSONObject.() -> Unit) = savingsView(deposits("report").apply { rows("accounts")[0].put("current", JSONObject.NULL).put("earned", 0).put("yieldPercent", 0).change() }, ctx)!!.accounts[0].subtitle
         assertNull(detail { })
-        assertEquals("Closed", detail { put("archived", true) })
+        assertEquals("closed", detail { put("archived", true) })
         assertEquals("Interest 1.00", detail { put("earned", 100).put("yieldPercent", JSONObject.NULL) })
     }
 
     @Test fun oneKindAloneSaysItOnce() {
         val certificates = deposits("report").apply { put("accounts", JSONArray()) }
         val view = savingsView(certificates, ctx)!!
-        assertEquals(listOf("Total balance", "Net earnings", "Change"), view.tiles.map { it.label })
+        assertEquals(listOf("Total Balance", "Net Earnings", "Change"), view.tiles.map { it.label })
         assertTrue(view.balanceLegend.isEmpty())
         // A chart of one thing is in the first colour, as everywhere.
         assertEquals(listOf("deposits" to 0), view.balance.series.map { it.key to it.color })
@@ -83,7 +83,7 @@ class SavingsReportTest {
 
     @Test fun theOverviewsCardIsTheLastMonthsTotal() {
         val card = savingsCard(deposits("report"), ctx)!!
-        assertEquals(listOf(SAVINGS_REPORT, "36,500.00", "Net earnings 0.00"), listOf(card.report, card.figure, card.note))
+        assertEquals(listOf(SAVINGS_REPORT, "36,500.00", "Net Earnings 0.00"), listOf(card.report, card.figure, card.note))
         assertEquals(6, card.bars!!.series.single().values.size)
         assertTrue(ReportPlaces.any { it.id == card.report })
     }
@@ -101,7 +101,7 @@ class SavingsReportTest {
         assertEquals(listOf("cb", "cd"), performance.rows.map { it.key })
         assertEquals(listOf("Harbor Bank" to "15,000.00", "First National" to "6,500.00"), performance.rows.map { it.title to it.value })
         assertEquals("Total" to "21,500.00", performance.total!!.title to performance.total!!.value)
-        assertTrue((performance.rows + performance.total!!).all { it.subtitle == "Net earnings 0.00" })
+        assertTrue((performance.rows + performance.total!!).all { it.subtitle == "Net Earnings 0.00" })
         assertTrue(depositsPart(portfolio.deposits!!, "allocation", ctx).rows.all { it.subtitle == null })
         // Nothing at all where there are neither.
         assertNull(investmentsView("performance", portfolio.copy(deposits = null), ctx, scope, ReportOptions()))
@@ -114,7 +114,7 @@ class SavingsReportTest {
         }
         val part = depositsPart(one, "investIncome", ctx)
         assertTrue(part.beside)
-        assertEquals("Net earnings +123.45", part.rows.single().subtitle)
+        assertEquals("Net Earnings +123.45", part.rows.single().subtitle)
         // One bank needs no total under it.
         assertNull(part.total)
     }

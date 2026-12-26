@@ -67,7 +67,7 @@ enum PlanEdit: Hashable, Sendable {
         case .target(let id, let from, let through, let amount): [name(id), when(from, through), money(amount, currency)]
         case .raise(let id, let from, let through, let extra, _): [name(id), when(from, through), Money.plus(extra, currency: currency)]
         case .remove(let id, let from): [name(id), Dates.shortMonthLabel(from), String(localized: "Removed")]
-        case .snooze(let id, let from, let through, let on): [name(id), when(from, through), on ? String(localized: "Snoozed") : String(localized: "Not snoozed any more")]
+        case .snooze(let id, let from, let through, let on): [name(id), when(from, through), on ? String(localized: "Snoozed") : String(localized: "Not snoozed anymore")]
         case .treatment(let id, let treatment): [name(id), treatment == "automatic" ? String(localized: "Automatic") : forecastTreatmentName(treatment)]
         case .income: [String(localized: "Expected income saved")]
         }

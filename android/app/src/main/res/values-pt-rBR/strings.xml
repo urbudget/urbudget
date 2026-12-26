@@ -4494,4 +4494,7 @@
     <string name="deposit_with_the_profit">Com o rendimento</string>
     <string name="deposit_balances">Saldos</string>
     <string name="deposit_what_your_whole_budget_can_spend_today">Quanto todo o seu orçamento pode gastar hoje e quanto está bloqueado em depósitos.</string>
+    <string name="deposit_savings">Poupança</string>
+    <string name="unfinished_edits">Edições não concluídas</string>
+    <string name="account_status_closed">encerrada</string>
 </resources>

@@ -443,7 +443,7 @@ private fun LazyListScope.dayByDay(view: PlannerView, page: PageState<PlanDays>)
     }
     if (spread != null) item(key = "days-spread") {
         CardRow(first = dated.isEmpty(), last = true) {
-            ListRow(stringResource(spread.label), subtitle = stringResource(R.string.spread_evenly_over_the_days).replaceFirstChar(Char::titlecase), value = view.money(spread.amount))
+            ListRow(stringResource(spread.label), subtitle = stringResource(R.string.spread_evenly_over_the_days).replaceFirstChar { it.titlecase(Money.interfaceLocale) }, value = view.money(spread.amount))
         }
     }
 }

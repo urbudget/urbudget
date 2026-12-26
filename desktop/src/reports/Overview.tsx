@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 import { Spark } from "../charts/Charts";
 import { formatDate, monthName, shiftDate, shiftMonth } from "../format";
-import { t } from "../i18n";
+import { t, tc } from "../i18n";
 import { today, type Budget } from "../types";
 import { PageProgress, SlowSpinner, type WarmOptions } from "../ui";
 import { chosen, type Hidden } from "./filters";
@@ -148,7 +148,7 @@ export function Overview<K extends string>({
         if (!r) return null;
         return {
           figure: fmt(r.combined.balance),
-          note: r.balancesOnly ? t("Change") + " " + signed(r.combined.growth) : t("Savings") + " " + fmt(r.combined.liquid) + " · " + t("Term deposits") + " " + fmt(r.combined.depositBalance),
+          note: r.balancesOnly ? t("Change") + " " + signed(r.combined.growth) : tc("report", "Savings") + " " + fmt(r.combined.liquid) + " · " + t("Term deposits") + " " + fmt(r.combined.depositBalance),
           points: r.months.map(m => ({ key: m.month, text: fmt(m.combined) })),
           chart: lines(r.months.map(m => m.combined), r.months.findIndex(m => m.month === active)),
         };

@@ -3610,7 +3610,7 @@
         <item quantity="other">未來 %1$s 天內到期，但所屬類別資金尚不足的排程帳單</item>
     </plurals>
     <plurals name="widget_more_bills">
-        <item quantity="other">另有 %1$s 筆</item>
+        <item quantity="other">另有 %1$s 項</item>
     </plurals>
     <plurals name="widget_nudge_more_bills">
         <item quantity="other">另有 %1$s 筆帳單資金不足</item>
@@ -4051,7 +4051,7 @@
     <string name="reports_by_security_type">依證券類型</string>
     <string name="a_usual_month">一般月份</string>
     <string name="add_income">新增收入</string>
-    <string name="add_your_income_to_see_what_each_month_leaves">填寫收入，即可查看每月剩餘金額。</string>
+    <string name="add_your_income_to_see_what_each_month_leaves">填寫收入，即可檢視每月剩餘金額。</string>
     <string name="amount_more_a_month_covers_it">每月多分配%1$s即可補足。</string>
     <string name="amount_unassigned_by_month">到%2$s未分配%1$s</string>
     <string name="available_amount">可用餘額%1$s</string>
@@ -4064,11 +4064,11 @@
     <string name="day_by_day">逐日</string>
     <string name="different_in_month">%1$s的不同之處</string>
     <string name="every_month_looks_the_same">每個月都一樣。</string>
-    <string name="give_your_categories_targets_to_see_the_months">為類別設定目標，即可查看未來月份。</string>
+    <string name="give_your_categories_targets_to_see_the_months">為類別設定目標，即可檢視未來月份。</string>
     <string name="hide_categories_without_a_target">隱藏無目標的類別</string>
     <string name="name_is_amount_short">%1$s 尚差 %2$s</string>
     <string name="its_amount_bill_is_due_date">%1$s的帳單將於%2$s到期。</string>
-    <string name="its_year">查看全年</string>
+    <string name="its_year">檢視全年</string>
     <string name="left_over">剩餘</string>
     <string name="left_over_each_month">每月剩餘</string>
     <string name="money_left_from_earlier_months_covers_it">前幾個月的結餘足以支付。</string>
@@ -4094,7 +4094,7 @@
     <string name="usually_spends_amount">通常支出%1$s</string>
     <string name="what_do_you_expect_to_earn">您預計收入多少？</string>
     <string name="whats_different">有何不同</string>
-    <string name="your_budget_accounts_balance_with_whats_scheduled">預算帳戶的餘額，已計入排定交易、目標帳單、發薪日和日常支出。</string>
+    <string name="your_budget_accounts_balance_with_whats_scheduled">預算帳戶的餘額，已計入排程交易、目標帳單、發薪日和日常支出。</string>
     <string name="your_targets_cover_every_bill_ahead">您的目標足以支付未來的所有帳單。</string>
     <string name="youre_covered_through_month">截至%1$s資金充足</string>
     <string name="until_you_add_your_income_the_days_only_show_what_goes_out">填寫收入之前，每天只顯示流出。</string>
@@ -4114,9 +4114,9 @@
     <string name="no_unfinished_edits">沒有未完成的編輯。</string>
     <string name="deposit_accessible_cash">可動用現金</string>
     <string name="deposit_actual_profit_of_each_certificate">每張定存單的實際利息</string>
-    <string name="deposit_add_each_deposit_your_bank_is_holding_to">新增您在銀行的每筆定期存款，即可查看到期時間與利息。</string>
+    <string name="deposit_add_each_deposit_your_bank_is_holding_to">新增您在銀行的每筆定期存款，即可檢視到期時間與利息。</string>
     <string name="deposit_add_interest_rate">新增利率</string>
-    <string name="deposit_add_its_interest_rate_to_see_the_next">新增利率，即可查看下次付息與一年的預計利息。</string>
+    <string name="deposit_add_its_interest_rate_to_see_the_next">新增利率，即可檢視下次付息與一年的預計利息。</string>
     <string name="deposit_amount_from_payee_came_in_on_date">%3$s 收到來自 %2$s 的 %1$s。</string>
     <string name="deposit_amount_in_this_account_isnt_in_a">此帳戶中有 %1$s 尚未歸入定存單。</string>
     <string name="deposit_amount_isnt_in_a_certificate">%1$s 未歸入定存單</string>
@@ -4159,7 +4159,7 @@
     <string name="deposit_into_account">存入 %1$s</string>
     <string name="deposit_keep_the_profit_in">利息併入本金</string>
     <string name="deposit_leave_out_the_ones_this_credit_doesnt_cover">此筆入帳未涵蓋的定存單請留空。</string>
-    <string name="deposit_link_a_category_to_follow_its_progress_here">連結一個類別，即可在此查看其進度。</string>
+    <string name="deposit_link_a_category_to_follow_its_progress_here">連結一個類別，即可在此檢視其進度。</string>
     <string name="deposit_link_category">連結類別</string>
     <string name="deposit_link_goal">連結目標</string>
     <string name="deposit_locked_in_certificates">定存單鎖定金額</string>
@@ -4214,4 +4214,7 @@
     <string name="deposit_with_the_profit">含利息</string>
     <string name="deposit_balances">餘額</string>
     <string name="deposit_what_your_whole_budget_can_spend_today">整個預算今天可以花多少，以及有多少鎖定在定存單中。</string>
+    <string name="deposit_savings">儲蓄</string>
+    <string name="unfinished_edits">未完成的編輯</string>
+    <string name="account_status_closed">已關閉</string>
 </resources>

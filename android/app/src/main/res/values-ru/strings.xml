@@ -4794,7 +4794,7 @@
     <string name="usually_spends_amount">Обычно %1$s</string>
     <string name="what_do_you_expect_to_earn">Сколько вы ожидаете заработать?</string>
     <string name="whats_different">Что отличается</string>
-    <string name="your_budget_accounts_balance_with_whats_scheduled">Баланс счетов бюджета с учётом запланированных операций, счетов из целей, дней зарплаты и повседневных расходов.</string>
+    <string name="your_budget_accounts_balance_with_whats_scheduled">Баланс счетов бюджета с учётом запланированных транзакций, счетов из целей, дней зарплаты и повседневных расходов.</string>
     <string name="your_targets_cover_every_bill_ahead">Цели покрывают все предстоящие счета.</string>
     <string name="youre_covered_through_month">Средств хватает по %1$s</string>
     <string name="until_you_add_your_income_the_days_only_show_what_goes_out">Пока вы не укажете доход, по дням видны только списания.</string>
@@ -4914,4 +4914,7 @@
     <string name="deposit_with_the_profit">Вместе с доходом</string>
     <string name="deposit_balances">Балансы</string>
     <string name="deposit_what_your_whole_budget_can_spend_today">Сколько весь бюджет может потратить сегодня и сколько заблокировано во вкладах.</string>
+    <string name="deposit_savings">Сбережения</string>
+    <string name="unfinished_edits">Незавершённые правки</string>
+    <string name="account_status_closed">закрыт</string>
 </resources>

@@ -41,7 +41,7 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
     // Not on every new sync status (one comes with each save): only a sync pass ending, or budgets
     // starting or ending waiting to sync, change what the library shows.
     val syncPass = syncStatus?.optJSONObject("sync")?.optJSONObject("last")?.optString("at").orEmpty() to (syncStatus?.optBoolean("libraryPending") == true)
-    val page = rememberPage(vm, "library", Unit, budget, Fresh.of(revision), Fresh.of(syncPass), remember { Fresh.of(Any()) }) { readLibrary(budget != null) }
+    val page = rememberPage(vm, "library", Unit, budget, Fresh.of(revision), Fresh.of(syncPass), Fresh.of(languageKey()), remember { Fresh.of(Any()) }) { readLibrary(budget != null) }
     val loaded = page.value != null
     val canManage = page.value?.canManage == true
     val entries = page.value?.entries.orEmpty()
@@ -206,7 +206,7 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
                 drafts.forEach { draft ->
                     val review = draft.optJSONObject("review")
                     Column(Modifier.padding(12.dp)) {
-                        Text(stringResource(R.string.library_unfinished_edits), fontWeight = FontWeight.SemiBold)
+                        Text(stringResource(R.string.unfinished_edits), fontWeight = FontWeight.SemiBold)
                         if (!AmountPrivacy.hidden) Text(review?.text("summary").orEmpty())
                         Text(review?.text("note").orEmpty(), style = MaterialTheme.typography.bodySmall)
                         if (review?.optBoolean("canResume") == true && !AmountPrivacy.hidden) {

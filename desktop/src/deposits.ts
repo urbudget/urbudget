@@ -1,8 +1,8 @@
 // Savings and certificates of deposit as the engine reports them (urbudget-core deposits/ and
 // savings/): facts in cents and ISO dates, which the pages here and in Reports put into words.
 import { engineRead } from "./bridge";
-import { shiftMonth } from "./format";
-import { ltr, t, tn } from "./i18n";
+import { activeFormat, shiftMonth } from "./format";
+import { formatCount, ltr, t, tn } from "./i18n";
 import { today, type Budget } from "./types";
 import { usePageData } from "./ui";
 
@@ -102,12 +102,13 @@ export const backsBudget = (budget: Budget) => budget.accounts.some((a) => a.acc
 export const useLiquidity = (budget: Budget) => useReport<LiquidityReport>(budget, "liquidityReport", {});
 
 /** A percentage with two decimals, and up to `most` when the rate has them ("4.25%", "4.1375%"). */
-const rate = (value: number, most: number) => ltr(`${value.toFixed(most).replace(/(\.\d\d\d*?)0+$/, "$1")}%`);
+const rate = (value: number, most: number) =>
+  ltr(`${value.toFixed(most).replace(/(\.\d\d\d*?)0+$/, "$1").replace(".", activeFormat().number.decimal)}%`);
 export const certificateRate = (basisPoints: number) => rate(basisPoints / 100, 2);
 export const savingsRate = (ppm: number) => rate(ppm / 10_000, 4);
 export const yieldText = (percent: number | null) => (percent === null ? "—" : rate(percent, 2));
 /** How far a day ahead is: "3 days left", "Today". */
-export const daysText = (days: number) => (days > 0 ? tn(days, "{count} day left", "{count} days left") : t("Today"));
+export const daysText = (days: number) => (days > 0 ? tn(days, "{count} day left", "{count} days left", { count: formatCount(days) }) : t("Today"));
 /** Where a certificate stands: matured, a payment that's due, or how far its last day is. */
 export const certificateStanding = (c: Certificate) =>
   c.next?.due ? (c.next.maturity ? t("Matured") : t("Payment due")) : daysText(c.daysLeft);

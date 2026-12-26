@@ -53,9 +53,9 @@ struct SavingsReportModel: Equatable, Sendable {
         let both = !kept.isEmpty && !banks.isEmpty
         empty = kept.isEmpty && banks.isEmpty
 
-        tiles = [ReportTile(label: String(localized: "Total balance"), value: amount(combined.long("balance")), note: String(localized: "Today"))]
+        tiles = [ReportTile(label: String(localized: "Total Balance"), value: amount(combined.long("balance")), note: String(localized: "Today"))]
         if both {
-            tiles.append(ReportTile(label: String(localized: "Savings"), value: amount(combined.long("liquid")), note: String(localized: "On budget")))
+            tiles.append(ReportTile(label: Deposits.savings, value: amount(combined.long("liquid")), note: String(localized: "On budget")))
             let loose = amount(combined.long("unallocated")), inside = amount(combined.long("onBudgetPrincipal"))
             tiles.append(ReportTile(
                 label: String(localized: "Term deposits"), value: amount(combined.long("depositBalance")),
@@ -65,7 +65,7 @@ struct SavingsReportModel: Equatable, Sendable {
         }
         let earned = combined.long("netEarnings"), growth = combined.long("growth")
         if !balancesOnly {
-            tiles.append(ReportTile(label: String(localized: "Net earnings"), value: signed(earned), note: span, tone: HoldingsPage.tone(earned)))
+            tiles.append(ReportTile(label: String(localized: "Net Earnings"), value: signed(earned), note: span, tone: HoldingsPage.tone(earned)))
         }
         tiles.append(ReportTile(label: String(localized: "Change"), value: signed(growth), note: span, tone: HoldingsPage.tone(growth)))
 
@@ -81,7 +81,7 @@ struct SavingsReportModel: Equatable, Sendable {
         // Two series take the first two colours; one alone takes the first, as every chart's does.
         let deposited = kept.isEmpty ? 0 : 1
         (balance, balanceLegend) = columns(String(localized: "Balance by Month"), [
-            ("savings", String(localized: "Savings"), 0, "liquid", !kept.isEmpty), ("deposits", String(localized: "Term deposits"), deposited, "locked", !banks.isEmpty),
+            ("savings", Deposits.savings, 0, "liquid", !kept.isEmpty), ("deposits", String(localized: "Term deposits"), deposited, "locked", !banks.isEmpty),
         ])
         if !balancesOnly, months.contains(where: { $0.long("netEarnings") != 0 }) {
             (earnings, earningsLegend) = columns(String(localized: "Earnings by Month"), [
@@ -138,7 +138,7 @@ struct SavingsReportModel: Equatable, Sendable {
         let accounts = (budget?.rows("accounts") ?? []).filter(\.keepsDeposits)
         let open = accounts.filter { !$0.flag("archived") }
         return [
-            (String(localized: "Savings"), open.filter(\.isSavingsAccount)), (String(localized: "Term deposits"), open.filter { !$0.isSavingsAccount }),
+            (Deposits.savings, open.filter(\.isSavingsAccount)), (String(localized: "Term deposits"), open.filter { !$0.isSavingsAccount }),
             (String(localized: "Closed"), accounts.filter { $0.flag("archived") }),
         ].filter { !$0.1.isEmpty }.map { group in
             ReportFilterGroup(name: group.0, items: group.1.map { ReportFilterItem(id: $0.text("id"), label: $0.text("name")) })
@@ -156,7 +156,7 @@ struct SavingsReportModel: Equatable, Sendable {
         let partial = ReportMath.partialIndex(keys, current: current)
         let balancesOnly = r.flag("balancesOnly")
         let value = r["combined"].long(balancesOnly ? "growth" : "netEarnings")
-        let label = balancesOnly ? String(localized: "Change") : String(localized: "Net earnings")
+        let label = balancesOnly ? String(localized: "Change") : String(localized: "Net Earnings")
         let series = ReportMiniSeries(label: String(localized: "Balance"), color: 0, values: values, texts: values.map { money($0, currency) })
         return ReportOverviewCard(
             id: ReportTopic.savings, figure: money(last.long("combined"), currency), negative: last.long("combined") < 0,
@@ -210,7 +210,7 @@ struct SavingsReportBody: View {
                 }
                 if let total = model.savings { ReportFigureRowView(row: total) }
             } header: {
-                ReportSectionHeader(title: String(localized: "Savings accounts"))
+                ReportSectionHeader(title: String(localized: "Savings Accounts"))
             }
         }
         if !model.certificates.isEmpty {
@@ -224,14 +224,14 @@ struct SavingsReportBody: View {
             Section {
                 ForEach(Array(model.goals.enumerated()), id: \.offset) { _, goal in SavingsGoalRow(goal: goal).padding(.vertical, 4) }
             } header: {
-                ReportSectionHeader(title: String(localized: "Savings goals"))
+                ReportSectionHeader(title: String(localized: "Savings Goals"))
             }
         }
         if !model.estimates.isEmpty {
             Section {
                 ForEach(model.estimates) { ReportFigureRowView(row: $0) }
             } header: {
-                ReportSectionHeader(title: String(localized: "Expected interest"), aside: String(localized: "Next 12 months"), figure: model.projected)
+                ReportSectionHeader(title: String(localized: "Expected Interest"), aside: String(localized: "Next 12 months"), figure: model.projected)
             } footer: {
                 Text(model.incomplete ? "Forecast incomplete" : "An estimate from the rate and what's scheduled. Nothing is recorded until the bank pays.")
             }
@@ -258,7 +258,7 @@ struct DepositsPartModel: Equatable, Sendable {
         guard deposits.isObject else { return nil }
         // Allocation is of today; the others are of the months chosen.
         func row(_ key: String, _ title: String, _ r: JSON, _ style: ReportRowStyle = .plain) -> ReportFigureRow {
-            let earned = view == "allocation" ? nil : "\(String(localized: "Net earnings")) \(Investments.signed(r.long("gain"), currency))"
+            let earned = view == "allocation" ? nil : "\(String(localized: "Net Earnings")) \(Investments.signed(r.long("gain"), currency))"
             return ReportFigureRow(key: key, title: title, value: money(r.long("balance"), currency), subtitle: earned, style: style)
         }
         let banks = deposits.rows("allocation")

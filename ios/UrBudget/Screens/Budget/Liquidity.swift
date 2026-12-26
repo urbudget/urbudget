@@ -32,8 +32,8 @@ struct LiquidityModel: Equatable, Sendable {
         }
         let loose = amount(r.long("unlinked"))
         tiles = [
-            ReportTile(label: String(localized: "Accessible cash"), value: amount(r.long("liquid")), note: String(localized: "Checking, savings and cash accounts")),
-            ReportTile(label: String(localized: "Locked in certificates"), value: locked, note: r.long("unlinked") != 0 ? String(localized: "\(loose) not linked") : nil),
+            ReportTile(label: String(localized: "Accessible Cash"), value: amount(r.long("liquid")), note: String(localized: "Checking, savings and cash accounts")),
+            ReportTile(label: String(localized: "Locked in Certificates"), value: locked, note: r.long("unlinked") != 0 ? String(localized: "\(loose) not linked") : nil),
         ]
         let lowest = r["lowest"]
         if lowest.isObject {
@@ -43,11 +43,11 @@ struct LiquidityModel: Equatable, Sendable {
         }
         if !r["nextMaturity"].isNull, let from = Dates.day(r.text("today")), let to = Dates.day(r.text("nextMaturity")) {
             let left = Deposits.days(Int64((to.timeIntervalSince(from) / 86_400).rounded()))
-            tiles.append(ReportTile(label: String(localized: "Next maturity"), value: Money.date(r.text("nextMaturity")),
+            tiles.append(ReportTile(label: String(localized: "Next Maturity"), value: Money.date(r.text("nextMaturity")),
                                     note: [r.text("nextName"), left].filter { !$0.isEmpty }.joined(separator: " · ")))
         }
         let day = Money.date(r.text("through"))
-        title = String(localized: "Cash through \(day)")
+        title = String(localized: "Cash Through \(day)")
         // A balance a day from today, as the forecast draws its own.
         let days = r["line"].array.isEmpty ? [] : Array(ReportMath.days(from: r.text("today"), through: r.text("through"), limit: 2000))
         func line(_ key: String) -> [Double?] { r[key].array.prefix(days.count).map { Double($0.int) } }
@@ -129,7 +129,7 @@ struct LiquidityRow: View {
         }
     }
 
-    private var label: some View { Text("Locked in certificates").font(.subheadline) }
+    private var label: some View { Text("Locked in Certificates").font(.subheadline) }
     private var chevron: some View { Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(Color.secondary).accessibilityHidden(true) }
     private var figure: some View {
         Text(amounts: page.value?.locked ?? "—").font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(1).contentTransition(.numericText())
@@ -204,7 +204,7 @@ struct LiquidityBody: View {
                     .accessibilityElement(children: .combine)
                 }
             } header: {
-                ReportSectionHeader(title: String(localized: "Categories with locked money"), aside: String(localized: "Can spend now"))
+                ReportSectionHeader(title: String(localized: "Categories with Locked Money"), aside: String(localized: "Can Spend Now"))
             }
         }
     }

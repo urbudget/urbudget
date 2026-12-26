@@ -21,7 +21,9 @@ pub use views::form;
 mod tests;
 
 pub const KEY: &str = "savingsPlans";
-const LINK:&str="This interest credit changed. Unlink it in Savings before editing its date, amount, category or receiving account.";
+fn link_changed() -> String {
+    t!("This interest credit changed. Unlink it in Savings before editing its date, amount, category or receiving account.")
+}
 fn stale() -> String {
     t!("The savings account changed. Review it again.")
 }
@@ -81,7 +83,7 @@ fn read(b: &Budget) -> Result<Vec<Plan>, String> {
         return Ok(vec![]);
     };
     let mut plans: Vec<Plan> =
-        serde_json::from_value(v.clone()).map_err(|_| "Invalid savings settings.")?;
+        serde_json::from_value(v.clone()).map_err(|_| t!("Invalid savings settings."))?;
     for p in &mut plans {
         p.terms.sort_by(|a, b| a.id.cmp(&b.id));
         p.credits.sort_by(|a, b| a.id.cmp(&b.id));
@@ -154,10 +156,9 @@ pub(crate) fn validate(b: &Budget) -> Result<(), String> {
                 || t.pay_day > 31
                 || !valid_id(&t.destination)
             {
-                return Err(
+                return Err(t!(
                     "Check the effective date, rate, calculation method and payment schedule."
-                        .into(),
-                );
+                ));
             }
         }
         for g in &p.goals {
@@ -165,15 +166,14 @@ pub(crate) fn validate(b: &Budget) -> Result<(), String> {
                 || !goals.insert(&g.id)
                 || g.target.is_some_and(|n| n <= 0 || !valid_money(n))
             {
-                return Err(
+                return Err(t!(
                     "Link each category to one savings account and choose a positive goal amount."
-                        .into(),
-                );
+                ));
             }
         }
         dates.clear();
         for c in &p.credits {
-            let x = ledger.get(c.transaction_id.as_str()).ok_or(LINK)?;
+            let x = ledger.get(c.transaction_id.as_str()).ok_or_else(link_changed)?;
             if !dates.insert(&c.id)
                 || day(&c.id).is_err()
                 || c.id > c.date
@@ -186,7 +186,7 @@ pub(crate) fn validate(b: &Budget) -> Result<(), String> {
                     .get(c.destination.as_str())
                     .is_some_and(|a| a.kind == AccountKind::Cash && a.on_budget())
             {
-                return Err(LINK.into());
+                return Err(link_changed());
             }
         }
     }
@@ -203,7 +203,7 @@ fn rate(s: &str) -> Result<i64, String> {
         })
         .collect();
     let (whole, frac) = raw.split_once('.').unwrap_or((&raw, ""));
-    let err = "Enter an annual percentage from 0 to 100 with up to four decimal places.";
+    let err = || t!("Enter an annual percentage from 0 to 100 with up to four decimal places.");
     if whole.is_empty()
         || frac.len() > 4
         || !whole
@@ -211,13 +211,13 @@ fn rate(s: &str) -> Result<i64, String> {
             .chain(frac.bytes())
             .all(|c| c.is_ascii_digit())
     {
-        return Err(err.into());
+        return Err(err());
     }
     format!("{whole}{frac:0<4}")
         .parse::<i64>()
         .ok()
         .filter(|n| *n <= 1000000)
-        .ok_or_else(|| err.into())
+        .ok_or_else(err)
 }
 fn percent(ppm: i64) -> String {
     format!("{}.{:04}", ppm / 10000, ppm % 10000)
@@ -242,11 +242,11 @@ fn credit(b: &mut Budget, plan: &mut Plan, p: &Value) -> Result<(), String> {
     }
     let amount = money(p, "amount")?
         .filter(|n| *n > 0)
-        .ok_or("Enter the actual amount credited by the bank.")?;
+        .ok_or_else(|| t!("Enter the actual amount credited by the bank."))?;
     let tx = if let Some(id) = optional(p, "transactionId") {
-        let x = b.transactions.iter().find(|x| x.id == id).ok_or(LINK)?;
+        let x = b.transactions.iter().find(|x| x.id == id).ok_or_else(link_changed)?;
         if !eligible(x) || x.date != date || x.account_id != destination || x.amount != amount {
-            return Err(LINK.into());
+            return Err(link_changed());
         }
         id
     } else {
@@ -342,11 +342,11 @@ pub fn apply(b: &mut Budget, p: &Value) -> Result<(), String> {
                 frequency: optional(p, "frequency")
                     .unwrap_or_else(|| "1".into())
                     .parse()
-                    .map_err(|_| "Choose a payment frequency.")?,
+                    .map_err(|_| t!("Choose a payment frequency."))?,
                 pay_day: optional(p, "payDay")
                     .unwrap_or_else(|| "0".into())
                     .parse()
-                    .map_err(|_| "Choose a payment day.")?,
+                    .map_err(|_| t!("Choose a payment day."))?,
             };
             plan.terms.retain(|v| v.id != date);
             plan.terms.push(terms);

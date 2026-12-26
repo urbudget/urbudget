@@ -233,7 +233,7 @@ internal fun PlanBars(bars: List<PlanBar>, lit: IntRange?, modifier: Modifier = 
             bars.forEachIndexed { i, bar ->
                 val name = monthLabel(bar.month)
                 Box(Modifier.weight(1f).fillMaxHeight().clearAndSetSemantics {
-                    contentDescription = name; stateDescription = bar.words; role = Role.Button; selected = lit != null && i in lit
+                    contentDescription = name; stateDescription = spokenAmounts(bar.words); role = Role.Button; selected = lit != null && i in lit
                     onClick { choose(i, i, true); true }
                 })
             }

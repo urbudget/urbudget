@@ -65,7 +65,7 @@ class DepositsTest {
         assertTrue(view.issues.isEmpty())
         assertEquals("6,500.00", view.locked)
         assertEquals("Off budget", view.lockedNote)
-        assertEquals(listOf("Next maturity" to "4 days left", "Expected profit" to null), view.stats.map { it.label to it.note })
+        assertEquals(listOf("Next Maturity" to "4 days left", "Expected Profit" to null), view.stats.map { it.label to it.note })
         assertEquals("259.69", view.stats[1].value)
         assertEquals(listOf("Certificate 0007", "Certificate 0042"), view.certificates.map { it.name })
         // Its last day is this week, which its line says in colour.
@@ -77,7 +77,7 @@ class DepositsTest {
         assertTrue(view.canCombine)
         // Nothing to link on an account outside the budget.
         assertTrue(view.certificates.all { it.links.isEmpty() && it.free == null })
-        assertEquals(listOf("New deposits"), view.year.map { it.title }.take(1))
+        assertEquals(listOf("New Deposits"), view.year.map { it.title }.take(1))
     }
 
     @Test fun aMaturedCertificatesButtonOpensTheFormForWhatWasPlanned() {
@@ -154,7 +154,7 @@ class DepositsTest {
         val without = deposits("savings").apply { rows("accounts")[0].put("terms", JSONArray()).put("current", JSONObject.NULL) }
         assertTrue(savings(without).now.isEmpty())
         val with = savings()
-        assertEquals(listOf("Rate", "Next interest", "Earned in 12 months", "Next 12 months"), (with.now + with.stats).map { it.label })
+        assertEquals(listOf("Rate", "Next Interest", "Earned in 12 Months", "Next 12 months"), (with.now + with.stats).map { it.label })
         assertEquals(listOf("4.1375%", "157.06", "214.10", "634.28"), (with.now + with.stats).map { plain(it.value) })
         assertEquals("Every 3 months · Into Checking", plain(with.now[0].note!!))
         // Interest that stays in the account has nowhere to say it goes.
@@ -232,6 +232,7 @@ class DepositsTest {
         // The list behind it is searched by any of an entry's parts.
         val options = chosen.entries.single().rows("options")
         assertEquals(listOf("x1"), matchingOptions(options, "transfer 2,500", "USD").map { it.text("id") })
+        assertTrue(matchingOptions(options, "2500", "USD", hidden = true).isEmpty())
         assertEquals(2, matchingOptions(options, " ", "USD").size)
     }
 
@@ -265,7 +266,7 @@ class DepositsTest {
 
     @Test fun theUndoMessageSaysWhatWasRecorded() {
         assertEquals("Certificate 0007 · Cashed out", Deposits.done(DepositAsk.certificate("redeem", "t7"), "Certificate 0007"))
-        assertEquals("Interest received", Deposits.done(DepositAsk.savings("credit"), ""))
+        assertEquals("Interest Received", Deposits.done(DepositAsk.savings("credit"), ""))
         assertNull(Deposits.done(DepositAsk.certificate("edit", "t7"), "0007"))
         assertNull(Deposits.done(DepositAsk.savings("configure"), ""))
     }
@@ -275,7 +276,7 @@ class DepositsTest {
     @Test fun liquidityReadsAsTheForecastDoes() {
         val view = Liquidity.view(deposits("liquidity"), "USD")
         assertNull(view.warning)
-        assertEquals(listOf("Accessible cash" to "16,214.10", "Locked in certificates" to "15,000.00", "Lowest Balance" to "16,214.10", "Next maturity" to "2026-10-20"), view.tiles.map { it.label to plain(it.value) })
+        assertEquals(listOf("Accessible Cash" to "16,214.10", "Locked in Certificates" to "15,000.00", "Lowest Balance" to "16,214.10", "Next Maturity" to "2026-10-20"), view.tiles.map { it.label to plain(it.value) })
         assertEquals(listOf("6,000.00 not linked", "today", "Certificate 0007 · 4 days left"), view.tiles.drop(1).map { plain(it.note!!) })
         // A balance a day from today, named at today and at each month's first day.
         val chart = view.chart!!

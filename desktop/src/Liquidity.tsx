@@ -9,6 +9,7 @@ import { PointControls, usePoint } from "./reports/Inspection";
 import { Panel, ReportTable, SERIES, Tiles, fmt } from "./reports/shared";
 import type { Budget } from "./types";
 import { Held, PageProgress, Placeholder } from "./ui";
+import { useAmountsHidden } from "./ui/privacy";
 import { Reveal } from "./ui/Reveal";
 import "./term-deposits.css";
 
@@ -22,11 +23,14 @@ type Opens = { budget: Budget; onOpen?: () => void };
 /** Among the budget month's figures, while certificates back it: how much of its money is locked. Opens Liquidity. */
 export function LockedStat({ budget, onOpen }: Opens) {
   const { data } = useLiquidity(budget);
+  const hidden = useAmountsHidden();
+  const spokenLiquid = data ? (hidden ? t("Amount hidden") : money(data.liquid)) : "";
+  const spokenLocked = data ? (hidden ? t("Amount hidden") : money(data.locked)) : "";
   return (
-    <div title={data && `${t("Accessible cash")} ${money(data.liquid)}`}>
+    <div title={data && `${t("Accessible Cash")} ${spokenLiquid}`}>
       <dt>{tc("money", "Locked")}</dt>
       <dd>
-        <button type="button" className="link-button cell-link" aria-label={`${t("Locked in certificates")} ${data ? money(data.locked) : ""} · ${t("Liquidity")}`} onClick={onOpen}>
+        <button type="button" className="link-button cell-link" aria-label={`${t("Locked in Certificates")} ${spokenLocked} · ${t("Liquidity")}`} onClick={onOpen}>
           {data ? money(data.locked) : "—"} <ChevronRight size={14} aria-hidden />
         </button>
       </dd>
@@ -62,18 +66,18 @@ function LiquidityBody({ r }: { r: LiquidityReport }) {
   const days = useMemo(() => (line ?? []).map((_, i) => shiftDate(r.today, i)), [line, r.today]);
   const point = usePoint(days);
   const [showKnown, setShowKnown] = useState(true);
-  const label = t("Cash through {date}", { date: formatDate(r.through) });
+  const label = t("Cash Through {date}", { date: formatDate(r.through) });
   return (
     <>
       {r.gap && <p className="notice warning"><TriangleAlert size={15} aria-hidden /> {shortfall(r)}</p>}
       <Tiles items={[
-        { label: t("Accessible cash"), value: fmt(r.liquid), note: t("Checking, savings and cash accounts") },
-        { label: t("Locked in certificates"), value: fmt(r.locked), note: r.unlinked ? t("{amount} not linked", { amount: money(r.unlinked) }) : undefined },
+        { label: t("Accessible Cash"), value: fmt(r.liquid), note: t("Checking, savings and cash accounts") },
+        { label: t("Locked in Certificates"), value: fmt(r.locked), note: r.unlinked ? t("{amount} not linked", { amount: money(r.unlinked) }) : undefined },
         ...(lowest ? [{
           label: t("Lowest Balance"), value: <button className="link-button" onClick={() => point.onSelect(lowest.date)}>{fmt(lowest.amount)}</button>,
           note: lowest.date === r.today ? t("today") : formatDate(lowest.date), tone: lowest.amount < 0 ? "negative" as const : undefined,
         }] : []),
-        ...(r.nextMaturity ? [{ label: t("Next maturity"), value: formatDate(r.nextMaturity), note: [r.nextName, daysText(daysFrom(r.today, r.nextMaturity))].filter(Boolean).join(" · ") }] : []),
+        ...(r.nextMaturity ? [{ label: t("Next Maturity"), value: formatDate(r.nextMaturity), note: [r.nextName, daysText(daysFrom(r.today, r.nextMaturity))].filter(Boolean).join(" · ") }] : []),
       ]} />
       {line && known && (
         <Panel title={label}>
@@ -93,10 +97,10 @@ function LiquidityBody({ r }: { r: LiquidityReport }) {
       )}
       {!line && r.incomplete && <p className="help">{r.forecastError || t("Forecast incomplete")}</p>}
       {r.categories.length > 0 && (
-        <Panel title={t("Categories with locked money")}>
+        <Panel title={t("Categories with Locked Money")}>
           <ReportTable wide>
             <table>
-              <thead><tr><th>{t("Category")}</th><th className="num">{t("Available")}</th><th className="num">{tc("money", "Locked")}</th><th className="num">{t("Can spend now")}</th></tr></thead>
+              <thead><tr><th>{t("Category")}</th><th className="num">{t("Available")}</th><th className="num">{tc("money", "Locked")}</th><th className="num">{t("Can Spend Now")}</th></tr></thead>
               <tbody>
                 {r.categories.map((c) => (
                   <tr key={c.categoryId}>

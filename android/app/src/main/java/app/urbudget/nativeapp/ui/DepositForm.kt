@@ -223,14 +223,20 @@ private fun PickedField(label: String, chosen: JSONObject?, currency: String, op
 
 private fun JSONObject.shownName() = text("label").ifEmpty { text("name") }
 
-/** The choices whose words hold every word looked for: a name and its group, or an entry's payee, account, day and amount. */
-internal fun matchingOptions(options: List<JSONObject>, search: String, currency: String): List<JSONObject> {
-    val words = search.trim().lowercase().split(' ').filter(String::isNotEmpty)
+/** The choices whose words hold every word looked for: a name and its group, or an entry's payee, account, day and (when visible) amount. */
+internal fun matchingOptions(options: List<JSONObject>, search: String, currency: String, hidden: Boolean = AmountPrivacy.hidden): List<JSONObject> {
+    val locale = Money.interfaceLocale
+    val words = search.trim().lowercase(locale).split(' ').filter(String::isNotEmpty)
     if (words.isEmpty()) return options
     return options.filter { option ->
         val entry = option.optJSONObject("entry")
-        val text = (listOf(option.text("name")) + (entry?.let { listOf(it.text("payee"), it.text("account"), Money.date(it.text("date")), money(it.optLong("amount"), currency)) }.orEmpty()))
-            .joinToString(" ").lowercase()
+        val parts = if (entry != null) {
+            listOf(entry.text("payee"), entry.text("account"), Money.date(entry.text("date"))) +
+                if (hidden) emptyList() else listOf(money(entry.optLong("amount"), currency))
+        } else {
+            listOf(option.shownName(), option.text("name"), option.text("group"))
+        }
+        val text = parts.joinToString(" ").lowercase(locale)
         words.all { it in text }
     }
 }
@@ -242,7 +248,8 @@ private fun DepositPicker(field: JSONObject, selected: String, currency: String,
     val options = remember(field) { field.rows("options") }
     val role = field.text("role")
     var search by remember { mutableStateOf("") }
-    val shown = remember(options, search) { matchingOptions(options, search, currency).groupBy { it.text("group") }.toList() }
+    val hidden = AmountPrivacy.hidden
+    val shown = remember(options, search, hidden) { matchingOptions(options, search, currency, hidden).groupBy { it.text("group") }.toList() }
     val accounts = remember(state.budget) { state.budget?.rows("accounts")?.associateBy { it.text("id") }.orEmpty() }
     val balances = remember(state.summary) { state.summary?.rows("accounts")?.associate { it.text("id") to it.optLong("balance") }.orEmpty() }
     val available = remember(state.summary) { state.summary?.rows("categories")?.associate { it.text("id") to it.optLong("available") }.orEmpty() }
@@ -256,7 +263,7 @@ private fun DepositPicker(field: JSONObject, selected: String, currency: String,
             contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)) {
             shown.forEach { (group, rows) ->
                 if (group.isNotEmpty()) item(key = "g:$group", contentType = "group") {
-                    Text(group.uppercase(), Modifier.fillMaxWidth().background(ur.surface2).padding(horizontal = 20.dp, vertical = 8.dp),
+                    Text(group.uppercase(Money.interfaceLocale), Modifier.fillMaxWidth().background(ur.surface2).padding(horizontal = 20.dp, vertical = 8.dp),
                         style = MaterialTheme.typography.labelSmall, color = ur.muted, letterSpacing = headerTracking)
                 }
                 items(rows, key = { "o:${it.text("id")}" }, contentType = { role }) { option ->

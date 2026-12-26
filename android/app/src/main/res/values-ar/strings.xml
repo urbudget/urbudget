@@ -4650,11 +4650,11 @@
     </plurals>
     <plurals name="widget_more_bills">
         <item quantity="zero">لا مزيد</item>
-        <item quantity="one">خطوة أخرى</item>
-        <item quantity="two">خطوتان أخريان</item>
-        <item quantity="few">\u2068%1$s\u2069 خطوات أخرى</item>
-        <item quantity="many">\u2068%1$s\u2069 خطوة أخرى</item>
-        <item quantity="other">\u2068%1$s\u2069 خطوة أخرى</item>
+        <item quantity="one">عنصر آخر</item>
+        <item quantity="two">عنصران آخران</item>
+        <item quantity="few">\u2068%1$s\u2069 عناصر أخرى</item>
+        <item quantity="many">\u2068%1$s\u2069 عنصرًا آخر</item>
+        <item quantity="other">\u2068%1$s\u2069 عنصر آخر</item>
     </plurals>
     <plurals name="widget_nudge_more_bills">
         <item quantity="zero">لا فواتير أخرى ناقصة التمويل</item>
@@ -5445,7 +5445,7 @@
     <string name="deposit_decide_at_maturity">يُحدَّد عند الاستحقاق</string>
     <string name="deposit_deposit_profit">أرباح الودائع</string>
     <string name="deposit_earned_in_12_months">أرباح آخر 12 شهرًا</string>
-    <string name="deposit_earnings_by_month">الأرباح حسب الشهر</string>
+    <string name="deposit_earnings_by_month">صافي الأرباح حسب الشهر</string>
     <string name="deposit_edit_terms">تعديل الشروط</string>
     <string name="deposit_estimate">تقديري</string>
     <string name="deposit_exclude_from_budget">استبعاد من الميزانية</string>
@@ -5518,4 +5518,7 @@
     <string name="deposit_with_the_profit">مع الربح</string>
     <string name="deposit_balances">الأرصدة</string>
     <string name="deposit_what_your_whole_budget_can_spend_today">ما يمكن لميزانيتك كلها إنفاقه اليوم، وما هو مربوط في شهادات.</string>
+    <string name="deposit_savings">المدخرات</string>
+    <string name="unfinished_edits">تعديلات غير مكتملة</string>
+    <string name="account_status_closed">مغلق</string>
 </resources>

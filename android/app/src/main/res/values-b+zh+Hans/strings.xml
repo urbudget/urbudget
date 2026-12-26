@@ -4058,14 +4058,14 @@
     <string name="available_at_the_end_of_each_month">每月底可用余额</string>
     <string name="by_then_more_is_planned_than_you_have">届时计划金额将超过现有资金与预期收入之和。</string>
     <plurals name="count_more_run_short_too">
-        <item quantity="other">另有 %1$s 个类别也会不足。</item>
+        <item quantity="other">另有 %1$s 个分类也会不足。</item>
     </plurals>
     <string name="cover_it">补足</string>
     <string name="day_by_day">逐日</string>
     <string name="different_in_month">%1$s的不同之处</string>
     <string name="every_month_looks_the_same">每个月都一样。</string>
-    <string name="give_your_categories_targets_to_see_the_months">为类别设置目标，即可查看未来月份。</string>
-    <string name="hide_categories_without_a_target">隐藏无目标的类别</string>
+    <string name="give_your_categories_targets_to_see_the_months">为分类设置目标，即可查看未来月份。</string>
+    <string name="hide_categories_without_a_target">隐藏无目标的分类</string>
     <string name="name_is_amount_short">%1$s 尚差 %2$s</string>
     <string name="its_amount_bill_is_due_date">%1$s的账单将于%2$s到期。</string>
     <string name="its_year">查看全年</string>
@@ -4086,7 +4086,7 @@
     <string name="planned_amount_label">计划</string>
     <string name="planned_each_month">每月计划</string>
     <plurals name="show_count_without_a_target">
-        <item quantity="other">显示 %1$s 个无目标类别</item>
+        <item quantity="other">显示 %1$s 个无目标分类</item>
     </plurals>
     <string name="split_over_the_months_until_you_need_it">分摊到需要之前的各个月份，之后恢复正常。</string>
     <string name="tap_a_month_to_change_it_or_slide_across">点按某个月份即可更改，或滑过多个月份。</string>
@@ -4099,7 +4099,7 @@
     <string name="youre_covered_through_month">截至%1$s资金充足</string>
     <string name="until_you_add_your_income_the_days_only_show_what_goes_out">填写收入之前，每天只显示流出。</string>
     <string name="account_type_term_deposit">定期存款</string>
-    <string name="deposit_budget_help">纳入预算的定期存款可以分配给各个类别。银行解付前，余额仍处于锁定状态。</string>
+    <string name="deposit_budget_help">纳入预算的定期存款可以分配给各个分类。银行解付前，余额仍处于锁定状态。</string>
     <string name="deposit_in_budget">将定期存款计入预算</string>
     <string name="deposit_liquidity">流动性</string>
     <string name="savings_deposits">储蓄与定期存款</string>
@@ -4214,4 +4214,7 @@
     <string name="deposit_with_the_profit">含利息</string>
     <string name="deposit_balances">余额</string>
     <string name="deposit_what_your_whole_budget_can_spend_today">整个预算今天可以花多少，以及有多少锁定在存单中。</string>
+    <string name="deposit_savings">储蓄</string>
+    <string name="unfinished_edits">未完成的编辑</string>
+    <string name="account_status_closed">已关闭</string>
 </resources>

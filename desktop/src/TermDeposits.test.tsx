@@ -120,10 +120,10 @@ it("keeps savings on budget and pays only confirmed interest into another accoun
   expect(budget.transactions).toHaveLength(1);
   expect(budget.transactions[0]).toMatchObject({ accountId: "Interest", amount: 1768 });
   // The credit is on the account's own page however long ago it was.
-  const credits = (await screen.findByRole("heading", { name: "Interest received" })).closest("section")!;
+  const credits = (await screen.findByRole("heading", { name: "Interest Received" })).closest("section")!;
   expect(within(credits).getByText(/17\.68/)).toBeTruthy();
   view.rerender(<SavingsDeposits budget={budget} filter={{ from: "2024-01", to: "2024-01", accountIds: [] }} />);
-  await screen.findByText("Savings accounts");
+  await screen.findByText("Savings Accounts");
   expect(screen.queryByRole("button", { name: "Record interest" })).toBeNull();
   const r = engineReadNow<{ savings: { balance: number; growth: number; earned: number } }>(budget, "savingsReport", { from: "2024-01", to: "2024-01", today: "2024-02-01" });
   expect(r.savings).toMatchObject({ balance: 500000, growth: 0, earned: 1768 });
@@ -177,11 +177,11 @@ it("reviews CD membership, links principal and shows the same liquidity on Budge
   // The budget month's figures say how much is locked, and lead to the report on it.
   const open = vi.fn();
   view.rerender(<dl><LockedStat budget={budget} onOpen={open} /></dl>);
-  fireEvent.click(await screen.findByRole("button", { name: /Locked in certificates.*2,000/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Locked in Certificates.*2,000/ }));
   expect(open).toHaveBeenCalledOnce();
   view.rerender(<Liquidity budget={budget} />);
-  expect(await screen.findByText("Categories with locked money")).toBeTruthy();
-  for (const label of ["Accessible cash", "Lowest Balance", "Next maturity"]) expect(screen.getByText(label)).toBeTruthy();
+  expect(await screen.findByText("Categories with Locked Money")).toBeTruthy();
+  for (const label of ["Accessible Cash", "Lowest Balance", "Next Maturity"]) expect(screen.getByText(label)).toBeTruthy();
   const data = engineReadNow<{ locked: number; linked: number; liquid: number }>(budget, "liquidityReport", { today: "2026-01-01" });
   expect(data).toMatchObject({ locked: 200000, linked: 120000, liquid: 500000 });
 });
@@ -214,7 +214,7 @@ it("keeps the profit in or pays it out from one renewal dialog, with what was ty
   fireEvent.click(dialog.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   view.rerender(show());
-  expect(await screen.findByText("Past certificates")).toBeTruthy();
+  expect(await screen.findByText("Past Certificates")).toBeTruthy();
   expect(budget.transactions.filter(t => t.accountId === "Principal").map(t => t.amount)).toEqual([8000]);
 });
 
@@ -227,8 +227,8 @@ it("shows the balance history of an older savings account without claiming zero 
   render(<SavingsDeposits budget={budget} filter={{ from: "2024-01", to: "2024-02", accountIds: ["Funding"] }} onOpenAccount={open} />);
   fireEvent.click(await screen.findByRole("button", { name: "Funding" }));
   expect(open).toHaveBeenCalledWith("Funding");
-  expect(screen.getByText("Average balance")).toBeTruthy();
-  expect(screen.queryByText("Net earnings")).toBeNull();
+  expect(screen.getByText("Average Balance")).toBeTruthy();
+  expect(screen.queryByText("Net Earnings")).toBeNull();
   expect(screen.queryByText("Yield")).toBeNull();
   expect(screen.queryByText("Interest")).toBeNull();
 });

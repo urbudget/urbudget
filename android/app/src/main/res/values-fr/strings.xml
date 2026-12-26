@@ -4356,7 +4356,7 @@
     <string name="month_goes_over_by_amount">%1$s dépasse de %2$s</string>
     <string name="month_leaves">Il reste en %1$s</string>
     <string name="month_leaves_amount">Il reste %2$s en %1$s</string>
-    <string name="name_runs_short_in_month">%1$s : déficit en %2$s</string>
+    <string name="name_runs_short_in_month">%1$s : déficit en %2$s</string>
     <string name="not_snoozed_any_more">N’est plus reporté</string>
     <string name="nothing_is_planned_yet">Rien n’est encore prévu</string>
     <string name="nothing_more_to_set_aside">Plus rien à mettre de côté</string>
@@ -4371,15 +4371,15 @@
     <string name="split_over_the_months_until_you_need_it">Réparti sur les mois jusqu’à l’échéance, puis retour à la normale.</string>
     <string name="tap_a_month_to_change_it_or_slide_across">Touchez un mois pour le modifier, ou glissez sur plusieurs.</string>
     <string name="there_isnt_enough_left_from_earlier_months">Il ne reste pas assez des mois précédents.</string>
-    <string name="usually_spends_amount">Dépense habituelle : %1$s</string>
-    <string name="what_do_you_expect_to_earn">Combien pensez-vous gagner ?</string>
+    <string name="usually_spends_amount">Dépense habituelle : %1$s</string>
+    <string name="what_do_you_expect_to_earn">Combien pensez-vous gagner ?</string>
     <string name="whats_different">Ce qui change</string>
-    <string name="your_budget_accounts_balance_with_whats_scheduled">Le solde de vos comptes du budget, avec les opérations planifiées, les factures des objectifs, les jours de paie et les dépenses courantes.</string>
+    <string name="your_budget_accounts_balance_with_whats_scheduled">Le solde de vos comptes du budget, avec les transactions planifiées, les factures des objectifs, les jours de paie et les dépenses courantes.</string>
     <string name="your_targets_cover_every_bill_ahead">Vos objectifs couvrent toutes les factures à venir.</string>
     <string name="youre_covered_through_month">Tout est couvert jusqu’en %1$s</string>
     <string name="until_you_add_your_income_the_days_only_show_what_goes_out">Tant que vous n’avez pas ajouté vos revenus, les jours n’affichent que ce qui sort.</string>
     <string name="account_type_term_deposit">Dépôts à terme</string>
-    <string name="deposit_budget_help">Les dépôts inclus dans le budget peuvent financer des catégories. Le solde reste bloqué jusqu’à sa libération par la banque.</string>
+    <string name="deposit_budget_help">Les dépôts inclus dans le budget peuvent financer des catégories. Le solde reste bloqué jusqu\'à sa libération par la banque.</string>
     <string name="deposit_in_budget">Inclure le dépôt dans le budget</string>
     <string name="deposit_liquidity">Liquidités</string>
     <string name="savings_deposits">Épargne et dépôts</string>
@@ -4494,4 +4494,7 @@
     <string name="deposit_with_the_profit">Avec les gains</string>
     <string name="deposit_balances">Soldes</string>
     <string name="deposit_what_your_whole_budget_can_spend_today">Ce que tout votre budget peut dépenser aujourd\'hui, et ce qui est bloqué dans des dépôts.</string>
+    <string name="deposit_savings">Épargne</string>
+    <string name="unfinished_edits">Modifications non terminées</string>
+    <string name="account_status_closed">clôturé</string>
 </resources>

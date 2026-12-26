@@ -238,14 +238,14 @@ pub(crate) fn money(p: &Value, key: &str) -> Result<Option<i64>, String> {
             .chain(frac.bytes())
             .all(|c| c.is_ascii_digit())
     {
-        return Err(format!("Enter {key} with up to two decimal places."));
+        return Err(t!("Enter an amount with up to two decimal places."));
     }
     format!("{whole}{frac:0<2}")
         .parse::<i64>()
         .ok()
         .filter(|&v| valid_money(v))
         .map(Some)
-        .ok_or_else(|| format!("Invalid {key}."))
+        .ok_or_else(|| t!("Invalid amount."))
 }
 pub(crate) fn cash(b: &Budget, id: &str) -> bool {
     b.accounts
@@ -359,10 +359,9 @@ pub(crate) fn validate(b: &Budget) -> Result<(), String> {
                     || !active.insert((&t.account_id, &t.reference)))
             || t.funding_id.is_some() && t.previous_id.is_some()
         {
-            return Err(
+            return Err(t!(
                 "Each active certificate needs a unique reference in its term deposit account."
-                    .into(),
-            );
+            ));
         }
         if let Some(prev) = &t.previous_id {
             if successors
@@ -519,7 +518,7 @@ fn configure(t: &mut Term, p: &Value) -> Result<(), String> {
     t.interval = optional(p, "interval")
         .unwrap_or_else(|| "0".into())
         .parse()
-        .map_err(|_| "Invalid interval")?;
+        .map_err(|_| t!("Invalid payment frequency."))?;
     validate_terms(t)
 }
 pub(crate) fn split(
@@ -641,7 +640,7 @@ fn link_or_create(b: &mut Budget, tx: Transaction, existing: bool) -> Result<(),
 }
 fn open(seed: &str, b: &mut Budget, rows: &mut Vec<Term>, p: &Value) -> Result<(), String> {
     let start = text(p, "date");
-    let principal = money(p, "principal")?.ok_or("Enter the principal.")?;
+    let principal = money(p, "principal")?.ok_or_else(|| t!("Enter the principal."))?;
     let mut t = Term {
         id: seed.into(),
         account_id: text(p, "accountId").into(),
@@ -722,7 +721,7 @@ fn settle(seed: &str, b: &mut Budget, t: &mut Term, p: &Value) -> Result<Option<
         "redeem" => left,
         "partial" => money(p, "principal")?
             .filter(|v| *v > 0 && *v < left)
-            .ok_or("Enter less than the outstanding principal.")?,
+            .ok_or_else(|| t!("Enter less than the outstanding principal."))?,
         "payout" | "renewAll" | "renewPrincipal" => 0,
         _ => return Err(t!("Choose a deposit action.")),
     };
@@ -923,7 +922,7 @@ pub fn apply_seeded(b: &mut Budget, p: &Value, seed: &str) -> Result<(), String>
         let t = rows
             .iter_mut()
             .find(|t| t.id == text(p, "id") && t.account_id == text(p, "accountId") && t.pending())
-            .ok_or("This certificate is no longer active.")?;
+            .ok_or_else(|| t!("This certificate is no longer active."))?;
         if let Some(stamp) = p.get("revision").and_then(Value::as_str) {
             if stamp != revision(t) {
                 return Err(t!("This certificate changed. Review it again."));
@@ -969,7 +968,7 @@ fn batch(seed: &str, b: &mut Budget, rows: &mut [Term], p: &Value) -> Result<(),
     if !cash(b, dest) {
         return Err(t!("Choose a cash account."));
     }
-    let expected = money(p, "total")?.ok_or("Confirm the full bank credit.")?;
+    let expected = money(p, "total")?.ok_or_else(|| t!("Confirm the full bank credit."))?;
     let mut parts = vec![];
     let mut picked = vec![];
     for (i, t) in rows

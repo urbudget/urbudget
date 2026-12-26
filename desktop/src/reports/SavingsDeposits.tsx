@@ -37,7 +37,7 @@ function SavingsBody({ budget, r, onOpenAccount }: { budget: Budget; r: SavingsR
   // Two series take the first two colours; one alone takes the first, as every chart's does.
   const deposited = SERIES(r.accounts.length ? 1 : 0);
   const balances = [
-    ...(r.accounts.length ? [{ key: "savings", label: t("Savings"), color: SERIES(0), values: r.months.map((m) => m.liquid) }] : []),
+    ...(r.accounts.length ? [{ key: "savings", label: tc("report", "Savings"), color: SERIES(0), values: r.months.map((m) => m.liquid) }] : []),
     ...(deposits.allocation.length ? [{ key: "deposits", label: t("Term deposits"), color: deposited, values: r.months.map((m) => m.locked) }] : []),
   ];
   const earnings = [
@@ -47,15 +47,15 @@ function SavingsBody({ budget, r, onOpenAccount }: { budget: Budget; r: SavingsR
   return (
     <>
       <Tiles items={[
-        { label: t("Total balance"), value: fmt(combined.balance), note: t("Today") },
-        ...(both ? [{ label: t("Savings"), value: fmt(combined.liquid), note: t("On budget") }] : []),
+        { label: t("Total Balance"), value: fmt(combined.balance), note: t("Today") },
+        ...(both ? [{ label: tc("report", "Savings"), value: fmt(combined.liquid), note: t("On budget") }] : []),
         ...(deposits.allocation.length ? [{ label: t("Term deposits"), value: fmt(combined.depositBalance), note: combined.unallocated ? t("{amount} isn't in a certificate", { amount: money(combined.unallocated) })
           : combined.onBudgetPrincipal && combined.offBudgetPrincipal ? t("{amount} on budget", { amount: money(combined.onBudgetPrincipal) }) : combined.onBudgetPrincipal ? t("On budget") : t("Off budget") }] : []),
-        ...(balancesOnly ? [] : [{ label: t("Net earnings"), value: signed(combined.netEarnings), tone: toned(combined.netEarnings), note: both ? `${tc("savings", "Interest")} ${money(savings.earned)} · ${t("Deposit profit")} ${money(deposits.totals.gain)}` : range(r) }]),
+        ...(balancesOnly ? [] : [{ label: t("Net Earnings"), value: signed(combined.netEarnings), tone: toned(combined.netEarnings), note: both ? `${tc("savings", "Interest")} ${money(savings.earned)} · ${t("Deposit profit")} ${money(deposits.totals.gain)}` : range(r) }]),
         { label: t("Change"), value: signed(combined.growth), tone: toned(combined.growth), note: range(r) },
       ]} />
       <Panel title={t("Balance by Month")}>
-        <PointControls point={point}>{month && <>{both && <>{t("Savings")} {money(month.liquid)} · {t("Term deposits")} {money(month.locked)} · </>}{t("Total")} {money(month.combined)}</>}</PointControls>
+        <PointControls point={point}>{month && <>{both && <>{tc("report", "Savings")} {money(month.liquid)} · {t("Term deposits")} {money(month.locked)} · </>}{t("Total")} {money(month.combined)}</>}</PointControls>
         <ColumnChart selection={point} months={r.months.map((m) => m.month)} series={balances} label={t("Balance by Month")} format={fmt} total={both} />
         {both && <Legend items={balances} />}
       </Panel>
@@ -66,10 +66,10 @@ function SavingsBody({ budget, r, onOpenAccount }: { budget: Budget; r: SavingsR
         </Panel>
       )}
       {r.accounts.length > 0 && (
-        <Panel title={t("Savings accounts")}>
+        <Panel title={t("Savings Accounts")}>
           <ReportTable wide>
             <table>
-              <thead><tr><th>{t("Account")}</th>{!balancesOnly && <th className="num">{tc("savings", "Rate")}</th>}<th className="num">{t("Balance")}</th><th className="num">{t("Average balance")}</th>{!balancesOnly && <><th className="num">{tc("savings", "Interest")}</th><th className="num">{t("Yield")}</th></>}<th className="num">{t("Change")}</th></tr></thead>
+              <thead><tr><th>{t("Account")}</th>{!balancesOnly && <th className="num">{tc("savings", "Rate")}</th>}<th className="num">{t("Balance")}</th><th className="num">{t("Average Balance")}</th>{!balancesOnly && <><th className="num">{tc("savings", "Interest")}</th><th className="num">{t("Yield")}</th></>}<th className="num">{t("Change")}</th></tr></thead>
               <tbody>
                 {r.accounts.map((a) => (
                   <tr key={a.accountId}>
@@ -94,10 +94,10 @@ function SavingsBody({ budget, r, onOpenAccount }: { budget: Budget; r: SavingsR
       )}
       <CertificatesPanel r={deposits} onOpenAccount={onOpenAccount} />
       <div className="report-pair">
-        {r.goals.length > 0 && <Panel title={t("Savings goals")}><ul className="savings-goals">{r.goals.map((g) => <Goal key={g.accountId + g.categoryId} g={g} />)}</ul></Panel>}
+        {r.goals.length > 0 && <Panel title={t("Savings Goals")}><ul className="savings-goals">{r.goals.map((g) => <Goal key={g.accountId + g.categoryId} g={g} />)}</ul></Panel>}
         {r.estimates.length > 0 && (
-          <Panel title={t("Expected interest")} aside={`${t("Next 12 months")} ${fmt(combined.projectedInterest)}`}>
-            <FigureRows label={t("Expected interest")} rows={r.estimates.slice(0, 6).map((e) => ({
+          <Panel title={t("Expected Interest")} aside={`${t("Next 12 months")} ${fmt(combined.projectedInterest)}`}>
+            <FigureRows label={t("Expected Interest")} rows={r.estimates.slice(0, 6).map((e) => ({
               label: `${formatDate(e.date)} · ${budget.accounts.find((a) => a.id === e.accountId)?.name ?? ""}`, value: money(e.amount),
             }))} />
             <p className="help">{r.incomplete ? t("Forecast incomplete") : t("An estimate from the rate and what's scheduled. Nothing is recorded until the bank pays.")}</p>
@@ -125,9 +125,9 @@ function DepositsBody({ r, onOpenAccount }: { r: DepositReport; onOpenAccount: P
     <>
       <Tiles items={[
         { label: t("Term deposits"), value: fmt(totals.balance), note: t("Today") },
-        { label: t("Net earnings"), value: signed(totals.gain), tone: toned(totals.gain), note: range(r) },
-        { label: t("New deposits"), value: fmt(totals.placed) },
-        { label: t("Principal returned"), value: fmt(totals.returned) },
+        { label: t("Net Earnings"), value: signed(totals.gain), tone: toned(totals.gain), note: range(r) },
+        { label: t("New Deposits"), value: fmt(totals.placed) },
+        { label: t("Principal Returned"), value: fmt(totals.returned) },
       ]} />
       <Panel title={t("Balance by Month")}>
         {r.months.some((m) => m.balance) ? (
@@ -167,7 +167,7 @@ function CertificatesPanel({ r, onOpenAccount }: { r: DepositReport; onOpenAccou
     <Panel title={t("Certificates")}>
       <ReportTable wide>
         <table className="certificates-table">
-          <thead><tr><th>{t("Certificate")}</th><th>{t("Account")}</th><th>{t("Matures")}</th><th className="num">{tc("savings", "Rate")}</th><th className="num">{tc("money", "Locked")}</th><th className="num">{t("Expected profit")}</th></tr></thead>
+          <thead><tr><th>{t("Certificate")}</th><th>{t("Account")}</th><th>{t("Matures")}</th><th className="num">{tc("savings", "Rate")}</th><th className="num">{tc("money", "Locked")}</th><th className="num">{t("Expected Profit")}</th></tr></thead>
           <tbody>
             {active.map((c) => (
               <tr key={c.id}>
@@ -200,7 +200,7 @@ export function DepositsPart({ budget, filter, view, onOpenAccount }: Props & { 
       <Panel title={t("Term deposits")}>
         <ReportTable wide>
           <table>
-            <thead><tr><th>{t("Account")}</th><th className="num">{t("Certificates")}</th>{earned && <th className="num">{t("Net earnings")}</th>}<th className="num">{t("Balance")}</th></tr></thead>
+            <thead><tr><th>{t("Account")}</th><th className="num">{t("Certificates")}</th>{earned && <th className="num">{t("Net Earnings")}</th>}<th className="num">{t("Balance")}</th></tr></thead>
             <tbody>
               {allocation.map((a) => (
                 <tr key={a.accountId}>

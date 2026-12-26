@@ -260,12 +260,7 @@ pub(crate) fn project(
                     continue;
                 }
                 let named = e.payee == name;
-                if !named
-                    && !e
-                        .payee
-                        .split(|c: char| !c.is_alphanumeric())
-                        .any(|s| s.eq_ignore_ascii_case("interest") || s == "أرباح")
-                {
+                if !named && !is_interest_payee(&e.payee) {
                     continue;
                 }
                 let expected = if p.id == t.destination {
@@ -303,8 +298,31 @@ pub(crate) fn project(
             *n = n
                 .checked_add(amount)
                 .filter(|n| *n <= MAX_SAFE_TOTAL)
-                .ok_or("Savings estimates exceed the safe numeric range.")?;
+                .ok_or_else(|| t!("Savings estimates exceed the safe numeric range."))?;
         }
     }
     Ok(out)
+}
+
+/// Recognizes bank-interest payees across all 14 app languages.
+fn is_interest_payee(payee: &str) -> bool {
+    const CJK: &[&str] = &["利息", "利子", "이자"];
+    if CJK.iter().any(|word| payee.contains(word)) {
+        return true;
+    }
+    const WORDS: &[&str] = &[
+        "interest",
+        "أرباح", "فائدة", "فوائد",
+        "interés", "intereses", "interes",
+        "zinsen", "zins",
+        "intérêt", "intérêts", "interet", "interets",
+        "juros", "rendimento", "rendimentos",
+        "interessi", "interesse",
+        "faiz", "faizi", "faizler", "getiri",
+        "odsetki", "odsetek",
+        "проценты", "процентов", "процент",
+    ];
+    payee
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|token| !token.is_empty() && WORDS.contains(&token.to_lowercase().as_str()))
 }

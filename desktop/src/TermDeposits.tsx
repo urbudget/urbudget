@@ -7,10 +7,11 @@ import {
   type Certificate, type DepositMode, type DepositReport, type FormRequest, type SavingsGoal, type SavingsMode, type SavingsReport,
 } from "./deposits";
 import { formatDate, money, plusMoney, tone } from "./format";
-import { t, tc } from "./i18n";
+import { formatCount, t, tc } from "./i18n";
 import type { Budget } from "./types";
 import type { Transform } from "./useBudget";
 import { Held, Menu, Placeholder, type MenuItem, type PageData } from "./ui";
+import { useAmountsHidden } from "./ui/privacy";
 import "./term-deposits.css";
 
 type AccountProps = { budget: Budget; accountId: string; transform?: Transform; views?: ReactNode };
@@ -88,7 +89,7 @@ function Rows<T>({ items, first = 5, children }: { items: T[]; first?: number; c
       <ul className="deposit-rows">{(all ? items : items.slice(0, first)).map(children)}</ul>
       {items.length > first && (
         <button type="button" className="link-button deposit-more" onClick={() => setAll(!all)}>
-          {all ? t("Show less") : t("Show all {count}", { count: items.length })}
+          {all ? t("Show less") : t("Show all {count}", { count: formatCount(items.length) })}
         </button>
       )}
     </>
@@ -152,7 +153,7 @@ function Certificates({ budget, data, act, ready }: { budget: Budget; data: Depo
   const ahead = data.upcoming.filter((u) => !u.due);
   const upcoming = ahead.some((u) => !u.maturity) ? ahead : [];
   const flows = ([
-    [t("New deposits"), totals.placed], [t("Principal returned"), totals.returned], [t("Profit paid out"), totals.distributed],
+    [t("New Deposits"), totals.placed], [t("Principal Returned"), totals.returned], [t("Profit paid out"), totals.distributed],
     [t("Profit kept in"), totals.retained], [t("Fees"), -totals.fees],
   ] as const).filter(([, amount]) => amount);
   return (
@@ -160,8 +161,8 @@ function Certificates({ budget, data, act, ready }: { budget: Budget; data: Depo
       <Facts label={t("Certificates")}>
         <dl className="loan-facts">
           <Fact label={tc("money", "Locked")} note={[onBudget ? t("On budget") : t("Off budget"), onBudget && free > 0 && active.length > 1 && t("{amount} not linked", { amount: money(free) })].filter(Boolean).join(" · ")}>{money(totals.principal)}</Fact>
-          <Fact label={t("Next maturity")} note={nextDue && daysText(nextDue.daysLeft)}>{nextDue ? formatDate(nextDue.maturity) : "—"}</Fact>
-          <Fact label={t("Expected profit")}>{active.some((c) => c.estimatedProfit !== null) ? money(expected) : "—"}</Fact>
+          <Fact label={t("Next Maturity")} note={nextDue && daysText(nextDue.daysLeft)}>{nextDue ? formatDate(nextDue.maturity) : "—"}</Fact>
+          <Fact label={t("Expected Profit")}>{active.some((c) => c.estimatedProfit !== null) ? money(expected) : "—"}</Fact>
         </dl>
         {/* A certificate asks in its own row; what isn't about one asks over them all. */}
         {(matches.length > 0 || totals.difference !== 0) && (
@@ -189,14 +190,14 @@ function Certificates({ budget, data, act, ready }: { budget: Budget; data: Depo
       </Facts>
       <div className="holdings-holds deposit-main">
         {active.length ? (
-          <Card title={t("Certificates")} aside={<span className="muted">{active.length}</span>}>
+          <Card title={t("Certificates")} aside={<span className="muted">{formatCount(active.length)}</span>}>
             <ul className="certificates">{active.map((c) => <CertificateRow key={c.id} budget={budget} c={c} asks={due.includes(c)} act={act} ready={ready} />)}</ul>
           </Card>
         ) : (
           <Prompt icon={<Landmark size={18} aria-hidden />} title={t("No certificates open")} detail={t("Add each deposit your bank is holding to see when it matures and what it earns.")} />
         )}
         {past.length > 0 && (
-          <Card title={t("Past certificates")}>
+          <Card title={t("Past Certificates")}>
             <Rows items={past}>
               {(c) => <Row key={c.id} title={c.name} detail={`${money(c.principal)} · ${formatDate(c.start)} – ${formatDate(c.closed!)}`} amount={plusMoney(c.earned)} tone={tone(c.earned)} />}
             </Rows>
@@ -205,7 +206,7 @@ function Certificates({ budget, data, act, ready }: { budget: Budget; data: Depo
       </div>
       <div className="holdings-side">
         {upcoming.length > 0 && (
-          <Card title={t("Coming up")}>
+          <Card title={t("Coming Up")}>
             <Rows items={upcoming}>
               {(u, i) => (
                 <Row key={i} title={formatDate(u.date)}
@@ -219,7 +220,7 @@ function Certificates({ budget, data, act, ready }: { budget: Budget; data: Depo
           <Card title={t("Last 12 months")}>
             <ul className="deposit-rows figures">
               {flows.map(([label, amount]) => <Row key={label} title={label} amount={money(amount)} />)}
-              <Row title={<strong>{t("Net earnings")}</strong>} amount={money(totals.gain)} tone={tone(totals.gain)} />
+              <Row title={<strong>{t("Net Earnings")}</strong>} amount={money(totals.gain)} tone={tone(totals.gain)} />
             </ul>
           </Card>
         )}
@@ -271,7 +272,7 @@ function CertificateRow({ budget, c, asks, act, ready }: { budget: Budget; c: Ce
             <div><dt>{t("When it matures")}</dt><dd>{outcome.what}{outcome.note && <small>{outcome.note}</small>}</dd></div>
             {c.estimatedProfit !== null && (
               <div>
-                <dt>{t("Expected profit")}</dt>
+                <dt>{t("Expected Profit")}</dt>
                 <dd>{money(c.estimatedProfit)}{next && !next.maturity && !next.due && <small>{t("Next payment {date}: about {amount}", { date: formatDate(next.date), amount: money(next.profit) })}</small>}</dd>
               </div>
             )}
@@ -350,8 +351,8 @@ function Savings({ budget, data, act, ready }: { budget: Budget; data: SavingsRe
         <Facts label={tc("savings", "Interest")}>
           <dl className="loan-facts">
             <Fact label={tc("savings", "Rate")} note={current && [frequencyText(current.frequency), into && t("Into {account}", { account: into })].filter(Boolean).join(" · ")}>{current ? savingsRate(current.ratePpm) : "—"}</Fact>
-            <Fact label={t("Next interest")} note={next && formatDate(next.date)}>{next ? money(next.amount) : "—"}</Fact>
-            <Fact label={t("Earned in 12 months")} note={account.yieldPercent !== null && t("{rate} yield", { rate: yieldText(account.yieldPercent) })}>{money(account.earned)}</Fact>
+            <Fact label={t("Next Interest")} note={next && formatDate(next.date)}>{next ? money(next.amount) : "—"}</Fact>
+            <Fact label={t("Earned in 12 Months")} note={account.yieldPercent !== null && t("{rate} yield", { rate: yieldText(account.yieldPercent) })}>{money(account.earned)}</Fact>
             <Fact label={t("Next 12 months")} note={data.incomplete ? t("Forecast incomplete") : t("Estimate")}>{money(data.combined.projectedInterest)}</Fact>
           </dl>
         </Facts>
@@ -367,7 +368,7 @@ function Savings({ budget, data, act, ready }: { budget: Budget; data: SavingsRe
       )}
       <div className="holdings-holds deposit-main">
         {data.goals.length ? (
-          <Card title={t("Savings goals")} aside={act && <button className="link-button" disabled={!ready} onClick={() => act("goal")}><Plus size={13} aria-hidden /> {t("Link goal")}</button>}>
+          <Card title={t("Savings Goals")} aside={act && <button className="link-button" disabled={!ready} onClick={() => act("goal")}><Plus size={13} aria-hidden /> {t("Link goal")}</button>}>
             <ul className="savings-goals">
               {data.goals.map((g) => <Goal key={g.categoryId} g={g} act={act} ready={ready} />)}
             </ul>
@@ -386,7 +387,7 @@ function Savings({ budget, data, act, ready }: { budget: Budget; data: SavingsRe
       </div>
       <div className="holdings-side">
         {history.length > 0 && (
-          <Card title={t("Interest received")}>
+          <Card title={t("Interest Received")}>
             <Rows items={history}>
               {(c) => (
                 <Row key={c.id} title={formatDate(c.date)} detail={c.destination !== account.accountId && t("Into {account}", { account: accountName(budget, c.destination) })} amount={plusMoney(c.amount)} tone="positive"
@@ -414,6 +415,7 @@ function Savings({ budget, data, act, ready }: { budget: Budget; data: SavingsRe
 }
 
 export function Goal({ g, act, ready = false }: { g: SavingsGoal; act?: (mode: SavingsMode, id?: string) => void; ready?: boolean }) {
+  const hidden = useAmountsHidden();
   const reached = g.target !== null && g.remaining === 0;
   return (
     <li>
@@ -428,9 +430,11 @@ export function Goal({ g, act, ready = false }: { g: SavingsGoal; act?: (mode: S
       </div>
       {g.target !== null && (
         <>
-          <div className={`certificate-bar ${reached ? "reached" : ""}`} role="progressbar" aria-label={g.category} aria-valuenow={g.progress ?? 0} aria-valuemin={0} aria-valuemax={100}>
-            <i style={{ width: `${g.progress ?? 0}%` }} />
-          </div>
+          {!hidden && (
+            <div className={`certificate-bar ${reached ? "reached" : ""}`} role="progressbar" aria-label={g.category} aria-valuenow={g.progress ?? 0} aria-valuemin={0} aria-valuemax={100}>
+              <i style={{ width: `${g.progress ?? 0}%` }} />
+            </div>
+          )}
           <small className="muted">
             {reached ? t("Reached: {target}", { target: money(g.target) }) : t("{amount} to go of {target}", { amount: money(g.remaining ?? 0), target: money(g.target) })}
           </small>

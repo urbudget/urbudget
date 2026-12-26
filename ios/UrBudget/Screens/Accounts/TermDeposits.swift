@@ -18,6 +18,7 @@ enum Deposits {
     static var locked: String { String(localized: "deposit.locked", defaultValue: "Locked", comment: "Money in a certificate of deposit, until it matures.") }
     static var interest: String { String(localized: "deposit.interest", defaultValue: "Interest", comment: "What a savings account earns.") }
     static var rate: String { String(localized: "deposit.rate", defaultValue: "Rate", comment: "A savings account's yearly interest rate.") }
+    static var savings: String { String(localized: "deposit.savings", defaultValue: "Savings", comment: "Aggregate savings accounts in reports and filters.") }
 
     /// 450 is "4.50%".
     static func certificateRate(_ basisPoints: Int64) -> String { rate(Double(basisPoints) / 100, most: 2) }
@@ -171,7 +172,7 @@ enum Deposits {
         return [
             DepositFigure(label: rate, value: current.isObject ? savingsRate(current.long("ratePpm")) : "—",
                           note: current.isObject ? [frequency(current.long("frequency")), into.isEmpty ? "" : String(localized: "Into \(into)")].filter { !$0.isEmpty }.joined(separator: " · ") : nil),
-            DepositFigure(label: String(localized: "Next interest"), value: next.map { money($0.long("amount"), currency) } ?? "—", note: next.map { Money.date($0.text("date")) }),
+            DepositFigure(label: String(localized: "Next Interest"), value: next.map { money($0.long("amount"), currency) } ?? "—", note: next.map { Money.date($0.text("date")) }),
         ]
     }
 
@@ -402,7 +403,7 @@ struct DepositCard: View {
         VStack(alignment: .leading, spacing: 14) {
             Button(action: open) {
                 HStack(spacing: 8) {
-                    Text(savings ? "Interest and goals" : "Certificates").font(.headline).foregroundStyle(Color.primary)
+                    Text(savings ? "Interest and Goals" : "Certificates").font(.headline).foregroundStyle(Color.primary)
                     Spacer(minLength: 8)
                     if opens { Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(Color.secondary).accessibilityHidden(true) }
                 }
@@ -432,7 +433,7 @@ struct DepositCard: View {
     /// The room what's coming takes, so the transactions under the card don't jump as it arrives.
     @ViewBuilder private var placeholder: some View {
         if savings {
-            DepositFigures(figures: [Deposits.rate, String(localized: "Next interest")].map { DepositFigure(label: $0, value: "00,000", note: "00/00/0000") })
+            DepositFigures(figures: [Deposits.rate, String(localized: "Next Interest")].map { DepositFigure(label: $0, value: "00,000", note: "00/00/0000") })
             let goals = store.budget?.rows("savingsPlans").first { $0.text("id") == account.text("id") }?.rows("goals") ?? []
             ForEach(0..<min(Self.most, goals.count), id: \.self) { _ in
                 Hairline()

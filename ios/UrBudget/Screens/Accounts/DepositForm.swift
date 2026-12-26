@@ -213,7 +213,7 @@ struct DepositFormSheet: View {
 
     /// What was recorded ("Certificate 0007 · Renewed"), with Undo beside it; a change to settings says nothing.
     private var done: String? {
-        if ask.command == .savings { return ask.mode == "credit" ? String(localized: "Interest received") : nil }
+        if ask.command == .savings { return ask.mode == "credit" ? String(localized: "Interest Received") : nil }
         switch ask.mode {
         case "open", "existing", "payout", "partial", "redeem", "renewPrincipal", "renewAll":
             let name = form["term"].text("name")
@@ -311,8 +311,10 @@ private struct DepositChoiceList: View {
 
     private func found(_ option: JSON, _ query: String) -> Bool {
         let entry = option["entry"]
-        return ([option.text("name"), entry.text("payee"), entry.text("account")] + (entry.isObject ? [money(entry.long("amount"), store.currency)] : []))
-            .contains { $0.localizedCaseInsensitiveContains(query) }
+        let terms: [String] = entry.isObject
+            ? [entry.text("payee"), entry.text("account"), Money.date(entry.text("date"))] + (AmountPrivacy.shared.hidden ? [] : [money(entry.long("amount"), store.currency)])
+            : [option.text("label"), option.text("name"), option.text("group")]
+        return terms.contains { $0.localizedCaseInsensitiveContains(query) }
     }
 
     var body: some View {

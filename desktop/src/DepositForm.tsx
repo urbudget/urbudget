@@ -3,11 +3,11 @@ import { engineRead } from "./bridge";
 import type { FormRequest } from "./deposits";
 import { activeFormat, errorText, evaluateAmount, formatDate, money } from "./format";
 import { Modal } from "./forms";
-import { t, tc } from "./i18n";
+import { t, tc, useLanguage } from "./i18n";
 import { step } from "./steps";
 import { today, type Budget } from "./types";
 import { Combobox, DateInput, useToast, type Option } from "./ui";
-import { PrivateAmountInput } from "./ui/privacy";
+import { PrivateAmountInput, useAmountsHidden } from "./ui/privacy";
 import type { Transform } from "./useBudget";
 
 type Values = Record<string, string>;
@@ -206,13 +206,15 @@ function DepositDialog({ request, form: first, read, transform, close }: {
 }
 
 function FormField({ field, value, set, disabled }: { field: Field; value: string; set: (value: string) => void; disabled: boolean }) {
+  const hidden = useAmountsHidden();
+  const lang = useLanguage();
   const options = useMemo<Option[]>(() => field.options.map((o) => ({
     id: o.id,
     label: o.entry ? `${o.entry.payee} · ${formatDate(o.entry.date)}` : o.label ?? o.name,
     group: o.group,
     description: o.entry?.account,
     detail: o.entry && money(o.entry.amount),
-  })), [field.options]);
+  })), [field.options, hidden, lang]);
   if (field.role === "entry" || field.role === "category")
     return (
       <div className="field">

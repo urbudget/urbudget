@@ -330,7 +330,8 @@
   border-collapse: collapse;
 }
 .deposit-review :is(th, td) {
-  padding: 6px 0 6px 12px;
+  padding-block: 6px;
+  padding-inline: 12px 0;
   border-bottom: 1px solid var(--border);
   font-weight: 400;
   text-align: start;

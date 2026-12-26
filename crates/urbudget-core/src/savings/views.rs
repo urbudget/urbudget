@@ -153,7 +153,7 @@ fn build(b: &Budget, p: &Value) -> Result<Value, String> {
                 &target,
                 "money",
             ));
-            message=tr("Tracks the category’s available balance. Leave the target blank to use its monthly target.");
+            message=tr("Tracks the category's available balance. Leave the target blank to use its monthly target.");
         }
         "credit" => {
             let claimed = interest_and_deposit_ids(b);
@@ -204,7 +204,7 @@ fn build(b: &Budget, p: &Value) -> Result<Value, String> {
                 "money",
             ));
             // With nothing to match, the fields say it all.
-            message = if matches { tr("Use the bank’s posted amount. Match an existing transaction to keep it unchanged.") } else { "" };
+            message = if matches { tr("Use the bank's posted amount. Match an existing transaction to keep it unchanged.") } else { "" };
         }
         "removeRate" | "unlinkGoal" | "unlinkCredit" => {
             title = format!(
