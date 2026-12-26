@@ -3,7 +3,7 @@
 // screens. Before the budget exists the answers are a draft kept on the device, and the engine
 // builds the budget from them when they're skipped or assigned (setup.rs). On a budget that
 // exists (the last step, or one reopened from the setup card) each step is a normal edit.
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { Check, Plus, X } from "lucide-react";
 import { typeName } from "./accounts";
 import { accountIn, useAccountView } from "./accountView";
@@ -133,7 +133,7 @@ function Frame({
   const form = useRef<HTMLFormElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   // A new step starts at its top with the caret in its first field, or on its question where it has none.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const fields = [...(form.current?.querySelectorAll<HTMLInputElement | HTMLSelectElement>(".setup-body input, .setup-body select") ?? [])];
     const first = fields.find((el) => !el.disabled && (el.type !== "radio" || (el as HTMLInputElement).checked));
     (first ?? heading.current)?.focus();
