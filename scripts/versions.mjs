@@ -21,7 +21,8 @@ const lockEntry = (file, name) => field(file, String.raw`${n}name = "${name}"${n
 
 // The shared crates (crates/) follow the desktop version: desktop builds them in, and their
 // version is what the engine reports to urbudget.app.
-const crates = ["urbudget-core", "urbudget-services", "urbudget-android", "urbudget-ios"];
+const engineCrates = ["urbudget-core", "urbudget-services", "urbudget-sync-transport"];
+const crates = [...engineCrates, "urbudget-android", "urbudget-ios"];
 
 export const apps = {
   desktop: [
@@ -30,7 +31,7 @@ export const apps = {
     field("desktop/package-lock.json", String.raw`${n}    "": \{${n}      "name": "urbudget",${n}      "version": "`),
     field("desktop/src-tauri/tauri.conf.json", String.raw`^  "version": "`),
     cargoPackage("desktop/src-tauri/Cargo.toml", "urbudget"),
-    ...["urbudget", "urbudget-core", "urbudget-services"].map((name) => lockEntry("desktop/src-tauri/Cargo.lock", name)),
+    ...["urbudget", ...engineCrates].map((name) => lockEntry("desktop/src-tauri/Cargo.lock", name)),
     ...crates.map((name) => cargoPackage(`crates/${name}/Cargo.toml`, name)),
     ...crates.map((name) => lockEntry("crates/Cargo.lock", name)),
   ],

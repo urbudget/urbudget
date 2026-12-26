@@ -51,6 +51,9 @@ test("setting one app's version leaves the others alone", () => {
     assert.equal(lock.match(/"version": "8\.0\.0"/g).length, 2);
     assert.match(readFileSync(join(root, "crates/Cargo.lock"), "utf8"), /name = "urbudget-ios"\nversion = "8\.0\.0"/);
     assert.match(readFileSync(join(root, "desktop/src-tauri/Cargo.lock"), "utf8"), /name = "urbudget-services"\nversion = "8\.0\.0"/);
+    for (const file of ["crates/urbudget-sync-transport/Cargo.toml", "crates/Cargo.lock", "desktop/src-tauri/Cargo.lock"]) {
+      assert.match(readFileSync(join(root, file), "utf8"), /name = "urbudget-sync-transport"\nversion = "8\.0\.0"/);
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
