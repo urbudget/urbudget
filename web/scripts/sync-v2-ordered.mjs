@@ -311,33 +311,53 @@ export async function orderedCases({ fleet, check, share, budget, tx, steps, act
         budget("Retention", { transactions: [tx("X", { payee: "Shop" })] }),
       );
       await c.call("set_backup_retention", { keep: 5 });
+      const snapshot = (path) => {
+        const db = new DatabaseSync(path, { readOnly: true });
+        try {
+          assert.equal(db.prepare("PRAGMA quick_check").get().quick_check, "ok");
+          return {
+            revision: db.prepare("SELECT revision FROM metadata WHERE id=1").get().revision,
+            storage: db.prepare("PRAGMA user_version").get().user_version,
+            transaction: JSON.parse(db.prepare("SELECT data FROM transactions WHERE id=?").get("X").data),
+          };
+        } finally {
+          db.close();
+        }
+      };
       const read = async (d) =>
-        Promise.all(
-          (await backups(d))
-            .filter((f) => f.name.endsWith(".sqlite3"))
-            .map(async (f) => {
-              const db = new DatabaseSync(f.path, { readOnly: true });
-              try {
-                return db
-                  .prepare("SELECT revision FROM metadata WHERE id=1")
-                  .get().revision;
-              } finally {
-                db.close();
-              }
-            }),
-        );
-      console.log(
-        "OBS initial",
-        await b.call("backup_retention"),
-        await read(b),
-        await format(b),
-      );
+        (await backups(d))
+          .filter((file) => file.name.endsWith(".sqlite3"))
+          .map((file) => snapshot(file.path));
+      const followers = [b, c];
+      const before = await Promise.all(followers.map(read));
       await steps(a, [
         match("checking", await preview(a, "checking", "-10.00", "row"), "X"),
       ]);
       await settle(ds);
-      const up = await read(b);
-      console.log("OBS adoption", up, await format(b));
+      // Bank matches on a legacy budget stay compatible. They no longer
+      // exercise the format transition that requires a verified backup.
+      const previous = new Map();
+      for (const [i, d] of followers.entries()) {
+        assert.deepEqual(await format(d), { storage: 3, schema: 2 });
+        assert.deepEqual(await read(d), before[i], "a bank match forced a backup");
+        previous.set(d, snapshot((await load(d)).databasePath));
+      }
+      await steps(a, [
+        action({ type: "setReconciledProtection", accountId: "checking", enabled: true }),
+      ]);
+      await settle(ds);
+      const adoption = new Map();
+      for (const d of followers) {
+        assert.deepEqual(await format(d), { storage: 4, schema: 3 });
+        const saved = await read(d);
+        const original = previous.get(d);
+        assert.deepEqual(
+          saved.filter((copy) => copy.revision === original.revision),
+          [original],
+          "expected one intact copy of the revision before adoption",
+        );
+        adoption.set(d, saved);
+      }
       for (let k = 1; k <= 8; k++) {
         await steps(a, [
           action({
@@ -351,21 +371,10 @@ export async function orderedCases({ fleet, check, share, budget, tx, steps, act
         await settle(ds, 2);
       }
       await converged(ds, remote);
-      const files = await backups(b);
-      console.log(
-        "OBS 8 edits",
-        JSON.stringify(await read(b)),
-        "capped",
-        JSON.stringify(await read(c)),
-        files.length,
-        files[0].name,
-      );
+      for (const d of followers) {
+        assert.deepEqual(await read(d), adoption.get(d), "clean follower made extra backups");
+      }
       for (const d of ds) assert.equal((await open(d, remote)).pending, false);
-      assert.equal(
-        new Set(up).size,
-        up.length,
-        "same pre-upgrade revision saved twice",
-      );
     },
   );
   await scenario(
