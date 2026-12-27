@@ -504,8 +504,10 @@ export async function actionCases({ fleet, check, share, budget, tx, steps, acti
         budget("Retention", { transactions: [tx("X", { payee: "Shop" })] }),
       );
       await c.call("set_backup_retention", { keep: 5 });
+      // A match is now compatible with schema 2. Use an actual upgrade as
+      // the first edit so revision 1 must be recoverable after rotation.
       await steps(a, [
-        match("checking", await preview(a, "checking", "-10.00", "row"), "X"),
+        action({ type: "setReconciledProtection", accountId: "checking", enabled: true }),
       ]);
       await settle(ds);
       for (const d of [b, c]) assert.equal((await backups(d)).length, 1);

@@ -287,6 +287,7 @@ async function ownership() {
       const [first,last] = reverse ? [b,a] : [a,b];
       const [x,y] = reverse ? ["Y","X"] : ["X","Y"];
       const remote = await share(a,ds,budget("Ownership "+mode+reverse,{
+        schemaVersion:4,
         transactions:[tx("X",{payee:"Shop"}),tx("Y",{payee:"Shop"})],
       }));
       if (mode !== "inferred") await steps(first,[clear(x)]);
@@ -823,6 +824,9 @@ async function runAll() {
     await steps(b,[saveRow(tx("offline"))]);
     const prior = (await load(b)).budget;
     await local.simulateUpdateBeforeDowngrade(b.accountId);
+    // This fixture needs a newer file while the old client is offline.
+    // A routine match alone must never upgrade a legacy budget.
+    await save(a, x => { x.schemaVersion = 4; }, {approve:true});
     await steps(a,[match("checking",await preview(a,"checking","-10.00","guard"),"X")]);
     await settle([a,c]);
     assert.deepEqual(await format(c),{storage:5,schema:4});
