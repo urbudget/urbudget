@@ -1286,13 +1286,32 @@ final class ShoppingRunTests: XCTestCase {
     /// for privacy: drawn that way, each view of a run's figures changes only when it has figures
     /// and "Hide amounts while locked" is on. Everything else (words, the ring) stays as it was.
     func testRedactionForPrivacyHidesTheFiguresOnly() throws {
-        func png(_ view: some View, redacted: Bool) throws -> Data {
+        @MainActor
+        func pixels(_ view: some View, redacted: Bool) throws -> Data {
+            // Compare rendered pixels directly. This keeps the privacy assertion
+            // independent of the simulator's deferred image provider and PNG encoder.
             let renderer = ImageRenderer(content: view
                 .redacted(reason: redacted ? .privacy : [])
                 .frame(width: 320, alignment: .leading).padding(12)
                 .background(Color.black).environment(\.colorScheme, .dark))
-            renderer.scale = 2
-            return try XCTUnwrap(renderer.uiImage?.pngData())
+            let scale: CGFloat = 2
+            var result: Data?
+            renderer.render(rasterizationScale: scale) { size, draw in
+                let width = Int(ceil(size.width * scale)), height = Int(ceil(size.height * scale))
+                guard width > 0, height > 0,
+                      let space = CGColorSpace(name: CGColorSpace.sRGB),
+                      let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                              bytesPerRow: width * 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                else { return }
+                context.clear(CGRect(x: 0, y: 0, width: width, height: height))
+                context.scaleBy(x: scale, y: scale)
+                draw(context)
+                context.flush()
+                if let buffer = context.data {
+                    result = Data(bytes: buffer, count: context.bytesPerRow * height)
+                }
+            }
+            return try XCTUnwrap(result)
         }
         let words = ShoppingRunWords(language: "en")
         for (hideLocked, noAmounts) in combinations {
@@ -1306,12 +1325,12 @@ final class ShoppingRunTests: XCTestCase {
                     ("compact", AnyView(ShoppingRunCompact(state: state))),
                 ]
                 for (place, view) in views {
-                    let hidden = try png(view, redacted: true) != png(view, redacted: false)
+                    let hidden = try pixels(view, redacted: true) != pixels(view, redacted: false)
                     XCTAssertEqual(hidden, hideLocked && !noAmounts, "\(name), \(place)")
                 }
                 // Once a run has ended, its words aren't hidden, only its figures.
                 let ended = AnyView(ShoppingRunFigures(state: state, stale: true, words: words))
-                XCTAssertEqual(try png(ended, redacted: true) != png(ended, redacted: false), hideLocked && !noAmounts, name)
+                XCTAssertEqual(try pixels(ended, redacted: true) != pixels(ended, redacted: false), hideLocked && !noAmounts, name)
             }
         }
     }
