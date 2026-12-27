@@ -2,7 +2,9 @@
 // Each check has accounts and devices of its own. Bound the number of unrelated
 // scenarios sharing the same local Worker without serializing devices in a scenario.
 // SYNC_QA_TAGGED is the shipped snapshot client (6353eee2). SYNC_QA_RELEASED is the
-// later pre-sharing build (58125b25) that can already read effects. These are different gates.
+// December preview (58125b25). It understands effects but lacks X-Sync-Resources.
+// SYNC_QA_COMPAT_BINARY is the compatibility build with resource support, before
+// invitations are enabled. Keep the three contracts independent.
 import { continuityChecks } from "./sync-v2-continuity.mjs";
 import { recoveryChecks } from "./sync-v2-recovery.mjs";
 import { qualificationChecks, memoryProbe } from "./sync-v2-qualification.mjs";
@@ -16,7 +18,7 @@ const secret = "correct horse battery staple";
 const month = { month: "2026-10", asOfMonth: "2026-10" };
 
 export async function sharingChecks(kit) {
-  const { local, device, test, wake, snapshot, entry, open, edit, signIn, initial, transaction, pause, size, live, only, binary, released, tagged } = kit;
+  const { local, device, test, wake, snapshot, entry, open, edit, signIn, initial, transaction, pause, size, live, only, binary, released, tagged, compatibility } = kit;
   const checks = [], fixtures = [], people = [];
   /** An account, with a plan if it owns something. */
   const account = (name, plan = false) => {
@@ -1352,8 +1354,36 @@ export async function sharingChecks(kit) {
     });
   }
   if (released) {
+    const owner = account("december_owner", true);
+    check("the December preview preserves a queued creation until upgrade and cannot read promoted files", async () => {
+      const current = await join(owner, "before-preview");
+      const id = await current.call("create_budget", { budget: starting() });
+      await settled(current);
+      const remote = (await snapshot(current)).entries.find(x => x.id === id).remoteId;
+      assert.ok(remote);
+      const preview = await join(owner, "december-preview", { program: released });
+      await assert.rejects(open(preview, remote), /UPDATE_REQUIRED/);
+      const name = "New private December";
+      await preview.call("create_budget", { budget: { ...initial(), name } });
+      if (process.env.SYNC_QA_PROMOTED !== "1") {
+        // This preview writes effects only. Its own registration prevents new
+        // promotions, so the new file must stay local until the app updates.
+        assert.equal((await wake(preview)).budgets.find(b => b.name === name)?.state, "queued");
+        await wake(current);
+        assert.ok(!(await snapshot(current)).entries.some(e => e.name === name));
+      }
+      await preview.halt();
+      preview.start(binary);
+      await settled(preview, current);
+      await open(preview, remote);
+      await open(current, remote);
+      assert.deepEqual(await row(preview, "existing-1"), await row(current, "existing-1"));
+      assert.equal((await snapshot(current)).entries.filter(e => e.name === name).length, 1);
+    });
+  }
+  if (compatibility) {
     const [o, e] = [account("old_app_owner", true), account("old_app_editor", true)];
-    check("an app from before shared budgets keeps syncing the others, and loses nothing", async () => {
+    check("a compatibility app keeps private budgets syncing across promotion and recovers its offline edit", async () => {
       const a = await join(o, "current-owner");
       const ids = {};
       for (const name of ["private", "shared"]) {
@@ -1362,8 +1392,8 @@ export async function sharingChecks(kit) {
         await settled(a);
         ids[name] = (await snapshot(a)).entries.find(x => x.id === id).remoteId;
       }
-      // A pre-sharing effects reader returns after this account has moved.
-      const was = await join(o, "released-owner", { program: released });
+      // A compatibility reader returns after this account has moved.
+      const was = await join(o, "compatibility-owner", { program: compatibility });
       a.budget = (await snapshot(a)).entries.find(x => x.remoteId === ids.shared).id;
       await settled(was, a);
       await open(was, ids.shared);
@@ -1377,7 +1407,7 @@ export async function sharingChecks(kit) {
       await settled(theirs);
       const address = (await snapshot(theirs)).entries.find(x => x.id === own).remoteId;
       assert.ok(address);
-      const guest = await join(e, "released-editor", { program: released });
+      const guest = await join(e, "compatibility-editor", { program: compatibility });
       await settled(guest);
       await open(guest, address);
       was.fault.offline = false;
@@ -1597,7 +1627,7 @@ export async function sharingChecks(kit) {
       const {uid, budgetId} = (await a.call("sync_resources")).resources[0];
       await assert.rejects(member(a, uid, "promote", {budgetId: "a-different-budget"}));
       await assert.rejects(member(a, uid, "promote", {budgetId, grant: "a-different-grant"}));
-      // Create an effects-format private file before the pre-sharing preview
+      // Create an effects-format private file before the compatibility app
       // registers. Its existing uploads must still progress after promotion.
       const privateId = await a.call("create_budget", { budget: { ...initial(), name: "Still private" } });
       await settled(a);
@@ -1605,7 +1635,7 @@ export async function sharingChecks(kit) {
       assert.ok(privateRemote);
       await open(a, budgetId);
       const offline = [];
-      for (const [name, program] of [["current", binary], ...(released ? [["december", released]] : [])]) {
+      for (const [name, program] of [["current", binary], ...(compatibility ? [["compatibility", compatibility]] : [])]) {
         const other = await join(owner, "receipt-" + name, {program});
         await open(other, budgetId);
         await edit(other, x => x.transactions.push(transaction("committed-" + name)));
@@ -1631,17 +1661,6 @@ export async function sharingChecks(kit) {
         await open(a, budgetId);
         const title = "New private " + name;
         await other.call("create_budget", {budget: {...initial(), name: title}});
-        if (program === released && process.env.SYNC_QA_PROMOTED !== "1") {
-          // 58125b25 can only create effects files. It does not advertise
-          // X-Sync-Resources, so even its own registration blocks conversion.
-          // Preserve the queued creation and require it to arrive on upgrade.
-          const report = await wake(other);
-          assert.equal(report.budgets.find(b => b.name === title)?.state, "queued");
-          await wake(a);
-          assert.ok(!(await snapshot(a)).entries.some(e => e.name === title));
-          await other.halt();
-          other.start(binary);
-        }
         await settled(other, a);
         assert.equal((await snapshot(a)).entries.filter(e => e.name === title).length, 1, name + " failed to resume");
         assert.equal((await budget(a)).transactions.filter(t => t.id === "committed-" + name).length, 1);

@@ -748,7 +748,12 @@ node web/scripts/sync-v2-checks.mjs --ordered --live-off
 node web/scripts/sync-v2-checks.mjs --only PAUSE,WIRE,FACTS-REBASE
 node web/scripts/sync-v2-checks.mjs --only LEGACY-NINE
 # Set SYNC_QA_TAGGED to sync_qa built at 6353eee2 and SYNC_QA_RELEASED to
-# sync_qa at 58125b25. The Linux workflow builds both using their lockfiles.
+# sync_qa at 58125b25. Set SYNC_QA_COMPAT_BINARY to a separate sync_qa built
+# with --features keyring,compatibility-release. The Linux job builds all three.
+# The December preview lacks resource support. It must request an upgrade for
+# a promoted file and preserve its own queued work across that upgrade. The
+# compatibility client must continue syncing private budgets and settle a
+# lost receipt after a different budget is shared.
 # SYNC_QA_PARALLEL controls how many independent sharing scenarios start
 # together on one Worker. Use 100 to stress concurrent setup across the suite.
 node web/scripts/sync-v2-checks.mjs --only X02,FIELD-UPGRADE --old "${SYNC_QA_TAGGED:?}"

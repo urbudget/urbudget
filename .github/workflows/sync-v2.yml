@@ -206,6 +206,12 @@ jobs:
             cp "$RUNNER_TEMP/qa-build/debug/examples/sync_qa" "$RUNNER_TEMP/$client"
           done
           node web/scripts/sync-v2-checks.mjs --only X02,FIELD-UPGRADE,MIXED,MIXED-LIFECYCLE,MIXED-IMPORT --old "$RUNNER_TEMP/tagged"
+          # The older effects preview never advertised resource support. Build
+          # the compatibility client separately to test both sides of that gate.
+          cargo build --locked --manifest-path crates/Cargo.toml --target-dir "$RUNNER_TEMP/qa-build" \
+            -p urbudget-services --example sync_qa --features keyring,compatibility-release
+          cp "$RUNNER_TEMP/qa-build/debug/examples/sync_qa" "$RUNNER_TEMP/compatibility"
+          echo "SYNC_QA_COMPAT_BINARY=$RUNNER_TEMP/compatibility" >> "$GITHUB_ENV"
           echo "SYNC_QA_TAGGED=$RUNNER_TEMP/tagged" >> "$GITHUB_ENV"
           echo "SYNC_QA_RELEASED=$RUNNER_TEMP/december" >> "$GITHUB_ENV"
           echo "URBUDGET_OLD_QA=$RUNNER_TEMP/tagged" >> "$GITHUB_ENV"
