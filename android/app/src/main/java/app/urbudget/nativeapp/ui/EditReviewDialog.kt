@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -37,10 +39,10 @@ internal fun EditReviewDialog(pending: PendingReview, answer: (ReviewAnswer) -> 
     val approvals = remember(review) { review.optJSONArray("approvals")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty() }
     val reconciled = "reconciled" in approvals
     UrSheet({ answer(ReviewAnswer.LATER) }) {
-        SheetHeader(stringResource(if (reconciled) R.string.review_title_reconciled else R.string.cloud_sync_title), null, null, null)
+        SheetHeader(stringResource(if (reconciled) R.string.review_title_reconciled else R.string.review_title_save), null, null, null)
         Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            review.optString("syncWarning").takeIf { it.isNotBlank() }?.let { Text(it) }
+            review.optString("syncWarning").takeIf { it.isNotBlank() }?.let { Notice(it, icon = Icons.Outlined.CloudSync) }
             if (reconciled) ReconciledChanges(review.optJSONObject("reconciled") ?: JSONObject(), pending.currency)
             // Sections this build doesn't know (another brief's), shown plainly.
             val sections = review.optJSONObject("sections")

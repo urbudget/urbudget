@@ -562,7 +562,7 @@ internal fun AddsUpCard(explanation: Explanation?, currency: String, month: Stri
 }
 
 @Composable
-private fun AddsUpLine(label: String, amount: Long, currency: String, total: Boolean) {
+internal fun AddsUpLine(label: String, amount: Long, currency: String, total: Boolean) {
     Row(Modifier.fillMaxWidth().heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f).padding(end = 10.dp), style = MaterialTheme.typography.bodyMedium, color = if (total) ur.text else ur.text2,
             fontWeight = if (total) FontWeight.Bold else FontWeight.Normal)

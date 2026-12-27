@@ -747,6 +747,7 @@ enum Record<'a> {
     /// Protocol 2: the binding and any frozen upload. `adopting`: another incarnation of the same
     /// budget replaces this one.
     V2 {
+        correction: Option<Box<crate::ordered_edits::Entry>>,
         binding: &'a crate::sync_storage::Binding,
         intent: Option<&'a crate::sync_storage::UploadIntent>,
         adopting: bool,
@@ -885,7 +886,7 @@ fn write_locked(
             }
             write_sync_base(&tx, revision, base)?;
         }
-        Record::V2 { binding, intent, notices, dirty, adopting, actions, delivered, withdrawn, own } => {
+        Record::V2 { binding, intent, notices, dirty, adopting, actions, delivered, withdrawn, own, correction } => {
             if adopting {
                 tx.execute_batch("DELETE FROM sync_history_roots; DELETE FROM sync_reversals; DELETE FROM sync_local_lineage; DELETE FROM local_requests;").map_err(error)?;
             }
@@ -915,7 +916,13 @@ fn write_locked(
                     [serde_json::to_string(delivered).map_err(error)?]).map_err(error)?;
             }
             if !dirty || adopting { crate::ordered_edits::retire(&tx, status.revision)?; }
-            write_binding(&tx, &status, binding, intent, dirty)?;
+            // Never rewrite a verified parent. Record the independent local
+            // correction and its upload obligation in the receipt transaction.
+            write_binding(&tx, &status, binding, intent, dirty || correction.is_some())?;
+            if let Some(entry) = correction {
+                let Rows::Changes { after, .. } = rows else { return Err("Missing corrected snapshot".into()) };
+                crate::ordered_edits::commit(&tx, status.revision, *entry, after)?;
+            }
             if let Some(own) = own {
                 Store::write_own_record(&tx, own)?;
             }
@@ -2592,7 +2599,21 @@ impl Store {
         // Persist the parent and the pending changes atomically. Until a request
         // can actually be sent, this is the same restart queue as any local save.
         let dirty = intent.is_some() || budget != binding.base || (actions && !adopting && self.has_undelivered(delivered)?);
-        self.save_received(budget, expected_token, Record::V2 { binding, intent, adopting, dirty, notices, actions, delivered, withdrawn, own })
+        let mut correction = None;
+        let mut budget = budget;
+        if matches!(mode, ReceiveMode::Merge) && intent.is_none()
+            && !crate::posting_facts::enabled(budget.schema_version) && access_stamp(&self.connection)?.is_none() {
+            if let Some(mut next) = crate::ordered_edits::actions::legacy::displaced(&self.cache()?.persisted, &budget)? {
+                let mut forward = Patch::diff(&budget, &next);
+                let mut inverse = forward.inverse(&budget, &next);
+                correction = Some(Box::new(crate::ordered_edits::Entry::resolve(
+                    &self.connection, &budget, &mut next, &mut forward, None, &mut inverse, Origin::User,
+                )?));
+                validate(&next)?;
+                budget = next;
+            }
+        }
+        self.save_received(budget, expected_token, Record::V2 { binding, intent, adopting, dirty, notices, actions, delivered, withdrawn, own, correction })
     }
 
     /// Received content, without heavy extras (the saved ones stay): kept at the file's floor,
@@ -2613,7 +2634,7 @@ impl Store {
         let cache = cache.as_mut().expect("cache loaded");
         let patch = Patch::diff(&cache.persisted, &budget);
         let access = access_stamp(connection)?;
-        let eligible = matches!(&record, Record::V2 { actions: true, adopting: false, dirty: false, .. })
+        let eligible = matches!(&record, Record::V2 { actions: true, adopting: false, dirty: false, correction: None, .. })
             && cache.schema == schema;
         let status = write_locked(
             Target { connection, path, id, request:None, hold: update_hold },

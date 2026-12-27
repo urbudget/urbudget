@@ -721,10 +721,8 @@
     <string name="delete_named">Delete %1$s</string>
     <string name="name_label">Name</string>
     <string name="unassigned_available_to_assign">Available to assign</string>
-    <string name="unassigned_ready">Unassigned: ready for a job</string>
     <string name="unassigned_funding_complete">Every target has what it needs this month</string>
     <string name="unassigned_take_back">Take money back</string>
-    <string name="unassigned_assign_to_category">Assign to a category</string>
     <string name="unassigned_carried">Carried over</string>
     <string name="unassigned_income">Income this month</string>
     <string name="unassigned_month_targets">%1$s targets</string>
@@ -738,33 +736,18 @@
     <string name="funding_percent">%1$s%% funded</string>
     <!-- Under the amount the month's targets still need, in large type. -->
     <string name="funding_still_needed">still needed this month</string>
-    <string name="funding_covers">Unassigned covers %1$s of it.</string>
     <string name="funding_nothing_left">Unassigned has nothing left to fund them. Move money from a category that has more than it needs.</string>
     <!-- %1$s is the number of categories, %2$s the amount they're overspent by. -->
-    <plurals name="funding_overspent">
-        <item quantity="one">Includes %2$s overspent in %1$s category.</item>
-        <item quantity="other">Includes %2$s overspent in %1$s categories.</item>
-    </plurals>
     <string name="funding_no_targets">No targets yet. Give a category a target, and this shows how much of the month\'s targets is funded.</string>
     <!-- %1$s is the number of categories, %2$s what they hold beyond their targets (shown in bold). -->
-    <plurals name="funding_extra">
-        <item quantity="one">%1$s category has %2$s more than needed.</item>
-        <item quantity="other">%1$s categories have %2$s more than needed.</item>
-    </plurals>
     <string name="funding_return">Return to Unassigned</string>
     <!-- What a screen reader says for the Targets card's two "Show" links: the one after the overspent line, and the one after the "more than needed" line. -->
-    <string name="funding_show_overspent">Show overspent categories</string>
-    <string name="funding_show_extra">Show categories with more than needed</string>
     <string name="more_ways_to_assign">More ways to assign</string>
     <string name="quick_changes_first">Each option shows its changes before anything is assigned.</string>
     <!-- What a Quick assign option would do: the amount (in bold) it assigns, or gives back. -->
-    <string name="quick_to_categories">%1$s to categories</string>
-    <string name="quick_back_to_unassigned">%1$s back to Unassigned</string>
     <string name="how_available_adds_up">How Available adds up</string>
     <string name="expected_income">Expected income</string>
     <string name="expected_income_compare">Compare your targets with what you expect to earn</string>
-    <string name="expected_income_short">Targets are %1$s more than expected income</string>
-    <string name="expected_income_left">%1$s left after targets</string>
     <string name="expected_income_not_negative">Expected income must be zero or positive.</string>
     <string name="expected_income_field">Expected monthly income (%1$s)</string>
     <string name="expected_income_help">Expected income helps compare your targets with your plan. It doesn’t add money to Unassigned.</string>
@@ -4922,4 +4905,7 @@
     <string name="deposit_savings">Savings</string>
     <string name="unfinished_edits">Unfinished edits</string>
     <string name="account_status_closed">closed</string>
+    <string name="review_title_save">Save this change?</string>
+    <string name="unassigned_covers_all">Enough for every target, with %1$s left over</string>
+    <string name="unassigned_covers_part">Covers %1$s of the %2$s still needed</string>
 </resources>

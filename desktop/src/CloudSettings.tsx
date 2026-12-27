@@ -807,18 +807,22 @@ export function SyncSettings({
 
   const deviceTitle = (d: SyncDevice) => d.name || (d.current ? t("This computer") :
     t("A device added on {date}", { date: localDate(new Date(d.addedAt), { day: "numeric", month: "long" }) }));
+  /** Which device this is, what it runs and when it last synced, on one line; what holds sync up has a line of its own. */
+  const deviceDetail = (d: SyncDevice) => [d.current && d.name && t("This computer"), d.deviceInfo,
+    d.lastSyncedAt ? t("Last synced {time}", { time: ago(d.lastSyncedAt) }) : d.contactNote].filter(Boolean).join(" · ");
   const deviceRow = (d: SyncDevice) => (
     <li className="setting-row" key={d.id}>
       <span>
         <strong>{deviceTitle(d)}</strong>
-        {d.current ? d.name && <small>{t("This computer")}</small> : d.lastSeenAt && <small>{t("Last synced {time}", { time: ago(d.lastSeenAt) })}</small>}
-        {!d.current && d.updateNote && <small>{d.updateNote}</small>}
+        {deviceDetail(d) && <small>{deviceDetail(d)}</small>}
+        {!d.current && d.updateNote && <small className="sync-note">{d.updateNote}</small>}
+        {d.pendingNote && <small className="sync-note">{d.pendingNote}</small>}
       </span>
       {!d.current && (
-        <button type="button" className="link-button danger-text" disabled={!!busyId || state.syncing}
+        <button type="button" className="link-button danger-text" disabled={d.pending || !!busyId || state.syncing}
           onClick={() => setConfirm({
             title: t("Remove this device?"), label: t("Remove"), danger: true,
-            text: <><p><strong>{deviceTitle(d)}</strong></p><p>{t("Only remove an old installation. This lets sync proceed without waiting for it to update. It keeps its local budgets and key. An updated app can register again.")}</p></>,
+            text: <><p><strong>{deviceTitle(d)}</strong>{d.deviceInfo && <> · {d.deviceInfo}</>}</p><p>{t("Only remove an old installation. This lets sync proceed without waiting for it to update. It keeps its local budgets and key. An updated app can register again.")}</p></>,
             action: async () => {
               await cloud.syncRemoveDevice(d.id);
               loadDevices();

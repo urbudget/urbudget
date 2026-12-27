@@ -10,9 +10,9 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: mocked.version }));
 
-import { useUpdates, type StoreInstallStatus } from "./updates";
+import { useUpdates, useAutomaticUpdate, STORE_IDLE_BEFORE_UPDATE, STORE_RETRY, type StoreInstallStatus } from "./updates";
 import { setPref } from "./prefs";
-import { UpdateInstalling } from "./UpdateNotice";
+import { UpdateInstalling, UpdateSetting, UpdateChip } from "./UpdateNotice";
 
 const deferred = <T,>() => {
   let resolve!: (value: T) => void;
@@ -46,7 +46,6 @@ async function prepared(channel: "direct" | "microsoftStore", download = "ready"
   mocked.check.mockResolvedValue(update);
   mocked.invoke.mockImplementation(async (command: string) => {
     if (command === "update_channel") return channel;
-    if (command === "check_store_update") return true;
     if (command === "download_store_update") return download;
     if (command === "apply_store_update") return "installed";
     if (command === "install_store_update") return true;
@@ -128,7 +127,6 @@ describe("updater failure and concurrency stress", () => {
     const installing = deferred<string>();
     mocked.invoke.mockImplementation(async (command: string) => {
       if (command === "update_channel") return "microsoftStore";
-      if (command === "check_store_update") return true;
       if (command === "download_store_update") return downloading.promise;
       if (command === "apply_store_update") return installing.promise;
     });
@@ -140,7 +138,7 @@ describe("updater failure and concurrency stress", () => {
       await Promise.all(Array.from({ length: 40 }, (_, i) =>
         i % 3 === 0 ? result.current.check(true) : i % 3 === 1 ? result.current.install(saveOnce) : result.current.installOnExit()));
     });
-    expect(calls("check_store_update")).toHaveLength(1);
+    expect(calls("check_store_update")).toHaveLength(0);
     expect(calls("download_store_update")).toHaveLength(1);
     expect(saveOnce).not.toHaveBeenCalled();
     await act(async () => { downloading.resolve("ready"); await checking; });
@@ -210,7 +208,6 @@ describe("updater failure and concurrency stress", () => {
     let report!: (status: StoreInstallStatus) => void;
     mocked.invoke.mockImplementation(async (command: string, args?: { onStatus?: { onmessage: typeof report } }) => {
       if (command === "update_channel") return "microsoftStore";
-      if (command === "check_store_update") return true;
       if (command === "download_store_update") return "consent";
       if (command === "install_store_update") {
         report = args!.onStatus!.onmessage;
@@ -253,4 +250,122 @@ describe("updater failure and concurrency stress", () => {
     expect(result.current.installStatus).toBeNull();
     expect(calls("restart_app")).toHaveLength(0);
   });
+});
+
+describe("Store transfers and automatic restart", () => {
+  it("shows a queue, live sizes and a quiet period, then only offers restart on confirmation", async () => {
+    vi.useFakeTimers();
+    type Sample = { progress: number | null; bytes: number; total: number | null };
+    let send!: (sample: Sample) => void;
+    const transfer = deferred<string>();
+    const restart = vi.fn();
+    mocked.invoke.mockImplementation(async (name: string, input?: { onProgress: { onmessage: typeof send } }) => {
+      if (name === "update_channel") return "microsoftStore";
+      if (name === "download_store_update") {
+        send = input!.onProgress.onmessage;
+        send({ progress: null, bytes: 0, total: null });
+        return transfer.promise;
+      }
+    });
+    function Window() {
+      const updates = useUpdates();
+      return (
+        <>
+          <UpdateChip updates={updates} onOpen={vi.fn()} onRestart={restart} />
+          <UpdateSetting updates={updates} version="1.1.1" onInstall={vi.fn()} />
+        </>
+      );
+    }
+    render(<Window />);
+    await act(async () => vi.advanceTimersByTimeAsync(8000).then(() => {}));
+    expect(screen.getByRole("progressbar").hasAttribute("value")).toBe(false);
+    expect(screen.queryByText("Restart to update")).toBeNull();
+    act(() => send({ progress: 0.5, bytes: 1500000, total: 3000000 }));
+    expect(screen.getByRole("progressbar").getAttribute("value")).toBe("0.5");
+    expect(screen.getByText(/1.5 MB/)).toBeTruthy();
+    await act(async () => vi.advanceTimersByTimeAsync(15000).then(() => {}));
+    expect(screen.getAllByRole("button", { name: "Waiting for Microsoft Store…" })).toHaveLength(2);
+    act(() => send({ progress: 1, bytes: 3000000, total: 3000000 }));
+    expect(screen.queryByText("Restart to update")).toBeNull();
+    await act(async () => transfer.resolve("ready"));
+    expect(calls("check_store_update")).toHaveLength(0);
+    expect(calls("download_store_update")).toHaveLength(1);
+    fireEvent.click(screen.getAllByRole("button", { name: "Restart to update" })[0]);
+    expect(restart).toHaveBeenCalledOnce();
+  });
+
+  it("retries a failed Store connection only once, and never after opt-out", async () => {
+    vi.useFakeTimers();
+    setPref("autoUpdate", true);
+    mocked.invoke.mockImplementation(async (name: string) => {
+      if (name === "update_channel") return "microsoftStore";
+      if (name === "download_store_update") throw Error("offline");
+    });
+    const { result } = renderHook(() => useUpdates());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(8000 + 3 * STORE_RETRY);
+    });
+    expect(calls("download_store_update")).toHaveLength(2);
+    await act(async () => {
+      await result.current.check(true);
+    });
+    setPref("autoUpdate", false);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2 * STORE_RETRY);
+    });
+    expect(calls("download_store_update")).toHaveLength(3);
+    expect(calls("install_store_update")).toHaveLength(0);
+    setPref("autoUpdate", true);
+  });
+
+  it("waits for a safe background interval and resets the clock on a return to work", async () => {
+    vi.useFakeTimers();
+    const install = vi.fn();
+    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    let safe = false;
+    try {
+      renderHook(() => useAutomaticUpdate(true, () => safe, install, true));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2 * STORE_IDLE_BEFORE_UPDATE);
+      });
+      expect(install).not.toHaveBeenCalled();
+      focus.mockReturnValue(true);
+      safe = true;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2 * STORE_IDLE_BEFORE_UPDATE);
+      });
+      expect(install).not.toHaveBeenCalled();
+      focus.mockReturnValue(false);
+      window.dispatchEvent(new Event("blur"));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(STORE_IDLE_BEFORE_UPDATE - 1);
+      });
+      expect(install).not.toHaveBeenCalled();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(install).toHaveBeenCalledOnce();
+    } finally {
+      focus.mockRestore();
+    }
+  });
+});
+
+it("keeps the Store package ready if the user returns while the budget is saving", async () => {
+  setPref("autoUpdate", true);
+  const { result } = await prepared("microsoftStore");
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  try {
+    await act(async () => {
+      await result.current.install(async (install) => {
+        focus.mockReturnValue(true);
+        await install();
+      }, true);
+    });
+    expect(calls("apply_store_update")).toHaveLength(0);
+    expect(calls("install_store_update")).toHaveLength(0);
+    expect(result.current).toMatchObject({ ready: true, automatic: true, phase: "idle" });
+  } finally {
+    focus.mockRestore();
+  }
 });

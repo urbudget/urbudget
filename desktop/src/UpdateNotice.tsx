@@ -1,15 +1,37 @@
-import { Download, LoaderCircle, RefreshCw } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Download, LoaderCircle, RefreshCw, RotateCw } from "lucide-react";
 import { usePref } from "./prefs";
 import type { Updates } from "./updates";
 import { t } from "./i18n";
 import { textWidth } from "./ui/columns";
 
+// Windows can queue a request without sending a single byte. Don't show a
+// frozen percentage as fresh activity. Keep the last measurement visible.
+function useStoreWaiting(updates: Updates) {
+  const transfer = updates.storeTransfer;
+  const [quiet, setQuiet] = useState(false);
+  useEffect(() => {
+    setQuiet(false);
+    if (!transfer) return;
+    const timer = setTimeout(() => setQuiet(true), 15_000);
+    return () => clearTimeout(timer);
+  }, [transfer]);
+  return updates.channel === "microsoftStore" && (quiet || (updates.progress == null && !transfer?.bytes));
+}
+
+function transferSize(bytes: number) {
+  const mb = bytes >= 1_000_000;
+  return new Intl.NumberFormat(document.documentElement.lang || undefined, {
+    style: "unit", unit: mb ? "megabyte" : "kilobyte", maximumFractionDigits: 1,
+  }).format(bytes / (mb ? 1_000_000 : 1_000));
+}
+
 /** At 100%, Windows still needs to confirm that the package is ready. */
-const downloading = (share: number | null, store: boolean) =>
-  share === null
-    ? t("Downloading")
-    : store && share >= 1
-      ? t("Waiting for Microsoft Store…")
+const downloading = (share: number | null, store: boolean, waiting = false) =>
+  store && (waiting || share === 1)
+    ? t("Waiting for Microsoft Store…")
+    : share === null
+      ? t("Downloading")
       : t("Downloading {percent}%", { percent: Math.round(share * 100) });
 
 /** What's waiting: a version from the update server, or the Store's update (no version known). */
@@ -25,25 +47,32 @@ function headline({ available, ready, storeHint }: Updates) {
     : t("Update available from Microsoft Store");
 }
 
-/** In the title bar while a newer version is waiting; opens Settings › General. */
+/** In the title bar while an update is waiting. Only a ready Store package offers a direct restart. */
 export function UpdateChip({
   updates,
   onOpen,
+  onRestart,
 }: {
   updates: Updates;
   onOpen: () => void;
+  onRestart?: () => void;
 }) {
+  const waiting = useStoreWaiting(updates);
   if (!updates.available && !updates.storeHint) return null;
+  const store = updates.channel === "microsoftStore";
+  const restart = store && updates.ready && updates.phase === "idle";
   const busy =
     updates.phase === "downloading" || updates.phase === "installing";
   return (
     <button
       className="update-chip"
       title={headline(updates)}
-      onClick={onOpen}
+      onClick={restart && onRestart ? onRestart : onOpen}
     >
       {busy ? (
         <LoaderCircle size={13} className="spin" />
+      ) : restart ? (
+        <RotateCw size={13} />
       ) : (
         <Download size={13} />
       )}
@@ -54,9 +83,12 @@ export function UpdateChip({
         style={updates.phase === "downloading" ? { minWidth: textWidth(downloading(1, updates.channel === "microsoftStore"), 12, 400, true), fontVariantNumeric: "tabular-nums" } : undefined}
       >
         {updates.phase === "downloading"
-          ? downloading(updates.progress, updates.channel === "microsoftStore")
-          : t("Update")}
+          ? downloading(updates.progress, store, waiting)
+          : restart ? t("Restart to update") : t("Update")}
       </span>
+      {store && updates.phase === "downloading" && (
+        <progress className="update-progress" aria-hidden max={1} value={updates.progress ?? undefined} />
+      )}
     </button>
   );
 }
@@ -71,7 +103,8 @@ export function UpdateSetting({
   version: string;
   onInstall: () => void;
 }) {
-  const { available, phase } = updates;
+  const { available, phase, storeTransfer } = updates;
+  const waiting = useStoreWaiting(updates);
   const [byItself] = usePref("autoUpdate");
   // A copy whose installer asks for a password installs only when the person chooses.
   const automatic = byItself && !updates.asksPassword;
@@ -82,12 +115,30 @@ export function UpdateSetting({
         <strong>{available || updates.storeHint ? headline(updates) : t("Updates")}</strong>
         {available ? (
           <>
-            <small className="update-notes">
-              {/* The Store's own notes are the app's words (updates.ts); a release's notes stay as written. */}
-              {available.notes
-                ? t(available.notes)
-                : t("Installing saves your budget first, then UrBudget restarts.")}
-            </small>
+            {store && phase === "downloading" ? (
+              <span className="update-transfer">
+                <progress className="update-progress" aria-label={t("Downloading")} max={1} value={updates.progress ?? undefined} />
+                <small>
+                  {t("You can keep using UrBudget while Windows prepares the update.")}
+                  {!!storeTransfer?.bytes && (
+                    <>
+                      {" · "}
+                      <bdi>
+                        {transferSize(storeTransfer.bytes)}
+                        {storeTransfer.total ? ` / ${transferSize(storeTransfer.total)}` : ""}
+                      </bdi>
+                    </>
+                  )}
+                </small>
+              </span>
+            ) : (
+              <small className="update-notes">
+                {/* The Store's own notes are the app's words (updates.ts); a release's notes stay as written. */}
+                {available.notes
+                  ? t(available.notes)
+                  : t("Installing saves your budget first, then UrBudget restarts.")}
+              </small>
+            )}
             {updates.ready && (
               <small>
                 {!automatic
@@ -140,7 +191,7 @@ export function UpdateSetting({
               <LoaderCircle size={14} className="spin" />
             )}
             {phase === "downloading"
-              ? downloading(updates.progress, store)
+              ? downloading(updates.progress, store, waiting)
               : phase === "installing"
                 ? t("Installing…")
                 : updates.ready
@@ -181,17 +232,25 @@ export function UpdateSetting({
 export function UpdateInstalling({ updates, onClose }: { updates: Updates; onClose: () => void }) {
   const status = updates.installStatus;
   const stopping = status?.stage === "stopping";
+  const share = status?.stage === "installing" ? status.progress : null;
   return (
     <>
-      <p role="status">{stopping
-        ? t("Microsoft Store is taking longer than expected. Your budget is saved. Windows is stopping the update; you can close UrBudget or open Microsoft Store while it finishes.")
-        : updates.channel === "microsoftStore"
-          ? t("Your budget is saved first, then Windows installs the update, which closes UrBudget and opens it again. Windows may ask for permission first.")
-          : t("Your budget is saved first, then UrBudget restarts on the new version.")}</p>
-      {status?.stage === "installing" && status.progress !== null && (
-        <p>{t("Installing {percent}%", { percent: Math.round(status.progress * 100) })}</p>
+      <p role="status">
+        {stopping
+          ? t("Microsoft Store is taking longer than expected. Your budget is saved. Windows is stopping the update; you can close UrBudget or open Microsoft Store while it finishes.")
+          : updates.channel === "microsoftStore"
+            ? t("Your budget is saved first, then Windows installs the update, which closes UrBudget and opens it again. Windows may ask for permission first.")
+            : t("Your budget is saved first, then UrBudget restarts on the new version.")}
+      </p>
+      {/* How far it has got once Windows says so; until then only that it's working. */}
+      {share === null ? (
+        <LoaderCircle className="spin" />
+      ) : (
+        <div className="update-installing">
+          <p id="update-install-progress">{t("Installing {percent}%", { percent: Math.round(share * 100) })}</p>
+          <progress className="update-progress" aria-labelledby="update-install-progress" max={1} value={share} />
+        </div>
       )}
-      <LoaderCircle className="spin" />
       {stopping && (
         <div className="modal-actions">
           <button className="secondary" onClick={() => void updates.openStore()}>{t("Open Microsoft Store")}</button>

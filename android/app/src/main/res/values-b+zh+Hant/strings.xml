@@ -598,10 +598,8 @@
     <string name="delete_named">刪除 %1$s</string>
     <string name="name_label">名稱</string>
     <string name="unassigned_available_to_assign">可供分配</string>
-    <string name="unassigned_ready">未分配：準備安排任務</string>
     <string name="unassigned_funding_complete">本月所有目標皆已備足資金</string>
     <string name="unassigned_take_back">收回資金</string>
-    <string name="unassigned_assign_to_category">分配至類別</string>
     <string name="unassigned_carried">結轉</string>
     <string name="unassigned_income">本月收入</string>
     <string name="unassigned_month_targets">%1$s 目標</string>
@@ -609,8 +607,6 @@
     <string name="unassigned_change">變動</string>
     <string name="expected_income">預期收入</string>
     <string name="expected_income_compare">將您的目標與預期收入比較</string>
-    <string name="expected_income_short">目標總額超出預期收入 %1$s</string>
-    <string name="expected_income_left">扣除目標後剩餘 %1$s</string>
     <string name="expected_income_not_negative">預期收入必須為零或正數。</string>
     <string name="expected_income_field">預期月收入（%1$s）</string>
     <string name="expected_income_help">預期收入用於協助比較目標與計畫，不會增加「未分配」中的資金。</string>
@@ -3067,16 +3063,11 @@
     <string name="funding_bar">目標資金進度</string>
     <string name="funding_percent">已補足 %1$s%%</string>
     <string name="funding_still_needed">本月尚需</string>
-    <string name="funding_covers">「未分配」可支應其中 %1$s。</string>
     <string name="funding_nothing_left">「未分配」已無剩餘資金可供分配。請從資金充裕的類別移動資金。</string>
     <string name="funding_no_targets">尚未設定任何目標。為類別設定目標後，此處會顯示本月目標的資金充足進度。</string>
     <string name="funding_return">退回未分配</string>
-    <string name="funding_show_overspent">顯示超支的類別</string>
-    <string name="funding_show_extra">顯示資金超出所需金額的類別</string>
     <string name="more_ways_to_assign">更多分配方式</string>
     <string name="quick_changes_first">分配前，每個選項都會先顯示將進行的變更。</string>
-    <string name="quick_to_categories">分配 %1$s 至類別</string>
-    <string name="quick_back_to_unassigned">退回 %1$s 至未分配</string>
     <string name="how_available_adds_up">可用餘額組成方式</string>
     <string name="loan_owed_includes">已包含預估利息與手續費 %1$s。</string>
     <string name="ynab_replace_subcategories">不會保留子類別：YNAB 沒有子類別功能。</string>
@@ -3593,12 +3584,6 @@
     </plurals>
     <plurals name="guide_tasks_done_count">
         <item quantity="other">已完成 %2$s / %1$s 項任務</item>
-    </plurals>
-    <plurals name="funding_overspent">
-        <item quantity="other">包含 %1$s 個類別超支的 %2$s。</item>
-    </plurals>
-    <plurals name="funding_extra">
-        <item quantity="other">有 %1$s 個類別超出所需金額 %2$s。</item>
     </plurals>
     <plurals name="bank_requests_used_count">
         <item quantity="other">今日已使用 %2$s / %1$s 次請求</item>
@@ -4217,4 +4202,7 @@
     <string name="deposit_savings">儲蓄</string>
     <string name="unfinished_edits">未完成的編輯</string>
     <string name="account_status_closed">已關閉</string>
+    <string name="review_title_save">儲存此變更？</string>
+    <string name="unassigned_covers_all">足以滿足所有目標，還剩下 %1$s</string>
+    <string name="unassigned_covers_part">可支應尚需 %2$s 中的 %1$s</string>
 </resources>

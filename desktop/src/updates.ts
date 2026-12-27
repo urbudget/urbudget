@@ -23,6 +23,9 @@ const DAY = 24 * 3600_000;
 export const UPDATE_DOWNLOAD_TIMEOUT = 30 * 60_000;
 /** How long UrBudget must sit unused in the background before it updates itself. */
 export const IDLE_BEFORE_UPDATE = 15 * 60_000;
+export const STORE_IDLE_BEFORE_UPDATE = 2 * 60_000;
+export const STORE_RETRY = 10 * 60_000;
+type StoreTransfer = { bytes: number; total: number | null; progress: number | null };
 /** How long an update that installed itself but left the same version running isn't tried by
  * itself again (installing by hand still can), so a failing install never loops. */
 const RETRY_AFTER = 3 * DAY;
@@ -46,6 +49,7 @@ export type UpdateState = {
   phase: "idle" | "checking" | "downloading" | "installing";
   /** While downloading: the share received, when the size is known. */
   progress: number | null;
+  storeTransfer?: StoreTransfer | null;
   /** A Store operation may be stopping while Windows still holds the saved-budget lock. */
   installStatus: StoreInstallStatus | null;
   /** The last check found nothing newer. */
@@ -126,6 +130,11 @@ export function useUpdates() {
   const busy = useRef(false);
   const disposed = useRef(false);
   const lastCheck = useRef(0);
+  const retry = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelRetry = () => {
+    if (retry.current !== null) clearTimeout(retry.current);
+    retry.current = null;
+  };
   const channel = useRef<UpdateChannel | null>(null);
   const channelRequest = useRef<Promise<UpdateChannel> | null>(null);
   /** Installing asks for a password (`UpdateState.asksPassword`). */
@@ -145,6 +154,7 @@ export function useUpdates() {
     disposed.current = false;
     return () => {
       disposed.current = true;
+      cancelRetry();
       // Closing a Tauri resource doesn't cancel its cloned native download or installer.
       // A live operation owns it until its finally block runs.
       if (!busy.current) releaseFound();
@@ -237,9 +247,10 @@ export function useUpdates() {
    * check changes nothing; a failed background download leaves the update to install by hand.
    */
   const lookup = useCallback(
-    async (manual = false) => {
+    async (manual = false, retrying = false): Promise<void> => {
       if (!desktop || disposed.current || busy.current) return;
       busy.current = true;
+      cancelRetry();
       lastCheck.current = Date.now();
       if (manual) setState((s) => ({ ...s, phase: "checking", error: null }));
       try {
@@ -262,48 +273,49 @@ export function useUpdates() {
                 else localStorage.removeItem(STORE_HINT);
               } catch { /* The current session still shows the hint. */ }
             }).catch(() => { /* Offline or old server. Keep the last confirmed version. */ });
-          const available = await invoke<boolean>("check_store_update");
-          if (disposed.current) return;
-          storeUpdate.current = available;
-          silentStore.current = false;
-          setState((s) => ({
-            ...s,
-            available: available ? { version: null, notes: storeNotes.consent } : null,
-            ready: false,
-            automatic: false,
-            current: !available,
-            error: null,
-          }));
-          if (!available) return;
-          setState((s) => ({ ...s, phase: "downloading", progress: null }));
-          let outcome = "consent";
+          let eligible = false;
           let receiving = true;
-          const onProgress = new Channel<number>();
-          onProgress.onmessage = (progress) => {
-            if (receiving && !disposed.current && Number.isFinite(progress))
-              setState((s) => ({ ...s, progress: Math.max(0, Math.min(1, progress)) }));
+          const onProgress = new Channel<StoreTransfer>();
+          onProgress.onmessage = (sample) => {
+            if (!receiving || disposed.current || !sample) return;
+            eligible = true;
+            storeUpdate.current = true;
+            silentStore.current = false;
+            const progress = sample.progress;
+            const fraction = progress !== null && Number.isFinite(progress) ? Math.max(0, Math.min(1, progress)) : null;
+            setState(s => ({
+              ...s, phase: "downloading", available: { version: null, notes: "" }, ready: false,
+              current: false, automatic: false, error: null, storeTransfer: sample, progress: fraction,
+            }));
           };
           try {
-            outcome = await invoke<string>("download_store_update", { onProgress });
+            // The Store now discovers packages and starts the download in one native call.
+            const result = await invoke<string>("download_store_update", {onProgress});
+            if (disposed.current) return;
+            const available = result === "ready" || result === "consent";
+            const ready = result === "ready";
+            storeUpdate.current = available;
+            silentStore.current = ready;
+            setState(s => ({
+              ...s, ready, current: !available, automatic: ready && allowed(), error: null,
+              available: available ? { version: null, notes: ready ? storeNotes.ready : storeNotes.consent } : null,
+            }));
           } catch (e) {
-            // Once a visible download stalls, explain it even when the check was automatic.
-            setState((s) => ({ ...s, error: errorText(e) }));
+            if (disposed.current) return;
+            if (manual || eligible) setState(s => ({
+              ...s, error: errorText(e),
+              available: eligible ? {version: null, notes: storeNotes.consent} : s.available,
+            }));
+            // Retry a transport failure once. Never turn a consent result into a silent install.
+            if (!retrying && getPref("autoUpdate")) {
+              retry.current = setTimeout(() => {
+                retry.current = null;
+                if (!disposed.current && getPref("autoUpdate") && !silentStore.current) void lookup(false, true);
+              }, STORE_RETRY);
+            }
           } finally {
             receiving = false;
           }
-          if (disposed.current) return;
-          if (outcome === "none") {
-            storeUpdate.current = false;
-            setState((s) => ({ ...s, available: null, current: true }));
-            return;
-          }
-          silentStore.current = outcome === "ready";
-          setState((s) => ({
-            ...s,
-            ready: silentStore.current,
-            automatic: silentStore.current && allowed(),
-            available: { version: null, notes: silentStore.current ? storeNotes.ready : storeNotes.consent },
-          }));
           return;
         }
         const next = await check({ timeout: 30_000 });
@@ -338,7 +350,7 @@ export function useUpdates() {
       } finally {
         busy.current = false;
         if (disposed.current) releaseFound();
-        else setState((s) => ({ ...s, phase: "idle", progress: null }));
+        else setState((s) => ({ ...s, phase: "idle", progress: null, storeTransfer: null }));
       }
     },
     [identify, fetchUpdate],
@@ -390,6 +402,7 @@ export function useUpdates() {
       )
         return;
       busy.current = true;
+      cancelRetry();
       let receivingStatus = true;
       let stopping = false;
       const onStatus = new Channel<StoreInstallStatus>();
@@ -414,7 +427,7 @@ export function useUpdates() {
         await withSavedBudget(async () => {
           // Saving may take time: a disabled preference or a stale automatic callback must
           // never turn into an install, especially the Store's permission-requesting path.
-          if (disposed.current || (automatic && !mayAutomaticallyInstall())) return;
+          if (disposed.current || (automatic && (!mayAutomaticallyInstall() || (fromStore && document.hasFocus())))) return;
           // Saved: from here it's an attempt, whatever comes of it.
           if (automatic && running.current) {
             remember({ from: running.current, to: target() ?? "", at: Date.now() });
@@ -523,7 +536,7 @@ export function useUpdatedNotice(notify: (version: string) => void) {
  * IDLE_BEFORE_UPDATE and `safe()` says nothing would be lost, so nobody has to remember to
  * update. `install` saves first and reopens the app on the new version.
  */
-export function useAutomaticUpdate(ready: boolean, safe: () => boolean, install: () => void) {
+export function useAutomaticUpdate(ready: boolean, safe: () => boolean, install: () => void, store = false) {
   const lastActive = useRef(Date.now());
   const latest = useRef({ safe, install });
   latest.current = { safe, install };
@@ -531,21 +544,21 @@ export function useAutomaticUpdate(ready: boolean, safe: () => boolean, install:
     const active = () => {
       lastActive.current = Date.now();
     };
-    const events = ["pointerdown", "keydown", "wheel", "focus"] as const;
+    const events = ["pointerdown", "keydown", "wheel", "focus", ...(store ? ["blur"] : [])];
     for (const name of events) window.addEventListener(name, active, true);
     return () => {
       for (const name of events) window.removeEventListener(name, active, true);
     };
-  }, []);
+  }, [store]);
   useEffect(() => {
     if (!desktop || !ready) return;
     const timer = setInterval(() => {
-      if (document.hasFocus() || Date.now() - lastActive.current < IDLE_BEFORE_UPDATE) return;
+      if (document.hasFocus() || Date.now() - lastActive.current < (store ? STORE_IDLE_BEFORE_UPDATE : IDLE_BEFORE_UPDATE)) return;
       if (!latest.current.safe()) return;
       // A failed attempt waits for another quiet spell rather than retrying every minute.
       lastActive.current = Date.now();
       latest.current.install();
-    }, 60_000);
+    }, store ? 10_000 : 60_000);
     return () => clearInterval(timer);
-  }, [ready]);
+  }, [ready, store]);
 }

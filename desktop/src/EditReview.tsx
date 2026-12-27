@@ -112,9 +112,9 @@ export function EditReviewDialog({
   const reveal = useReveal();
   const exact = !masked || reveal.revealed;
   return (
-    <Modal title={reconciled ? t("Change reconciled entries?") : t("Sync")} close={() => answer("later")} wide={!!reconciled}>
+    <Modal title={reconciled ? t("Change reconciled entries?") : t("Save this change?")} close={() => answer("later")} wide={!!reconciled}>
       <div className="edit-review">
-        {review.syncWarning && <p role="alert">{review.syncWarning}</p>}
+        {review.syncWarning && <p role="alert" className="notice warning">{review.syncWarning}</p>}
         {reconciled && (
           <section className="edit-review-reconciled">
             {reconciled.changes.length > 0 && <p>{t("This changes reconciled entries in an account that asks before they change.")}</p>}

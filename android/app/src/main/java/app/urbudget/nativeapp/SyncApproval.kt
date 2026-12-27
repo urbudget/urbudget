@@ -207,14 +207,22 @@ internal fun lastSynced(then: Instant?, now: Instant): String? {
 }
 
 /** A device that syncs with the account (`sync_devices`). */
-internal class SyncDevice(val id: String, val name: String?, val added: Instant?, val lastSeen: Instant?, val current: Boolean, val updateNote: String? = null)
+internal class SyncDevice(
+    val id: String, val name: String?, val added: Instant?, val lastSynced: Instant?,
+    val current: Boolean, val updateNote: String? = null, val deviceInfo: String? = null,
+    val contactNote: String? = null, val pending: Boolean = false, val pendingNote: String? = null,
+)
 
-/** Reads `{devices: [{id, name, addedAt, lastSeenAt, current}]}` in the engine's order: this phone first, then the most recently seen. */
+/** Use the engine's order, with this phone first. Contact alone never means sync succeeded. */
 internal fun syncDevices(answer: Any?): List<SyncDevice> {
     val rows = (answer as? JSONObject)?.optJSONArray("devices") ?: return emptyList()
     return (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }.map { row ->
         fun words(key: String) = if (row.isNull(key)) null else row.optString(key).trim().ifEmpty { null }
-        SyncDevice(row.optString("id"), words("name"), syncInstant(words("addedAt")), syncInstant(words("lastSeenAt")), row.optBoolean("current"), words("updateNote"))
+        SyncDevice(
+            row.optString("id"), words("name"), syncInstant(words("addedAt")), syncInstant(words("lastSyncedAt")),
+            row.optBoolean("current"), words("updateNote"), words("deviceInfo"), words("contactNote"),
+            row.optBoolean("pending"), words("pendingNote"),
+        )
     }
 }
 
@@ -230,10 +238,15 @@ internal fun deviceTitle(device: SyncDevice, zone: java.time.ZoneId = java.time.
     else -> Words[R.string.sync_device_unnamed]
 }
 
-/** The line under a device's name: "This phone" for the one in hand, when another last synced. */
+/** Which device a row is, what it runs and when it last synced, on one line. */
 internal fun deviceDetail(device: SyncDevice, now: Instant): String? =
-    if (device.current) Words[R.string.sync_device_this].takeIf { device.name != null } else
-        listOfNotNull(lastSynced(device.lastSeen, now), device.updateNote).joinToString(" · ").ifEmpty { null }
+    listOfNotNull(
+        if (device.current && device.name != null) Words[R.string.sync_device_this] else null,
+        device.deviceInfo, lastSynced(device.lastSynced, now) ?: device.contactNote,
+    ).joinToString(" · ").ifEmpty { null }
+
+/** What holds sync up on a device: an app to update, a sync still running. */
+internal fun deviceNote(device: SyncDevice): String? = listOfNotNull(device.updateNote, device.pendingNote).joinToString("\n").ifEmpty { null }
 
 /** What the plan part of the screen has to say. A plan in good standing says nothing there. */
 internal enum class PlanNotice {

@@ -1,6 +1,6 @@
 //! The only local source of unsent changes for an enrolled budget. Each
 //! row belongs to the file's binding. Revision is also the immutable upper
-//! bound in a prepared upload. Receiving a head never appends an edit.
+//! bound in a prepared upload. Verified heads stay separate from any local correction.
 pub(crate) mod actions;
 pub(crate) mod effects;
 use crate::sync_storage::Writers;
@@ -100,7 +100,7 @@ fn action_change(k: &str, old: Option<&Value>, new: Option<&Value>) -> Write {
         return result;
     }
     // A month a key: the first one written doesn't replace another device's first.
-    if matches!(k, "bankImportMatches" | "bankImportRows" | crate::snooze::KEY) && old.is_none() {
+    if matches!(k, "bankImportMatches" | "bankImportRows" | actions::legacy::CLEARS | crate::snooze::KEY) && old.is_none() {
         if let Some(Value::Object(map)) = new {
             return Write::Object(writes(&Map::new(), map));
         }
@@ -1430,6 +1430,13 @@ pub(crate) fn import_actions(
 fn recovery(out: &mut crate::projection::Projection, base: &Budget, head: &Budget) {
     if base == head || &out.budget == head {
         return;
+    }
+    // An earlier app did not distinguish an inferred clear from a manual one.
+    // This is a recovery notice only. Never change replay of a historical edit.
+    if !crate::posting_facts::enabled(head.schema_version)
+        && out.displaced.iter().any(|(_, reason)| *reason == "bank ownership")
+    {
+        out.notes.push(crate::t!("Two transactions matched the same bank entry. Check their cleared status. You can open the previous version in Backups."));
     }
     let before: BTreeMap<_, _> = base.transactions.iter().map(|t| (&t.id, t)).collect();
     let current: BTreeMap<_, _> = head.transactions.iter().map(|t| (&t.id, t)).collect();

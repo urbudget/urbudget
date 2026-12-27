@@ -715,10 +715,8 @@
     <string name="delete_named">حذف \u2068%1$s\u2069</string>
     <string name="name_label">الاسم</string>
     <string name="unassigned_available_to_assign">متاح للتخصيص</string>
-    <string name="unassigned_ready">غير المخصَّص: جاهز لمهمة</string>
     <string name="unassigned_funding_complete">لكل هدف ما يحتاجه هذا الشهر</string>
     <string name="unassigned_take_back">استعادة المال</string>
-    <string name="unassigned_assign_to_category">التخصيص لفئة</string>
     <string name="unassigned_carried">المُرحَّل</string>
     <string name="unassigned_income">دخل هذا الشهر</string>
     <string name="unassigned_month_targets">أهداف \u2068%1$s\u2069</string>
@@ -726,8 +724,6 @@
     <string name="unassigned_change">تغيير</string>
     <string name="expected_income">الدخل المتوقع</string>
     <string name="expected_income_compare">قارن أهدافك بما تتوقع أن تكسبه</string>
-    <string name="expected_income_short">تزيد الأهداف على الدخل المتوقع بمقدار \u2068%1$s\u2069</string>
-    <string name="expected_income_left">يتبقى \u2068%1$s\u2069 بعد الأهداف</string>
     <string name="expected_income_not_negative">يجب أن يكون الدخل المتوقع صفرًا أو أكثر.</string>
     <string name="expected_income_field">الدخل الشهري المتوقع (\u2068%1$s\u2069)</string>
     <string name="expected_income_help">يساعدك الدخل المتوقع على مقارنة أهدافك بخطتك، ولا يضيف مالًا إلى «غير المخصَّص».</string>
@@ -4071,16 +4067,11 @@
     <string name="funding_bar">الأهداف المموَّلة</string>
     <string name="funding_percent">مموَّل بنسبة ⁨%1$s⁩%%</string>
     <string name="funding_still_needed">لا يزال مطلوبًا هذا الشهر</string>
-    <string name="funding_covers">يغطي «غير المخصَّص» ⁨%1$s⁩ منه.</string>
     <string name="funding_nothing_left">لم يبقَ في «غير المخصَّص» ما يموّلها. انقل مالًا من فئة لديها أكثر مما تحتاج.</string>
     <string name="funding_no_targets">لا توجد أهداف بعد. عيِّن هدفًا لإحدى الفئات، وسيظهر هنا مدى تمويل أهداف هذا الشهر.</string>
     <string name="funding_return">إرجاع إلى «غير المخصَّص»</string>
-    <string name="funding_show_overspent">عرض الفئات التي تجاوز إنفاقها المبلغ المتاح</string>
-    <string name="funding_show_extra">عرض الفئات التي يتجاوز تمويلها المبلغ المطلوب</string>
     <string name="more_ways_to_assign">طرق أخرى للتخصيص</string>
     <string name="quick_changes_first">يعرض كل خيار تغييراته قبل تخصيص أي مبلغ.</string>
-    <string name="quick_to_categories">⁨%1$s⁩ إلى الفئات</string>
-    <string name="quick_back_to_unassigned">⁨%1$s⁩ عائدة إلى «غير المخصَّص»</string>
     <string name="how_available_adds_up">كيف يتكوّن المتاح</string>
     <string name="loan_owed_includes">يشمل ⁨%1$s⁩ من الفائدة والرسوم التقديرية.</string>
     <string name="ynab_replace_subcategories">لا تُحفظ الفئات الفرعية: لا يحتوي YNAB عليها.</string>
@@ -4607,22 +4598,6 @@
         <item quantity="few">المهام المُنجزة: \u2068%2$s\u2069 من \u2068%1$s\u2069</item>
         <item quantity="many">المهام المُنجزة: \u2068%2$s\u2069 من \u2068%1$s\u2069</item>
         <item quantity="other">المهام المُنجزة: \u2068%2$s\u2069 من \u2068%1$s\u2069</item>
-    </plurals>
-    <plurals name="funding_overspent">
-        <item quantity="zero">يشمل ⁨%2$s⁩ من الإنفاق الزائد.</item>
-        <item quantity="one">يشمل ⁨%2$s⁩ من الإنفاق الزائد في فئة واحدة.</item>
-        <item quantity="two">يشمل ⁨%2$s⁩ من الإنفاق الزائد في فئتين.</item>
-        <item quantity="few">يشمل ⁨%2$s⁩ من الإنفاق الزائد في ⁨%1$s⁩ فئات.</item>
-        <item quantity="many">يشمل ⁨%2$s⁩ من الإنفاق الزائد في ⁨%1$s⁩ فئة.</item>
-        <item quantity="other">يشمل ⁨%2$s⁩ من الإنفاق الزائد في ⁨%1$s⁩ فئة.</item>
-    </plurals>
-    <plurals name="funding_extra">
-        <item quantity="zero">لا توجد فئات لديها ⁨%2$s⁩ أكثر من المطلوب.</item>
-        <item quantity="one">فئة واحدة لديها ⁨%2$s⁩ أكثر من المطلوب.</item>
-        <item quantity="two">فئتان لديهما ⁨%2$s⁩ أكثر من المطلوب.</item>
-        <item quantity="few">⁨%1$s⁩ فئات لديها ⁨%2$s⁩ أكثر من المطلوب.</item>
-        <item quantity="many">⁨%1$s⁩ فئة لديها ⁨%2$s⁩ أكثر من المطلوب.</item>
-        <item quantity="other">⁨%1$s⁩ فئة لديها ⁨%2$s⁩ أكثر من المطلوب.</item>
     </plurals>
     <plurals name="bank_requests_used_count">
         <item quantity="zero">استُخدم \u2068%2$s\u2069 من \u2068%1$s\u2069 طلب اليوم</item>
@@ -5521,4 +5496,7 @@
     <string name="deposit_savings">المدخرات</string>
     <string name="unfinished_edits">تعديلات غير مكتملة</string>
     <string name="account_status_closed">مغلق</string>
+    <string name="review_title_save">هل تريد حفظ هذا التغيير؟</string>
+    <string name="unassigned_covers_all">يكفي كل الأهداف، ويتبقى \u2068%1$s\u2069</string>
+    <string name="unassigned_covers_part">يغطي \u2068%1$s\u2069 من \u2068%2$s\u2069 لا تزال مطلوبة</string>
 </resources>

@@ -724,7 +724,7 @@ fn new_split_identities_round_trip_through_the_patch_history_and_restart() {
 // Exercise its support for evidence received from a newer app.
 fn evidence_budget() -> Budget {
     let mut b = base();
-    if urbudget_core::format::COMPATIBILITY_RELEASE { b.schema_version = 4; }
+    b.schema_version = 4;
     b
 }
 
@@ -748,7 +748,14 @@ fn bank_match(mut b: Budget, id: &str, fit: &str, amount: &str) -> Budget {
 
 #[test]
 fn bank_ownership_is_independent_of_a_manual_clear_even_across_missed_versions() {
-    let mut b = evidence_budget();
+    for schema in [2, 3, 4, 5] {
+        check_ownership(schema);
+    }
+}
+
+fn check_ownership(schema: u32) {
+    let mut b = base();
+    b.schema_version = schema;
     let mut second = b.transactions[0].clone();
     second.id = "second".into();
     b.transactions.push(second);
@@ -766,6 +773,11 @@ fn bank_ownership_is_independent_of_a_manual_clear_even_across_missed_versions()
         let checkpoint: Budget = serde_json::from_value(json!(accepted)).unwrap();
         let m = merge_automatic(Some(common), &other, &checkpoint).unwrap();
         let t = &m.budget.transactions[0];
+        assert_eq!(m.budget.schema_version, schema);
+        if schema < 4 {
+            assert!(m.notes.iter().any(|note| note.contains("cleared status")));
+        }
+        assert!(!t.extra.contains_key("bankManualClears"));
         assert_eq!(t.status, status);
         assert!(!t.extra.contains_key("bankImportIds"));
         assert!(!t.extra.contains_key("importedPayee"));
@@ -1185,5 +1197,26 @@ fn opposing_explicit_defaults_and_clears_use_acceptance_order_and_protect_the_lo
         );
         assert!(merged.superseded_remote);
         urbudget_core::format::check_checkpoint(&merged.budget, 4).unwrap();
+    }
+}
+
+#[test]
+fn a_manual_clear_after_matching_survives_a_competing_bank_link_on_old_files() {
+    for schema in [2, 3] {
+        let mut b = base();
+        b.schema_version = schema;
+        let mut second = b.transactions[0].clone();
+        second.id = "second".into();
+        b.transactions.push(second);
+        let imported = bank_match(b.clone(), "t", "claim", "-1.00");
+        let explicit = urbudget_core::commands::apply(imported.clone(), "workflow", &json!({
+            "action":{"type":"bulk","ids":["t"],"operation":"status","accountId":"cash","value":"cleared"}
+        })).unwrap().budget;
+        assert_ne!(imported, explicit);
+        let other = bank_match(b.clone(), "second", "claim", "-1.00");
+        let merged = merge_automatic(Some(&b), &other, &explicit).unwrap();
+        assert_eq!(merged.budget.schema_version, schema);
+        assert_eq!(merged.budget.transactions[0].status, Cleared::Cleared);
+        assert!(!merged.budget.transactions[0].extra.contains_key("bankManualClears"));
     }
 }

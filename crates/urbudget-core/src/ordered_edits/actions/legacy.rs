@@ -50,6 +50,111 @@ pub(crate) fn matches(row: &Object) -> Vec<(String, Leg)> {
     result
 }
 
+// Schemas 2/3 cannot carry postingFacts. Keep the independent decision in
+// an optional transaction extension, keyed by the claim and bound to its
+// original leg. An import by itself never creates a manual decision.
+pub(crate) const CLEARS: &str = "bankManualClears";
+
+pub(crate) fn manual(t: &mut Transaction, account: &str, cleared: bool) -> Result<()> {
+    if !t.extra.contains_key("bankImportIds") || t.extra.contains_key(facts::KEY) {
+        return Ok(());
+    }
+    update_marks(t, |_, leg| {
+        (leg.account() == account || account == "all" && matches!(leg, Leg::Source(_))).then_some(cleared)
+    })
+}
+
+pub(crate) fn matched(t: &mut Transaction, claim: &str) -> Result<()> {
+    update_marks(t, |id, _| (id == claim).then_some(true))
+}
+
+// A form can edit a posting without going through the bulk status action.
+// Neither a memo change nor a new leg at the old position inherits a decision.
+pub(crate) fn edited(before: &Transaction, after: &mut Transaction) -> Result<()> {
+    if !before.extra.contains_key("bankImportIds") || before.extra.contains_key(facts::KEY) {
+        return Ok(());
+    }
+    let old = object(before)?;
+    let new = object(after)?;
+    update_marks(after, |_, leg| {
+        let a = leg.read(&old).and_then(|r| r.get(leg.status()));
+        let b = leg.read(&new).and_then(|r| r.get(leg.status()));
+        (a != b).then_some(a.is_some() && b.is_some_and(|v| v == "cleared"))
+    })
+}
+
+fn update_marks(t: &mut Transaction, decision: impl Fn(&str, &Leg) -> Option<bool>) -> Result<()> {
+    let mut map = t.extra.get(CLEARS).and_then(Value::as_object).cloned().unwrap_or_default();
+    let active = matches(&object(t)?);
+    map.retain(|key, value| active.iter().any(|(id,leg)| id == key && *value == json!(leg)));
+    for (id, leg) in active {
+        match decision(&id, &leg) {
+            Some(true) => { map.insert(id, json!(leg)); }
+            Some(false) => { map.remove(&id); }
+            None => {}
+        }
+    }
+    if map.is_empty() { t.extra.remove(CLEARS); }
+    else { t.extra.insert(CLEARS.into(), Value::Object(map)); }
+    Ok(())
+}
+
+// 1.1.1 preserves unknown extension fields but removes a clear when a
+// competing writer takes the claim. Only repair a transition witnessed by
+// this replica: same marked leg and posting, old claim gone, another owner
+// present. Do not infer clearances from amounts or legacy imports alone.
+pub(crate) fn displaced(before: &Budget, received: &Budget) -> Result<Option<Budget>> {
+    if facts::enabled(received.schema_version)
+        || !received.transactions.iter().any(|t| t.extra.contains_key(CLEARS)) {
+        return Ok(None);
+    }
+    let mut changes = vec![];
+    let mut owners = None;
+    let mut previous = None;
+    for (i, t) in received.transactions.iter().enumerate() {
+        let Some(map) = t.extra.get(CLEARS).and_then(Value::as_object) else { continue };
+        if t.extra.contains_key(facts::KEY) { continue; }
+        let mut row = object(t)?;
+        let active = matches(&row);
+        for (id, mark) in map {
+            if active.iter().any(|(key, _)| key == id) { continue; }
+            let Ok(leg) = serde_json::from_value::<Leg>(mark.clone()) else { continue };
+            let index = previous.get_or_insert_with(|| before.transactions.iter()
+                .map(|x| (&x.id,x)).collect::<HashMap<_,_>>());
+            let Some(old) = index.get(&t.id) else { continue };
+            let old = object(*old)?;
+            if old.get(CLEARS).and_then(|m| m.get(id)) != Some(mark)
+                || !matches(&old).iter().any(|(k,l)| k == id && *l == leg)
+                || !leg.read(&old).and_then(|r|r.get(leg.status())).is_some_and(|s| s == "cleared")
+                || !leg.read(&row).and_then(|r|r.get(leg.status())).is_some_and(|s| s == "uncleared")
+                || active.iter().any(|(_,l)| *l == leg) { continue; }
+            if owners.is_none() {
+                let mut by_id = HashMap::new();
+                for other in &received.transactions {
+                    if other.extra.contains_key("bankImportIds") {
+                        for (key, _) in matches(&object(other)?) { by_id.insert(key,&other.id); }
+                    }
+                }
+                owners = Some(by_id);
+            }
+            if !owners.as_ref().and_then(|m| m.get(id)).is_some_and(|owner| *owner != &t.id) { continue; }
+            if let Some(line) = leg.locate(&mut row) {
+                line.insert(leg.status().into(), json!("cleared"));
+                let marks = row.get_mut(CLEARS).and_then(Value::as_object_mut).unwrap();
+                marks.remove(id);
+                if marks.is_empty() { row.remove(CLEARS); }
+            }
+        }
+        if row.get(CLEARS) != t.extra.get(CLEARS) {
+            changes.push((i,serde_json::from_value(Value::Object(row)).map_err(error)?));
+        }
+    }
+    if changes.is_empty() { return Ok(None); }
+    let mut repaired = received.clone();
+    for (i, row) in changes { repaired.transactions[i] = row; }
+    Ok(Some(repaired))
+}
+
 fn remove_id(row: &mut Object, id: &str) {
     if let Some(ids) = row.get_mut("bankImportIds").and_then(Value::as_array_mut) {
         ids.retain(|v| v != id);
@@ -68,6 +173,11 @@ pub(crate) fn unmatch(out: &mut Object, original: &Object, other: &Object, id: &
     };
     let status = leg.status();
     let previous = leg.read(other);
+    let explicit = out.get_mut(CLEARS).and_then(Value::as_object_mut)
+        .and_then(|m| m.remove(id)).is_some_and(|value| value == json!(leg));
+    if out.get(CLEARS).and_then(Value::as_object).is_some_and(Object::is_empty) {
+        out.remove(CLEARS);
+    }
     let mut restore_payee = None;
     match &leg {
         Leg::Source(account) | Leg::Destination(account) => {
@@ -114,7 +224,7 @@ pub(crate) fn unmatch(out: &mut Object, original: &Object, other: &Object, id: &
     }
     remove_id(out, id);
     let remaining = matches(out);
-    if !remaining.iter().any(|(_, a)| a == &leg) {
+    if !explicit && !remaining.iter().any(|(_, a)| a == &leg) {
         if let (Some(target), Some(before)) = (leg.locate(out), previous) {
             if target.get(status).is_some_and(|v| v == "cleared")
                 && leg
@@ -167,6 +277,8 @@ pub(super) fn revoke(t: &mut Transaction, claim: &str) -> Result<bool> {
     let mut prior = row.clone();
     prior.remove("approved");
     prior.remove("bankImportMatches");
+    prior.remove("importedPayee");
+    prior.remove("transferImportedPayee");
     if let Some((_, leg)) = matches(&row).into_iter().find(|(id, _)| id == claim) {
         if let Some(target) = leg.locate(&mut prior) {
             target.insert(leg.status().into(), json!("uncleared"));

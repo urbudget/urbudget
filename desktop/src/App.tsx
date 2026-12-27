@@ -703,6 +703,7 @@ export default function App() {
       !document.querySelector('[aria-modal="true"]') &&
       !document.activeElement?.matches("input, textarea, select, [contenteditable]"),
     () => installUpdate(true),
+    updateChannel === "microsoftStore",
   );
   useUpdatedNotice((version) => toast({ message: t("UrBudget was updated to version {version}.", { version }) }));
   const switchBudget = (id: string) =>
@@ -1292,7 +1293,7 @@ export default function App() {
 
   const cloudChips = (
     <>
-      <UpdateChip updates={updates} onOpen={() => openSettings("general")} />
+      <UpdateChip updates={updates} onOpen={() => openSettings("general")} onRestart={() => installUpdate()} />
       {permissions.hasSavedWork && <button className="secondary" onClick={() => setDialog({type:"manageBudgets"})}>{t("Review saved work")}</button>}
       <ViewOnlyChip cloud={cloud} onOpen={() => openSettings("sync")} />
       <SyncChip cloud={cloud} onOpen={() => openSettings("sync")} />

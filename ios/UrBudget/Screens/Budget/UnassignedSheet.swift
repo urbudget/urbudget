@@ -89,22 +89,29 @@ struct MonthFunding: Equatable {
     }
 }
 
-/// `sentence` with `amount` in bold where it stands (an option's "45.00 to categories"), for
-/// `Text(amounts:)`. `ink` colours the amount too, when the rest of the line is quieter.
-func emphasizing(_ amount: String, in sentence: String, ink: Color? = nil) -> AttributedString {
-    var text = AttributedString(sentence)
-    if let range = text.range(of: amount) {
-        text[range].inlinePresentationIntent = .stronglyEmphasized
-        if let ink { text[range].foregroundColor = ink }
+/// How far Unassigned goes, as its sheet says it in a line under the figure (Android's `UnassignedStanding`).
+enum UnassignedStanding: Equatable {
+    case over, allAssigned, ready
+    /// It gives `covers` of what's still `needed`.
+    case part(covers: Int64, needed: Int64)
+    /// Every target gets what it needs, and `left` stays.
+    case enough(left: Int64)
+
+    /// `needed`: what `targets` targets still need, overspending included; `covers`: what Fund
+    /// targets would assign, none until it's worked out.
+    init(_ unassigned: Int64, needed: Int64, targets: Int, covers: Int64?) {
+        if unassigned < 0 { self = .over }
+        else if unassigned == 0 { self = .allAssigned }
+        else if targets > 0, needed > 0, let covers, covers > 0 {
+            self = covers < needed ? .part(covers: covers, needed: needed) : .enough(left: unassigned - covers)
+        } else { self = .ready }
     }
-    return text
 }
 
-/// Unassigned's sheet, the month at a glance (Request 68, as desktop's This month). It leads with
-/// what most people come for: how much of the month's targets is funded, what's still needed with
-/// one button to fund it, and what's held beyond the targets, beside the month's targets and
-/// expected income. The other Quick assign options and how Available adds up fold away,
-/// remembered open for those who use them; then the month's recent changes.
+/// Unassigned's sheet. It opens as a category's does: the figure, one line for how far it goes, and
+/// what to do with it as two buttons. Then the month's targets (Request 68), its income beside them,
+/// and, folded away and remembered open for those who use them, the other Quick assign options and
+/// how Available adds up; the month's recent changes last.
 struct UnassignedSheet: View {
     @Environment(BudgetStore.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -140,30 +147,9 @@ struct UnassignedSheet: View {
         let note = budget.rows("ynabMonths").first { $0.text("month").hasPrefix(month) }?.text("note") ?? ""
         return NavigationStack(path: $path) {
             AppList {
-                Section {
-                    VStack(spacing: 4) {
-                        Text(amounts: money(rta, currency)).font(.system(size: 32, weight: .heavy)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
-                            .foregroundStyle(rta > 0 ? Color.urPositive : rta < 0 ? Color.urNegative : .primary)
-                        Text(rta > 0 ? "Unassigned: ready for a job" : rta < 0 ? "More is assigned than you have"
-                             : budget.rows("accounts").isEmpty ? "No money in yet" : "All of it is assigned")
-                            .foregroundStyle(Color.secondary)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .listRowBackground(Color.clear)
-                }
-                Section {
-                    Button(action: assignTo) {
-                        Label(rta < 0 ? "Take money back" : "Assign to a category", systemImage: "arrow.left.arrow.right")
-                            .fontWeight(.semibold).frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .buttonBorderShape(.capsule)
-                    .controlSize(.large)
-                }
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-                targetsSection(funding, month: month, note: note, currency: currency)
+                header(rta, funding, empty: budget.rows("accounts").isEmpty, currency: currency)
+                targetsSection(funding, month: month, currency: currency)
+                monthSection(funding, month: month, note: note, currency: currency)
                 moreWaysSection(currency: currency)
                 sumsSection(summary, currency: currency)
                 // The sum's figures explained, under them while that fold is open. The button at
@@ -176,7 +162,7 @@ struct UnassignedSheet: View {
             }
             .groupedList()
             .tightTop()
-            .navigationTitle(Dates.monthLabel(month))
+            .navigationTitle("Unassigned")
             .inlineTitle()
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
             .navigationDestination(for: QuickMode.self) { QuickAssignPreview(mode: $0) { dismiss() } }
@@ -199,14 +185,103 @@ struct UnassignedSheet: View {
 
     // MARK: Sections
 
-    /// How much of the month's targets is funded, what's still needed with the button that funds
-    /// it, what's held beyond the targets, then the month's targets beside expected income.
-    private func targetsSection(_ funding: MonthFunding, month: String, note: String, currency: String) -> some View {
-        let income = funding.expectedIncome
-        let expected = income.map { money($0, currency) } ?? String(localized: "Add")
-        let comparison = incomeComparison(left: funding.leftAfterTargets, currency: currency)
+    /// What Fund targets would assign: all that's needed, or what Unassigned can give of it. None
+    /// while it's being worked out.
+    private var covers: Int64? {
+        guard let fund = outcomes.value?["underfunded"] else { return nil }
+        return outcomes.value?[quickAssignChanges("underfunded")] == 0 ? 0 : max(0, fund)
+    }
+
+    /// The figure, how far it goes, and the buttons that use it.
+    private func header(_ rta: Int64, _ funding: MonthFunding, empty: Bool, currency: String) -> some View {
+        let line = standing(rta, funding, empty: empty, currency: currency)
         return Section {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(spacing: 4) {
+                Text(amounts: money(rta, currency))
+                    .font(.system(size: 32, weight: .heavy)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
+                    .foregroundStyle(rta > 0 ? Color.urPositive : rta < 0 ? Color.urNegative : .primary)
+                    .contentTransition(.numericText(value: Double(rta)))
+                Text(amounts: line).font(.subheadline).foregroundStyle(Color.secondary).multilineTextAlignment(.center)
+                    .contentTransition(.opacity).animation(.snappy(duration: 0.25), value: line)
+                assignButtons(rta, funding).padding(.top, 12)
+            }
+            .frame(maxWidth: .infinity)
+            .listRowBackground(Color.clear)
+        }
+    }
+
+    /// How far Unassigned goes, in a line.
+    private func standing(_ rta: Int64, _ funding: MonthFunding, empty: Bool, currency: String) -> String {
+        switch UnassignedStanding(rta, needed: funding.needed, targets: funding.targets, covers: covers) {
+        case .over: return String(localized: "More is assigned than you have")
+        case .allAssigned: return empty ? String(localized: "No money in yet") : String(localized: "All of it is assigned")
+        case .ready: return String(localized: "Available to assign")
+        case .part(let covers, let needed): return String(localized: "Covers \(money(covers, currency)) of the \(money(needed, currency)) still needed")
+        case .enough(let left): return String(localized: "Enough for every target, with \(money(left, currency)) left over")
+        }
+    }
+
+    /// Fund targets while there's something to fund and money for it, and assigning by hand; the
+    /// one that does the most leads.
+    private func assignButtons(_ rta: Int64, _ funding: MonthFunding) -> some View {
+        let funds = funding.needed > 0 && rta > 0 && covers != 0
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) { assignButtonPair(rta, funding, funds: funds) }
+            VStack(spacing: 8) { assignButtonPair(rta, funding, funds: funds) }
+        }
+        .buttonBorderShape(.capsule)
+        .font(.subheadline.weight(.semibold))
+        .animation(.snappy(duration: 0.25), value: funds)
+    }
+
+    @ViewBuilder private func assignButtonPair(_ rta: Int64, _ funding: MonthFunding, funds: Bool) -> some View {
+        if funds {
+            // With no targets, what's needed is what's overspent.
+            let title = funding.targets > 0 ? String(localized: "Fund targets") : String(localized: "Fix overspending")
+            Button { open("underfunded", titled: title) } label: {
+                TargetButtonWords(label: title, symbol: "target", ink: .white, wide: true)
+            }
+            .buttonStyle(.borderedProminent)
+            // The preview makes its own request and can retry a failed estimate.
+            .disabled(outcomes.held || outcomes.waiting)
+            Button(action: assignTo) {
+                TargetButtonWords(label: String(localized: "Assign money"), symbol: "arrow.left.arrow.right", ink: .urAccent, wide: true)
+            }
+            .buttonStyle(.bordered).tint(.urAccent)
+        } else {
+            Button(action: assignTo) {
+                TargetButtonWords(label: rta < 0 ? String(localized: "Take money back") : String(localized: "Assign money"),
+                                  symbol: "arrow.left.arrow.right", ink: .white, wide: true)
+            }
+            .buttonStyle(.borderedProminent)
+        }
+    }
+
+    /// What the month's targets still need and how far along they are, then what's overspent and
+    /// what's held beyond them, each opening the budget on its categories.
+    private func targetsSection(_ funding: MonthFunding, month: String, currency: String) -> some View {
+        Section {
+            VStack(alignment: .leading, spacing: 10) {
+                if funding.needed > 0 {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(amounts: money(funding.needed, currency)).font(.title2.weight(.bold)).monospacedDigit()
+                            .lineLimit(1).minimumScaleFactor(0.6).contentTransition(.numericText(value: Double(funding.needed)))
+                        Text("still needed this month").font(.subheadline).foregroundStyle(Color.secondary)
+                    }
+                    // Both lines as tall as they need, so neither is shrunk for the other.
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityElement(children: .combine)
+                } else if funding.targets > 0 {
+                    // Not a Label: a list sets one's two parts as far apart as its rows' are.
+                    HStack(spacing: 8) {
+                        Image(systemName: "checkmark.circle.fill").accessibilityHidden(true)
+                        Text("Every target has what it needs this month")
+                    }
+                    .font(.subheadline.weight(.medium)).foregroundStyle(Color.urPositive)
+                } else {
+                    Text("No targets yet. Give a category a target, and this shows how much of the month's targets is funded.")
+                        .font(.subheadline).foregroundStyle(Color.secondary)
+                }
                 if funding.targets > 0 {
                     // The rows' own bar: orange while short, soft green once every target is funded.
                     TargetBar(progress: funding.percent, status: funding.percent >= 100 ? "positive" : "underfunded")
@@ -214,23 +289,63 @@ struct UnassignedSheet: View {
                         .accessibilityLabel(Text("Targets funded"))
                         .accessibilityValue(Text("\(funding.percent)% funded"))
                 }
-                if funding.needed > 0 {
-                    neededLines(funding, currency: currency)
-                } else if funding.targets > 0 {
-                    Label("Every target has what it needs this month", systemImage: "checkmark.circle.fill")
-                        .font(.subheadline.weight(.medium)).foregroundStyle(Color.urPositive)
-                } else {
-                    Text("No targets yet. Give a category a target, and this shows how much of the month's targets is funded.")
-                        .font(.subheadline).foregroundStyle(Color.secondary)
+                if funding.needed > 0, covers == 0 {
+                    Text("Unassigned has nothing left to fund them. Move money from a category that has more than it needs.")
+                        .font(.footnote).foregroundStyle(Color.secondary)
                 }
             }
             .padding(.vertical, 6)
-            if funding.extraCount > 0 { extraLines(funding, currency: currency) }
-            ValueRow(title: String(localized: "\(Dates.shortMonthLabel(month)) targets"), value: money(funding.monthTargets, currency))
-            Button(action: editIncome) {
-                ValueRow(title: String(localized: "Expected income"), value: expected, subtitle: comparison, color: income == nil ? .urAccent : .primary)
-                    .foregroundStyle(Color.primary)
+            if funding.overspent > 0 {
+                viewRow("overspent", String(localized: "Overspent"), count: funding.overspentCount, money(funding.overspent, currency), color: .urNegative)
+                    .accessibilityHint(showView == nil ? Text(verbatim: "") : Text("Show overspent categories"))
             }
+            if funding.extraCount > 0 {
+                VStack(alignment: .leading, spacing: 10) {
+                    viewRow("overfunded", String(localized: "Overfunded"), count: funding.extraCount, money(funding.extra, currency))
+                        .accessibilityHint(showView == nil ? Text(verbatim: "") : Text("Show categories with more than needed"))
+                    Button { open("reduceOverfunding", titled: String(localized: "Return to Unassigned")) } label: {
+                        TargetButtonWords(label: String(localized: "Return to Unassigned"), symbol: "arrow.uturn.backward", ink: .urAccent, wide: false)
+                    }
+                    .buttonStyle(.bordered).buttonBorderShape(.capsule).tint(.urAccent)
+                    .font(.subheadline.weight(.semibold))
+                    .disabled(outcomes.value?[quickAssignChanges("reduceOverfunding")] == 0)
+                    .heldStill(outcomes.held)
+                }
+                .padding(.vertical, 2)
+            }
+        } header: {
+            line(spacing: 2) {
+                Text("\(Dates.shortMonthLabel(month)) targets")
+                if !stacked { Spacer(minLength: 8) }
+                if funding.targets > 0 {
+                    Text("\(funding.met) of \(funding.targets) funded").monospacedDigit().textCase(nil)
+                }
+            }
+        }
+    }
+
+    /// How many categories a view of the budget holds and what they come to; it opens that view.
+    @ViewBuilder private func viewRow(_ view: String, _ title: String, count: Int, _ amount: String, color: Color = .primary) -> some View {
+        let row = HStack(spacing: 8) {
+            ValueRow(title: title, value: amount, subtitle: String(localized: "\(count) categories", locale: .app), color: color)
+            if showView != nil {
+                Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(Color.urTertiary).accessibilityHidden(true)
+            }
+        }
+        .foregroundStyle(Color.primary)
+        .contentShape(Rectangle())
+        if let showView { Button { showView(view) } label: { row }.buttonStyle(.plain) } else { row }
+    }
+
+    /// The month's income beside its targets, as Plan ahead sets a month out, and its note.
+    private func monthSection(_ funding: MonthFunding, month: String, note: String, currency: String) -> some View {
+        Section {
+            PlanFigures(figures: [
+                .init(label: String(localized: "Coming in"), value: funding.expectedIncome.map { money($0, currency) } ?? "–", change: editIncome),
+                .init(label: String(localized: "Targets"), value: money(funding.monthTargets, currency)),
+            ] + (funding.leftAfterTargets.map {
+                [.init(label: String(localized: "Left over"), value: money($0, currency), color: $0 < 0 ? .urWarning : .urPositive)]
+            } ?? []))
             Button(action: editIncome) {
                 HStack(alignment: .firstTextBaseline) {
                     Text("Month note").foregroundStyle(Color.primary)
@@ -240,87 +355,10 @@ struct UnassignedSheet: View {
                 }
             }
         } header: {
-            line(spacing: 2) {
-                Text("Targets")
-                if !stacked { Spacer(minLength: 8) }
-                if funding.targets > 0 {
-                    Text("\(funding.met) of \(funding.targets) funded").monospacedDigit().textCase(nil)
-                }
-            }
+            Text(Dates.monthName(month))
+        } footer: {
+            if funding.expectedIncome == nil { Text("Compare your targets with what you expect to earn") }
         }
-    }
-
-    /// What's still needed, large, with Fund targets beside it (under it at accessibility sizes),
-    /// then what Unassigned can give of it and what of it is overspent.
-    @ViewBuilder private func neededLines(_ funding: MonthFunding, currency: String) -> some View {
-        let fund = outcomes.value?["underfunded"]
-        // What Fund targets would assign: all that's needed, or what Unassigned can give of it.
-        let covers = fund.map { max(0, $0) }
-        let nothing = covers == 0 || outcomes.value?[quickAssignChanges("underfunded")] == 0
-        line(spacing: 10, alignment: .center) {
-            VStack(alignment: .leading, spacing: 0) {
-                Text(amounts: money(funding.needed, currency)).font(.title2.weight(.bold)).monospacedDigit()
-                    .lineLimit(1).minimumScaleFactor(0.6)
-                Text("still needed this month").font(.subheadline).foregroundStyle(Color.secondary)
-            }
-            // Both lines as tall as they need, so neither is cut short or shrunk for the other.
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityElement(children: .combine)
-            if !stacked { Spacer(minLength: 0) }
-            Button { if let mode = quickMode("underfunded", titled: String(localized: "Fund targets")) { path.append(mode) } } label: {
-                SlowSpinner(busy: outcomes.waiting, tint: .white) { Text("Fund targets").fontWeight(.semibold) }
-            }
-            .buttonStyle(.borderedProminent)
-            .buttonBorderShape(.capsule)
-            .controlSize(.small)
-            .disabled(nothing)
-            .heldStill(outcomes.held)
-        }
-        if let covers {
-            if nothing {
-                Text("Unassigned has nothing left to fund them. Move money from a category that has more than it needs.")
-                    .font(.footnote).foregroundStyle(Color.secondary)
-            } else if covers < funding.needed {
-                Text(amounts: String(localized: "Unassigned covers \(money(covers, currency)) of it."))
-                    .font(.footnote).foregroundStyle(Color.secondary)
-            }
-        }
-        if funding.overspent > 0 {
-            line(spacing: 4) {
-                Text(amounts: String(localized: "Includes \(money(funding.overspent, currency)) overspent in \(funding.overspentCount) categories.", locale: .app))
-                    .foregroundStyle(Color.urNegative)
-                if !stacked { Spacer(minLength: 8) }
-                if let showView {
-                    Button("Show") { showView("overspent") }.fontWeight(.semibold).buttonStyle(.borderless)
-                        .accessibilityLabel(Text("Show overspent categories"))
-                }
-            }
-            .font(.footnote)
-        }
-    }
-
-    /// What's held beyond the targets, with the categories holding it and a way to give it back.
-    private func extraLines(_ funding: MonthFunding, currency: String) -> some View {
-        let amount = money(funding.extra, currency)
-        let sentence = String(localized: "\(funding.extraCount) categories have \(amount) more than needed.", locale: .app)
-        let returns = outcomes.value?[quickAssignChanges("reduceOverfunding")]
-        return VStack(alignment: .leading, spacing: 8) {
-            Text(amounts: emphasizing(amount, in: sentence, ink: .primary)).font(.subheadline).foregroundStyle(Color.secondary)
-            line(spacing: 8, across: 20) {
-                if let showView {
-                    Button("Show") { showView("overfunded") }
-                        .accessibilityLabel(Text("Show categories with more than needed"))
-                }
-                Button { if let mode = quickMode("reduceOverfunding", titled: String(localized: "Return to Unassigned")) { path.append(mode) } } label: {
-                    Text("Return to Unassigned").fixedSize(horizontal: false, vertical: true)
-                }
-                .disabled(returns == 0)
-                .heldStill(outcomes.held)
-            }
-            .font(.subheadline.weight(.semibold))
-            .buttonStyle(.borderless)
-        }
-        .padding(.vertical, 4)
     }
 
     /// Repeat past months and Clean up, folded away: Underfunded is the Targets' Fund targets, and
@@ -328,8 +366,6 @@ struct UnassignedSheet: View {
     private func moreWaysSection(currency: String) -> some View {
         Section {
             DisclosureGroup(isExpanded: $moreOpen) {
-                Text("Each option shows its changes before anything is assigned.").font(.footnote).foregroundStyle(Color.secondary)
-                    .listRowSeparator(.hidden, edges: .bottom)
                 ForEach(["Repeat past months", "Clean up"], id: \.self) { group in
                     // A group's name heads its options, with no line between them.
                     Text(quickAssignGroupName(group)).font(.footnote.weight(.semibold)).foregroundStyle(Color.secondary)
@@ -344,25 +380,26 @@ struct UnassignedSheet: View {
             } label: {
                 Text("More ways to assign").fontWeight(.medium)
             }
+        } footer: {
+            if moreOpen { Text("Each option shows its changes before anything is assigned.") }
         }
     }
 
     /// How Available adds up, folded away with Available beside its name. Every category's figures,
-    /// hidden ones too, so the four add up (desktop BudgetInspector); Activity and Available with
-    /// the spending that still needs a category.
+    /// hidden ones too, so they add up (desktop BudgetInspector); Activity and Available with the
+    /// spending that still needs a category. The month's income isn't in that sum, so it's under it.
     private func sumsSection(_ summary: JSON, currency: String) -> some View {
         let activity = summary.long("activityWithUncategorized")
         let available = summary.long("availableWithUncategorized")
         return Section {
             DisclosureGroup(isExpanded: $sumsOpen) {
-                ValueRow(title: String(localized: "Carried over"), value: money(summary.long("carried"), currency))
+                AddsUpSum(lines: [(String(localized: "Carried over"), summary.long("carried")), (String(localized: "Assigned"), summary.long("assigned")),
+                                  (String(localized: "Activity"), activity)],
+                          total: (String(localized: "Available"), available), currency: currency)
                 ValueRow(title: String(localized: "Income this month"), value: money(summary.long("income"), currency))
                 if summary.long("depositTransfers") != 0 {
                     ValueRow(title: String(localized: "Term deposits"), value: money(summary.long("depositTransfers"), currency))
                 }
-                ValueRow(title: String(localized: "Assigned"), value: money(summary.long("assigned"), currency))
-                ValueRow(title: String(localized: "Activity"), value: money(activity, currency))
-                ValueRow(title: String(localized: "Available"), value: money(available, currency), color: available < 0 ? .urNegative : .primary)
                 ValueRow(title: String(localized: "Cash Age"), value: cashAgeText, subtitle: String(localized: "How long money waits before you spend it"))
             } label: {
                 line(spacing: 2) {
@@ -405,29 +442,17 @@ struct UnassignedSheet: View {
 
     // MARK: Words
 
-    private func quickMode(_ id: String) -> QuickMode? { quickAssignModes.first { $0.id == id } }
-
-    /// An option as the Targets card's button names it: its preview is titled after the button
-    /// that opened it ("Fund targets", not "Underfunded").
-    private func quickMode(_ id: String, titled title: String) -> QuickMode? {
-        quickMode(id).map { mode in
-            var named = mode
-            named.label = title
-            return named
-        }
+    /// Opens an option's preview titled after the button that opened it ("Fund targets", not "Underfunded").
+    private func open(_ id: String, titled title: String) {
+        guard var mode = quickAssignModes.first(where: { $0.id == id }) else { return }
+        mode.label = title
+        path.append(mode)
     }
 
     /// Cash age in days, "—" when there's none yet.
     private var cashAgeText: String {
         guard let cashAge else { return "…" }
         return cashAge < 0 ? "—" : String(localized: "\(Int(cashAge)) days", locale: .app)
-    }
-
-    /// Expected income against this month's targets: what it leaves after them, the engine's.
-    private func incomeComparison(left: Int64?, currency: String) -> String {
-        guard let left else { return String(localized: "Compare your targets with what you expect to earn") }
-        if left < 0 { return String(localized: "Targets are \(money(-left, currency)) more than expected income") }
-        return String(localized: "\(money(left, currency)) left after targets")
     }
 }
 
@@ -505,9 +530,9 @@ enum QuickAssignLimit {
     }
 }
 
-/// A Quick assign option: its name, what it would change and where the money goes ("45.00 to
-/// categories", "45.00 back to Unassigned"), then what it does, so the list reads without opening
-/// each one (Request 68, desktop QuickOption). It opens its preview unless it changes nothing.
+/// A Quick assign option: its name and what it does, with what it would add to the categories (or
+/// give back) at the end, so the list reads without opening each one (Request 68, desktop
+/// QuickOption). It opens its preview unless it changes nothing.
 private struct QuickModeRow: View {
     var mode: QuickMode
     var outcome: Int64?
@@ -520,29 +545,13 @@ private struct QuickModeRow: View {
 
     var body: some View {
         // Always a link, turned off when it would change nothing, so the row keeps its shape as
-        // what it would do is worked out.
+        // what it would do is worked out. Assigning more is the notable direction; giving back
+        // stays quiet.
         NavigationLink(value: mode) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(mode.label).foregroundStyle(idle ? Color.secondary : Color.primary)
-                effect
-                Text(mode.hint).font(.footnote).foregroundStyle(Color.secondary)
-            }
-            .padding(.vertical, 2)
+            ValueRow(title: mode.label, value: outcome.map { idle ? String(localized: "No change") : Money.plus($0, currency: currency) } ?? "…",
+                     subtitle: mode.hint, color: (outcome ?? 0) > 0 ? .urPositive : .secondary)
         }
         .disabled(idle)
-    }
-
-    /// What it would change. The figures of all the options arrive together: set plainly, not
-    /// rolled digit by digit. Assigning more is the notable direction; giving back stays quiet.
-    @ViewBuilder private var effect: some View {
-        if let outcome, !idle {
-            let amount = money(Int64(outcome.magnitude), currency)
-            let words = outcome >= 0 ? String(localized: "\(amount) to categories") : String(localized: "\(amount) back to Unassigned")
-            Text(amounts: emphasizing(amount, in: words)).font(.subheadline).monospacedDigit()
-                .foregroundStyle(outcome > 0 ? Color.urPositive : Color.secondary)
-        } else {
-            (outcome == nil ? Text(verbatim: "…") : Text("No change")).font(.subheadline).foregroundStyle(Color.secondary.opacity(0.7))
-        }
     }
 }
 
@@ -646,15 +655,11 @@ private struct QuickAssignPreview: View {
         let visible = categories?.count ?? (store.budget?.rows("categories") ?? []).count { !$0.flag("hidden") }
         let rows = preview.map(changedRows) ?? []
         return AppList {
-            Section {
-                Text(explain(mode.id, month)).foregroundStyle(Color.secondary)
-            } footer: {
-                Text(scopeText(visible: visible, month: month))
-            }
+            // What it comes to leads, with what it does under it.
+            figuresSection(preview, currency: currency)
             if choosing, let limit { limitSection(limit) }
             if let failed { FormErrorView(message: failed) }
             if let preview {
-                figuresSection(preview, changed: rows.count, visible: visible, currency: currency)
                 if preview["funding"].isObject { fundingSection(preview["funding"], currency: currency) }
                 if preview.long("unassignedAfter") < 0 {
                     Notice(text: String(localized: "This assigns more than you have: Unassigned would be \(money(preview.long("unassignedAfter"), currency))."),
@@ -667,7 +672,7 @@ private struct QuickAssignPreview: View {
                 if rows.isEmpty {
                     Notice(text: String(localized: "Nothing to change for \(Dates.monthLabel(month))."), tone: "info")
                 } else {
-                    rowsSection(rows, currency: currency)
+                    rowsSection(rows, visible: visible, currency: currency)
                 }
             }
         }
@@ -739,18 +744,18 @@ private struct QuickAssignPreview: View {
 
     // MARK: Parts
 
-    private func figuresSection(_ preview: JSON, changed: Int, visible: Int, currency: String) -> some View {
-        let assigns = preview.long("assigns"), returns = preview.long("returns"), after = preview.long("unassignedAfter")
+    private func figuresSection(_ preview: JSON?, currency: String) -> some View {
+        let assigns = preview?.long("assigns") ?? 0, returns = preview?.long("returns") ?? 0, after = preview?.long("unassignedAfter") ?? 0
         let returning = returns > assigns
         let net = money(returning ? returns - assigns : assigns - returns, currency)
-        let unassigned = AppLanguage.change(money(preview.long("unassignedBefore"), currency), money(after, currency))
+        let unassigned = AppLanguage.change(money(preview?.long("unassignedBefore") ?? 0, currency), money(after, currency))
         return Section {
             HStack(alignment: .top) {
-                Figure(label: returning ? String(localized: "Returns") : String(localized: "Assigns"), value: net,
-                       color: returning ? .urNegative : .urPositive)
+                Figure(label: returning ? String(localized: "Returns") : String(localized: "Assigns"), value: preview == nil ? "…" : net,
+                       color: preview == nil ? .secondary : returning ? .urNegative : .urPositive)
                 Spacer()
-                Figure(label: String(localized: "Unassigned"), value: unassigned,
-                       color: after < 0 ? .urNegative : .primary, alignment: .trailing)
+                Figure(label: String(localized: "Unassigned"), value: preview == nil ? "…" : unassigned,
+                       color: preview == nil ? .secondary : after < 0 ? .urNegative : .primary, alignment: .trailing)
             }
         } header: {
             // The eye, only while amounts are hidden: what the change does can be checked without
@@ -762,17 +767,21 @@ private struct QuickAssignPreview: View {
                 }
             }
         } footer: {
-            Text("\(changed) of \(visible) categories change.")
+            Text(explain(mode.id, store.month))
         }
     }
 
-    private func rowsSection(_ rows: [QuickRow], currency: String) -> some View {
+    private func rowsSection(_ rows: [QuickRow], visible: Int, currency: String) -> some View {
         Section {
             ForEach(rows) { row in
                 let change = row.after - row.before
                 ValueRow(title: row.name, value: plus(change, currency),
                          subtitle: rowDetail(row, currency: currency), color: change > 0 ? .urPositive : .urNegative)
             }
+        } header: {
+            Text("\(rows.count) of \(visible) categories change.").textCase(nil)
+        } footer: {
+            Text(scopeText(visible: visible, month: store.month))
         }
     }
 

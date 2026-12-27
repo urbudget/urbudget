@@ -598,10 +598,8 @@
     <string name="delete_named">删除 %1$s</string>
     <string name="name_label">名称</string>
     <string name="unassigned_available_to_assign">可供分配</string>
-    <string name="unassigned_ready">未分配：准备安排任务</string>
     <string name="unassigned_funding_complete">本月所有目标皆已备足资金</string>
     <string name="unassigned_take_back">收回资金</string>
-    <string name="unassigned_assign_to_category">分配至类别</string>
     <string name="unassigned_carried">结转</string>
     <string name="unassigned_income">本月收入</string>
     <string name="unassigned_month_targets">%1$s 目标</string>
@@ -609,8 +607,6 @@
     <string name="unassigned_change">变动</string>
     <string name="expected_income">预期收入</string>
     <string name="expected_income_compare">将您的目标与预期收入比较</string>
-    <string name="expected_income_short">目标总额超出预期收入 %1$s</string>
-    <string name="expected_income_left">扣除目标后剩余 %1$s</string>
     <string name="expected_income_not_negative">预期收入必须为零或正数。</string>
     <string name="expected_income_field">预期月收入（%1$s）</string>
     <string name="expected_income_help">预期收入用于协助比较目标与计划，不会增加“未分配”中的资金。</string>
@@ -3067,16 +3063,11 @@
     <string name="funding_bar">目标资金进度</string>
     <string name="funding_percent">已备齐 %1$s%%</string>
     <string name="funding_still_needed">本月尚需</string>
-    <string name="funding_covers">未分配可覆盖其中 %1$s。</string>
     <string name="funding_nothing_left">未分配已无余额可供拨款。请从资金宽裕的分类中转移资金。</string>
     <string name="funding_no_targets">暂无目标。为分类设置目标后，此处将显示本月目标的资金准备进度。</string>
     <string name="funding_return">退回未分配</string>
-    <string name="funding_show_overspent">显示超支的分类</string>
-    <string name="funding_show_extra">显示资金超出所需金额的分类</string>
     <string name="more_ways_to_assign">更多分配方式</string>
     <string name="quick_changes_first">每个选项在实际分配前都会展示预览变更。</string>
-    <string name="quick_to_categories">分配 %1$s 至各分类</string>
-    <string name="quick_back_to_unassigned">退回 %1$s 至未分配</string>
     <string name="how_available_adds_up">可用余额计算明细</string>
     <string name="loan_owed_includes">包含 %1$s 预估利息与手续费。</string>
     <string name="ynab_replace_subcategories">不会保留子分类：YNAB 不支持子分类。</string>
@@ -3593,12 +3584,6 @@
     </plurals>
     <plurals name="guide_tasks_done_count">
         <item quantity="other">已完成 %2$s / %1$s 项任务</item>
-    </plurals>
-    <plurals name="funding_overspent">
-        <item quantity="other">包含 %1$s 个分类中超支的 %2$s。</item>
-    </plurals>
-    <plurals name="funding_extra">
-        <item quantity="other">有 %1$s 个分类超出所需金额 %2$s。</item>
     </plurals>
     <plurals name="bank_requests_used_count">
         <item quantity="other">今日已使用 %2$s / %1$s 次请求</item>
@@ -4217,4 +4202,7 @@
     <string name="deposit_savings">储蓄</string>
     <string name="unfinished_edits">未完成的编辑</string>
     <string name="account_status_closed">已关闭</string>
+    <string name="review_title_save">保存此更改？</string>
+    <string name="unassigned_covers_all">足够满足所有目标，还剩 %1$s</string>
+    <string name="unassigned_covers_part">可覆盖尚需 %2$s 中的 %1$s</string>
 </resources>

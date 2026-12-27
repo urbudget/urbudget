@@ -53,11 +53,13 @@ fn main() {
             }
             if download {
                 let progress_out = out.clone();
+                let download_started = Instant::now();
                 let progress = tauri::ipc::Channel::new(move |body| {
-                    log(&progress_out,json!({"event":"progress", "body":format!("{body:?}")}));
+                    log(&progress_out,json!({"event":"progress", "elapsed_ms":download_started.elapsed().as_millis(), "body":format!("{body:?}")}));
                     Ok(())
                 });
-                log(&out,json!({"event":"download_result", "result":updates::download_store_update(window.clone(), progress).await}));
+                let result = updates::download_store_update(window.clone(), progress).await;
+                log(&out,json!({"event":"download_result", "result":result, "elapsed_ms":download_started.elapsed().as_millis()}));
             }
             log(&out,json!({"event":"done", "elapsed_ms":start.elapsed().as_millis()}));
             // Only this probe's hidden window/process exists in this application instance.

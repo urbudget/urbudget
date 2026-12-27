@@ -38,7 +38,7 @@ const syncing = (budgets: BudgetSync[] = [], sync: Partial<CloudStatus["sync"]> 
   sync: { protocol: 2, unlocked: true, secret: "code", last: { at: minutesAgo(2), state: "ok", message: null, openChanged: false, budgets, ...report }, ...sync },
 });
 const mac: SyncDevice = { id: "mac", name: "Studio Mac", addedAt: "2026-11-01T09:00:00Z", lastSeenAt: minutesAgo(1), current: true };
-const phone: SyncDevice = { id: "phone", name: "Pixel 9", addedAt: "2026-11-02T09:00:00Z", lastSeenAt: minutesAgo(5), current: false, updateNote: "Open the latest version of UrBudget on this device." };
+const phone: SyncDevice = { id: "phone", name: "Pixel 9", addedAt: "2026-11-02T09:00:00Z", lastSeenAt: minutesAgo(1), lastSyncedAt: minutesAgo(5), current: false, updateNote: "Open the latest version of UrBudget on this device." };
 const unnamed: SyncDevice = { id: "old", name: null, addedAt: "2026-11-03T09:00:00Z", lastSeenAt: null, current: false };
 const rows = async () => within(await screen.findByRole("list", { name: "Devices" })).getAllByRole("listitem");
 const headings = () => screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent!.trim());
@@ -90,7 +90,7 @@ it("lists the devices that sync: this computer, when the others last synced, and
   const [first, second, third] = await rows();
   expect(within(first).getByText("Studio Mac")).toBeTruthy();
   expect(within(first).getByText("This computer")).toBeTruthy();
-  // The device in hand says which it is, not when it synced.
+  // There is a contact time but no completion yet.
   expect(within(first).queryByText(/Last synced/)).toBeNull();
   expect(within(second).getByText("Pixel 9")).toBeTruthy();
   expect(within(second).getByText("Last synced 5 min ago")).toBeTruthy();
@@ -103,6 +103,21 @@ it("lists the devices that sync: this computer, when the others last synced, and
   expect(within(second).getByRole("button", { name: "Remove" })).toBeTruthy();
   expect(screen.getByText("To stop a device syncing, sign out on it. To cut off a device you no longer have, reset sync.")).toBeTruthy();
   expect(commands("sync_devices")).toHaveLength(1);
+});
+
+it("separates contact from success and protects an unfinished upload", async () => {
+  status = syncing();
+  lists = [[
+    { ...mac, deviceInfo: "macOS · UrBudget 1.2.0", lastSyncedAt: minutesAgo(3) },
+    { ...phone, lastSyncedAt: null, contactNote: "Last contact 2026-12-20", pending: true, pendingNote: "Sync in progress" },
+  ]];
+  render(view(state()));
+  const [first, second] = await rows();
+  expect(within(first).getByText("This computer · macOS · UrBudget 1.2.0 · Last synced 3 min ago")).toBeTruthy();
+  expect(within(second).getByText("Last contact 2026-12-20")).toBeTruthy();
+  expect(within(second).queryByText(/Last synced/)).toBeNull();
+  expect(within(second).getByText("Sync in progress")).toBeTruthy();
+  expect((within(second).getByRole("button", { name: "Remove" }) as HTMLButtonElement).disabled).toBe(true);
 });
 
 it("confirms the specific old registration and refreshes both devices and sync", async () => {

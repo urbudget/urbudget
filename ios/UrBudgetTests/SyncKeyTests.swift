@@ -440,10 +440,10 @@ final class SyncKeyTests: XCTestCase {
         let now = try XCTUnwrap(SyncKey.date("2026-11-24T10:00:00.000Z"))
         let answer = try JSON.parse(#"""
         {"devices":[
-          {"id":"b","name":"Ahmad's MacBook","updateNote":"Open UrBudget.","addedAt":"2026-11-01T08:00:00.000Z","lastSeenAt":"2026-11-24T09:55:00.000Z","current":false},
-          {"id":"a","name":"iPhone","addedAt":"2026-10-01T08:00:00.000Z","lastSeenAt":"2026-11-24T09:59:50.000Z","current":true},
+          {"id":"b","name":"Ahmad's MacBook","updateNote":"Open UrBudget.","addedAt":"2026-11-01T08:00:00.000Z","lastSyncedAt":"2026-11-24T09:55:00.000Z","current":false},
+          {"id":"a","name":"iPhone","deviceInfo":"iOS · UrBudget 1.2.0","contactNote":"Last contact 2026-11-24","pending":true,"pendingNote":"Sync in progress","addedAt":"2026-10-01T08:00:00.000Z","lastSeenAt":"2026-11-24T09:59:50.000Z","current":true},
           {"id":"c","name":null,"addedAt":"2026-11-03T08:00:00Z","lastSeenAt":null,"current":false},
-          {"id":"d","name":"  ","addedAt":null,"lastSeenAt":"2026-11-24T09:59:30.000Z","current":false},
+          {"id":"d","name":"  ","addedAt":null,"lastSyncedAt":"2026-11-24T09:59:30.000Z","current":false},
           {"name":"no id"}, "not a device"
         ]}
         """#)
@@ -453,7 +453,10 @@ final class SyncKeyTests: XCTestCase {
         XCTAssertTrue(devices[0].updateNote.isEmpty)
         XCTAssertEqual(devices[1].updateNote, "Open UrBudget.")
         XCTAssertEqual(devices[0].title, .named("iPhone"))
-        XCTAssertEqual(devices[0].detail(now: now), .thisDevice, "the device in hand says so, not when it synced")
+        XCTAssertEqual(devices[0].deviceInfo, "iOS · UrBudget 1.2.0")
+        XCTAssertEqual(devices[0].detail(now: now), .contact("Last contact 2026-11-24"))
+        XCTAssertTrue(devices[0].pending)
+        XCTAssertEqual(devices[0].pendingNote, "Sync in progress")
         XCTAssertEqual(devices[1].title, .named("Ahmad's MacBook"))
         XCTAssertEqual(devices[1].detail(now: now), .lastSynced(try XCTUnwrap(SyncKey.date("2026-11-24T09:55:00.000Z"))))
         // Registered before names were kept: called by the day it was added, and not seen since.
@@ -465,7 +468,7 @@ final class SyncKeyTests: XCTestCase {
         // The device in hand with no name yet is "This iPhone" once, not twice.
         let unnamed = try XCTUnwrap(SyncDevice(["id": "a", "name": .null, "current": true]))
         XCTAssertEqual(unnamed.title, .thisDevice)
-        XCTAssertEqual(unnamed.detail(now: now), SyncDevice.Detail.none)
+        XCTAssertEqual(unnamed.detail(now: now), .notYet)
 
         XCTAssertEqual(SyncDevice.list(.null), [])
         XCTAssertEqual(SyncDevice.list(["devices": []]), [])

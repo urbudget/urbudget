@@ -174,6 +174,12 @@ impl Store {
             return Ok(false);
         };
         let patch = result.patch;
+        // Legacy bank conflicts can need a corrective edit in the same
+        // transaction as the receipt. Let the full receiver check these rows.
+        if patch.transactions.as_ref().is_some_and(|rows| rows.upsert.iter().any(|t|
+            t.extra.contains_key(crate::ordered_edits::actions::legacy::CLEARS))) {
+            return Ok(false);
+        }
         if patch
             .transactions
             .as_ref()

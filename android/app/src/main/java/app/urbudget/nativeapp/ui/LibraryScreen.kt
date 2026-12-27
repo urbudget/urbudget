@@ -121,7 +121,7 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
     LaunchedEffect(account) { drafts = emptyList(); previous = ""; selected = null; dialog = "" }
     if (dialog == "previousKey") AlertDialog(onDismissRequest = { dialog = ""; previous = "" },
         title = { Text(stringResource(R.string.library_recover_copy)) },
-        text = { OutlinedTextField(previous, { previous = it }, label = { Text(stringResource(R.string.library_previous_secret)) },
+        text = { FilledField(previous, { previous = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.library_previous_secret)) },
             visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), singleLine = true) },
         confirmButton = { TextButton({ selected?.let { recover(it, previous) }; previous = ""; dialog = "" }, enabled = previous.isNotBlank()) { Text(stringResource(R.string.common_open)) } },
         dismissButton = { TextButton({ previous = ""; dialog = "" }) { Text(stringResource(R.string.common_cancel)) } })
@@ -191,6 +191,23 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
             }
         }
     }
+    /** [rows], each with what else it offers under it; [more] when something follows them in the card. */
+    @Composable fun ColumnScope.BudgetRows(rows: List<JSONObject>, more: Boolean) {
+        rows.forEach { entry -> key(entry.text("id")) {
+            val saved = entry.optBoolean("recoveryCopy") && entry.text("closed").isBlank()
+            val divider = more || entry !== rows.last()
+            Box(Modifier.heldBack(page)) { BudgetRow(entry, divider = divider || saved) }
+            if (saved) ListRow(stringResource(R.string.library_review_saved_work), icon = Icons.Outlined.EditNote, titleColor = ur.accent, chevron = false, divider = divider,
+                onClick = { if (!state.busy) review(entry.text("id")) })
+        } }
+    }
+    @Composable fun SharingRow(divider: Boolean) {
+        if (account.isNotEmpty() && entries.any { it.optJSONObject("access") != null })
+            ListRow(stringResource(R.string.cloud_household), icon = Icons.Outlined.Group, divider = divider, onClick = {
+                focusedBudget = entries.firstOrNull { it.optBoolean("current") }?.text("id").orEmpty()
+                sharing = true
+            })
+    }
     PageContent(page) { PageList(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = Gutter, end = Gutter, top = 4.dp, bottom = DockRoom), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         // Under the page's bar: where a slow read says so, the same height whether it shows or not.
         item(key = "progress") { PageProgress(page) }
@@ -201,60 +218,60 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
                 vm.service("library_open", JSONObject().put("id", recoveredId))
             }, pageItem().fillMaxWidth(), enabled = !state.busy)
         }
-        if (drafts.isNotEmpty()) item(key = "drafts") {
-            ListCard(pageItem()) {
-                drafts.forEach { draft ->
-                    val review = draft.optJSONObject("review")
-                    Column(Modifier.padding(12.dp)) {
-                        Text(stringResource(R.string.unfinished_edits), fontWeight = FontWeight.SemiBold)
-                        if (!AmountPrivacy.hidden) Text(review?.text("summary").orEmpty())
-                        Text(review?.text("note").orEmpty(), style = MaterialTheme.typography.bodySmall)
-                        if (review?.optBoolean("canResume") == true && !AmountPrivacy.hidden) {
-                            TextButton({
-                                vm.service("editor_resume", JSONObject().put("budgetId", draft.getString("budgetId"))
-                                    .put("id", draft.getString("editorId")).put("epoch", draft.getString("epoch"))
-                                    .put("revision", review.getString("revision"))) {
-                                    drafts = drafts.filter { it !== draft }
-                                    revision++
-                                    notice = context.getString(R.string.library_saved_private)
-                                }
-                            }, enabled = !state.busy) { Text(stringResource(R.string.library_resume_purchase)) }
+        if (drafts.isNotEmpty()) {
+            item(key = "drafts:title") { Box(pageItem()) { SectionTitle(stringResource(R.string.unfinished_edits)) } }
+            item(key = "drafts") {
+                ListCard(pageItem().animateContentSize()) {
+                    drafts.forEach { draft -> key(draft.text("editorId")) {
+                        val review = draft.optJSONObject("review")
+                        fun answer(method: String, more: JSONObject.() -> Unit = {}, done: () -> Unit = {}) {
+                            if (!state.busy) vm.service(method, JSONObject().put("budgetId", draft.getString("budgetId")).put("id", draft.getString("editorId")).put("epoch", draft.getString("epoch")).apply(more)) {
+                                drafts = drafts.filter { it !== draft }; done()
+                            }
                         }
-                    }
-                    TextButton({ vm.service("editor_discard", JSONObject().put("budgetId", draft.getString("budgetId")).put("id", draft.getString("editorId")).put("epoch", draft.getString("epoch"))) { drafts = drafts.filter { it !== draft } } }) {
-                        Text(stringResource(R.string.library_discard_edits))
-                    }
+                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (!AmountPrivacy.hidden) Text(review?.text("summary").orEmpty(), style = MaterialTheme.typography.bodyLarge, color = ur.text)
+                            Text(review?.text("note").orEmpty(), style = MaterialTheme.typography.bodySmall, color = ur.muted)
+                            FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (review?.optBoolean("canResume") == true && !AmountPrivacy.hidden) SmallAction(stringResource(R.string.library_resume_purchase), {
+                                    answer("editor_resume", { put("revision", review.getString("revision")) }) { revision++; notice = context.getString(R.string.library_saved_private) }
+                                }, primary = true)
+                                SmallAction(stringResource(R.string.library_discard_edits), { answer("editor_discard") })
+                            }
+                        }
+                        if (draft !== drafts.last()) Hairline(start = 16.dp)
+                    } }
                 }
             }
         }
         notice?.let { item(key = "notice") { Notice(it, pageItem(), tone = "positive", icon = Icons.Outlined.CheckCircle) } }
         if (loaded) {
-        item(key = "budgets:title") { Box(pageItem()) { SectionTitle(stringResource(R.string.library_budgets), stringResource(R.string.library_budgets_detail)) } }
+        // A section for each kind of budget once there's more than one: saved work to look at, the
+        // person's own (with New budget), and the ones shared with them.
+        val kinds = entries.filterNot(::inTrash).sortedBy { it.text("id") == practiceId }.groupBy { it.text("group").ifBlank { "mine" } }
+        val attention = kinds["attention"].orEmpty(); val guest = kinds["guest"].orEmpty(); val mine = kinds.filterKeys { it != "attention" && it != "guest" }.values.flatten()
+        if (attention.isNotEmpty()) {
+            item(key = "attention:title") { Box(pageItem()) { SectionTitle(attention.first().text("groupTitle")) } }
+            item(key = "attention") { ListCard(pageItem().animateContentSize()) { BudgetRows(attention, more = false) } }
+        }
+        item(key = "budgets:title") {
+            val alone = attention.isEmpty() && guest.isEmpty()
+            Box(pageItem()) { SectionTitle(mine.firstOrNull()?.text("groupTitle")?.takeUnless { alone || it.isBlank() } ?: stringResource(R.string.library_budgets), stringResource(R.string.library_budgets_detail)) }
+        }
         item(key = "budgets") {
             // A budget added, opened elsewhere or moved to the trash grows or shrinks the card rather than jumping it.
             // Its rows act on the budgets as read: not while they're read again. New budget stays live.
             ListCard(pageItem().animateContentSize()) {
-                val groups = entries.filterNot(::inTrash).sortedBy { it.text("id") == practiceId }.groupBy { it.text("group").ifBlank { "mine" } }
-                listOf("attention", "mine", "guest").forEach { group ->
-                    groups[group]?.let { rows ->
-                        if (groups.size > 1 || group != "mine") Text(rows.first().text("groupTitle"), Modifier.padding(12.dp), fontWeight = FontWeight.SemiBold)
-                        rows.forEach { entry -> key(entry.text("id")) {
-                            Box(Modifier.heldBack(page)) { BudgetRow(entry) }
-                            if (entry.optBoolean("recoveryCopy") && entry.text("closed").isBlank()) {
-                                TextButton({ review(entry.text("id")) }) { Text(stringResource(R.string.library_review_saved_work)) }
-                            }
-                        } }
-                    }
-                }
-                if (account.isNotEmpty() && entries.any { it.optJSONObject("access") != null })
-                    ListRow(stringResource(R.string.cloud_household), icon = Icons.Outlined.Group, onClick = {
-                        focusedBudget = entries.firstOrNull { it.optBoolean("current") }?.text("id").orEmpty()
-                        sharing = true
-                    })
-                if (budget == null) ListRow(stringResource(R.string.page_account_sync), icon = Icons.Outlined.CloudSync,
+                BudgetRows(mine, more = true)
+                if (guest.isEmpty()) SharingRow(divider = true)
+                if (budget == null) ListRow(stringResource(R.string.page_account_sync), icon = Icons.Outlined.CloudSync, divider = true,
                     onClick = { PageRequests.page.value = "Account & sync" })
                 ListRow(stringResource(R.string.library_new_budget), icon = Icons.Outlined.Add, titleColor = ur.accent, onClick = { if (!state.busy) { name = defaultName; currency = budget?.text("currency") ?: "SAR"; template = DEFAULT_TEMPLATE; dialog = "new" } }, chevron = false)
             }
+        }
+        if (guest.isNotEmpty()) {
+            item(key = "guest:title") { Box(pageItem()) { SectionTitle(guest.first().text("groupTitle")) } }
+            item(key = "guest") { ListCard(pageItem().animateContentSize()) { BudgetRows(guest, more = account.isNotEmpty()); SharingRow(divider = false) } }
         }
         item(key = "help") { Text(stringResource(R.string.library_help), pageItem().padding(horizontal = 4.dp), color = ur.muted, style = MaterialTheme.typography.bodySmall) }
         val trash = entries.filter(::inTrash)

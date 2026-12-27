@@ -218,6 +218,7 @@ pub struct Engine {
     /// The data folder: the operation's lock file and protocol 1's ledger are in it.
     dir: PathBuf,
     last: Mutex<Option<Report>>,
+    pub(super) last_device_report: Mutex<Option<(String, std::time::Instant)>>,
     /// Where the system has no credential store, the key lasts until the app closes.
     memory_key: Mutex<Option<crypto::Key>>,
     /// One cloud operation at a time, also coordinated with other app processes.
@@ -238,6 +239,7 @@ impl Engine {
         Self {
             dir: data_dir.to_owned(),
             last: Mutex::new(None),
+            last_device_report: Mutex::new(None),
             memory_key: Mutex::new(None),
             running: tokio::sync::Mutex::new(()),
         }
@@ -355,7 +357,15 @@ pub async fn sync_pass(cloud: &Cloud, db: &Database, library: &Library, open_cle
         }
         let before = super::notifications::capture(db, library)?;
         let result = super::v2::run(cloud, db, library, open_clean).await;
-        super::notifications::finish(db, library, before, result)
+        let (result, completion) = match result {
+            Ok((report, completion)) => (Ok(report), completion),
+            Err(error) => (Err(error), None),
+        };
+        let report = super::notifications::finish(db, library, before, result)?;
+        if let Some(completion) = completion {
+            completion.send(&report, automatic, &cloud.sync);
+        }
+        Ok::<_, String>(report)
     }.await;
     let report = result.unwrap_or_else(|error| Report::new("error", Some(error)));
     Ok(cloud.sync.finish(report))

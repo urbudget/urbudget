@@ -187,12 +187,17 @@ struct LibraryView: View {
         Section("Unfinished edits") {
             ForEach(Array(drafts.enumerated()), id: \.offset) { _, draft in
                 let review = draft["review"]
-                if !AmountPrivacy.shared.hidden {
-                    Text(verbatim: review.text("summary")).textSelection(.enabled)
+                VStack(alignment: .leading, spacing: 3) {
+                    if !AmountPrivacy.shared.hidden {
+                        Text(verbatim: review.text("summary")).textSelection(.enabled)
+                    }
+                    Group {
+                        if review.text("note").isEmpty {
+                            Text("Review these saved fields and re-enter the changes you want to keep.")
+                        } else { Text(verbatim: review.text("note")) }
+                    }
+                    .font(.footnote).foregroundStyle(Color.secondary)
                 }
-                if review.text("note").isEmpty {
-                    Text("Review these saved fields and re-enter the changes you want to keep.")
-                } else { Text(verbatim: review.text("note")).font(.footnote) }
                 if review.flag("canResume") && !AmountPrivacy.shared.hidden {
                     Button("Save purchase in private copy") { resume(draft) }.disabled(working)
                 }
@@ -230,34 +235,46 @@ struct LibraryView: View {
         }
     }
 
-    private func budgetsSection(busy: Bool) -> some View {
+    /// The open budgets, in a section for each kind once there's more than one kind: saved work to
+    /// look at, the person's own (with New budget), and the ones shared with them.
+    @ViewBuilder private func budgetsSection(busy: Bool) -> some View {
+        let kept = budgets.filter { !LibraryTrash.holds($0) }
+        let attention = kept.filter { $0.text("group") == "attention" }
+        let guest = kept.filter { $0.text("group") == "guest" }
+        let mine = kept.filter { !["attention", "guest"].contains($0.text("group")) }
+        if !attention.isEmpty {
+            Section { budgetRows(attention) } header: { Text(verbatim: attention[0].text("groupTitle")) }
+        }
         Section {
-            ForEach(["attention", "mine", "guest"], id: \.self) { group in
-                let rows = budgets.filter { !LibraryTrash.holds($0) && ($0.text("group").isEmpty ? "mine" : $0.text("group")) == group }
-                if let first = rows.first {
-                    Text(verbatim: first.text("groupTitle")).font(.headline)
-                    ForEach(rows, id: \.idText) { (entry: JSON) in
-                        budgetRow(entry)
-                        if entry.flag("recoveryCopy") && entry.text("closed").isEmpty {
-                            Button("Review saved work") { review(entry) }
-                        }
-                    }
-                }
-            }
+            budgetRows(mine)
             if store.budget == nil {
                 NavigationLink { AccountSyncView() } label: { Label("Account & sync", systemImage: "icloud") }
             }
-            if !sync.shared.isEmpty {
-                Button { focusedBudget = store.openAccess?.id ?? ""; sharing = true } label: {
-                    Label("Shared budgets", systemImage: "person.2")
-                }
-            }
+            if guest.isEmpty { sharingRow }
             Button { creating = true } label: { Label("New budget", systemImage: "plus") }
                 .disabled(busy)
         } header: {
-            Text("Budgets")
+            if let first = mine.first, !(attention.isEmpty && guest.isEmpty) { Text(verbatim: first.text("groupTitle")) } else { Text("Budgets") }
         } footer: {
             Text("Each has its own history, bank links, assistant chats and backups. Hold a budget for library actions. Swipe to move it to Trash.")
+        }
+        if !guest.isEmpty {
+            Section { budgetRows(guest); sharingRow } header: { Text(verbatim: guest[0].text("groupTitle")) }
+        }
+    }
+
+    private func budgetRows(_ rows: [JSON]) -> some View {
+        ForEach(rows, id: \.idText) { (entry: JSON) in
+            budgetRow(entry)
+            if entry.flag("recoveryCopy") && entry.text("closed").isEmpty {
+                Button { review(entry) } label: { Label("Review saved work", systemImage: "square.and.pencil") }
+            }
+        }
+    }
+
+    @ViewBuilder private var sharingRow: some View {
+        if !sync.shared.isEmpty {
+            Button { focusedBudget = store.openAccess?.id ?? ""; sharing = true } label: { Label("Shared budgets", systemImage: "person.2") }
         }
     }
 
@@ -342,26 +359,20 @@ struct LibraryView: View {
         let account = entry.text("scope") == "account"
         // Learn's practice budget: kept on this device, never offered to sync.
         let practice = GuidePractice.isPractice(entry: entry.text("id"))
+        // Where it's kept, after its currency; one kept only here says so once signed in, when others may not be.
+        let kept = libraryStatus(entry.text("status"))
+        let place = !readable ? libraryStatus("locked")
+            : recovery || practice || kept == libraryStatus("local_only") && (sync.status?.text("email") ?? "").isEmpty ? "" : kept
+        // What needs a sentence. A copy kept after sync was reset or its account copy went away comes back
+        // with a tap; a budget made by a newer UrBudget (Brief 01) stays closed here, and every other still opens.
+        let note = entry.flag("updateRequired") && !trashed ? String(localized: "Update UrBudget on this device to open this budget. Your other budgets stay available.")
+            : recovery && readable ? String(localized: "Tap to recover your saved work as a separate copy.")
+            : practice ? String(localized: "Practice budget") + " · " + String(localized: "The practice budget isn't synced.") : ""
         return Button {
             if recovery && readable { libraryAction("recover", entry) }
             else if readable && !trashed { open(entry) }
         } label: {
-            VStack(alignment: .leading) {
-                LibraryBudgetLabel(entry: entry)
-                if entry.flag("recoveryCopy") { Text(verbatim: entry.text("copyLabel")).font(.caption) }
-                if readable && !entry["access"].text("roleLabel").isEmpty {
-                    Text(entry["access"].text("roleLabel")).font(.caption).foregroundStyle(Color.secondary)
-                }
-                // A copy kept after sync was reset or its account copy went away: a tap doesn't open
-                // it, so the row says how it comes back.
-                // Brief 01: made by a newer UrBudget, it stays closed here; every other budget still opens.
-                Text(entry.flag("updateRequired") && !trashed ? String(localized: "Update UrBudget on this device to open this budget. Your other budgets stay available.")
-                     : !readable ? libraryStatus("locked")
-                     : recovery ? String(localized: "Tap to recover your saved work as a separate copy.")
-                     : practice ? String(localized: "Practice budget") + " · " + String(localized: "The practice budget isn't synced.")
-                     : libraryStatus(entry.text("status")))
-                    .font(.caption).foregroundStyle(Color.secondary)
-            }
+            LibraryBudgetLabel(entry: entry, place: place, note: note)
         }
         .contextMenu {
             if !recovery && !remote && !entry.flag("missing") && entry["access"].flag("canWrite", true) {
@@ -652,9 +663,12 @@ struct LibraryView: View {
     }
 }
 
-/// A budget in the library: its initials, name, currency and when it was last opened.
+/// A budget in the library: its initials and name, then on one line whose it is, its currency, when it
+/// was last opened and where it's kept; a sentence under them when there's something to know.
 private struct LibraryBudgetLabel: View {
     var entry: JSON
+    var place = ""
+    var note = ""
     @ScaledMetric(relativeTo: .body) private var badge: CGFloat = 40
 
     var body: some View {
@@ -670,6 +684,7 @@ private struct LibraryBudgetLabel: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(entry.text("name")).foregroundStyle(Color.primary)
                 Text(subtitle).font(.footnote).foregroundStyle(missing ? Color.urNegative : Color.secondary)
+                if !note.isEmpty { Text(verbatim: note).font(.footnote).foregroundStyle(Color.secondary) }
             }
             Spacer(minLength: 8)
             if current {
@@ -697,7 +712,8 @@ private struct LibraryBudgetLabel: View {
         } else {
             status = String(localized: "On this device")
         }
-        return [entry.text("currency"), status].filter { !$0.isEmpty }.joined(separator: " · ")
+        let whose = entry.text("closed").isEmpty ? entry["access"].text("roleLabel") : ""
+        return [entry.text("copyLabel"), whose, entry.text("currency"), status, place].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     private func initials(_ name: String) -> String {

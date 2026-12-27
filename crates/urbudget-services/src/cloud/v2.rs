@@ -1,6 +1,7 @@
 //! Account-wide automatic snapshot sync. A durable installation delivery slot owns every
 //! request until a terminal server receipt has been acknowledged locally.
 mod sharing;
+mod device_list;
 pub(crate) mod withdrawal;
 use super::{crypto, Cloud, Session};
 use crate::t;
@@ -46,6 +47,8 @@ pub(super) struct Auth<'a> {
 }
 impl urbudget_sync_transport::Authentication for Auth<'_> {
     fn request(&self, method: Method, path: &str) -> Result<reqwest::RequestBuilder> {
+        let describe = path.starts_with("/catalog/") || path == "/installations/synced"
+            || (method == Method::POST && path == "/installations");
         self.cloud
             .for_session(
                 &self.session,
@@ -53,6 +56,7 @@ impl urbudget_sync_transport::Authentication for Auth<'_> {
                     .client
                     .request(method, format!("{}/api/v2/sync{path}", super::site())),
             )
+            .map(|request| if describe { device_list::identify(request) } else { request })
             .map_err(String::from)
     }
     fn check(&self) -> Result<()> {
@@ -221,7 +225,7 @@ pub async fn resources(cloud: &Cloud, db: &Database, library: &Library, command:
 }
 
 /// The devices that sync with the signed-in account, this one first, then the most recently
-/// seen: `{devices: [{id, name, addedAt, lastSeenAt, current, updateNote}]}`. A device that registered
+/// seen. The last successful pass is distinct from catalog contact. A device that registered
 /// before the server kept names has none until its next sync. A name is
 /// never an identity. A reinstall may have the same name as the old one.
 pub async fn devices(cloud: &Cloud, library: &Library) -> Result<Value> {
@@ -232,13 +236,7 @@ pub async fn devices(cloud: &Cloud, library: &Library) -> Result<Value> {
         .as_array()
         .into_iter()
         .flatten()
-        .map(|row| json!({
-            "id": row["installationId"], "name": row["device"], "addedAt": row["createdAt"],
-            "lastSeenAt": row["lastSeenAt"], "current": row["installationId"] == mine.as_str(),
-            // Unknown on an older Worker. Never infer a device's capability from its age.
-            "updateNote": (row["updated"] == 0 && row["installationId"] != mine.as_str())
-                .then(|| t!("Open the latest version of UrBudget on this device.")),
-        }))
+        .map(|row| device_list::row(row, &mine))
         .collect();
     devices.sort_by(|a, b| {
         let key = |d: &Value| (d["current"] != true, std::cmp::Reverse(d["lastSeenAt"].as_str().unwrap_or_default().to_owned()));
@@ -3310,6 +3308,7 @@ async fn process_budget_once(
         // Another writer may have chosen the same value. Every open host
         // still needs its new revision and updated Undo availability.
         changed = saved.token != status.token;
+        upload |= store.sync_dirty()?;
         outcome.notes = merged.notes;
         outcome.notes.extend(recovery);
         outcome.state = if upload { "merged" } else { "downloaded" };
@@ -3677,7 +3676,7 @@ pub(super) async fn run(
     db: &Database,
     library: &Library,
     open_clean: bool,
-) -> Result<super::sync::Report> {
+) -> Result<(super::sync::Report, Option<device_list::Completion>)> {
     let mut report = super::sync::Report::new("ok", None);
     let mut result = run_inner(cloud, db, library, open_clean, &mut report).await;
     if result.as_ref().is_err_and(|error| installation_replaced(error)) {
@@ -3688,17 +3687,21 @@ pub(super) async fn run(
         report.budgets.clear();
         result = run_inner(cloud, db, library, open_clean, &mut report).await;
     }
-    if let Err(error) = result {
-        report.state = if error.starts_with("OFFLINE:") {
-            "offline"
-        } else if cloud.token().is_none() {
-            "signed_out"
-        } else {
-            "error"
-        };
-        report.message = Some(error);
-    }
-    Ok(report)
+    let completion = match result {
+        Ok(completion) => completion,
+        Err(error) => {
+            report.state = if error.starts_with("OFFLINE:") {
+                "offline"
+            } else if cloud.token().is_none() {
+                "signed_out"
+            } else {
+                "error"
+            };
+            report.message = Some(error);
+            None
+        }
+    };
+    Ok((report, completion))
 }
 pub async fn discover_active(cloud: &Cloud, library: &Library) -> Result<bool> {
     if is_active(cloud, library)? {
@@ -3717,10 +3720,10 @@ async fn run_inner(
     library: &Library,
     open_clean: bool,
     report: &mut super::sync::Report,
-) -> Result<()> {
+) -> Result<Option<device_list::Completion>> {
     if cloud.token().is_none() {
         report.state = "signed_out";
-        return Ok(());
+        return Ok(None);
     }
     let ticket = cloud.live.refresh_ticket();
     let (account, transport, mut bootstrap) = connect(cloud, library).await?;
@@ -3849,7 +3852,7 @@ async fn run_inner(
     }
     if key.is_none() {
         if report.state != "attention" { report.state = "locked"; }
-        return Ok(());
+        return Ok(None);
     }
     let key = key.unwrap();
     if access!=ContentAccess::Paused {
@@ -3967,7 +3970,19 @@ async fn run_inner(
         && prepare_backoff(&bootstrap).is_none() && library.lock().pending_delivery(&account)?.is_none() {
         conversion::run(&transport,db,library,&account,&bootstrap,&key).await?;
     }
-    Ok(())
+    // Invited households may sync under the owner's subscription. Evaluate
+    // the budgets actually processed before reporting a successful pass.
+    let active = access == ContentAccess::Publish
+        || (access == ContentAccess::ReadOnly && report.budgets.iter().any(|b| {
+            matches!(b.state, "synced" | "downloaded" | "uploaded" | "merged")
+        }));
+    Ok(if active && bootstrap["deviceReports"] == 1
+        && library.lock().pending_delivery(&account).is_ok_and(|p| p.is_none())
+    {
+        device_list::Completion::capture(&transport, &bootstrap)
+    } else {
+        None
+    })
 }
 
 /// Legacy IDs may be associated only from the old device's explicit tracking ledger and a

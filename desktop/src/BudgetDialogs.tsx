@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { FolderOpen, Trash2, Users } from "lucide-react";
+import { Fragment, useEffect, useRef, useState } from "react";
+import { CloudOff, FilePenLine, FolderOpen, Trash2, Users } from "lucide-react";
 import { Modal } from "./forms";
 import { api, type BudgetListing } from "./bridge";
 import { BudgetFormatFields, type FormatValue } from "./BudgetFormatFields";
@@ -159,6 +159,13 @@ export function ManageBudgetsDialog({ close, open, onNew, changed, onSharing }: 
   const [discarding, setDiscarding] = useState<EditorDraft | null>(null);
   const budgets = library.data ? groupedBudgets(library.data) : null;
   const setBudgets = library.set;
+  // Saved work first, then the person's own, the ones shared with them, and Trash.
+  const groups = (budgets ?? []).reduce<{ title: string; rows: BudgetListing[] }[]>((of, b) => {
+    const title = b.groupTitle ?? "";
+    if (of[of.length - 1]?.title === title) of[of.length - 1].rows.push(b);
+    else of.push({ title, rows: [b] });
+    return of;
+  }, []);
   const reviewing = budgets?.find(b => b.id === destination && !b.closed && b.lifecycle !== "trashed" && !b.updateRequired);
   const backToList = () => { setDestination(""); setDrafts(null); setDiscarding(null); };
   const [confirm, setConfirm] = useState<BudgetListing | null>(null);
@@ -227,7 +234,9 @@ export function ManageBudgetsDialog({ close, open, onNew, changed, onSharing }: 
       </div>
     </> : <>
       {!reviewing && <>
-      <ul className="budget-list">{(budgets ?? []).map((b, index) => {
+      {groups.map(({ title, rows }, at) => <Fragment key={title || at}>
+      {title && groups.length > 1 && <h3 className="budget-list-title">{title}</h3>}
+      <ul className="budget-list">{rows.map((b) => {
         const trashed = b.lifecycle === "trashed" || b.lifecycle === "purged";
         const recovery = b.lifecycle === "recovery";
         const readable = !b.closed;
@@ -236,7 +245,6 @@ export function ManageBudgetsDialog({ close, open, onNew, changed, onSharing }: 
         const resuming = trashed && b.status === "waiting";
         return <li key={b.id} className={b.current ? "current" : ""}>
           <div>
-            {b.groupTitle && b.group !== budgets?.[index-1]?.group && <h3>{b.groupTitle}</h3>}
             <strong>{b.name}{b.copyLabel && " · " + b.copyLabel}</strong>
             <small>{readable && b.access?.roleLabel && <>{b.access.roleLabel} · </>}{b.updateRequired ? t("Needs a newer UrBudget") : resuming ? t("Waiting to sync") : trashed ? t("In Trash") : b.closed ? t("Sync paused") : b.lifecycle === "recovery" ? t("Recovered local changes") : b.pending ? t("Waiting to sync") : online ? t("Available online") : b.missing ? t("File not found") : b.scope === "local" ? t("Saved on this device") : b.current ? t("Open now") : b.lastOpened ? t("Opened {date}", { date: localDate(new Date(b.lastOpened)) }) : b.currency}</small>
             {/* Brief 01: made by a newer UrBudget, it stays closed here; every other budget still opens. */}
@@ -244,30 +252,33 @@ export function ManageBudgetsDialog({ close, open, onNew, changed, onSharing }: 
             {!recovery && automaticLibrary && b.scope === "local" && !trashed && <label><input type="checkbox" checked={selected.includes(b.id)} onChange={(e) => setSelected((ids) => e.target.checked ? [...ids, b.id] : ids.filter((id) => id !== b.id))} />{t("Add to account sync")}</label>}
           </div>
           <div className="row-actions">
-            {readable && !recovery && !trashed && !online && !b.missing && !b.updateRequired && b.access?.canWrite !== false &&
-              <button disabled={busy} onClick={async () => {
-                setBusy(true);
-                try { setDrafts(await editorDrafts(b.id)); setDestination(b.id); }
-                catch (e) { fail(e); } finally { setBusy(false); }
-              }}>{t("Recover unfinished edits")}</button>}
             {readable && !trashed && !recovery && !b.current && !b.updateRequired && (!b.missing || online) && <button className="secondary" disabled={busy} onClick={async () => { setBusy(true); try { await open(b.id); close(); } catch (e) { fail(e); } finally { setBusy(false); } }}>{t("Open")}</button>}
             {readable && manageable && b.lifecycle === "trashed" && !resuming && <button disabled={busy} onClick={() => void action("restore", b)}>{t("Restore")}</button>}
             {((recovery && readable) || (readable && manageable && trashed && !b.missing)) && <button disabled={busy} onClick={() => b.previousKey ? setLockedCopy(b) : void action("recover", b)}>{t("Recover as a copy")}</button>}
-            {readable && !recovery && !trashed && b.scope === "account" && !online && <button className="secondary" disabled={busy || b.pending} onClick={() => void action("evict", b)}>{t("Remove download")}</button>}
+            {readable && !recovery && !trashed && !online && !b.missing && !b.updateRequired && b.access?.canWrite !== false &&
+              <button className="icon-button" disabled={busy} title={t("Recover unfinished edits")} aria-label={t("Recover unfinished edits")} onClick={async () => {
+                setBusy(true);
+                try { setDrafts(await editorDrafts(b.id)); setDestination(b.id); }
+                catch (e) { fail(e); } finally { setBusy(false); }
+              }}><FilePenLine size={15} /></button>}
             {readable && b.access && !trashed && !recovery && onSharing && <button className="icon-button" title={t("Manage sharing")} aria-label={t("Manage sharing")} onClick={() => { close(); onSharing(b.id); }}><Users size={15} /></button>}
             {readable && manageable && b.path && !b.missing && !online && <button className="icon-button" title={t("Show in folder")} onClick={() => void api.reveal(b.path).catch(fail)}><FolderOpen size={15} /></button>}
+            {readable && !recovery && !trashed && b.scope === "account" && !online && <button className="icon-button" disabled={busy || b.pending} title={t("Remove download")} aria-label={t("Remove download")} onClick={() => void action("evict", b)}><CloudOff size={15} /></button>}
             {!recovery && !trashed && manageable && <button className="icon-button" disabled={busy} title={t("Move to Trash")} aria-label={t("Delete {budget}", { budget: b.name })} onClick={() => setConfirm(b)}><Trash2 size={15} /></button>}
           </div>
         </li>;
-      })}{!budgets && !library.error && <li><SlowSpinner wait={0} label={t("Budgets")} /></li>}{budgets?.length === 0 && <li>{t("Your library is empty.")}</li>}</ul>
+      })}</ul>
+      </Fragment>)}
+      {!budgets && !library.error && <SlowSpinner wait={0} label={t("Budgets")} />}
+      {budgets?.length === 0 && <p>{t("Your library is empty.")}</p>}
       {selected.length > 0 && <button disabled={busy} onClick={async () => { setBusy(true); try { await cloud.syncAdd(selected); setSelected([]); setBudgets(await api.listBudgets()); } catch (e) { fail(e); } finally { setBusy(false); } }}>{t("Add selected budgets to sync")}</button>}
       </>}
       {reviewing && <section className="saved-work">
         <h3>{reviewing.name}{reviewing.copyLabel && " · " + reviewing.copyLabel}</h3>
         {reviewing.recoveryCopy && <small>{t("Saved on this device")}</small>}
         {drafts && <>
-        {drafts.length > 0 && <h3>{t("Unfinished edits")}</h3>}
-        {!drafts.length && <p>{t("No unfinished edits.")}</p>}
+        {drafts.length > 0 && <h4>{t("Unfinished edits")}</h4>}
+        {!drafts.length && <p className="help">{t("No unfinished edits.")}</p>}
         {drafts.filter(d => d.budgetId === reviewing.id).map(draft => {
           const review = draft.review;
           const finish = async (save: boolean) => {
@@ -285,7 +296,7 @@ export function ManageBudgetsDialog({ close, open, onNew, changed, onSharing }: 
             } catch (e) { fail(e); } finally { setBusy(false); }
           };
           return <div key={draft.editorId}>
-            {!hidden && <p>{review?.summary}</p>}<p>{review?.note ?? t("These fields were saved before the editor closed. Review them and re-enter the changes you want to keep.")}</p>
+            {!hidden && <strong>{review?.summary}</strong>}<p className="help">{review?.note ?? t("These fields were saved before the editor closed. Review them and re-enter the changes you want to keep.")}</p>
             <div className="saved-work-actions">
             {discarding === draft && <button disabled={busy} onClick={() => setDiscarding(null)}>{t("Cancel")}</button>}
             {discarding !== draft && reviewing.recoveryCopy && !hidden && review?.canResume && <button className="primary" disabled={busy} onClick={() => void finish(true)}>{t("Save purchase in private copy")}</button>}

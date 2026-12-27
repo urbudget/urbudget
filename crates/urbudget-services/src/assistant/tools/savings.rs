@@ -25,7 +25,7 @@ pub(super) fn get(args: &Value, ctx: &Context) -> Result<Outcome, String> {
         // The same response serves chat and the read-only desktop integration.
         let balances = |value: &mut Value| {
             if let Some(row) = value.as_object_mut() {
-                row.retain(|key, _| matches!(key.as_str(), "month" | "accountId" | "name" | "archived" |
+                row.retain(|key, _| matches!(key.as_str(), "month" | "accountId" | "revision" | "name" | "archived" |
                     "balance" | "liquid" | "opening" | "closing" | "average" | "growth"));
             }
         };
@@ -34,7 +34,7 @@ pub(super) fn get(args: &Value, ctx: &Context) -> Result<Outcome, String> {
         for key in ["accounts", "months"] {
             for row in data[key].as_array_mut().into_iter().flatten() { balances(row); }
         }
-        for key in ["deposits", "credits", "estimates", "goals", "through", "incomplete"] {
+        for key in ["deposits", "credits", "estimates", "through", "incomplete"] {
             data.as_object_mut().unwrap().remove(key);
         }
         term_deposits::display(&mut data);

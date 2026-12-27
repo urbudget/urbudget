@@ -598,10 +598,8 @@
     <string name="delete_named">%1$s sil</string>
     <string name="name_label">Ad</string>
     <string name="unassigned_available_to_assign">Ayırmaya hazır</string>
-    <string name="unassigned_ready">Ayrılmamış: görev bekliyor</string>
     <string name="unassigned_funding_complete">Bu ay her hedefin ihtiyacı karşılandı</string>
     <string name="unassigned_take_back">Parayı geri al</string>
-    <string name="unassigned_assign_to_category">Bir kategoriye ayır</string>
     <string name="unassigned_carried">Devredilen</string>
     <string name="unassigned_income">Bu ayki gelir</string>
     <string name="unassigned_month_targets">%1$s hedefleri</string>
@@ -609,8 +607,6 @@
     <string name="unassigned_change">Değişim</string>
     <string name="expected_income">Beklenen gelir</string>
     <string name="expected_income_compare">Hedeflerinizi kazanmayı beklediğiniz tutarla karşılaştırın</string>
-    <string name="expected_income_short">Hedefler beklenen gelirden %1$s fazla</string>
-    <string name="expected_income_left">Hedeflerden sonra %1$s kaldı</string>
     <string name="expected_income_not_negative">Beklenen gelir sıfır veya pozitif olmalıdır.</string>
     <string name="expected_income_field">Beklenen aylık gelir (%1$s)</string>
     <string name="expected_income_help">Beklenen gelir, hedeflerinizi planınızla karşılaştırmanıza yardımcı olur. Ayrılmamış tutarına para eklemez.</string>
@@ -3240,16 +3236,11 @@
     <string name="funding_bar">Fonlanan hedefler</string>
     <string name="funding_percent">%%%1$s fonlandı</string>
     <string name="funding_still_needed">bu ay hâlâ gerekli</string>
-    <string name="funding_covers">Ayrılmamış bunun %1$s tutarını karşılıyor.</string>
     <string name="funding_nothing_left">Ayrılmamış bölümünde bunları fonlayacak para kalmadı. Gerekenden fazla parası olan bir kategoriden para aktarın.</string>
     <string name="funding_no_targets">Henüz hedef yok. Bir kategoriye hedef verin; bu alan ayın hedeflerinin ne kadarının fonlandığını gösterir.</string>
     <string name="funding_return">Ayrılmamış\'a geri gönder</string>
-    <string name="funding_show_overspent">Fazla harcama yapılan kategorileri göster</string>
-    <string name="funding_show_extra">Gerekenden fazla para ayrılan kategorileri göster</string>
     <string name="more_ways_to_assign">Diğer ayırma yolları</string>
     <string name="quick_changes_first">Her seçenek, hiçbir şey ayrılmadan önce değişikliklerini gösterir.</string>
-    <string name="quick_to_categories">Kategorilere %1$s</string>
-    <string name="quick_back_to_unassigned">Ayrılmamış\'a geri %1$s</string>
     <string name="how_available_adds_up">Kullanılabilir tutar nasıl oluşur</string>
     <string name="loan_owed_includes">%1$s tutarında tahmini faiz ve ücret içerir.</string>
     <string name="ynab_replace_subcategories">Alt kategoriler korunmaz: YNAB\'de alt kategori yoktur.</string>
@@ -3768,14 +3759,6 @@
     <plurals name="guide_tasks_done_count">
         <item quantity="one">%2$s / %1$s görev tamamlandı</item>
         <item quantity="other">%2$s / %1$s görev tamamlandı</item>
-    </plurals>
-    <plurals name="funding_overspent">
-        <item quantity="one">%1$s kategorideki %2$s tutarında bütçe aşımını içerir.</item>
-        <item quantity="other">%1$s kategorideki %2$s tutarında bütçe aşımını içerir.</item>
-    </plurals>
-    <plurals name="funding_extra">
-        <item quantity="one">%1$s kategoride gerekenden %2$s fazla var.</item>
-        <item quantity="other">%1$s kategoride gerekenden %2$s fazla var.</item>
     </plurals>
     <plurals name="bank_requests_used_count">
         <item quantity="one">Bugün %2$s / %1$s istek kullanıldı</item>
@@ -4450,4 +4433,7 @@
     <string name="deposit_savings">Tasarruf</string>
     <string name="unfinished_edits">Tamamlanmamış düzenlemeler</string>
     <string name="account_status_closed">kapalı</string>
+    <string name="review_title_save">Bu değişiklik kaydedilsin mi?</string>
+    <string name="unassigned_covers_all">Tüm hedeflere yetiyor, %1$s artıyor</string>
+    <string name="unassigned_covers_part">Hâlâ gereken %2$s tutarının %1$s kadarını karşılıyor</string>
 </resources>

@@ -507,11 +507,11 @@ internal fun EvenOrStacked(modifier: Modifier = Modifier, gap: Dp = 10.dp, fill:
 
 @Composable
 internal fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
-                           color: Color = ur.accent, icon: ImageVector? = null) {
+                           color: Color = ur.accent, icon: ImageVector? = null, sides: Dp = 22.dp) {
     Button(onClick, modifier.heightIn(min = 48.dp), enabled = enabled, shape = RoundedCornerShape(24.dp),
         colors = ButtonDefaults.buttonColors(containerColor = color, contentColor = if (ur.dark) ur.bg else Color.White,
             disabledContainerColor = ur.zeroSoft, disabledContentColor = ur.muted),
-        contentPadding = PaddingValues(horizontal = 22.dp)) {
+        contentPadding = PaddingValues(horizontal = sides)) {
         if (icon != null) { Icon(icon, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)) }
         Text(text, Modifier.spokenAmounts(text), fontWeight = FontWeight.Bold, fontSize = 16.sp)
     }
@@ -647,7 +647,8 @@ internal fun ListRow(title: String, modifier: Modifier = Modifier, subtitle: Str
                      icon: ImageVector? = null, iconTint: Color = ur.accent, iconFill: Color = ur.accentSoft, titleColor: Color = ur.text,
                      onClick: (() -> Unit)? = null, onLongClick: (() -> Unit)? = null, chevron: Boolean = onClick != null,
                      divider: Boolean = false, subtitleLines: Int = 3, stackable: Boolean = false, total: Boolean = false,
-                     trailing: (@Composable () -> Unit)? = null) {
+                     /** What needs the person, under its detail in the attention colour. */
+                     note: String? = null, trailing: (@Composable () -> Unit)? = null) {
     val titleWeight = if (total) FontWeight.Bold else FontWeight.Medium
     val valueWeight = if (total) FontWeight.Bold else FontWeight.SemiBold
     Column(modifier) {
@@ -676,6 +677,7 @@ internal fun ListRow(title: String, modifier: Modifier = Modifier, subtitle: Str
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(name, Modifier.spokenAmounts(title), style = titleStyle, color = titleColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         subtitle?.let { Text(maskArrows(it), Modifier.spokenAmounts(it), style = detailStyle, color = ur.muted, maxLines = subtitleLines, overflow = TextOverflow.Ellipsis) }
+                        note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = ur.warning) }
                     }
                 }) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -687,6 +689,7 @@ internal fun ListRow(title: String, modifier: Modifier = Modifier, subtitle: Str
                 // A name the person gave (an account, a payee) keeps its own direction in Arabic.
                 Text(Money.own(title), Modifier.spokenAmounts(title), style = MaterialTheme.typography.bodyLarge, fontWeight = titleWeight, color = titleColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 subtitle?.let { Text(maskArrows(it), Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = subtitleLines, overflow = TextOverflow.Ellipsis) }
+                note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = ur.warning) }
             }
             if (!stackable || (value == null && trailing == null)) {
                 if (value != null) Text(value, Modifier.padding(start = 10.dp).spokenAmounts(value), style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = valueWeight, color = valueColor, maxLines = 1)
@@ -700,9 +703,9 @@ internal fun ListRow(title: String, modifier: Modifier = Modifier, subtitle: Str
 
 /** A row with a switch, for settings in a card. */
 @Composable
-internal fun SwitchRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit, subtitle: String? = null, enabled: Boolean = true, divider: Boolean = false,
+internal fun SwitchRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier, subtitle: String? = null, enabled: Boolean = true, divider: Boolean = false,
                        subtitleLines: Int = 3, icon: ImageVector? = null) {
-    ListRow(title, subtitle = subtitle, icon = icon, onClick = if (enabled) ({ onChange(!checked) }) else null, chevron = false, divider = divider, subtitleLines = subtitleLines) {
+    ListRow(title, modifier, subtitle = subtitle, icon = icon, onClick = if (enabled) ({ onChange(!checked) }) else null, chevron = false, divider = divider, subtitleLines = subtitleLines) {
         Switch(checked, onChange, enabled = enabled, colors = SwitchDefaults.colors(checkedTrackColor = ur.positive, checkedThumbColor = Color.White,
             uncheckedTrackColor = ur.zeroSoft, uncheckedBorderColor = ur.zeroSoft, uncheckedThumbColor = Color.White))
     }
@@ -898,9 +901,11 @@ internal fun Notice(text: String, modifier: Modifier = Modifier, tone: String = 
     val shown = action?.takeIf { onAction != null }
     // At the largest text sizes any action goes under, so the sentence keeps the card's width (A6-F57).
     val below = shown != null && (shown.length > NoticeActionBeside || LocalDensity.current.fontScale >= NoticeActionUnderScale)
+    // Beside several paragraphs the icon stands at their start, not in their middle.
+    val top = below || '\n' in text
     Row(modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(fill).padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = if (below) 4.dp else 10.dp),
-        verticalAlignment = if (below) Alignment.Top else Alignment.CenterVertically) {
-        Icon(icon, null, Modifier.padding(top = if (below) 4.dp else 0.dp).size(20.dp), tint = ink)
+        verticalAlignment = if (top) Alignment.Top else Alignment.CenterVertically) {
+        Icon(icon, null, Modifier.padding(top = if (top) 4.dp else 0.dp).size(20.dp), tint = ink)
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(text, Modifier.padding(vertical = 4.dp).spokenAmounts(text), style = MaterialTheme.typography.bodyMedium, color = ur.text)

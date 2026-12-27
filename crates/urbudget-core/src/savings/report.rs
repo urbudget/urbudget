@@ -199,9 +199,12 @@ pub fn report(b: &Budget, p: &Value) -> Result<Value, String> {
         "growth":totals.closing-totals.opening+amount(deposits,"closing")-amount(deposits,"opening"),
         "netEarnings":totals.distributed+totals.retained+amount(deposits,"gain"),
         "projectedInterest":estimates.iter().map(|x|x.amount).sum::<i64>()});
-    // A compatible budget can have ordinary savings accounts without a way
-    // to identify interest. Do not present an unmeasured yield as zero.
-    let balances_only = crate::format::Reason::SavingsPlans.check_authoring(b).is_err();
+    // Measurement depends on the selected accounts, not on what the writer
+    // can create. A goal or unrelated upgrade supplies no earnings history.
+    let tracks_interest = plans.iter().any(|plan| includes(p, &plan.id)
+        && (!plan.credits.is_empty() || !plan.terms.is_empty()));
+    let has_deposits = cd["certificates"].as_array().is_some_and(|a| !a.is_empty());
+    let balances_only = !tracks_interest && !has_deposits;
     Ok(
         json!({"balancesOnly":balances_only,"today":on,"currency":b.currency,"from":from,"to":to,"days":days,"through":through,"incomplete":incomplete,
         "combined":combined,"savings":totals.fields(days),"accounts":accounts,"credits":credits,"goals":goals,"months":months,"estimates":estimates,"deposits":cd}),

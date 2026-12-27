@@ -640,7 +640,7 @@ private extension View {
 }
 
 /// A sheet's one main action as a filled button across the page, on the page rather than in a
-/// card, as Android's forms end (Move, Assign to a category).
+/// card, as Android's forms end (Move, Assign money).
 private struct PrimaryAction: ViewModifier {
     func body(content: Content) -> some View {
         content

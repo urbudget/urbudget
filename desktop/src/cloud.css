@@ -387,8 +387,85 @@
   width: 100%;
   margin-bottom: 14px;
 }
+/* What joining means, a line for each. */
+.household-note {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
 /* An invitation holds more than a pairing code, so its squares need more room to be scanned. */
 .household-scan .pairing-qr {
   width: 260px;
   height: 260px;
+}
+
+/* How far an update has got: the app's own bar (`.certificate-bar`), not the system's. */
+.update-progress {
+  display: block;
+  width: 100%;
+  height: 6px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+  appearance: none;
+}
+.update-progress::-webkit-progress-bar {
+  background: transparent;
+}
+.update-progress::-webkit-progress-value {
+  border-radius: inherit;
+  background: var(--accent);
+  transition: inline-size 0.45s cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+/* Nothing measured yet: a light passing along the track, as the page's own bar does. */
+.update-progress:indeterminate {
+  background-image: linear-gradient(90deg, transparent, var(--accent), transparent);
+  background-repeat: no-repeat;
+  background-size: 40% 100%;
+  animation: update-progress-pass 1.4s linear infinite;
+}
+@keyframes update-progress-pass {
+  from {
+    background-position: -70% 0;
+  }
+  to {
+    background-position: 170% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .update-progress:indeterminate {
+    background-position: 50% 0;
+    animation: none;
+  }
+}
+
+/* Along the chip's lower edge, so a narrow title bar that hides its words still shows it. */
+.update-chip:has(.update-progress) {
+  position: relative;
+  overflow: hidden;
+}
+.update-chip .update-progress {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  height: 2px;
+  border-radius: 0;
+}
+.update-transfer {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+}
+.update-transfer bdi {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.update-installing {
+  display: grid;
+  gap: 8px;
+}
+.update-installing p {
+  margin: 0;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }

@@ -1,6 +1,9 @@
 //! Standalone copies use signed Tauri updates; MSIX copies use Microsoft Store APIs.
 //! The frontend saves and locks the budget before an installer can close the app.
 use tauri::AppHandle;
+#[path = "store_progress.rs"]
+#[cfg_attr(not(windows), allow(dead_code))]
+mod store_progress;
 
 #[derive(Clone, serde::Serialize)]
 pub struct StoreInstallStatus {
@@ -153,7 +156,7 @@ pub async fn install_store_update(
 #[tauri::command]
 pub async fn download_store_update(
     window: tauri::WebviewWindow,
-    on_progress: tauri::ipc::Channel<f64>,
+    on_progress: tauri::ipc::Channel<store_progress::Transfer>,
 ) -> Result<&'static str, String> {
     #[cfg(windows)]
     {
@@ -623,13 +626,17 @@ mod microsoft {
 
     pub async fn download(
         window: tauri::WebviewWindow,
-        on_progress: tauri::ipc::Channel<f64>,
+        on_progress: tauri::ipc::Channel<store_progress::Transfer>,
     ) -> Result<&'static str, String> {
         let operation = Operation::start()?;
         let updates = pending(&operation, &window).await?;
         if updates.is_empty() {
             return Ok("none");
         }
+        // Discovery and download use one Store query and one operation lease.
+        // The first event signals eligibility, never installation permission.
+        let _ = on_progress.send(store_progress::Transfer::default());
+        let meter = Mutex::new(store_progress::Meter::new(updates.len()));
         // Windows downloads silently only when the person lets the Store update apps by
         // itself and isn't on a metered connection; otherwise the update waits for consent.
         let started = Instant::now();
@@ -649,11 +656,16 @@ mod microsoft {
                 StorePackageUpdateResult,
                 StorePackageUpdateStatus,
             >::new(move |_, status| {
-                let progress = reported
-                    .lock()
-                    .unwrap()
-                    .record(status.TotalDownloadProgress, Instant::now());
-                if let Some(progress) = progress {
+                let sample = meter.lock().unwrap().update(
+                    status.PackageFamilyName.to_string_lossy(),
+                    status.PackageBytesDownloaded,
+                    status.PackageDownloadSizeInBytes,
+                    status.PackageDownloadProgress,
+                    status.TotalDownloadProgress,
+                );
+                if let Some(progress) = sample {
+                    // Bytes are activity even if the overall percentage hasn't moved.
+                    reported.lock().unwrap().changed = Instant::now();
                     let _ = on_progress.send(progress);
                 }
                 Ok(())
@@ -674,10 +686,11 @@ mod microsoft {
             request.request.GetResults()?.OverallState()
         })
         .await?;
-        Ok(match state {
-            StorePackageUpdateState::Completed => "ready",
-            _ => "consent",
-        })
+        match state {
+            StorePackageUpdateState::Completed => Ok("ready"),
+            StorePackageUpdateState::Canceled => Ok("consent"),
+            other => completed(other).map(|()| "ready"),
+        }
     }
 
     pub async fn apply(

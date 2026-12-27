@@ -90,16 +90,43 @@
   margin: 0;
   line-height: 1.45;
 }
-.saved-work { overflow-wrap: anywhere; }
-.saved-work > small { color: var(--muted); }
-.saved-work > div { padding: 12px 0; border-bottom: 1px solid var(--border); }
-.saved-work-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-.budget-list li > div:first-child > label {
+/* A budget's saved work: each unfinished edit, what it was and what can be done with it. */
+.saved-work {
+  overflow-wrap: anywhere;
+}
+.saved-work h3 {
+  margin: 0;
+}
+.saved-work h4 {
+  margin: 14px 0 0;
+  color: var(--text-2);
+}
+.saved-work > small {
+  color: var(--muted);
+}
+.saved-work > div {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+}
+.saved-work > div > p {
+  margin: 4px 0 10px;
+}
+.saved-work-actions {
   display: flex;
-  align-items: center;
-  flex-direction: row;
+  flex-wrap: wrap;
   gap: 8px;
-  margin-top: 6px;
+}
+/* The budget library: a budget to a line, what can be done with it at the end. */
+.budget-list-title {
+  margin: 16px 0 2px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.modal-heading + .budget-list-title {
+  margin-top: 4px;
 }
 .budget-list {
   margin: 0;
@@ -108,11 +135,14 @@
 }
 .budget-list li {
   display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 8px;
-  padding: 8px 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 9px 0;
   border-bottom: 1px solid var(--border);
+}
+.budget-list li:last-child {
+  border-bottom: none;
 }
 .budget-list li.current strong::after {
   content: " ✓";
@@ -120,9 +150,18 @@
 }
 .budget-list li > div:first-child {
   display: flex;
+  flex: 1 1 200px;
   flex-direction: column;
+  gap: 1px;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+.budget-list li > div:first-child > label {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
 }
 .budget-list small {
   color: var(--muted);
@@ -132,13 +171,15 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
-  gap: 6px;
+  gap: 4px;
+  margin-inline-start: auto;
   white-space: normal;
 }
 .budget-list .row-actions button:not(.icon-button) {
   max-width: 100%;
-  min-height: 30px;
+  min-height: 28px;
   height: auto;
+  margin-inline-end: 4px;
   white-space: normal;
 }
 

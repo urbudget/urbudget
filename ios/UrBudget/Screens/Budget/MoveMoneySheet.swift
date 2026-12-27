@@ -135,6 +135,8 @@ struct MoveMoneySheet: View {
                         Label("Swap", systemImage: "arrow.up.arrow.down").font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity)
                     }
                     .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 16))
+                    // The lines above and below keep the rows' edge, not the button's words'.
+                    .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
                     NavigationLink(value: MoveEnd.to) { end(String(localized: "move.to", defaultValue: "To"), to, currency) }
                 }
                 if let error { FormErrorView(message: error) }

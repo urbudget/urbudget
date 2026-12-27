@@ -1221,23 +1221,18 @@ internal fun UnassignedSheet(budget: JSONObject, summary: JSONObject, month: Str
     val guide = LocalGuide.current
     strategy?.let { mode -> QuickAssignDialog(budget, summary, month, vm, mode, strategyTitle) { strategy = null; close() }; return }
     UrSheet(close) {
-        SheetHeader(monthLabel(month), close, null, null)
+        SheetHeader(stringResource(R.string.category_unassigned), close, null, null)
         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = Gutter).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                val shownRta = money(rta, currency)
-                Text(shownRta, Modifier.spokenAmounts(shownRta), fontSize = 36.sp, fontWeight = FontWeight.ExtraBold, style = Tabular,
-                    color = when { rta > 0 -> ur.positive; rta < 0 -> ur.negative; else -> ur.text })
-                Text(when { rta > 0 -> stringResource(R.string.unassigned_ready); rta < 0 -> stringResource(R.string.unassigned_over_assigned); else -> stringResource(R.string.unassigned_all_assigned) }, color = ur.muted)
-            }
-            PrimaryButton(if (rta < 0) stringResource(R.string.unassigned_take_back) else stringResource(R.string.unassigned_assign_to_category), assignTo, Modifier.fillMaxWidth(), icon = Icons.Outlined.SwapHoriz)
-            SectionTitle(stringResource(R.string.funding_targets), action = if (funding.targets > 0) ({
+            UnassignedHeader(rta, funding, effect("underfunded"), currency, fundTargets = { title -> strategyTitle = title; strategy = "underfunded" }, assignTo = assignTo)
+            SectionTitle(stringResource(R.string.unassigned_month_targets, shortMonthLabel(month)), action = if (funding.targets > 0) ({
                 Text(stringResource(R.string.funding_met, Money.count(funding.met.toLong()), Money.count(funding.targets.toLong())), style = MaterialTheme.typography.bodyMedium.merge(Tabular), color = ur.text2)
             }) else null)
-            MonthTargetsCard(funding, currency, month, effect("underfunded"), effect("reduceOverfunding"),
-                fundTargets = { strategyTitle = R.string.quick_group_fund; strategy = "underfunded" },
-                returnExtra = { strategyTitle = R.string.funding_return; strategy = "reduceOverfunding" }, showView = { view -> close(); showView(view) }, editIncome = editIncome)
-            // Underfunded and Reduce overfunding are the Targets card's buttons (Fund targets, Return to
-            // Unassigned); the other options are here for those who want them.
+            MonthTargetsCard(funding, currency, effect("underfunded"), effect("reduceOverfunding"),
+                returnExtra = { strategyTitle = R.string.funding_return; strategy = "reduceOverfunding" }, showView = { view -> close(); showView(view) })
+            SectionTitle(Money.monthName(YearMonth.parse(month)))
+            MonthIncomeCard(funding, budget.rows("ynabMonths").firstOrNull { it.text("month").startsWith(month) }?.text("note").orEmpty(), currency, editIncome)
+            // Underfunded and Reduce overfunding are buttons above (Fund targets, Return to Unassigned);
+            // the other options are here for those who want them.
             SheetFold(stringResource(R.string.more_ways_to_assign), prefs.monthMoreWays, { prefs.setMonthMoreWays(!prefs.monthMoreWays) }) {
                 Text(stringResource(R.string.quick_changes_first), Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodySmall, color = ur.muted)
                 quickAssignModes.filter { it.id != "underfunded" && it.id != "reduceOverfunding" }.groupBy { it.group }.forEach { (group, modes) ->
@@ -1252,12 +1247,18 @@ internal fun UnassignedSheet(budget: JSONObject, summary: JSONObject, month: Str
             SheetFold(stringResource(R.string.how_available_adds_up), prefs.monthSums, { prefs.setMonthSums(!prefs.monthSums) },
                 aside = money(available, currency), asideColor = if (available < 0) ur.negative else ur.text) {
                 ListCard {
-                    ListRow(stringResource(R.string.unassigned_carried), value = money(summary.optLong("carried"), currency), divider = true)
-                    ListRow(stringResource(R.string.unassigned_income), value = money(summary.optLong("income"), currency), divider = true)
-                    if (summary.optLong("depositTransfers") != 0L) ListRow(stringResource(R.string.account_type_term_deposit), value = money(summary.optLong("depositTransfers"), currency), divider = true)
-                    ListRow(stringResource(R.string.budget_assigned), value = money(summary.optLong("assigned"), currency), divider = true)
-                    ListRow(stringResource(R.string.budget_activity), value = money(summary.optLong("activityWithUncategorized"), currency), divider = true)
-                    ListRow(stringResource(R.string.budget_available), value = money(available, currency), valueColor = if (available < 0) ur.negative else ur.text, total = true)
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                        AddsUpLine(stringResource(R.string.unassigned_carried), summary.optLong("carried"), currency, total = false)
+                        AddsUpLine(stringResource(R.string.budget_assigned), summary.optLong("assigned"), currency, total = false)
+                        AddsUpLine(stringResource(R.string.budget_activity), summary.optLong("activityWithUncategorized"), currency, total = false)
+                        Hairline(Modifier.padding(vertical = 6.dp))
+                        AddsUpLine(stringResource(R.string.budget_available), available, currency, total = true)
+                    }
+                    // The month's income isn't in that sum, so it's under it.
+                    val transfers = summary.optLong("depositTransfers")
+                    Hairline(start = 16.dp)
+                    ListRow(stringResource(R.string.unassigned_income), value = money(summary.optLong("income"), currency), divider = transfers != 0L)
+                    if (transfers != 0L) ListRow(stringResource(R.string.account_type_term_deposit), value = money(transfers, currency))
                 }
                 // Its action is the Assign button at the top, so the sum doesn't offer it twice.
                 AddsUpCard(explanation?.copy(action = null), currency, month, act = {}, learnMore = { guide?.openLearn(it) })
@@ -1340,10 +1341,6 @@ internal fun QuickAssignDialog(budget: JSONObject, summary: JSONObject, month: S
         // The rows take what's left once the header and the Apply button have their room, so a long
         // preview scrolls rather than squeezing the button.
         LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = screenHeight() * .78f), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            item(key = "explain") {
-                Text(remember(mode, month, languageKey()) { explain(mode, month) }, color = ur.text2, style = MaterialTheme.typography.bodyMedium)
-                Text(countText(R.plurals.quick_visible_categories, visible, monthLabel(month)), Modifier.padding(top = 4.dp), color = ur.muted, style = MaterialTheme.typography.bodySmall)
-            }
             // A slow preview says so in a line that's always there; a first one has its rows' room meanwhile.
             item(key = "progress") { PageProgress(quick) }
             failed?.let { item(key = "error") { PageError(it, quick.retry) } }
@@ -1358,8 +1355,13 @@ internal fun QuickAssignDialog(budget: JSONObject, summary: JSONObject, month: S
                             color = if (after.optLong("unassignedAfter") < 0) ur.negative else ur.text)
                         AmountRevealButton(reveal)
                     }
-                    Text(countText(R.plurals.quick_categories_change_count, visible, Money.count(list.size.toLong())), Modifier.padding(top = 6.dp), color = ur.muted, style = MaterialTheme.typography.bodySmall)
                 }
+            }
+            // What it comes to leads, with what it does under it.
+            item(key = "explain") {
+                Text(remember(mode, month, languageKey()) { explain(mode, month) }, Modifier.padding(horizontal = 4.dp), color = ur.text2, style = MaterialTheme.typography.bodySmall)
+            }
+            if (list != null && after != null) {
                 if (after.optLong("unassignedAfter") < 0) item(key = "over") {
                     Notice(stringResource(R.string.quick_over_assigns, amount(after.optLong("unassignedAfter"))), tone = "negative", icon = Icons.Outlined.WarningAmber)
                 }
@@ -1369,6 +1371,7 @@ internal fun QuickAssignDialog(budget: JSONObject, summary: JSONObject, month: S
                 }
                 if (list.isEmpty()) item(key = "nothing") { Notice(stringResource(R.string.quick_nothing_to_change, monthLabel(month)), tone = "info") }
                 else item(key = "rows") {
+                    Text(countText(R.plurals.quick_categories_change_count, visible, Money.count(list.size.toLong())), Modifier.padding(start = 4.dp, bottom = 8.dp), color = ur.text2, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                     ListCard {
                         list.forEachIndexed { index, row ->
                             val change = row.after - row.before
@@ -1377,6 +1380,7 @@ internal fun QuickAssignDialog(budget: JSONObject, summary: JSONObject, month: S
                                 divider = index < list.lastIndex)
                         }
                     }
+                    Text(countText(R.plurals.quick_visible_categories, visible, monthLabel(month)), Modifier.padding(start = 4.dp, top = 8.dp), color = ur.muted, style = MaterialTheme.typography.bodySmall)
                 }
             }
         }

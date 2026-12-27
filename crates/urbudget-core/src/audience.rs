@@ -56,7 +56,7 @@ pub fn audience(name: &str) -> Option<Audience> {
         | "deleted" | "transfer_account_id"
         // Which bank rows a record already stands for, as hashes. Without them another person's
         // import of the same account would add every row again.
-        | "bankImportIds" | "bankImportMatches" | "bankImportRows" | "postingFacts"
+        | "bankImportIds" | "bankImportMatches" | "bankImportRows" | "postingFacts" | "bankManualClears"
         | "sourceLegGeneration" | "transferLegGeneration" => Audience::Shared,
 
         // A person's own connections and how their files are read.

@@ -598,10 +598,8 @@
     <string name="delete_named">%1$sを削除</string>
     <string name="name_label">名前</string>
     <string name="unassigned_available_to_assign">割り当て可能</string>
-    <string name="unassigned_ready">未割り当て: 割り当て待ち</string>
     <string name="unassigned_funding_complete">今月はすべての目標が充足しています</string>
     <string name="unassigned_take_back">資金を戻す</string>
-    <string name="unassigned_assign_to_category">カテゴリに割り当て</string>
     <string name="unassigned_carried">繰り越し</string>
     <string name="unassigned_income">今月の収入</string>
     <string name="unassigned_month_targets">%1$s件の目標</string>
@@ -609,8 +607,6 @@
     <string name="unassigned_change">変更</string>
     <string name="expected_income">見込み収入</string>
     <string name="expected_income_compare">目標額と予定収入を比較</string>
-    <string name="expected_income_short">目標の合計が見込み収入を%1$s上回っています</string>
-    <string name="expected_income_left">目標充当後の残り：%1$s</string>
     <string name="expected_income_not_negative">予定収入には0以上の値を入力してください。</string>
     <string name="expected_income_field">予想月収（%1$s）</string>
     <string name="expected_income_help">予定収入は目標と予算計画を比較するための目安です。「未割り当て」に資金が追加されるわけではありません。</string>
@@ -3067,16 +3063,11 @@
     <string name="funding_bar">目標の達成状況</string>
     <string name="funding_percent">%1$s%%充足</string>
     <string name="funding_still_needed">今月の残り必要額</string>
-    <string name="funding_covers">未割り当てから%1$sを充てられます。</string>
     <string name="funding_nothing_left">未割り当てに残高がありません。必要額より余裕のあるカテゴリから資金を移動してください。</string>
     <string name="funding_no_targets">目標はまだ設定されていません。カテゴリに目標を設定すると、今月の目標の充足状況がここに表示されます。</string>
     <string name="funding_return">未割り当てに戻す</string>
-    <string name="funding_show_overspent">予算を超過したカテゴリを表示</string>
-    <string name="funding_show_extra">必要額を超えて割り当てたカテゴリを表示</string>
     <string name="more_ways_to_assign">その他の割り当て方法</string>
     <string name="quick_changes_first">どの項目も、割り当てを実行する前に変更内容を確認できます。</string>
-    <string name="quick_to_categories">カテゴリへ%1$s</string>
-    <string name="quick_back_to_unassigned">未割り当てへ%1$s戻す</string>
     <string name="how_available_adds_up">残高の計算内訳</string>
     <string name="loan_owed_includes">見込みの利息・手数料%1$sを含みます。</string>
     <string name="ynab_replace_subcategories">YNABにはサブカテゴリがないため、サブカテゴリは保持されません。</string>
@@ -3593,12 +3584,6 @@
     </plurals>
     <plurals name="guide_tasks_done_count">
         <item quantity="other">%1$s件中%2$s件のタスクを完了</item>
-    </plurals>
-    <plurals name="funding_overspent">
-        <item quantity="other">%1$s件のカテゴリでの予算超過%2$sを含みます。</item>
-    </plurals>
-    <plurals name="funding_extra">
-        <item quantity="other">%1$s件のカテゴリに必要額より%2$s多く割り当てられています。</item>
     </plurals>
     <plurals name="bank_requests_used_count">
         <item quantity="other">本日のリクエスト %2$s / %1$s回</item>
@@ -4217,4 +4202,7 @@
     <string name="deposit_savings">貯蓄</string>
     <string name="unfinished_edits">未完了の編集</string>
     <string name="account_status_closed">閉鎖済み</string>
+    <string name="review_title_save">この変更を保存しますか?</string>
+    <string name="unassigned_covers_all">すべての目標に足り、%1$s余ります</string>
+    <string name="unassigned_covers_part">残り必要額%2$sのうち%1$sを充てられます</string>
 </resources>

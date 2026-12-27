@@ -598,10 +598,8 @@
     <string name="delete_named">Usuń %1$s</string>
     <string name="name_label">Nazwa</string>
     <string name="unassigned_available_to_assign">Dostępne do przypisania</string>
-    <string name="unassigned_ready">Nieprzypisane: gotowe na zadanie</string>
     <string name="unassigned_funding_complete">Wszystkie cele są sfinansowane w tym miesiącu</string>
     <string name="unassigned_take_back">Wycofaj środki</string>
-    <string name="unassigned_assign_to_category">Przypisz do kategorii</string>
     <string name="unassigned_carried">Przeniesione</string>
     <string name="unassigned_income">Przychód w tym miesiącu</string>
     <string name="unassigned_month_targets">Cele %1$s</string>
@@ -609,8 +607,6 @@
     <string name="unassigned_change">Zmiana</string>
     <string name="expected_income">Oczekiwany przychód</string>
     <string name="expected_income_compare">Porównaj swoje cele z oczekiwanymi zarobkami</string>
-    <string name="expected_income_short">Cele przekraczają oczekiwany przychód o %1$s</string>
-    <string name="expected_income_left">%1$s zostaje po celach</string>
     <string name="expected_income_not_negative">Oczekiwany przychód musi wynosić zero lub być dodatni.</string>
     <string name="expected_income_field">Oczekiwany miesięczny przychód (%1$s)</string>
     <string name="expected_income_help">Oczekiwany przychód pomaga porównać cele z planem. Nie dodaje pieniędzy do Nieprzypisane.</string>
@@ -3586,16 +3582,11 @@
     <string name="funding_bar">Sfinansowane cele</string>
     <string name="funding_percent">Sfinansowano %1$s%%</string>
     <string name="funding_still_needed">nadal potrzebne w tym miesiącu</string>
-    <string name="funding_covers">Nieprzypisane pokrywa z tego %1$s.</string>
     <string name="funding_nothing_left">W Nieprzypisane nie ma już środków na ich sfinansowanie. Przenieś środki z kategorii, która ma nadwyżkę.</string>
     <string name="funding_no_targets">Brak jeszcze celów. Ustaw cel dla kategorii, aby zobaczyć tutaj, jaka część celów na ten miesiąc jest sfinansowana.</string>
     <string name="funding_return">Zwróć do Nieprzypisane</string>
-    <string name="funding_show_overspent">Pokaż kategorie z przekroczonym budżetem</string>
-    <string name="funding_show_extra">Pokaż kategorie z nadwyżką środków</string>
     <string name="more_ways_to_assign">Więcej sposobów przypisania</string>
     <string name="quick_changes_first">Każda opcja pokazuje swoje zmiany przed przypisaniem środków.</string>
-    <string name="quick_to_categories">%1$s do kategorii</string>
-    <string name="quick_back_to_unassigned">%1$s z powrotem do Nieprzypisane</string>
     <string name="how_available_adds_up">Jak sumuje się Dostępne</string>
     <string name="loan_owed_includes">Zawiera %1$s szacowanych odsetek i opłat.</string>
     <string name="ynab_replace_subcategories">Podkategorie nie zostaną zachowane — YNAB ich nie obsługuje.</string>
@@ -4118,18 +4109,6 @@
         <item quantity="few">Ukończono %2$s z %1$s zadań</item>
         <item quantity="many">Ukończono %2$s z %1$s zadań</item>
         <item quantity="other">Ukończono %2$s z %1$s zadań</item>
-    </plurals>
-    <plurals name="funding_overspent">
-        <item quantity="one">Zawiera %2$s przekroczenia w %1$s kategorii.</item>
-        <item quantity="few">Zawiera %2$s przekroczenia w %1$s kategoriach.</item>
-        <item quantity="many">Zawiera %2$s przekroczenia w %1$s kategoriach.</item>
-        <item quantity="other">Zawiera %2$s przekroczenia w %1$s kategoriach.</item>
-    </plurals>
-    <plurals name="funding_extra">
-        <item quantity="one">%1$s kategoria ma o %2$s więcej, niż potrzeba.</item>
-        <item quantity="few">%1$s kategorie mają o %2$s więcej, niż potrzeba.</item>
-        <item quantity="many">%1$s kategorii ma o %2$s więcej, niż potrzeba.</item>
-        <item quantity="other">%1$s kategorii ma o %2$s więcej, niż potrzeba.</item>
     </plurals>
     <plurals name="bank_requests_used_count">
         <item quantity="one">Wykorzystano dzisiaj %2$s z %1$s żądania</item>
@@ -4916,4 +4895,7 @@
     <string name="deposit_savings">Oszczędności</string>
     <string name="unfinished_edits">Niedokończone zmiany</string>
     <string name="account_status_closed">zamknięte</string>
+    <string name="review_title_save">Zapisać tę zmianę?</string>
+    <string name="unassigned_covers_all">Wystarczy na wszystkie cele, zostaje %1$s</string>
+    <string name="unassigned_covers_part">Pokrywa %1$s z %2$s nadal potrzebnych</string>
 </resources>

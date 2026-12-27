@@ -294,10 +294,10 @@ export function CheckinDialog({ budget, close, toBudget }: { budget: Budget; clo
       {checkin ? (
         <>
           <ol className="checkin-steps">
-            {checkin.steps.map((step) => (
+            {checkin.steps.map((step, i) => (
               <li key={step.id} className={step.done ? "done" : undefined}>
-                <span className={`checkin-mark${step.done ? " on" : ""}`} aria-hidden>
-                  {step.done ? <Check size={13} /> : null}
+                <span className={`guide-mark${step.done ? " done" : ""}`} aria-hidden>
+                  {step.done ? <Check size={13} strokeWidth={2.5} /> : i + 1}
                 </span>
                 <div>
                   <strong>{step.title}</strong>

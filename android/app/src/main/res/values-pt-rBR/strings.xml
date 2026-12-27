@@ -598,10 +598,8 @@
     <string name="delete_named">Excluir %1$s</string>
     <string name="name_label">Nome</string>
     <string name="unassigned_available_to_assign">Disponível para alocar</string>
-    <string name="unassigned_ready">Não alocado: pronto para receber função</string>
     <string name="unassigned_funding_complete">Todas as metas têm o necessário neste mês</string>
     <string name="unassigned_take_back">Pegar dinheiro de volta</string>
-    <string name="unassigned_assign_to_category">Alocar em uma categoria</string>
     <string name="unassigned_carried">Transportado</string>
     <string name="unassigned_income">Receita neste mês</string>
     <string name="unassigned_month_targets">Metas de %1$s</string>
@@ -609,8 +607,6 @@
     <string name="unassigned_change">Alteração</string>
     <string name="expected_income">Receita esperada</string>
     <string name="expected_income_compare">Compare suas metas com o que espera ganhar</string>
-    <string name="expected_income_short">As metas superam a receita esperada em %1$s</string>
-    <string name="expected_income_left">%1$s restante após metas</string>
     <string name="expected_income_not_negative">A receita esperada deve ser zero ou positiva.</string>
     <string name="expected_income_field">Receita mensal esperada (%1$s)</string>
     <string name="expected_income_help">A receita esperada ajuda a comparar suas metas com o plano. Ela não adiciona dinheiro a Não alocado.</string>
@@ -3242,16 +3238,11 @@
     <string name="funding_bar">Metas financiadas</string>
     <string name="funding_percent">%1$s%% financiado</string>
     <string name="funding_still_needed">ainda necessário este mês</string>
-    <string name="funding_covers">Não alocado cobre %1$s desse valor.</string>
     <string name="funding_nothing_left">Não há mais saldo em Não alocado para financiá-las. Mova dinheiro de uma categoria que tenha mais do que precisa.</string>
     <string name="funding_no_targets">Nenhuma meta ainda. Defina uma meta em uma categoria para ver aqui quanto das metas do mês já está financiado.</string>
     <string name="funding_return">Devolver para Não alocado</string>
-    <string name="funding_show_overspent">Mostrar categorias estouradas</string>
-    <string name="funding_show_extra">Mostrar categorias com mais do que o necessário</string>
     <string name="more_ways_to_assign">Mais formas de alocar</string>
     <string name="quick_changes_first">Cada opção mostra suas alterações antes de qualquer valor ser alocado.</string>
-    <string name="quick_to_categories">%1$s para categorias</string>
-    <string name="quick_back_to_unassigned">%1$s de volta para Não alocado</string>
     <string name="how_available_adds_up">Como o Disponível é calculado</string>
     <string name="loan_owed_includes">Inclui %1$s de juros e taxas estimados.</string>
     <string name="ynab_replace_subcategories">As subcategorias não são mantidas: o YNAB não tem subcategorias.</string>
@@ -3772,16 +3763,6 @@
         <item quantity="one">%2$s de %1$s tarefa concluída</item>
         <item quantity="many">%2$s de %1$s tarefas concluídas</item>
         <item quantity="other">%2$s de %1$s tarefas concluídas</item>
-    </plurals>
-    <plurals name="funding_overspent">
-        <item quantity="one">Inclui %2$s estourado em %1$s categoria.</item>
-        <item quantity="many">Inclui %2$s estourado em %1$s categorias.</item>
-        <item quantity="other">Inclui %2$s estourado em %1$s categorias.</item>
-    </plurals>
-    <plurals name="funding_extra">
-        <item quantity="one">%1$s categoria tem %2$s acima do necessário.</item>
-        <item quantity="many">%1$s categorias têm %2$s acima do necessário.</item>
-        <item quantity="other">%1$s categorias têm %2$s acima do necessário.</item>
     </plurals>
     <plurals name="bank_requests_used_count">
         <item quantity="one">%2$s de %1$s solicitação usada hoje</item>
@@ -4497,4 +4478,7 @@
     <string name="deposit_savings">Poupança</string>
     <string name="unfinished_edits">Edições não concluídas</string>
     <string name="account_status_closed">encerrada</string>
+    <string name="review_title_save">Salvar esta alteração?</string>
+    <string name="unassigned_covers_all">Suficiente para todas as metas, e sobram %1$s</string>
+    <string name="unassigned_covers_part">Cobre %1$s dos %2$s ainda necessários</string>
 </resources>

@@ -347,4 +347,19 @@ final class FundingFixtureTests: XCTestCase {
         XCTAssertFalse(EffectiveTarget.overfunded(category: category, summary: row(false, 0, 0)), "pure carry kept for the plan")
         XCTAssertEqual(EffectiveTarget.amount(category: category, summary: row(false, 0, 0)), 45_000)
     }
+    /// As MonthFundingTest.kt unassignedSaysHowFarItGoes.
+    func testUnassignedSaysHowFarItGoes() {
+        func of(_ unassigned: Int64, _ needed: Int64, _ targets: Int, _ covers: Int64?) -> UnassignedStanding {
+            UnassignedStanding(unassigned, needed: needed, targets: targets, covers: covers)
+        }
+        XCTAssertEqual(of(-25_000, 144_800, 10, 0), .over)
+        XCTAssertEqual(of(0, 144_800, 10, 0), .allAssigned)
+        XCTAssertEqual(of(60_000, 0, 10, 0), .ready, "nothing needs it")
+        XCTAssertEqual(of(60_000, 144_800, 10, nil), .ready, "not worked out yet")
+        XCTAssertEqual(of(60_000, 144_800, 10, 0), .ready, "held for later months")
+        XCTAssertEqual(of(60_000, 6_800, 0, 6_800), .ready, "only overspending, no targets")
+        XCTAssertEqual(of(60_000, 144_800, 10, 60_000), .part(covers: 60_000, needed: 144_800))
+        XCTAssertEqual(of(144_800, 144_800, 10, 144_800), .enough(left: 0))
+        XCTAssertEqual(of(833_964, 144_800, 10, 144_800), .enough(left: 689_164))
+    }
 }

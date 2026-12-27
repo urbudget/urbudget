@@ -3,7 +3,7 @@
 // page with their help, and the rows in Settings. Learn, practice, the first month and the
 // weekly check-in are in GuideLearn.tsx and GuideHabit.tsx. Every piece is optional: nothing
 // opens by itself, and each closes in one click.
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowRight, BookOpen, Check, CircleHelp, GraduationCap, Lightbulb, Map as MapIcon, Search as SearchIcon, X } from "lucide-react";
 import { api } from "./bridge";
 import { cloud } from "./cloud";
@@ -61,9 +61,16 @@ export function PhraseText({ phrase, money: show = (c) => money(c, { symbol: tru
   );
 }
 
-/** A card's example: its rows, "before → amount" where one changed, and the total under a line. */
-function Example({ card, show }: { card: LessonCard; show: (cents: number) => string }) {
+/** Whether a card's rows are the parts of its total, so a bar can show each one's share of it. */
+const isSplit = ({ rows, total }: LessonCard) =>
+  !!total && rows.length > 1 && rows.every((r) => r.amount > 0 && r.before === undefined) && rows.reduce((sum, r) => sum + r.amount, 0) === total.amount;
+
+/** A card's example: its rows, "before → amount" where one changed, and the total under a line.
+ * Rows that make up the total are drawn as its parts too, in a bar above them. */
+export function Example({ card, show }: { card: LessonCard; show: (cents: number) => string }) {
   if (!card.rows.length && !card.total) return null;
+  const split = isSplit(card);
+  const color = (i: number) => ({ background: `var(--series-${(i % 8) + 1})` });
   const amount = (row: LessonCard["rows"][number]) => (
     <span className={`guide-amount${row.tone ? ` ${row.tone}` : ""}`}>
       {row.before !== undefined && (
@@ -77,9 +84,19 @@ function Example({ card, show }: { card: LessonCard; show: (cents: number) => st
   );
   return (
     <div className="guide-example" role="table" aria-label={card.title}>
+      {split && (
+        <div className="guide-split" aria-hidden>
+          {card.rows.map((row, i) => (
+            <i key={i} style={{ ...color(i), flexGrow: row.amount }} />
+          ))}
+        </div>
+      )}
       {card.rows.map((row, i) => (
         <div role="row" className="guide-row" key={i}>
-          <span role="cell">{row.label}</span>
+          <span role="cell">
+            {split && <i className="guide-key" style={color(i)} aria-hidden />}
+            {row.label}
+          </span>
           <span role="cell">{amount(row)}</span>
         </div>
       ))}
@@ -93,11 +110,15 @@ function Example({ card, show }: { card: LessonCard; show: (cents: number) => st
   );
 }
 
+/** A lesson's example figures are made up, not the budget's: shown even while amounts are hidden. */
+export const exampleMoney = (cents: number, currency?: string, numberFormat?: Partial<NumberFormat>) =>
+  money(cents, { symbol: true, exact: true, ...(currency ? { currency } : {}), ...(numberFormat ? { numberFormat } : {}) });
+
 /** The question a lesson ends with: three answers, and once one is chosen, which is right and why. */
 function QuestionCard({ question, chosen, choose }: { question: Question; chosen: number | null; choose: (i: number) => void }) {
   return (
     <div className="guide-question">
-      <p className="guide-count">{t("Check yourself")}</p>
+      <p className="guide-kicker">{t("Check yourself")}</p>
       <h3>{question.text}</h3>
       <div className="guide-answers" role="radiogroup" aria-label={question.text}>
         {question.answers.map((answer, i) => {
@@ -119,17 +140,19 @@ function QuestionCard({ question, chosen, choose }: { question: Question; chosen
           );
         })}
       </div>
-      {chosen !== null && (
-        <p className={`guide-why${chosen === question.right ? " right" : ""}`} aria-live="polite">
+      {/* Its room is kept until an answer is chosen, so the buttons don't move when it comes. */}
+      <div aria-live="polite">
+        <p className={`guide-why${chosen === question.right ? " right" : ""}`} style={chosen === null ? { visibility: "hidden" } : undefined}>
           <strong>{chosen === question.right ? t("That's right") : t("Not quite")}.</strong> {question.why}
         </p>
-      )}
+      </div>
     </div>
   );
 }
 
 /**
- * A lesson's cards one at a time, then its question. The last step's buttons are `extra` (Try it,
+ * A lesson's cards one at a time, then its question, all laid out in one place so the dialog is as
+ * tall as the tallest of them and its buttons stay put from card to card. The last step's buttons are `extra` (Try it,
  * Show me around) and `finish` (or Done). `onFinished` runs once the last step is reached.
  */
 export function LessonBody({
@@ -156,7 +179,6 @@ export function LessonBody({
   const next = useRef<HTMLButtonElement>(null);
   const steps = cards.length + (question ? 1 : 0);
   const last = index === steps - 1;
-  const card = cards[index];
   const finished = useRef(false);
   useEffect(() => {
     if (last && !finished.current) {
@@ -165,8 +187,13 @@ export function LessonBody({
     }
   }, [last]);
   useEffect(() => next.current?.focus(), [index]);
-  // A lesson's example figures are made up, not the budget's: shown even while amounts are hidden.
-  const show = (cents: number) => money(cents, { symbol: true, exact: true, ...(currency ? { currency } : {}), ...(numberFormat ? { numberFormat } : {}) });
+  const show = (cents: number) => exampleMoney(cents, currency, numberFormat);
+  /** One step in its place: the others keep their room, out of sight and out of reach. */
+  const step = (i: number, children: ReactNode) => (
+    <div key={i} className="guide-step" inert={i !== index} aria-hidden={i !== index || undefined} style={i === index ? undefined : { visibility: "hidden" }}>
+      {children}
+    </div>
+  );
   return (
     <div
       className="guide-card"
@@ -178,24 +205,30 @@ export function LessonBody({
         if (e.key === (rtl ? "ArrowRight" : "ArrowLeft") && index > 0) setIndex(index - 1);
       }}
     >
-      {card ? (
-        <>
-          <p className="guide-count">{t("{step} of {total}", { step: index + 1, total: steps })}</p>
-          <h3>{card.title}</h3>
-          <p className="guide-text">{card.text}</p>
-          <Example card={card} show={show} />
-        </>
-      ) : (
-        question && <QuestionCard question={question} chosen={chosen} choose={setChosen} />
-      )}
-      <div className="guide-dots" aria-hidden>
-        {Array.from({ length: steps }, (_, i) => (
-          <span key={i} className={i === index ? "on" : undefined} />
-        ))}
+      <div className="guide-progress">
+        <span className="guide-meter" aria-hidden>
+          {Array.from({ length: steps }, (_, i) => (
+            <span key={i} className={i <= index ? "on" : undefined} />
+          ))}
+        </span>
+        <p className="guide-count">{t("{step} of {total}", { step: index + 1, total: steps })}</p>
+      </div>
+      <div className="guide-stack">
+        {cards.map((card, i) =>
+          step(
+            i,
+            <>
+              <h3>{card.title}</h3>
+              <p className="guide-text">{card.text}</p>
+              <Example card={card} show={show} />
+            </>,
+          ),
+        )}
+        {question && step(cards.length, <QuestionCard question={question} chosen={chosen} choose={setChosen} />)}
       </div>
       <div className="modal-actions guide-actions">
         {index > 0 && (
-          <button className="secondary" onClick={() => setIndex(index - 1)}>
+          <button className="secondary guide-previous" onClick={() => setIndex(index - 1)}>
             {t("Back")}
           </button>
         )}

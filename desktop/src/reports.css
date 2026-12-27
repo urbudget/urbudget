@@ -4,7 +4,8 @@
    Series 1 keeps its own blue rather than --accent: the deeper UI blue would sit within
    ΔE 1 of series 7 for deuteranopes. */
 .reports-page,
-.holdings-view {
+.holdings-view,
+.guide-example {
   --series-1: #2a78d6;
   --series-2: #eb6834;
   --series-3: #1baf7a;
@@ -20,7 +21,7 @@
   --diverging-negative: #e34948;
 }
 @media (prefers-color-scheme: dark) {
-  :root:where(:not([data-theme="light"])) :is(.reports-page, .holdings-view) {
+  :root:where(:not([data-theme="light"])) :is(.reports-page, .holdings-view, .guide-example) {
     --series-1: #3987e5;
     --series-2: #d95926;
     --series-3: #199e70;
@@ -35,7 +36,7 @@
     --diverging-negative: #e66767;
   }
 }
-:root[data-theme="dark"] :is(.reports-page, .holdings-view) {
+:root[data-theme="dark"] :is(.reports-page, .holdings-view, .guide-example) {
   --series-1: #3987e5;
   --series-2: #d95926;
   --series-3: #199e70;

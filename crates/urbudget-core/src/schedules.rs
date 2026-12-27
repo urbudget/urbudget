@@ -373,6 +373,7 @@ pub fn occurrence(s: &Schedule, due: &str, date: &str) -> Transaction {
     t.extra.remove("bankImportIds");
     t.extra.remove("bankImportRows");
     t.extra.remove("bankImportMatches");
+    t.extra.remove(crate::ordered_edits::actions::legacy::CLEARS);
     t.id = format!("scheduled:{}:{due}", s.id);
     t.date = date.to_string();
     t.status = Cleared::Uncleared;

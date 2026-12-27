@@ -1979,6 +1979,8 @@ fn apply_choices(mut b: Budget, account: &str, choices: Vec<Choice>, source: Sou
             }
             if settles && crate::posting_facts::enabled(b.schema_version) {
                 crate::posting_facts::matched(t, account, split, previous, &r, more_ids(&r))?;
+            } else if settles && previous == Cleared::Cleared {
+                crate::ordered_edits::actions::legacy::matched(t, &r.id)?;
             }
             if t.account_id == account && !r.payee.trim().is_empty() {
                 t.extra.entry("importedPayee").or_insert_with(|| json!(r.payee));

@@ -457,13 +457,18 @@ struct AccountSyncView: View {
                     Label {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(deviceTitle(device))
-                            if !device.current && !device.updateNote.isEmpty {
-                                Text(device.updateNote).font(.footnote).foregroundStyle(Color.secondary)
-                            }
+                            // Which device this is, what it runs, and when it last synced, on one line; a line of
+                            // its own only for what holds sync up.
                             TimelineView(.periodic(from: .now, by: 30)) { clock in
-                                if let detail = deviceDetail(device, now: clock.date) {
-                                    Text(detail).font(.footnote).foregroundStyle(Color.secondary)
-                                }
+                                let line = [device.current && !device.name.isEmpty ? Self.thisDevice : "", device.deviceInfo, deviceDetail(device, now: clock.date) ?? ""]
+                                    .filter { !$0.isEmpty }.joined(separator: " · ")
+                                if !line.isEmpty { Text(verbatim: line).font(.footnote).foregroundStyle(Color.secondary) }
+                            }
+                            if !device.current && !device.updateNote.isEmpty {
+                                Text(device.updateNote).font(.footnote).foregroundStyle(Color.urWarning)
+                            }
+                            if !device.pendingNote.isEmpty {
+                                Text(device.pendingNote).font(.footnote).foregroundStyle(Color.urWarning)
                             }
                         }
                     } icon: {
@@ -474,7 +479,7 @@ struct AccountSyncView: View {
                         Spacer()
                         Button("Remove", role: .destructive) { removingDevice = device }
                             .buttonStyle(.borderless)
-                            .disabled(looksBusy)
+                            .disabled(looksBusy || device.pending)
                     }
                 }
             }
@@ -495,7 +500,7 @@ struct AccountSyncView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: { device in
-            Text(deviceTitle(device)) + Text(verbatim: "\n\n") + Text("Only remove an old installation. This lets sync proceed without waiting for it to update. It keeps its local budgets and key. An updated app can register again.")
+            Text(verbatim: [deviceTitle(device), device.deviceInfo].filter { !$0.isEmpty }.joined(separator: " · ")) + Text(verbatim: "\n\n") + Text("Only remove an old installation. This lets sync proceed without waiting for it to update. It keeps its local budgets and key. An updated app can register again.")
         }
     }
 
@@ -515,14 +520,12 @@ struct AccountSyncView: View {
 
     private func deviceDetail(_ device: SyncDevice, now: Date) -> String? {
         switch device.detail(now: now) {
-        case .thisDevice: return Self.thisDevice
+        case .contact(let note): return note
         case .syncedJustNow: return String(localized: "Last synced just now")
         case .lastSynced(let date):
             let ago = SyncKey.ago(date, now: now)
             return String(localized: "Last synced \(ago)")
-        // Not known, for a device that joined before the account kept this: nothing is said of it.
         case .notYet: return nil
-        case .none: return nil
         }
     }
 

@@ -598,10 +598,8 @@
     <string name="delete_named">%1$s 삭제</string>
     <string name="name_label">이름</string>
     <string name="unassigned_available_to_assign">배정 가능</string>
-    <string name="unassigned_ready">미배정: 역할 배정 대기</string>
     <string name="unassigned_funding_complete">이번 달 모든 목표가 배정 완료되었어요</string>
     <string name="unassigned_take_back">자금 회수</string>
-    <string name="unassigned_assign_to_category">카테고리에 배정</string>
     <string name="unassigned_carried">이월됨</string>
     <string name="unassigned_income">이번 달 수입</string>
     <string name="unassigned_month_targets">%1$s 목표</string>
@@ -609,8 +607,6 @@
     <string name="unassigned_change">변경</string>
     <string name="expected_income">예상 수입</string>
     <string name="expected_income_compare">목표 합계와 예상 수입을 비교하세요</string>
-    <string name="expected_income_short">목표 합계가 예상 수입보다 %1$s 많아요</string>
-    <string name="expected_income_left">목표 배정 후 %1$s 남음</string>
     <string name="expected_income_not_negative">예상 수입은 0 이상이어야 해요.</string>
     <string name="expected_income_field">예상 월 수입 (%1$s)</string>
     <string name="expected_income_help">예상 수입은 목표와 계획을 비교하는 데 사용돼요. 미배정에 돈이 추가되지는 않아요.</string>
@@ -3067,16 +3063,11 @@
     <string name="funding_bar">목표 배정 현황</string>
     <string name="funding_percent">%1$s%% 배정 완료</string>
     <string name="funding_still_needed">이번 달 추가 필요</string>
-    <string name="funding_covers">미배정에서 %1$s을(를) 충당할 수 있어요.</string>
     <string name="funding_nothing_left">배정할 미배정 자금이 남아 있지 않아요. 여유가 있는 카테고리에서 자금을 옮기세요.</string>
     <string name="funding_no_targets">아직 목표가 없어요. 카테고리에 목표를 설정하면 이번 달 목표 달성 현황이 여기에 표시돼요.</string>
     <string name="funding_return">미배정으로 되돌리기</string>
-    <string name="funding_show_overspent">초과 지출 카테고리 표시</string>
-    <string name="funding_show_extra">필요 이상으로 배정한 카테고리 표시</string>
     <string name="more_ways_to_assign">다른 배정 방법</string>
     <string name="quick_changes_first">각 옵션은 실제로 배정하기 전에 변경 내용을 미리 보여 줘요.</string>
-    <string name="quick_to_categories">카테고리에 %1$s 배정</string>
-    <string name="quick_back_to_unassigned">미배정으로 %1$s 반환</string>
     <string name="how_available_adds_up">사용 가능 금액 계산 방식</string>
     <string name="loan_owed_includes">예상 이자 및 수수료 %1$s이(가) 포함되어 있어요.</string>
     <string name="ynab_replace_subcategories">하위 카테고리는 유지되지 않아요. YNAB에는 하위 카테고리가 없어요.</string>
@@ -3593,12 +3584,6 @@
     </plurals>
     <plurals name="guide_tasks_done_count">
         <item quantity="other">%1$s개 작업 중 %2$s개 완료</item>
-    </plurals>
-    <plurals name="funding_overspent">
-        <item quantity="other">%1$s개 카테고리의 초과 지출 %2$s이(가) 포함되어 있어요.</item>
-    </plurals>
-    <plurals name="funding_extra">
-        <item quantity="other">%1$s개 카테고리에 필요 금액보다 %2$s 더 있어요.</item>
     </plurals>
     <plurals name="bank_requests_used_count">
         <item quantity="other">오늘 요청 %1$s회 중 %2$s회 사용</item>
@@ -4217,4 +4202,7 @@
     <string name="deposit_savings">저축</string>
     <string name="unfinished_edits">완료되지 않은 편집</string>
     <string name="account_status_closed">닫힘</string>
+    <string name="review_title_save">이 변경 사항을 저장할까요?</string>
+    <string name="unassigned_covers_all">모든 목표를 채우고 %1$s이(가) 남아요</string>
+    <string name="unassigned_covers_part">더 필요한 %2$s 중 %1$s을(를) 충당할 수 있어요</string>
 </resources>

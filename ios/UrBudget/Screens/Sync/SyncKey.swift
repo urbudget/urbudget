@@ -108,15 +108,18 @@ extension SyncKey {
     }
 }
 
-/// A device that syncs with the account, as `sync_devices` lists it (v2.rs `devices`):
-/// `{id, name|null, addedAt, lastSeenAt|null, current}`. The list only shows: a device keeps the
-/// key it was given until sync is reset.
+/// Each row identifies one installation. Removing a registration leaves the
+/// key on the device. Older clients may only have a contact date.
 struct SyncDevice: Identifiable, Equatable {
     let id: String
     /// The name the device gave itself, or "" for one that registered before names were kept.
     let name: String
     let addedAt: Date?
-    let lastSeenAt: Date?
+    let lastSyncedAt: Date?
+    let deviceInfo: String
+    let contactNote: String
+    let pending: Bool
+    let pendingNote: String
     /// The device in hand.
     let current: Bool
     let updateNote: String
@@ -126,7 +129,11 @@ struct SyncDevice: Identifiable, Equatable {
         guard !id.isEmpty else { return nil }
         name = row.text("name").trimmingCharacters(in: .whitespacesAndNewlines)
         addedAt = SyncKey.date(row.text("addedAt"))
-        lastSeenAt = SyncKey.date(row.text("lastSeenAt"))
+        lastSyncedAt = SyncKey.date(row.text("lastSyncedAt"))
+        deviceInfo = row.text("deviceInfo")
+        contactNote = row.text("contactNote")
+        pending = row.flag("pending")
+        pendingNote = row.text("pendingNote")
         current = row.flag("current")
         updateNote = row.text("updateNote")
     }
@@ -154,23 +161,17 @@ struct SyncDevice: Identifiable, Equatable {
         return .unnamed
     }
 
-    /// The line under a device's name.
+    /// A catalog lookup alone does not confirm a successful sync.
     enum Detail: Equatable {
-        /// "This iPhone", under the name of the device in hand.
-        case thisDevice
         case syncedJustNow
-        /// "Last synced 5 minutes ago."
         case lastSynced(Date)
-        /// Added, and not seen since.
+        case contact(String)
         case notYet
-        /// Nothing to add: the device in hand, already called "This iPhone".
-        case none
     }
 
     func detail(now: Date) -> Detail {
-        if current { return name.isEmpty ? .none : .thisDevice }
-        guard let lastSeenAt else { return .notYet }
-        return SyncKey.isJustNow(lastSeenAt, now: now) ? .syncedJustNow : .lastSynced(lastSeenAt)
+        guard let lastSyncedAt else { return contactNote.isEmpty ? .notYet : .contact(contactNote) }
+        return SyncKey.isJustNow(lastSyncedAt, now: now) ? .syncedJustNow : .lastSynced(lastSyncedAt)
     }
 }
 

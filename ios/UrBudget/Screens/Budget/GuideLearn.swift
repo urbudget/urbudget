@@ -459,14 +459,7 @@ struct GuideExplainSection: View {
         let currency = store.currency
         let action = explanation.action.flatMap { skip.contains($0.kind) ? nil : $0 }
         Section {
-            VStack(spacing: 0) {
-                ForEach(Array(explanation.lines.enumerated()), id: \.offset) { _, line in
-                    figure(line.label, line.amount, currency: currency, bold: false)
-                }
-                Rectangle().fill(Color.primary.opacity(0.7)).frame(height: 1.5).padding(.vertical, 4)
-                figure(explanation.total.label, explanation.total.amount, currency: currency, bold: true)
-            }
-            .padding(.vertical, 2)
+            AddsUpSum(lines: explanation.lines.map { ($0.label, $0.amount) }, total: (explanation.total.label, explanation.total.amount), currency: currency)
             VStack(alignment: .leading, spacing: 10) {
                 ForEach(Array(explanation.says.enumerated()), id: \.offset) { _, said in
                     Text(amounts: Guide.phrase(said.text, amounts: said.amounts, months: said.months, shown: store.month,
@@ -485,6 +478,24 @@ struct GuideExplainSection: View {
         } header: {
             Text("How it adds up")
         }
+    }
+}
+
+/// Figures that add up, over a line, to the one under it.
+struct AddsUpSum: View {
+    var lines: [(label: String, amount: Int64)]
+    var total: (label: String, amount: Int64)
+    var currency: String
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                figure(line.label, line.amount, currency: currency, bold: false)
+            }
+            Rectangle().fill(Color.primary.opacity(0.7)).frame(height: 1.5).padding(.vertical, 4)
+            figure(total.label, total.amount, currency: currency, bold: true)
+        }
+        .padding(.vertical, 2)
     }
 
     private func figure(_ label: String, _ amount: Int64, currency: String, bold: Bool) -> some View {

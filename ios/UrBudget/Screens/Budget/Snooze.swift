@@ -156,7 +156,7 @@ struct SnoozeButton: View {
 
 /// A button's symbol and words, in its own colour. Not a Label: a list draws one in a button as its
 /// symbol alone, or sets the two as far apart as its rows' are.
-private struct TargetButtonWords: View {
+struct TargetButtonWords: View {
     var label: String
     var symbol: String
     var ink: Color

@@ -38,10 +38,25 @@ class MonthFundingTest {
         assertEquals(QuickEffect.Failed, quickEffect(options, "underfunded", failed = false))
     }
 
-    @Test fun anAmountInASentenceIsSetInBold() {
-        val said = boldIn("1 category has 300.00 more than needed.", "300.00")
-        assertEquals("1 category has 300.00 more than needed.", said.text)
-        assertEquals(15 until 21, said.spanStyles.single().let { it.start until it.end })
-        assertEquals(0, boldIn("No amount here.", "300.00").spanStyles.size)
+    /** As FundingTests.swift testUnassignedSaysHowFarItGoes. */
+    @Test fun unassignedSaysHowFarItGoes() {
+        fun of(unassigned: Long, needed: Long, targets: Int, covers: Long?) = UnassignedStanding.of(unassigned, needed, targets, covers)
+        assertEquals(UnassignedStanding.Over, of(-25000, 144800, 10, 0))
+        assertEquals(UnassignedStanding.AllAssigned, of(0, 144800, 10, 0))
+        assertEquals("Nothing needs it", UnassignedStanding.Ready, of(60000, 0, 10, 0))
+        assertEquals("Not worked out yet", UnassignedStanding.Ready, of(60000, 144800, 10, null))
+        assertEquals("Held for later months", UnassignedStanding.Ready, of(60000, 144800, 10, 0))
+        assertEquals("Only overspending, no targets", UnassignedStanding.Ready, of(60000, 6800, 0, 6800))
+        assertEquals(UnassignedStanding.Part(60000, 144800), of(60000, 144800, 10, 60000))
+        assertEquals(UnassignedStanding.Enough(0), of(144800, 144800, 10, 144800))
+        assertEquals(UnassignedStanding.Enough(689164), of(833964, 144800, 10, 144800))
+    }
+
+    @Test fun fundTargetsCoversWhatTheEngineSaysItAssigns() {
+        assertEquals(null, fundCovers(QuickEffect.Pending))
+        assertEquals(null, fundCovers(QuickEffect.Failed))
+        assertEquals(0L, fundCovers(QuickEffect.None))
+        assertEquals("It only moves money between categories", 0L, fundCovers(QuickEffect.Moves(-500)))
+        assertEquals(144800L, fundCovers(QuickEffect.Moves(144800)))
     }
 }

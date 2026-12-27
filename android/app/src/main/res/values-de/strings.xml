@@ -598,10 +598,8 @@
     <string name="delete_named">%1$s löschen</string>
     <string name="name_label">Name</string>
     <string name="unassigned_available_to_assign">Bereit zur Zuweisung</string>
-    <string name="unassigned_ready">Nicht zugewiesen: bereit für eine Aufgabe</string>
     <string name="unassigned_funding_complete">Jedes Ziel ist diesen Monat gedeckt</string>
     <string name="unassigned_take_back">Geld zurücknehmen</string>
-    <string name="unassigned_assign_to_category">Einer Kategorie zuweisen</string>
     <string name="unassigned_carried">Übertragen</string>
     <string name="unassigned_income">Einkommen diesen Monat</string>
     <string name="unassigned_month_targets">%1$s Ziele</string>
@@ -609,8 +607,6 @@
     <string name="unassigned_change">Änderung</string>
     <string name="expected_income">Erwartetes Einkommen</string>
     <string name="expected_income_compare">Vergleiche deine Ziele mit deinem erwarteten Einkommen</string>
-    <string name="expected_income_short">Ziele liegen %1$s über dem erwarteten Einkommen</string>
-    <string name="expected_income_left">%1$s nach Zielen übrig</string>
     <string name="expected_income_not_negative">Das erwartete Einkommen muss null oder positiv sein.</string>
     <string name="expected_income_field">Erwartetes monatliches Einkommen (%1$s)</string>
     <string name="expected_income_help">Das erwartete Einkommen hilft, deine Ziele mit deinem Plan zu vergleichen. Es fügt „Nicht zugewiesen“ kein Geld hinzu.</string>
@@ -3240,16 +3236,11 @@
     <string name="funding_bar">Finanzierte Ziele</string>
     <string name="funding_percent">%1$s %% finanziert</string>
     <string name="funding_still_needed">diesen Monat noch benötigt</string>
-    <string name="funding_covers">„Nicht zugewiesen“ deckt %1$s davon.</string>
     <string name="funding_nothing_left">In „Nicht zugewiesen“ ist nichts mehr übrig. Verschiebe Geld aus einer Kategorie mit Überschuss.</string>
     <string name="funding_no_targets">Noch keine Ziele. Gib einer Kategorie ein Ziel, und hier siehst du, wie viel von den Zielen des Monats finanziert ist.</string>
     <string name="funding_return">Zurück zu „Nicht zugewiesen“</string>
-    <string name="funding_show_overspent">Überzogene Kategorien anzeigen</string>
-    <string name="funding_show_extra">Kategorien mit mehr Geld als nötig anzeigen</string>
     <string name="more_ways_to_assign">Weitere Zuweisungsmöglichkeiten</string>
     <string name="quick_changes_first">Jede Option zeigt ihre Änderungen, bevor etwas zugewiesen wird.</string>
-    <string name="quick_to_categories">%1$s an Kategorien</string>
-    <string name="quick_back_to_unassigned">%1$s zurück an „Nicht zugewiesen“</string>
     <string name="how_available_adds_up">Wie sich „Verfügbar“ zusammensetzt</string>
     <string name="loan_owed_includes">Enthält %1$s geschätzte Zinsen und Gebühren.</string>
     <string name="ynab_replace_subcategories">Unterkategorien bleiben nicht erhalten: YNAB kennt keine.</string>
@@ -3768,14 +3759,6 @@
     <plurals name="guide_tasks_done_count">
         <item quantity="one">%2$s von %1$s Aufgabe erledigt</item>
         <item quantity="other">%2$s von %1$s Aufgaben erledigt</item>
-    </plurals>
-    <plurals name="funding_overspent">
-        <item quantity="one">Enthält %2$s Überziehung in %1$s Kategorie.</item>
-        <item quantity="other">Enthält %2$s Überziehung in %1$s Kategorien.</item>
-    </plurals>
-    <plurals name="funding_extra">
-        <item quantity="one">%1$s Kategorie hat %2$s mehr als benötigt.</item>
-        <item quantity="other">%1$s Kategorien haben %2$s mehr als benötigt.</item>
     </plurals>
     <plurals name="bank_requests_used_count">
         <item quantity="one">%2$s von %1$s Anfrage heute genutzt</item>
@@ -4450,4 +4433,7 @@
     <string name="deposit_savings">Ersparnisse</string>
     <string name="unfinished_edits">Unvollständige Änderungen</string>
     <string name="account_status_closed">geschlossen</string>
+    <string name="review_title_save">Diese Änderung speichern?</string>
+    <string name="unassigned_covers_all">Reicht für alle Ziele, %1$s bleiben übrig</string>
+    <string name="unassigned_covers_part">Deckt %1$s der noch benötigten %2$s</string>
 </resources>

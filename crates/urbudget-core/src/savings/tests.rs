@@ -281,17 +281,25 @@ fn compatible_savings_report_preserves_the_ledger_and_only_exports_known_figures
     let original = serde_json::to_value(&b).unwrap();
     let p = json!({"today":"2024-01-31","from":"2024-01","to":"2024-01","accountIds":["save"]});
     let view = commands::read(&b, "savingsReport", &p).unwrap();
-    assert_eq!(view["balancesOnly"], crate::format::COMPATIBILITY_RELEASE);
+    assert_eq!(view["balancesOnly"], true);
     assert_eq!(view["accounts"][0]["average"], 3650000);
     assert_eq!(view["combined"]["balance"], 3650000);
     let export = csv(&b, &p).unwrap();
     assert!(export.contains("'=Reserve"));
-    if crate::format::COMPATIBILITY_RELEASE {
-        assert!(export.contains("2024-01,36500.00,0.00"));
-        assert!(!export.contains("Interest") && !export.contains("yield"));
-    }
+    assert!(export.contains("2024-01,36500.00,0.00"));
+    assert!(!export.contains("Interest") && !export.contains("yield"));
     assert_eq!(original, serde_json::to_value(&b).unwrap());
     b.schema_version = 5;
-    assert_eq!(report(&b, &p).unwrap()["balancesOnly"], false);
-    assert!(csv(&b, &p).unwrap().contains("Period yield %"));
+    assert_eq!(report(&b, &p).unwrap()["balancesOnly"], true);
+    assert!(!csv(&b, &p).unwrap().contains("Period yield %"));
+}
+
+#[test]
+fn goal_only_savings_do_not_imply_interest_is_measured() {
+    let goal = write(sample(), json!({"mode":"goal","categoryId":"home","target":"2000"}));
+    let p = json!({"today":"2024-01-31","from":"2024-01","to":"2024-01","accountIds":["save"]});
+    let data = report(&goal, &p).unwrap();
+    assert_eq!(data["balancesOnly"], true);
+    assert_eq!(data["goals"][0]["available"], 50000);
+    assert_eq!(report(&configured(), &p).unwrap()["balancesOnly"], false);
 }

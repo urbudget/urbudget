@@ -12,7 +12,7 @@ pub(crate) const KEY: &str = "postingFacts";
 // A private snapshot for released readers carries the original clearing
 // status. Keep writing evidence on any budget that already uses it.
 pub(crate) fn enabled(schema: u32) -> bool {
-    schema >= 4 || (!crate::format::COMPATIBILITY_RELEASE && schema >= 2)
+    schema >= 4
 }
 type Object = Map<String, Value>;
 #[derive(Clone, PartialEq, Eq, Debug, PartialOrd, Ord, Serialize, Deserialize)]
@@ -67,7 +67,7 @@ impl Leg {
 }
 
 impl Leg {
-    fn account(&self) -> &str {
+    pub(crate) fn account(&self) -> &str {
         match self {
             Self::Source(a) | Self::Destination(a) | Self::Split(a, _) => a,
         }
@@ -333,6 +333,9 @@ pub(crate) fn manual(
     status: Cleared,
     schema: u32,
 ) -> Result<(), String> {
+    if !t.extra.contains_key(KEY) {
+        crate::ordered_edits::actions::legacy::manual(t, account, status == Cleared::Cleared)?;
+    }
     let explicit_default = status == Cleared::Uncleared && enabled(schema);
     if !t.extra.contains_key(KEY) && !explicit_default {
         return Ok(());
@@ -965,6 +968,7 @@ pub(crate) fn edited(before: &Transaction, after: &mut Transaction) -> Result<()
             }
         }
     }
+    crate::ordered_edits::actions::legacy::edited(before, after)?;
     let Some(saved) = before.extra.get(KEY) else {
         return Ok(());
     };

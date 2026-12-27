@@ -598,10 +598,8 @@
     <string name="delete_named">Удалить «%1$s»</string>
     <string name="name_label">Название</string>
     <string name="unassigned_available_to_assign">Доступно к распределению</string>
-    <string name="unassigned_ready">Не распределено: готово к назначению</string>
     <string name="unassigned_funding_complete">Все цели обеспечены на этот месяц</string>
     <string name="unassigned_take_back">Вернуть средства</string>
-    <string name="unassigned_assign_to_category">Распределить в категорию</string>
     <string name="unassigned_carried">Перенесено</string>
     <string name="unassigned_income">Доход в этом месяце</string>
     <string name="unassigned_month_targets">Цели (%1$s)</string>
@@ -609,8 +607,6 @@
     <string name="unassigned_change">Изменение</string>
     <string name="expected_income">Ожидаемый доход</string>
     <string name="expected_income_compare">Сравните ваши цели с ожидаемым доходом</string>
-    <string name="expected_income_short">Цели превышают ожидаемый доход на %1$s</string>
-    <string name="expected_income_left">Остаётся %1$s после целей</string>
     <string name="expected_income_not_negative">Ожидаемый доход должен быть нулевым или положительным.</string>
     <string name="expected_income_field">Ожидаемый ежемесячный доход (%1$s)</string>
     <string name="expected_income_help">Ожидаемый доход помогает сравнить цели с вашим планом. Он не добавляет деньги в «Не распределено».</string>
@@ -3587,16 +3583,11 @@
     <string name="funding_bar">Обеспечение целей</string>
     <string name="funding_percent">Обеспечено на %1$s%%</string>
     <string name="funding_still_needed">ещё требуется в этом месяце</string>
-    <string name="funding_covers">«Не распределено» покрывает %1$s из этой суммы.</string>
     <string name="funding_nothing_left">В «Не распределено» не осталось средств, чтобы обеспечить их. Переместите деньги из категории, где есть излишек.</string>
     <string name="funding_no_targets">Целей пока нет. Задайте цель для категории, и здесь будет видно, какая часть целей на месяц обеспечена.</string>
     <string name="funding_return">Вернуть в «Не распределено»</string>
-    <string name="funding_show_overspent">Показать категории с перерасходом</string>
-    <string name="funding_show_extra">Показать категории, в которых средств больше, чем нужно</string>
     <string name="more_ways_to_assign">Другие способы распределения</string>
     <string name="quick_changes_first">Каждый вариант сначала показывает изменения до распределения средств.</string>
-    <string name="quick_to_categories">%1$s в категории</string>
-    <string name="quick_back_to_unassigned">%1$s обратно в «Не распределено»</string>
     <string name="how_available_adds_up">Как складывается «Доступно»</string>
     <string name="loan_owed_includes">Включает %1$s расчётных процентов и комиссий.</string>
     <string name="ynab_replace_subcategories">Подкатегории не сохранятся: в YNAB их нет.</string>
@@ -4119,18 +4110,6 @@
         <item quantity="few">Выполнено %2$s из %1$s заданий</item>
         <item quantity="many">Выполнено %2$s из %1$s заданий</item>
         <item quantity="other">Выполнено %2$s из %1$s заданий</item>
-    </plurals>
-    <plurals name="funding_overspent">
-        <item quantity="one">Включая перерасход %2$s в %1$s категории.</item>
-        <item quantity="few">Включая перерасход %2$s в %1$s категориях.</item>
-        <item quantity="many">Включая перерасход %2$s в %1$s категориях.</item>
-        <item quantity="other">Включая перерасход %2$s в %1$s категориях.</item>
-    </plurals>
-    <plurals name="funding_extra">
-        <item quantity="one">В %1$s категории на %2$s больше нужного.</item>
-        <item quantity="few">В %1$s категориях на %2$s больше нужного.</item>
-        <item quantity="many">В %1$s категориях на %2$s больше нужного.</item>
-        <item quantity="other">В %1$s категориях на %2$s больше нужного.</item>
     </plurals>
     <plurals name="bank_requests_used_count">
         <item quantity="one">Сегодня использовано %2$s из %1$s запроса</item>
@@ -4917,4 +4896,7 @@
     <string name="deposit_savings">Сбережения</string>
     <string name="unfinished_edits">Незавершённые правки</string>
     <string name="account_status_closed">закрыт</string>
+    <string name="review_title_save">Сохранить это изменение?</string>
+    <string name="unassigned_covers_all">Хватает на все цели, остаётся %1$s</string>
+    <string name="unassigned_covers_part">Покрывает %1$s из %2$s, которые ещё нужны</string>
 </resources>

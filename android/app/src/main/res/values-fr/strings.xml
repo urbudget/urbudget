@@ -598,10 +598,8 @@
     <string name="delete_named">Supprimer %1$s</string>
     <string name="name_label">Nom</string>
     <string name="unassigned_available_to_assign">Disponible à affecter</string>
-    <string name="unassigned_ready">Non affecté : prêt à recevoir un rôle</string>
     <string name="unassigned_funding_complete">Chaque objectif a ce qu\'il lui faut ce mois-ci</string>
     <string name="unassigned_take_back">Reprendre de l\'argent</string>
-    <string name="unassigned_assign_to_category">Affecter à une catégorie</string>
     <string name="unassigned_carried">Reporté</string>
     <string name="unassigned_income">Revenus ce mois-ci</string>
     <string name="unassigned_month_targets">Objectifs de %1$s</string>
@@ -609,8 +607,6 @@
     <string name="unassigned_change">Variation</string>
     <string name="expected_income">Revenus prévus</string>
     <string name="expected_income_compare">Comparez vos objectifs à ce que vous prévoyez de gagner</string>
-    <string name="expected_income_short">Les objectifs dépassent de %1$s les revenus prévus</string>
-    <string name="expected_income_left">%1$s restants après les objectifs</string>
     <string name="expected_income_not_negative">Les revenus prévus doivent être nuls ou positifs.</string>
     <string name="expected_income_field">Revenus mensuels prévus (%1$s)</string>
     <string name="expected_income_help">Les revenus prévus aident à comparer vos objectifs à votre plan. Ils n\'ajoutent pas d\'argent à Non affecté.</string>
@@ -3242,16 +3238,11 @@
     <string name="funding_bar">Objectifs financés</string>
     <string name="funding_percent">%1$s %% financé</string>
     <string name="funding_still_needed">encore nécessaires ce mois-ci</string>
-    <string name="funding_covers">Non affecté en couvre %1$s.</string>
     <string name="funding_nothing_left">Non affecté n’a plus rien pour les financer. Déplacez de l’argent depuis une catégorie qui a plus que nécessaire.</string>
     <string name="funding_no_targets">Aucun objectif pour l’instant. Définissez un objectif sur une catégorie pour voir ici la part financée des objectifs du mois.</string>
     <string name="funding_return">Renvoyer vers Non affecté</string>
-    <string name="funding_show_overspent">Afficher les catégories en dépassement</string>
-    <string name="funding_show_extra">Afficher les catégories qui ont plus que nécessaire</string>
     <string name="more_ways_to_assign">Autres façons d’affecter</string>
     <string name="quick_changes_first">Chaque option affiche ses modifications avant toute affectation.</string>
-    <string name="quick_to_categories">%1$s vers les catégories</string>
-    <string name="quick_back_to_unassigned">%1$s de retour dans Non affecté</string>
     <string name="how_available_adds_up">Comment se calcule le Disponible</string>
     <string name="loan_owed_includes">Inclut %1$s d’intérêts et frais estimés.</string>
     <string name="ynab_replace_subcategories">Les sous-catégories ne sont pas conservées : YNAB n’en a pas.</string>
@@ -3772,16 +3763,6 @@
         <item quantity="one">%2$s tâche terminée sur %1$s</item>
         <item quantity="many">%2$s tâches terminées sur %1$s</item>
         <item quantity="other">%2$s tâches terminées sur %1$s</item>
-    </plurals>
-    <plurals name="funding_overspent">
-        <item quantity="one">Inclut %2$s de dépassement dans %1$s catégorie.</item>
-        <item quantity="many">Inclut %2$s de dépassement dans %1$s catégories.</item>
-        <item quantity="other">Inclut %2$s de dépassement dans %1$s catégories.</item>
-    </plurals>
-    <plurals name="funding_extra">
-        <item quantity="one">%1$s catégorie a %2$s de plus que nécessaire.</item>
-        <item quantity="many">%1$s catégories ont %2$s de plus que nécessaire.</item>
-        <item quantity="other">%1$s catégories ont %2$s de plus que nécessaire.</item>
     </plurals>
     <plurals name="bank_requests_used_count">
         <item quantity="one">Utilisation du jour : %2$s sur %1$s requête</item>
@@ -4497,4 +4478,7 @@
     <string name="deposit_savings">Épargne</string>
     <string name="unfinished_edits">Modifications non terminées</string>
     <string name="account_status_closed">clôturé</string>
+    <string name="review_title_save">Enregistrer cette modification ?</string>
+    <string name="unassigned_covers_all">Suffisant pour tous les objectifs, il reste %1$s</string>
+    <string name="unassigned_covers_part">Couvre %1$s des %2$s encore nécessaires</string>
 </resources>

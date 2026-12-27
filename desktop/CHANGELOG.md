@@ -4,7 +4,19 @@ Notable changes to UrBudget, organized using [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
-<!-- Draft English for Search UrBudget (Request 57), from lead/search. Not released and not published: give it the release's version and date when that is planned. Gemini translates the apps, not this file. -->
+## [1.1.2] - 2026-12-28
+
+### Changed
+
+- Microsoft Store downloads show progress when Windows supplies it. When the download is ready you can restart to update. With automatic updates enabled, Windows can also install the update after two safe minutes in the background.
+- Learn opens on your next lesson. Practice, the weekly check-in and tours are easier to reach, and the glossary has its own tab.
+- The budget list groups saved work and budgets. Device details distinguish recent contact from successful sync when available.
+
+### Fixed
+
+- Manually clearing a transaction is preserved when another device matches the same bank entry to a different transaction.
+
+## [1.1.1] - 2026-12-26
 
 Search UrBudget finds anything in your budget or the app from one field, and answers questions about your money, all on this computer.
 

@@ -80,7 +80,7 @@ describe("Microsoft Store publication advisory", () => {
       if (command === "open_update_store") return;
       if (offline) throw new Error("Offline");
       if (command === "microsoft_store_version") return "1.0.10";
-      if (command === "check_store_update") return false;
+      if (command === "download_store_update") return "none";
       throw new Error(command);
     });
     const first = await found(null);
@@ -110,7 +110,7 @@ describe("Microsoft Store publication advisory", () => {
     mocked.invoke.mockImplementation(async (command: string) => {
       if (command === "update_channel") return "microsoftStore";
       if (command === "microsoft_store_version") return "1.1.1";
-      if (command === "check_store_update") return pending;
+      if (command === "download_store_update") return pending.then(()=>"none");
       if (command === "open_update_store") return;
       throw new Error(command);
     });
@@ -132,7 +132,7 @@ describe("Microsoft Store publication advisory", () => {
     mocked.invoke.mockImplementation(async (command: string) => {
       if (command === "update_channel") return "microsoftStore";
       if (command === "microsoft_store_version") return ++checks === 1 ? slow : null;
-      if (command === "check_store_update") return false;
+      if (command === "download_store_update") return "none";
       throw new Error(command);
     });
     const { result } = await found(null);
@@ -218,7 +218,7 @@ describe("updates", () => {
 
       mocked.check.mockClear();
       mocked.invoke.mockImplementation(async (command: string) =>
-        command === "update_channel" ? "microsoftStore" : true,
+        command === "update_channel" ? "microsoftStore" : "consent",
       );
       const fromStore = renderHook(() => useUpdates());
       await act(async () => {
@@ -227,7 +227,7 @@ describe("updates", () => {
       expect(fromStore.result.current.available?.version).toBeNull();
       expect(
         mocked.invoke.mock.calls.filter(
-          ([command]) => command === "check_store_update",
+          ([command]) => command === "download_store_update",
         ),
       ).toHaveLength(1);
       await act(async () => {
@@ -235,7 +235,7 @@ describe("updates", () => {
       });
       expect(
         mocked.invoke.mock.calls.filter(
-          ([command]) => command === "check_store_update",
+          ([command]) => command === "download_store_update",
         ),
       ).toHaveLength(2);
       await act(async () => {
@@ -286,7 +286,7 @@ describe("updates", () => {
       resolve("microsoftStore");
       await checking;
     });
-    expect(mocked.invoke).toHaveBeenCalledWith("check_store_update");
+    expect(mocked.invoke).toHaveBeenCalledWith("download_store_update",expect.objectContaining({onProgress:expect.anything()}));
     expect(mocked.check).not.toHaveBeenCalled();
   });
 
@@ -300,13 +300,13 @@ describe("updates", () => {
       });
       expect(mocked.check).not.toHaveBeenCalled();
       mocked.invoke.mockImplementation(async (command: string) =>
-        command === "update_channel" ? "microsoftStore" : true,
+        command === "update_channel" ? "microsoftStore" : "consent",
       );
       await act(async () => {
         await vi.advanceTimersByTimeAsync(25 * 3600_000);
       });
       expect(result.current.available?.version).toBeNull();
-      expect(mocked.invoke).toHaveBeenCalledWith("check_store_update");
+      expect(mocked.invoke).toHaveBeenCalledWith("download_store_update",expect.objectContaining({onProgress:expect.anything()}));
       expect(mocked.check).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
@@ -318,7 +318,6 @@ describe("updates", () => {
     mocked.invoke.mockImplementation(async (command: string) => {
       if (command === "update_channel") return "microsoftStore";
       if (command === "microsoft_store_version") return null;
-      if (command === "check_store_update") return true;
       if (command === "download_store_update") return "consent";
       mocked.steps.push(command);
       if (command === "install_store_update")
@@ -363,7 +362,7 @@ describe("updates", () => {
 
   it("does not request a Store install when saving fails", async () => {
     mocked.invoke.mockImplementation(async (command: string) =>
-      command === "update_channel" ? "microsoftStore" : true,
+      command === "update_channel" ? "microsoftStore" : "consent",
     );
     const { result } = renderHook(() => useUpdates());
     await act(async () => {
@@ -386,7 +385,7 @@ describe("updates", () => {
       mocked.invoke.mockImplementation(async (command: string) => {
         if (command === "update_channel") return "microsoftStore";
         if (command === "microsoft_store_version") return null;
-        if (command === "check_store_update") return true;
+        if (command === "download_store_update") return "consent";
         if (outcome === "canceled") throw new Error("Update canceled");
         return false;
       });
@@ -411,7 +410,7 @@ describe("updates", () => {
   it("provides a Store check, availability notice and Store fallback in Settings", async () => {
     let available = false;
     mocked.invoke.mockImplementation(async (command: string) =>
-      command === "update_channel" ? "microsoftStore" : available,
+      command === "update_channel" ? "microsoftStore" : available ? "consent" : "none",
     );
     function Settings() {
       const updates = useUpdates();
@@ -469,9 +468,10 @@ describe("updates", () => {
     let report!: (progress: number) => void;
     mocked.invoke.mockImplementation((command: string, args?: { onProgress: { onmessage: typeof report } }) => {
       if (command === "update_channel") return Promise.resolve("microsoftStore");
-      if (command === "check_store_update") return Promise.resolve(true);
       if (command === "download_store_update") {
-        report = args!.onProgress.onmessage;
+        const send = args!.onProgress.onmessage as unknown as (v: {progress:number|null;bytes:number;total:number})=>void;
+        send({progress:null,bytes:0,total:100});
+        report = (progress) => send({progress, bytes: Math.round(progress * 100),total:100});
         return new Promise<string>((resolve) => { complete = resolve; });
       }
       return Promise.resolve();
@@ -501,12 +501,13 @@ describe("updates", () => {
   });
 
   it("explains a stalled background Store download and allows a saved-budget manual retry", async () => {
-    mocked.invoke.mockImplementation(async (command: string) => {
+    mocked.invoke.mockImplementation(async (command: string, args?: {onProgress:{onmessage:(value:unknown)=>void}}) => {
       if (command === "update_channel") return "microsoftStore";
       if (command === "microsoft_store_version") return null;
-      if (command === "check_store_update") return true;
-      if (command === "download_store_update")
+      if (command === "download_store_update") {
+        args!.onProgress.onmessage({progress:null,bytes:0,total:null});
         throw new Error("Microsoft Store stopped reporting download progress. Try again, or open Microsoft Store.");
+      }
       mocked.steps.push(command);
       return true;
     });
@@ -555,7 +556,6 @@ describe("updates", () => {
     mocked.invoke.mockImplementation(async (command: string, args?: unknown) => {
       if (command === "update_channel") return "microsoftStore";
       if (command === "microsoft_store_version") return null;
-      if (command === "check_store_update") return true;
       if (command === "download_store_update") return download;
       // Channels report native progress; the sequence asserts the install/relaunch commands.
       const flags = args && typeof args === "object" && "relaunch" in args ? { relaunch: args.relaunch } : null;

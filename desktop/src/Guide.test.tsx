@@ -336,47 +336,80 @@ it("Learn and its glossary are a page: the guide goes there, and a word's lesson
   expect(screen.queryByRole("dialog")).toBeNull();
   cleanup();
   render(withActions(actions(), <><LearnPage budget={budget} focus="glossary" toBudget={vi.fn()} /><GuideHost toPage={vi.fn()} budget={budget} month={month} /></>));
+  // A word's link elsewhere opens its Glossary tab, with the search ready.
+  expect((await screen.findByRole("tab", { name: "Glossary" })).getAttribute("aria-selected")).toBe("true");
   const search = await screen.findByRole("searchbox", { name: "Search the glossary" });
+  expect(document.activeElement).toBe(search);
   fireEvent.change(search, { target: { value: "waits" } });
-  const glossary = search.closest("section")!;
+  const glossary = screen.getByRole("region", { name: "Glossary" });
   expect(within(glossary).queryByText("What a category has left.")).toBeNull();
   expect(within(glossary).getByText("Cash age")).toBeTruthy();
+  fireEvent.change(search, { target: { value: "zebra" } });
+  expect(within(glossary).getByText("No matches")).toBeTruthy();
   fireEvent.change(search, { target: { value: "" } });
-  fireEvent.click(within(glossary).getAllByRole("button", { name: "Lesson" })[0]);
+  // A word names the lesson that teaches it; one whose lesson isn't here offers none.
+  expect(within(glossary).getAllByRole("button", { name: /^Lesson: / })).toHaveLength(1);
+  fireEvent.click(within(glossary).getByRole("button", { name: "Lesson: Three numbers on every category" }));
   expect(await screen.findByRole("dialog", { name: "Three numbers on every category" })).toBeTruthy();
 });
 
-it("the Learn page has How budgeting works to start, the lessons, practice, the check-in and the tours", async () => {
+it("the Learn page starts at the next lesson, then has practice, the check-in, the tours and every lesson", async () => {
   vi.mocked(api.guideCheckin).mockResolvedValue({ steps: [], closing: { text: "That's it for this week.", amounts: [], months: [] } });
-  addToList("lessons", "numbers");
   addToList("tasks", "cardBuy");
   const toPage = vi.fn();
   render(withActions(actions(), <><LearnPage budget={budget} toBudget={vi.fn()} /><GuideHost toPage={toPage} budget={budget} month={month} /></>));
-  const headings = (await screen.findAllByRole("heading", { level: 2 })).map((h) => h.textContent);
-  expect(headings).toEqual(["Start here", "Lessons", "Practice", "Weekly check-in", "Tours", "Glossary"]);
-  // Ticked once seen, track by track; practice says how far it got. The method in a minute is
-  // How budgeting works, under Start here only: the track neither lists it nor counts it.
-  addToList("lessons", "minute");
-  expect(await screen.findByText("1 of 2")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /The method in a minute/ })).toBeNull();
+  const headings = () => screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent?.trim());
+  // Nothing done yet: How budgeting works, by the name its dialog has and never The method in a minute.
+  const start = await screen.findByRole("button", { name: "Start here" });
+  expect(headings()).toEqual(["How budgeting works", "Practice budget", "Weekly check-in", "Tours", "Lessons"]);
+  expect(screen.queryByText(/The method in a minute/)).toBeNull();
   expect(screen.getByText(/1 of 2 tasks done/)).toBeTruthy();
-  // Start here plays How budgeting works over the page.
-  fireEvent.click(screen.getByRole("button", { name: /How budgeting works/ }));
-  expect(await screen.findByRole("dialog", { name: "How budgeting works" })).toBeTruthy();
-  fireEvent.keyDown(document, { key: "Escape" });
+  fireEvent.click(start);
+  const minute = await screen.findByRole("dialog", { name: "How budgeting works" });
+  fireEvent.click(await within(minute).findByRole("button", { name: "Next" }));
+  fireEvent.click(within(minute).getByRole("button", { name: "Done" }));
+  // It counts in its track and in all of them, and the page moves on to the next.
+  expect(headings()[0]).toBe("Three numbers on every category");
+  expect(screen.getAllByText("1 of 3")).toHaveLength(2);
+  expect(screen.getByRole("button", { name: /How budgeting works.*Done/ })).toBeTruthy();
   // A lesson opens over the page, and Done comes back to it.
-  fireEvent.click(screen.getByRole("button", { name: /Three numbers on every category/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
   const lesson = await screen.findByRole("dialog", { name: "Three numbers on every category" });
   fireEvent.click(within(lesson).getByRole("button", { name: "Next" }));
   fireEvent.click(within(lesson).getByRole("radio", { name: /It stays/ }));
   fireEvent.click(within(lesson).getByRole("button", { name: "Done" }));
   expect(screen.queryByRole("dialog")).toBeNull();
+  // With every lesson done there is no next one.
+  act(() => addToList("lessons", "cardPay"));
+  expect(headings()).toEqual(["Practice budget", "Weekly check-in", "Tours", "Lessons"]);
+  expect(screen.getAllByText("3 of 3")).toHaveLength(2);
   // The check-in, and each page's tour, which goes to its page first.
-  fireEvent.click(screen.getByRole("button", { name: /Do the weekly check-in/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Do the weekly check-in" }));
   expect(await screen.findByRole("dialog", { name: "Weekly check-in" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Done" }));
-  fireEvent.click(screen.getByRole("button", { name: /Tour of Reports/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Tour of Reports" }));
   expect(toPage).toHaveBeenCalledWith("reports");
+});
+
+it("the next lesson is the first not done, whatever was done out of order", async () => {
+  addToList("lessons", "minute");
+  addToList("lessons", "cardPay");
+  render(withActions(actions(), <LearnPage budget={budget} toBudget={vi.fn()} />));
+  expect(await screen.findByRole("heading", { level: 2, name: "Three numbers on every category" })).toBeTruthy();
+  expect(screen.getByText("The method · 2 of 3")).toBeTruthy();
+});
+
+it("a lesson's other steps keep their room but can't be read or reached", async () => {
+  render(withActions(actions(), <GuideHost toPage={vi.fn()} budget={budget} month={month} />));
+  act(() => openLearn("numbers"));
+  const dialog = await screen.findByRole("dialog", { name: "Three numbers on every category" });
+  expect(within(dialog).queryByRole("radio")).toBeNull();
+  expect(within(dialog).getByRole("heading", { level: 3 }).textContent).toBe("Available: what's left, and it stays");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Next" }));
+  expect(within(dialog).getAllByRole("radio")).toHaveLength(3);
+  expect(within(dialog).queryByRole("table")).toBeNull();
+  // Why an answer is right isn't given away before one is chosen.
+  expect(getComputedStyle(within(dialog).getByText(/What's left carries over\./)).visibility).toBe("hidden");
 });
 
 it("Try it makes the practice budget, keeps it apart, and opens it on the task", async () => {
